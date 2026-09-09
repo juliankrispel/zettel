@@ -276,6 +276,38 @@ moved out of the text there are no cards, the mark's only remaining job is to sa
 lives here, and the vocabulary that used to say it belongs to links. The amendment is recorded here
 rather than made silently, per §5 of the parent spec.
 
+### As built, 2026-09-09 — three places the design needed a decision it did not carry
+
+**1. "14%" is a number on the alpha scale, and `--highlight` already spends 30% of it.** The token
+is defined as the amber at 30% alpha — which is exactly the 30% §3B calls "the full
+`--highlight`" — so the CSS cannot say `14%`. It says
+`color-mix(in srgb, var(--highlight) 46.7%, transparent)`, because 14/30 = 46.7%. Writing the
+spec's number literally ships 4.2% alpha, which at 1440 is indistinguishable from paper: the mark
+would simply be gone, and no gate but the eye would say so. `--obligation` is opaque, so the owed
+tint's 12% *is* 12% and needs no conversion.
+
+**2. The door takes no Escape listener, and the absence is the decision.** W9 dismisses one LAYER
+per press, innermost first — and a layer is something the reader is acting INSIDE: a composer
+holding an unsent draft, a float holding a pending command. This door holds nothing. It is raised
+by where the caret and the pointer are and leaves the moment either moves, which is its own raise
+condition inverted rather than a dismissal to ask for. Taking Escape would also cost something
+real: §2 made a caret in marked text ORDINARY, so a listener here would eat the first Escape of
+every reader who had just clicked a discussed sentence — two presses to climb in marked text, one
+everywhere else. Gated in a browser, both halves: with the door up at Level 0 the door stays up and
+the level does not change, and at Level 2 the first press still climbs.
+
+**3. A mark and a record link can be the SAME element, and the ground must not silence the link.**
+`buildClassAt` merges every covering decoration's classes per offset, so `[[other]]` inside a
+discussed paragraph arrives as one span carrying `zthread zthread-<handle> record-link-dangling` —
+not a link nested inside a mark. Taking the underline off `.zthread` therefore took it off the
+link too, and a link with no line and no colour of its own is prose. Measured on a real record
+before the fix: both links resolved to `text-decoration-line: none`. Link spans are now excluded
+from the rule and keep whatever `document.css` gives them — which is the MARK's dotted line rather
+than the link's own, since `#editor .zthread` (1,1,0) outranks a bare `.record-link-dangling`
+(0,1,0). **That collision is pre-existing and identical on both shells** (measured on the classic
+page: dotted, ink 40%, on exactly that span), so it is recorded here rather than fixed: the file it
+lives in is linked by the classic page too, and its margin's own design owns that question.
+
 ## 4. The passage stays
 
 **A sticky passage header, one component, used at both Level 1 and Level 2.** It pins directly

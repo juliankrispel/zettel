@@ -16,7 +16,8 @@ import type { PresenceSeat } from "../../record-tools.tsx";
 import type { Level } from "./levels.ts";
 import { mountComposer, type Composer } from "./conversation/composer.ts";
 import { createTimeLookup } from "./conversation/times.ts";
-import { bindMarks, paintDoors, paintOwedAnchors } from "./marks.ts";
+import { paintConversations, paintOwedAnchors } from "./marks.ts";
+import { mountPassageDoor, type PassageDoor } from "./door.ts";
 import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
 import { mountSidebar } from "./sidebar.ts";
@@ -172,6 +173,9 @@ export const withZoomPage = (
   // and for the same reason: the editor's own commit-driven repaints must not wipe it.
   let composer: Composer | null = null;
   let composerHandle: string | null = null;
+  // The floating passage door (passage-door design §3A). Module-scoped for the same reason
+  // `composer` is: `repaint()` above must reach it, and it is built inside `mount`.
+  let door: PassageDoor | null = null;
   // KEPT BY `opened(name, client)`, WHICH USED TO DISCARD IT (`(record, _client) => …`, I8 in the
   // conversation plan's ledger). The owed label's reason names WHEN this seat was named, and a
   // claimed time lives only in the transaction envelopes `client.files()` exposes.
@@ -200,10 +204,15 @@ export const withZoomPage = (
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
     // THE SAME SUBSCRIPTION, AND IT HAS TO BE. Mark wrappers are rebuilt on a reconcile
-    // (view-dom/render.ts: "Re-wrapped fresh every time"), so the door marker -- like the owed
-    // one beside it -- vanishes on the next keystroke unless it is re-applied on every commit. A
-    // one-shot pass at mount would paint the doors once and lose them at the first edit.
-    paintDoors(host, doc);
+    // (view-dom/render.ts: "Re-wrapped fresh every time"), so the ground's hook -- like the owed
+    // attribute beside it -- vanishes on the next keystroke unless it is re-applied on every
+    // commit. A one-shot pass at mount would ground the marks once and lose them at the first edit.
+    paintConversations(host, doc);
+    // AND THE DOOR IS RE-PLACED AFTER THEM, NOT BEFORE. It measures a mark's first client rect,
+    // so it has to run once the attributes that decide which marks are grounded have landed --
+    // and it is also how the door leaves when a level change hides `#editor`, since every branch
+    // of `main.ts`'s paint() reaches a chrome setter and every chrome setter repaints.
+    door?.refresh();
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
     composer?.setThread(composerHandle, doc, composerTimes.of);
   };
@@ -252,11 +261,16 @@ export const withZoomPage = (
         openConversation: (handle) => opts.go({ kind: "conversation", handle }),
         onRefusal: callbacks.onRefusal,
       });
-      const marks = bindMarks({
+      // THE DOOR NEEDS NO ALLOCATOR, so it has no `session.alloc` guard: it navigates and never
+      // writes. `bindMarks` used to stand here -- it is gone, along with the geometry hit test and
+      // the `Cmd/Ctrl+Enter` binding that a pseudo-element door required (§3A).
+      const passageDoor = mountPassageDoor({
         editorHost: element,
         doc: () => made.doc,
+        self: opts.seat,
         go: opts.go,
       });
+      door = passageDoor;
       // THE SAME GUARD, AND THE SAME ANSWER, AS THE FLOAT ABOVE. No allocator means no composer at
       // all -- declining to mount rather than carrying an `undefined` allocator onward into code
       // that would only discover the absence at send time (AGENTS.md's absence-refuses law).
@@ -284,7 +298,7 @@ export const withZoomPage = (
         liveEditor = false;
         try {
           unsubscribe();
-          marks.destroy();
+          passageDoor.destroy();
           float?.destroy();
           composerInstance?.destroy();
         } finally {
@@ -292,6 +306,7 @@ export const withZoomPage = (
             editor = null;
             host = null;
             composer = null;
+            door = null;
             sidebar.setEditor(null);
           }
           destroy();

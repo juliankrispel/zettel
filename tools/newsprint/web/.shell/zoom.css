@@ -5,9 +5,10 @@
  * and 1JP-0 (foot), read with get_jsx / get_computed_styles. This file is in css-contract's
  * `ruledCss`, so every hue is a token or a color-mix over one and every radius and face is a var.
  *
- * It deliberately styles NO mark. The anchor decoration -- 1px dotted, ink 40% at rest and
- * --obligation 70% when owed -- already ships in document.css and is pinned in a live browser by
- * css-contract. Restating it here would fork a gated value into an ungated copy.
+ * It styles the mark ONLY to replace it (passage-door design §3B). document.css's dotted anchor
+ * -- 1px dotted, ink 40% at rest and --obligation 70% when owed -- still ships and is still
+ * pinned in a live browser by css-contract, because the CLASSIC page still wears it. This page
+ * overrides it with a ground; it does not restate it, and it does not touch the shared file.
  */
 
 /* THE INERT HOSTS PAINT NOTHING. See zoom/index.html: these exist only because bootShell
@@ -450,79 +451,169 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 /* Ask names an act on the record, and wears identity for it. */
 .zoom-float .zoom-float-ask { color: var(--identity); }
 
-/* ---- The door (passage-door design §3) ---- */
+/* ---- The mark is a ground (passage-door design §3B) ---- */
 
 /*
- * A PSEUDO-ELEMENT, AND THAT IS THE WHOLE MECHANISM.
+ * THE UNDERLINE GOES, AND IT GOES BECAUSE THE LINE VOCABULARY IS SPENT.
  *
- * Anything this page appended into `#editor` as a real node would be swept out on the next
- * reconcile of that block: `packages/view-dom/src/reconcile.ts`'s `partitionChildren` pushes every
- * element with no `data-z`/`data-z-shadow`/`data-z-island`/`data-z-card-part` into
- * `staleInlineNodes` and removes it, AND harvests its text nodes into the block's own inline
- * content on the way past -- the failure that file's own comment calls critical. Worse, a
- * reference-skip fast path means unchanged blocks are not reconciled at all, so a node-based door
- * would survive on quiet paragraphs and vanish on edited ones: intermittent, not absent.
+ * `document.css` already spends every underline style on link states, and two of them collide
+ * outright: a conversation mark was `dotted 1px` at ink 40%, and `.record-link-dangling` is
+ * `dotted 1px` at `--ink-soft` -- the same treatment, with the link the darker of the two. There
+ * is no fourth line style worth having and a fifth link state would collide again, so the mark
+ * changes KIND: a ground cannot be read as a link however the link palette grows.
  *
- * `::after` is in no DOM. The record gains no character, the caret cannot enter it, no repaint has
- * to re-place it, and there is nothing for `document.execCommand`, a paste, or a backspace to
- * reach.
+ * IT ALSO SCALES, WHICH A RULE DOES NOT. A whole-block conversation -- what
+ * `zettel comment <block-handle>` produces, and most of this record's -- tints a paragraph, where
+ * a 1px rule under eight lines reads as damage.
  *
- * `display: inline-block` does two jobs. It gives the ring a box with a width at all, and it makes
- * the ring an ATOMIC inline -- which the span's own `text-decoration: underline` does not paint
- * through -- so the 4px gap is a real gap.
- *
- * THE BOARD'S FLEX NUMBERS DO NOT TRANSFER (plan finding F2). `1GZ-0` draws this slot as a flex
- * item: `column-gap: 4px`, `align-self: center`, `flex-shrink: 0`. A `.zthread` span is a run of
- * inline text in flowing prose; making that a flex row would destroy its line breaking. The
- * inline translations preserve every intent: `margin-left` for the gap, `vertical-align: middle`
- * for the centring, and nothing at all for `flex-shrink`, because an inline-block never shrinks.
- *
- * ONE APPEARANCE, ALWAYS (§3). There is deliberately no owed variant of this rule anywhere: debt
- * is said by the underline (document.css's own owed-anchor rule) and nowhere else, and a gate in
- * css-contract.test.ts asserts one never appears. That gate greps this stylesheet for the owed
- * attribute near an `::after`, so this comment says "owed variant" in words rather than quoting
- * the attribute -- a gate fooled by its own subject's documentation proves nothing.
- *
- * TWO NUMBERS HERE WERE NOT PROVEN AT SIZE, and the design says so of the first: the 6px box (§3,
- * "the one number here that was not proven at size") and the 1px stroke, which the design does not
- * specify at all. If it reads as noise or vanishes at 1440, the named fallback is the board's
- * filled dot at reduced opacity -- `background: var(--identity); border: 0; opacity: .5` -- which
- * is this rule and nothing else.
- *
- * `DOOR_HIT` in marks.ts is 4 + 6 = 10. Change these two lengths and that constant together.
- *
- * `[data-door]` IS WHY THIS IS NOT ONE RING PER WRAPPER (defect found by looking, 2026-09-09). A
- * mark is not one element: `buildClassAt` merges every covering decoration's classes per offset,
- * so a whole-block mark with a narrower mark inside it arrives as three `.zthread` spans -- and a
- * bare `.zthread::after` painted a ring on each, two of them mid-sentence. CSS cannot express
- * "the last element carrying this class", so `marks.ts`'s `paintDoors` writes the attribute on
- * every commit and this rule reads it. Drop the attribute selector and the defect returns.
+ * SCOPED HERE, NOT FIXED IN `document.css`, which BOTH shells link: the classic page has a margin
+ * where the dotted anchor is how a card finds its prose, and PK-0's line vocabulary is still true
+ * there. This amends PK-0's "no colour fills at rest" for THIS page only, and §3B records the
+ * amendment rather than making it silently.
  */
 /*
- * ONLY A CONVERSATION IS UNDERLINED. `document.css`'s `#editor .zthread` dots any span carrying a
- * thread class, and a `zettel suggest` proposal keeps its mark after it is accepted -- so a
- * paragraph carrying two accepted suggestions read as one enormous conversation, when the only
- * conversation on it was three words long. `marks.ts`'s `paintDoors` writes `data-conversation`
- * on every fragment a real conversation covers; this removes the ink from the rest.
+ * THE THREE `:not()`s ARE A DEFECT FIX, NOT TIDINESS (found by looking, 2026-09-09).
  *
- * Scoped to this page, not fixed in `document.css`: that file is linked by BOTH shells, and the
- * classic page has a margin where an accepted proposal's mark is how you find the suggestion
- * again. Whether it should still be underlined THERE is a separate question, for the margin's own
- * design rather than a side effect of this one.
+ * A MARK AND A RECORD LINK CAN BE THE SAME ELEMENT. `packages/projection/src/segment.ts`'s
+ * `buildClassAt` merges every covering decoration's classes per offset, so `[[other]]` inside a
+ * discussed paragraph arrives as ONE span carrying `zthread zthread-<handle> record-link-dangling`
+ * -- not a link nested inside a mark. A bare `text-decoration: none` on `.zthread` therefore took
+ * the line off the LINK as well, and a record link with no line and no colour of its own is
+ * indistinguishable from prose. Measured on a real record before this rule existed: both links in
+ * the fixture resolved to `text-decoration-line: none`.
+ *
+ * So link spans are excluded, and keep whatever `document.css` gives them. What they get there is
+ * the MARK's dotted line rather than the link's own -- `#editor .zthread` (1,1,0) outranks a bare
+ * `.record-link-dangling` (0,1,0) -- which is a pre-existing collision on BOTH shells, unchanged
+ * by this slice and not this file's to fix: `document.css` is linked by the classic page too.
+ *
+ * AND THE SPECIFICITY IS LOAD-BEARING TWICE OVER. `:not(.x)` contributes `.x`'s own specificity,
+ * so this is (1,4,0) and beats `#editor .zthread` whatever the source order -- where a bare rule
+ * would win only because `zoom/main.ts` appends this stylesheet at runtime, and would silently
+ * lose the day anything links it statically.
+ *
+ * ONE RULE FOR BOTH KINDS OF MARK. A grounded conversation and an accepted `zettel suggest`
+ * proposal both lose the line here; only the first gets a ground back, below.
  */
-#editor .zthread:not([data-conversation]) { text-decoration: none; }
+#editor .zthread:not(.record-link):not(.record-link-dangling):not(.record-link-ambiguous) {
+  text-decoration: none;
+}
 
-#editor .zthread[data-door]::after {
-  content: "";
-  display: inline-block;
+/*
+ * 14% OF ALPHA, NOT 14% OF THE TOKEN -- and the arithmetic is why this is not `14%`.
+ * `--highlight` is defined in tokens.css as the amber ALREADY AT 30% alpha, which is exactly the
+ * 30% §3B calls "the full --highlight". So "14%" is a number on that same alpha scale, and
+ * reaching it means mixing 14/30 = 46.7% of a colour that is itself 30% opaque. Writing `14%`
+ * here would ship 4.2%, which at 1440 is indistinguishable from paper -- the mark would simply be
+ * gone, and no gate but the eye would say so.
+ *
+ * (The token's literal value is deliberately NOT quoted here: css-contract greps this file for a
+ * literal hue and does not strip comments, so quoting one would fail the contract from inside a
+ * comment explaining the contract.)
+ *
+ * `[data-conversation]` IS THE HOOK, and it is written by `marks.ts`'s `paintConversations` on
+ * every commit. `document.css`'s `.zthread` catches an accepted `zettel suggest` proposal too,
+ * and a proposal is not a conversation -- grounding one would say a discussion lives in text
+ * nobody is discussing.
+ */
+#editor .zthread[data-conversation] {
+  background: color-mix(in srgb, var(--highlight) 46.7%, transparent);
+}
+
+/*
+ * OWED HAS ONE HOME IN THE TEXT (§3B). Where the rest tint is `--highlight`, an owed passage takes
+ * `--obligation` at 12% -- the same idea in the page's debt hue. `--obligation` is opaque, so 12%
+ * here IS 12% of alpha and needs no conversion. The float's own dot is the only other owed marker
+ * on this page, exactly as §3's "one dot, one appearance" ruled.
+ */
+#editor .zthread[data-conversation][data-margin-owed] {
+  background: color-mix(in srgb, var(--obligation) 12%, transparent);
+}
+
+/*
+ * THE FULL HUE WHILE THE DOOR IS UP OVER IT. §3B rules the deepening for "the caret is in it and
+ * the float is up"; `door.ts` writes `data-door-open` whenever the door is raised for a passage,
+ * which is that case plus hover. The widening is deliberate and is the association: a paragraph
+ * carrying two marks raises a sheet naming one of them, and without the ground deepening the
+ * sheet points at neither.
+ *
+ * AFTER the owed rule, and equal in specificity to it, so a raised owed passage reads as raised.
+ */
+#editor .zthread[data-conversation][data-door-open] { background: var(--highlight); }
+
+/* ---- The floating passage door (passage-door design §3A, board 276-0) ---- */
+
+/*
+ * OUTSIDE `#editor`, AND THAT IS THE WHOLE MECHANISM (the same one `.zoom-float` above obeys).
+ * `packages/view-dom/src/reconcile.ts`'s `partitionChildren` sweeps any element inside a block's
+ * inline content that carries no `data-z*` attribute into `staleInlineNodes` and removes it, and
+ * its reference-skip fast path means a node-based door would SURVIVE on quiet paragraphs and
+ * vanish on edited ones. So this is `position: fixed` on `document.body`, placed by script.
+ *
+ * THE OUTER BOX IS THE BRIDGE, AND IT IS TRANSPARENT. `placeDoor` puts this box's BOTTOM edge on
+ * the mark's TOP edge with no gap at all; `padding-bottom` is what turns that into a visible 6px
+ * gap while keeping the pointer's path from the mark to the sheet CONTIGUOUS. A real gap would be
+ * a hover trap -- `pointerover` on the paragraph in between lowers the door before the pointer
+ * arrives, and a reader who found the door by hovering could never reach it.
+ *
+ * `z-index: 40` is the selection float's own layer, and the two can never both be up: that one
+ * shows on a RANGE and this one on a COLLAPSED caret (§3A). They are ordered by being disjoint,
+ * not by stacking.
+ */
+.zoom-door {
+  position: fixed;
+  z-index: 40;
+  padding-bottom: 6px;
+  background: none;
+  border: 0;
+}
+
+.zoom-door[hidden] { display: none; }
+
+/* The sheet: the selection float's dress, at the size §3A names. */
+.zoom-door-sheet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   box-sizing: border-box;
-  width: 7px;
-  height: 7px;
-  margin-left: 5px;
-  vertical-align: middle;
-  background: var(--identity);
+  padding: 5px 10px;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-sheet);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
   cursor: pointer;
+}
+
+.zoom-door-sheet:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* The author's disc, at the bar's size. `.zoom-disc` already owns everything but the size, and
+ * the door is chrome, so it takes the chrome size the top bar uses. */
+.zoom-door-sheet > .zoom-disc {
+  width: 22px;
+  height: 22px;
+}
+
+/* Identity names WHO; the count and the chevron are quieter than the name beside them. */
+.zoom-door-label { white-space: nowrap; }
+
+.zoom-door-chevron {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+/* The same 8px dot, the same hue and the same silence as the top bar's and a Level 1 row's: its
+ * sentence is its accessible name and its tooltip, never its text (spec §3). */
+.zoom-door-owed {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
 }
 
 /* ---- Level 2, the conversation (task 5, spec §5, board 1PH-0 / 1VN-0) ---- */

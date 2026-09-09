@@ -131,32 +131,38 @@ const quietPage = (page: Page): { assertQuiet(): void } => {
 };
 
 /**
- * Click a mark's DOOR -- the 7px filled dot `zoom.css` draws as `#editor .zthread::after`.
+ * Raise the passage door over a mark by putting a caret in it, and hand back its sheet.
  *
- * `locator.click()` CANNOT REACH IT. The door is a pseudo-element, so it is in no DOM and is never
- * an event target of its own; Playwright aims a locator click at the element's centre, which on a
- * `.zthread` span is the mark's own TEXT -- and since the passage-door slice that places a caret
- * and navigates nowhere, which is the whole point. Only a coordinate reaches the ring.
+ * THE DOOR IS A REAL ELEMENT NOW (passage-door design §3A), so unlike the 7px `::after` ring it
+ * replaced, a locator reaches it and no coordinate arithmetic is needed here at all. What IS
+ * needed is the raise: the door appears on a collapsed caret inside the mark, or on hover, and on
+ * nothing else -- so a scene that only located `.zoom-door-sheet` would be waiting for an element
+ * that is correctly hidden.
  *
- * THE LAST CLIENT RECT, NOT THE BOUNDING ONE, read exactly the way `marks.ts`'s `doorHit` reads
- * it: `::after` renders at the END of the content, so on a mark broken across lines it lives in
- * the last line fragment. `getBoundingClientRect()` would union the fragments and put the "door"
- * at the right edge of whichever line happened to be widest -- a strip of ordinary prose.
- *
- * `right - 3` is the middle of the 7px dot, not its edge. `doorHit` accepts the half-open band
- * `(right - DOOR_HIT, right]`, so probing the boundary itself would pass under a hit box that had
- * drifted a pixel; the interior is what actually says the door is where the paint is.
+ * `clickMarkText` is the raise, and it is the same gesture §2 made ordinary: a click on marked
+ * text places a caret exactly as it does in unmarked prose.
  */
-const clickDoor = async (page: Page, selector = "#editor .zthread"): Promise<void> => {
-  const at = await page.locator(selector).evaluate((el) => {
-    const rects = [...el.getClientRects()];
-    const last = rects[rects.length - 1]!;
-    return { x: last.right - 3, y: (last.top + last.bottom) / 2 };
-  });
-  await page.mouse.click(at.x, at.y);
+const raiseDoor = async (page: Page, selector = "#editor .zthread") => {
+  // LOWERED FIRST, AND THAT IS NOT CEREMONY. The door is ONE permanent element, so a scene that
+  // raises it over a second mark while it is still up over the first sees `toBeVisible()` pass
+  // instantly against the OLD sheet -- the new content lands a task later, when `selectionchange`
+  // fires. That read a stale door once already (2026-09-09, the owed-dot gate, which reported 0
+  // dots for a passage that has one). Clearing the Selection and moving the pointer off the text
+  // takes both raise conditions away, so the wait below is a real transition.
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await page.mouse.move(0, 0);
+  await expect(page.locator(".zoom-door")).toBeHidden();
+  await clickMarkText(page, selector);
+  await expect(page.locator(".zoom-door")).toBeVisible();
+  return page.locator(".zoom-door-sheet");
 };
 
-/** The middle of a mark's own TEXT -- far from the door, which is the last 10px of the last line. */
+/** Raise the door over a mark and walk through it. */
+const clickDoor = async (page: Page, selector = "#editor .zthread"): Promise<void> => {
+  await (await raiseDoor(page, selector)).click();
+};
+
+/** The middle of a mark's own TEXT. Since §2 that places a caret and navigates nowhere. */
 const clickMarkText = async (page: Page, selector = "#editor .zthread"): Promise<void> => {
   const box = (await page.locator(selector).boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -342,9 +348,9 @@ test("no anchor hovercard paints over the conversation, even with the pointer le
     // pointer at the mark's centre, so the pointer is left resting right where the reader clicked,
     // which is the reproduction reported live.
     await page.locator("#editor .zthread").hover();
-    // The DOOR opens the conversation now, and it sits inside the mark's own box, so the pointer
-    // is still left resting on the mark -- which is the reproduction. Hovering the mark's centre
-    // first is what raises the card on the classic shell.
+    // The DOOR opens the conversation now. The pointer is left resting on the mark for the whole
+    // gesture -- `clickMarkText` puts it there to place the caret -- which is the reproduction.
+    // Hovering the mark's centre first is what raises the card on the classic shell.
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#zoom-conversation")).toBeVisible();
@@ -827,7 +833,7 @@ test("clicking marked text places a caret, and typing lands in the document", as
   } finally { await session.stop(); }
 });
 
-test("the door after a mark opens its conversation; the mark's own text does not", async ({ page }, info) => {
+test("a caret in a mark raises the door, and the door -- not the text -- opens the conversation", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-door-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -838,28 +844,64 @@ test("the door after a mark opens its conversation; the mark's own text does not
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
 
-    // BOTH HALVES, IN ONE SCENE, because either alone is decorative: a door that opens proves
-    // nothing if the text opens too, and text that does not open proves nothing if the door is
-    // dead. Settled before it is read -- a negative behind a retrying matcher would simply wait
+    // AT REST THE DOOR IS DOWN. A door that were simply always up would satisfy every assertion
+    // below and would be a permanent sheet floating over the reader's prose.
+    await expect(page.locator(".zoom-door")).toBeHidden();
+
+    // THREE HALVES, IN ONE SCENE, because each alone is decorative: a door that rises proves
+    // nothing if the text also navigates, a text click that goes nowhere proves nothing if the
+    // door never appeared, and a door that opens proves nothing if it says the wrong thing.
+    // Settled before the negative is read -- a retrying matcher on "did not navigate" would wait
     // out the very navigation it claims did not happen.
-    await clickMarkText(page);
+    const sheet = await raiseDoor(page);
     await page.waitForTimeout(300);
     expect(new URL(page.url()).hash, "the mark's text is text").toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    // IT SAYS WHAT IS BEHIND IT (§3A): the author's disc, and who opened it.
+    await expect(sheet).toContainText(session.seat);
+    await expect(sheet.locator(".zoom-disc")).toHaveCount(1);
 
-    await clickDoor(page);
+    // AND THE GROUND UNDER IT DEEPENS TO THE FULL HUE (§3B). Only a browser can say this: the
+    // attribute landing (`door.test.ts`) and the rule existing (`css-contract`) are two halves
+    // that compose here and nowhere else -- a rule whose selector had drifted from the attribute
+    // would leave both of those green and the page unchanged. Found by a mutation that removed
+    // the attribute and left every browser scene passing, 2026-09-09.
+    const raisedGround = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>("#editor .zthread")!;
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--highlight)";
+      document.body.append(probe);
+      const full = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { open: el.dataset["doorOpen"], ground: getComputedStyle(el).backgroundColor, full };
+    });
+    expect(raisedGround.open, "the raised passage is hooked").toBe("");
+    expect(raisedGround.ground, "and the hook is what the ground reads").toBe(raisedGround.full);
+    await page.screenshot({ path: info.outputPath("zoom-door-raised.png") });
+
+    await sheet.click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#zoom-conversation")).toBeVisible();
     await expect(page.locator("#editor")).toBeHidden();
+    // AND THE DOOR DOES NOT OUTLIVE THE LEVEL IT OPENED. The caret stays exactly where the reader
+    // left it, in an `#editor` that is now hidden -- so a door watching only the Selection would
+    // hang in the viewport over the conversation it just opened.
+    await expect(page.locator(".zoom-door")).toBeHidden();
     await page.screenshot({ path: info.outputPath("zoom-door-opened.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
-// TWO ASSERTIONS, ONE FOR EACH HALF (design §3, §8), so neither can silently absorb the other.
-// This reads the PSEUDO-ELEMENT's computed style -- `getComputedStyle(el, "::after")` -- which is
-// the only way to see a door that is in no DOM, and the reason a DOM-only assertion here would be
-// decorative.
-test("the door is identical owed and not owed, while the underline is not", async ({ page }, info) => {
+// DEBT HAS TWO HOMES AND THEY ARE ONE SENTENCE (design §3B): the GROUND under the passage, and
+// the door's own dot. Both halves are asserted here because they fail independently -- a ground
+// that stopped changing would leave debt said only on a sheet the reader has to raise first, and a
+// dot that stopped appearing would leave it said only in a tint the reader has to compare against
+// another paragraph to notice.
+//
+// AND THE SHEET ITSELF MUST NOT CHANGE. That is §3's "one dot, one appearance", carried forward:
+// the door is the same raised sheet either way, and the dot is what is added to it. A sheet that
+// also turned --obligation would give debt a third home two pixels from the second.
+test("debt shows in the ground and in the door's dot, and nowhere else", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-door-owed-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -873,47 +915,84 @@ test("the door is identical owed and not owed, while the underline is not", asyn
     await expect(page.locator("#editor .zthread")).toHaveCount(2);
     await expect.poll(() => page.locator("#editor .zthread[data-margin-owed]").count()).toBe(1);
 
-    const read = (wantOwed: boolean) => page.evaluate((owed) => {
-      const el = [...document.querySelectorAll("#editor .zthread")]
-        .find((n) => ((n as HTMLElement).dataset["marginOwed"] !== undefined) === owed)!;
-      const door = getComputedStyle(el, "::after");
-      const text = getComputedStyle(el);
-      return {
-        door: [door.content, door.borderTopColor, door.borderTopWidth, door.width, door.height,
-          door.marginLeft, door.borderTopLeftRadius].join("|"),
-        underline: text.textDecorationColor,
+    // THE GROUND. Read as the resolved background, and compared against the two mixes zoom.css
+    // actually ships rather than against each other alone: two marks painting NOTHING would
+    // differ from nobody and agree with everybody.
+    const grounds = await page.evaluate(() => {
+      const of = (owed: boolean) => {
+        const el = [...document.querySelectorAll("#editor .zthread")]
+          .find((n) => ((n as HTMLElement).dataset["marginOwed"] !== undefined) === owed)!;
+        return getComputedStyle(el).backgroundColor;
       };
-    }, wantOwed);
+      const expected = (color: string): string => {
+        const probe = document.createElement("span");
+        probe.style.backgroundColor = color;
+        document.body.append(probe);
+        const resolved = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return resolved;
+      };
+      return {
+        rest: of(false),
+        owed: of(true),
+        restWant: expected("color-mix(in srgb, var(--highlight) 46.7%, transparent)"),
+        owedWant: expected("color-mix(in srgb, var(--obligation) 12%, transparent)"),
+        paper: expected("transparent"),
+      };
+    });
+    expect(grounds.rest, "a discussed passage is grounded, not underlined").toBe(grounds.restWant);
+    expect(grounds.rest, "and the ground is really painted").not.toBe(grounds.paper);
+    expect(grounds.owed, "an owed passage takes the debt hue").toBe(grounds.owedWant);
+    expect(grounds.owed).not.toBe(grounds.rest);
 
-    const plain = await read(false);
-    const owing = await read(true);
-    // The door is really there before it is compared: two marks with no `::after` at all would
-    // agree perfectly, and that agreement would mean nothing.
-    expect(plain.door, "the door is painted").toContain("7px|7px");
-    expect(owing.door, "the door never changes").toBe(plain.door);
-    expect(owing.underline, "the underline is where debt is said").not.toBe(plain.underline);
+    // AND THE UNDERLINE IS GONE FROM BOTH. §3B retires it because the line vocabulary is spent on
+    // link states -- a conversation and a dangling record link were the SAME dotted 1px rule.
+    expect(await page.locator("#editor .zthread >> nth=0")
+      .evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("none");
+
+    // THE DOT, on the door raised over each of them in turn.
+    const doorOver = async (owed: boolean) => {
+      const index = await page.evaluate((want) => [...document.querySelectorAll("#editor .zthread")]
+        .findIndex((n) => ((n as HTMLElement).dataset["marginOwed"] !== undefined) === want), owed);
+      await raiseDoor(page, `#editor .zthread >> nth=${index}`);
+      return page.evaluate(() => {
+        const sheet = document.querySelector<HTMLElement>(".zoom-door-sheet")!;
+        const style = getComputedStyle(sheet);
+        return {
+          dots: sheet.querySelectorAll(".zoom-door-owed").length,
+          dress: [style.backgroundColor, style.borderTopColor, style.borderTopWidth,
+            style.borderTopLeftRadius, style.boxShadow, style.color].join("|"),
+        };
+      });
+    };
+    const plainDoor = await doorOver(false);
+    const owingDoor = await doorOver(true);
+    expect(plainDoor.dots, "no debt, no dot").toBe(0);
+    expect(owingDoor.dots, "one dot, once").toBe(1);
+    expect(owingDoor.dress, "the sheet is the same sheet either way").toBe(plainDoor.dress);
     await page.screenshot({ path: info.outputPath("zoom-door-owed-and-not.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
-// ONE DOOR PER PASSAGE, ON THE SHAPE THAT BROKE IT (defect found by looking at the live record,
-// 2026-09-09). A paragraph carrying a whole-block mark AND a narrower mark inside it: view-dom
-// splits the covering mark into three wrapper spans (packages/projection/src/segment.ts merges
-// every covering decoration's classNames per OFFSET, and render.ts opens one span per distinct
-// merged class string), and the door rule painted an `::after` on every one of them -- so a ring
-// appeared mid-sentence, twice, where no passage ends.
+// THE SHAPE THAT BROKE THE OLD DOOR, NOW ANSWERED BY THE DOOR LEAVING THE TEXT. A paragraph
+// carrying a whole-block mark AND a narrower mark inside it: view-dom splits the covering mark
+// into three wrapper spans (`packages/projection/src/segment.ts` merges every covering
+// decoration's classNames per OFFSET, and `render.ts` opens one span per distinct merged class
+// string). The `::after` ring painted on every one of them, so a dot appeared mid-sentence twice,
+// where no passage ends. §3A removes the class of defect rather than the instance: there is one
+// door on the page at any time, it is not in the line, and it is positioned against the passage's
+// FIRST rect.
 //
 // THIS SHAPE CANNOT BE BUILT IN JSDOM AND IT CANNOT BE BUILT FROM THE CLI. `zettel comment`
 // anchors a whole block, so the nested mark is minted the way a reader mints one: select the
-// phrase, press Ask. Every fixture in the passage-door slice used single-fragment marks, which is
-// exactly why nothing caught this.
+// phrase, press Ask.
 //
-// FOUR THINGS ARE ASSERTED AND EACH ONE FAILS DIFFERENTLY. The attribute alone would be
-// decorative (a marker nothing paints from), the paint alone would not say WHICH fragment, the
-// hit box alone would not say what the reader sees, and the two live doors are what stop a fix
-// that simply deletes rings until the count is right.
-test("a covering mark split by a nested one paints one door per passage, not one per fragment", async ({ page }, info) => {
+// FOUR THINGS ARE ASSERTED AND EACH FAILS DIFFERENTLY: every fragment is grounded (the tint must
+// not stop at a seam that is not a passage boundary), exactly one door exists however many
+// fragments there are, the door aligns to the passage's start rather than to the fragment the
+// caret is in, and each fragment's door names and reaches its own destination.
+test("a covering mark split by a nested one grounds every fragment and raises one door", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-door-fragments-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -934,58 +1013,74 @@ test("a covering mark split by a nested one paints one door per passage, not one
     const fragments = await page.evaluate(() => [...document.querySelectorAll("#editor .zthread")]
       .map((el) => ({
         text: el.textContent ?? "",
-        marked: (el as HTMLElement).dataset["door"] !== undefined,
-        // The pseudo-element is in no DOM, so this is the only way to see whether a ring is
-        // actually painted. `auto` is what a `::after` with no `content` reports.
-        ring: getComputedStyle(el, "::after").width,
+        grounded: (el as HTMLElement).dataset["conversation"] !== undefined,
+        // The retired marker. Asserted absent rather than assumed: a painter that still wrote it
+        // would leave a reader with no way to tell it had stopped meaning anything.
+        door: (el as HTMLElement).dataset["door"],
       })));
     expect(fragments.map((f) => f.text), "the covering mark is split in three")
       .toEqual(["Insulin is a ", "peptide hormone", " worth discussing."]);
-    // The nested mark's passage ends at "hormone" -- mid-sentence, and correctly so (design §3
-    // draws exactly this: `peptide hormone ○`). The covering mark's passage ends at the
-    // paragraph. NOTHING ends after "Insulin is a ".
-    expect(fragments.map((f) => f.ring), "one ring per passage, not per fragment")
-      .toEqual(["auto", "7px", "7px"]);
-    expect(fragments.map((f) => f.marked), "and the marker attribute is what the paint reads")
-      .toEqual([false, true, true]);
+    expect(fragments.map((f) => f.grounded), "a conversation grounds every fragment it covers")
+      .toEqual([true, true, true]);
+    expect(fragments.map((f) => f.door), "and nothing marks a last fragment any more")
+      .toEqual([undefined, undefined, undefined]);
 
-    // AND THE HIT BOX WENT WITH THE PAINT. A door is 10px of geometry, not a DOM node, so a
-    // fragment that no longer paints a ring must no longer navigate either -- otherwise the last
-    // ten pixels of "Insulin is a " are a strip of ordinary prose that zooms.
-    await clickDoor(page, "#editor .zthread >> nth=0");
-    await page.waitForTimeout(300);
-    expect(new URL(page.url()).hash, "a fragment with no door is not a door").toMatch(/^#?$/);
+    // ONE DOOR, AND ONE ONLY. The element is permanent (built at mount, hidden at rest), so this
+    // counts the element rather than the paint -- three fragments must not grow three sheets.
+    await raiseDoor(page, "#editor .zthread >> nth=2");
+    await expect(page.locator(".zoom-door")).toHaveCount(1);
 
-    // BOTH SURVIVING DOORS STILL OPEN. The nested fragment carries two threads, so it opens the
-    // passage; the last fragment carries only the covering one, so it opens that conversation.
-    await clickDoor(page, "#editor .zthread >> nth=2");
+    // LEFT-ALIGNED TO WHERE THE PASSAGE BEGINS, not to the fragment the caret happens to sit in.
+    // The caret is in the LAST fragment; the covering conversation starts at the paragraph.
+    const aligned = await page.evaluate(() => {
+      const first = document.querySelectorAll("#editor .zthread")[0]!.getClientRects()[0]!;
+      const door = document.querySelector(".zoom-door")!.getBoundingClientRect();
+      return { drift: Math.round(door.left - first.left), above: Math.round(first.top - door.bottom) };
+    });
+    expect(Math.abs(aligned.drift), `door left vs passage left: ${aligned.drift}px`)
+      .toBeLessThanOrEqual(1);
+    // AND ITS BOX TOUCHES THE MARK, which is what a hovering pointer has to cross. The visible gap
+    // is the box's own transparent padding, so the box itself must not leave one.
+    expect(Math.abs(aligned.above), `door bottom vs mark top: ${aligned.above}px`)
+      .toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath("zoom-one-door-per-passage.png") });
+
+    // EACH FRAGMENT'S DOOR NAMES AND REACHES ITS OWN DESTINATION. The middle fragment carries two
+    // conversations, so it says so and stops at Level 1; the outer two carry only the covering
+    // one, so they name its author and open it directly.
+    await expect(page.locator(".zoom-door-sheet")).toContainText(session.seat);
+    await page.locator(".zoom-door-sheet").click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${covering}`);
     await page.keyboard.press("Escape");
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
 
-    await clickDoor(page, "#editor .zthread >> nth=1");
+    await raiseDoor(page, "#editor .zthread >> nth=1");
+    await expect(page.locator(".zoom-door-sheet")).toContainText("2 conversations");
+    await page.locator(".zoom-door-sheet").click();
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#p\/.+/);
-    await page.screenshot({ path: info.outputPath("zoom-one-door-per-passage.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
-// RULED BY THE OWNER, 2026-09-08. A bare Enter is a paragraph split -- a mark's text is text first
-// (design §2), so it cannot also be navigation -- and Cmd/Ctrl+Enter keeps the door on the
-// keyboard from exactly where the caret already is, which a pseudo-element can never offer:
-// `::after` is not focusable, not tabbable, and not activatable by a key.
+// A BARE ENTER IS A PARAGRAPH SPLIT (design §2), AND THAT RULE OUTLIVED ITS OTHER HALF.
 //
-// BOTH HALVES ARE GATED HERE, and the pairing is the point. "Enter did not navigate" passes just
-// as well when Enter was swallowed entirely -- which would be a worse defect than the one this
-// replaced, and invisible from the address bar. The paragraph count is what tells them apart.
-test("Cmd/Ctrl+Enter opens the conversation from a caret in a mark; a bare Enter splits the paragraph", async ({ page }, info) => {
+// Until §3A this scene had a partner: `Cmd/Ctrl+Enter` was the keyboard door, and both halves were
+// gated together so neither could silently absorb the other. The modifier is retired -- it existed
+// only because `::after` is not focusable, not tabbable and not activatable by a key, and the door
+// is a real <button> now. What survives is the half that was never about the door: marked text is
+// text first, so Enter in it must split the paragraph and must not be consumed.
+//
+// "ENTER DID NOT NAVIGATE" PASSES JUST AS WELL WHEN ENTER WAS SWALLOWED ENTIRELY, which would be a
+// worse defect than the one §2 fixed and invisible from the address bar. The paragraph count is
+// what tells them apart, so it is the assertion, not the hash.
+test("a bare Enter in marked text splits the paragraph, and is not a door", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-mark-enter-", seat: "agent" });
   const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const PROSE = "Insulin is a peptide hormone worth discussing.";
     expect(append(session, PROSE)).toBe(1);
-    const thread = comment(session, handleFor(session, PROSE), "What does this mean?");
+    comment(session, handleFor(session, PROSE), "What does this mean?");
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
     // COUNTED RELATIVE, NEVER ABSOLUTE: a record is born holding an empty block, so an appended
@@ -994,28 +1089,13 @@ test("Cmd/Ctrl+Enter opens the conversation from a caret in a mark; a bare Enter
     const paragraphs = await page.locator("#editor > p").count();
     expect(paragraphs).toBeGreaterThan(0);
 
-    // THE MODIFIED ENTER IS THE DOOR. `ControlOrMeta` rather than `Meta`: the handler accepts
-    // either, and so does every machine this suite runs on.
-    await clickMarkText(page);
-    await page.keyboard.press("ControlOrMeta+Enter");
-    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
-    await expect(page.locator("#zoom-conversation")).toBeVisible();
-    await page.screenshot({ path: info.outputPath("zoom-mark-modified-enter.png") });
-
-    // AND IT DID NOT ALSO SPLIT: the handler preventDefaults on success, so the paragraph the
-    // caret was sitting in is still one paragraph when the reader comes back.
-    await page.keyboard.press("Escape");
-    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
-    await expect(page.locator("#editor")).toBeVisible();
-    await expect(page.locator("#editor > p")).toHaveCount(paragraphs);
-
-    // A BARE ENTER IS A PARAGRAPH SPLIT, exactly as it is in unmarked prose.
     await clickMarkText(page);
     await page.keyboard.press("Enter");
     await expect(page.locator("#editor > p")).toHaveCount(paragraphs + 1);
     await page.waitForTimeout(300);
     expect(new URL(page.url()).hash, "a bare Enter in marked text is not a door").toMatch(/^#?$/);
     await expect(page.locator("#editor")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("zoom-mark-bare-enter.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
@@ -1050,14 +1130,31 @@ test("clicking a mark on the reading page does not wash it amber, while the clas
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const PROSE = "Insulin is a peptide hormone worth discussing.";
-    expect(append(session, PROSE)).toBe(1);
+    // A SECOND, UNDISCUSSED PARAGRAPH, because this scene needs somewhere to put the caret that is
+    // not a mark: the door's own raise deepens the ground it stands over (`data-door-open`), so
+    // reading the resting ground with the caret still inside the mark reads the door's deepening
+    // and calls it a wash. The record's born-empty first block cannot serve -- it has no box.
+    expect(append(session, `${PROSE}\n\nA second paragraph nobody has discussed.`)).toBe(2);
     comment(session, handleFor(session, PROSE), "What does this mean?");
 
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
     const wash = () => page.locator("#editor .zthread")
       .evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(await wash(), "nothing is washed before the click").toBe("rgba(0, 0, 0, 0)");
+    // THE BASELINE IS THE GROUND, NOT PAPER (design §3B). Until 0.92 a mark on this page carried
+    // no background at all, so "washed" and "not washed" were "amber" and "transparent". The mark
+    // is a ground now, so the comparison has to be against the RESTING ground -- a scene that
+    // still expected paper here would go red for the ground and never look at the wash, which is
+    // its actual subject.
+    const resting = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "color-mix(in srgb, var(--highlight) 46.7%, transparent)";
+      document.body.append(probe);
+      const value = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return value;
+    });
+    expect(await wash(), "a discussed passage rests on its ground").toBe(resting);
 
     await clickMarkText(page);
     // SETTLED, NOT POLLED: a retrying matcher on a negative waits out the very paint it claims did
@@ -1074,7 +1171,15 @@ test("clicking a mark on the reading page does not wash it amber, while the clas
     }), "the caret must be inside the mark").toBe(true);
     await expect(page.locator("#editor .zthread-active"), "no cards here, so no open-card wash")
       .toHaveCount(0);
-    expect(await wash(), "the mark keeps the paper behind it").toBe("rgba(0, 0, 0, 0)");
+    // AND THE GROUND DID NOT DEEPEN TO THE OPEN-CARD AMBER. The door's own raise DOES deepen it
+    // (`data-door-open`), and that is a different fact with a different hook -- so this is read
+    // with the caret parked in unmarked prose, where neither the wash nor the door has any claim
+    // on the mark and the ground must be exactly its resting value.
+    await page.locator("#editor > p", { hasText: "A second paragraph nobody has discussed." })
+      .click();
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(300);
+    expect(await wash(), "the mark keeps its resting ground and nothing more").toBe(resting);
     await page.screenshot({ path: info.outputPath("zoom-no-active-wash.png") });
 
     // AND THE CLASSIC SHELL KEEPS IT. Same record, same seat, no `?view=zoom`: the margin is real
@@ -1229,6 +1334,162 @@ test("Escape still climbs a level with a caret left in marked text, and the comp
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
     await expect(page.locator("#editor")).toBeVisible();
     await page.screenshot({ path: info.outputPath("zoom-escape-with-caret.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// ---------------------------------------------------------------------------------------------
+// THE FLOATING DOOR (passage-door design §3A/§3B). Three scenes about states no unit test can
+// decide: a real pointer travelling between two elements, two transients that must never be up at
+// once, and a key this page's four other listeners already argue over.
+// ---------------------------------------------------------------------------------------------
+
+// HOVER IS THE OTHER RAISE (§3A), and it is the one that needs a real pointer. The door and the
+// mark are different elements, so a pointer crossing between them fires a leave on the first
+// before an enter on the second -- and the door is positioned so the two boxes TOUCH, with the
+// visible gap made of the door's own transparent padding, precisely so that crossing never lands
+// on the paragraph in between. jsdom can assert the handler's logic; only a browser can assert
+// that the geometry lets a reader reach the sheet at all.
+test("hovering a mark raises the door, and the pointer can travel into it without losing it", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-hover-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, "A first paragraph nobody has discussed.\n\n" + PROSE)).toBe(2);
+    const thread = comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    await expect(page.locator(".zoom-door")).toBeHidden();
+
+    // NO CARET AT ALL -- `hover()` moves the pointer and nothing else, so this is the hover raise
+    // on its own. A scene that clicked first would be re-testing the caret raise.
+    await page.locator("#editor .zthread").hover();
+    await expect(page.locator(".zoom-door")).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()?.isCollapsed === true
+      && window.getSelection()?.anchorNode !== null
+      && (window.getSelection()!.anchorNode as Node).parentElement?.closest(".zthread") != null),
+      "no caret was placed: this is hover alone").toBe(false);
+    await page.screenshot({ path: info.outputPath("zoom-door-hover.png") });
+
+    // THE JOURNEY, IN REAL STEPS. `mouse.move` with steps interpolates, so every intermediate
+    // point is delivered as a real `pointerover` -- which is exactly what a gap between the two
+    // boxes would break, and what a `hover()` teleport would hide.
+    const to = await page.locator(".zoom-door-sheet").boundingBox();
+    await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 });
+    await expect(page.locator(".zoom-door"), "the door survives the pointer reaching it")
+      .toBeVisible();
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+
+    // AND HOVERING UNMARKED PROSE LOWERS IT AGAIN. Settled, not polled: a retrying matcher on a
+    // hidden element would wait out a door that was on its way down for some other reason.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await page.locator("#editor > p").first().hover();
+    await page.waitForTimeout(300);
+    expect(await page.locator(".zoom-door").evaluate((el) => (el as HTMLElement).hidden),
+      "unmarked prose has no door").toBe(true);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// THE TWO FLOATS ARE DISJOINT BY CONSTRUCTION, NOT BY Z-INDEX (§3A). The selection float shows on
+// a RANGE; the door shows on a COLLAPSED caret; a selection is never a caret. This asserts the
+// state machine rather than the stacking: at every step exactly one of the two is up, and the
+// transition between them is a real drag and a real click, because that is the only thing that
+// moves a browser's Selection between those two states.
+//
+// A Z-INDEX GATE WOULD NOT CATCH THE DEFECT THIS PREVENTS. If the door ever raised on a range, the
+// two sheets would both be correct-looking, both painted, and one would sit on top of the other --
+// which reads as a bug in the LOSER's placement, not as a raise-condition error. Counting them is
+// what names the real fault.
+test("the selection float and the passage door are never up at the same time", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-disjoint-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    const up = () => page.evaluate(() => ({
+      float: document.querySelector<HTMLElement>(".zoom-float")?.hidden === false,
+      door: document.querySelector<HTMLElement>(".zoom-door")?.hidden === false,
+    }));
+    expect(await up(), "at rest neither is up").toEqual({ float: false, door: false });
+
+    // A CARET IN THE MARK: the door, and only the door.
+    await clickMarkText(page);
+    await expect(page.locator(".zoom-door")).toBeVisible();
+    expect(await up(), "a caret is the door's state alone").toEqual({ float: false, door: true });
+    await page.screenshot({ path: info.outputPath("zoom-door-caret-only.png") });
+
+    // A RANGE OVER THE VERY SAME MARK: the selection float, and only the selection float. The
+    // pointer ends the drag resting ON the mark, so a door that also watched hover would be up
+    // here too -- which is the collision this rules out.
+    await selectPhrase(page, "peptide hormone");
+    await expect(page.locator(".zoom-float")).toBeVisible();
+    expect(await up(), "a selection is the float's state alone").toEqual({ float: true, door: false });
+    await page.screenshot({ path: info.outputPath("zoom-float-range-only.png") });
+
+    // AND BACK. Collapsing the selection inside the mark returns the door and dismisses the float.
+    await clickMarkText(page);
+    await expect(page.locator(".zoom-door")).toBeVisible();
+    expect(await up(), "collapsing hands the state back").toEqual({ float: false, door: true });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// ESCAPE IS NOT THE DOOR'S KEY, AND THE ABSENCE OF A LISTENER IS THE DECISION (§3A, W9).
+//
+// This page runs a four-party Escape handshake -- `select.ts` (document, CAPTURE), the composer's
+// textarea (bubble), `main.ts`'s level router (document, bubble) and `links.ts:315` (the editor
+// host, CAPTURE). Two of those four are on `document`, and a silent ordering bug shipped here
+// once already. W9 dismisses one LAYER per press, innermost first, and a layer is something the
+// reader is acting INSIDE: a composer holding an unsent draft, a float holding a pending command.
+// This door holds nothing. It is raised by where the caret and the pointer are, and it leaves the
+// moment either moves -- its own raise condition inverted, rather than a dismissal to ask for.
+//
+// AND TAKING ESCAPE WOULD COST SOMETHING REAL, which is what this scene measures. §2 made a caret
+// in marked text ORDINARY, so a reader who has just clicked a discussed sentence is in exactly the
+// state that raises this door. A listener here would eat their first Escape: climbing out of a
+// passage would take two presses in marked text and one everywhere else.
+//
+// A WEAKER GATE -- "the level still changed" -- WOULD PASS UNDER A LISTENER that closed the door
+// WITHOUT calling preventDefault, and that door would still be wrong: it would vanish under a key
+// that means "go up", leaving nothing to click on the way back. Both halves are read.
+test("Escape belongs to the levels, not to the door: the door is not a layer", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-escape-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+
+    // AT LEVEL 0 THE DOOR STAYS UP. `router.up()` returns false at the document, so nothing else
+    // on the page answers this key -- which makes it the clean read of whether the door does.
+    await raiseDoor(page);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    expect(await page.locator(".zoom-door").evaluate((el) => (el as HTMLElement).hidden),
+      "a hover/caret transient is not a layer Escape dismisses").toBe(false);
+    expect(new URL(page.url()).hash).toMatch(/^#?$/);
+    await page.screenshot({ path: info.outputPath("zoom-door-survives-escape.png") });
+
+    // AND AT LEVEL 2, WHERE THE KEY HAS SOMEWHERE TO GO, THE FIRST PRESS IS STILL THE ROUTER'S.
+    // The caret is left in the mark by the raise, so this is precisely the state a fifth listener
+    // would have stolen: one press, one level.
+    await page.locator(".zoom-door-sheet").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
