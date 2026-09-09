@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.6
+
+- **Only a conversation is underlined on the reading page.** An accepted `zettel suggest` proposal
+  keeps its mark on the text forever, and the dotted underline fires on any thread mark — so a
+  paragraph carrying two accepted suggestions read as one conversation eight lines long, when the
+  only conversation on it was three words. The classic editor is unchanged: there the mark is how
+  you find a suggestion again in the margin.
+
 ## 0.91.5
 
 - **A suggested edit no longer routes the door either.** 0.91.4 taught the passage level that a

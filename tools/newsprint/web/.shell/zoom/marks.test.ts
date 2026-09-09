@@ -273,6 +273,15 @@ test("a proposal on the span gets no door and does not route to the passage leve
   ]);
   expect(doors(onlyProposal.spans), "a proposal alone is not a conversation").toEqual([false]);
   expect(destinationFor(withProposal, [suggestion.handle])).toBeNull();
+
+  // AND THE INK. `document.css` underlines any span carrying a thread class, so a proposal-only
+  // fragment stayed dotted -- the whole Overview paragraph read as one conversation. The
+  // `data-conversation` attribute is what `zoom.css` reads to take the ink back off; asserted
+  // separately from the door because a fragment can carry one and not the other (a conversation
+  // underlines EVERY fragment it covers, and gets a door on the last alone).
+  expect(onlyProposal.spans[0]!.dataset["conversation"], "a proposal is not underlined here")
+    .toBeUndefined();
+  expect(spans[0]!.dataset["conversation"], "a real conversation still is").toBe("");
 });
 
 test("two overlapping marks put doors at their own ends, not at every change of thread-set", () => {

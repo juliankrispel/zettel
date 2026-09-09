@@ -158,13 +158,26 @@ export const paintDoors = (editorHost: HTMLElement, doc: Doc): void => {
   for (const stale of editorHost.querySelectorAll<HTMLElement>("[data-door]")) {
     delete stale.dataset["door"];
   }
+  for (const stale of editorHost.querySelectorAll<HTMLElement>("[data-conversation]")) {
+    delete stale.dataset["conversation"];
+  }
   const open = openThreads(doc);
   const lastFragment = new Map<string, HTMLElement>();
   // `querySelectorAll` answers in document order, which is what makes "last" mean "at the end of
   // the passage" rather than "whichever the walk happened to reach last".
   for (const fragment of editorHost.querySelectorAll<HTMLElement>(`.${THREAD_CLASS}`)) {
     for (const handle of anchorHandles(fragment)) {
-      if (open.has(handle)) lastFragment.set(handle, fragment);
+      if (!open.has(handle)) continue;
+      lastFragment.set(handle, fragment);
+      // AND THE UNDERLINE, WHICH IS A SEPARATE QUESTION FROM THE DOOR (found by looking,
+      // 2026-09-09). `document.css`'s `#editor .zthread` underlines any span carrying a thread
+      // class, and an accepted `zettel suggest` proposal keeps its mark forever -- so Insulin's
+      // Overview paragraph was dotted end to end, saying "a conversation lives here" for two
+      // suggestions that are not conversations, while only "peptide hormone" actually was one.
+      //
+      // Marked per FRAGMENT, not per passage: a conversation underlines every fragment it covers,
+      // where the door goes on the last alone. That is why this cannot reuse `data-door`.
+      fragment.dataset["conversation"] = "";
     }
   }
   for (const fragment of lastFragment.values()) fragment.dataset["door"] = "";
