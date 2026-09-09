@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.5
+
+- **A suggested edit no longer routes the door either.** 0.91.4 taught the passage level that a
+  proposal is not a conversation, but left the door counting them — so a paragraph with two
+  accepted suggestions and one real thread sent you to a passage level listing exactly one row,
+  addressed by a proposal's handle. The door, the level decision and the list now read one set.
+
 ## 0.91.4
 
 - **A suggested edit is no longer listed as a conversation.** `zettel suggest` mints a thread, and

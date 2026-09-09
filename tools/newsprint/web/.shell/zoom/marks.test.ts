@@ -6,7 +6,7 @@
 // test even when the geometry it consumes can only be trusted in a browser.
 import { afterEach, expect, test, vi } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
-import { buildComment } from "@zettel/marginalia";
+import { buildComment, buildSuggestion, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { THREAD_CLASS, classFor } from "../../thread-class.ts";
 import { DOOR_HIT, anchorHandles, bindMarks, destinationFor, doorHit, paintDoors } from "./marks.ts";
@@ -245,6 +245,36 @@ test("the door goes on the last fragment of each mark, never on the ones in the 
 // here: fragment 1's set {T1} is unique among the three, so it would be "the last fragment of its
 // group" and would keep a ring in the middle of T1's own mark. Only "the last fragment of each
 // THREAD" survives both shapes.
+// FOUND BY WALKING THE LIVE PAGE, 2026-09-09. `passage.ts` had learned that a `zettel suggest`
+// thread is not a conversation; this file had not. On Insulin's Overview paragraph the span
+// carried two accepted proposals plus one real thread, so the door counted three, routed to
+// Level 1 ("two or more"), and Level 1 rendered a list of ONE -- addressed, moreover, by a
+// PROPOSAL's handle. Both halves are asserted here because they fail independently: a proposal
+// must get no door, and must not be counted toward the level decision.
+test("a proposal on the span gets no door and does not route to the passage level", () => {
+  const { current, first } = seeded();
+  const nik = createAllocator("nik", 900);
+  const suggestion = buildSuggestion(current, nik.agent, nik, 0, 10, "a DISCUSSED sentence".slice(0, 10));
+  const withProposal = apply(current, suggestion.txn);
+  // The proposal is genuinely live and genuinely on this span -- otherwise both assertions below
+  // would hold for a handle that is nowhere at all.
+  expect(readThreads(withProposal).map((t) => t.handle)).toContain(suggestion.handle);
+
+  const { spans } = markSpans(withProposal, [
+    { classes: `${classFor(first)} ${token(suggestion.handle)}`, rects: [rect(100, 120, 300)] },
+  ]);
+  expect(doors(spans), "the fragment still carries a door, for the real conversation").toEqual([true]);
+  // ONE conversation on the span, so the door opens it directly rather than stopping at a list.
+  expect(destinationFor(withProposal, [first, suggestion.handle]))
+    .toEqual({ kind: "conversation", handle: first });
+  // And a span carrying ONLY proposals is not a door at all.
+  const onlyProposal = markSpans(withProposal, [
+    { classes: `zthread ${token(suggestion.handle)}`, rects: [rect(100, 120, 300)] },
+  ]);
+  expect(doors(onlyProposal.spans), "a proposal alone is not a conversation").toEqual([false]);
+  expect(destinationFor(withProposal, [suggestion.handle])).toBeNull();
+});
+
 test("two overlapping marks put doors at their own ends, not at every change of thread-set", () => {
   const { current, first, second } = seeded();
   const { spans } = markSpans(current, [
