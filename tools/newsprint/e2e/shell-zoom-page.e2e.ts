@@ -131,7 +131,7 @@ const quietPage = (page: Page): { assertQuiet(): void } => {
 };
 
 /**
- * Click a mark's DOOR -- the 6px ring `zoom.css` draws as `#editor .zthread::after`.
+ * Click a mark's DOOR -- the 7px filled dot `zoom.css` draws as `#editor .zthread::after`.
  *
  * `locator.click()` CANNOT REACH IT. The door is a pseudo-element, so it is in no DOM and is never
  * an event target of its own; Playwright aims a locator click at the element's centre, which on a
@@ -143,7 +143,7 @@ const quietPage = (page: Page): { assertQuiet(): void } => {
  * the last line fragment. `getBoundingClientRect()` would union the fragments and put the "door"
  * at the right edge of whichever line happened to be widest -- a strip of ordinary prose.
  *
- * `right - 3` is the middle of the 6px ring, not its edge. `doorHit` accepts the half-open band
+ * `right - 3` is the middle of the 7px dot, not its edge. `doorHit` accepts the half-open band
  * `(right - DOOR_HIT, right]`, so probing the boundary itself would pass under a hit box that had
  * drifted a pixel; the interior is what actually says the door is where the paint is.
  */
@@ -779,7 +779,7 @@ test("the classic shell is untouched without ?view=zoom", async ({ page }) => {
 // ---------------------------------------------------------------------------------------------
 // THE PASSAGE DOOR (design §1-§5). Five scenes, and every one of them is here rather than in a
 // unit test because jsdom has no layout: there is no caret to place, no client rect to measure a
-// 6px pseudo-element against, and no real listener ordering for Escape to be decided by.
+// 7px pseudo-element against, and no real listener ordering for Escape to be decided by.
 // ---------------------------------------------------------------------------------------------
 
 // THE DEFECT THIS SLICE FIXES (passage-door design §1). Clicking marked text used to zoom, so it
@@ -889,7 +889,7 @@ test("the door is identical owed and not owed, while the underline is not", asyn
     const owing = await read(true);
     // The door is really there before it is compared: two marks with no `::after` at all would
     // agree perfectly, and that agreement would mean nothing.
-    expect(plain.door, "the door is painted").toContain("6px|6px");
+    expect(plain.door, "the door is painted").toContain("7px|7px");
     expect(owing.door, "the door never changes").toBe(plain.door);
     expect(owing.underline, "the underline is where debt is said").not.toBe(plain.underline);
     await page.screenshot({ path: info.outputPath("zoom-door-owed-and-not.png") });
@@ -945,7 +945,7 @@ test("a covering mark split by a nested one paints one door per passage, not one
     // draws exactly this: `peptide hormone ○`). The covering mark's passage ends at the
     // paragraph. NOTHING ends after "Insulin is a ".
     expect(fragments.map((f) => f.ring), "one ring per passage, not per fragment")
-      .toEqual(["auto", "6px", "6px"]);
+      .toEqual(["auto", "7px", "7px"]);
     expect(fragments.map((f) => f.marked), "and the marker attribute is what the paint reads")
       .toEqual([false, true, true]);
 

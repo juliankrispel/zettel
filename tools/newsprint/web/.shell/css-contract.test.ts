@@ -797,16 +797,25 @@ test("the door is a pseudo-element on the mark, in identity, and looks the same 
   expect(rule("#editor .zthread::after", zoomCss), "the door must not paint on every fragment")
     .toBe("");
   expect(door).toMatch(/content:\s*""/);
-  expect(door).toMatch(/width:\s*6px/);
-  expect(door).toMatch(/height:\s*6px/);
-  expect(door).toMatch(/margin-left:\s*4px/);
+  // 7px FILLED, not the 6px 1px ring this shipped as. Julian could not find the ring on a real
+  // page (2026-09-09) and the comparison render agreed: against a dotted underline running eight
+  // lines, a hairline outline is the faintest thing on the page -- and since a click on the mark's
+  // text no longer navigates, this ring is the ONLY pointer affordance, so it has to be findable.
+  // Filled is what the board drew in the first place; the outline came from reading PK-0's "no
+  // colour fills at rest" as covering the door, which it does not: PK-0 governs the anchor.
+  expect(door).toMatch(/width:\s*7px/);
+  expect(door).toMatch(/height:\s*7px/);
+  expect(door).toMatch(/margin-left:\s*5px/);
   expect(door).toMatch(/vertical-align:\s*middle/);
   // `display: inline-block` does two jobs and both are load-bearing: it gives the ring a box with
   // a width at all, and it makes the ring an ATOMIC inline, which the span's own
   // `text-decoration: underline` (document.css's `#editor .zthread`) does not paint through -- so
   // the 4px gap is a real gap and not four underlined pixels.
   expect(door).toMatch(/display:\s*inline-block/);
-  expect(door).toMatch(/border:\s*1px solid var\(--identity\)/);
+  expect(door).toMatch(/background:\s*var\(--identity\)/);
+  // And it must NOT go back to an outline: that is the change being reversed, and a rule carrying
+  // both a background and a border would satisfy a looser assertion while looking wrong again.
+  expect(door, "the door is filled, not an outline").not.toMatch(/border:\s*\d/);
   expect(door).toMatch(/border-radius:\s*var\(--radius-sheet\)/);
 
   // ONE APPEARANCE, ALWAYS. Debt is said by the underline -- document.css's
