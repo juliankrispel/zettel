@@ -62,6 +62,13 @@ export interface ShellBootOptions {
    * existing caller -- the classic page among them -- is unaffected by construction.
    */
   readonly anchorPreview?: boolean;
+  /**
+   * Whether a clicked thread anchor is washed with `--highlight` in the prose. Threaded straight
+   * through to `mountConversation`'s own `activeAnchor` (boot.ts), which documents the default and
+   * the reason for the opt-out. Defaults to `true` (undefined is treated the same as `true`) so
+   * every existing caller -- the classic page among them -- is unaffected by construction.
+   */
+  readonly activeAnchor?: boolean;
 }
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
@@ -328,6 +335,7 @@ export const bootShell = async (
     const mount = createMount({
       agent: seat,
       alloc,
+      activeAnchor: opts.activeAnchor,
       shelf: () => shelfIndex?.error === undefined ? shelfFromEntries(shelfIndex?.docs ?? []) : null,
       onSkip: skips.sink,
     });

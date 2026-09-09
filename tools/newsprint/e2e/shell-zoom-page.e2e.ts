@@ -1020,6 +1020,76 @@ test("Cmd/Ctrl+Enter opens the conversation from a caret in a mark; a bare Enter
   } finally { await session.stop(); }
 });
 
+// THE ACTIVE-ANCHOR WASH, WHICH THIS PAGE HAS NO WAY TO MEAN (defect found by looking, 2026-09-09).
+//
+// `boot.ts`'s `mountConversation` attaches its own click listener to the editor host and, on a
+// click anywhere in a `.zthread`, sets its private `activeHandle` and paints
+// `decorateActiveAnchor` -- which adds `zthread-active`, which `document.css` dresses with
+// `--highlight`. That is the classic shell's vocabulary: board PK-0 rules the amber wash means
+// "the thread's card is open, hovered, or focused in the margin", and this page has no margin and
+// no cards, so the wash asserted something with no referent.
+//
+// IT COULD NEVER FIRE HERE BEFORE 0.91.0. The listener has always been attached -- the zoom page
+// mounts the same assembly -- but a click on marked text used to zoom to the conversation in the
+// same tick, so the washed anchor was hidden before the frame painted. Making marks editable is
+// what made an old listener visible; it did not add one.
+//
+// BOTH HALVES ARE HERE ON PURPOSE. Asserting only the reading page would stay green if the wash
+// were deleted outright from `thread-class.ts`, which would silently strip the classic shell of
+// the one signal that says which anchor its open card belongs to.
+//
+// WHAT THE CLASSIC HALF DOES NOT PIN, MEASURED RATHER THAN ASSUMED: flipping `activeAnchor`'s
+// default to `false` in `mountConversation` leaves this scene GREEN, because `margin.ts:1127`
+// calls `decorateActiveAnchor` itself when the card opens -- a second writer of the same class on
+// that surface. The gate on the default is `active-anchor.test.ts`, where five tests bite. This
+// half gates the end-to-end fact (the classic anchor still lights, in the highlight token) and
+// says so rather than claiming more.
+test("clicking a mark on the reading page does not wash it amber, while the classic shell still does", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-active-wash-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    comment(session, handleFor(session, PROSE), "What does this mean?");
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    const wash = () => page.locator("#editor .zthread")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(await wash(), "nothing is washed before the click").toBe("rgba(0, 0, 0, 0)");
+
+    await clickMarkText(page);
+    // SETTLED, NOT POLLED: a retrying matcher on a negative waits out the very paint it claims did
+    // not happen. `decorateActiveAnchor` runs synchronously inside the click, so 300ms is already
+    // long past it.
+    await page.waitForTimeout(300);
+    // THE CLICK REALLY LANDED. Without this the scene passes just as well on a page where the
+    // pointer hit nothing at all, which is the same green for the opposite reason.
+    expect(await page.evaluate(() => {
+      const sel = window.getSelection();
+      const node = sel?.anchorNode ?? null;
+      const el = node instanceof Element ? node : node?.parentElement ?? null;
+      return sel?.isCollapsed === true && el?.closest(".zthread") != null;
+    }), "the caret must be inside the mark").toBe(true);
+    await expect(page.locator("#editor .zthread-active"), "no cards here, so no open-card wash")
+      .toHaveCount(0);
+    expect(await wash(), "the mark keeps the paper behind it").toBe("rgba(0, 0, 0, 0)");
+    await page.screenshot({ path: info.outputPath("zoom-no-active-wash.png") });
+
+    // AND THE CLASSIC SHELL KEEPS IT. Same record, same seat, no `?view=zoom`: the margin is real
+    // there, so the wash has something to be about.
+    await ready(page, `${session.origin}/r/?as=${session.seat}`);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    await clickMarkText(page);
+    await expect(page.locator("#editor .zthread-active"), "the classic anchor still lights")
+      .toHaveCount(1);
+    expect(await wash(), "and it is the highlight token that lights it")
+      .toBe("rgba(241, 188, 38, 0.3)");
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
 // THE INSULIN SHAPE, AS A FIXTURE (design §1). Two conversations on one passage: `levelForPassage`
 // sends that to Level 1, which until this slice rendered "Arrives in Z2." Two `comment` calls on
 // the same block share ONE span -- packages/projection/src/segment.ts merges every covering
