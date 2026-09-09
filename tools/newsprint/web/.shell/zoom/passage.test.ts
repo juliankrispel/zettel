@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import { apply, createAllocator, doc, marker, materialize, pid, text, type Doc } from "@zettel/model";
-import { buildComment, buildRecordThread, buildReplyRich, buildResolve, readThreads } from "@zettel/marginalia";
+import { buildComment, buildRecordThread, buildReplyRich, buildResolve, buildSuggestion, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { unansweredFor } from "../../../../zettel-cli/src/unanswered.ts";
 import { classFor } from "../../thread-class.ts";
 import { conversationsOnPassage, contextOf, passageRowsOf } from "./passage.ts";
+import type { Thread } from "@zettel/marginalia";
 
 // Without this every thread reads back with `replies: []` -- no throw, and every assertion below
 // would pass while measuring nothing.
@@ -52,6 +53,31 @@ test("a passage's conversations are every live thread on its span, in document o
   expect(found.map((t) => t.handle)).toEqual([a, b]);
 });
 
+// FOUND BY LOOKING, 2026-09-09. Julian opened Level 1 on Insulin's Overview paragraph and saw
+// three rows, two of them a bare `?` disc with no name, no line and no reply count. Those two were
+// `zettel suggest` proposals -- `proposes: accepted by julian` in `zettel read --comments` -- and a
+// proposal has no opening turn for `passageRowsOf` to read.
+//
+// The gate asserts BOTH halves on purpose: that the proposal really is a live thread on the span
+// (so "excluded" cannot pass vacuously for a handle that is nowhere), and that the list is exactly
+// the ordinary conversation. Asserting only `not.toContain(suggestion)` would stay green if the
+// span lookup silently returned nothing at all.
+test("a suggested edit on the span is not one of the passage's conversations", () => {
+  const { nik, current, a } = seeded();
+  const suggestion = buildSuggestion(
+    current, nik.agent, nik, PEPTIDE_HORMONE.from, PEPTIDE_HORMONE.to, "peptide hormones",
+  );
+  const withSuggestion = apply(current, suggestion.txn);
+  const live = readThreads(withSuggestion);
+  expect(live.map((t) => t.handle), "the proposal is a live thread the record holds")
+    .toContain(suggestion.handle);
+  expect(live.find((t) => t.handle === suggestion.handle)?.proposal, "and it carries a proposal")
+    .toBeDefined();
+
+  const found = conversationsOnPassage(hostWith([a, suggestion.handle]), withSuggestion, a);
+  expect(found.map((t) => t.handle)).toEqual([a]);
+});
+
 test("a thread on a DIFFERENT span is not on this passage", () => {
   const { current, a, b, other } = seeded();
   // The fixture is only worth anything if `other` is a live thread the record really holds --
@@ -91,6 +117,45 @@ test("contextOf gives the sentence around an anchored passage", () => {
     before: " Insulin is a ", passage: "peptide hormone", after: ".",
   });
   expect(materialize(current)).toContain(PROSE);
+});
+
+// FOUND BY LOOKING, 2026-09-09. On the real Insulin record the Overview paragraph's context read
+// "Insulin Overview <passage> Regulation Secretion rises in response to elevated blood glucose (e."
+// -- the H1, the H2 and the whole next section, dragged in as "the sentence around" it.
+//
+// `materialize` (model/doc.ts:35) renders every block MARKER as a single `" "`, so a paragraph
+// break is indistinguishable from a word space, and `sentenceAround`'s terminators (`.!?\n`) never
+// appear at one. Walking left from a passage at the start of a block therefore leaves the block.
+//
+// The fixture needs THREE blocks with no full stop in the headings -- a heading ending in "." would
+// make this pass for the wrong reason, by stopping the walk on punctuation instead of the boundary.
+test("contextOf does not walk out of the passage's own block", () => {
+  const current: Doc = doc(
+    marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Insulin Overview"),
+    marker(pid("seed", 2), "paragraph"), text(pid("seed", 3), PROSE),
+    marker(pid("seed", 4), "heading"), text(pid("seed", 5), "Regulation"),
+  );
+  // Measured, not assumed -- and asserted, so a change to `materialize`'s marker rendering fails
+  // here rather than silently moving what the offsets below point at.
+  const flat = materialize(current);
+  expect(flat).toBe(" Insulin Overview Insulin is a peptide hormone. Treatment requires care. Regulation");
+  const from = flat.indexOf("peptide hormone");
+  expect(flat.slice(from, from + 15)).toBe("peptide hormone");
+
+  // The anchor is handed over directly rather than minted with `buildComment`. That builder's
+  // offset argument is NOT a `materialize` index once a doc has several blocks -- asking it for
+  // 31..46 here resolves to 16..46, i.e. "w Insulin is a peptide hormone" -- and reconciling those
+  // two spaces is a different question from the one this test asks. `contextOf` reads exactly
+  // `thread.anchor` and `thread.anchorText`, so those are what the fixture supplies.
+  const thread = { anchor: { from, to: from + 15 }, anchorText: "peptide hormone" } as Thread;
+
+  const context = contextOf(thread, current);
+  expect(context.passage).toBe("peptide hormone");
+  expect(context.before, "the heading above is a different block").not.toContain("Overview");
+  expect(context.after, "and so is the heading below").not.toContain("Regulation");
+  // Positively, so the gate cannot pass by returning nothing at all.
+  expect(context.before).toContain("Insulin is a");
+  expect(context.after).toBe(".");
 });
 
 test("contextOf on a record-scoped thread is the bare passage, not a crash", () => {
@@ -166,3 +231,4 @@ test("a first line longer than the cap is cut at a word boundary with an ellipsi
   expect(long.length).toBeGreaterThan(91);
   expect(line.slice(0, -1).endsWith("a")).toBe(true);
 });
+
