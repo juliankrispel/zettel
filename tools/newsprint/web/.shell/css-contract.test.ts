@@ -810,3 +810,43 @@ test("the door is a pseudo-element on the mark, in identity, and looks the same 
   expect(zoomCss, "no owed variant of the door may exist")
     .not.toMatch(/::after[^{}]*\[data-margin-owed\]/);
 });
+
+// THE PINNED PASSAGE (passage-door design §4). The offset is derived from #zoom-topbar's own rule
+// -- 14px padding, a 24px nav toggle, 14px padding, a 1px rule -- and Task 7's browser gate is
+// what proves it, by asserting the two edges meet after a real scroll.
+test("the passage header pins below the top bar, under it in the stack", () => {
+  const header = rule("#zoom-passage", zoomCss);
+  expect(header, "zoom.css must carry the pinned passage rule").not.toBe("");
+  expect(header).toMatch(/position:\s*sticky/);
+  expect(header).toMatch(/top:\s*53px/);
+  expect(header).toMatch(/background:\s*var\(--paper\)/);
+  // BELOW the top bar (z-index: 30) and ABOVE the turns, so scrolled text passes under it and the
+  // bar is never occluded by chrome that is merely along for the scroll.
+  const z = /z-index:\s*(\d+)/.exec(header)?.[1];
+  expect(Number(z)).toBeGreaterThan(0);
+  expect(Number(z)).toBeLessThan(30);
+  // A sticky box with a transparent edge is a sticky box you can read the turns through. The
+  // header's own top edge must reach the bar's bottom edge with paper behind it, which `top`
+  // alone does not give: the head's text starts at the box's content edge.
+  expect(header).toMatch(/padding-top:\s*\d/);
+});
+
+// LEVEL 1's ROWS. `.zoom-passage-*`, deliberately NOT `.zoom-turn-replies` -- fence.test.ts pins
+// that no such rule exists, because the reply-count DOOR under a turn is Level 3 work and unbuilt.
+// A row's own count is a fact inside a door, not a door of its own.
+test("a passage row is dressed as a row, and only its owed dot wears the obligation hue", () => {
+  const row = rule(".zoom-passage-row", zoomCss);
+  expect(row, "zoom.css must carry the passage-row rule").not.toBe("");
+  expect(row).toMatch(/display:\s*flex/);
+  expect(row).toMatch(/align-items:\s*center/);
+  expect(row).toMatch(/background:\s*none/);
+  expect(row).toMatch(/border:\s*0/);
+  expect(row, "a row must not wear the obligation hue -- only its dot may").not.toContain("--obligation");
+  expect(rule(".zoom-passage-owed", zoomCss)).toMatch(/background:\s*var\(--obligation\)/);
+  // Identity names WHO, never what is owed (spec §7).
+  expect(rule(".zoom-passage-name", zoomCss)).toMatch(/color:\s*var\(--identity\)/);
+  // A <button> stripped of its fill and its border has also lost the focus ring the browser gave
+  // it for free -- and a row is the only keyboard route into a conversation this slice leaves
+  // standing (plan F1), so an invisible focus state is not a cosmetic loss.
+  expect(rule(".zoom-passage-row:focus-visible", zoomCss)).toMatch(/outline:\s*\S+\s+solid\s+var\(--action\)/);
+});

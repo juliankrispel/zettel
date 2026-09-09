@@ -541,6 +541,110 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 /*
+ * ---- The pinned passage (passage-door design §4) ----
+ *
+ * "The passage stays at the top with a sentence of context, dimmed" -- board 1GZ-0's own caption.
+ * Z2a built the component and did not pin it, so on any thread longer than a few replies the
+ * thing being discussed left the screen and the discussion was about nothing visible.
+ *
+ * `top: 53px` IS #zoom-topbar's own height, derived from its rule above rather than measured:
+ * 14px padding + 24px (.zoom-nav-toggle, the tallest thing in the bar) + 14px padding + the 1px
+ * rule. A browser scene asserts the two edges meet after a 2000px scroll, which is what turns a
+ * wrong value red instead of leaving a seam nobody notices.
+ *
+ * `z-index: 20` sits BELOW the top bar's 30 and above the turns: scrolled text passes under this,
+ * and this passes under the bar. `background: var(--paper)` is the page's own ground, so nothing
+ * shows through.
+ *
+ * ONE ELEMENT, BOTH LEVELS. `#zoom-passage` is a permanent sibling of `#zoom-convo-body` (Level 2's
+ * turns) and `#zoom-passage-list` (Level 1's rows); whichever is showing scrolls beneath it.
+ */
+#zoom-passage {
+  position: sticky;
+  top: 53px;
+  z-index: 20;
+  background: var(--paper);
+  padding-top: 12px;
+}
+
+#zoom-passage[hidden] { display: none; }
+
+/* ---- Level 1: the passage's conversations (passage-door design §5) ---- */
+
+#zoom-passage-list[hidden] { display: none; }
+
+.zoom-passage-gone {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+/*
+ * A ROW IS A DOOR, so it is a real <button> -- and after this slice it is the only keyboard route
+ * from the reading surface into a conversation (the plan's finding F1). Dressed as a row and not
+ * as a control: no fill, no border, no radius.
+ */
+.zoom-passage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Stripping the fill and the border also strips the ring a browser gives a button for free. */
+.zoom-passage-row:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Identity names WHO (spec §7); obligation is reserved for the dot at the end of the row. */
+.zoom-passage-name {
+  flex: 0 0 auto;
+  color: var(--identity);
+  font: 600 12.5px/16px var(--font-talk);
+}
+
+.zoom-passage-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+.zoom-passage-count {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+}
+
+/* The same 8px dot, the same hue, the same silence as the top bar's: its sentence is its
+ * accessible name and its tooltip, never its text (spec §3). */
+.zoom-passage-owed {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+}
+
+/* This page's discs are 20px in speech and 22px in the bar; a row is chrome, so it takes the
+ * bar's size. `.zoom-disc` already owns everything but the size. */
+.zoom-passage-row > .zoom-disc {
+  width: 22px;
+  height: 22px;
+}
+
+/*
  * Day rules (spec §5): "a hairline with 'Tuesday 2 September' / 'Today' between days." One
  * `.zoom-day-rule` per calendar-day boundary a turn's `dayLabel` names (turns.ts), rendered
  * directly before that turn (view.ts). The hairline is drawn either side of the label with
