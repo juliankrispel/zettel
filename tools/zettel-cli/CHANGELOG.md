@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.4
+
+- **A suggested edit is no longer listed as a conversation.** `zettel suggest` mints a thread, and
+  an accepted one stays on the record — so a passage carrying two accepted suggestions showed three
+  rows on the passage level, two of them a bare disc with no name, no line and no reply count. A
+  proposal has no opening turn to read. It is filtered on provenance, not on silence: a
+  conversation somebody opened but has not yet spoken in is still a conversation.
+- **The sentence around a passage stops at its own block.** `materialize` renders a block break as
+  a plain space, indistinguishable from the space between two words, so the context walked out of
+  the paragraph and dragged in whatever came before and after — the reading page showed "Insulin
+  Overview" as the lead-in to the Overview paragraph and the whole next section as its tail.
+
 ## 0.91.3
 
 - **The passage door is a filled 7px dot, not a 6px outline.** On a real page it was the faintest

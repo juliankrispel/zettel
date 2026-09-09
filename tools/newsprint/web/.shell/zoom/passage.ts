@@ -44,7 +44,20 @@ export const conversationsOnPassage = (
   // here would render a passage page saying there are no conversations on a passage that has at
   // least one, which is a lie the reader cannot check.
   if (onSpan.size === 0) onSpan.add(passage);
-  return readThreads(doc).filter((t) => !t.deleted && !t.resolved && onSpan.has(t.handle));
+  return readThreads(doc)
+    .filter((t) => !t.deleted && !t.resolved && onSpan.has(t.handle))
+    // A SUGGESTED EDIT IS NOT A CONVERSATION (found by looking, 2026-09-09). `zettel suggest`
+    // mints a thread carrying a `proposal`, and an accepted one stays on the record forever. Two
+    // of those sat on Insulin's Overview paragraph, so Level 1 listed three "conversations", two
+    // of which rendered as a bare `?` disc with no name, no line and no count -- `passageRowsOf`
+    // reads the opening turn and a proposal has none.
+    //
+    // Filtering on SILENCE instead (`replies.length === 0`) was tried first and is wrong: a
+    // thread minted by `buildComment` carries an empty doc, so a conversation somebody has opened
+    // but not yet spoken in looks identical to a proposal, and five tests in this file say so.
+    // Provenance is the honest discriminator -- a proposal is a different kind of object, with its
+    // own accept/reject surface, not a quiet conversation.
+    .filter((t) => t.proposal === undefined);
 };
 
 /**
@@ -55,10 +68,44 @@ export const conversationsOnPassage = (
  * -- `anchorText` is "" for it unconditionally -- so before/after fall back to empty rather than
  * asking `sentenceAround` to make sense of a null range.
  */
-export const contextOf = (thread: Thread, doc: Doc): SentenceContext =>
-  thread.anchor === null
-    ? { before: "", passage: thread.anchorText, after: "" }
-    : sentenceAround(materialize(doc), thread.anchor.from, thread.anchor.to);
+/**
+ * The block containing `offset`, as a half-open range into `materialize(doc)`.
+ *
+ * A BLOCK BOUNDARY IS A SPACE, WHICH IS WHY THIS IS NEEDED (found by looking, 2026-09-09).
+ * `materialize` (model/doc.ts) renders every marker run as `" "` and every island as `"￼"`, so a
+ * paragraph break arrives in the flattened string as an ordinary space -- indistinguishable from
+ * the space between two words. `sentenceAround` stops at `.`, `!`, `?` and `\n`, none of which
+ * appear, so a passage at the start of a paragraph walked backwards through the heading above it
+ * and out the other side: Level 1 showed "Insulin Overview" as the dimmed lead-in to the Overview
+ * paragraph, and "Regulation Secretion rises in response to..." as its tail. Clamping to the
+ * block is the fix; the terminator set is fine as it is.
+ */
+export const blockBoundsAt = (doc: Doc, offset: number): { readonly start: number; readonly end: number } => {
+  let at = 0;
+  let start = 0;
+  for (const run of doc.store.runs()) {
+    if (run.deleted) continue;
+    const width = run.kind === "text" ? run.text.length : 1;
+    // A marker OPENS a block. One at or before the offset moves the floor to it; the first one
+    // after the offset is the ceiling. The marker's own cell stays inside the block, which is
+    // what keeps `sentenceAround`'s leading space (the boundary) rather than inventing a trim.
+    if (run.kind === "marker") {
+      if (at <= offset) start = at;
+      else return { start, end: at };
+    }
+    at += width;
+  }
+  return { start, end: at };
+};
+
+export const contextOf = (thread: Thread, doc: Doc): SentenceContext => {
+  if (thread.anchor === null) return { before: "", passage: thread.anchorText, after: "" };
+  const full = materialize(doc);
+  const { start, end } = blockBoundsAt(doc, thread.anchor.from);
+  // Sliced rather than passed as bounds, so `sentenceAround` stays a pure function of one string
+  // and cannot be handed a range it does not honour.
+  return sentenceAround(full.slice(start, end), thread.anchor.from - start, thread.anchor.to - start);
+};
 
 /** One conversation, as Level 1 shows it: who opened it, what they said, how much followed. */
 export interface PassageRow {
