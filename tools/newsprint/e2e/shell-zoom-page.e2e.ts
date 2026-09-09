@@ -113,6 +113,110 @@ const boxOf = (page: Page, selector: string) =>
     return { width: rect.width, height: rect.height };
   });
 
+/**
+ * COLLECT UNCAUGHT PAGE ERRORS, AND ASSERT THEM EMPTY AT THE END OF EVERY SCENE.
+ *
+ * A green scene proved nothing about a stack overflow for two releases: `repaint()` announced
+ * itself as a commit, `main.ts`'s `onCommit` called back into the page, and the resulting
+ * RangeError escaped a click handler as an uncaught page error no assertion read
+ * (zoom/mount.ts:206-228 records it). The conversation's DOM was already painted by then, so every
+ * visual assertion in this file passed. Nothing else in this directory listens for one -- there
+ * was not a single `pageerror` listener under e2e/ before this slice -- so this is the only
+ * instrument that would have seen it.
+ */
+const quietPage = (page: Page): { assertQuiet(): void } => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  return { assertQuiet: () => expect(errors, "the page must stay quiet").toEqual([]) };
+};
+
+/**
+ * Click a mark's DOOR -- the 6px ring `zoom.css` draws as `#editor .zthread::after`.
+ *
+ * `locator.click()` CANNOT REACH IT. The door is a pseudo-element, so it is in no DOM and is never
+ * an event target of its own; Playwright aims a locator click at the element's centre, which on a
+ * `.zthread` span is the mark's own TEXT -- and since the passage-door slice that places a caret
+ * and navigates nowhere, which is the whole point. Only a coordinate reaches the ring.
+ *
+ * THE LAST CLIENT RECT, NOT THE BOUNDING ONE, read exactly the way `marks.ts`'s `doorHit` reads
+ * it: `::after` renders at the END of the content, so on a mark broken across lines it lives in
+ * the last line fragment. `getBoundingClientRect()` would union the fragments and put the "door"
+ * at the right edge of whichever line happened to be widest -- a strip of ordinary prose.
+ *
+ * `right - 3` is the middle of the 6px ring, not its edge. `doorHit` accepts the half-open band
+ * `(right - DOOR_HIT, right]`, so probing the boundary itself would pass under a hit box that had
+ * drifted a pixel; the interior is what actually says the door is where the paint is.
+ */
+const clickDoor = async (page: Page, selector = "#editor .zthread"): Promise<void> => {
+  const at = await page.locator(selector).evaluate((el) => {
+    const rects = [...el.getClientRects()];
+    const last = rects[rects.length - 1]!;
+    return { x: last.right - 3, y: (last.top + last.bottom) / 2 };
+  });
+  await page.mouse.click(at.x, at.y);
+};
+
+/** The middle of a mark's own TEXT -- far from the door, which is the last 10px of the last line. */
+const clickMarkText = async (page: Page, selector = "#editor .zthread"): Promise<void> => {
+  const box = (await page.locator(selector).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+};
+
+/**
+ * Scroll to the bottom and report where the pinned passage sits against the bar's lower edge.
+ *
+ * THE WINDOW IS SHRUNK WHEN THE PAGE DOES NOT OVERFLOW IT, and that is the honest way round.
+ * Pinning is a fact about a page taller than its window. Level 2 with a long thread genuinely
+ * overflows 900px; LEVEL 1 LISTING TWO CONVERSATIONS DOES NOT -- it is a header and two rows --
+ * so `scrollTo(0, 2000)` there clamps to zero and leaves the header at its natural offset, which
+ * is 32px BELOW the bar. A gate that scrolled a page that cannot scroll would read that natural
+ * offset as a seam, or pass while measuring nothing at all. So the fixture is made to scroll:
+ * `scrolled` is asserted non-zero before the gap is read, which is what makes the measurement
+ * mean "the header stayed" rather than "the header never had to move".
+ */
+const pinnedAfterScroll = async (page: Page): Promise<{
+  gap: number; height: number; scrolled: number; content: number; view: number;
+}> => {
+  // THE CONTENT'S OWN HEIGHT, MEASURED FROM THE FLOW. Two things had to be ruled out to get this
+  // number, and each one silently reported the viewport's own height instead:
+  //   - `documentElement.scrollHeight` never reports less than the viewport, so a page shorter
+  //     than its window reads back exactly the window;
+  //   - `#zoom-sidebar` is `position: fixed` and full-height, so it is a body child whose bottom
+  //     edge IS the viewport's, whatever the page below it does.
+  // Both produced the same useless equality (740px in 740px, measured twice on 2026-09-09) and
+  // both would have left this gate scrolling a page that cannot scroll. Only the IN-FLOW children
+  // say how tall the page really is.
+  const measure = () => page.evaluate(() => {
+    const bottoms = [...document.body.querySelectorAll<HTMLElement>(":scope > *")]
+      .filter((el) => getComputedStyle(el).position !== "fixed")
+      .map((el) => el.getBoundingClientRect().bottom + window.scrollY);
+    return {
+      content: Math.ceil(Math.max(0, ...bottoms)),
+      view: window.innerHeight,
+      width: window.innerWidth,
+    };
+  });
+  const room = await measure();
+  if (room.content <= room.view + 40) {
+    await page.setViewportSize({ width: room.width, height: Math.max(200, room.content - 160) });
+  }
+  await page.evaluate(() => window.scrollTo(0, 100_000));
+  const now = await measure();
+  return {
+    ...await page.evaluate(() => {
+      const bar = document.getElementById("zoom-topbar")!.getBoundingClientRect();
+      const head = document.getElementById("zoom-passage")!.getBoundingClientRect();
+      return {
+        gap: Math.round(head.top - bar.bottom),
+        height: head.height,
+        scrolled: Math.round(window.scrollY),
+      };
+    }),
+    content: now.content,
+    view: now.view,
+  };
+};
+
 /** `bootShell`'s coupling, host by host. None of these is furniture this page renders. */
 const INERT_HOSTS = [
   "#margin", "#record-link-completion", "#passage-link-tools", "#backlinks-foot-host",
@@ -165,6 +269,7 @@ test("?view=zoom lands on the reading page: crumb, marks, and no chrome around t
 
 test("a mark opens its conversation, and Escape returns to the offset it was read from", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-levels-", seat: "agent" });
+  const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1200, height: 700 });
     // Enough prose that the page genuinely scrolls; the mark sits deep inside it so the offset
@@ -189,7 +294,10 @@ test("a mark opens its conversation, and Escape returns to the offset it was rea
     expect(offset, "the seeded document must actually scroll").toBeGreaterThan(0);
     await page.screenshot({ path: info.outputPath("zoom-document-scrolled.png") });
 
-    await page.locator("#editor .zthread").click();
+    // THE DOOR, NOT THE MARK'S TEXT (passage-door design §2). This used to be
+    // `locator.click()` on the span, and that contract is exactly what this slice retired: a click
+    // on the mark's own letters now places a caret and goes nowhere. Only the ring after it opens.
+    await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#editor")).toBeHidden();
     await expect(page.locator("#zoom-conversation")).toBeVisible();
@@ -206,6 +314,7 @@ test("a mark opens its conversation, and Escape returns to the offset it was rea
     await expect(page.locator("#zoom-pending")).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(offset);
     await page.screenshot({ path: info.outputPath("zoom-back-at-offset.png") });
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
@@ -217,6 +326,7 @@ test("a mark opens its conversation, and Escape returns to the offset it was rea
 // this asserts the popover element never exists, not merely that it is hidden.
 test("no anchor hovercard paints over the conversation, even with the pointer left on the mark", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-no-hovercard-", seat: "agent" });
+  const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     expect(append(session, "A paragraph worth discussing, to open as a conversation.")).toBe(1);
@@ -232,7 +342,10 @@ test("no anchor hovercard paints over the conversation, even with the pointer le
     // pointer at the mark's centre, so the pointer is left resting right where the reader clicked,
     // which is the reproduction reported live.
     await page.locator("#editor .zthread").hover();
-    await page.locator("#editor .zthread").click();
+    // The DOOR opens the conversation now, and it sits inside the mark's own box, so the pointer
+    // is still left resting on the mark -- which is the reproduction. Hovering the mark's centre
+    // first is what raises the card on the classic shell.
+    await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#zoom-conversation")).toBeVisible();
     // A DIRECT count, not `expect(locator).toHaveCount(0)`: that matcher RETRIES for up to its
@@ -245,6 +358,7 @@ test("no anchor hovercard paints over the conversation, even with the pointer le
     expect(await page.locator("[data-popover='anchor-preview']").count()).toBe(0);
     expect(await page.locator(".anchor-preview").count()).toBe(0);
     await page.screenshot({ path: info.outputPath("zoom-no-hovercard.png") });
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
@@ -299,6 +413,7 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
 
 test("a conversation with turns from two seats renders both, every turn names its speaker, and Escape returns to the text", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-conversation-turns-", seat: "agent" });
+  const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1200, height: 900 });
     const PROSE = "A paragraph worth discussing in the conversation view.";
@@ -316,7 +431,7 @@ test("a conversation with turns from two seats renders both, every turn names it
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
 
-    await page.locator("#editor .zthread").click();
+    await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#editor")).toBeHidden();
 
@@ -374,6 +489,7 @@ test("a conversation with turns from two seats renders both, every turn names it
     // the ancestor alone and never see `setComposerThread(null)` at all.
     expect(await page.locator("#zoom-composer").evaluate((el) => (el as HTMLElement).hidden))
       .toBe(true);
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
@@ -403,6 +519,7 @@ test("a conversation with turns from two seats renders both, every turn names it
 // an `input.value` assertion cannot see (the same weaker-gate trap Task 2 already hit once).
 test("the composer answers the open conversation: the owed label, a sent reply, and the Escape handshake", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-composer-", seat: "agent" });
+  const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const PROSE = "A paragraph the composer is going to answer.";
@@ -416,7 +533,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
 
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
-    await page.locator("#editor .zthread").click();
+    await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
 
     const body = page.locator("#zoom-convo-body");
@@ -481,7 +598,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     await expect(page.locator("#editor")).toContainText(PROSE);
 
     // THE DRAFT COMES BACK, CARET AND ALL -- from page memory, never the record.
-    await page.locator("#editor .zthread").click();
+    await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(field).toHaveValue(DRAFT);
     expect(
@@ -492,6 +609,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     // one reply above. An unsent draft that touched the record would show up right here.
     expect(txnNames(session.rec).length).toBe(before.length + 1);
     await page.screenshot({ path: info.outputPath("zoom-composer-draft-returned.png") });
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
@@ -585,6 +703,7 @@ test("the theme control in the sidebar foot flips the color scheme, and the choi
 
 test("Escape still belongs to the levels, with the sidebar open", async ({ page }) => {
   const session = await startSession({ prefix: "zoom-sidebar-escape-", seat: "agent" });
+  const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     expect(append(session, "A paragraph worth commenting on for the sidebar Escape scene.")).toBe(1);
@@ -598,7 +717,7 @@ test("Escape still belongs to the levels, with the sidebar open", async ({ page 
     await expect(page.locator("#zoom-sidebar")).toBeVisible();
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
 
-    await page.locator("#editor .zthread").click();
+    await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#zoom-sidebar")).toBeVisible();
 
@@ -608,6 +727,7 @@ test("Escape still belongs to the levels, with the sidebar open", async ({ page 
     // phase listener, and the sidebar (which binds none) all live on this page at once -- this is
     // where the Z1 listener-order bug actually lived.
     await expect(page.locator("#zoom-sidebar")).toBeVisible();
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });
 
@@ -653,5 +773,319 @@ test("the classic shell is untouched without ?view=zoom", async ({ page }) => {
     await expect(page.locator("#zoom-page")).toHaveCount(0);
     await expect(page.locator("#zoom-foot")).toHaveCount(0);
     await expect(page.locator(".zoom-float")).toHaveCount(0);
+  } finally { await session.stop(); }
+});
+
+// ---------------------------------------------------------------------------------------------
+// THE PASSAGE DOOR (design §1-§5). Five scenes, and every one of them is here rather than in a
+// unit test because jsdom has no layout: there is no caret to place, no client rect to measure a
+// 6px pseudo-element against, and no real listener ordering for Escape to be decided by.
+// ---------------------------------------------------------------------------------------------
+
+// THE DEFECT THIS SLICE FIXES (passage-door design §1). Clicking marked text used to zoom, so it
+// was the one place in a genuinely contentEditable column where a caret could not be seen --
+// nothing prevented the caret, but `opts.go(...)` changed the level in the same tick and paint()
+// hid `#editor` before the frame painted.
+test("clicking marked text places a caret, and typing lands in the document", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-mark-caret-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    // The MIDDLE of the mark -- its text, not the ring after it.
+    await clickMarkText(page);
+
+    // The level did NOT change, the editor is still showing, and the caret is really inside the
+    // mark -- asserted from the live Selection, not from the absence of navigation. "Nothing
+    // happened" and "a caret landed" look identical from the address bar.
+    expect(new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    expect(await page.evaluate(() => {
+      const sel = window.getSelection();
+      const node = sel?.anchorNode ?? null;
+      const el = node instanceof Element ? node : node?.parentElement ?? null;
+      return sel?.isCollapsed === true && el?.closest(".zthread") !== null && el !== null;
+    }), "the caret must be inside the mark").toBe(true);
+
+    // AND TYPING LANDS. This is the assertion a weaker version would miss: a caret that exists but
+    // whose keystrokes are swallowed is the same defect wearing a different face, and a Selection
+    // check alone passes under it.
+    const before = txnNames(session.rec);
+    await page.keyboard.type("XYZ");
+    await expect.poll(() => page.locator("#editor").innerText(), { timeout: 10_000 })
+      .toContain("XYZ");
+    // Into the RECORD, not only the DOM.
+    await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
+      .toBeGreaterThan(before.length);
+    await page.screenshot({ path: info.outputPath("zoom-caret-in-mark.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+test("the door after a mark opens its conversation; the mark's own text does not", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    // BOTH HALVES, IN ONE SCENE, because either alone is decorative: a door that opens proves
+    // nothing if the text opens too, and text that does not open proves nothing if the door is
+    // dead. Settled before it is read -- a negative behind a retrying matcher would simply wait
+    // out the very navigation it claims did not happen.
+    await clickMarkText(page);
+    await page.waitForTimeout(300);
+    expect(new URL(page.url()).hash, "the mark's text is text").toMatch(/^#?$/);
+
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+    await expect(page.locator("#editor")).toBeHidden();
+    await page.screenshot({ path: info.outputPath("zoom-door-opened.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// TWO ASSERTIONS, ONE FOR EACH HALF (design §3, §8), so neither can silently absorb the other.
+// This reads the PSEUDO-ELEMENT's computed style -- `getComputedStyle(el, "::after")` -- which is
+// the only way to see a door that is in no DOM, and the reason a DOM-only assertion here would be
+// decorative.
+test("the door is identical owed and not owed, while the underline is not", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-owed-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(append(session, "One passage here.\n\nAnother passage there.")).toBe(2);
+    comment(session, handleFor(session, "One passage here."), "A question nobody owes.");
+    const owedThread = comment(session, handleFor(session, "Another passage there."), "A question.");
+    replyAs(session, "nik", owedThread, `@${session.seat} what do you think?`);
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(2);
+    await expect.poll(() => page.locator("#editor .zthread[data-margin-owed]").count()).toBe(1);
+
+    const read = (wantOwed: boolean) => page.evaluate((owed) => {
+      const el = [...document.querySelectorAll("#editor .zthread")]
+        .find((n) => ((n as HTMLElement).dataset["marginOwed"] !== undefined) === owed)!;
+      const door = getComputedStyle(el, "::after");
+      const text = getComputedStyle(el);
+      return {
+        door: [door.content, door.borderTopColor, door.borderTopWidth, door.width, door.height,
+          door.marginLeft, door.borderTopLeftRadius].join("|"),
+        underline: text.textDecorationColor,
+      };
+    }, wantOwed);
+
+    const plain = await read(false);
+    const owing = await read(true);
+    // The door is really there before it is compared: two marks with no `::after` at all would
+    // agree perfectly, and that agreement would mean nothing.
+    expect(plain.door, "the door is painted").toContain("6px|6px");
+    expect(owing.door, "the door never changes").toBe(plain.door);
+    expect(owing.underline, "the underline is where debt is said").not.toBe(plain.underline);
+    await page.screenshot({ path: info.outputPath("zoom-door-owed-and-not.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// RULED BY THE OWNER, 2026-09-08. A bare Enter is a paragraph split -- a mark's text is text first
+// (design §2), so it cannot also be navigation -- and Cmd/Ctrl+Enter keeps the door on the
+// keyboard from exactly where the caret already is, which a pseudo-element can never offer:
+// `::after` is not focusable, not tabbable, and not activatable by a key.
+//
+// BOTH HALVES ARE GATED HERE, and the pairing is the point. "Enter did not navigate" passes just
+// as well when Enter was swallowed entirely -- which would be a worse defect than the one this
+// replaced, and invisible from the address bar. The paragraph count is what tells them apart.
+test("Cmd/Ctrl+Enter opens the conversation from a caret in a mark; a bare Enter splits the paragraph", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-mark-enter-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    // COUNTED RELATIVE, NEVER ABSOLUTE: a record is born holding an empty block, so an appended
+    // paragraph is never the only <p> on this page (hidden-region-delete.e2e.ts:224 names the
+    // same block). Pinning the absolute number here would make this scene a gate on `zettel init`.
+    const paragraphs = await page.locator("#editor > p").count();
+    expect(paragraphs).toBeGreaterThan(0);
+
+    // THE MODIFIED ENTER IS THE DOOR. `ControlOrMeta` rather than `Meta`: the handler accepts
+    // either, and so does every machine this suite runs on.
+    await clickMarkText(page);
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("zoom-mark-modified-enter.png") });
+
+    // AND IT DID NOT ALSO SPLIT: the handler preventDefaults on success, so the paragraph the
+    // caret was sitting in is still one paragraph when the reader comes back.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    await expect(page.locator("#editor > p")).toHaveCount(paragraphs);
+
+    // A BARE ENTER IS A PARAGRAPH SPLIT, exactly as it is in unmarked prose.
+    await clickMarkText(page);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#editor > p")).toHaveCount(paragraphs + 1);
+    await page.waitForTimeout(300);
+    expect(new URL(page.url()).hash, "a bare Enter in marked text is not a door").toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// THE INSULIN SHAPE, AS A FIXTURE (design §1). Two conversations on one passage: `levelForPassage`
+// sends that to Level 1, which until this slice rendered "Arrives in Z2." Two `comment` calls on
+// the same block share ONE span -- packages/projection/src/segment.ts merges every covering
+// decoration's classNames into one sorted set -- so `toHaveCount(1)` below is load-bearing: if the
+// editor ever nested two spans instead, `anchorHandles`'s `closest` would see one handle, the door
+// would go to Level 2, and this assertion is what names that.
+test("a passage with two conversations opens Level 1, and the passage stays pinned at both levels", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-level-one-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const BLOCK = "Insulin is a peptide hormone worth discussing at length.";
+    expect(append(session, BLOCK)).toBe(1);
+    const handle = handleFor(session, BLOCK);
+    const first = comment(session, handle, "What does this mean?");
+    const second = comment(session, handle, "Is the wording right?");
+    expect(second).not.toBe(first);
+    // ONE LONG REPLY, NOT NINETY SHORT ONES. Level 2 has to genuinely overflow 900px for the pin
+    // to be a fact rather than an arrangement, and a reply is a single CLI spawn whatever its
+    // length -- ninety `zettel reply` calls would buy the same page height for ninety times the
+    // seconds.
+    replyAs(session, "nik", first,
+      Array.from({ length: 90 }, (_, i) => `A sentence of the long answer, number ${i}.`).join(" "));
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    // LEVEL 0, with the door at rest at the end of the passage -- the first frame of the walk this
+    // scene makes: text, door, Level 1, row, Level 2.
+    await page.screenshot({ path: info.outputPath("zoom-level-zero-door.png") });
+    await clickDoor(page);
+
+    // LEVEL 1, not a placeholder and not a conversation. WHICH of the two handles names the
+    // passage is not the seeding order: `destinationFor` takes the FIRST handle on the span, and
+    // that class list is a SORTED set, so a counter crossing a digit boundary ("10." sorts before
+    // "9.") swaps them. Either handle is a correct address for this passage; a `#c/` hash is not.
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#p\//);
+    expect([`#p/${first}`, `#p/${second}`]).toContain(new URL(page.url()).hash);
+    const passageHash = new URL(page.url()).hash;
+
+    await expect(page.locator("#zoom-pending")).toHaveCount(0);
+    await expect(page.locator("#zoom-passage .zoom-convo-passage")).toBeVisible();
+    await expect(page.locator("#zoom-passage .zoom-convo-passage")).toHaveText(BLOCK);
+    await expect(page.locator("#zoom-passage-list .zoom-passage-row")).toHaveCount(2);
+    // NO COMPOSER AT LEVEL 1 (§5), read off the element ITSELF. `#zoom-composer` is a child of
+    // `#zoom-conversation`, which is visible at this level, so a matcher satisfied by a hidden
+    // ancestor would say nothing at all about `page.setComposerThread(null)` -- which is the whole
+    // difference between this level and the one below it.
+    expect(await page.locator("#zoom-composer").evaluate((el) => (el as HTMLElement).hidden))
+      .toBe(true);
+    await page.screenshot({ path: info.outputPath("zoom-level-one.png") });
+
+    // THE PASSAGE STAYS. The header's top edge must still meet the bar's bottom edge after the
+    // page has scrolled -- which is what turns a wrong `top:` value red instead of leaving a seam
+    // nobody measures.
+    const atLevelOne = await pinnedAfterScroll(page);
+    expect(atLevelOne.scrolled,
+      `the Level 1 fixture must actually scroll (content ${atLevelOne.content}px in ${atLevelOne.view}px)`)
+      .toBeGreaterThan(0);
+    expect(atLevelOne.height, "the header is really painted").toBeGreaterThan(0);
+    expect(Math.abs(atLevelOne.gap), `header/bar gap at Level 1: ${atLevelOne.gap}px`)
+      .toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // A ROW IS A DOOR DOWN -- addressed by its own `data-thread`, never by list position: row
+    // order is `readThreads`'s and this scene has no business pinning it.
+    await page.locator(`#zoom-passage-list .zoom-passage-row[data-thread="${first}"]`).click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${first}`);
+    await expect(page.locator("#zoom-convo-body .zoom-turn")).toHaveCount(2);
+    await expect(page.locator("#zoom-composer")).toBeVisible();
+
+    const atLevelTwo = await pinnedAfterScroll(page);
+    expect(atLevelTwo.scrolled,
+      `the Level 2 fixture must actually scroll (content ${atLevelTwo.content}px in ${atLevelTwo.view}px)`)
+      .toBeGreaterThan(0);
+    expect(atLevelTwo.height, "the header is really painted").toBeGreaterThan(0);
+    expect(Math.abs(atLevelTwo.gap), `header/bar gap at Level 2: ${atLevelTwo.gap}px`)
+      .toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath("zoom-passage-pinned.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Escape climbs exactly one level: back to Level 1, then to the document.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toBe(passageHash);
+    await expect(page.locator("#zoom-passage-list .zoom-passage-row")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// THE HANDSHAKE, WITH ALL OF IT LIVE AT ONCE (design §8). A caret is not a listener -- the parties
+// are the float (document, CAPTURE, select.ts:212), record-link completion (the editor host,
+// CAPTURE, links.ts:315 -- the fifth party the design never counted, a no-op while no completion
+// popup is open), the composer (its own textarea, bubble) and the level router (document, bubble)
+// -- but a caret sitting in the hidden editor is a state none of Z2b's gates covered, and the
+// invariant that keeps the composer safe (the float is a no-op while closed, and cannot open above
+// Level 0) is behavioural, not structural. jsdom would only agree with whichever ordering the test
+// itself set up, which is exactly how this got written backwards once. Only a browser decides it.
+test("Escape still climbs a level with a caret left in marked text, and the composer still eats the first one", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-escape-caret-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "What does this mean?");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    // Put a caret in the mark FIRST, then open the conversation through the door. The caret is
+    // live inside a hidden `#editor` for the rest of this scene -- which is the new state.
+    await clickMarkText(page);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    expect(await page.evaluate(() => {
+      const node = window.getSelection()?.anchorNode ?? null;
+      const el = node instanceof Element ? node : node?.parentElement ?? null;
+      return el?.closest("#editor") !== null && el !== null;
+    }), "the caret is still in the hidden editor").toBe(true);
+
+    // The float must not be up -- a collapsed caret is not a selection, so it never opened.
+    await expect(page.locator(".zoom-float")).toBeHidden();
+
+    const field = page.locator("#zoom-composer .zoom-composer-input");
+    const DRAFT = "an unsent draft";
+    await field.fill(DRAFT);
+    await field.focus();
+    await page.keyboard.press("Escape");
+    await expect(field).not.toBeFocused();
+    // Settled, THEN read un-retried: a level climb that was going to happen has had its chance.
+    await page.waitForTimeout(300);
+    expect(new URL(page.url()).hash, "the first Escape must not change level").toBe(`#c/${thread}`);
+    await expect(field).toHaveValue(DRAFT);
+
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("zoom-escape-with-caret.png") });
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });
