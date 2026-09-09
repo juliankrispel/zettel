@@ -341,3 +341,45 @@ mono seat labels in turns. Retiring is a board row; hiding is not retiring.
 - **Glosses** (the retired reader-facing register, first-principles 011) may be where an
   understanding exchange ends up for readers. Parked.
 - **Reactions** as a zero-word acknowledgement. Held until a real case demands it.
+
+## 11. Motion (2DQ-0)
+
+Added 2026-09-09. Boards `2DQ-0` (two motion studies) and `2B8-0` (the way back).
+
+Zoom is the metaphor of the whole shell and the one thing it never animated. A level change
+today is a repaint: the document is there, then it isn't, and a conversation is in its place.
+That is not a zoom, it is a cut, and it is why the way back has to be signposted at all.
+
+**The passage is the constant between levels.** It is a phrase inside a paragraph at Level 0
+and the header at Level 2 — the same words, twice. So the passage is the element that moves,
+and it is the only one. Everything else falls away or arrives; nothing else travels.
+
+**Zoom in — 240ms.** The document dims and holds still. The passage lifts out of its line and
+travels to the header slot, growing from body size to header size on the way. Only when it has
+landed do the turns arrive, 60ms behind, rising rather than fading. The rule under the header
+draws with them.
+
+**Zoom out — 200ms, the same run backwards.** Escape reverses it: turns leave first, the header
+travels back into its line, the document comes back up. The scroll position it returns to is
+the one it left (§ scroll restoration), so the passage lands where the reader last saw it.
+
+**A turn arriving — 160ms.** A turn that arrives while you are reading must not move what you
+are reading. Every existing turn keeps its exact position; the new one takes space at the foot
+by animating its own height from zero, then rises the last 6px and gains its ink. If the reader
+is not at the foot it still lands, quietly below the fold. **A turn you posted yourself does not
+animate** — it was already on screen as your draft, and animating it would read as a second
+event.
+
+**The door — 90ms, opacity only.** It never slides; a door that moves toward the passage is
+competing with the passage for attention. The ground behind a selected passage lights on the
+same 90ms.
+
+**That is the entire vocabulary.** Five transitions, three duration tokens (`--travel` 240ms,
+`--settle` 160ms, `--tint` 90ms) and one easing. Nothing else in the shell animates — not the
+sidebar, not a tab, not a scroll the reader asked for. A sixth transition is a spec change, not
+an implementation detail.
+
+**Reduced motion collapses all of it to 0ms.** Under `prefers-reduced-motion: reduce` every
+duration above is zero and every end state is unchanged. The end states are the truth; the
+motion is only how you reach them. This is a hard requirement, not a courtesy — a gate asserts
+it.
