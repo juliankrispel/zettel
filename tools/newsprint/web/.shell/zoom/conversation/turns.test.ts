@@ -48,10 +48,11 @@ test("an empty conversation is an empty list, not a throw", () => {
   expect(turnsOf([], timeOf)).toEqual([]);
 });
 
-// Spec §5: day rules sit "between days" -- a hairline reading the day, before the first turn of
-// each calendar day. The very first turn overall also gets one: with no rule at all a reader who
-// opens a single-day thread would never learn what day it happened on.
-test("the first turn of each day carries a dayLabel; a same-day turn carries none", () => {
+// A DAY RULE GOES BETWEEN DAYS, SO THE FIRST TURN NEVER CARRIES ONE (Julian, 2026-09-09).
+// Spec §5 says "day rules ... BETWEEN days", and a rule above the first turn is not between
+// anything: it stacked a second hairline three pixels under the passage header's own. The date is
+// not lost -- that turn still prints its own time.
+test("a day rule goes between days: the first turn carries none, a new day does", () => {
   const DAY1 = Date.UTC(2026, 8, 1, 10, 0, 0); // Tuesday 1 September
   const DAY1_LATER = Date.UTC(2026, 8, 1, 22, 0, 0);
   const DAY2 = Date.UTC(2026, 8, 2, 9, 0, 0); // Wednesday 2 September
@@ -61,7 +62,9 @@ test("the first turn of each day carries a dayLabel; a same-day turn carries non
     (h) => withTimes.get(h),
     DAY2, // "now" -- so DAY2's label resolves to "Today" and DAY1's does not
   );
-  expect(turns.map((t) => t.dayLabel)).toEqual(["Tuesday 1 September", undefined, "Today"]);
+  // The third turn's "Today" is the assertion that matters: suppressing the FIRST label must not
+  // suppress the ones that are genuinely between days.
+  expect(turns.map((t) => t.dayLabel)).toEqual([undefined, undefined, "Today"]);
 });
 
 // A turn whose time never resolves (the idKey-bridge trap, times.ts) must not be mistaken for a
@@ -74,5 +77,21 @@ test("an unresolved time carries no dayLabel and does not disturb day tracking f
     (h) => times.get(h),
     DAY1,
   );
-  expect(turns.map((t) => t.dayLabel)).toEqual(["Today", undefined, undefined]);
+  expect(turns.map((t) => t.dayLabel)).toEqual([undefined, undefined, undefined]);
+});
+
+// The day is SEEDED by the first turn that has a time, not by index 0 -- otherwise a conversation
+// whose first turn has no resolved time would draw a rule above its second turn, which is the same
+// double-line defect one turn further down.
+test("an unresolved FIRST turn still seeds the day, so the next turn draws no rule", () => {
+  const DAY1 = Date.UTC(2026, 8, 1, 10, 0, 0);
+  const DAY2 = Date.UTC(2026, 8, 2, 9, 0, 0);
+  const times = new Map([["b", DAY1], ["c", DAY2]]);
+  const turns = turnsOf(
+    [reply("nik", "zzz"), reply("nik", "b"), reply("nik", "c")],
+    (h) => times.get(h),
+    DAY2,
+  );
+  // "b" is the first turn anyone can date, so it seeds and draws nothing; "c" is a real boundary.
+  expect(turns.map((t) => t.dayLabel)).toEqual([undefined, undefined, "Today"]);
 });

@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.7
+
+- **No day rule above the first turn.** Spec §5 puts day rules *between* days, and a rule before
+  the first turn is not between anything — it drew a second hairline three pixels under the passage
+  header's own. Days still separate wherever a conversation actually crosses one, and the first
+  turn's own time still says when it happened.
+
 ## 0.91.6
 
 - **Only a conversation is underlined on the reading page.** An accepted `zettel suggest` proposal
