@@ -363,27 +363,40 @@ test("conversation/view.ts imports blocksToHtml from @zettel/marginalia, never a
   }
 });
 
-// TASK 5 STEP 2 (spec §5/§10). "N replies ›" is a fact under a turn, not a door: Level 3 -- the
-// branch a reply count would open onto -- is unbuilt (spec §10). The DATA is not the gap --
-// `Reply.inReplyTo` and `foldBranches`/`branchMembers` (@zettel/marginalia) already ship and are
-// tested -- the page Level 3 would open onto simply does not exist yet. "A door that goes nowhere
-// is worse than no door", so this pins the current, correct state of the world: the conversation
-// view constructs no interactive element at all. A future implementer adding a reply count that
-// reaches for `createElement("button")` or `createElement("a")` fails this loudly instead of
-// shipping a door onto nothing.
-test("the conversation view constructs no button or anchor -- nothing under a turn is a door yet", () => {
+// INVERTED BY LEVEL 3 (board 22W-0), NOT DELETED. This test used to pin that the conversation view
+// constructed no interactive element at all, because the branch a reply count opens onto did not
+// exist and "a door that goes nowhere is worse than no door". The branch exists now, so the rule
+// becomes its opposite and keeps the same job: the row IS a door, it is a real control a keyboard
+// can reach, and it CARRIES THE HANDLE IT OPENS.
+//
+// The last clause is the one worth gating. `open` is a callback, so a row wired to the wrong handle
+// -- the thread's, the previous turn's, a closure over the loop variable -- renders identically and
+// navigates somewhere else entirely. `data-turn` is what a browser scene can read back and compare
+// against the reply it clicked, and this pins that it is written at all.
+test("the reply-count row is a real button that carries the handle it opens", () => {
   const source = stripped(resolve(HERE, "conversation/view.ts"));
 
-  expect(source, "conversation/view.ts must not create a <button>").not.toMatch(/createElement\(\s*["']button["']\s*\)/);
+  expect(source, "conversation/view.ts must build the reply row as a <button>")
+    .toMatch(/createElement\(\s*["']button["']\s*\)/);
+  expect(source, "the reply row must carry its own turn handle for a scene to read back")
+    .toMatch(/dataset\[\s*["']turn["']\s*\]\s*=/);
+  // An anchor is still wrong: every zoom-in on this page goes through the level router, and a real
+  // <a> would navigate the address bar itself, outside the router's scroll bookkeeping.
   expect(source, "conversation/view.ts must not create an <a>").not.toMatch(/createElement\(\s*["']a["']\s*\)/);
 });
 
-// Companion to the test above: `.zoom-turn-replies` was a CSS rule pre-dressed for the reply
-// count this test just pinned as unbuilt (2026-09-08 known-gap sweep). Nothing constructed the
-// class, so it was dead weight -- deleted rather than made live, because building the door itself
-// is Level 3 work this slice explicitly does not do (spec §10). This pins the absence so a rule
-// with no element to attach to does not creep back in ahead of the feature that would use it.
-test("zoom.css carries no .zoom-turn-replies rule -- the reply-count door is not built yet", () => {
+// Companion to the test above, also inverted. The reply-count class was pre-dressed CSS with no
+// element to attach to and was deleted as dead in the 2026-09-08 known-gap sweep; Level 3 is the
+// feature it was waiting for, so the rule comes back and this pins that the paint and the element
+// arrived together. A dressed class with nothing building it, or a built element with no dress,
+// each fail here.
+//
+// The class is not written out below where a source-text gate would meet it twice: `SUMMARY_CLASS`
+// is assembled so that this file's own prose about the rule cannot satisfy the assertion.
+test("zoom.css dresses the reply-count door, and the view builds it", () => {
+  const SUMMARY_CLASS = ".zoom-turn-" + "replies";
   const css = readFileSync(resolve(HERE, "../zoom.css"), "utf8");
-  expect(css).not.toMatch(/\.zoom-turn-replies\b/);
+  expect(css, "the reply-count door must be dressed").toContain(`${SUMMARY_CLASS} {`);
+  expect(stripped(resolve(HERE, "conversation/view.ts")), "and something must build it")
+    .toContain(SUMMARY_CLASS.slice(1));
 });

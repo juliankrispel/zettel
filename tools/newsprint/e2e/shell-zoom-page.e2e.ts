@@ -1232,3 +1232,144 @@ test("Escape still climbs a level with a caret left in marked text, and the comp
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+/**
+ * The `reply=` handle of the reply whose text is `text`, read the way a person reads one.
+ *
+ * `zettel read --comments` prints `<seat>: <text>   reply=<handle>` per turn, so this is the same
+ * shape as `handleFor` above and for the same reason: a fixture must never depend on reply ORDER
+ * to name a handle.
+ */
+const replyHandleFor = (session: Session, text: string): string => {
+  const run = zettel(["read", session.rec, "--comments"], session.home);
+  expect(run.status, `read --comments: ${run.stderr || run.stdout}`).toBe(0);
+  const line = run.stdout.split("\n").find((row) => row.includes(text));
+  expect(line, `no reply reading ${JSON.stringify(text)} in:\n${run.stdout}`).toBeDefined();
+  const named = /reply=(\S+)/.exec(line!);
+  expect(named, `that line names no reply handle: ${line}`).not.toBeNull();
+  return named![1]!;
+};
+
+/**
+ * A reply ANSWERING A NAMED TURN -- `zettel reply <dir> <reply-handle>`, which is what AGENTS.md
+ * rule 9 instructs every agent in this repository to do, and therefore the ordinary shape of a
+ * turn here rather than an edge case.
+ */
+const replyToTurn = (session: Session, seat: string, turn: string, text: string): void => {
+  const run = zettel(["--agent", seat, "reply", session.rec, turn, text], session.home);
+  expect(run.status, `reply to turn: ${run.stderr || run.stdout}`).toBe(0);
+  expect(run.stdout, "the receipt must say it branched").toContain("in reply to reply=");
+};
+
+// LEVEL 3 (board 22W-0), END TO END. Nothing below this line can be gated anywhere else: `main.ts`
+// is an entry script no unit test executes, so the `#t/` route, the composer's target at Level 3,
+// and the crumb's growth are only ever wired here.
+//
+// THE FIXTURE IS ASSERTED FIRST. A thread whose replies were all top-level would make every
+// assertion in this scene vacuous -- Level 2 would show all three turns, there would be no door,
+// and a page that never learned about branches at all would pass the "both turns render" half.
+// `replyToTurn` checks the receipt says "in reply to reply=" before the browser is opened.
+test("a branch: the reply count opens the turn, the head is that turn, and Escape climbs back", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-branch-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Regulation of blood glucose depends on more than one signal.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "Which signal dominates?");
+    replyAs(session, "archivist", thread, "The dominant signal is insulin.");
+    const turn = replyHandleFor(session, "The dominant signal is insulin.");
+    replyToTurn(session, "nik", turn, "Only after a meal, surely?");
+    replyToTurn(session, "archivist", turn, "After a meal, yes, and for hours afterwards.");
+    // A top-level turn beside the branch, so "Level 2 shows the heads" is a real distinction and
+    // not just "Level 2 shows the first turn".
+    replyAs(session, "nik", thread, "A separate point about glucagon.");
+
+    await zoomReady(page, session);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+
+    const conversation = page.locator("#zoom-conversation");
+    // LEVEL 2 SHOWS THE HEADS AND NOTHING ELSE. Three turns: the question, the answer that was
+    // itself answered, and the separate point. The two branch members are one level down.
+    await expect(conversation.locator(".zoom-turn")).toHaveCount(3);
+    await expect(conversation).toContainText("The dominant signal is insulin.");
+    await expect(conversation).toContainText("A separate point about glucagon.");
+    await expect(conversation, "a branch member belongs to Level 3")
+      .not.toContainText("Only after a meal, surely?");
+
+    // ONE DOOR, UNDER THE TURN THAT WAS ANSWERED, NAMING THAT TURN.
+    const door = conversation.locator(".zoom-turn-replies");
+    await expect(door).toHaveCount(1);
+    await expect(door).toHaveText("2 replies ›");
+    expect(await door.evaluate((el) => (el as HTMLElement).dataset["turn"])).toBe(turn);
+    await page.screenshot({ path: info.outputPath("zoom-level-2-with-branch.png") });
+
+    await door.click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+
+    // THE HEAD IS THE TURN BEING ANSWERED, IN FULL.
+    const head = conversation.locator(".zoom-turn[data-head]");
+    await expect(head).toHaveCount(1);
+    await expect(head).toContainText("The dominant signal is insulin.");
+    await expect(head.locator(".zoom-turn-name")).toHaveText("archivist");
+    // Nothing above it but the crumb: the passage header is Level 2's head and stands down.
+    expect(await page.locator("#zoom-passage").evaluate((el) => (el as HTMLElement).hidden))
+      .toBe(true);
+    // One rule, carrying the count, then the replies -- and the head carries NO door of its own
+    // (found by looking, 2026-09-09): its children are this page, so the only reply-count row on
+    // the level would have been a control that goes where the reader already is.
+    await expect(conversation.locator(".zoom-branch-rule")).toContainText("2 replies");
+    await expect(conversation.locator(".zoom-turn[data-head] .zoom-turn-replies")).toHaveCount(0);
+    await expect(conversation.locator(".zoom-turn-replies"), "no door anywhere on this level")
+      .toHaveCount(0);
+    await expect(conversation.locator(".zoom-turn")).toHaveCount(3); // the head plus its two replies
+    await expect(conversation).toContainText("Only after a meal, surely?");
+    await expect(conversation).toContainText("After a meal, yes, and for hours afterwards.");
+    await expect(conversation, "the sibling top-level turn is one level up")
+      .not.toContainText("A separate point about glucagon.");
+
+    // THE CRUMB GREW BY ONE SEGMENT, and its parent segment is a door back.
+    const crumb = page.locator("#zoom-topbar .zoom-crumb");
+    await expect(crumb.locator(".zoom-crumb-step")).toHaveCount(1);
+    await expect(crumb.locator(".zoom-crumb-here")).toContainText("archivist");
+
+    // THE COMPOSER NAMES WHO YOU ARE ANSWERING.
+    await expect(page.locator("#zoom-composer .zoom-composer-input"))
+      .toHaveAttribute("placeholder", "Reply to archivist…");
+    await page.screenshot({ path: info.outputPath("zoom-level-3-branch.png") });
+
+    // AND A REPLY SENT HERE ANSWERS THAT TURN, not the thread at large -- read back from the
+    // RECORD, because on screen a top-level reply and a branch reply look identical until you
+    // leave the page and come back.
+    await page.locator("#zoom-composer .zoom-composer-input").click();
+    await page.keyboard.type("A reply from inside the branch.");
+    await page.keyboard.press("Enter");
+    await expect(conversation).toContainText("A reply from inside the branch.");
+    await expect.poll(() => {
+      const run = zettel(["read", session.rec, "--comments"], session.home);
+      return run.stdout;
+    }, { timeout: 15_000 }).toContain("A reply from inside the branch.");
+    const sent = zettel(["read", session.rec, "--comments"], session.home).stdout;
+    const line = sent.split("\n").find((row) => row.includes("A reply from inside the branch."))!;
+    const sibling = sent.split("\n").find((row) => row.includes("Only after a meal, surely?"))!;
+    // Same indentation as the branch's other members: the record put it inside the branch.
+    expect(line.length - line.trimStart().length)
+      .toBe(sibling.length - sibling.trimStart().length);
+
+    // ESCAPE CLIMBS EXACTLY ONE LEVEL: back to the conversation, not out to the document.
+    await page.keyboard.press("Escape"); // the composer eats the first one
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(conversation.locator(".zoom-turn[data-head]")).toHaveCount(0);
+    await expect(page.locator("#zoom-passage")).toBeVisible();
+    await expect(conversation).toContainText("A separate point about glucagon.");
+    // And the branch now counts three.
+    await expect(conversation.locator(".zoom-turn-replies")).toHaveText("3 replies ›");
+
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

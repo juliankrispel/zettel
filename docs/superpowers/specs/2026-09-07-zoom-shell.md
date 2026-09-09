@@ -45,7 +45,7 @@ reader's eyes.
 | 0 | Document | the text, marks where understanding has accumulated, the top bar | 1ID-0, 1GZ-0 |
 | 1 | Passage | the passage in context, "edited", and the **heads** of its conversations (skipped when there is exactly one) | 1PH-0 |
 | 2 | Conversation | the passage as head, then turns, then the composer | 1PH-0, 1TF-0, 1VN-0, 1YZ-0 |
-| 3+ | Branch | the turn being answered as head, then its replies | 22W-0 |
+| 3+ | Branch | the turn being answered as head, then its replies (built 0.93.0, §6) | 22W-0 |
 
 The crumb in the top bar grows by one segment per level and ends in the current node. Escape
 climbs exactly one level and restores the scroll position of the level it returns to.
@@ -58,7 +58,11 @@ A child is visible from its parent in exactly one form, and that form is a door 
   names you — the shipped `document.css` rule; owed is the obligation hue, never identity), and a 6px dot after the passage when there is news for you;
 - at Level 1, the **head**: disc, name, when, reply count, first line, an obligation dot if it names you;
 - at Level 2+, the **reply summary** under a turn: 16px faces of who replied, the count in
-  identity, "last …" in faint, and the obligation dot if the branch names you.
+  identity, "last …" in faint, and the obligation dot if the branch names you. **Built 0.93.0 as
+  the count alone** — "3 replies ›", identity, 11px, a real `<button>` carrying the handle it
+  opens. The faces and the "last …" line are unbuilt polish; the branch's own obligation dot needs
+  a branch-scoped `unansweredFor` that does not exist, and is named in §6 rather than faked from
+  the thread's debt.
 
 There is no in-place expand/collapse anywhere: no cluster rows, no fold, no footer disclosure,
 no "show more" on a long turn. The page is the one scroller.
@@ -232,6 +236,52 @@ with its date spelled out and the edit it made shown as the diff. One rule ("3 r
 Tuesday 2 September"), then the replies as ordinary turns. The composer names who you are
 answering. There is no branch component: it is the conversation page rendered at a turn.
 
+**BUILT 2026-09-09 (0.93.0).** The paragraph above is unchanged and describes what ships, with one
+clause it does not: the edit a turn made is not shown as a diff, because nothing on this page shows
+an edit yet (§5's "words after a turn" carries facts like "edited the text" and that line is
+unbuilt at every level). What follows is what a reader of the paragraph could not know, and the
+three rulings the build made.
+
+- **One tree, one page, asked at a different handle.** `conversation/branch.ts`'s
+  `conversationTree(thread)` answers "what are this node's children" for the thread node (Level 2:
+  the turns nobody is answering) and for any turn node (Level 3+: the turns answering it).
+  `conversation/mount.ts` gained `showTurn(handle)` beside `show(handle)` and one `paint()` serves
+  both; `main.ts` gained one branch in its router. No second component exists, and `fence.test.ts`
+  no longer forbids the reply-count door it used to pin as unbuilt — that test is inverted, not
+  deleted.
+- **THE COUNT IS DIRECT CHILDREN, NOT BRANCH SIZE — a ruling, and the one place `foldBranches`
+  alone is not enough.** That fold is FLAT: a reply-to-a-reply-to-a-root is one of the root's
+  `turns`, however deep the `inReplyTo` chain ran. Board 22W-0 rules depth "unbounded and uniform",
+  so zooming into "3 replies" must show three — a count taken from the branch's size promises three
+  and paints two the moment one of those replies has a reply of its own. `conversationTree` reads
+  the fold's `pointsAt` as an edge list and counts direct children instead.
+- **A branch whose head is retracted has no head to draw, so its members stay at the thread node.**
+  `foldBranches` roots such a branch at the retracted handle with `root: null`; there is no turn to
+  render and therefore no door, and the alternative — hiding those replies behind a door that
+  cannot exist — loses them. Nothing is lost and nothing is duplicated; cardinality is gated.
+- **THE HEAD CARRIES NO DOOR OF ITS OWN**, found by looking at 1440 against a real record. Built
+  through the ordinary turn builder it arrived with its own "2 replies ›" row — a control pointing
+  at the page the reader is already standing on, saying what the rule 20px beneath it already says.
+  A level shows its children; from the head, its children *are* the page.
+- **The crumb is a list now, not a label.** `TopBarModel.conversation: {label} | null` became
+  `trail: readonly string[]` — one segment per level below the document, board 22W-0's
+  `Library › Insulin › Regulation › you, Sep 2 › archivist, 10:15`. Every segment but the last is a
+  door (`TopBarOptions.openTrail`). The board draws a clock in the last segment ("archivist,
+  10:15"); this prints the page's own relative time instead ("archivist, 3h ago"), because there is
+  no clock formatter here and the day formatters are deliberately UTC — a bare "10:15" would read
+  as local and be wrong in every other timezone. The head's own "date spelled out" is `dayLabelOf`,
+  the same formatter the day rules use.
+- **The composer takes a target, not a handle.** `{ thread, replyTo, answering }`: at Level 3 it
+  passes `buildReplyRich`'s sixth argument, which is the whole write of this level, and prints
+  "Reply to archivist…". Drafts are keyed on the whole target, so one written in a branch does not
+  follow the reader up a level. "Sending here never mentions anyone by itself" needed no code: this
+  composer has no mention machinery at all.
+- **NOT BUILT, and named rather than approximated:** §3's fuller reply summary — the 16px faces of
+  who replied, the "last …" line, and **the obligation dot when the branch names you**. The first
+  two are polish; the third needs a BRANCH-scoped `unansweredFor`, and the one that exists reads a
+  thread's last live reply. The composer's owed label at Level 3 is therefore the thread's fact,
+  which is true of the conversation the branch is part of, and says nothing about the branch.
+
 ## 7. News versus debt
 
 - **Debt** comes from the record alone: `unansweredFor`, mention-only. It is the only thing
@@ -259,18 +309,15 @@ mono seat labels in turns. Retiring is a board row; hiding is not retiring.
 
 ## 10. What is not decided here
 
-- **Branches render flat; the data is not the gap, the page is.** `Reply.inReplyTo`
-  (`packages/marginalia/src/comments.ts:1107`) and `foldBranches`/`branchMembers`
-  (`packages/marginalia/src/branches.ts:65` and `:100`, exported from the package index) both
-  ship and are tested — a reply *to a turn* is real, persisted, foldable data today, not
-  something still awaiting a model decision. What Level 2 (§5) actually does with that data is
-  render a thread's replies flat, in record order, with nothing marking a reply-to-a-turn as an
-  answer to that turn rather than to the thread at large. That is lossless and read-only, so it
-  is not a defect by itself — but `AGENTS.md` rule 9 instructs every agent in this repository to
-  reply *to a named turn*, which makes a branch reply the ordinary shape of a turn here, not an
-  edge case. Still open, and still a marginalia ruling rather than a lookup: whether Level 3
-  needs a new anchor target in marginalia or reuses the `conversation`-style link proposals use,
-  made before Level 3 is built. Levels −1 to 2 do not depend on it.
+- **~~Branches render flat~~ — CLOSED 2026-09-09 (0.93.0). See §6.** This entry read: the data
+  ships and is tested, Level 2 renders a thread's replies flat, and it is still open whether
+  Level 3 needs a new anchor target in marginalia or reuses the `conversation`-style link
+  proposals use. **It needed neither.** `Reply.inReplyTo` and `foldBranches` were the whole of the
+  model side; the page reads the fold as an edge list (`conversation/branch.ts`) and renders itself
+  at a node. Nothing was added to marginalia, and no new persisted fact exists. What the entry got
+  right is why it mattered: `AGENTS.md` rule 9 makes a branch reply the ordinary shape of an agent
+  turn here, so Level 2's flat rendering was hiding the structure of every one of those
+  conversations.
 - **"Edited" since the first question is not just undecided — it is unbuildable as things stand,
   and this is a finding, not a TODO.** `Thread.anchorText` is read off the *present* document —
   `full.slice(from, to)` against `materialize(doc)`, computed fresh on every `readThreads` call

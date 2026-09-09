@@ -35,12 +35,12 @@ const pageHost = document.getElementById("zoom-page")!;
 
 const seat = new URL(location.href).searchParams.get("as")?.trim() ?? "";
 
-/**
- * ARRIVES IN Z2. Level 3 (a turn) still renders its crumb and this sentence -- Levels 1 and 2 are
- * both real now (the passage page and the conversation page below). The router stays exercisable
- * end to end for the one level that remains unbuilt.
+/*
+ * `#zoom-pending` IS GONE, AND SO IS THE SENTENCE IT CARRIED. Every level the router can name --
+ * `#` (0), `#p/` (1), `#c/` (2), `#t/` (3) -- is built. `paint()` below still REMOVES a stale
+ * `#zoom-pending` if one is standing, because a page loaded before this release and left open on
+ * `#t/` can still have one in the DOM; nothing creates it any more.
  */
-const PENDING = "Arrives in Z2.";
 
 /**
  * THE CONVERSATION HOST. Built once, appended beside `#editor`/`#zoom-foot` rather than reusing
@@ -118,6 +118,10 @@ const conversation = mountConversationPage({
   doc: () => client!.doc,
   files: () => client!.files(),
   self: seat,
+  // "N replies ›" under a turn is a door down (board 22W-0). The page it opens is this same page
+  // at a different node -- `#t/<handle>` -- so it goes through the router like every other zoom-in
+  // call rather than reaching into the conversation page a second way.
+  open: (turn) => router.go({ kind: "turn", handle: turn }),
 });
 
 /*
@@ -141,7 +145,7 @@ const passagePage = mountPassagePage({
  * only through `router.go` -- `withZoomPage` never calls `opts.go` synchronously during its own
  * construction (it only wires the callback for a later click), so building `page` first is safe.
  * What is NOT safe is the reverse order this file used to have: `paint()` below calls
- * `page.setConversation(...)`, and `createLevelRouter` (further down) invokes `paint()`
+ * `page.setTrail(...)`, and `createLevelRouter` (further down) invokes `paint()`
  * SYNCHRONOUSLY from inside its own constructor, before its own `const router = …` assignment
  * completes -- so `page` must already exist by then, or that first render throws into the TDZ.
  * `page.mount`/`page.setPresence` etc. are still only reached from `bootShell`, unchanged below.
@@ -152,6 +156,22 @@ const page = withZoomPage(createEditorMount, {
   seat,
   composerHost,
   go: (level) => router.go(level),
+  /*
+   * WHERE A CRUMB SEGMENT GOES, decided HERE rather than in the bar, from the level the address bar
+   * already names. At Level 3 the trail is `[passage, turn]`, so index 0 is the conversation this
+   * branch lives in -- and the handle for it is the one the composer is already answering, which is
+   * the page's own reading of the record rather than a second derivation from the hash.
+   *
+   * Only PARENT segments are activatable (topbar.ts never calls this for the last one), so index 0
+   * at Level 3 is the only case that exists today. Anything else is ignored rather than guessed at.
+   */
+  openTrail: (index) => {
+    const level = router.current();
+    const target = conversation.composerTarget();
+    if (level.kind === "turn" && index === 0 && target !== null) {
+      router.go({ kind: "conversation", handle: target.thread });
+    }
+  },
   title: () => document.title,
   // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
   // must not go stale while a peer replies. `withZoomPage` already repaints its own chrome on
@@ -163,13 +183,19 @@ const page = withZoomPage(createEditorMount, {
   onCommit: () => {
     conversation.refresh();
     passagePage.refresh();
-    // The crumb's segment can go stale under a live edit too (a peer's insert shifting the
-    // sentence boundary, say) -- `refresh()` just repainted the header, so re-reading `label()`
-    // keeps the crumb agreeing with it, the same as the initial `show()` above. Each page is a
-    // no-op while its own level is not the one showing (the C1 guard), so both are safe to call.
+    // The crumb's segments can go stale under a live edit too (a peer's insert shifting the
+    // sentence boundary, say) -- `refresh()` just repainted, so re-reading `trail()` keeps the
+    // crumb agreeing with it, the same as the initial `show()` above. Each page is a no-op while
+    // its own level is not the one showing (the C1 guard), so both are safe to call.
+    //
+    // AND THE COMPOSER'S TARGET WITH IT: at Level 3 the answering name is read off the head turn,
+    // which a peer can retract while this seat is reading the branch.
     const level = router.current();
-    if (level.kind === "conversation") page.setConversation(conversation.label());
-    if (level.kind === "passage") page.setConversation(passagePage.label());
+    if (level.kind === "conversation" || level.kind === "turn") {
+      page.setTrail(conversation.trail());
+      page.setComposerTarget(conversation.composerTarget());
+    }
+    if (level.kind === "passage") page.setTrail(passagePage.trail());
   },
   /*
    * A REPLY THIS SEAT JUST SENT DOES *NOT* RENDER THROUGH THE `onCommit` CHAIN ABOVE, and the
@@ -213,24 +239,30 @@ const hideLevels = (): void => {
   conversationHost.hidden = true;
   conversation.hide();
   passagePage.hide();
-  page.setComposerThread(null);
+  page.setComposerTarget(null);
 };
 
-const showConversation = (handle: string): void => {
+/**
+ * LEVELS 2 AND 3 ARE THE SAME PAGE AT A DIFFERENT NODE (board 22W-0), so they are the same three
+ * statements here too: show the wrapper, stand the other level down, and hand the composer whatever
+ * that node says it answers. `enter` is called AFTER the page has painted, which is what lets the
+ * composer target be read off the page rather than guessed at from the hash.
+ */
+const showNode = (enter: () => void): void => {
   conversationHost.hidden = false;
   passagePage.hide();
-  conversation.show(handle);
-  page.setComposerThread(handle);
+  enter();
+  page.setComposerTarget(conversation.composerTarget());
 };
 
 // NO COMPOSER AT LEVEL 1 (§5): a composer belongs to a conversation, and here you have not chosen
-// one yet. `setComposerThread(null)` is what says so -- and it is not incidental, it is the whole
+// one yet. `setComposerTarget(null)` is what says so -- and it is not incidental, it is the whole
 // difference between this level and the one below it.
 const showPassage = (handle: string): void => {
   conversationHost.hidden = false;
   conversation.hide();
   passagePage.show(handle);
-  page.setComposerThread(null);
+  page.setComposerTarget(null);
 };
 
 const paint = (level: Level): void => {
@@ -242,40 +274,35 @@ const paint = (level: Level): void => {
 
   const existing = document.getElementById("zoom-pending");
 
-  // THE REPLACED BRANCHES. Was: every non-document level hid the editor and wrote "Arrives in
-  // Z2." into `#zoom-pending`. Now `#p/` (Level 1) and `#c/` (Level 2) are both real; only `#t/`
-  // still falls through to the placeholder below.
+  existing?.remove();
+
+  // EVERY LEVEL IS BUILT NOW. Was: `#p/` and `#c/` were real and `#t/` fell through to a
+  // placeholder sentence. Level 3 is this same conversation page rendered at a turn, so it is one
+  // more branch here and one more line in `showNode` -- not a component.
   if (level.kind === "passage") {
-    existing?.remove();
-    // Same wait as the conversation branch just below, for the same reason: a direct `#p/…` link
-    // can be opened before `onRecordMounted` has fired even once.
-    if (client === null) { hideLevels(); page.setConversation(null); return; }
+    // Same wait as the two branches below, for the same reason: a direct `#p/…` link can be opened
+    // before `onRecordMounted` has fired even once.
+    if (client === null) { hideLevels(); page.setTrail([]); return; }
     showPassage(level.handle);
-    page.setConversation(passagePage.label());
+    page.setTrail(passagePage.trail());
     return;
   }
-  if (level.kind === "conversation") {
-    existing?.remove();
-    // A direct `#c/…` link can be opened before `onRecordMounted` has fired even once -- there is
-    // nothing to show yet, so this waits rather than reading through a null client. `onRecordMounted`
-    // below re-paints the current level once it lands, which is what un-sticks this case.
-    if (client === null) { hideLevels(); page.setConversation(null); return; }
-    showConversation(level.handle);
-    // FIX 4b: the crumb's own segment. `conversation.label()` is whatever `show()` just painted
-    // (the passage), so this can never disagree with the head.
-    page.setConversation(conversation.label());
+  if (level.kind === "conversation" || level.kind === "turn") {
+    // A direct `#c/…` or `#t/…` link can be opened before `onRecordMounted` has fired even once --
+    // there is nothing to show yet, so this waits rather than reading through a null client.
+    // `onRecordMounted` below re-paints the current level once it lands, which un-sticks this case.
+    if (client === null) { hideLevels(); page.setTrail([]); return; }
+    const handle = level.handle;
+    showNode(level.kind === "turn"
+      ? () => conversation.showTurn(handle)
+      : () => conversation.show(handle));
+    // The crumb's own segments. `conversation.trail()` is whatever the paint just produced, so it
+    // can never disagree with the head on screen.
+    page.setTrail(conversation.trail());
     return;
   }
   hideLevels();
-  page.setConversation(null);
-
-  if (atDocument) {
-    existing?.remove();
-    return;
-  }
-  const pending = existing ?? pageHost.appendChild(document.createElement("p"));
-  pending.id = "zoom-pending";
-  pending.textContent = PENDING;
+  page.setTrail([]);
 };
 
 const router = createLevelRouter({
@@ -364,7 +391,7 @@ void bootShell(page.mount, {
     // on a null client (see there); re-painting the current level now that one exists is what
     // shows it without requiring the reader to navigate again.
     const level = router.current();
-    if (level.kind === "conversation" || level.kind === "passage") paint(level);
+    if (level.kind !== "document") paint(level);
   },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
 }).then((mounted) => { if (mounted === null) bootDidNotMount(); });

@@ -867,3 +867,50 @@ test("a passage row is dressed as a row, and only its owed dot wears the obligat
   // standing (plan F1), so an invisible focus state is not a cosmetic loss.
   expect(rule(".zoom-passage-row:focus-visible", zoomCss)).toMatch(/outline:\s*\S+\s+solid\s+var\(--action\)/);
 });
+
+// LEVEL 3's TWO NEW SHAPES (board 22W-0). Both live in zoom.css, and both are read here rather
+// than only in jsdom, because the ruled-role checks above run over `ruledCss` as a whole: a
+// literal hue or a bare radius in either rule fails there, and this says what each one must be.
+test("the reply-count door is words in identity, not a control, and keeps a focus ring", () => {
+  const door = rule(".zoom-turn-replies", zoomCss);
+  expect(door, "zoom.css must dress the reply-count door").not.toBe("");
+  // Spec §3: "the count in identity". Identity names WHO, and a reply summary counts whose turns.
+  expect(door).toMatch(/color:\s*var\(--identity\)/);
+  // Spec §5: "words after a turn, one line, 11px".
+  expect(door).toMatch(/font:\s*11px\/14px var\(--font-talk\)/);
+  // Dressed as words: no fill, no border, nothing that reads as a button at rest.
+  expect(door).toMatch(/background:\s*none/);
+  expect(door).toMatch(/border:\s*0/);
+  // Debt is said by the underline on the mark and by nothing else on this page (spec §7); a door
+  // that also turned --obligation would give it a second home.
+  expect(door, "the door must not wear the obligation hue").not.toContain("--obligation");
+  // A <button> stripped of its fill and border has lost the ring the browser gave it for free --
+  // and this is the only keyboard route into Level 3.
+  expect(rule(".zoom-turn-replies:focus-visible", zoomCss))
+    .toMatch(/outline:\s*\S+\s+solid\s+var\(--action\)/);
+});
+
+test("the branch rule wears the day rule's dress, and the head carries no gap above it", () => {
+  const branch = rule(".zoom-branch-rule", zoomCss);
+  expect(branch, "zoom.css must carry the branch rule").not.toBe("");
+  const day = rule(".zoom-day-rule", zoomCss);
+  expect(day, "and the day rule it copies").not.toBe("");
+  // "further day changes get their own rule as on the parent page" -- so the two must look alike,
+  // asserted as the same declarations rather than as prose.
+  for (const declaration of ["display:", "align-items:", "gap:", "margin:", "color:", "font:"]) {
+    const of = (css: string): string =>
+      new RegExp(`${declaration}\\s*([^;]+);`).exec(css)?.[1]?.trim() ?? "";
+    expect(of(branch), `${declaration} must match the day rule's`).toBe(of(day));
+    expect(of(branch), `${declaration} must be set at all`).not.toBe("");
+  }
+  // The hairline either side comes from one shared pseudo-element rule, so the two cannot drift.
+  expect(zoomCss).toMatch(/\.zoom-branch-rule::before,\s*\n\s*\.zoom-branch-rule::after/);
+
+  // "Nothing above it but the crumb": the head is built by the same builder as every turn, so it
+  // arrives with `data-run="start"`'s 22px, and this is what takes it back off.
+  expect(rule(".zoom-turn[data-head]", zoomCss)).toMatch(/margin-top:\s*0/);
+  // AND IT MUST WIN. Equal specificity (0,2,0) with `.zoom-turn[data-run="start"]`, so source order
+  // decides: the head's rule has to come after it, and this is the assertion that says so.
+  expect(zoomCss.indexOf('.zoom-turn[data-head]'))
+    .toBeGreaterThan(zoomCss.indexOf('.zoom-turn[data-run="start"]'));
+});

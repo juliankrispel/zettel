@@ -14,6 +14,7 @@
 // passage is open and what the crumb should call it.
 
 import type { Doc } from "@zettel/model";
+import { replyCountLabel } from "./conversation/branch.ts";
 import { crumbLabelOf } from "./conversation/context.ts";
 import { displayFormOf } from "./conversation/view.ts";
 import { conversationsOnPassage, contextOf, passageRowsOf, type PassageRow } from "./passage.ts";
@@ -24,8 +25,12 @@ export interface PassagePage {
   show(passage: string): void;
   hide(): void;
   refresh(): void;
-  /** The passage, capped, for the crumb -- same convention as ConversationPage.label(). */
-  label(): string | null;
+  /**
+   * The crumb's segments after the record -- one per level below the document, same convention as
+   * `ConversationPage.trail()`. Level 1 is one deep, so this is `[passage]` or, with nothing shown,
+   * empty.
+   */
+  trail(): readonly string[];
   destroy(): void;
 }
 
@@ -42,14 +47,14 @@ export interface PassagePageOptions {
 
 const GONE = "This passage is gone.";
 
-/** "1 reply" / "3 replies", and nothing at all for a conversation nobody has answered. */
-export const replyCountLabel = (count: number): string =>
-  count === 0 ? "" : `${count} ${count === 1 ? "reply" : "replies"}`;
+// `replyCountLabel` MOVED to `conversation/branch.ts` (Level 3): the reply-count door under a turn
+// and the count on a Level 1 row are the same sentence about the same fact, and two copies of
+// "1 reply" / "3 replies" is how the two levels start disagreeing about the plural.
 
 export const mountPassagePage = (opts: PassagePageOptions): PassagePage => {
   const doc = opts.host.ownerDocument;
   let passage: string | null = null;
-  let currentLabel: string | null = null;
+  let currentTrail: readonly string[] = [];
   const listeners: { readonly node: HTMLElement; readonly fn: () => void }[] = [];
 
   const clearRows = (): void => {
@@ -57,10 +62,10 @@ export const mountPassagePage = (opts: PassagePageOptions): PassagePage => {
   };
 
   const buildRow = (row: PassageRow): HTMLElement => {
-    // A REAL BUTTON. `fence.test.ts` pins that `conversation/view.ts` builds no button or anchor,
-    // because Level 3 is unbuilt and a door onto nothing is worse than no door. This is the
-    // opposite case: Level 2 exists, so a row IS a door, and it must be operable by a keyboard --
-    // which is the only keyboard route to a conversation this slice leaves standing (plan F1).
+    // A REAL BUTTON, because a row IS a door and a door must be operable by a keyboard -- which is
+    // the only keyboard route to a conversation the passage-door slice left standing (plan F1).
+    // The same argument now applies one level down: `conversation/view.ts`'s reply-count row is a
+    // button for exactly this reason, and `fence.test.ts` pins that it carries the handle it opens.
     const node = doc.createElement("button");
     node.type = "button";
     node.className = "zoom-passage-row";
@@ -115,7 +120,7 @@ export const mountPassagePage = (opts: PassagePageOptions): PassagePage => {
     const threads = conversationsOnPassage(opts.editorHost, live, passage);
     const first = threads[0];
     if (first === undefined) {
-      currentLabel = null;
+      currentTrail = [];
       opts.header.render(null);
       clearRows();
       const gone = doc.createElement("p");
@@ -125,7 +130,7 @@ export const mountPassagePage = (opts: PassagePageOptions): PassagePage => {
       return;
     }
     const context = contextOf(first, live);
-    currentLabel = crumbLabelOf(context.passage);
+    currentTrail = [crumbLabelOf(context.passage)];
     opts.header.render(context);
     clearRows();
     opts.host.replaceChildren(...passageRowsOf(threads, live, opts.self).map(buildRow));
@@ -141,14 +146,14 @@ export const mountPassagePage = (opts: PassagePageOptions): PassagePage => {
       opts.host.hidden = true;
       opts.header.render(null);
       passage = null;
-      currentLabel = null;
+      currentTrail = [];
       clearRows();
     },
     refresh: () => paint(),
-    label: () => currentLabel,
+    trail: () => currentTrail,
     destroy: () => {
       passage = null;
-      currentLabel = null;
+      currentTrail = [];
       clearRows();
       opts.header.render(null);
       opts.host.replaceChildren();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { displayFormOf, renderConversation } from "./view.ts";
+import { displayFormOf, renderConversation, type ConversationModel } from "./view.ts";
 import type { Turn } from "./turns.ts";
 
 // Spec §5 line 110: the display form is the seat's FIRST segment ("archivist"); the full seat is
@@ -24,7 +24,17 @@ const turn = (author: string, text: string, over: Partial<Turn> = {}): Turn => (
 
 // The head MOVED OUT of this file with the passage header (passage-door design §4): the test that
 // used to stand here is now passage-header.test.ts's first, against the component that builds it.
-const model = (turns: readonly Turn[], self = "julian") => ({ turns, self });
+// LEVEL 3's head came back into it (board 22W-0) -- see `head:` below and the branch tests at the
+// foot of this file.
+//
+// `replies: () => 0` is the DEFAULT, NOT A CONVENIENCE: every test above this line is about a turn
+// with no branch, so a helper that quietly gave every turn a door would have made the "no door"
+// half of the door gate vacuous. The branch tests pass their own counter.
+const model = (
+  turns: readonly Turn[],
+  self = "julian",
+  over: Partial<ConversationModel> = {},
+): ConversationModel => ({ turns, self, replies: () => 0, open: () => {}, head: null, ...over });
 
 test("a turn renders its text, its speaker and its time", () => {
   const host = document.createElement("div");
@@ -219,4 +229,99 @@ test("a turn with a dayLabel gets a day rule before it; one without gets none", 
   expect(rules[0]!.nextElementSibling!.className).toContain("zoom-turn");
   expect(rules[0]!.nextElementSibling!.textContent).toContain("a");
   expect(rules[1]!.nextElementSibling!.textContent).toContain("c");
+});
+
+// ---- Level 3: the door under a turn, and the head above the replies (board 22W-0) ----
+
+// "A reply here can have its own '2 replies' row" -- so the row is a door, and a door has to name
+// where it goes. The count and the handle are asserted TOGETHER: a row wired to the wrong handle
+// renders identically and navigates somewhere else, which no visual assertion can see.
+test("a turn with replies gets a door carrying its own handle; one without gets no row at all", () => {
+  const host = document.createElement("div");
+  const answered = turn("nik", "the opening question");
+  const alone = turn("archivist", "a separate point");
+  renderConversation(host, model([answered, alone], "julian", {
+    replies: (handle) => (handle === answered.reply.handle ? 3 : 0),
+  }));
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+  const door = turns[0]!.querySelector<HTMLButtonElement>(".zoom-turn-replies")!;
+  expect(door, "the answered turn must carry a door").not.toBeNull();
+  expect(door.textContent).toBe("3 replies ›");
+  expect(door.tagName, "a door must be reachable by a keyboard").toBe("BUTTON");
+  expect(door.dataset["turn"]).toBe(answered.reply.handle);
+  expect(turns[1]!.querySelector(".zoom-turn-replies"), "a turn nobody answered has no door")
+    .toBeNull();
+});
+
+test("activating the door opens the turn it names, not the turn beside it", () => {
+  const host = document.createElement("div");
+  const first = turn("nik", "first");
+  const second = turn("archivist", "second");
+  const opened: string[] = [];
+  renderConversation(host, model([first, second], "julian", {
+    replies: () => 1,
+    open: (handle) => opened.push(handle),
+  }));
+  host.querySelectorAll<HTMLButtonElement>(".zoom-turn-replies")[1]!.click();
+  expect(opened).toEqual([second.reply.handle]);
+});
+
+test("the door says one reply in the singular", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([turn("nik", "a")], "julian", { replies: () => 1 }));
+  expect(host.querySelector(".zoom-turn-replies")!.textContent).toBe("1 reply ›");
+});
+
+// "The head is the turn itself, in full -- same disc, name, body -- with its date spelled out
+// because the branch may span days." Same builder, so the dress cannot drift; `data-head` is what
+// the CSS reads to close the 22px gap that would otherwise sit between the head and the top bar.
+test("the head renders as a turn, marked as the head, with its date spelled out", () => {
+  const host = document.createElement("div");
+  const head = turn("archivist", "the turn being answered");
+  renderConversation(host, model([turn("nik", "an answer")], "julian", {
+    head: { turn: head, date: "Tuesday 2 September", rule: "1 reply · Tuesday 2 September" },
+  }));
+  const first = host.querySelector<HTMLElement>(".zoom-turn")!;
+  expect(first.dataset["head"]).toBe("");
+  expect(first.querySelector(".zoom-turn-name")!.textContent).toBe("archivist");
+  expect(first.querySelector(".zoom-turn-body")!.textContent).toContain("the turn being answered");
+  expect(first.querySelector(".zoom-disc")).not.toBeNull();
+  // The date, not the relative clock every other turn prints.
+  expect(first.querySelector(".zoom-turn-time")!.textContent).toBe("Tuesday 2 September");
+  // And the head comes FIRST, with the rule between it and the replies.
+  expect([...host.children].map((el) => el.className.split(" ")[0]))
+    .toEqual(["zoom-turn", "zoom-branch-rule", "zoom-turn"]);
+  expect(host.querySelector(".zoom-branch-rule")!.textContent).toBe("1 reply · Tuesday 2 September");
+});
+
+// A head nobody has answered has nothing to count and nothing beneath it to date, so it draws no
+// rule -- an empty rule would be a hairline announcing a section that is not there.
+test("a head with no replies draws no branch rule", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([], "julian", {
+    head: { turn: turn("archivist", "unanswered"), date: "Today", rule: "" },
+  }));
+  expect(host.querySelector(".zoom-branch-rule")).toBeNull();
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(1);
+});
+
+// THE HEAD CARRIES NO DOOR, and this was found by looking (2026-09-09, at 1440 against a real
+// record). Built through the plain turn builder the head arrived with its own "2 replies ›" row --
+// a door onto the page the reader is already on, saying the same thing as the branch rule directly
+// beneath it. The replies BELOW still get their own doors, which is what makes this a rule about
+// the head's position rather than about heads not being turns.
+test("the head carries no door of its own, while the replies beneath it still do", () => {
+  const host = document.createElement("div");
+  const head = turn("archivist", "the head");
+  const child = turn("nik", "a reply with replies of its own");
+  renderConversation(host, model([child], "julian", {
+    replies: () => 2,
+    head: { turn: head, date: "Today", rule: "2 replies · Today" },
+  }));
+  expect(
+    host.querySelector(".zoom-turn[data-head] .zoom-turn-replies"),
+    "the head's own children are this page, not somewhere to go",
+  ).toBeNull();
+  expect(host.querySelector(".zoom-turn:not([data-head]) .zoom-turn-replies")!.textContent)
+    .toBe("2 replies ›");
 });

@@ -15,12 +15,38 @@
 
 import { blocksToHtml } from "@zettel/marginalia";
 import { discKindFor } from "../topbar.ts";
+import { replyCountLabel } from "./branch.ts";
 import { shortTime } from "./times.ts";
 import type { Turn } from "./turns.ts";
+
+/**
+ * LEVEL 3's HEAD (board 22W-0): "the turn itself, in full -- same disc, name, body -- with its
+ * date spelled out because the branch may span days". Same builder as every other turn, so the
+ * dress cannot drift between the levels; only the time and the top margin differ, and both are
+ * carried here rather than by a second component.
+ */
+export interface BranchHead {
+  readonly turn: Turn;
+  /** The date, spelled out ("Tuesday 2 September" / "Today"), in place of the turn's clock. */
+  readonly date: string;
+  /** "3 replies · Tuesday 2 September". Empty draws no rule -- a head nobody has answered. */
+  readonly rule: string;
+}
 
 export interface ConversationModel {
   readonly turns: readonly Turn[];
   readonly self: string;
+  /**
+   * How many turns THIS turn's own door opens onto. Required rather than optional at either
+   * level, because a reply at Level 3 can have replies of its own -- board 22W-0's "depth is
+   * unbounded and uniform" is a rule about this function being asked the same question at every
+   * level, not about a second component.
+   */
+  readonly replies: (handle: string) => number;
+  /** Zoom into a turn. Called with the handle the door names. */
+  readonly open: (handle: string) => void;
+  /** Level 3's head, or null at Level 2 where the passage header is the head instead. */
+  readonly head: BranchHead | null;
 }
 
 // Spec §5 line 110: the display form is the seat's FIRST segment ("archivist"); the full seat is
@@ -54,8 +80,32 @@ const buildDisc = (doc: Document, author: string, self: string): HTMLElement => 
   return disc;
 };
 
-const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
+/**
+ * "N replies ›" -- the reply summary, and a DOOR (spec §3, board 22W-0). A real `<button>`, for
+ * the same reason `passage-page.ts`'s row is one: it is the only keyboard route into the level
+ * below, and a `<span>` with a click handler is not reachable by a keyboard at all.
+ *
+ * `fence.test.ts` used to pin that this file constructs no button or anchor, because Level 3 did
+ * not exist and "a door that goes nowhere is worse than no door". Level 3 exists now, so that
+ * fence is inverted rather than deleted: it pins that the door carries the handle it opens.
+ */
+const buildRepliesDoor = (
+  doc: Document, handle: string, count: number, open: (handle: string) => void,
+): HTMLElement => {
+  const node = doc.createElement("button");
+  node.type = "button";
+  node.className = "zoom-turn-replies";
+  node.dataset["turn"] = handle;
+  node.textContent = `${replyCountLabel(count)} ›`;
+  node.addEventListener("click", () => open(handle));
+  return node;
+};
+
+const buildTurn = (
+  doc: Document, turn: Turn, model: ConversationModel, timeText?: string,
+): HTMLElement => {
   const { reply } = turn;
+  const self = model.self;
   const article = doc.createElement("article");
   article.className = "zoom-turn";
   article.dataset["run"] = turn.startsRun ? "start" : "same";
@@ -104,14 +154,54 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   // announces that time has passed, and a turn printed under "Monday 7 September" with no clock is
   // the one place on this page a reader most needs one. So the day boundary wins. Reverting this
   // is one clause if Julian rules otherwise.
-  if (turn.startsRun || turn.dayLabel !== undefined) {
+  //
+  // `timeText` is the HEAD's override (board 22W-0: its date spelled out, because a branch may
+  // span days), and it also forces the element to exist -- a head prints when it was said whether
+  // or not it happens to start a run.
+  if (timeText !== undefined || turn.startsRun || turn.dayLabel !== undefined) {
     const time = doc.createElement("span");
     time.className = "zoom-turn-time";
-    time.textContent = shortTime(turn.time);
+    time.textContent = timeText ?? shortTime(turn.time);
     article.append(time);
   }
 
+  // THE DOOR DOWN, AND ONLY WHEN THERE IS SOMETHING BEHIND IT. A turn nobody has answered gets no
+  // row at all -- spec §3's three contracted forms are each "a door down", so a row that opened
+  // onto nothing would be a fourth thing that merely looks like one.
+  const replies = model.replies(reply.handle);
+  if (replies > 0) article.append(buildRepliesDoor(doc, reply.handle, replies, model.open));
+
   return article;
+};
+
+/**
+ * The head, built by the SAME `buildTurn` as every other turn (board 22W-0: "same dress one level
+ * down"), then given the two things that make it a head: its date spelled out in place of the
+ * clock, and `data-head` for the margin -- nothing sits above it but the crumb.
+ */
+const buildHead = (doc: Document, model: ConversationModel, head: BranchHead): HTMLElement => {
+  // NO DOOR ON THE HEAD, AND THIS WAS FOUND BY LOOKING (2026-09-09, at 1440 against a real
+  // record). Built through the plain `buildTurn` the head arrived carrying its own "2 replies ›"
+  // row -- a door onto the page the reader is already standing on. `router.go` no-ops on an
+  // identical hash, so it was a dead control saying the same thing as the rule 20px beneath it,
+  // which already reads "2 replies · Today". A level shows its children; the head's children ARE
+  // the page, so from here they are not behind a door at all.
+  const article = buildTurn(doc, head.turn, { ...model, replies: () => 0 }, head.date);
+  article.dataset["head"] = "";
+  return article;
+};
+
+/**
+ * "3 replies · Tuesday 2 September" (board 22W-0: "One rule, then replies. The rule carries the
+ * count and the first day"). Further day changes get an ordinary `.zoom-day-rule`, which is
+ * already what `turnsOf` produces: it seeds the first resolved turn's day WITHOUT drawing a rule,
+ * so this one says it instead and nothing is said twice.
+ */
+const buildBranchRule = (doc: Document, label: string): HTMLElement => {
+  const rule = doc.createElement("div");
+  rule.className = "zoom-branch-rule";
+  rule.textContent = label;
+  return rule;
 };
 
 // Spec §5: "day rules (a hairline with 'Tuesday 2 September' / 'Today') between days." One
@@ -125,16 +215,23 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
 };
 
 /*
- * THE HEAD LEFT THIS FILE (passage-door design §4). It is now `passage-header.ts`, mounted into
- * `#zoom-passage` -- a permanent sibling of this host, because this function replaces its host's
- * children on every commit and a pinned header cannot survive that. What is left here is exactly
- * what SHOULD be rebuilt every time: the turns.
+ * ONE PAGE, RENDERED AT A NODE (board 22W-0). At Level 2 the head is the passage, which left this
+ * file with `passage-header.ts` (passage-door design §4) -- a permanent sibling of this host,
+ * because this function replaces its host's children on every commit and a pinned header cannot
+ * survive that. At Level 3 the head is A TURN, which is rebuilt every time like the rest, because
+ * it is a turn: it says the same things, from the same record, and goes stale the same way.
+ *
+ * There is no branch component. The difference between the two levels is `model.head` and which
+ * replies `conversation/mount.ts` put in `model.turns` -- nothing else on this page changes.
  */
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
   const doc = host.ownerDocument;
   const turns = model.turns.flatMap((turn) => {
-    const built = buildTurn(doc, turn, model.self);
+    const built = buildTurn(doc, turn, model);
     return turn.dayLabel === undefined ? [built] : [buildDayRule(doc, turn.dayLabel), built];
   });
-  host.replaceChildren(...turns);
+  const head = model.head === null
+    ? []
+    : [buildHead(doc, model, model.head), ...(model.head.rule === "" ? [] : [buildBranchRule(doc, model.head.rule)])];
+  host.replaceChildren(...head, ...turns);
 };

@@ -10,6 +10,24 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.93.0
+
+- **A branch is a level of the reading page.** Zoom into a turn's "3 replies ›" and that turn
+  becomes the head of the page, with the turns answering it beneath — same discs, same names, same
+  spacing, one level down. Escape climbs back to the conversation, and the crumb grows by one
+  segment per level (`Library › Insulin › Regulation › archivist, 3h ago`), its parent segments
+  doors and the last one not. There is no branch component: it is the conversation page rendered at
+  a turn.
+- **The conversation level shows one turn per branch, not every reply flat.** A reply that answers
+  a named turn — which is what `AGENTS.md` rule 9 instructs every agent in this repository to
+  write, so the ordinary shape of an agent conversation here — now sits under that turn instead of
+  beside it, behind a row saying how many. The count is the turns the door actually opens onto, so
+  "3 replies" always shows three.
+- **The composer names who you are answering.** At a branch it reads "Reply to archivist…" and the
+  reply it sends answers that turn in the record. At a conversation it reads "Reply…" and answers
+  the thread, exactly as before. A draft belongs to what it answers: one written in a branch does
+  not follow you back up a level.
+
 ## 0.92.0
 
 - **A turn's text is 14px on a 22px line, up from 13/19.5.** The reading page's conversation level
