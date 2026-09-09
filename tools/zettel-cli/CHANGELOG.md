@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.92.0
+
+- **A turn's text is 14px on a 22px line, up from 13/19.5.** The reading page's conversation level
+  was designed around one- and two-sentence turns, and is used for four-paragraph answers with
+  bulleted lists — `AGENTS.md` asks agents for depth, and this is where that depth lands. Measured
+  on a real record, the old dress was small *and* wide at once: 73 characters a line, where
+  comfortable is 45–75. It is now 68, at a leading long prose can carry.
+
 ## 0.91.7
 
 - **No day rule above the first turn.** Spec §5 puts day rules *between* days, and a rule before
