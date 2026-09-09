@@ -78,7 +78,42 @@ vocabulary: an outline, not a fill.
 **The 6px ring is the one number here that was not proven at size.** It is below the board's own
 tested form. Build it, look at it at 1440, and if it reads as noise or vanishes, the fallback is
 the board's filled dot at reduced opacity — a one-line change, named here so it is a decision and
-not a discovery.
+not a discovery. **Settled 2026-09-09: it reads.** At Retina it is a small quiet open circle,
+clearly distinct from the dotted underline and clearly not punctuation; at 1× the hole nearly
+closes and it reads as a warm dot. Kept at 6px / 1px; the fallback was not taken.
+
+### KNOWN DEFECT — the door wraps onto its own line, and no CSS rule fixes it
+
+**Found by looking, 2026-09-09, on the first render of a real record.** When a marked passage ends
+flush against the measure's right edge, the ring plus its 4px gap has no room, so it breaks to the
+next line and sits alone at the left margin — reading as a stray dot with no relationship to the
+text it belongs to. A whole-block mark (what `zettel comment <block-handle>` produces, so most
+CLI-written threads) makes this likely, because such a mark ends wherever the paragraph ends.
+
+The cause is structural: the door is `display: inline-block`, and an atomic inline creates a
+line-break opportunity before it regardless of there being no whitespace.
+
+**Three candidate rules were measured in Chromium against both shapes — a mark ending flush, and a
+mark mid-sentence with text after it. All three fail, each differently:**
+
+| candidate | flush mark | mid-sentence mark |
+|---|---|---|
+| **A** — current: `inline-block`, `margin-left: 4px` | **wraps to line 2** | correct |
+| **B** — zero advance: as A plus `margin-right: -10px` | stays on the line | **ring overlaps the next word** (`a marked phrase ⊙followed`) |
+| **C** — no atomic inline: ring painted as a `radial-gradient` background inside a reserved `padding-right` | **wraps to line 2** | correct |
+
+C is the one that looks like it should work and does not: the reserved padding needs the same room,
+so the breaker moves the whole thing. B trades a rare wrap for a common overlap, which is worse.
+
+**So the fix is not a rule.** The door has to leave inline flow — positioned by script against each
+mark's last client rect (the seam `paintOwedAnchors` already occupies, re-run on every commit, plus
+a resize listener it does not currently need), or moved into the gutter, which costs the
+association between a door and which phrase it belongs to when a paragraph carries several marks.
+That is a design decision with a real cost either way, so it is named here rather than guessed at.
+
+**Shipped as-is in 0.91.0**, knowingly: the wrap is cosmetic and occasional, the door is still
+reachable in every case (including by keyboard, via Cmd/Ctrl+Enter), and holding the slice for an
+unsolved layout problem trades a small visible flaw for a large invisible one.
 
 ### One dot, one appearance
 
