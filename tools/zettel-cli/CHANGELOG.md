@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.3
+
+- **The passage door is a filled 7px dot, not a 6px outline.** On a real page it was the faintest
+  thing on screen — a hairline ring competing with a dotted underline running eight lines — and
+  since clicking a mark's text no longer opens its conversation, that dot is the only thing a
+  pointer can aim at. It has to be findable. Filled is what board 1GZ-0 drew in the first place;
+  the outline came from reading PK-0's "no colour fills at rest" as covering the door, and PK-0
+  governs the anchor, not the door beside it.
+
 ## 0.91.2
 
 - **A mark you click on the reading page no longer turns amber.** That wash means "this thread's

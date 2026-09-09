@@ -502,11 +502,11 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   content: "";
   display: inline-block;
   box-sizing: border-box;
-  width: 6px;
-  height: 6px;
-  margin-left: 4px;
+  width: 7px;
+  height: 7px;
+  margin-left: 5px;
   vertical-align: middle;
-  border: 1px solid var(--identity);
+  background: var(--identity);
   border-radius: var(--radius-sheet);
   cursor: pointer;
 }
