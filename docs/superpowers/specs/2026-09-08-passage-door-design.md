@@ -136,6 +136,49 @@ at rest   peptide hormone ○      underline: --ink 40%, 1px dotted, offset 3px
                           ^ the door never changes
 ```
 
+### One door per passage — not one per mark fragment
+
+**Added 2026-09-09, after Julian found three rings on one paragraph.** A mark is not always one
+element. When marks overlap or nest — a whole-block mark with a narrower mark inside it, which is
+the ordinary shape of a discussed paragraph — view-dom splits the covering mark into several
+`.zthread` wrappers. A door painted by `.zthread::after` therefore appears on *every fragment*,
+including mid-sentence, which says there is a conversation where there is only a seam.
+
+**The rule: a fragment carries the door if and only if it is the last fragment, in document order,
+of at least one thread it carries.** A passage is a thread's own marked range, and the door belongs
+at the end of that range.
+
+The obvious rule — group fragments by their thread-set and mark the last of each group — is
+**wrong**, and the counterexample is gated in `marks.test.ts`. Two *overlapping* marks produce
+fragments `{T1}`, `{T1,T2}`, `{T2}`. The first fragment's set is unique, so thread-set grouping
+calls it the last of its group and paints a ring in the middle of T1's own mark — the very defect.
+Correct doors there are `[false, true, true]`.
+
+CSS cannot express "the last element carrying this class", so a marker attribute is written by
+script on the same commit subscription that already re-applies owed state (`paintOwedAnchors`'s
+seam in `marks.ts`), clear-then-mark. It must re-run per commit: mark wrappers are rebuilt fresh
+on every reconcile, and a fragment can also *survive* one through view-dom's reference-skip fast
+path, so a painter that only added would leave a ring on a fragment that has stopped being the end
+of anything.
+
+**The hit box moves with the paint.** A fragment with no door does not navigate at its right edge.
+Without that, the last 10px of a middle fragment would stay a strip of prose that opens a
+conversation with nothing drawn there to say so.
+
+### The active-anchor wash does not belong here
+
+`decorateActiveAnchor` (`web/thread-class.ts`) washes an anchor in `--highlight` when its thread is
+the open one, and `web/boot.ts`'s own click listener sets that state. It could never fire on this
+page before, because a caret could never enter marked text; §2 turned it on. Board `PK-0` rules the
+wash means *"the thread's card is open, hovered, or focused in the margin"* — this page has no
+cards, so the wash asserts something untrue. It is opted out at the attach site through
+`ShellBootOptions`, defaulting to on so the classic page is untouched by construction, exactly as
+the anchor hovercard already is.
+
+Two listeners do run on a click here — `bindMarks`'s and `boot.ts`'s — and they do not compete:
+only the first navigates, only the second decorated. That is why the door's own gate stayed green
+throughout the defect.
+
 ### Where the door goes
 
 | the passage has | the door opens |
