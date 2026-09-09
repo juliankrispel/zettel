@@ -14,7 +14,7 @@ import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contr
 import type { EditorMountSession } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import type { Level } from "./levels.ts";
-import { mountComposer, type Composer } from "./conversation/composer.ts";
+import { mountComposer, type Composer, type ComposerTarget } from "./conversation/composer.ts";
 import { createTimeLookup } from "./conversation/times.ts";
 import { bindMarks, paintDoors, paintOwedAnchors } from "./marks.ts";
 import { mountFoot, owedState } from "./page.ts";
@@ -36,6 +36,11 @@ export interface ZoomPageOptions {
    */
   readonly go: (level: Level) => void;
   readonly title: () => string;
+  /**
+   * The reader activated crumb segment `index` of the trail last handed to `setTrail`. `main.ts`
+   * turns that into a level; this page does not know what its own crumb names.
+   */
+  readonly openTrail: (index: number) => void;
   /**
    * LIVE-REFRESH HOOK (review finding, task 4 follow-up). `made.subscribe(repaint)` below
    * already fires on every commit the editor sees, local OR remote -- but nothing told a
@@ -82,20 +87,23 @@ export interface ZoomPage {
   opened(name: string, client: Client): void;
   closed(): void;
   /**
-   * FIX 4b (owner findings, 2026-09-08): tells the crumb whether a conversation is open and, if
-   * so, what to call it. `main.ts`'s level router calls this from its own `paint(level)` --
-   * `label` is `null` at every level but conversation, and the conversation's own passage
-   * (`ConversationPage.label()`) once one is open. `null` clears it back to the plain `Library ›
+   * THE CRUMB'S SEGMENTS AFTER THE RECORD, one per level below the document (spec §2). `main.ts`'s
+   * level router calls this from its own `paint(level)`: empty at Level 0, `[passage]` at Level 2,
+   * `[passage, "archivist, 3h ago"]` at Level 3. Empty clears it back to the plain `Library ›
    * <record>` crumb this page has always shown.
+   *
+   * WAS `setConversation(label: string | null)` (FIX 4b), which could carry exactly one segment.
+   * Level 3 needs two, and dropping the passage to make room would have said a branch is a child
+   * of the record.
    */
-  setConversation(label: string | null): void;
+  setTrail(trail: readonly string[]): void;
   /**
-   * Which thread the composer answers. `null` hides it -- every level but conversation, and before
-   * a client exists. Mirrors `setConversation`'s own null convention exactly, and for the same
-   * reason: the open thread's handle is known only to `main.ts`'s level router, and the composer
-   * is built one file away, inside the editor-mount closure where `session.alloc` lives.
+   * WHAT THE COMPOSER ANSWERS -- the thread at Level 2, a named turn inside it at Level 3. `null`
+   * hides it: every other level, and before a client exists. Mirrors `setTrail`'s own convention,
+   * and for the same reason: the open node is known only to `main.ts`'s level router, and the
+   * composer is built one file away, inside the editor-mount closure where `session.alloc` lives.
    */
-  setComposerThread(handle: string | null): void;
+  setComposerTarget(target: ComposerTarget | null): void;
   destroy(): void;
 }
 
@@ -121,6 +129,10 @@ export const withZoomPage = (
     // from here today, but only because nothing between here and the document is real yet; `go`
     // names the destination directly instead of relying on that coincidence.
     openDocument: () => opts.go({ kind: "document" }),
+    // A PARENT SEGMENT IS A DOOR, and where it goes is the level router's business, not the bar's.
+    // `opts.openTrail` is `main.ts`'s own mapping from "the reader activated segment i" to a
+    // `Level` -- built from the same array this page just handed the bar, so the two cannot drift.
+    openTrail: (index) => opts.openTrail(index),
   });
 
   // MOUNTED ONCE, NOT PER EDITOR MOUNT. The sidebar outlives a record swap -- `setRecord` and
@@ -165,13 +177,13 @@ export const withZoomPage = (
   let name = "";
   let editor: Editor | null = null;
   let host: HTMLElement | null = null;
-  // FIX 4b: set by `setConversation` (below), read here on every repaint so it survives the
-  // editor's own commit-driven repaints rather than being wiped by the next one.
-  let conversationLabel: string | null = null;
-  // Set by `setComposerThread`, read on every repaint -- same shape as `conversationLabel` above,
-  // and for the same reason: the editor's own commit-driven repaints must not wipe it.
+  // FIX 4b: set by `setTrail` (below), read here on every repaint so it survives the editor's own
+  // commit-driven repaints rather than being wiped by the next one.
+  let trail: readonly string[] = [];
+  // Set by `setComposerTarget`, read on every repaint -- same shape as `trail` above, and for the
+  // same reason: the editor's own commit-driven repaints must not wipe it.
   let composer: Composer | null = null;
-  let composerHandle: string | null = null;
+  let composerTarget: ComposerTarget | null = null;
   // KEPT BY `opened(name, client)`, WHICH USED TO DISCARD IT (`(record, _client) => …`, I8 in the
   // conversation plan's ledger). The owed label's reason names WHEN this seat was named, and a
   // claimed time lives only in the transaction envelopes `client.files()` exposes.
@@ -195,7 +207,7 @@ export const withZoomPage = (
       // stream, and prints one word only in the one state that earns a word.
       degraded: opts.topbarHost.ownerDocument
         .getElementById("connection")?.dataset["state"] === "degraded",
-      conversation: conversationLabel === null ? null : { label: conversationLabel },
+      trail,
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
@@ -205,7 +217,7 @@ export const withZoomPage = (
     // one-shot pass at mount would paint the doors once and lose them at the first edit.
     paintDoors(host, doc);
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
-    composer?.setThread(composerHandle, doc, composerTimes.of);
+    composer?.setThread(composerTarget, doc, composerTimes.of);
   };
 
   /*
@@ -306,8 +318,8 @@ export const withZoomPage = (
     setPresence: (seats) => { present = seats; repaint(); },
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
     closed: () => { editor = null; host = null; composer = null; sidebar.setRecord(null); },
-    setConversation: (label) => { conversationLabel = label; repaint(); },
-    setComposerThread: (handle) => { composerHandle = handle; repaint(); },
+    setTrail: (next) => { trail = next; repaint(); },
+    setComposerTarget: (next) => { composerTarget = next; repaint(); },
     destroy: () => {
       navObserver.disconnect();
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click

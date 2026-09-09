@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import { Client } from "@zettel/collaboration";
+import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountPassageHeader, type PassageHeader } from "../passage-header.ts";
@@ -36,14 +37,16 @@ const setup = () => {
   client.replyMarkdown(b, "about the second thread", "julian", T0 + 3);
   const host = document.createElement("div");
   const { headerHost, header } = mountHeader();
+  const opened: string[] = [];
   const page = mountConversationPage({
     host,
     header,
     doc: () => client.doc,
     files: () => client.files(),
     self: "julian",
+    open: (turn) => opened.push(turn),
   });
-  return { client, page, host, headerHost, a, b };
+  return { client, page, host, headerHost, a, b, opened };
 };
 
 const pages: ConversationPage[] = [];
@@ -109,22 +112,25 @@ test("the head shows the passage's own sentence around it, materialized from the
 
 // FIX 4b's crumb segment reads this -- proving it here, alongside the context wiring it shares a
 // root cause with, rather than only in topbar.test.ts's mock.
-test("label() names the open conversation's passage, and is null when none is open", () => {
+// `label()` BECAME `trail()` with Level 3: the crumb carries one segment per level, so the page
+// hands back a list. Level 2 is one deep, so the list is one long -- and that is exactly what makes
+// Level 3's two-segment trail a visible difference rather than a longer string.
+test("trail() names the open conversation's passage, and is empty when none is open", () => {
   const { page, a } = setup();
   pages.push(page);
-  expect(page.label()).toBeNull();
+  expect(page.trail()).toEqual([]);
   page.show(a);
-  expect(page.label()).toBe("Insulin");
+  expect(page.trail()).toEqual(["Insulin"]);
   page.hide();
-  expect(page.label()).toBeNull();
+  expect(page.trail()).toEqual([]);
 });
 
 // FIX 2 (2026-09-08 owner findings): a thread anchored to a WHOLE BLOCK -- what
 // `zettel comment <block-handle>` produces, and so what most CLI-written threads carry -- makes
 // `sentenceAround`'s passage the entire paragraph. Measured live at 253 characters in a crumb's
-// textContent. `label()` must hand the crumb a capped name while the HEAD still shows the full
+// textContent. `trail()` must hand the crumb a capped name while the HEAD still shows the full
 // passage -- `crumbLabelOf` itself is unit-tested in context.test.ts; this proves it is wired.
-test("label() caps a whole-paragraph passage for the crumb, while the head keeps the full text", () => {
+test("trail() caps a whole-paragraph passage for the crumb, while the head keeps the full text", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const client = new Client("julian", base);
   const whole = client.comment(1, 1 + PROSE.length, "julian", T0).handle;
@@ -132,14 +138,14 @@ test("label() caps a whole-paragraph passage for the crumb, while the head keeps
   const host = document.createElement("div");
   const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
-    host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian", open: () => {},
   });
   pages.push(page);
   page.show(whole);
   expect(headerHost.querySelector(".zoom-convo-passage")!.textContent).toBe(PROSE);
   expect(PROSE.length).toBeGreaterThan(60);
-  expect(page.label()!.length).toBeLessThanOrEqual(61);
-  expect(PROSE.startsWith(page.label()!.replace(/…$/, ""))).toBe(true);
+  expect(page.trail()[0]!.length).toBeLessThanOrEqual(61);
+  expect(PROSE.startsWith(page.trail()[0]!.replace(/…$/, ""))).toBe(true);
 });
 
 test("a record-scoped thread (no anchor) falls back to the bare passage, not a crash", () => {
@@ -150,7 +156,7 @@ test("a record-scoped thread (no anchor) falls back to the bare passage, not a c
   const host = document.createElement("div");
   const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
-    host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian", open: () => {},
   });
   pages.push(page);
   expect(() => page.show(record.handle)).not.toThrow();
@@ -205,6 +211,7 @@ test("hide() then refresh() does no work: doc() and files() are not called", () 
     doc: () => { docCalls++; return client.doc; },
     files: () => { filesCalls++; return client.files(); },
     self: "julian",
+    open: () => {},
   });
   pages.push(page);
 
@@ -273,4 +280,110 @@ test("scrollToLast() with nothing rendered is a no-op, not a throw", () => {
   } finally {
     scroll.restore();
   }
+});
+
+// ---- Level 3: the same page, rendered at a turn (board 22W-0) ----
+
+/**
+ * A thread whose replies really BRANCH. Asserted before anything is asserted about it: a fixture
+ * where every reply is top-level makes each Level 3 assertion below vacuously true -- the branch
+ * would be empty, the head would have no children, and a page that ignored `showTurn` entirely
+ * would still pass the "Level 2 hides the members" half.
+ */
+const branchedSetup = () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const thread = client.comment(1, 8, "julian", T0).handle;
+  client.replyMarkdown(thread, "the opening question", "julian", T0 + 1);
+  const read = () => readThreads(client.doc).find((t) => t.handle === thread)!;
+  const root = read().replies.find((r) => r.text.includes("the opening question"))!.handle;
+  client.replyMarkdown(thread, "the branch answer", "julian", T0 + 2, [], root);
+  client.replyMarkdown(thread, "another top-level point", "julian", T0 + 3);
+  expect(
+    read().replies.filter((r) => r.inReplyTo !== undefined),
+    "the fixture must really carry a reply answering a named turn",
+  ).toHaveLength(1);
+
+  const host = document.createElement("div");
+  const { headerHost, header } = mountHeader();
+  const opened: string[] = [];
+  const page = mountConversationPage({
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
+    open: (turn) => opened.push(turn),
+  });
+  pages.push(page);
+  return { client, page, host, headerHost, thread, root, opened };
+};
+
+test("Level 2 renders one turn per branch root, and a member moves one level down", () => {
+  const { page, host, thread, root } = branchedSetup();
+  page.show(thread);
+  expect(host.textContent).toContain("the opening question");
+  expect(host.textContent).toContain("another top-level point");
+  expect(host.textContent, "a branch member belongs to Level 3, not here")
+    .not.toContain("the branch answer");
+  // Two turns, and the door under the answered one names it.
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(2);
+  const door = host.querySelector<HTMLElement>(".zoom-turn-replies")!;
+  expect(door.dataset["turn"]).toBe(root);
+  expect(door.textContent).toBe("1 reply ›");
+});
+
+test("showTurn(handle) makes that turn the head and renders the turns answering it", () => {
+  const { page, host, headerHost, root } = branchedSetup();
+  page.showTurn(root);
+  const head = host.querySelector<HTMLElement>(".zoom-turn[data-head]")!;
+  expect(head, "the turn being answered is the head").not.toBeNull();
+  expect(head.textContent).toContain("the opening question");
+  expect(host.textContent).toContain("the branch answer");
+  // NOTHING ABOVE IT BUT THE CRUMB: the passage header is Level 2's head and stands down here.
+  expect(headerHost.hidden).toBe(true);
+  // And the branch's own rule, carrying the count.
+  expect(host.querySelector(".zoom-branch-rule")!.textContent).toContain("1 reply");
+});
+
+test("the crumb grows by one segment at Level 3, and shrinks again on the way back", () => {
+  const { page, thread, root } = branchedSetup();
+  page.show(thread);
+  expect(page.trail()).toEqual(["Insulin"]);
+  page.showTurn(root);
+  const trail = page.trail();
+  expect(trail).toHaveLength(2);
+  expect(trail[0], "the passage stays, one segment out").toBe("Insulin");
+  expect(trail[1], "and the branch's head names its author").toMatch(/^julian(,|$)/);
+  page.show(thread);
+  expect(page.trail()).toEqual(["Insulin"]);
+});
+
+// THE WHOLE WRITE OF LEVEL 3. A composer that kept answering the thread would put every branch
+// reply back at the top level -- indistinguishable on screen from a correct one until you left the
+// page and came back.
+test("the composer target at Level 3 answers the head turn, and at Level 2 answers the thread", () => {
+  const { page, thread, root } = branchedSetup();
+  page.show(thread);
+  expect(page.composerTarget()).toEqual({ thread, replyTo: null, answering: null });
+  page.showTurn(root);
+  expect(page.composerTarget()).toEqual({ thread, replyTo: root, answering: "julian" });
+  page.hide();
+  expect(page.composerTarget()).toBeNull();
+});
+
+test("a turn handle nobody recognises renders a line of its own, not the conversation's", () => {
+  const { page, host, headerHost } = branchedSetup();
+  expect(() => page.showTurn("999.bm9ib2R5")).not.toThrow();
+  expect(host.textContent).toMatch(/this turn is gone/i);
+  expect(host.textContent).not.toMatch(/this conversation is gone/i);
+  expect(headerHost.hidden).toBe(true);
+  expect(page.trail()).toEqual([]);
+  expect(page.composerTarget()).toBeNull();
+});
+
+test("refresh() at Level 3 picks up a reply added to the branch after it opened", () => {
+  const { client, page, host, thread, root } = branchedSetup();
+  page.showTurn(root);
+  expect(host.textContent).not.toContain("a later branch answer");
+  client.replyMarkdown(thread, "a later branch answer", "julian", T0 + 6, [], root);
+  page.refresh();
+  expect(host.textContent).toContain("a later branch answer");
+  expect(host.querySelector(".zoom-branch-rule")!.textContent).toContain("2 replies");
 });

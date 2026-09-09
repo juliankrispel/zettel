@@ -177,13 +177,15 @@ test("hide() clears the header too, not only the list", () => {
   expect(listHost.hidden).toBe(true);
 });
 
-test("label() names the passage, capped, and is null when nothing is shown", () => {
+// `label()` BECAME `trail()` with Level 3: the crumb carries one segment per level now, so the
+// page hands back a list rather than a string. Level 1 is one level deep, so the list is one long.
+test("trail() names the passage, capped, and is empty when nothing is shown", () => {
   const { page, a } = setup();
-  expect(page.label()).toBeNull();
+  expect(page.trail()).toEqual([]);
   page.show(a);
-  expect(page.label()).toBe("peptide hormone");
+  expect(page.trail()).toEqual(["peptide hormone"]);
   page.hide();
-  expect(page.label()).toBeNull();
+  expect(page.trail()).toEqual([]);
 });
 
 test("a passage whose conversations are all gone renders a line, not an empty page", () => {
@@ -193,7 +195,7 @@ test("a passage whose conversations are all gone renders a line, not an empty pa
   expect(listHost.querySelectorAll(".zoom-passage-row")).toHaveLength(0);
   // And the header does not stand over it quoting a passage the page just said is gone.
   expect(headerHost.hidden).toBe(true);
-  expect(page.label()).toBeNull();
+  expect(page.trail()).toEqual([]);
 });
 
 test("destroy empties the list and the header", () => {

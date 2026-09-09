@@ -72,6 +72,7 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = 
     seat: "julian",
     composerHost: document.getElementById("composer")!,
     go: () => {},
+    openTrail: () => {},
     title: () => "Test",
   });
   pages.push(page);
@@ -200,6 +201,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
     doc: () => client.doc,
     files: () => client.files(),
     self: "julian",
+    open: () => {},
   });
   conversation.show(thread);
   expect(convoHost.textContent).not.toContain("added later");
@@ -219,6 +221,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
     seat: "julian",
     composerHost: document.getElementById("composer")!,
     go: () => {},
+    openTrail: () => {},
     title: () => "Test",
     onCommit: () => conversation.refresh(),
   });
@@ -249,7 +252,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
 //
 // `mountComposer` itself is unit-tested in `conversation/composer.test.ts`. What is proven HERE is
 // the three seams this file owns and no other test can reach: that the composer is built inside
-// the per-editor-mount closure (the only place `session.alloc` exists), that `setComposerThread`
+// the per-editor-mount closure (the only place `session.alloc` exists), that `setComposerTarget`
 // is a real door from `main.ts`'s level router down to it, and that `opened(name, client)` no
 // longer discards its `Client` -- the owed label's claimed time has no other source.
 
@@ -299,6 +302,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
     seat: "julian",
     composerHost,
     go: () => {},
+    openTrail: () => {},
     title: () => "Test",
     onCommit: opts.onCommit,
   });
@@ -318,22 +322,22 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
   return { page, client, thread, composerHost, mount, commit: () => commit };
 };
 
-test("setComposerThread before any editor mount is a no-op, not a throw", () => {
+test("setComposerTarget before any editor mount is a no-op, not a throw", () => {
   const { page, composerHost } = setup();
-  expect(() => page.setComposerThread("1.anVsaWFu")).not.toThrow();
+  expect(() => page.setComposerTarget({ thread: "1.anVsaWFu", replyTo: null, answering: null })).not.toThrow();
   expect(composerHost.children, "no editor, so no composer to build into the host").toHaveLength(0);
 });
 
-test("setComposerThread(handle) shows the composer under a mounted editor, and null hides it", () => {
+test("setComposerTarget(handle) shows the composer under a mounted editor, and null hides it", () => {
   const { page, thread, composerHost, mount } = composerPage({ alloc: true });
   mount();
   expect(composerHost.hidden, "no thread yet: the composer exists but is hidden").toBe(true);
   expect(composerHost.querySelector(".zoom-composer-input"), "the field is built at mount").not.toBeNull();
 
-  page.setComposerThread(thread);
+  page.setComposerTarget({ thread, replyTo: null, answering: null });
   expect(composerHost.hidden).toBe(false);
 
-  page.setComposerThread(null);
+  page.setComposerTarget(null);
   expect(composerHost.hidden).toBe(true);
 });
 
@@ -347,7 +351,7 @@ test("opened(name, client) keeps the client: the owed label names a real claimed
   mount();
   client.replyMarkdown(thread, "@julian what do you think?", "test", T0 + 5);
   page.opened("notes/insulin", client);
-  page.setComposerThread(thread);
+  page.setComposerTarget({ thread, replyTo: null, answering: null });
 
   const owed = composerHost.querySelector<HTMLElement>(".zoom-composer-owed")!;
   expect(owed.hidden, "the last turn names this seat").toBe(false);
@@ -356,24 +360,24 @@ test("opened(name, client) keeps the client: the owed label names a real claimed
   expect(owed.title).not.toMatch(/time unclaimed/i);
 });
 
-test("a session with no allocator builds no composer at all, and setComposerThread still cannot throw", () => {
+test("a session with no allocator builds no composer at all, and setComposerTarget still cannot throw", () => {
   const { page, thread, composerHost, mount } = composerPage({ alloc: false });
   mount();
   expect(composerHost.children, "no allocator, no composer -- the float's own house answer").toHaveLength(0);
-  expect(() => page.setComposerThread(thread)).not.toThrow();
+  expect(() => page.setComposerTarget({ thread, replyTo: null, answering: null })).not.toThrow();
 });
 
 // A CHROME SETTER IS NOT A COMMIT (Task 5, composer plan) -- and this test IS the cycle, not a
 // count of its symptoms.
 //
-// `main.ts`'s `onCommit` legitimately calls back into this page: `page.setConversation(
+// `main.ts`'s `onCommit` legitimately calls back into this page: `page.setTrail(
 // conversation.label())`, so the crumb keeps agreeing with a conversation a peer just changed.
 // Every setter here repaints. While `repaint()` ended by firing `opts.onCommit`, those two facts
 // were an unbounded cycle:
 //
 //     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
 //
-// It blew the stack on EVERY conversation a reader opened (`setComposerThread` -> repaint -> ...),
+// It blew the stack on EVERY conversation a reader opened (`setComposerTarget` -> repaint -> ...),
 // and nothing saw it: the conversation's own DOM was already painted by then, and the RangeError
 // left a click handler as an uncaught page error no assertion reads. The composer is where it
 // stopped being invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
@@ -382,20 +386,20 @@ test("a session with no allocator builds no composer at all, and setComposerThre
 // The `onCommit` below is main.ts's own shape, so a regression does not merely count wrong: it
 // overflows the stack, exactly as production did.
 test("a chrome setter never announces a commit, so main.ts's own onCommit cannot recurse", () => {
-  let built: { setConversation(label: string | null): void } | null = null;
+  let built: { setTrail(trail: readonly string[]): void } | null = null;
   let commits = 0;
   const scene = composerPage({
     alloc: true,
-    onCommit: () => { commits += 1; built!.setConversation("a passage"); },
+    onCommit: () => { commits += 1; built!.setTrail(["a passage"]); },
   });
   built = scene.page;
   scene.mount();
 
   // Opening a conversation is a chrome change. Nothing committed, so nothing may be announced.
-  scene.page.setComposerThread(scene.thread);
-  expect(commits, "setComposerThread must not announce a commit").toBe(0);
-  scene.page.setConversation("a passage");
-  expect(commits, "setConversation must not announce a commit").toBe(0);
+  scene.page.setComposerTarget({ thread: scene.thread, replyTo: null, answering: null });
+  expect(commits, "setComposerTarget must not announce a commit").toBe(0);
+  scene.page.setTrail(["a passage"]);
+  expect(commits, "setTrail must not announce a commit").toBe(0);
 
   // A REAL commit still reaches main.ts, exactly once -- and the call it makes back into this page
   // does not produce a second.

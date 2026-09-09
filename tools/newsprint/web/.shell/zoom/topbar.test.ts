@@ -16,7 +16,7 @@ const model = (over: Partial<TopBarModel> = {}): TopBarModel => ({
   self: "julian",
   owed: { count: 0, first: null },
   degraded: false,
-  conversation: null,
+  trail: [],
   ...over,
 });
 
@@ -25,14 +25,16 @@ const setup = () => {
   document.body.append(host);
   const opened: string[] = [];
   const backs: number[] = [];
+  const steps: number[] = [];
   const bar = mountTopBar({
     host,
     openOwed: (thread) => opened.push(thread),
     followLibrary: () => {},
     openDocument: () => { backs.push(backs.length); },
+    openTrail: (index) => { steps.push(index); },
   });
   bars.push(bar);
-  return { host, bar, opened, backs };
+  return { host, bar, opened, backs, steps };
 };
 
 test("the crumb is Library › Title", () => {
@@ -56,7 +58,7 @@ test("a conversation open adds a crumb segment and makes the record segment a re
   expect(recordAtDoc.hidden, "hidden -- not a real control -- at Level 0").toBe(true);
   expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("Insulin");
 
-  bar.render(model({ conversation: { label: "strongly inhibited…" } }));
+  bar.render(model({ trail: ["strongly inhibited…"] }));
   const record = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
   expect(record.hidden, "a real control once a conversation is open").toBe(false);
   expect(record.tagName).toBe("BUTTON");
@@ -69,6 +71,74 @@ test("a conversation open adds a crumb segment and makes the record segment a re
   // And the record segment retracts, inert again, once the conversation closes.
   bar.render(model());
   expect(host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!.hidden).toBe(true);
+});
+
+// LEVEL 3 (board 22W-0): `Library › Insulin › Regulation › you, Sep 2 › archivist, 10:15`. The
+// crumb grows by one segment per level, so a two-segment trail must render TWO segments -- the
+// failure this catches is a crumb that keeps only the last one and silently says a branch is a
+// child of the record.
+//
+// THE MIDDLE SEGMENT IS A DOOR AND THE LAST IS NOT, which is board 1PH-0's rule extended rather
+// than restated: parent segments activate, the current node does not. Asserted as two facts, not
+// one, so neither can absorb the other.
+test("a two-level trail prints both segments, the parent one activatable and the last one not", () => {
+  const { host, bar, steps } = setup();
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+
+  const record = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
+  expect(record.hidden).toBe(false);
+  expect(record.textContent).toBe("Insulin");
+
+  const step = host.querySelector<HTMLButtonElement>(".zoom-crumb-step")!;
+  expect(step, "the passage must still be on the crumb at Level 3").not.toBeNull();
+  expect(step.textContent).toBe("a discussed passage");
+  expect(step.tagName, "a parent segment is a door a keyboard can reach").toBe("BUTTON");
+  step.click();
+  expect(steps, "activating it must name its own index").toEqual([0]);
+
+  const here = host.querySelector<HTMLElement>(".zoom-crumb-here")!;
+  expect(here.textContent).toBe("archivist, 3h ago");
+  expect(here.tagName, "the current node is not a control").toBe("SPAN");
+  expect(here.getAttribute("aria-current")).toBe("page");
+
+  // One separator per segment after the record, plus the fixed one before it.
+  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(3);
+});
+
+// And the crumb shrinks back. A tail rebuilt by appending would leave Level 3's segments standing
+// behind Level 2's -- the shape a `hidden`-toggled static element could not produce and a rebuilt
+// one can.
+test("climbing back to Level 2 and Level 0 leaves no orphaned segment behind", () => {
+  const { host, bar } = setup();
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+  expect(host.querySelectorAll(".zoom-crumb-step")).toHaveLength(1);
+
+  bar.render(model({ trail: ["a discussed passage"] }));
+  expect(host.querySelectorAll(".zoom-crumb-step"), "no step survives the climb").toHaveLength(0);
+  expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("a discussed passage");
+  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(2);
+
+  bar.render(model());
+  expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("Insulin");
+  expect(host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!.hidden).toBe(true);
+  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(1);
+});
+
+// The nav toggle lives in the same element the tail rebuild clears out of, and `sidebar.ts` binds
+// its own listener to that exact node at mount. A rebuild that started one child too early would
+// take the button with it -- and the sidebar would stop opening, with nothing else failing.
+test("the nav toggle survives every crumb rebuild, as the same node", () => {
+  const { host, bar } = setup();
+  // READ BEFORE THE FIRST RENDER, AND ASSERTED PRESENT AT EVERY STEP. Read after one instead, and
+  // a rebuild that deletes the toggle outright makes this vacuous -- both sides are `null`, `toBe`
+  // is satisfied, and the test passes over exactly the defect it exists to catch. Measured: a
+  // mutation that cleared the whole crumb left this green in its first form (2026-09-09).
+  const toggle = host.querySelector("#zoom-nav-toggle");
+  expect(toggle, "topbar builds the toggle at mount, before any render").not.toBeNull();
+  for (const trail of [[], ["a passage"], ["a passage", "archivist, 3h ago"], []]) {
+    bar.render(model({ trail }));
+    expect(host.querySelector("#zoom-nav-toggle"), "the same node, not a rebuilt one").toBe(toggle);
+  }
 });
 
 // THE DOT IS ABSENT, NOT DIMMED. Spec §3: identity when a turn names you, absent otherwise --

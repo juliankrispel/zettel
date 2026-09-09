@@ -240,8 +240,10 @@ to it. The board is right about the design and loose about the number.
 - **Touch.** The door is a 6px target, which is below any reasonable touch minimum. This page has
   never been designed for touch and this design does not start; when it is, the door is one of the
   things that must grow.
-- **Branches (Level 3).** Unchanged from Z2a's deferral — still waiting on a marginalia ruling on
-  what a branch's anchor is.
+- **Branches (Level 3).** ~~Unchanged from Z2a's deferral — still waiting on a marginalia ruling on
+  what a branch's anchor is.~~ **Built 2026-09-09 (0.93.0), and the ruling was not needed:**
+  `Reply.inReplyTo` plus `foldBranches` were the whole of the model side, and the page renders
+  itself at a turn rather than anchoring anything new. See `2026-09-07-zoom-shell.md` §6.
 
 ## 8. Gates
 

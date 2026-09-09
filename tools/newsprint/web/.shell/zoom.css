@@ -252,6 +252,35 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 
 .zoom-crumb-record[hidden] { display: none; }
 
+/*
+ * AN INTERMEDIATE SEGMENT (Level 3, board 22W-0's `Library › Insulin › Regulation › you, Sep 2 ›
+ * archivist, 10:15`). The same dress as the record segment above -- a trail segment that happens to
+ * be activatable, never a control that looks like one -- but it CAN shrink, because a passage is
+ * what stands here and a passage is the long thing on the bar. Truncated rather than pushing the
+ * presence discs off, exactly as `.zoom-crumb-here` is.
+ */
+.zoom-crumb-step {
+  min-width: 0;
+  flex: 0 1 auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+
+.zoom-crumb-step:hover { text-decoration: underline; }
+
+.zoom-crumb-step:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
 /* The terminal segment: the record's own title at Level 0, or the open conversation's passage at
  * Level 2. `min-width: 0` is what lets a flex item shrink below its own content size at all --
  * without it the ellipsis below never triggers, and a long passage pushes the presence discs
@@ -681,8 +710,30 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 11px/14px var(--font-talk);
 }
 
+/*
+ * ---- Level 3, a branch (board 22W-0) ----
+ *
+ * "One rule, then replies. The rule carries the count and the first day; further day changes get
+ * their own rule as on the parent page." So it wears the day rule's dress exactly -- same hairline
+ * either side, same 11px faint label -- and is a separate rule-set rather than a second selector on
+ * the day rule's, so `css-contract.test.ts` can read either one by name.
+ *
+ * `margin-top` is the day rule's 28px; `margin-bottom` is 14px, both unchanged, because a reader
+ * meets this in the same place a day rule would sit.
+ */
+.zoom-branch-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 28px 0 14px;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
 .zoom-day-rule::before,
-.zoom-day-rule::after {
+.zoom-day-rule::after,
+.zoom-branch-rule::before,
+.zoom-branch-rule::after {
   content: "";
   flex: 1 1 auto;
   height: 1px;
@@ -707,6 +758,16 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * page carries 22px -- that is what makes a reader's eye read it as "new voice" (spec §5). */
 .zoom-turn[data-run="start"] { margin-top: 22px; }
 .zoom-turn[data-run="same"] { margin-top: 10px; }
+
+/*
+ * THE HEAD OF A BRANCH (board 22W-0): "Nothing above it but the crumb." A head is built by the same
+ * `buildTurn` as every other turn, so it arrives carrying `data-run="start"`'s 22px -- a gap
+ * between the head and a top bar, which is a gap between a page and its chrome rather than between
+ * two voices. This rule follows the two above deliberately: the selectors have equal specificity
+ * (0,2,0), so source order is what decides, and moving this block above them would silently give
+ * the head its 22px back.
+ */
+.zoom-turn[data-head] { margin-top: 0; }
 
 /*
  * Scoped to `.zoom-turn`: the base `.zoom-disc` rule above (1JL-0/1JN-0, the top bar) is 22px --
@@ -771,6 +832,39 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   color: var(--ink-muted);
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
+}
+
+/*
+ * "N replies ›" -- the reply summary, and a DOOR down to Level 3 (spec §5's "words after a turn,
+ * one line, 11px … then doors ('3 replies ›' as the reply summary)"; spec §3 puts the count in
+ * identity). Row 3 of the turn's own grid, under the body and in the body's column, so it reads as
+ * part of the turn rather than as a row between turns.
+ *
+ * Dressed as WORDS, not as a control: no fill, no border, no radius -- the same treatment
+ * `.zoom-passage-row` gets one level up, and for the same reason. It is a <button> because it is
+ * the only keyboard route into the level below, which also means stripping the browser's own focus
+ * ring costs a real affordance, so it is given back explicitly.
+ *
+ * NOT the faces, the "last …" line, or a branch's own owed dot (spec §3's fuller reply summary):
+ * the first two are unbuilt polish, and the third needs a branch-scoped `unansweredFor` that does
+ * not exist. Named in the spec as unbuilt rather than approximated with the thread's own debt.
+ */
+.zoom-turn-replies {
+  grid-column: 2 / span 2;
+  grid-row: 3;
+  justify-self: start;
+  margin-top: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--identity);
+  font: 11px/14px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-turn-replies:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
 }
 
 /*
