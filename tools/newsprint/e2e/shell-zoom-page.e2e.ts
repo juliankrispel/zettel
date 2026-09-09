@@ -897,6 +897,79 @@ test("the door is identical owed and not owed, while the underline is not", asyn
   } finally { await session.stop(); }
 });
 
+// ONE DOOR PER PASSAGE, ON THE SHAPE THAT BROKE IT (defect found by looking at the live record,
+// 2026-09-09). A paragraph carrying a whole-block mark AND a narrower mark inside it: view-dom
+// splits the covering mark into three wrapper spans (packages/projection/src/segment.ts merges
+// every covering decoration's classNames per OFFSET, and render.ts opens one span per distinct
+// merged class string), and the door rule painted an `::after` on every one of them -- so a ring
+// appeared mid-sentence, twice, where no passage ends.
+//
+// THIS SHAPE CANNOT BE BUILT IN JSDOM AND IT CANNOT BE BUILT FROM THE CLI. `zettel comment`
+// anchors a whole block, so the nested mark is minted the way a reader mints one: select the
+// phrase, press Ask. Every fixture in the passage-door slice used single-fragment marks, which is
+// exactly why nothing caught this.
+//
+// FOUR THINGS ARE ASSERTED AND EACH ONE FAILS DIFFERENTLY. The attribute alone would be
+// decorative (a marker nothing paints from), the paint alone would not say WHICH fragment, the
+// hit box alone would not say what the reader sees, and the two live doors are what stop a fix
+// that simply deletes rings until the count is right.
+test("a covering mark split by a nested one paints one door per passage, not one per fragment", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-fragments-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    const covering = comment(session, handleFor(session, PROSE), "The whole paragraph.");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    await selectPhrase(page, "peptide hormone");
+    await page.locator(".zoom-float-ask").click();
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#c\/.+/);
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(3);
+
+    const fragments = await page.evaluate(() => [...document.querySelectorAll("#editor .zthread")]
+      .map((el) => ({
+        text: el.textContent ?? "",
+        marked: (el as HTMLElement).dataset["door"] !== undefined,
+        // The pseudo-element is in no DOM, so this is the only way to see whether a ring is
+        // actually painted. `auto` is what a `::after` with no `content` reports.
+        ring: getComputedStyle(el, "::after").width,
+      })));
+    expect(fragments.map((f) => f.text), "the covering mark is split in three")
+      .toEqual(["Insulin is a ", "peptide hormone", " worth discussing."]);
+    // The nested mark's passage ends at "hormone" -- mid-sentence, and correctly so (design §3
+    // draws exactly this: `peptide hormone ○`). The covering mark's passage ends at the
+    // paragraph. NOTHING ends after "Insulin is a ".
+    expect(fragments.map((f) => f.ring), "one ring per passage, not per fragment")
+      .toEqual(["auto", "6px", "6px"]);
+    expect(fragments.map((f) => f.marked), "and the marker attribute is what the paint reads")
+      .toEqual([false, true, true]);
+
+    // AND THE HIT BOX WENT WITH THE PAINT. A door is 10px of geometry, not a DOM node, so a
+    // fragment that no longer paints a ring must no longer navigate either -- otherwise the last
+    // ten pixels of "Insulin is a " are a strip of ordinary prose that zooms.
+    await clickDoor(page, "#editor .zthread >> nth=0");
+    await page.waitForTimeout(300);
+    expect(new URL(page.url()).hash, "a fragment with no door is not a door").toMatch(/^#?$/);
+
+    // BOTH SURVIVING DOORS STILL OPEN. The nested fragment carries two threads, so it opens the
+    // passage; the last fragment carries only the covering one, so it opens that conversation.
+    await clickDoor(page, "#editor .zthread >> nth=2");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${covering}`);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+
+    await clickDoor(page, "#editor .zthread >> nth=1");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#p\/.+/);
+    await page.screenshot({ path: info.outputPath("zoom-one-door-per-passage.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
 // RULED BY THE OWNER, 2026-09-08. A bare Enter is a paragraph split -- a mark's text is text first
 // (design §2), so it cannot also be navigation -- and Cmd/Ctrl+Enter keeps the door on the
 // keyboard from exactly where the caret already is, which a pseudo-element can never offer:

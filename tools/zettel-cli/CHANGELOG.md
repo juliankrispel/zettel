@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.1
+
+- **One door per passage on the reading page, instead of one per fragment.** A paragraph carrying
+  a whole-block conversation *and* a narrower one inside it is drawn as several mark wrappers, and
+  the ring was painted on every one of them — so rings appeared mid-sentence, where nothing ends.
+  The ring now sits at the end of each discussed passage, and only there; the ten pixels that
+  navigate moved with it, so a fragment showing no ring no longer zooms when its right edge is
+  clicked. A passage's conversations are all still reachable: the surviving door opens the passage,
+  which lists them.
+
 ## 0.91.0
 
 - **Text that somebody has discussed can be edited again.** Clicking a marked passage on the

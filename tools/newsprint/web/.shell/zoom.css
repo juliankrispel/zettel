@@ -490,8 +490,15 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * is this rule and nothing else.
  *
  * `DOOR_HIT` in marks.ts is 4 + 6 = 10. Change these two lengths and that constant together.
+ *
+ * `[data-door]` IS WHY THIS IS NOT ONE RING PER WRAPPER (defect found by looking, 2026-09-09). A
+ * mark is not one element: `buildClassAt` merges every covering decoration's classes per offset,
+ * so a whole-block mark with a narrower mark inside it arrives as three `.zthread` spans -- and a
+ * bare `.zthread::after` painted a ring on each, two of them mid-sentence. CSS cannot express
+ * "the last element carrying this class", so `marks.ts`'s `paintDoors` writes the attribute on
+ * every commit and this rule reads it. Drop the attribute selector and the defect returns.
  */
-#editor .zthread::after {
+#editor .zthread[data-door]::after {
   content: "";
   display: inline-block;
   box-sizing: border-box;

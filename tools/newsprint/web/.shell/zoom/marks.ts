@@ -96,14 +96,72 @@ export const paintOwedAnchors = (editorHost: HTMLElement, doc: Doc, seat: string
  * so it is decided here from the record rather than from the DOM. A handle whose thread is gone
  * from the doc is dropped rather than followed into a level that cannot render.
  */
+/**
+ * Every thread this record still has an open conversation for.
+ *
+ * ONE READING PER PAINT, NOT ONE PER SPAN. `paintDoors` below asks this question about every mark
+ * fragment on the page; `readThreads` walks the whole record, so calling it inside that loop would
+ * make a paint cost O(fragments x history) -- the shape that made reading quadratic once already
+ * (docs/superpowers/specs, "reading was quadratic in history"). It is derived once and passed in.
+ */
+const openThreads = (doc: Doc): ReadonlySet<string> => new Set(readThreads(doc)
+  .filter((thread) => !thread.deleted && !thread.resolved)
+  .map((thread) => thread.handle));
+
+/**
+ * Mark the fragment that carries each passage's door, and unmark every other.
+ *
+ * WHY AN ATTRIBUTE AT ALL. The door is `zoom.css`'s `#editor .zthread[data-door]::after`, and
+ * without the attribute that rule is `.zthread::after` -- which paints a ring on EVERY wrapper.
+ * A mark is not one element: `packages/projection/src/segment.ts`'s `buildClassAt` merges every
+ * covering decoration's classes per OFFSET, and `view-dom/render.ts` opens a fresh span each time
+ * that merged string changes, so a whole-block mark with a narrower mark inside it arrives as
+ * three spans and grew three rings -- two of them mid-sentence, where no passage ends. CSS cannot
+ * say "the last element carrying this class", so the answer has to be written by script.
+ *
+ * WHAT A PASSAGE IS, FOR GROUPING: A THREAD'S OWN MARKED RANGE. Its door belongs at the end of
+ * that range, which is the LAST fragment carrying that thread's class token -- so a fragment
+ * paints a ring exactly when it is the last fragment of at least one thread it carries. Fragments
+ * shared by several threads that all end there paint ONE ring, because a pseudo-element is one
+ * ring however many threads chose it.
+ *
+ * THE REJECTED RULE, NAMED SO IT IS NOT RE-PROPOSED: grouping fragments by their THREAD-SET and
+ * marking the last of each group. It is right on the nested shape and wrong on two OVERLAPPING
+ * marks -- fragments {T1}, {T1,T2}, {T2} -- where the first fragment's set is unique, so it would
+ * keep a ring in the middle of T1's own mark. marks.test.ts gates exactly that shape.
+ *
+ * NO CONVERSATION LOSES ITS DOOR. Every open thread's last fragment is marked, and that fragment
+ * carries the thread's own class -- so `destinationFor` on it either opens that conversation or
+ * opens the passage, and `conversationsOnPassage` (passage.ts) lists every thread sharing a span
+ * with the passage handle, this one included.
+ *
+ * CLEAR-THEN-MARK over the whole host, exactly as `paintOwedAnchors` above and for the same
+ * reason: wrappers are usually rebuilt on a reconcile, but view-dom's reference-skip fast path
+ * leaves an unchanged block's spans alone, so a painter that only ADDED would leave a ring on a
+ * fragment that has stopped being the end of anything.
+ */
+export const paintDoors = (editorHost: HTMLElement, doc: Doc): void => {
+  for (const stale of editorHost.querySelectorAll<HTMLElement>("[data-door]")) {
+    delete stale.dataset["door"];
+  }
+  const open = openThreads(doc);
+  const lastFragment = new Map<string, HTMLElement>();
+  // `querySelectorAll` answers in document order, which is what makes "last" mean "at the end of
+  // the passage" rather than "whichever the walk happened to reach last".
+  for (const fragment of editorHost.querySelectorAll<HTMLElement>(`.${THREAD_CLASS}`)) {
+    for (const handle of anchorHandles(fragment)) {
+      if (open.has(handle)) lastFragment.set(handle, fragment);
+    }
+  }
+  for (const fragment of lastFragment.values()) fragment.dataset["door"] = "";
+};
+
 export const destinationFor = (
   doc: Doc,
   handles: readonly string[],
 ): PassageLevel | ConversationLevel | null => {
   if (handles.length === 0) return null;
-  const live = new Set(readThreads(doc)
-    .filter((thread) => !thread.deleted && !thread.resolved)
-    .map((thread) => thread.handle));
+  const live = openThreads(doc);
   const open = handles.filter((handle) => live.has(handle));
   const first = handles[0];
   if (open.length === 0 || first === undefined) return null;
@@ -151,6 +209,11 @@ export const bindMarks = (opts: MarksOptions): Marks => {
     if (page.defaultView?.getSelection()?.isCollapsed !== true) return;
     const anchor = anchorOf(event.target);
     if (anchor === null) return;
+    // NO RING, NO DOOR. `paintDoors` decides which fragment of a mark carries the door; the hit
+    // box has to agree, or the last ten pixels of a mid-sentence fragment stay a strip of
+    // ordinary prose that navigates -- the same defect the paint fix removed, wearing its other
+    // face, and invisible because nothing is drawn there to disagree with.
+    if (!(anchor instanceof HTMLElement) || anchor.dataset["door"] === undefined) return;
     if (!doorHit([...anchor.getClientRects()], event.clientX, event.clientY)) return;
     open(anchorHandles(anchor));
   };
