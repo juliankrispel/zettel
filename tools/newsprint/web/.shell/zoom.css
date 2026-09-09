@@ -498,6 +498,20 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * "the last element carrying this class", so `marks.ts`'s `paintDoors` writes the attribute on
  * every commit and this rule reads it. Drop the attribute selector and the defect returns.
  */
+/*
+ * ONLY A CONVERSATION IS UNDERLINED. `document.css`'s `#editor .zthread` dots any span carrying a
+ * thread class, and a `zettel suggest` proposal keeps its mark after it is accepted -- so a
+ * paragraph carrying two accepted suggestions read as one enormous conversation, when the only
+ * conversation on it was three words long. `marks.ts`'s `paintDoors` writes `data-conversation`
+ * on every fragment a real conversation covers; this removes the ink from the rest.
+ *
+ * Scoped to this page, not fixed in `document.css`: that file is linked by BOTH shells, and the
+ * classic page has a margin where an accepted proposal's mark is how you find the suggestion
+ * again. Whether it should still be underlined THERE is a separate question, for the margin's own
+ * design rather than a side effect of this one.
+ */
+#editor .zthread:not([data-conversation]) { text-decoration: none; }
+
 #editor .zthread[data-door]::after {
   content: "";
   display: inline-block;
