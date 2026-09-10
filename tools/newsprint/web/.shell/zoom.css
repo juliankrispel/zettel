@@ -1250,7 +1250,12 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   position: absolute;
   top: 0;
   bottom: 0;
-  right: calc(100% - 56px);
+  /* THE DOCUMENT'S EDGE, NOT THE CONVERSATION'S (0.102.0). `calc(100% - 56px)` lined this up with
+   * the conversation column's text. The passage window now spans the DOCUMENT's full column -- 56px
+   * wider on each side -- so at that offset the arrow sat on top of the first context line.
+   * `100%` puts the right edge on `#zoom-conversation`'s own left edge, which is where the
+   * document column begins; the arrow is compact now (`← esc`), so the gutter still holds it. */
+  right: 100%;
   width: min(300px, 34vw);
   box-sizing: border-box;
   display: flex;

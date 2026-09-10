@@ -135,7 +135,13 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     if (aperture === null || header === null) return;
     const { document: box, crop: p, scale } = aperture;
     const slot = header.getBoundingClientRect();
-    editor.style.transform = `translate(${slot.left - box.left - p.left * scale}px, ${slot.top - box.top - p.top * scale}px) scale(${scale})`;
+    // HORIZONTALLY THE WINDOW STAYS IN THE DOCUMENT'S OWN COLUMN; only its height is carried into
+    // the slot. The crop is the full text column, which is 112px wider than the conversation's
+    // slot, so mapping the crop onto the slot's left edge (as the first aperture did) shoved every
+    // line 56px sideways. Anchoring the crop at its own document x means the text never moves
+    // across the page at all -- the aperture closes around the paragraph's lines, and the block
+    // slides straight up into the header. At scale 1 that horizontal term is exactly zero.
+    editor.style.transform = `translate(${p.left * (1 - scale)}px, ${slot.top - box.top - p.top * scale}px) scale(${scale})`;
   };
   const close = (level: ConversationLevel | PassageLevel): Box | null => {
     const header = opts.headerOf();
@@ -150,13 +156,30 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     const p = { ...source, left: source.left - box.left, top: source.top - box.top };
     const style = win.getComputedStyle(editor);
     const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5 || 24;
-    // One line above/below, 32px of sentence on either side, bounded by the document.
-    const left = Math.max(0, p.left - 32), top = Math.max(0, p.top - line);
-    const crop = { left, top, width: Math.min(box.width, p.left + p.width + 32) - left,
-      height: Math.min(box.height, p.top + p.height + line) - top };
+    // THE CONTEXT IS WHOLE LINES OF THE PASSAGE'S OWN BLOCK, and nothing from any other.
+    //
+    // The first version cropped to the passage's width plus 32px, so a short phrase got a window
+    // about 225px wide and every context line was sliced mid-word at both edges -- and "one line
+    // above" reached straight across the block boundary into the heading, leaving the bottom half
+    // of "Overview" in the frame. Context sliced into fragments is not context. So horizontally the
+    // crop is the containing block's full width (whole lines), and vertically it is one line either
+    // side CLAMPED to that block, so a heading or a neighbouring paragraph can never leak in.
+    const fragments = [...editor.querySelectorAll<HTMLElement>(selectorFor(level.handle))];
+    const blocks = [...new Set(fragments.map((el) =>
+      el.closest<HTMLElement>("p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, td, figcaption") ?? el))];
+    const blockBox = unionOf(blocks.map((el) => el.getBoundingClientRect()))
+      ?? { left: box.left, top: source.top, width: box.width, height: source.height };
+    const b = { left: blockBox.left - box.left, top: blockBox.top - box.top, width: blockBox.width, height: blockBox.height };
+    const top = Math.max(b.top, p.top - line);
+    const bottom = Math.min(b.top + b.height, p.top + p.height + line);
+    const crop = { left: b.left, top, width: b.width, height: bottom - top };
+    // NEVER SMALLER THAN THE DOCUMENT. The cap is the document's own column, not the slot: a
+    // full-column crop fitted to the narrower slot would need a scale of about 0.83, which shrinks
+    // the text as the reader zooms IN. Context exists to be read, and it was written to be read at
+    // document size, so a full-width crop comes out at exactly 1.
     const scale = Math.min(
       Number.parseFloat(style.getPropertyValue("--aperture-scale")) || 1,
-      header.getBoundingClientRect().width / crop.width,
+      box.width / crop.width,
     );
     aperture = { document: box, passage: p, crop, scale };
     subject(level);
