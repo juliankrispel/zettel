@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.106.4
+
+- **Fixed: `zettel serve install` could take the host down when re-run.** It booted the running job
+  out and bootstrapped the new one immediately, but `launchctl bootout` returns before the job has
+  actually gone, so the bootstrap collided with it and failed with `Bootstrap failed: 5: Input/output
+  error` — leaving nothing loaded and nothing serving. First installs were unaffected, since there is
+  nothing to boot out; only re-running it was, which is how the command itself says to restart onto
+  a new build. It now waits for the old job to be gone before bootstrapping the new one.
+
 ## 0.106.3
 
 - A breadcrumb segment stops being marked as entering once it has arrived, including after a later

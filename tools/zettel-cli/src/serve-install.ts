@@ -32,7 +32,17 @@ export interface InstallOpts {
   readonly env?: NodeJS.ProcessEnv;
   readonly uid?: number;
   readonly platform?: NodeJS.Platform;
+  /** Injected in tests; the real one blocks the thread. */
+  readonly sleep?: (ms: number) => void;
 }
+
+const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+// HOW LONG TO WAIT FOR A BOOTOUT TO FINISH: 50 polls of 100ms. A serving host drains its SSE clients
+// on SIGTERM before exiting, which is well under this; past it, bootstrap is attempted anyway and its
+// own error is reported, exactly as before this wait existed.
+const TEARDOWN_POLLS = 50;
+const TEARDOWN_POLL_MS = 100;
 
 const realLaunchctl: LaunchctlRun = (args) => {
   const r = spawnSync("launchctl", [...args], { encoding: "utf8" });
@@ -110,7 +120,18 @@ export const cmdServeInstall = (opts: InstallOpts = {}): void => {
   // Bootout-first, tolerated: "not loaded" is the ordinary first install. This is also what
   // makes REINSTALL THE RESTART (spec § 7): re-running install bounces the unit and re-resolves
   // every absolute path in the plist.
-  launchctl(["bootout", `gui/${uid}/${LAUNCHD_LABEL}`]);
+  const target = `gui/${uid}/${LAUNCHD_LABEL}`;
+  launchctl(["bootout", target]);
+  // WAIT FOR THE TEARDOWN THAT BOOTOUT ONLY STARTED. `launchctl bootout` returns once it has
+  // signalled the job, not once the job is gone: the service stays registered in the domain until
+  // the process exits. Bootstrapping straight after collides with that registration and fails with
+  // "Bootstrap failed: 5: Input/output error" -- leaving NOTHING loaded and the host down. It never
+  // showed on a first install, where there is nothing to boot out, only on reinstall: the path this
+  // command documents as "reinstall is the restart". Observed 2026-09-10, the host down ~30s.
+  const sleep = opts.sleep ?? sleepSync;
+  for (let poll = 0; poll < TEARDOWN_POLLS && launchctl(["print", target]).status === 0; poll++) {
+    sleep(TEARDOWN_POLL_MS);
+  }
   const boot = launchctl(["bootstrap", `gui/${uid}`, file]);
   if (boot.status !== 0) {
     throw new Error(`serve install: launchctl bootstrap failed — ${boot.detail || `status ${boot.status}`}. The plist is written at ${file}; nothing is loaded.`);
