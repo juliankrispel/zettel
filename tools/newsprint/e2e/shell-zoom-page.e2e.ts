@@ -2381,7 +2381,14 @@ for (const [trigger, selector] of [["- ", "ul li"], ["1. ", "ol li"], ["> ", "bl
       await page.keyboard.type("second");
       expect(txnNames(session.rec)).toEqual(before);
       if (trigger === "```") await expect(field.locator("pre")).toHaveText("first\nsecond");
-      else await expect(field.locator(selector)).toHaveCount(2);
+      // Enter LEAVES a reply quote for a plain paragraph: replies are flat, and a quote holding
+      // paragraphs serializes destructively (composer-doors.test.ts, "Enter in a composer
+      // blockquote does not normalize it into a container of paragraphs").
+      else if (trigger === "> ") {
+        await expect(field.locator("blockquote")).toHaveText("first");
+        await expect(field.locator("blockquote > p")).toHaveCount(0);
+        await expect(field.locator("blockquote + p")).toHaveText("second");
+      } else await expect(field.locator(selector)).toHaveCount(2);
       await field.press("ControlOrMeta+Enter");
       await expect(field).toHaveText("");
       await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(before.length);
