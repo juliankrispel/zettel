@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.96.0
+## 0.98.0
 
 - Protocol 6: host document responses and shelf metadata identify sealed records. All three
   Newsprint surfaces read and edit host-unsealed views without holding keys; unreadable files
@@ -64,6 +64,31 @@ now does what its help already said — visible bug fixes included. When in doub
   proof rather than failing on a base it cannot open. A clear or unsigned record is still proved by
   replaying both sides and comparing document digests. A plaintext export of such a damaged record
   refuses instead: there is no salt left to unseal anything with.
+
+## 0.97.0
+
+- **Fixed: the passage's travel was over before you could see it.** It was animating correctly the
+  whole time — it just used the same easing as the fades, which spends 77% of its distance in the
+  first quarter of its duration. On a real record the passage was 95% arrived by the halfway point,
+  so the movement lasted about 40ms while the document faded for 240. Movements now take their own
+  curve; fades keep the old one. Reported three times, and every gate passed throughout, because
+  they all measured where the flight went and none measured whether you could see it go.
+- **The breadcrumb settles last**, half a beat after the level it describes — the passage travels,
+  the level arrives behind it, and the crumb closes the move rather than announcing it early.
+
+## 0.96.0
+
+- **Fixed: the arriving level painted over the record it was replacing.** Only the turns and the
+  rule waited for the document to fade; the composer, the foot band, the way back — and at Level 1
+  the whole conversation list — arrived at full ink at once, so the two levels crossfaded against
+  each other for 240ms and the transition read as mud. Everything except the passage now waits, and
+  the rule says so by shape (`> :not(#zoom-passage)`) rather than by listing parts somebody has to
+  remember to extend.
+- **A level change now has a direction.** The document leaving drifts 24px left as it fades and the
+  level arriving comes in 24px from the right, so a descent no longer looks identical to a climb.
+  The passage itself drifts neither way — it is the constant, and it keeps its own flight — and the
+  foot does not move either, because it is pinned to the window and a transform would displace it
+  from where `position: sticky` put it.
 
 ## 0.95.0
 

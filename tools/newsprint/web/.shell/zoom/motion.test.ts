@@ -271,12 +271,23 @@ const descent = async (preference: "reduce" | "no-preference") => {
   try {
     await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
       <div id="editor" hidden data-falling style="--fall-left: 20px; --fall-top: 129px; --fall-width: 600px">Everything else in the document.</div>
-      <div id="zoom-conversation" data-zoom-arrival><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
-        <div id="zoom-convo-body"><article class="zoom-turn">First historical turn</article><article class="zoom-turn">Second historical turn</article></div></div>`);
+      <div id="zoom-frame" data-zoom-arrival>
+      <header id="zoom-topbar"><div class="zoom-crumb"><span>Insulin</span></div></header>
+      <div id="zoom-conversation"><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
+        <div id="zoom-convo-body"><article class="zoom-turn">First historical turn</article><article class="zoom-turn">Second historical turn</article></div>
+        <div id="zoom-level-foot">Resolve</div><div id="zoom-composer">Reply…</div>
+        <div id="zoom-back">back</div><div id="zoom-passage-list">Level 1's list</div></div></div>`);
     return await page.evaluate(() => {
       const outgoing = document.querySelector<HTMLElement>("#editor")!;
       const body = document.querySelector<HTMLElement>("#zoom-convo-body")!;
       const rule = document.querySelector<HTMLElement>("hr")!;
+      // THE LEVEL'S CHROME, sampled because leaving it out is what let the defect ship. The
+      // composer, the foot band and the way back are siblings of the turns, not children of them,
+      // so a rule written only for `#zoom-convo-body` misses all three -- and they painted at full
+      // ink over a document that was still fading. Read what the reader sees, not one element of it.
+      const chrome = ["#zoom-level-foot", "#zoom-composer", "#zoom-back", "#zoom-passage-list"]
+        .map((sel) => document.querySelector<HTMLElement>(sel)!);
+      const crumb = document.querySelector<HTMLElement>(".zoom-crumb")!;
       const frame = (el: HTMLElement) => {
         const s = getComputedStyle(el);
         return { opacity: s.opacity, transform: s.transform, display: s.display, height: s.height };
@@ -284,22 +295,41 @@ const descent = async (preference: "reduce" | "no-preference") => {
       const animations = document.getAnimations();
       const at = (time: number) => {
         for (const a of animations) { a.pause(); a.currentTime = time; }
-        return { outgoing: frame(outgoing), body: frame(body), rule: frame(rule), top: outgoing.getBoundingClientRect().top };
+        return {
+          outgoing: frame(outgoing), body: frame(body), rule: frame(rule),
+          chrome: chrome.map(frame),
+          crumb: frame(crumb),
+          top: outgoing.getBoundingClientRect().top,
+        };
       };
       return { first: at(0), middle: at(120), landing: at(240), waiting: at(299), rising: at(340), end: at(600) };
     });
   } finally { await page.close(); }
 };
 
-test("the outgoing document dims in place even when the passage barely travels", async () => {
+// RENAMED FROM "dims in place". It no longer does, deliberately: the document drifts LEFT by
+// `--drift` as it fades, and the arriving level comes in from the right, so a reader can tell
+// which direction they moved. Without it the descent and the climb look identical. What has NOT
+// changed is the clause that matters -- it holds its VERTICAL position, so the prose the reader is
+// looking at does not slide up or down under them while it goes.
+test("the outgoing document drifts left and holds its line, even when the passage barely travels", async () => {
   const run = await descent("no-preference");
   expect(run.first.outgoing.display).not.toBe("none");
   expect(run.first.outgoing.opacity).toBe("1");
   expect(Number(run.middle.outgoing.opacity)).toBeGreaterThan(0);
   expect(Number(run.middle.outgoing.opacity)).toBeLessThan(1);
-  expect(run.middle.top).toBe(129);
-  expect(run.middle.outgoing.transform).toBe("none");
+  expect(run.middle.top, "it holds its line: no vertical movement at all").toBe(129);
+
+  // DRIFTING LEFT, AND PART-WAY THERE. Reading `matrix(...)` rather than a class or a variable is
+  // what makes this a fact about the pixels: a `translateX` that never applied, or one applied at
+  // full distance instantly, both fail here. The x is negative (leftward) and short of the full
+  // --drift, because this frame is mid-flight.
+  const midX = Number(run.middle.outgoing.transform.match(/matrix\(1, 0, 0, 1, (-?[\d.]+), 0\)/)![1]);
+  expect(midX, "the document is on its way out to the left").toBeLessThan(0);
+  expect(midX, "and has not arrived yet").toBeGreaterThan(-24);
   expect(run.landing.outgoing.opacity).toBe("0");
+  expect(run.landing.outgoing.transform, "it lands a full --drift to the left")
+    .toBe("matrix(1, 0, 0, 1, -24, 0)");
 });
 
 test("zoomed history and the rule wait until 60ms after landing, then rise and draw together", async () => {
@@ -307,7 +337,9 @@ test("zoomed history and the rule wait until 60ms after landing, then rise and d
   expect(run.first.body.opacity).toBe("0");
   expect(run.first.body.height).toBe(run.end.body.height);
   expect(run.waiting.body.opacity).toBe("0");
-  expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 0, 6)");
+  // THE ARRIVING LEVEL WAITS OUT TO THE RIGHT, a full --drift across and 6px down -- the rise it
+  // always had, plus the lateral offset that says it came from somewhere.
+  expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 24, 6)");
   expect(run.waiting.rule.transform).toBe("matrix(0, 0, 0, 1, 0, 0)");
   expect(Number(run.rising.body.opacity)).toBeGreaterThan(0);
   expect(Number(run.rising.body.opacity)).toBeLessThan(1);
@@ -321,4 +353,61 @@ test("reduced descent reaches the moving end state on its first frame", async ()
   const moving = await descent("no-preference");
   const still = await descent("reduce");
   expect(still.first).toEqual(moving.end);
+});
+
+// THE DEFECT THE OWNER SAW, IN ONE SENTENCE: "the thread fades in before the record has faded out
+// so the transition is obfuscated." It was true, and no gate here could see it -- the arrival was
+// four narrow rules covering the turns and the rule, and the composer, the foot band, the way back
+// and Level 1's whole list are SIBLINGS of the turns. All four painted at full ink at t=0, on top
+// of a document with 240ms of fade left to run. The level crossfaded against the record.
+//
+// A WEAKER GATE WOULD NOT CATCH IT, and the weaker gate is the one that already existed: "the
+// history waits until 60ms after landing" passes against this bug, because the history was never
+// the part that failed to wait.
+test("nothing of the arriving level is on screen while the document is still fading", async () => {
+  const run = await descent("no-preference");
+  for (const [i, part] of run.first.chrome.entries()) {
+    expect(Number(part.opacity), `chrome ${i} is invisible at t=0`).toBe(0);
+  }
+  for (const [i, part] of run.middle.chrome.entries()) {
+    expect(Number(part.opacity), `chrome ${i} is still invisible while the document fades`).toBe(0);
+  }
+  // AND IT DOES ARRIVE. Half a gate that only proved things were hidden would pass against a level
+  // that never appeared at all.
+  for (const [i, part] of run.end.chrome.entries()) {
+    expect(Number(part.opacity), `chrome ${i} has arrived by the end`).toBe(1);
+    expect(part.transform, `chrome ${i} leaves no transform behind`).toBe("none");
+  }
+});
+
+// THE DRIFT SAYS WHICH DIRECTION, which is the whole reason it exists: without it the descent and
+// the climb are the same picture. Read as pixels, so a drift that never applies fails here.
+test("the arriving level comes in from the right, a full --drift across", async () => {
+  const run = await descent("no-preference");
+  // chrome[0] is `#zoom-level-foot` and it is the ONE exception, for a reason worth stating: it is
+  // `position: sticky; bottom: 0`, pinned to the window rather than carried by the page, and a
+  // transform on a sticky element displaces it from where sticky put it. It waits (opacity) but it
+  // does not move. Asserting that here, rather than skipping it, is what stops someone folding it
+  // back into the drift later.
+  const [foot, ...carried] = run.waiting.chrome;
+  expect(foot!.transform, "the pinned foot waits without moving").toBe("none");
+  expect(Number(foot!.opacity), "but it does wait").toBe(0);
+  for (const [i, part] of carried.entries()) {
+    expect(part.transform, `carried chrome ${i} waits one --drift to the right, and 6px down`)
+      .toBe("matrix(1, 0, 0, 1, 24, 6)");
+  }
+});
+
+// THE CRUMB IS LAST, and the ORDER is the claim -- not merely that it animates. A gate asserting
+// "the crumb has an animation" passes with it running first, which would announce where the reader
+// has arrived before they have arrived there.
+test("the crumb settles after the level, not with it", async () => {
+  const run = await descent("no-preference");
+  expect(Number(run.first.crumb.opacity), "nothing while the document fades").toBe(0);
+  expect(Number(run.waiting.crumb.opacity), "still nothing as the level arrives").toBe(0);
+  // The level is on its way in by 340ms; the crumb has not started.
+  expect(Number(run.rising.body.opacity), "the level is arriving here").toBeGreaterThan(0);
+  expect(Number(run.rising.crumb.opacity), "and the crumb is still holding").toBe(0);
+  expect(Number(run.end.crumb.opacity), "but it does arrive").toBe(1);
+  expect(run.end.crumb.transform, "and leaves no transform behind").toBe("none");
 });

@@ -428,6 +428,68 @@ duration above is zero and every end state is unchanged. The end states are the 
 motion is only how you reach them. This is a hard requirement, not a courtesy — a gate asserts
 it.
 
+## 11A. A sense of space — the drift (amended 2026-09-10)
+
+§11 said "the document dims and **holds still**". It no longer does, and this amends that clause
+on the owner's ruling after seeing the descent run.
+
+Holding still is legible only if something else tells the reader which way they went. With the
+passage travelling and everything else merely fading, a descent and a climb are the same picture:
+the reader is told something changed, never which direction. Going a level deeper is a move
+through space, and the motion should say so.
+
+**A short lateral drift, not a push.** The document leaving drifts one `--drift` to the LEFT as it
+fades; the level arriving comes in from the RIGHT, the same distance, alongside the 6px rise it
+already had. `--drift` is 24px — the only distance in this vocabulary, and small on purpose.
+
+**Why not a full push.** A level sliding off one edge while the next slides in from the other says
+it far more loudly, and it is the wrong instrument here: it would carry the passage along with the
+page it sits in, and the passage is the one thing that must travel its *own* path between levels.
+It would then have to counter-animate against the slide — two animations fighting to look like
+none. 24px implies the space without contesting the constant.
+
+**What still holds still.** The document moves sideways and only sideways: no vertical movement, no
+reflow, no width change. A reader's eye is on that prose at the moment they click, and a line that
+jumps or rewraps under them is what the original clause was really protecting. That half is gated.
+
+**Two exceptions, both structural.**
+- **The passage drifts neither way.** It is the constant; it has its own flight.
+- **The foot does not move.** `#zoom-level-foot` is `position: sticky; bottom: 0`, pinned to the
+  window rather than carried by the page, and a transform on a sticky element displaces it from
+  where sticky put it — measured at 6px off the bottom of the screen, for the life of the page. It
+  takes the opacity half only.
+
+**`--drift` is NOT collapsed under `prefers-reduced-motion`.** The durations do that work: at 0ms
+an animation never paints its `from`, so there is no jump to prevent. Zeroing the distance instead
+*creates* a divergence, because the document's end state includes the drift — it would land at
+x:0 under reduced motion and x:-24 without, which is exactly what the end-state gate forbids.
+
+## 11B. Two curves, and the crumb last (amended 2026-09-10)
+
+**A movement and a fade want different curves, and §11's single easing was wrong.** `--ease`
+(`cubic-bezier(.2, .8, .2, 1)`) is 77% travelled at a QUARTER of its duration. For a fade that is
+right. For a movement it is fatal: the passage flight measured
+`scale(1.184) translate(-56px, -4.9px)` at 0ms and `scale(1.010) translate(-3.0px, -0.27px)` at
+120ms — 95% gone by the halfway point, so the visible travel was over in about 40ms while the
+document faded for the full 240. It was reported three times as "the passage doesn't transition",
+and every existing gate passed throughout, because they all measured the flight's GEOMETRY and none
+measured its perceptibility.
+
+`--ease-travel` (`cubic-bezier(.4, 0, .2, 1)`) is 24% at a quarter and 78% at half. **Things that
+move take it; things that fade keep `--ease`.** Today exactly one thing moves on its own path: the
+passage. **Gate: the flight must still be more than 15% short of home at its halfway point.**
+Against the fade curve that reads 0.054.
+
+**The crumb arrives last.** The passage travels, the level arrives behind it, and the crumb — which
+says where the reader now *is* — settles half a `--settle` after the level. Order is the argument: a
+crumb that updated first would announce a destination before the reader had arrived at it, and one
+that moved with the level would be another thing in motion in an already busy frame. Last, it reads
+as the sentence that closes the move. It fades and rises only, never drifts: it is a fixed address
+at the top of the window, not part of the page that moved.
+
+This raises the arrival hook from `#zoom-conversation` to `#zoom-frame`, since the crumb is a
+sibling of the page rather than a descendant of the conversation.
+
 ## 12. The climb reverses (queued 2026-09-10)
 
 §11 says the climb is "the same run backwards" and does not say how, because when it was

@@ -6,6 +6,9 @@ Resumed on `codex/e2ee-completion` in `.worktrees/e2ee-completion`, preserving `
 and its uncommitted task 11 files. Tasks 1–10 were already committed; task 11 was recovered
 in `430f3f59`. The remaining implementation is complete, including integration with main's
 new post/suggestion tools, host dispatch and state sweeper, default shell, and zoom surface.
+Main was incorporated through `25ae2f80`, including the zoom motion releases that landed during
+completion. The E2EE release is CLI **0.98.0**; desktop **0.1.2** accepts protocol 6 while
+retaining protocol 5 compatibility.
 
 | Tasks | Result |
 | --- | --- |
@@ -42,6 +45,9 @@ Verification in this worktree (workspace package realpaths checked):
 - Additional focused UI checks: **116 passed**, including browser-safe crypto module loading
   and the unreadable Changes row.
 - Host event checks: **35 passed**, including mention routing from a decrypted view.
+- Final full butler suite: **235 passed**. Its process-lifecycle fixture now selects only its
+  own child processes, avoiding interference from parallel tests or another running host.
+- Final merged-branch security/sync checks: **59 passed**. Desktop Rust suite: **10 passed**.
 - Final key/view/invite/help/version checks: **58 passed**.
 - `node scripts/typecheck-all.mjs`: clean. `node build.mjs` in `tools/zettel-cli`: clean,
   including all browser bundles. No new dependencies.

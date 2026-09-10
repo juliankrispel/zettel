@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (development)
+
+- Accept protocol 6 hosts with sealed-record readings, while retaining protocol 5 compatibility.
+
 ## 0.1.1 (development)
 
 - Route native Cmd-Q and Dock Quit through the same ownership confirmation and child shutdown

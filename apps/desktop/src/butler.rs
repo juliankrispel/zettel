@@ -82,7 +82,7 @@ pub async fn identity(http: &Client, origin: Url) -> Result<Host> {
             return Err("host has no rootsProblem field".into());
         }
         let facts: Identity = serde_json::from_value(raw).map_err(|e| e.to_string())?;
-        if facts.protocol != 5 || facts.pid == 0 || facts.epoch.is_empty() {
+        if !matches!(facts.protocol, 5 | 6) || facts.pid == 0 || facts.epoch.is_empty() {
             return Err("invalid host identity or unsupported protocol".into());
         }
         if facts.version.as_ref().is_some_and(|s| s.is_empty()) {

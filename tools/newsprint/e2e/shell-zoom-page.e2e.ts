@@ -2079,6 +2079,33 @@ test("the passage travels from the mark into the header when a conversation open
     expect(headerBox.y + Number(dy)).toBeCloseTo(markBox.y, 0);
     expect(headerBox.x + Number(dx)).toBeCloseTo(markBox.x, 0);
 
+    // THE FLIGHT IS STILL VISIBLY IN FLIGHT AT ITS HALFWAY POINT, and this gate exists because its
+    // absence let the defect ship three times. Every earlier assertion here was about the flight's
+    // GEOMETRY -- that a transform was requested, that it lands on the mark, that the scale is the
+    // width ratio -- and all of them passed while the reader saw nothing at all, because the curve
+    // spent 95% of the distance in the first half. Measured on a real record before the fix:
+    //   t=0    scale(1.184) translate(-56px, -4.9px)
+    //   t=120  scale(1.010) translate(-3.0px, -0.27px)
+    // Geometry is not perceptibility. This reads the curve where the eye actually is.
+    const midway = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".zoom-convo-passage")!;
+      const [flight] = el.getAnimations();
+      if (flight === undefined) return null;
+      const timing = flight.effect!.getTiming();
+      flight.pause();
+      flight.currentTime = (timing.duration as number) / 2;
+      const half = getComputedStyle(el).transform;
+      flight.finish();
+      const m = half.match(/matrix\(([-\d.]+), 0, 0, [-\d.]+, ([-\d.]+), ([-\d.]+)\)/);
+      return m === null ? null : { scale: Number(m[1]), x: Number(m[2]) };
+    });
+    expect(midway, "the flight is a real animation with a duration").not.toBeNull();
+    // At the halfway point it must still be MEANINGFULLY short of home. Against the fade curve
+    // this read 0.055 of the opening offset -- 94.5% arrived, which is what "no transition" was.
+    const openingX = Math.abs(Number(dx));
+    expect(Math.abs(midway!.x) / openingX, "still visibly travelling at the halfway point")
+      .toBeGreaterThan(0.15);
+
     await page.screenshot({ path: info.outputPath("zoom-travel-landed.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
@@ -2209,12 +2236,26 @@ for (const destination of ["conversation", "passage"] as const) {
           expect(run.first.editor.opacity).toBe("1");
           expect(Number(run.middle.editor.opacity)).toBeGreaterThan(0);
           expect(Number(run.middle.editor.opacity)).toBeLessThan(1);
-          expect(run.during).toEqual(run.before);
+          // THE DOCUMENT MOVES SIDEWAYS AND ONLY SIDEWAYS. This assertion used to be
+          // `toEqual(run.before)` -- "it holds still", per §11 as first written. §11 §A amends
+          // that: the document drifts one `--drift` to the left as it goes, so the reader can tell
+          // a descent from a climb. What must NOT change is everything else, and that is the half
+          // worth keeping: no vertical movement, no reflow, no width change. A reader's eye is on
+          // this prose at the moment they click, and a line that jumps up or rewraps under them is
+          // the thing the original assertion was really protecting against.
+          expect(run.during.y, "no vertical movement under the reader").toBe(run.before.y);
+          expect(run.during.width, "no reflow").toBe(run.before.width);
+          expect(run.during.height, "no reflow").toBe(run.before.height);
+          expect(run.before.x - run.during.x, "it has drifted left, part-way to --drift")
+            .toBeGreaterThan(0);
+          expect(run.before.x - run.during.x).toBeLessThan(24);
           expect(run.inert).toBe(true);
           expect(run.waiting.rule.transform).toBe("matrix(0, 0, 0, 1, 0, 0)");
           if (destination === "conversation") {
             expect(run.waiting.body.opacity).toBe("0");
-            expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 0, 6)");
+            // 24 across as well as 6 down, since §11 §A: the arriving level comes in from the
+            // right. The 6px rise is unchanged; the lateral offset is what says which direction.
+            expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 24, 6)");
             expect(Number(run.rising.body.opacity)).toBeGreaterThan(0);
             expect(Number(run.rising.body.opacity)).toBeLessThan(1);
           }
