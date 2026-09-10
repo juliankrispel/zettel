@@ -147,7 +147,7 @@ test("Markdown paste converts syntax into rich blocks instead of inserting delim
   expect(root.querySelector("a")!.getAttribute("href")).toBe("https://example.com");
   expect([...root.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["one", "two"]);
   expect([...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((box) => box.checked)).toEqual([false, true]);
-  expect(root.querySelector("img")!.getAttribute("src")).toBe(`/${ASSET}`);
+  expect(root.querySelector("img")!.getAttribute("src")).toBe(ASSET);
   expect(root.querySelector("img")!.alt).toBe("diagram");
   expect(root.textContent).not.toContain("**");
 
@@ -195,7 +195,7 @@ test("rich HTML preserves figure and table objects with their nested documents",
     `<figure><img src="/${ASSET}" alt="diagram"><figcaption><p><em>Caption</em></p></figcaption></figure><table><tbody><tr><td><p><strong>A</strong></p></td><td><p>B</p></td></tr></tbody></table>`,
   );
 
-  expect(root.querySelector("figure img")!.getAttribute("src")).toBe(`/${ASSET}`);
+  expect(root.querySelector("figure img")!.getAttribute("src")).toBe(ASSET);
   expect(root.querySelector("figcaption em")!.textContent).toBe("Caption");
   expect([...root.querySelectorAll("table td")].map((cell) => cell.textContent)).toEqual(["A", "B"]);
   expect(root.querySelector("table td strong")!.textContent).toBe("A");

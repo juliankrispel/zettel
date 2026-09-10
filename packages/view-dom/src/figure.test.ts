@@ -75,7 +75,7 @@ test("a content-addressed figure renders its record asset as an image", () => {
   const { root: out } = render(d, project(d));
   const image = out.querySelector<HTMLImageElement>(".fig-media img")!;
   expect(image).toBeTruthy();
-  expect(image.getAttribute("src")).toBe(`/${asset}`);
+  expect(image.getAttribute("src")).toBe(asset);
   expect(image.alt).toBe("Architecture map");
   expect(image.loading).toBe("lazy");
 });

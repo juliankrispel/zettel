@@ -1,3 +1,4 @@
+import { requireReplyAssets } from "./image.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -545,6 +546,7 @@ export const zettelTools = (
         // `door.split("/")[0]`. A reversed door renders "zettel mcp: ..." instead of naming the
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
+        requireReplyAssets(dir, text);
         const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
@@ -574,6 +576,7 @@ export const zettelTools = (
         const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         // MINT BOTH, THEN WRITE BOTH -- cmdPost's whole-write shape, same reason as zettel_comment.
         const { file, handle: thread } = c.recordThread("post/mcp", Date.now());
+        requireReplyAssets(dir, text);
         const reply = c.replyMarkdown(thread, text, "post/mcp", Date.now(), seatsInDoc(c.doc));
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
@@ -602,6 +605,7 @@ export const zettelTools = (
         // vocabulary instead of a sentence naming this door and where a real handle is printed.
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reply", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
+        requireReplyAssets(dir, markdown);
         write(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, c);
         return receipt({ replied: thread }, unverified);
       });
@@ -1197,6 +1201,7 @@ export const zettelTools = (
         if (replyTarget.thread.handle !== threadTarget.handle) {
           throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
         }
+        requireReplyAssets(dir, markdown);
         write(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, c);
         return receipt({ edited: replyTarget.handle, thread: threadTarget.handle }, unverified);
       });

@@ -70,7 +70,7 @@
   },
   "refuse-builder-kind": {
     "stdout": "",
-    "stderr": "zettel: reply: block 1 has unsupported kind 'heading'. Replies accept paragraphs plus: list-item, ordered-list-item, task-list-item, blockquote, code, question, option, ruling. Nothing was written.\n",
+    "stderr": "zettel: reply: block 1 has unsupported kind 'heading-4'. Replies accept paragraphs plus: list-item, ordered-list-item, task-list-item, blockquote, code, question, option, ruling, heading, heading-2, heading-3, image. Nothing was written.\n",
     "exit": 1,
     "txns": [],
     "doors": [],

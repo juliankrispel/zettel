@@ -42,12 +42,14 @@ interface DraftState {
 const createDraft = (host: HTMLElement, onChange: () => void, alloc: Allocator, doc?: Doc): DraftState => {
   host.replaceChildren();
   const editor = createReplyEditor(host, doc, alloc);
+  const stopCommits = editor.onCommit(onChange);
   const refreshSoon = (): void => { queueMicrotask(onChange); };
   host.addEventListener("beforeinput", refreshSoon);
   host.addEventListener("keydown", refreshSoon);
   return {
     editor,
     destroy: () => {
+      stopCommits();
       host.removeEventListener("beforeinput", refreshSoon);
       host.removeEventListener("keydown", refreshSoon);
       editor.destroy();

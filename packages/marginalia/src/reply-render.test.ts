@@ -78,3 +78,19 @@ test("a blockquote block wraps in <blockquote class=\"turn-body\">, inline conte
 test("blocksToHtml of an empty block list renders nothing, and never leaves an unclosed list", () => {
   expect(blocksToHtml([] as unknown as readonly ReplyBlock[])).toBe("");
 });
+
+test("headings render at their level and image figures reference record assets with escaped alt", () => {
+  const asset = `assets/${"a".repeat(64)}.png`;
+  const html = blocksToHtml([
+    { text: "One", marks: [], kind: "heading" },
+    { text: "Two", marks: [], kind: "heading-2" },
+    { text: "Three", marks: [], kind: "heading-3" },
+    { text: "", marks: [], kind: "image", asset, alt: '"<diagram>' },
+  ] as never);
+  expect(html).toContain('<h1 class="turn-body">One</h1>');
+  expect(html).toContain('<h2 class="turn-body">Two</h2>');
+  expect(html).toContain('<h3 class="turn-body">Three</h3>');
+  expect(html).toContain(`<img src="${asset}" alt="&quot;&lt;diagram&gt;"`);
+  expect(blocksToHtml([{ text: "", marks: [], kind: "image", asset: "javascript:alert(1)" }] as never))
+    .toContain("Image unavailable: invalid asset reference");
+});

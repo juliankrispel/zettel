@@ -616,7 +616,7 @@ test("a nested-host selection keeps formatting tools but omits the root-only com
   detach();
 });
 
-test("a reply toolbar offers no headings and no comment button, but the record's five block kinds", () => {
+test("a reply toolbar offers headings and flat blocks, with no comment button", () => {
   const detach = attachFloatingToolbar({
     alloc: createAllocator("toolbar-test", 10000),
     features: REPLY_FEATURES,
@@ -625,14 +625,9 @@ test("a reply toolbar offers no headings and no comment button, but the record's
     getSelection: () => null,
   });
   const labels = labelsOnScreen();
-  // OPENED 2026-08-07: headings are held out on principle (R-1 -- an outline is the document's
-  // vocabulary, a reply argues, it doesn't structure), never by the format's capacity. Every
-  // other block button is now offered, because REPLY_FEATURES.blocks is a reading of what
-  // `buildReplyRich`'s `ReplyBlockKind` actually accepts (surfaces.ts's
-  // BLOCK_FEATURE_TO_REPLY_KIND). Paragraph rides along with them -- it is the ground state, and
-  // with something to turn INTO there is now something to turn back FROM.
-  for (const gone of ["Heading 1", "Heading 2", "Heading 3"]) {
-    expect(labels, `a reply must not offer ${gone}`).not.toContain(gone);
+  // Julian reopened H1-H3 on 2026-09-10; the format now backs these buttons.
+  for (const present of ["Heading 1", "Heading 2", "Heading 3"]) {
+    expect(labels, `a reply must offer ${present}`).toContain(present);
   }
   expect(labels).not.toContain("Collapse selection");
   for (const present of ["Paragraph", "Code block", "Todo list", "Bulleted list", "Blockquote"]) {

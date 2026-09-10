@@ -18,11 +18,11 @@ test("the canonical reply builder refuses the whole block set before minting any
   const alloc = createAllocator("writer");
   const blocks = [
     { text: "valid first block", spans: [] },
-    { text: "", spans: [], kind: "image" },
+    { text: "", spans: [], kind: "details" },
   ] as unknown as InlinePara[];
 
   expect(() => buildReplyRich(seeded.doc, "writer", alloc, seeded.handle, blocks))
-    .toThrow(/block 2 has unsupported kind 'image'.*Nothing was written/);
+    .toThrow(/block 2 has unsupported kind 'details'.*Nothing was written/);
   expect(alloc.alloc(1)[0]).toEqual({ agent: "writer", counter: 0 });
 });
 

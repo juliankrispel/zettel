@@ -13,6 +13,7 @@
 // appearance correctly and stay -- it is still true information -- this file just no longer acts
 // on it to hide the name.
 
+import { replyImageError } from "../../../reply-image.ts";
 import { blocksToHtml } from "@zettel/marginalia";
 import { discKindFor } from "../topbar.ts";
 import { replyCountLabel } from "./branch.ts";
@@ -170,6 +171,7 @@ const buildTurn = (
     // `blocksToHtml` returns HTML it has already escaped (text escaped, hrefs SAFE_URL-checked).
     // Assigning it to innerHTML is its intended use -- re-escaping or string-building around it
     // would double-escape marks and mention chips.
+    body.addEventListener("error", replyImageError, true);
     body.innerHTML = blocksToHtml(reply.blocks, { selfSeat: self });
     // Spec §5: "One hue; the difference is shape, never a palette" -- the same law stated for
     // discs, and mentions are chips too. `chipHtml` (packages/marginalia/reply-render.ts) writes

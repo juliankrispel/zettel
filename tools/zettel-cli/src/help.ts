@@ -205,7 +205,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "--markdown prints it AS markdown, ready to redirect into a .md file;\n" +
       "anything markdown cannot spell (comment threads) is named on stderr and\n" +
       "stays in the record, so stdout is only ever the document.\n" +
-      "--comments adds the threads; --authors attributes each block;\n" +
+      "--comments adds the threads; --comments --json emits one structured thread per line, including reply blocks.\n" +
+      "--authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
       "Threads print stored-placed first (document order), then unplaced\n" +
       "threads by anchor; list position is not document order in a mixed\n" +

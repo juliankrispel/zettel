@@ -1,5 +1,5 @@
 import type { ReplyBlock, ReplyMarkSpan, ReplyListFamily } from "./comments.js";
-import { REPLY_LIST_FAMILY } from "./comments.js";
+import { REPLY_LIST_FAMILY, isReplyImageAsset } from "./comments.js";
 import { agentColor } from "./agent-color.js";
 
 const escapeHtml = (s: string): string =>
@@ -114,7 +114,7 @@ export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOp
   const close = () => { if (open !== null) { out += `</${open}>`; open = null; } };
   for (const b of blocks) {
     const family = REPLY_LIST_FAMILY[b.kind];
-    if (family !== null) {
+    if (family != null) {
       const tag = LIST_TAG[family];
       if (open !== tag) { close(); out += `<${tag}>`; open = tag; }
       const box = b.kind === "task-list-item"
@@ -155,6 +155,18 @@ export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOp
       const drift = opts?.rulingQuoteMismatch === true
         ? `<span class="margin-ruling-drift">the options have since changed</span>` : "";
       out += `<div class="margin-ruling">ruled: "${blockToHtml(quoteBlock, opts)}"</div>${drift}`;
+      continue;
+    }
+    if (b.kind === "heading" || b.kind === "heading-2" || b.kind === "heading-3") {
+      const tag = b.kind === "heading" ? "h1" : b.kind === "heading-2" ? "h2" : "h3";
+      out += `<${tag} class="turn-body">${blockToHtml(b, opts)}</${tag}>`;
+      continue;
+    }
+    if (b.kind === "image") {
+      const media = isReplyImageAsset(b.asset)
+        ? `<img src="${b.asset}" alt="${escapeHtml(b.alt ?? "")}" loading="lazy" style="max-width:100%;height:auto"><span class="reply-image-error" hidden>Image unavailable: ${escapeHtml(b.asset)}</span>`
+        : `<span class="reply-image-error">Image unavailable: invalid asset reference</span>`;
+      out += `<figure class="turn-body reply-image"><div class="fig-media">${media}</div>${b.caption === undefined ? "" : `<figcaption>${blocksToHtml(b.caption, opts)}</figcaption>`}</figure>`;
       continue;
     }
     if (b.kind === "blockquote") { out += `<blockquote class="turn-body">${blockToHtml(b, opts)}</blockquote>`; continue; }

@@ -1,5 +1,5 @@
 import {
-  addMark, attributesAt, createAllocator, doc, inlineObject, marker, offsetOf, text,
+  addMark, attributesAt, createAllocator, doc, inlineObject, island, marker, offsetOf, text, requireIsland,
   type Doc, type MarkOp, type PositionId, type Run,
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode, type ShadowNode } from "@zettel/projection";
@@ -103,6 +103,20 @@ export const replyBlocksFromDoc = (draft: Doc): ReplyInputBlock[] => {
   const out: ReplyInputBlock[] = [];
 
   const emitBlock = (block: BlockNode, family: ReplyListFamily | null, nested: boolean): void => {
+    const figure = block.inline.length === 1 ? block.inline[0] : undefined;
+    if (figure?.kind === "island" && figure.islandType === "figure") {
+      const saved = requireIsland(draft, figure.id).island;
+      const caption = saved.slots["caption"] === undefined ? [] : replyBlocksFromDoc(saved.slots["caption"]);
+      out.push({
+        text: "", spans: [], kind: "image",
+        ...(typeof saved.props["asset"] === "string" ? { asset: saved.props["asset"] } : {}),
+        alt: typeof saved.props["alt"] === "string" ? saved.props["alt"] : "",
+        ...(caption.every(b => b.kind === "paragraph" && b.text === "" && b.spans.length === 0
+          && !b.objects?.length && !b.nested && b.unsupported === undefined) ? {} : { caption }),
+        ...(nested || family !== null || block.children.length > 0 ? { nested: true } : {}),
+      });
+      return;
+    }
     const inline = inlineFrom(draft, block.inline);
     const kind = family === "ordered"
       ? "ordered-list-item"
@@ -161,8 +175,10 @@ const appendInline = (
 };
 
 /** Seed a local browser editor. Every id is disposable and freshly minted under `agent`. */
-export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/draft"): Doc => {
-  const alloc = createAllocator(agent);
+export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/draft"): Doc =>
+  blocksToDoc(blocks, createAllocator(agent));
+
+const blocksToDoc = (blocks: readonly ReplyBlock[], alloc: ReturnType<typeof createAllocator>): Doc => {
   const runs: Run[] = [];
   const marks: { from: number; to: number; type: string; value?: unknown }[] = [];
   let offset = 0;
@@ -170,7 +186,7 @@ export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/d
   let containerId: PositionId | null = null;
 
   for (const block of blocks) {
-    const nextFamily = REPLY_LIST_FAMILY[block.kind];
+    const nextFamily = REPLY_LIST_FAMILY[block.kind] ?? null;
     if (nextFamily !== family || nextFamily === null) {
       family = nextFamily;
       containerId = null;
@@ -182,7 +198,7 @@ export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/d
     }
 
     const markerId = alloc.alloc(1)[0]!;
-    const markerType = nextFamily === null ? block.kind : "list-item";
+    const markerType = nextFamily === null ? (block.kind === "image" ? "paragraph" : block.kind) : "list-item";
     runs.push(containerId === null ? marker(markerId, markerType) : marker(markerId, markerType, {}, containerId));
     const markerOffset = offset;
     offset += 1;
@@ -200,6 +216,13 @@ export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/d
     }
     if (block.kind === "ruling" && block.ordinal !== undefined) {
       marks.push({ from: markerOffset, to: markerOffset + 1, type: "ordinal", value: block.ordinal });
+    }
+    if (block.kind === "image") {
+      runs.push(island(alloc.alloc(1)[0]!, "figure", { asset: block.asset, alt: block.alt ?? "" }, {
+        caption: blocksToDoc(block.caption ?? [{ kind: "paragraph", text: "", marks: [] }], alloc),
+      }));
+      offset += 1;
+      continue;
     }
     appendInline(runs, block, alloc);
     offset += block.text.length + (block.objects?.length ?? 0);
@@ -227,4 +250,4 @@ export const replyBlocksText = (blocks: readonly ReplyInputBlock[]): string => b
 }).join("\n");
 
 export const replyBlocksAreEmpty = (blocks: readonly ReplyInputBlock[]): boolean =>
-  blocks.every((block) => block.text.trim() === "" && (block.objects?.length ?? 0) === 0);
+  blocks.every((block) => block.kind !== "image" && block.text.trim() === "" && (block.objects?.length ?? 0) === 0);

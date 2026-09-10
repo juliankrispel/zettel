@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.108.0
+
+- Replies now hold H1–H3 headings and asset-backed figure images through Markdown, the composer,
+  and saved-turn editing. Zoom and the classic margin render both; missing images say so.
+  Collapsibles, comment anchors inside replies, and nested lists remain out.
+- `read --comments --json` emits one structured thread per line, including reply block kinds,
+  image asset references, and captions. CLI/MCP replies refuse missing local image assets.
+- Editing a reply retires its old inline formatting before replacing it. Image URLs now retain
+  the record's route rather than asking the server root for another record's bytes.
+
 ## 0.107.0
 
 - **Reply formatting follows the selection.** The reading page's reply composer uses the shared

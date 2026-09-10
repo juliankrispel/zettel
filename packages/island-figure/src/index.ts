@@ -92,10 +92,19 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const asset = typeof node.props["asset"] === "string" ? node.props["asset"] : null;
   if (asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
     const image = document.createElement("img");
-    image.src = `/${asset}`;
+    image.src = asset;
     image.alt = typeof node.props["alt"] === "string" ? node.props["alt"] : "";
     image.loading = "lazy";
-    media.appendChild(image);
+    const failure = document.createElement("span");
+    failure.hidden = true;
+    failure.textContent = `Image unavailable: ${asset}`;
+    image.addEventListener("error", () => {
+      image.hidden = true;
+      image.remove();
+      failure.hidden = false;
+      failure.setAttribute("role", "alert");
+    });
+    media.append(image, failure);
   } else {
     renderSlot(media, node.slots[MEDIA], ctx);
   }

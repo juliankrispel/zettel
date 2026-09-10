@@ -134,7 +134,7 @@ export const parseMentions = (paras: readonly ReplyInputBlock[], seats: readonly
     // must never erase a saved object during an otherwise unrelated edit. Preserve only the
     // exact expanded ranges of those objects: adding their seats to the token vocabulary would
     // accidentally authorize a newly typed token for a departed seat elsewhere in the block.
-    const { para, existing } = expandObjects(raw);
+    const { para, existing } = expandObjects(raw.caption === undefined ? raw : { ...raw, caption: parseMentions(raw.caption, seats) });
     const typed = editsFor(para.text, available).filter((candidate) =>
       !existing.some((saved) => candidate.from < saved.to && saved.from < candidate.to));
     const edits = [...existing, ...typed].sort((a, b) => a.from - b.from);

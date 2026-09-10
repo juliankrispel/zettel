@@ -377,3 +377,12 @@ test("a mark covering a mention wraps the chip rather than interleaving with it"
   const html = blockToHtml({ text: p.text, marks: p.spans, objects: p.objects!, kind: "paragraph" });
   expect(html).toMatch(/<strong>.*<span class="mention".*<\/span>.*<\/strong>/s);
 });
+
+test("mentions in a figure caption retain their structural reference", () => {
+  const blocks = parseMentions([{
+    kind: "image", text: "", spans: [], asset: `assets/${"a".repeat(64)}.png`, alt: "@sam is alt text",
+    caption: [{ kind: "paragraph", text: "ask @sam", spans: [] }],
+  }], ["sam"]);
+  expect(blocks[0]!.caption?.[0]).toMatchObject({ text: "ask ", objects: [{ offset: 4, seat: "sam" }] });
+  expect(blocks[0]!.objects).toBeUndefined();
+});

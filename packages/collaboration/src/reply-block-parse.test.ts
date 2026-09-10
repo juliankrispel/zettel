@@ -13,9 +13,10 @@ const seed = () => {
   const { handle } = c.comment(1, 6, "test", 1000);
   return { c, handle };
 };
-const editable = (saved: readonly ReplyBlock[]): ReplyInputBlock[] => saved.map(({ marks, ...block }) => ({
+const editable = (saved: readonly ReplyBlock[]): ReplyInputBlock[] => saved.map(({ marks, caption, ...block }) => ({
   ...block,
   spans: marks,
+  ...(caption === undefined ? {} : { caption: editable(caption) }),
 }));
 
 // G-1 + G-3: the defect measured on 2026-08-07, asserted AT THE RECORD.
@@ -44,12 +45,12 @@ test("blockquote and code reach the record as themselves", () => {
 // the line after it on failure OR on success in a way that composes with a second independent
 // check being reachable regardless. Restructured with try/catch so BOTH properties -- it threw,
 // AND nothing was written -- are asserted unconditionally on every run; neither can mask the other.
-test("G-4: a heading refuses the WHOLE write, and the record is unwritten", () => {
+test("G-4: details refuse the WHOLE write, and the record is unwritten", () => {
   const { c, handle } = seed();
   const before = c.files().length;
   let threw = false;
   try {
-    c.replyMarkdown(handle, "ok para\n\n# a heading\n\nalso ok", "test", 1001);
+    c.replyBlocks(handle, [{ text: "ok", spans: [] }, { kind: "details", text: "no", spans: [] }], "test", 1001);
   } catch {
     threw = true;
   }
@@ -68,11 +69,11 @@ test("G-4: a heading refuses the WHOLE write, and the record is unwritten", () =
 test("G-5: the refusal names the offending block and the accepted set", () => {
   const { c, handle } = seed();
   try {
-    c.replyMarkdown(handle, "# a heading", "test", 1001);
+    c.replyBlocks(handle, [{ kind: "details", text: "no", spans: [] }], "test", 1001);
     assert.fail("expected a refusal");
   } catch (e) {
     const m = (e as Error).message;
-    assert.match(m, /heading/, "names the offending block");
+    assert.match(m, /details/, "names the offending block");
     assert.match(m, /list-item/, "names the accepted set");
   }
 });
@@ -216,6 +217,10 @@ type ReplyRecipe =
   | { readonly door: "blocks"; readonly blocks: readonly ReplyInputBlock[] };
 
 const RECIPE_FOR: Readonly<Record<Exclude<ReplyBlockKind, "paragraph">, ReplyRecipe>> = {
+  "heading": { door: "markdown", md: "# a" },
+  "heading-2": { door: "markdown", md: "## a" },
+  "heading-3": { door: "markdown", md: "### a" },
+  "image": { door: "markdown", md: `![a](assets/${"a".repeat(64)}.png)` },
   "list-item": { door: "markdown", md: "- a" },
   "ordered-list-item": { door: "markdown", md: "1. a" },
   "task-list-item": { door: "markdown", md: "- [ ] a" },
@@ -272,7 +277,7 @@ test("the refusal message names exactly the granted vocabulary, in its own order
   const { c, handle } = seed();
   const granted = REPLY_BLOCK_KINDS.filter((k) => k !== "paragraph");
   try {
-    c.replyMarkdown(handle, "# a heading", "test", 1001);
+    c.replyBlocks(handle, [{ kind: "details", text: "no", spans: [] }], "test", 1001);
     assert.fail("expected a refusal");
   } catch (e) {
     assert.match((e as Error).message, new RegExp(`Replies accept paragraphs plus: ${granted.join(", ")}\\.`));

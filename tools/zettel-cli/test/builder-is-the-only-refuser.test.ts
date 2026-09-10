@@ -290,20 +290,20 @@ const MIGRATED: ReadonlyArray<{
   },
   {
     path: "reply",
-    // `validateReplyBlocks` (packages/marginalia/src/comments.ts) refuses a heading beat's
+    // `validateReplyBlocks` (packages/marginalia/src/comments.ts) refuses an H4 heading beat's
     // unsupported kind before the reply's op is minted.
-    run: (dir) => { const t = seedThread(dir); cli(["reply", dir, t, "# heading beat"]); },
+    run: (dir) => { const t = seedThread(dir); cli(["reply", dir, t, "#### heading beat"]); },
   },
   {
     path: "answer",
     // Same `validateReplyBlocks`, reached through the answer door instead of reply.
-    run: (dir) => { const t = seedThread(dir); cli(["answer", dir, t, "# heading beat"]); },
+    run: (dir) => { const t = seedThread(dir); cli(["answer", dir, t, "#### heading beat"]); },
   },
   {
     path: "comment",
     // Same `validateReplyBlocks`, reached for a comment's opening reply (buildComment mints the
     // thread unconditionally, but the opening reply's blocks still go through this validator).
-    run: (dir) => { const b = seededBlock(dir, "prose").handle; cli(["comment", dir, b, "# heading opener"]); },
+    run: (dir) => { const b = seededBlock(dir, "prose").handle; cli(["comment", dir, b, "#### heading opener"]); },
   },
   {
     path: "resolve",

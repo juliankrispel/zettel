@@ -1107,3 +1107,20 @@ test("G20: a record thread's pane has no quote, no locate control, no orphan not
   const aView = classify(c.doc).open.find((v) => v.thread.handle === anchored)!;
   expect(actions(aView, { onGoToAnchor: () => {} }).querySelector(".pane-locate")).not.toBeNull();
 });
+
+test("the classic margin renders a SECOND reply's headings and figure and reports missing bytes", () => {
+  const base = serialize(doc(marker(pid("writer", 0), "paragraph"), text(pid("writer", 1), PROSE)));
+  const client = new Client("writer", base);
+  const { handle } = client.comment(1, 7, "test", 1);
+  client.replyMarkdown(handle, "first", "test", 2);
+  const asset = `assets/${"a".repeat(64)}.png`;
+  client.replyMarkdown(handle, `# One\n\n## Two\n\n### Three\n\n![diagram](${asset})`, "test", 3);
+  const host = paneEl();
+  renderPane({ view: classify(client.doc).open[0]!, paneEl: host, agent: "writer", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect([...host.querySelectorAll(".turn-bodies h1,.turn-bodies h2,.turn-bodies h3")].map(h => h.textContent)).toEqual(["One", "Two", "Three"]);
+  const image = host.querySelector(".turn-bodies img")! as HTMLImageElement;
+  expect(image.getAttribute("src")).toBe(asset);
+  image.dispatchEvent(new Event("error"));
+  expect(image.hidden).toBe(true);
+  expect(host.querySelector<HTMLElement>(".reply-image-error")!.hidden).toBe(false);
+});
