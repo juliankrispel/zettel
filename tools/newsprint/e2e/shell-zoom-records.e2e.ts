@@ -54,7 +54,10 @@ const arrival = async (page: Page, words: string, direction: "forward" | "back")
   }));
   expect(half.visible).toBe(true);
   expect(half.opacity).toBe(1);
-  const ink = await page.locator("#editor p").elementHandle();
+  // THE PARAGRAPH CARRYING THE WORDS, not "the" paragraph. A freshly made record keeps an empty
+  // first block and the appended text lands in a second, so `#editor p` matched two and Playwright's
+  // strict mode refused it -- in a scene written where it could not be run.
+  const ink = await page.locator("#editor p", { hasText: words }).elementHandle();
   await finish(page);
   await expect.poll(() => page.locator("#editor").evaluate((el) => getComputedStyle(el).translate)).toBe("none");
   const x = await page.locator("#editor").evaluate((el) => el.getBoundingClientRect().x);
@@ -115,9 +118,13 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
           expect(await page.locator("#zoom-page").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
         }
       }
-      // A real inline record link takes the same swap, including its visible error state.
+      // THE FAILURE PATH, DRIVEN FROM THE SIDEBAR. Codex wrote this step against an inline `[[r]]`
+      // link, which cannot be followed on the zoom page at all: record links there never resolve
+      // (they render `.record-link-dangling`, on main as well as here -- see the fixme below). The
+      // failure and its recovery are what this step exists to prove, and the sidebar reaches the
+      // same swap, so it carries them instead of leaving the error state unverified.
       await page.route("**/r/doc", (route) => route.fulfill({ status: 503, body: "unavailable" }));
-      await page.locator(".record-link", { hasText: "[[r]]" }).click();
+      await page.locator(".zoom-doc-row", { hasText: "First record" }).click();
       await finish(page);
       await expect(page.locator("#zoom-record-status")).toContainText("answered 503");
       await expect(page.locator("#zoom-record-status")).toBeVisible();
@@ -129,3 +136,24 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } finally { await session.stop(); }
   });
 }
+
+// BLOCKED ON A PRE-EXISTING BUG, NOT ON THIS SLICE. An inline record link is one of the ways a reader
+// travels between records, and it should take the same forward/back swap as the sidebar. It cannot
+// yet: on the zoom page `[[record]]` links never resolve. Measured on main, same fixture, same link --
+// the classic page renders `.record-link`, the zoom page `.record-link-dangling` -- so this is a gap
+// in how the zoom surface resolves links, independent of record travel. Un-fixme this once the zoom
+// page resolves record links; the swap itself needs no further work to serve it.
+test.fixme("an inline record link takes the same forward swap as the sidebar", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-record-link-", seat: "agent" });
+  try {
+    const other = join(session.home, "other.zettel");
+    for (const args of [
+      ["init", other, "--agent", session.seat],
+      ["append", "--agent", session.seat, other, "# Other record\n\nDifferent incoming ink."],
+      ["append", "--agent", session.seat, session.rec, "# First record\n\nOriginal outgoing ink. Follow [[other]]."],
+    ]) { expect(zettel(args, session.home).status).toBe(0); }
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
+    await page.locator(".record-link", { hasText: "[[other]]" }).click();
+    await expect(page.locator("#editor")).toContainText("Different incoming ink");
+  } finally { await session.stop(); }
+});
