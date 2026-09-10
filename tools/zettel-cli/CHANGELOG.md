@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.94.1
+
+- **Fixed: the passage only travelled for some marks.** A passage carrying more than one
+  conversation opens Level 1 rather than Level 2, and the travel did not cover that edge — so a
+  paragraph-level mark cut straight to the page while a phrase-level mark flew, the same gesture
+  behaving two ways on a count nothing on screen shows the reader. Both edges travel now. The
+  reason the gap existed was a false claim in the code's own comment, that Level 1 "is a list of
+  conversations … there is no shared element to carry across"; `mountPassageHeader` builds one
+  `.zoom-convo-passage` and `main.ts` hands that same instance to both pages, so the passage is
+  pinned at Level 1 exactly as it is at Level 2. A passing test had locked the wrong belief in.
+
 ## 0.94.0
 
 - **The reading page's levels have their own furniture.** Four things arrive together on a

@@ -26,11 +26,21 @@ describe("which edges travel", () => {
     expect(directionOf(convo, doc)).toBe("out");
   });
 
-  // THE EDGES THAT MUST NOT TRAVEL, each for its own reason. A single "returns null for anything
-  // else" assertion would pass against a module that had simply forgotten three of these.
-  test("a passage level never travels: it is a list, not the same words", () => {
-    expect(directionOf(doc, passage)).toBeNull();
-    expect(directionOf(passage, doc)).toBeNull();
+  // THIS TEST REPLACES ONE THAT WAS GREEN AND WRONG. It read "a passage level never travels: it is
+  // a list, not the same words", and it locked in a false belief about this codebase for a whole
+  // release: `mountPassageHeader` builds ONE `.zoom-convo-passage` and `main.ts` hands that same
+  // instance to the conversation page AND the passage page, so the passage is pinned at Level 1
+  // exactly as it is at Level 2. The defect it protected was visible on the first record anyone
+  // tried -- a paragraph carrying two conversations routes to Level 1, so paragraph marks cut while
+  // phrase marks travelled, the same gesture behaving differently on a count the reader cannot see.
+  test("a passage level travels: Level 1 pins the same passage Level 2 does", () => {
+    expect(directionOf(doc, passage)).toBe("in");
+    expect(directionOf(passage, doc)).toBe("out");
+  });
+
+  // THE EDGES THAT MUST NOT TRAVEL, each for its own reason, and each asserted separately -- a
+  // single "returns null for anything else" would pass against a module that had forgotten one.
+  test("Level 1 to Level 2 does not travel: the header is the same element, and it stays", () => {
     expect(directionOf(passage, convo)).toBeNull();
     expect(directionOf(convo, passage)).toBeNull();
   });
