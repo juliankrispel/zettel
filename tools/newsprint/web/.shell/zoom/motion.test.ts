@@ -979,3 +979,27 @@ test.each(["forward", "back"] as const)("record %s: visible original ink and >15
   expect(still.final).toEqual(moving.final);
   expect(moving.final).toEqual({ opacity: 1, visible: true, translate: "none", busy: false, pending: false, inert: false, statusHidden: true });
 });
+
+// ONE RULE BETWEEN THE PASSAGE AND THE COMPOSER IN AN EMPTY CONVERSATION. The owner saw two: a thread
+// whose passage was marked and never written about has no turns, so the rule under the passage and
+// the rule above the composer sat 19px apart with nothing to separate. The foot's rule is the one that
+// goes -- by colour, so its height (and everything the sticky slot measures) is unchanged.
+test("an empty conversation shows one rule, and the foot keeps its height", async () => {
+  const page = await browser.newPage();
+  try {
+    const read = async (turns: string) => {
+      await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
+        <div id="zoom-conversation"><div id="zoom-convo-body">${turns}</div><div id="zoom-level-foot">Resolve</div></div>`);
+      return page.evaluate(() => {
+        const foot = getComputedStyle(document.getElementById("zoom-level-foot")!);
+        return { color: foot.borderTopColor, width: foot.borderTopWidth, height: document.getElementById("zoom-level-foot")!.getBoundingClientRect().height };
+      });
+    };
+    const empty = await read("");
+    const full = await read(`<article class="zoom-turn">A turn</article>`);
+    expect(empty.color, "nothing to rule off, so no visible rule").toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    expect(full.color, "a conversation with turns keeps its rule").not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    expect(empty.width, "the border is still there -- only its colour changes").toBe(full.width);
+    expect(empty.height, "and the foot is exactly as tall either way").toBe(full.height);
+  } finally { await page.close(); }
+});

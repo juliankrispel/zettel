@@ -123,11 +123,17 @@ test("the foot carries the theme control, the seat and Staff", async () => {
   expect(host.querySelector("#theme-control-host")).not.toBeNull();
   expect(host.querySelector(".zoom-seat")!.textContent).toContain("julian");
   const staff = host.querySelector<HTMLAnchorElement>(".zoom-staff")!;
-  expect(staff.getAttribute("href")).toBe("../staff.html");
   // THE RESOLVED URL, NOT THE ATTRIBUTE. This page is served at `/<record>/zoom/`, so the
   // attribute alone cannot tell a `./staff.html` (which 404s there) from a `../staff.html` (which
   // reaches the real door) -- only resolving it against the page's own URL can.
-  expect(new URL(staff.getAttribute("href")!, "https://x.test/r/zoom/").pathname).toBe("/r/staff.html");
+  const resolved = new URL(staff.getAttribute("href")!, "https://x.test/r/zoom/?as=julian");
+  expect(resolved.pathname).toBe("/r/staff.html");
+  // AND IT CARRIES THE SEAT. This assertion used to be `toBe("../staff.html")` -- which pinned the
+  // bug: the staff page reads the staff AS a seat, and without `?as=` every click on Staff from this
+  // page landed on "Staff unavailable". The classic shelf always carried it (shelf.test.ts pins
+  // `./staff.html?as=...`); this link was the odd one out.
+  expect(resolved.searchParams.get("as"), "the reader's own seat").toBe("julian");
+  expect(resolved.searchParams.get("view"), "so the staff page's way back returns here").toBe("zoom");
 });
 
 // FINDING I1 (final review). `bootShell` installs the real controller into this exact node,

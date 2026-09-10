@@ -2278,3 +2278,29 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } finally { await session.stop(); }
   });
 }
+
+// STAFF, FROM THE READING PAGE AND BACK. The sidebar's Staff link was a bare `../staff.html`, which
+// dropped `?as=` -- and the staff page reads the staff AS a seat, so every click landed on "Staff
+// unavailable -- This page needs a seat in ?as= before it can read the staff." Reported by the owner as
+// "staff doesn't work". And the staff page's own way back went to the classic page, so even with a
+// seat a zoom reader was handed to the other surface. Asserted as the whole trip, since each half
+// looked fine on its own.
+test("Staff opens from the reading page with the reader's seat, and its way back returns there", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-staff-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await zoomReady(page, session);
+    if (!await page.locator("#zoom-sidebar").isVisible()) await page.locator("#zoom-nav-toggle").click();
+    await page.locator(".zoom-staff").click();
+    await expect(page).toHaveURL(/\/staff\.html\?/);
+    await expect(page.locator("body"), "the page reads the staff rather than refusing").not.toContainText("Staff unavailable");
+    // Mixed case in the DOM; the capitals are CSS (`text-transform`), which toContainText does not see.
+    await expect(page.locator("body")).toContainText("The people behind the records");
+    expect(new URL(page.url()).searchParams.get("as")).toBe(session.seat);
+    // The way back: the staff page's "Colophon" link returns to the reading page, not the classic one.
+    const back = page.locator("a", { hasText: "Colophon" }).first();
+    await back.click();
+    await expect(page).toHaveURL(/\/zoom\/\?as=/);
+    await expect(page.locator("#zoom-frame")).toBeVisible();
+  } finally { await session.stop(); }
+});
