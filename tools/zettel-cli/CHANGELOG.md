@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.106.5
+
+- **Fixed: Staff did not work from the reading page.** Its link dropped your seat, and the staff page
+  reads the staff as a seat, so every click landed on "Staff unavailable". It now carries your seat,
+  and its way back returns you to the reading page instead of the classic one.
+- **Fixed: a conversation with nothing in it showed two rules** between the passage and the composer.
+  It shows one.
+
 ## 0.106.4
 
 - **Fixed: `zettel serve install` could take the host down when re-run.** It booted the running job

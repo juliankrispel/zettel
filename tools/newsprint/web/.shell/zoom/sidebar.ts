@@ -136,7 +136,12 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   // resolves to `/<record>/zoom/staff.html` -- a 404, confirmed against the live server (200 at
   // `/<record>/staff.html`, 404 at `/<record>/zoom/staff.html`). `../staff.html` is what actually
   // reaches the door this page's own record serves.
-  staff.setAttribute("href", "../staff.html");
+  //
+  // AND IT CARRIES THE SEAT. The bare `../staff.html` dropped `?as=`, and the staff page reads the
+  // staff AS a seat: every click on Staff from this page landed on "Staff unavailable -- This page
+  // needs a seat in ?as= before it can read the staff." `view=zoom` tells that page which surface
+  // its way back returns to; without it, its "Colophon" link dropped a zoom reader onto the classic page.
+  staff.setAttribute("href", `../staff.html?${new URLSearchParams({ as: seat, view: "zoom" })}`);
   staff.textContent = "Staff";
 
   foot.append(themeHost, seatEl, staff);

@@ -230,7 +230,12 @@ export const mountStaff = ({
   if (!list || !count || !refusal || !viewerNode) throw new Error("staff page is incomplete");
   viewerNode.textContent = viewer;
   const back = doc.getElementById("staff-back");
-  if (back) back.href = `./?as=${encodeURIComponent(viewer)}`;
+  // BACK TO THE SURFACE THAT SENT YOU. The zoom page links here with `view=zoom`; without honouring
+  // it, "Colophon" returned a zoom reader to the classic page. (Summon, above, still opens the
+  // classic margin: the zoom page has no margin to summon into, so that is a design question rather
+  // than a link to repoint.)
+  const fromZoom = new URL(location.href).searchParams.get("view") === "zoom";
+  if (back) back.href = `./${fromZoom ? "zoom/" : ""}?as=${encodeURIComponent(viewer)}`;
   if (viewer === "") {
     count.textContent = "Staff unavailable";
     refusal.textContent = "This page needs a seat in ?as= before it can read the staff.";
