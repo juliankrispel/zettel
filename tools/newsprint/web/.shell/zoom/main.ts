@@ -2,7 +2,9 @@
 // Level 0 -- the page -- and routes the rest so the levels above it are reachable and testable
 // before they exist.
 //
-// What this file deliberately does NOT import: margin, minimap, changes, toolbar, shelf, cards.
+// What this file deliberately does NOT import: margin, minimap, changes, toolbar, the shelf's UI,
+// cards. It DOES take the shelf's record index (`./shelf-index.ts`) -- see the note at `bootShell`
+// below for what leaving that out as well cost.
 // `bootShell` itself reaches shelf.ts and links.ts for route helpers, which is bundle weight
 // rather than a surface -- nothing mounts. `minimap.ts` is untouched precisely because it pulls
 // the whole margin in through `openMarginThreads`.
@@ -18,6 +20,7 @@ import { mountPassagePage } from "./passage-page.ts";
 import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, type Level } from "./levels.ts";
 import { mountPassageTravel } from "./travel.ts";
+import { mountShelfIndex } from "./shelf-index.ts";
 import { mountRecordTravel } from "./records.ts";
 
 // READ BEFORE ANY THREAD IS READ. `readThreads` decodes comment-thread islands through a type
@@ -465,6 +468,16 @@ const bootDidNotMount = (): void => {
 
 void bootShell(page.mount, {
   url: recordUrl,
+  /*
+   * THE RECORD INDEX, AND ONLY THE INDEX (0.107.0). Record links resolve against it. This page used
+   * to pass no shelf at all -- correctly declining the shelf's UI, and incidentally the index with
+   * it -- so every `[[record]]` here rendered as unresolved and could not be followed, on every
+   * version of this page. Without `?as=` there is no reading to resolve against, as on the classic
+   * page, so none is mounted.
+   */
+  shelf: new URL(location.href).searchParams.get("as")?.trim()
+    ? mountShelfIndex({ origin: location.origin })
+    : null,
   pathForRecord: (name) => `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`,
   recordTravel,
   /*

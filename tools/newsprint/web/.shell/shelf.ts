@@ -3,33 +3,8 @@ import { currentDocumentName, fetchArrangement, type ArrangedGroup } from "../do
 import { fetchShelfState, owedCount, stateSentence, type ShelfState } from "../shelf-state.ts";
 import { bindDismissible } from "./transient.js";
 
-export interface ShelfDocument {
-  readonly name: string;
-  readonly title?: string;
-  readonly regime?: "sealed" | "clear";
-  readonly path: string;
-  readonly root: string;
-  readonly seat: string | null;
-  readonly active: string | null;
-}
-
-export interface IndexAnswer {
-  readonly docs: readonly ShelfDocument[];
-  readonly error?: string;
-}
-
-export interface ShelfMount {
-  currentIndex(): IndexAnswer | null;
-  onIndex(listener: (index: IndexAnswer) => void): () => void;
-  onWaiting(listener: (count: number | null) => void): () => void;
-  openWaiting(): void;
-  refresh(): Promise<void>;
-  invalidate(): void;
-  setCurrent(name: string): void;
-  setRecordClick(handler: ((event: MouseEvent, name: string) => boolean) | null): void;
-  close(): void;
-  destroy(): void;
-}
+export type { IndexAnswer, ShelfDocument, ShelfMount } from "./shelf-contract.ts";
+import { fetchIndex, type IndexAnswer, type ShelfDocument, type ShelfMount } from "./shelf-contract.ts";
 
 export interface ShelfOptions {
   readonly document?: Document;
@@ -39,45 +14,6 @@ export interface ShelfOptions {
   readonly onRecordClick?: (event: MouseEvent, name: string) => boolean;
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
-
-const isDocument = (value: unknown): value is ShelfDocument => {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return typeof row["name"] === "string"
-    && (row["title"] === undefined || typeof row["title"] === "string")
-    && typeof row["path"] === "string"
-    && typeof row["root"] === "string"
-    && (row["seat"] === null || typeof row["seat"] === "string")
-    && (row["active"] === null || typeof row["active"] === "string");
-};
-
-type IndexRead =
-  | { readonly kind: "changed"; readonly index: IndexAnswer; readonly etag: string | null }
-  | { readonly kind: "unchanged"; readonly etag: string | null }
-  | { readonly kind: "failed"; readonly error: string };
-
-const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | null): Promise<IndexRead> => {
-  const unknown = "The document list is unknown, not empty.";
-  let response: Response;
-  try {
-    response = await doFetch(new URL("/", origin), etag === null ? undefined : {
-      headers: { "If-None-Match": etag },
-    });
-  } catch (err) {
-    return { kind: "failed", error: `Could not read the document list (${err instanceof Error ? err.message : String(err)}). ${unknown}` };
-  }
-  const nextEtag = response.headers.get("etag");
-  if (response.status === 304) return { kind: "unchanged", etag: nextEtag };
-  if (!response.ok) return { kind: "failed", error: `The document list answered ${response.status}. ${unknown}` };
-  try {
-    const body: unknown = await response.json();
-    return Array.isArray(body) && body.every(isDocument)
-      ? { kind: "changed", index: { docs: body }, etag: nextEtag }
-      : { kind: "failed", error: `The document list was not a list of documents. ${unknown}` };
-  } catch (err) {
-    return { kind: "failed", error: `The document list was not readable JSON (${err instanceof Error ? err.message : String(err)}). ${unknown}` };
-  }
-};
 
 export const shellNameFromPath = currentDocumentName;
 
