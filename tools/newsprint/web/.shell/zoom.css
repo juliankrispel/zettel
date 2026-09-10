@@ -1008,6 +1008,17 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 14px/22px var(--font-talk);
   outline: none;
   overflow-wrap: anywhere;
+  /*
+   * A CONTENTEDITABLE EATS SPACES WITHOUT THIS. The default `white-space: normal` collapses runs
+   * of whitespace, and the editor renders each styled run as its own inline node -- so a space
+   * typed between two words lands in a text node of its own, between elements, and collapses to
+   * nothing. Typing "A reply from inside" produced "Areplyfrominside" in the record.
+   *
+   * jsdom does not implement whitespace collapsing, so 258 green unit tests could not see this and
+   * an e2e against a real browser found it on the first run. Do not replace this with `pre`: that
+   * would stop the field wrapping at all.
+   */
+  white-space: pre-wrap;
 }
 
 /*
