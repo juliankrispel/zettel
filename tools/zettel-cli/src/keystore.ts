@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
-import { mintKeypair } from "@zettel/collaboration";
+import { mintBoxKeypair, mintKeypair } from "@zettel/collaboration";
 
 // THE PER-SEAT KEYSTORE (spec §5). One Ed25519 keypair per seat, minted on first use, living
 // outside any record — keys never leave the host and never touch a Doc. `defaultKeysRoot`
@@ -13,6 +13,11 @@ export interface SeatKey {
   readonly publicKey: string;
   readonly privateKeyPem: string;
   readonly path: string;
+  readonly box: {
+    readonly publicKey: string;
+    readonly privateKeyPem: string;
+    readonly path: string;
+  };
 }
 
 /** `$XDG_DATA_HOME/zettel/keys`, else `~/.local/share/zettel/keys`. */
@@ -27,6 +32,11 @@ export const defaultKeysRoot = (env: NodeJS.ProcessEnv = process.env): string =>
 // not a flat range-token namespace, so the slash becomes a real path separator here.
 const pathFor = (seat: string, keysRoot: string): string => join(keysRoot, ...seat.split("/")) + ".pem";
 
+// The box (X25519) key lives beside the signing (Ed25519) key, same seat, same directory — a
+// sibling leaf, not a sibling tree. `boxPathFor` only ever runs against a `path` that has already
+// passed `pathFor`'s own containment check, so it inherits containment rather than repeating it.
+const boxPathFor = (path: string): string => path.replace(/\.pem$/, ".box.pem");
+
 // The public key is never stored — it is re-derived from the loaded private key every time
 // (no `.pub` sidecar to drift out of sync with the PEM it should mirror). Node's
 // `createPublicKey` accepts a private `KeyObject` directly at runtime (it derives the public
@@ -35,6 +45,43 @@ const pathFor = (seat: string, keysRoot: string): string => join(keysRoot, ...se
 const derivePublicKey = (privateKeyPem: string): string => {
   const priv = createPrivateKey(privateKeyPem) as unknown as Parameters<typeof createPublicKey>[0];
   return (createPublicKey(priv).export({ type: "spki", format: "der" }) as Buffer).toString("base64url");
+};
+
+// Read the private key at `path` if it exists, verifying it decodes as `label`'s key type and
+// re-deriving its public half; otherwise mint a fresh one with `mint()` and write it, dir mode
+// 0700 / file mode 0600. Shared by the signing key and the box key below — same containment
+// (the caller resolves and checks `path` before calling this; this helper never repeats that
+// check), same read-or-mint shape, same refusal sentence, differing only in which path, which
+// mint function, and which key-type label appears in the corrupt-file message. A file that exists
+// but cannot be read or parsed as a private key is left exactly as found and refused loudly — a
+// corrupt key file is evidence, never silently overwritten by a fresh mint.
+const readOrMint = (
+  path: string,
+  mint: () => { publicKey: string; privateKeyPem: string },
+  label: string,
+): { publicKey: string; privateKeyPem: string; path: string } => {
+  if (existsSync(path)) {
+    let privateKeyPem: string;
+    try {
+      privateKeyPem = readFileSync(path, "utf8");
+    } catch (e) {
+      throw new Error(`keystore: cannot read key file ${path} (${(e as Error).message}); the file is left in place`);
+    }
+    let publicKey: string;
+    try {
+      publicKey = derivePublicKey(privateKeyPem);
+    } catch (e) {
+      throw new Error(
+        `keystore: ${path} does not hold a valid ${label} private key (${(e as Error).message}); the file ` +
+          "is left in place, not re-minted — a corrupt key file is evidence",
+      );
+    }
+    return { publicKey, privateKeyPem, path };
+  }
+  const { publicKey, privateKeyPem } = mint();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, privateKeyPem, { mode: 0o600 });
+  return { publicKey, privateKeyPem, path };
 };
 
 /**
@@ -63,28 +110,13 @@ export const keyFor = (seat: string, keysRoot: string): SeatKey => {
   if (!resolved.startsWith(resolvedRoot + sep)) {
     throw new Error(`keystore: a seat names a key inside the keystore; ${JSON.stringify(seat)} resolves outside it`);
   }
-  if (existsSync(path)) {
-    let privateKeyPem: string;
-    try {
-      privateKeyPem = readFileSync(path, "utf8");
-    } catch (e) {
-      throw new Error(`keystore: cannot read key file ${path} (${(e as Error).message}); the file is left in place`);
-    }
-    let publicKey: string;
-    try {
-      publicKey = derivePublicKey(privateKeyPem);
-    } catch (e) {
-      throw new Error(
-        `keystore: ${path} does not hold a valid Ed25519 private key (${(e as Error).message}); the file ` +
-          "is left in place, not re-minted — a corrupt key file is evidence",
-      );
-    }
-    return { publicKey, privateKeyPem, path };
-  }
-  const { publicKey, privateKeyPem } = mintKeypair();
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, privateKeyPem, { mode: 0o600 });
-  return { publicKey, privateKeyPem, path };
+  const { publicKey, privateKeyPem } = readOrMint(path, mintKeypair, "Ed25519");
+  // The box (X25519) key lives beside the signing key, same seat, same directory (`boxPathFor`
+  // inherits containment from `path`, already checked above). A pre-existing signing PEM with no
+  // box file gains one HERE, lazily, the next time `keyFor` runs — the signing key resolved above
+  // is untouched either way.
+  const box: SeatKey["box"] = readOrMint(boxPathFor(path), mintBoxKeypair, "X25519");
+  return { publicKey, privateKeyPem, path, box };
 };
 
 /**

@@ -5157,3 +5157,8 @@ body.is-resizing-composer {
 @media (prefers-reduced-motion: no-preference) {
   .documents-band, #documents-results { transition: opacity 120ms ease-out; }
 }
+
+/* A regime is a property of the record; missing history stays visible beside its reading. */
+.record-regime, #record-regime { font: 11px/1.4 monospace; opacity: .7; margin-inline: .5em; }
+.sealed-absences { font: 12px/1.5 monospace; padding: .5em 1em; }
+.sealed-absences[hidden] { display: none; }

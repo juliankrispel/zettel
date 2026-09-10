@@ -17,27 +17,5 @@
     "inconvenient -- 'ran out of time' is not a note, 'requires reconciling two incompatible",
     "ShelfDocument types, which is its own slice' is."
   ],
-  "entries": [
-    {
-      "file": "links.ts",
-      "line": 200,
-      "code": "TS2345",
-      "message": "readonly ShelfDocument[] from .shell/shelf.ts is not assignable to readonly ShelfDocument[] from web/documents.ts -- the two ShelfDocument interfaces are structurally incompatible (`active` is `string | null` in one, `string | undefined` in the other).",
-      "note": "Two distinct ShelfDocument types (web/documents.ts vs .shell/shelf.ts) is a known, pre-existing condition. Reconciling them is its own slice, explicitly out of scope for the shell-typecheck gate (2026-09-08 task brief: 'Do not restructure the two ShelfDocument types. That is its own slice. Baseline it.')."
-    },
-    {
-      "file": "links.ts",
-      "line": 215,
-      "code": "TS2339",
-      "message": "Property 'title' does not exist on type 'ShelfDocument' (the .shell/shelf.ts ShelfDocument, which has no `title` field; web/documents.ts's ShelfDocument does).",
-      "note": "Same ShelfDocument-duality cause as line 200 above."
-    },
-    {
-      "file": "links.ts",
-      "line": 216,
-      "code": "TS2339",
-      "message": "Property 'title' does not exist on type 'ShelfDocument' (two occurrences on this line: `record.title` read twice).",
-      "note": "Same ShelfDocument-duality cause as line 200 above."
-    }
-  ]
+  "entries": []
 }

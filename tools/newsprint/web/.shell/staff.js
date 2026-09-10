@@ -113,7 +113,7 @@ const recordsFact = (doc, runner, snapshot, viewer, confirm) => {
           revoke.dataset.confirmKind = "revoke";
           revoke.dataset.confirmRecord = record.name;
           revoke.dataset.confirmSeat = runner.seat;
-          revoke.addEventListener("click", () => confirm("revoke", record.name, runner.seat, revoke));
+          revoke.addEventListener("click", () => confirm("revoke", record.name, runner.seat, revoke, record.regime));
           row.append(doc.createTextNode(" · "), revoke);
         }
       } else {
@@ -241,7 +241,7 @@ export const mountStaff = ({
   let reading = false;
   let etag = null;
   let activeDismissal = null;
-  const confirm = (kind, record, seat, trigger) => {
+  const confirm = (kind, record, seat, trigger, regime) => {
     activeDismissal?.dismiss();
     const card = element(doc, "section", "staff-confirm");
     card.setAttribute("role", "dialog");
@@ -252,7 +252,7 @@ export const mountStaff = ({
     card.setAttribute("aria-labelledby", title.id);
     const body = element(doc, "p", "staff-confirm-body", kind === "grant"
       ? `The grant is a signed act in this record, written under your seat. ${seat} can then read this document and answer here. You can revoke it later from the staff page.`
-      : `The revocation is a signed act in this record, written under your seat. ${seat} can no longer answer here. Reading is not revoked — and this seat name can never be granted on this document again.`);
+      : `The revocation is a signed act in this record, written under your seat. ${seat} can no longer answer here. ${regime === "sealed" ? "Past history stays readable; future sealed writes close to this seat — and" : "Reading is not revoked — and"} this seat name can never be granted on this document again.`);
     const actions = element(doc, "div", "staff-confirm-actions");
     const dismiss = element(doc, "button", "staff-confirm-cancel", "Cancel");
     dismiss.type = "button";

@@ -44,7 +44,7 @@ test("signed staff records project the fold's founder, historical grants, and so
   try {
     const reader = createStaffRecordReader({
       classify: () => ({
-        kind: "signed",
+        kind: "signed", regime: "clear", salt: null,
         founder: "julian",
         authorized: new Map([["julian", ["founder-key"]], ["cc/z", ["z-key"]], ["cc/a", ["a-key"]]]),
         revoked: new Map([

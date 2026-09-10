@@ -5,6 +5,8 @@
 // real conversation grounds, and where a set of handles goes. The geometry it used to own -- the
 // door's hit box, `DOOR_HIT` and `doorHit` -- retired with the pseudo-element door; the door is a
 // real element now and is tested in `door.test.ts`.
+import { readFileSync } from "node:fs";
+import { createEditor } from "@zettel/editor";
 import { afterEach, expect, test } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
 import { buildComment, buildSuggestion, readThreads } from "@zettel/marginalia";
@@ -142,4 +144,28 @@ test("paintConversations ignores a fragment whose only thread is gone from the r
     classFor(first),
   ]);
   expect(grounds(spans)).toEqual([false, true]);
+});
+
+
+test("a pending proposal reads in place as struck old and action-underlined new, without a card", () => {
+  const alloc = createAllocator("julian", 100);
+  const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+  const built = buildSuggestion(base, alloc.agent, alloc, 1, 12, "new wording");
+  const host = document.body.appendChild(document.createElement("div"));
+  host.id = "editor";
+  const style = document.body.appendChild(document.createElement("style"));
+  style.textContent = readFileSync("tools/newsprint/web/.shell/zoom.css", "utf8");
+  const editor = createEditor({ doc: apply(base, built.txn), agent: alloc.agent, alloc }).mount(host);
+  try {
+    const old = host.querySelector<HTMLElement>("del.zsuggest")!;
+    const replacement = host.querySelector<HTMLElement>("ins.zsuggest")!;
+    expect(old.textContent).toBe("old");
+    expect(replacement.textContent).toBe("new");
+    expect(old.dataset["zSuggestion"]).toBe(built.handle);
+    expect(replacement.dataset["zSuggestion"]).toBe(built.handle);
+    expect(getComputedStyle(old).textDecorationLine).toBe("line-through");
+    expect(getComputedStyle(replacement).textDecorationLine).toBe("underline");
+    expect(getComputedStyle(replacement).textDecorationColor).toBe("var(--action)");
+    expect(host.querySelector(".suggestion-card")).toBeNull();
+  } finally { editor.destroy(); }
 });

@@ -1,9 +1,13 @@
 import {
-  classifyRecord, envelopeOf, foundingTxnFile, FOUNDER_EXEMPT_NOTE, nextCounterFor, parseAnyTxn, rangeEnd,
-  recordIdOf, signTxnFile, txnToJson, type RecordClass, type TxnFile,
+  classifyRecord, clearEnvelopeOf, decideForWriter, envelopeOf, epochsOf, foundingTxnFile,
+  FOUNDER_EXEMPT_NOTE, healOwedRefusal, mintEpochKey, nextCounterFor, parseAnyTxn, rangeEnd,
+  recordIdOf, revokeEvictionSentence, sealContent, sealedHalfOf, sealedUnderReceipt,
+  signSealedTxnFile, signTxnFile, txnToJson, wrapEpochKey,
+  type EpochView, type Mint, type RecordClass, type Revoke, type TxnFile, type Wrap,
 } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
-import { keyFor } from "./keystore.ts";
+import { heldEpochsFor, membersOf } from "./epoch-keys.ts";
+import { keyFor, type SeatKey } from "./keystore.ts";
 import { loadBinding } from "./sync-state.ts";
 
 // KASTEN SIGNS AT THE DOOR (spec §4, §5, §7). `writeAtDoor` is the one place mcp-tools.ts's
@@ -64,6 +68,193 @@ const pendingSentenceIfJoined = (
   return pendingSentence(cls.founder);
 };
 
+// ---- SEALING AT THE DOORS (E2EE spec §2.2, §4.2, §4.4, §4.5) ---------------------------------
+//
+// Three doors mint into a sealed record — `writeAtDoor`, `grantAtDoor`, `revokeAtDoor` — plus
+// `txn-door.ts`'s `acceptTxn` for bytes off the wire. They differ in what they CARRY (nothing, a
+// grant, a revoke) and agree on everything else: the epoch is chosen by the fold's writer rule,
+// the plaintext is `{meta, ops}` and nothing else, and the signature covers the ciphertext. That
+// agreement lives here, in two functions, rather than four times over.
+
+/** What a write door hands back: the file it wrote, and — only when a debt stands — the receipt
+ *  sentence spec §4.4 fixes by wording. `note` is ABSENT, never empty, when nothing is owed: a
+ *  caller prints what it is given, and an empty string is not a sentence.
+ *
+ *  `minted` is what the DOOR itself created beside the caller's own file — today, the heal (§4.4).
+ *  It is always present, empty on the quiet path, because a caller holding a LIVE `Client` must
+ *  reserve those counters: the heal is drawn from the writer's own counter space, and a Client
+ *  that mints a second file without knowing about it would re-sell the range the heal just spent
+ *  (fix round 1, Critical 1 — the reverse direction of the same bug). */
+export interface WriteReceipt {
+  readonly name: string;
+  readonly note?: string;
+  readonly minted: readonly TxnFile[];
+}
+
+/** The seat's published box key, or a refusal that names the seat. A seat with no box in the fold
+ *  is a seat that cannot be wrapped, and wrapping to a key we invented would admit a member who
+ *  could never read (spec §3.1) — absence refuses, it never substitutes. */
+const boxOfMember = (view: EpochView, seat: string): string => {
+  const box = view.boxOf.get(seat);
+  if (box === undefined) {
+    throw new Error(
+      `epochs: ${seat} publishes no box key in this record, so no epoch can be wrapped to it ` +
+      "(spec §3.1); nothing was written.",
+    );
+  }
+  return box;
+};
+
+/**
+ * ONE MINTING SHAPE, THREE CASES (spec §4.2). A minting transaction names a NEW epoch by its own
+ * file name, lists the tips it observed as `parents`, carries the new key wrapped to every seat
+ * that may read it, and seals its own (empty) half under the epoch it just minted.
+ *
+ * `rewrap` is §4.5's second half: a member who lacks a wrap for one of the parents gets one here,
+ * so the heal carries history forward instead of merely closing the fork. That is what makes
+ * eligibility "holds every tip" rather than "holds one".
+ *
+ * BUILDS, never writes: the callers land it themselves, because `writeAtDoor` must classify the
+ * heal TOGETHER with the write it precedes and refuse both or land both. (`epochKey` rides back
+ * out for exactly that caller — the write is sealed under the key this just minted.)
+ */
+const mintEpochFile = (
+  txns: readonly TxnFile[],
+  cls: SignedRecordClass,
+  salt: string,
+  minter: string,
+  keysRoot: string,
+  spec: {
+    readonly parents: readonly string[];
+    readonly wrapTo: readonly string[];
+    readonly rewrap: readonly { readonly epoch: string; readonly to: string }[];
+    readonly revoke?: Revoke;
+    /** Names already claimed by this same write but not yet on disk — the counter ledger is the
+     *  filenames' range tokens, so a heal minted beside a write must not re-sell the write's. */
+    readonly reserved?: readonly string[];
+  },
+): { readonly file: TxnFile; readonly name: string; readonly wrapped: number; readonly epochKey: Buffer } => {
+  const view = epochsOf(cls, txns);
+  const held = heldEpochsFor(txns, minter, keysRoot);
+  const key = keyFor(minter, keysRoot);
+  const range = String(nextCounterFor([...txns.map((t) => t.name), ...spec.reserved ?? []], minter));
+  const name = `${minter}.${range}.json`; // the file name IS the epoch name (spec §4.1)
+  const epochKey = mintEpochKey();
+
+  const wraps: Wrap[] = spec.wrapTo.map((to) => wrapEpochKey({
+    epochKey, recordSalt: salt, epochName: name,
+    granterSeat: minter, granteeSeat: to, granteeBox: boxOfMember(view, to),
+  }));
+  for (const r of spec.rewrap) {
+    const parentKey = held.get(r.epoch);
+    if (parentKey === undefined) {
+      throw new Error(
+        `epochs: ${minter} holds no wrap for epoch ${r.epoch}, so it cannot re-wrap it to ${r.to} ` +
+        "(spec §4.5); nothing was written.",
+      );
+    }
+    wraps.push(wrapEpochKey({
+      epochKey: parentKey, recordSalt: salt, epochName: r.epoch,
+      granterSeat: minter, granteeSeat: r.to, granteeBox: boxOfMember(view, r.to),
+    }));
+  }
+
+  const mint: Mint = { parents: spec.parents };
+  const file = signSealedTxnFile(
+    {
+      name,
+      sealed: {
+        epoch: name,
+        enc: sealContent({
+          epochKey, recordSalt: salt, epochName: name, fileName: name,
+          plaintext: sealedHalfOf({ meta: { agent: minter, origin: "epoch" }, ops: [] }),
+        }),
+      },
+    },
+    {
+      agent: minter, range, seq: nextSeq(txns), key: key.publicKey, mint, wraps,
+      ...(spec.revoke === undefined ? {} : { revoke: spec.revoke }),
+    },
+    key.privateKeyPem,
+  );
+  return { file, name, wrapped: spec.wrapTo.length, epochKey };
+};
+
+/**
+ * THE WRITER RULE, APPLIED (spec §4.4). Decide, then seal — and when the decision is
+ * `heal-then-seal`, mint the heal first and seal under it, because "an eligible writer always
+ * heals when a heal is owed, whatever the cause" is what makes "the next write heals"
+ * unconditionally true.
+ *
+ * Refusal is a THROW, before anything is built: the write door's callers already treat a throw as
+ * "nothing was written", and the sentence says so in the spec's own words.
+ *
+ * EXPORTED for `txn-door.ts`'s `POST /txn`, which is the same act from the other side: the wire
+ * posts CLEAR bytes and this host seals them (spec §8.4, "Newsprint posts clear operations and
+ * the host seals and signs"). One writer rule, one sealing, two doors.
+ */
+export const sealForWriter = (
+  file: TxnFile,
+  seat: string,
+  seatKey: SeatKey,
+  txns: readonly TxnFile[],
+  cls: SignedRecordClass,
+  salt: string,
+  keysRoot: string,
+  // Names already spent that are NOT yet on disk — the other files this writer's own `Client`
+  // has minted in the same turn. The counter ledger is the filenames' range tokens, so a heal
+  // that consulted only the directory would name itself into a sibling's range (fix round 1,
+  // Critical 1: `zettel_comment` mints two files from one Client before either lands).
+  reserved: readonly string[] = [],
+): { readonly file: TxnFile; readonly heal: TxnFile | null; readonly note?: string } => {
+  const view = epochsOf(cls, txns);
+  const held = heldEpochsFor(txns, seat, keysRoot);
+  const decision = decideForWriter(view, cls, seat, new Set(held.keys()));
+  if (decision.kind === "refuse") throw new Error(healOwedRefusal(decision.epoch, decision.healer));
+
+  let heal: TxnFile | null = null;
+  let epoch: string;
+  let epochKey: Buffer;
+  let note: string | undefined;
+  if (decision.kind === "heal-then-seal") {
+    const minted = mintEpochFile(txns, cls, salt, seat, keysRoot, {
+      parents: decision.parents, wrapTo: decision.wrapTo, rewrap: decision.rewrap,
+      reserved: [file.name, ...reserved],
+    });
+    heal = minted.file;
+    epoch = minted.name;
+    epochKey = minted.epochKey;
+  } else {
+    epoch = decision.epoch;
+    const key = held.get(epoch);
+    // Unreachable: `decideForWriter` only ever returns a `seal` epoch drawn from `held` itself.
+    // Named rather than asserted away, so a future divergence between the two fails here loudly
+    // instead of sealing under a key nobody can open.
+    if (key === undefined) throw new Error(`epochs: ${seat} holds no key for epoch ${epoch}; nothing was written.`);
+    epochKey = key;
+    if (decision.receiptDebt !== null) {
+      note = sealedUnderReceipt(epoch, decision.receiptDebt.healer, decision.receiptDebt.cannotRead);
+    }
+  }
+
+  const env = clearEnvelopeOf(parseAnyTxn(file.json));
+  const sealedFile = signSealedTxnFile(
+    {
+      name: file.name,
+      sealed: {
+        epoch,
+        enc: sealContent({
+          epochKey, recordSalt: salt, epochName: epoch, fileName: file.name,
+          plaintext: sealedHalfOf({ meta: env.meta, ops: env.ops }),
+        }),
+      },
+    },
+    { agent: env.agent, range: env.range, seq: env.seq, key: seatKey.publicKey },
+    seatKey.privateKeyPem,
+  );
+  return note === undefined ? { file: sealedFile, heal } : { file: sealedFile, heal, note };
+};
+
 // THE WRITE DOOR (spec §4/§5). `txns` is the SAME bytes the caller's own `clientFor` already
 // read via `readDir` to build its `Client` — classification is a pure in-memory fold over data
 // already read, never a second `readDir`. An unsigned record's write is unchanged: today's
@@ -85,12 +276,15 @@ export const writeAtDoor = (
   txns: readonly TxnFile[],
   identity?: { readonly keysRoot: string },
   sync?: { readonly syncRoot: string; readonly onLanded?: OnLanded },
-): void => {
+  /** See `sealForWriter`'s own parameter: the names this writer's `Client` has minted in the same
+   *  turn but not yet landed. Ignored on a clear or unsigned record, which mints nothing here. */
+  reserved: readonly string[] = [],
+): WriteReceipt => {
   const cls = classifyRecord(txns);
   if (cls.kind === "unsigned") {
     writeTxn(dir, file);
     sync?.onLanded?.(dir, [file.name], "door");
-    return;
+    return { name: file.name, minted: [] };
   }
   const seatKey = identity === undefined ? null : keyFor(seat, identity.keysRoot);
   const authorizedKeys = authorizedKeysFor(cls, seat);
@@ -98,7 +292,15 @@ export const writeAtDoor = (
     const pending = cls.kind === "signed" ? pendingSentenceIfJoined(cls, seat, txns, sync) : undefined;
     throw new Error(pending ?? noKeySentence(seat));
   }
-  const signed = signTxnFile(file, { key: seatKey.publicKey }, seatKey.privateKeyPem);
+  // SEALING SITS BESIDE SIGNING AT THE SAME DOOR (spec §8.1). Which of the two happens is a
+  // property of the RECORD, never of the caller: a sealed record's write is sealed and signed, a
+  // clear one's is signed alone, and the caller hands over the same tv:0 carrier either way.
+  const sealed = identity !== undefined && cls.kind === "signed" && cls.regime === "sealed" && cls.salt !== null
+    ? sealForWriter(file, seat, seatKey, txns, cls, cls.salt, identity.keysRoot, reserved)
+    : null;
+  const signed = sealed === null
+    ? signTxnFile(file, { key: seatKey.publicKey }, seatKey.privateKeyPem)
+    : sealed.file;
 
   // THE FRONTIER (I2, final review): key authorization alone answers "is this seat CURRENTLY
   // granted at all" — it says nothing about a REVOKED seat's writes above the revoker's frontier.
@@ -109,17 +311,31 @@ export const writeAtDoor = (
   // `txn-door.ts`'s `acceptTxn` and the relay's spam gate (relay-handlers.ts) both already run:
   // fold the bytes about to be written TOGETHER with the existing set, and refuse here — before
   // anything touches disk — rather than let a later read discover it.
-  const augmented = classifyRecord([...txns, { name: signed.name, json: signed.json }]);
+  //
+  // WHOLE-WRITE, HEAL INCLUDED: when a heal is owed the door has TWO files to land, and the fold
+  // must see both — the write is sealed under the heal's own epoch, so classifying it without the
+  // heal would be classifying a file whose epoch does not exist yet. Nothing touches disk until
+  // both have passed.
+  const heal = sealed?.heal ?? null;
+  const arriving = heal === null ? [signed] : [heal, signed];
+  const augmented = classifyRecord([...txns, ...arriving]);
   if (augmented.kind !== "signed") {
     throw new Error("identity: this record carries no live signed trust chain to write into.");
   }
-  if (!augmented.valid.has(signed.name)) {
-    const reason = augmented.quarantined.find((q) => q.name === signed.name)?.reason ?? "identity: not chain-valid.";
+  for (const f of arriving) {
+    if (augmented.valid.has(f.name)) continue;
+    const reason = augmented.quarantined.find((q) => q.name === f.name)?.reason ?? "identity: not chain-valid.";
     throw new Error(reason);
   }
 
-  writeTxn(dir, signed);
-  sync?.onLanded?.(dir, [signed.name], "door");
+  // The heal lands FIRST, and is named first: a reader (or a relay) that sees the write before the
+  // epoch it is sealed under would hold a file it cannot place.
+  for (const f of arriving) writeTxn(dir, f);
+  sync?.onLanded?.(dir, arriving.map((f) => f.name), "door");
+  const minted = heal === null ? [] : [heal];
+  return sealed?.note === undefined
+    ? { name: signed.name, minted }
+    : { name: signed.name, note: sealed.note, minted };
 };
 
 export interface GrantArgs {
@@ -127,6 +343,11 @@ export interface GrantArgs {
   readonly seat: string;
   readonly grantee: string;
   readonly key?: string;
+  /** The grantee's X25519 box public key (spec §3.1), published in the clear on the grant so the
+   *  granter can wrap its epochs to it. Absent means the LOCAL-GRANTEE case — the grantee's own
+   *  key lives in this host's keystore — and is read from there. A sealed record's grant without a
+   *  box is refused by the fold: a member who cannot be wrapped cannot read. */
+  readonly box?: string;
 }
 export type GrantResult =
   | { readonly ok: true; readonly receipt: string }
@@ -216,6 +437,22 @@ const nextSeq = (txns: readonly TxnFile[]): number => {
   return max + 1;
 };
 
+// A SEALED GRANT IS A WRAP (spec §3.1, §4.2's grant row): admitting a member means handing over
+// every epoch key the granter holds. A granter that can open none has nothing to hand over, so it
+// refuses by name rather than minting a grant that admits a seat who could never read a word —
+// which is the same lie §3.1 refuses a box-less grant for, arriving from the other side.
+// A SEALED CLASSIFICATION WITH NO SALT IS A DEFECT, NOT A REGIME (fix round 1, minor 6).
+// `isFoundingSelfGrant` proves a tv:2 birth carries `mint.salt`, so this is unconstructible from
+// a well-formed record — which is exactly why it must REFUSE rather than fall through to the
+// clear path. Falling through would write a `tv:1` grant or revoke into a record the fold has
+// already called sealed: regime landfill, minted by the door that exists to refuse it.
+export const sealedWithoutSaltRefusal = (verb: "grant" | "revoke"): string =>
+  `sealed record without a salt: refusing to write a clear ${verb} into it`;
+
+export const noEpochToWrapSentence = (granter: string, grantee: string): string =>
+  `grant: ${granter} holds no epoch key it can open in this record, so it cannot wrap anything to ` +
+  `${grantee}; a member who cannot be wrapped cannot read (spec §3.1). Nothing was written.`;
+
 // THE GRANT DOOR (spec §3a, §7). Curried on (ctx, keysRoot) so the returned function is exactly
 // the `(args) => { ok, ... }` shape `ServeOptions.grantAtDoor` wants (Task 7) — `zettel_grant`'s
 // MCP tool and the HTTP grant route call the IDENTICAL function.
@@ -297,11 +534,60 @@ export const grantAtDoor = (
 
   const names = txns.map((t) => t.name);
   const range = String(nextCounterFor(names, granter));
+  const name = `${granter}.${range}.json`;
+
+  // A SEALED GRANT (spec §4.2's grant row). It does NOT mint: the grantee joins the epochs that
+  // already exist, one wrap per epoch the granter can open, and the grant's own (empty) half is
+  // sealed under a tip the granter holds — so a grant is an ordinary write that happens to carry
+  // key material, not a fourth minting case.
+  if (cls.regime === "sealed" && cls.salt === null) {
+    return { ok: false, refusal: sealedWithoutSaltRefusal("grant") };
+  }
+  if (cls.regime === "sealed" && cls.salt !== null) {
+    const box = args.box ?? keyFor(grantee, keysRoot).box.publicKey;
+    const held = heldEpochsFor(txns, granter, keysRoot);
+    if (held.size === 0) return { ok: false, refusal: noEpochToWrapSentence(granter, grantee) };
+    const view = epochsOf(cls, txns);
+    // Never seal under a tainted tip (spec §4.4's confidentiality boundary), and never mint here:
+    // a granter with no untainted tip it holds refuses with the writer rule's own sentence rather
+    // than admitting a member under an epoch a revoked seat can read.
+    const safe = view.tips.filter((t) => !view.tainted.has(t) && held.has(t));
+    if (safe.length === 0) {
+      const first = view.tips.find((t) => !held.has(t)) ?? view.tips[0] ?? "";
+      return { ok: false, refusal: healOwedRefusal(first, view.expectedHealer) };
+    }
+    const epoch = safe[0]!;
+    const wraps = [...held.keys()].sort().map((e) => wrapEpochKey({
+      epochKey: held.get(e)!, recordSalt: cls.salt!, epochName: e,
+      granterSeat: granter, granteeSeat: grantee, granteeBox: box,
+    }));
+    const sealedGrant = signSealedTxnFile(
+      {
+        name,
+        sealed: {
+          epoch,
+          enc: sealContent({
+            epochKey: held.get(epoch)!, recordSalt: cls.salt, epochName: epoch, fileName: name,
+            plaintext: sealedHalfOf({ meta: { agent: granter, origin: "grant" }, ops: [] }),
+          }),
+        },
+      },
+      {
+        agent: granter, range, seq: nextSeq(txns), key: granterKey.publicKey,
+        grant: { seat: grantee, keys: [key], box }, wraps,
+      },
+      granterKey.privateKeyPem,
+    );
+    writeTxn(dir, sealedGrant);
+    sync?.onLanded?.(dir, [sealedGrant.name], "door");
+    return { ok: true, receipt: JSON.stringify({ granted: grantee, by: granter }) };
+  }
+
   const carrier = envelopeOf({ ops: [], meta: { agent: granter, origin: "grant" } }, range, "grant/mcp", {
     seq: nextSeq(txns),
     time: Date.now(),
   });
-  const unsigned: TxnFile = { name: `${granter}.${range}.json`, json: txnToJson(carrier) };
+  const unsigned: TxnFile = { name, json: txnToJson(carrier) };
   const signed = signTxnFile(
     unsigned,
     { key: granterKey.publicKey, grant: { seat: grantee, keys: [key] } },
@@ -339,6 +625,13 @@ export const revokeClaimSentence =
 export const revokeReadForeverSentence =
   "revocation does not revoke reading: anyone holding this record's id can read everything it ever writes; " +
   "read-eviction needs a new record (succession) or E2E encryption (future slice)";
+// ...and E2E encryption is now that slice. A SEALED record's revoke REPLACES the sentence above
+// with `revokeEvictionSentence` (spec §7): the future really does close, so printing "revocation
+// does not revoke reading" beside the epoch that just closed it would be two receipts contradicting
+// each other. Clear records keep the old sentence verbatim; it was always true of them.
+
+/** `revokeAtDoor`'s curried signature, kept in one place because two doors call it. */
+export type RevokeDoor = (args: RevokeArgs) => RevokeResult;
 
 // §5's authority rule -- "mirrors granting": the founder revokes anyone, a non-founder revokes
 // only a seat sorting strictly below their own (the SAME comparison §3a rule 1 uses), and any
@@ -366,9 +659,10 @@ export const checkRevokeRules = (
 };
 
 /** The chain-valid grant filename retiring `seat`'s admission -- the founding txn itself when
- *  `seat` is the founder (their "grant" IS the founding self-grant), else the one `cls.valid` tv:1
- *  file whose `grant.seat === seat`. `null` when no such file exists: never granted, or the
- *  record carries no chain to search at all. */
+ *  `seat` is the founder (their "grant" IS the founding self-grant), else the one `cls.valid`
+ *  SIGNED file (tv:1 or tv:2 — a sealed record's grants are just as clear in this field, which is
+ *  the whole point of §2.1's allowlist) whose `grant.seat === seat`. `null` when no such file
+ *  exists: never granted, or the record carries no chain to search at all. */
 const grantFileFor = (cls: SignedRecordClass, txns: readonly TxnFile[], seat: string): string | null => {
   if (seat === cls.founder) {
     const founding = foundingTxnFile(txns);
@@ -378,7 +672,8 @@ const grantFileFor = (cls: SignedRecordClass, txns: readonly TxnFile[], seat: st
     if (!cls.valid.has(t.name)) continue;
     let env: ReturnType<typeof parseAnyTxn>;
     try { env = parseAnyTxn(t.json); } catch { continue; }
-    if (env.tv === 1 && env.grant !== undefined && env.grant.seat === seat) return t.name;
+    if (env.tv !== 1 && env.tv !== 2) continue; // tv:0 carries no grant at all
+    if (env.grant !== undefined && env.grant.seat === seat) return t.name;
   }
   return null;
 };
@@ -406,7 +701,12 @@ const frontierFor = (cls: SignedRecordClass, txns: readonly TxnFile[], seat: str
 export const revokeAtDoor = (
   ctx: { readonly resolveDir: (name: string) => { readonly dir: string } | null },
   keysRoot: string,
-) => (args: RevokeArgs): RevokeResult => {
+  // Optional and additive, exactly like `grantAtDoor`'s own `sync` param — and now owed rather
+  // than merely nice: a sealed revoke MINTS an epoch, and a member who never learns of it cannot
+  // read anything sealed after it. The pre-existing gap (the revoke door was the one door that
+  // rang nothing) is closed here because this is the task that gave it something to say.
+  sync?: { readonly onLanded?: OnLanded },
+): RevokeDoor => (args: RevokeArgs): RevokeResult => {
   const entry = ctx.resolveDir(args.record);
   if (entry === null) return { ok: false, refusal: `no record named ${JSON.stringify(args.record)} on this shelf` };
   const dir = entry.dir;
@@ -440,20 +740,83 @@ export const revokeAtDoor = (
   }
 
   const frontier = frontierFor(cls, txns, target);
+  const revoke: Revoke = { grant: grantFile, frontier };
 
   const names = txns.map((t) => t.name);
   const range = String(nextCounterFor(names, revoker));
+
+  // A SEALED REVOKE MINTS (spec §4.2's revoke row, §7). The new epoch's name is this very file;
+  // its parents are every current tip; and it is wrapped to the merged member set MINUS the
+  // target, which is the whole of read-eviction: a revoked seat is never wrapped again, so its
+  // reading stops at the last tip it already holds.
+  if (cls.regime === "sealed" && cls.salt === null) {
+    return { ok: false, refusal: sealedWithoutSaltRefusal("revoke") };
+  }
+  if (cls.regime === "sealed" && cls.salt !== null) {
+    const view = epochsOf(cls, txns);
+    const held = heldEpochsFor(txns, revoker, keysRoot);
+    // §4.4's unifying sentence binds the revoker too: if a heal is owed and this seat can heal,
+    // the revoke IS the heal (same shape, one file — §4.2: "a revoke observed against a fork is a
+    // heal that also revokes").
+    //
+    // AND IT BINDS HARDER THAN IT BINDS AN ORDINARY WRITE (fix round 1, Important 4). A revoke
+    // MINTS, and a mint names EVERY current tip as its parent (§4.2's revoke row) — eligibility
+    // is "holds every tip" precisely so that history can be carried across (§4.5). A revoker that
+    // could merely SEAL under one safe tip would be claiming parenthood of tips it cannot open
+    // and cannot re-wrap, leaving the debt standing under a receipt that says the future is
+    // closed. So the only decision this door proceeds on is a `seal` with NOTHING owed, or a
+    // `heal-then-seal` it can actually perform; everything else refuses in the writer rule's own
+    // words, before anything is minted.
+    const decision = decideForWriter(view, cls, revoker, new Set(held.keys()));
+    if (decision.kind === "refuse") {
+      return { ok: false, refusal: healOwedRefusal(decision.epoch, decision.healer) };
+    }
+    if (decision.kind === "seal" && decision.receiptDebt !== null) {
+      return { ok: false, refusal: healOwedRefusal(decision.epoch, decision.receiptDebt.healer) };
+    }
+    const healed = decision.kind === "heal-then-seal";
+    // Never re-wrap a parent's key to the seat being evicted, however the fold counted members:
+    // `decideForWriter` reasons about the record as it stands, where the target is still a member.
+    const rewrap = (healed ? decision.rewrap : []).filter((r) => r.to !== target);
+    const wrapTo = membersOf(cls).filter((m) => m !== target);
+    let minted;
+    try {
+      minted = mintEpochFile(txns, cls, cls.salt, revoker, keysRoot, {
+        parents: view.tips, wrapTo, rewrap, revoke,
+      });
+    } catch (err) {
+      return { ok: false, refusal: (err as Error).message };
+    }
+    writeTxn(dir, minted.file);
+    sync?.onLanded?.(dir, [minted.name], "door");
+    // What the target keeps: the tips it already holds a wrap for. Everything after the minted
+    // epoch is closed to it, which is exactly what the sentence says.
+    const targetHolds = view.wrapsFor(target).map((w) => w.wrap.epoch);
+    const tipsHeldByTarget = view.tips.filter((t) => targetHolds.includes(t));
+    return {
+      ok: true,
+      receipt: JSON.stringify({
+        revoked: target,
+        by: revoker,
+        frontier,
+        frontierSentence: revokeFrontierSentence(target, frontier),
+        claimSentence: revokeClaimSentence,
+        epoch: minted.name,
+        wrapped: minted.wrapped,
+        healed,
+        evictionSentence: revokeEvictionSentence(target, tipsHeldByTarget, minted.name),
+      }),
+    };
+  }
+
   const carrier = envelopeOf({ ops: [], meta: { agent: revoker, origin: "revoke" } }, range, "revoke/mcp", {
     seq: nextSeq(txns),
     time: Date.now(),
   });
   const unsigned: TxnFile = { name: `${revoker}.${range}.json`, json: txnToJson(carrier) };
-  const signed = signTxnFile(
-    unsigned,
-    { key: revokerKey.publicKey, revoke: { grant: grantFile, frontier } },
-    revokerKey.privateKeyPem,
-  );
+  const signed = signTxnFile(unsigned, { key: revokerKey.publicKey, revoke }, revokerKey.privateKeyPem);
   writeTxn(dir, signed);
+  sync?.onLanded?.(dir, [signed.name], "door");
   return {
     ok: true,
     receipt: JSON.stringify({

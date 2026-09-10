@@ -37,11 +37,19 @@ test("an unsigned record's posted body passes through VERBATIM, regardless of sh
   assert.deepEqual(door(dir, minted.name, minted.json), { ok: true, bytes: minted.json });
 });
 
+// `clear: true` DELIBERATELY, AND PERMANENTLY (task 10's ruling). Birth SEALS by default (spec
+// §0.5) and the doors now seal — this file is the CLEAR door's file, and every fixture below is
+// about the tv:1 chain in so many words: a tv:0 post upgraded to tv:1, a tampered tv:1 signature,
+// a foreign-key tv:1, a tv:1 grant body's rank rule, a frontier proved with hand-signed tv:1
+// files. Each also builds its carrier with `new Client(seat, baseJson, txns)` over the
+// directory's OWN bytes, which on a sealed record are ciphertext a Client refuses by name. The
+// sealed twin of every claim here that has one lives in `sealed-doors.test.ts`; flipping these
+// would not strengthen them, it would replace them with a different test wearing their name.
 test("a tv:0 post into a signed record is UPGRADED: signed with the poster's already-authorized key, chain-valid on disk", () => {
   const held = tmp("txn-door-upgrade-");
   const keysRoot = tmp("txn-door-upgrade-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian"); // signed birth; julian is the founder
+  custody.birth("notebook", "julian", { clear: true }); // signed birth; julian is the founder
   const dir = join(held, "notebook.zettel");
   const before = classifyRecord(readDir(dir).txns);
   assert.equal(before.kind, "signed");
@@ -72,7 +80,7 @@ test("a tv:0 post from an ungranted seat is refused, naming zettel_grant", () =>
   const held = tmp("txn-door-ungranted-");
   const keysRoot = tmp("txn-door-ungranted-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian"); // only julian is granted
+  custody.birth("notebook", "julian", { clear: true }); // only julian is granted
   const dir = join(held, "notebook.zettel");
 
   const { baseJson, txns } = readDir(dir);
@@ -93,7 +101,7 @@ test("a tampered tv:1 post is refused: the signature no longer verifies", () => 
   const held = tmp("txn-door-tamper-");
   const keysRoot = tmp("txn-door-tamper-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const { baseJson, txns } = readDir(dir);
@@ -119,7 +127,7 @@ test("a tv:1 post signed with a foreign (never-granted) key is refused, even tho
   const held = tmp("txn-door-foreign-");
   const keysRoot = tmp("txn-door-foreign-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const { baseJson, txns } = readDir(dir);
@@ -137,7 +145,7 @@ test("Ruling 12: a tv:0 post whose ?name= disagrees with its own envelope's agen
   const held = tmp("txn-door-filename-mismatch-tv0-");
   const keysRoot = tmp("txn-door-filename-mismatch-tv0-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian"); // only julian is granted
+  custody.birth("notebook", "julian", { clear: true }); // only julian is granted
   const dir = join(held, "notebook.zettel");
 
   const { baseJson, txns } = readDir(dir);
@@ -165,7 +173,7 @@ test("Ruling 12: a valid tv:1 post whose filename disagrees with its own envelop
   const held = tmp("txn-door-filename-mismatch-tv1-");
   const keysRoot = tmp("txn-door-filename-mismatch-tv1-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const { baseJson, txns } = readDir(dir);
@@ -189,7 +197,7 @@ test("a signed record with its birth deleted (malformed-signed) refuses every wr
   const held = tmp("txn-door-malformed-");
   const keysRoot = tmp("txn-door-malformed-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const { baseJson, txns } = readDir(dir);
@@ -222,7 +230,7 @@ test("M1: a rank-violating tv:1 grant BODY posted to POST /txn is refused with t
   const held = tmp("txn-door-grant-rank-");
   const keysRoot = tmp("txn-door-grant-rank-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian"); // julian is the founder
+  custody.birth("notebook", "julian", { clear: true }); // julian is the founder
   const dir = join(held, "notebook.zettel");
 
   // Admit "nik" as an ordinary (non-founder) member -- written straight to disk (this test is
@@ -266,7 +274,7 @@ test("the frontier: an above-frontier tv:1 arrival is refused at the door (verba
   const held = tmp("txn-door-frontier-");
   const keysRoot = tmp("txn-door-frontier-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const founderKey = keyFor("julian", keysRoot);
@@ -325,7 +333,7 @@ test(
     const held = tmp("txn-door-both-doors-");
     const keysRoot = tmp("txn-door-both-doors-keys-");
     const custody = custodyHandlers(held, { keysRoot });
-    custody.birth("notebook", "julian");
+    custody.birth("notebook", "julian", { clear: true });
     const dir = join(held, "notebook.zettel");
 
     const founderKey = keyFor("julian", keysRoot);
@@ -398,7 +406,7 @@ test("M1: grantAtDoor's own rank-rule refusal is unaffected by the new POST /txn
   const held = tmp("txn-door-grant-route-unaffected-");
   const keysRoot = tmp("txn-door-grant-route-unaffected-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const founderKey = keyFor("julian", keysRoot);
@@ -428,7 +436,7 @@ test("I2: a tv:0 post from a REVOKED seat, above the frontier, is refused at the
   const held = tmp("txn-door-i2-tv0-frontier-");
   const keysRoot = tmp("txn-door-i2-tv0-frontier-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const founderKey = keyFor("julian", keysRoot);
@@ -483,7 +491,7 @@ test("I2: writeAtDoor refuses a REVOKED seat's above-frontier write with the fol
   const held = tmp("txn-door-i2-writeatdoor-frontier-");
   const keysRoot = tmp("txn-door-i2-writeatdoor-frontier-keys-");
   const custody = custodyHandlers(held, { keysRoot });
-  custody.birth("notebook", "julian");
+  custody.birth("notebook", "julian", { clear: true });
   const dir = join(held, "notebook.zettel");
 
   const founderKey = keyFor("julian", keysRoot);

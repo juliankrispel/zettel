@@ -6,6 +6,7 @@ import { bindDismissible } from "./transient.js";
 export interface ShelfDocument {
   readonly name: string;
   readonly title?: string;
+  readonly regime?: "sealed" | "clear";
   readonly path: string;
   readonly root: string;
   readonly seat: string | null;

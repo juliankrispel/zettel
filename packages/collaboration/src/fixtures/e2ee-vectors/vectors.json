@@ -1,0 +1,23 @@
+{
+  "epochKeyHex": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+  "recordSalt": "AAAAAAAAAAAAAAAAAAAAAA",
+  "epochName": "julian.0.json",
+  "fileName": "julian.1.json",
+  "nonceHex": "000102030405060708090a0b",
+  "plaintext": "{\"meta\":{\"agent\":\"julian\",\"origin\":\"test\"},\"ops\":[]}",
+  "granteeBox": "MCowBQYDK2VuAyEAOyVrRvpPDDQRw16s-wikDRyXR3vW4ardj0NwIn0MexM",
+  "granteeBoxPrivateKeyPem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VuBCIEIEjlNOHiiGI1+p6hrlrOMm6fuwvkkfbUh7azLl4bi19v\n-----END PRIVATE KEY-----\n",
+  "ephPrivateKeyPem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VuBCIEICDf62t3/phQR8EYpIXfR4Q6BB2T4k4CRtOpO8bG0tNz\n-----END PRIVATE KEY-----\n",
+  "granterSeat": "julian",
+  "granteeSeat": "alice",
+  "expected": {
+    "subkeyHex": "e75e8ab6336d253ee9331c6123ec3803285300e889007b5ee52ace4ddf3c64b1",
+    "enc": "AAECAwQFBgcICQoLy7JtSdHdkiR_8JAKL-Zf_fK--3ZfnUkLcT5gbiKCwYr4zXx8mpIbGz3i4OPQTm-aco9dMD5jU8992adR2DQUPSqr_Ms",
+    "wrap": {
+      "epoch": "julian.0.json",
+      "to": "alice",
+      "eph": "2_sGqxQ9Vox3wxP28UD4wKEfgJm28zpfpknrTWkngR0",
+      "ct": "xJN8rvtX5aWZLTVTPc4ofKP3yCvoU6CQH7iwibLCDX4xrxc2oPu6ZxdOnvDGRj8u"
+    }
+  }
+}

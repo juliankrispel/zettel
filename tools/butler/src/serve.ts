@@ -147,6 +147,7 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * list" both; the MCP tool had it, this route did not).
    */
   readonly signedOf?: (dir: string) => boolean;
+  readonly regimeOf?: (dir: string) => "sealed" | "clear" | null;
   /**
    * The `sync` block (spec §9) for a record at `dir` on this host's shelf — relay, recordId,
    * pending (Task 6 fills this in; the field ships now so its shape is stable), and collision
@@ -358,6 +359,7 @@ const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry {
+  readonly regime?: "sealed" | "clear";
   readonly name: string; readonly path: string; readonly root: string;
   readonly seat: string | null; readonly active: string | null;
   readonly title?: string;
@@ -627,8 +629,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       json(titles = new Map()) {
         return JSON.stringify(entries.map((entry): ShelfEntry => {
           const title = titles.get(entry.path);
+          const regime = opts.regimeOf?.(entry.path);
           return {
             name: entry.name,
+            ...(regime == null ? {} : { regime }),
             ...(typeof title === "string" && title !== "" ? { title } : {}),
             path: entry.path,
             root: entry.root,
@@ -771,7 +775,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
             : { name: doc.name, custody: "file" as const, dir: doc.path };
           // signed OMITTED (not `signed: false`) when no hook was injected -- byte-identical to
           // every pre-M2 caller/test. See `ServeOptions.signedOf`.
-          const withSigned = signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+          const regime = opts.regimeOf?.(doc.path);
+          const withRegime = regime == null ? base : { ...base, regime };
+          const withSigned = signedOf === undefined ? withRegime : { ...withRegime, signed: signedOf(doc.path) };
           // sync OMITTED both when no hook was injected AND when the hook answers `null` (no
           // binding for this record) -- same present-or-omitted contract as `signed`. See
           // `ServeOptions.syncOf`.

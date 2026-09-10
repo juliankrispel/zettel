@@ -1,3 +1,5 @@
+import { readRecord } from "./read-record.ts";
+import { viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve as resolvePath } from "node:path";
@@ -13,7 +15,7 @@ import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { landedStateOf } from "./landed-state.ts";
 import { arrangementOf } from "./arrangement-io.ts";
-import { Client, classifyRecord, loadDoc, recordIdOf } from "@zettel/collaboration";
+import { Client, classifyRecord, noKeyToReadSentence, recordIdOf } from "@zettel/collaboration";
 import { seatsInDoc } from "@zettel/marginalia";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
@@ -395,9 +397,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       // comment there), rather than overwrite it with this round's own possibly-stale snapshot.
       const discardedSecrets: string[] = [];
       for (const entry of joins) {
-        const body = entry.body as { readonly proof?: unknown; readonly seat?: unknown; readonly pubkey?: unknown };
+        const body = entry.body as { readonly proof?: unknown; readonly seat?: unknown; readonly pubkey?: unknown; readonly box?: unknown };
         if (typeof body.proof !== "string" || typeof body.seat !== "string" || typeof body.pubkey !== "string") {
           continue; // a claim, not a truth (spec §6/§3) -- a malformed one is simply ignored
+        }
+        // TASK 11 (spec §5): a SEALED record's grant is a wrap -- `grantAtDoor` needs the
+        // joiner's OWN box public key (posted alongside the proof, `invite.ts`'s `redeemPayload`)
+        // to wrap the epochs to. Without one it would fall back to minting a LOCAL box for the
+        // grantee under THIS (the founder's) keystore -- a wrap the remote joiner can never
+        // open, since the matching private half lives only on the joiner's own machine
+        // (`identity-door.ts`'s own `box?` doc comment). Refused here, by name, rather than
+        // completing a countersign that admits a member who can never read a word.
+        if (cls.regime === "sealed" && typeof body.box !== "string") {
+          log(`countersign: ${body.seat} posted no box key -- skipping (a sealed record needs one to wrap epochs to; spec §5)`);
+          continue;
         }
         // KEY-BOUND MATCH (C1, final review). Before: the relay carried the raw one-time SECRET,
         // and a match was "same sha256(secret) AND same seat" -- but that box is served to
@@ -409,7 +422,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // secret) can never produce a proof that matches ANY entry, for ANY pubkey; a genuine
         // entry's proof matches ONLY the pubkey it was actually computed over, so an intercepted
         // proof cannot be rebound to a different key either.
-        const match = remaining.find((p) => p.seat === body.seat && redeemProof(p.secret, body.pubkey as string) === body.proof);
+        const match = remaining.find((p) => p.seat === body.seat && redeemProof(p.secret, body.pubkey as string, typeof body.box === "string" ? body.box : undefined) === body.proof);
         if (match === undefined) continue; // no match -- ignore (claims, not truths)
 
         // RE-RUN §3a (spec §6): the record may have changed since mint (a revoke, another grant).
@@ -421,7 +434,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // needed.
         const result = grantAtDoor(
           { resolveDir: () => ({ dir: binding.dir }) }, keysRoot,
-        )({ record: binding.recordId, seat: cls.founder, grantee: body.seat, key: body.pubkey });
+        )({
+          record: binding.recordId, seat: cls.founder, grantee: body.seat, key: body.pubkey,
+          box: typeof body.box === "string" ? body.box : undefined,
+        });
         if (!result.ok) { log(`countersign: ${result.refusal}`); continue; }
 
         // SINGLE-USE: discard the stored secret so a second redemption of the same blob (a fresh
@@ -501,8 +517,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const postTimeout = (wake: AgentWake): void => {
     const { baseJson, txns } = readDir(wake.dir);
     const cls = classifyRecord(txns);
-    const eligible = cls.kind === "signed" ? txns.filter((txn) => cls.valid.has(txn.name)) : txns;
-    const client = new Client(wake.seat, baseJson, eligible);
+    const views = viewsOf(wake.dir, keysRoot);
+    if (views === null) throw new Error(noKeyToReadSentence(wake.dir));
+    const eligible = cls.kind === "signed" ? views.txns.filter((txn) => cls.valid.has(txn.name)) : views.txns;
+    const client = new Client(wake.seat, views.baseJson, eligible);
     if (cls.kind === "signed") client.reserveCounters(txns.filter((txn) => !cls.valid.has(txn.name)));
     const reply = client.replyMarkdown(
       wake.thread, AGENT_TIMEOUT_RECEIPT, "supervisor/timeout", Date.now(), seatsInDoc(client.doc),
@@ -532,7 +550,18 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const recordId = binding?.recordId ?? recordIdOf(txns); // null on an unsigned record
     const record = recordNameFor(dir);
     const cls = classifyRecord(txns);
-    const doc = loadDoc(baseJson, txns);
+    // A join lands before its grant. Dispatch has no readable content until the host is admitted.
+    let reading;
+    let views;
+    try {
+      reading = readRecord(dir, { keysRoot });
+      views = viewsOf(dir, keysRoot);
+      if (views === null) throw new Error(noKeyToReadSentence(dir));
+    } catch (err) {
+      log(`dispatch: ${dir}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const doc = reading.doc;
     const report = (
       name: string,
       mentioned: readonly string[],
@@ -544,7 +573,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       `refusals=${JSON.stringify(refusals)}${error === undefined ? "" : ` error=${JSON.stringify(error)}`}`,
     );
     for (const name of files) {
-      const source = txns.find((txn) => txn.name === name);
+      const source = views.txns.find((txn) => txn.name === name);
       if (source === undefined) {
         report(name, [], [], [], "landed file not found");
         continue;
@@ -555,7 +584,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         report(name, [], [], [], "malformed transaction");
         continue;
       }
-      const { thread, reply } = wakeContextFromFile(dir, name, doc);
+      const { thread, reply } = wakeContextFromFile(dir, name, doc, source.json);
       const ctx = {
         recordId, record, file: name, thread,
         signed: cls.kind !== "unsigned",
@@ -777,14 +806,15 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // Display metadata only: write authorization continues to read and verify at its own door.
   // Reuse the staff/title cache's recursive landed count; namespaced writes invalidate it too.
   const metadata = new Map<string, {
-    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; recordId: string | null;
+    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; recordId: string | null; regime: "sealed" | "clear" | null;
   }>();
   const metadataOf = (dir: string) => {
     const landed = landedStateOf(dir);
     const hit = metadata.get(dir);
     if (hit?.landed === landed) return hit;
     const { txns } = readDir(dir);
-    const reading = { landed, txns, signed: classifyRecord(txns).kind !== "unsigned", recordId: recordIdOf(txns) };
+    const cls = classifyRecord(txns);
+    const reading = { landed, txns, signed: cls.kind !== "unsigned", recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null };
     metadata.set(dir, reading);
     return reading;
   };
@@ -815,6 +845,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // `false`: it IS a signed record, just one whose chain is currently broken, and the two MCP
     // and HTTP surfaces answering differently for the same record would be its own bug.
     signedOf: (dir: string) => metadataOf(dir).signed,
+    regimeOf: (dir) => metadataOf(dir).regime,
+    readView: (dir) => {
+      const view = viewsOf(dir, keysRoot);
+      if (view === null) throw new Error(noKeyToReadSentence(dir));
+      return view;
+    },
     // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s
     // type-only injection — the SAME shape `zettel_list_records`'s own `syncBlockFor`
     // (mcp-tools.ts) answers with, `null` for a record with no binding rather than an omitted
@@ -832,7 +868,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // THE ARRANGEMENT (shelf-as-a-record spec): the real implementation behind
     // `ServeOptions.arrangement`'s type-only injection — the same `arrangementOf` a future CLI
     // verb would call, so the HTTP surface and any offline reader agree on one computation.
-    arrangement: arrangementOf,
+    // Curried over this host's keystore (spec §8.1) so a SEALED shelf record reads here, where
+    // the keys are; the butler's own signature stays `(roots, shelf)` and it never learns of a
+    // keystore, which is what keeps its zero-dependency law intact.
+    arrangement: (roots, shelf) => arrangementOf(roots, shelf, keysRoot),
     staff: (shelf) => {
       const freshRunners = readRunnersChecked({ configDir: opts.configDir }, env);
       if (freshRunners.kind === "unreadable") throw new Error(freshRunners.reason);

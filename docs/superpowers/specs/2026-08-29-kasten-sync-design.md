@@ -229,6 +229,13 @@ goes one step beyond the ruling as given):
 
 ## 7. Deferred, with the reasons named
 
+**2026-09-10 amendment:** E2EE below is implemented as [ADR 028](../../decisions/028-sealed-records-tv2.md).
+New signed records default to `tv:2`; clear `tv:1` records retain the properties described here.
+The relay verifies signatures over ciphertext while the clear membership and epoch fields
+remain foldable. Joins now post `{proof, seat, pubkey, box}` with
+`proof = sha256(secret + "\n" + pubkey + "\n" + box)`; sealed countersigns require the box and
+bind it to the proof. Legacy clear claims without a box keep §6's original proof.
+
 - **E2E encryption** — the later option the founding brainstorm designed for. Where it
   bites, so the next slice inherits a map, biggest first: (1) **read-eviction** — §5's
   "revocation never revokes reading" is only fixable by encrypting the mailbox and

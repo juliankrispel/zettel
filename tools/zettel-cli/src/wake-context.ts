@@ -1,3 +1,5 @@
+import { defaultKeysRoot } from "./keystore.ts";
+import { viewsOf } from "./epoch-keys.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { serializePositionId, type Doc, type PositionId } from "@zettel/model";
@@ -13,12 +15,16 @@ const positionLike = (v: unknown): v is PositionId =>
   typeof (v as Partial<PositionId>).agent === "string" &&
   typeof (v as Partial<PositionId>).counter === "number";
 
-export const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext => {
+export const wakeContextFromFile = (dir: string, file: string, doc: Doc, viewJson?: string): WakeContext => {
   const threads = new Set(readThreads(doc, { showDeleted: true }).map((thread) => thread.handle));
   let thread: string | null = null;
   let reply: string | null = null;
   try {
-    const env = JSON.parse(readFileSync(join(dir, "txns", file), "utf8"));
+    const raw = viewJson ?? readFileSync(join(dir, "txns", file), "utf8");
+    const parsed = JSON.parse(raw);
+    const env = parsed?.tv === 2
+      ? JSON.parse(viewsOf(dir, defaultKeysRoot())?.txns.find((t) => t.name === file)?.json ?? "null")
+      : parsed;
     for (const op of Array.isArray(env?.ops) ? env.ops : []) {
       const path = Array.isArray(op?.path) ? op.path : [];
       const islandId = path[0]?.islandId;

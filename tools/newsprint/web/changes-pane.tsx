@@ -213,7 +213,7 @@ const Member = ({ act, unread, ink, now }: {
 }) => (
   <li className={`changes-member${unread ? " is-unread" : ""}`} data-file={act.file}>
     <span className="changes-member-head">
-      {activityNoun(act.kind, 1)}
+      {act.sealedEpoch === undefined ? activityNoun(act.kind, 1) : <span title={`Epoch: ${act.sealedEpoch}`}>sealed to others</span>}
       <When time={act.claimedTime} now={now} />
     </span>
     {ink.map((line) => <Ink key={line.key} ink={line} />)}
@@ -249,7 +249,7 @@ const Row = ({ group, readFiles, selected, expanded, ink, memberInk, now, onSele
           this is. */}
       <button type="button" className="changes-act-go" onClick={() => onSelect(group.key)}>
         <span className="changes-act-line changes-act-head">
-          <span className="changes-act-verb">{count} {activityNoun(group.kind, count)}</span>
+          <span className="changes-act-verb" title={newest?.sealedEpoch}>{newest?.sealedEpoch === undefined ? `${count} ${activityNoun(group.kind, count)}` : "sealed to others"}</span>
           <When time={newest?.claimedTime} now={now} />
         </span>
         {group.blocks.length > 0 && <SectionCounts blocks={group.blocks} />}

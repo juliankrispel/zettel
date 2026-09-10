@@ -78,10 +78,10 @@ const serving = async (
 // that IS observable from outside: the real child's pid, via the same `pgrep -f` the task's own
 // closing instruction uses to check for leaks.
 
-/** Every currently-running state sweeper child, by pid. `pgrep` exits 1 (throws) on no match. */
+/** Only this test process's children; parallel suites and live hosts also run sweepers. */
 const sweeperPids = (): number[] => {
   try {
-    return execFileSync("pgrep", ["-f", "state-sweeper-child"]).toString().trim()
+    return execFileSync("pgrep", ["-P", String(process.pid), "-f", "state-sweeper-child"]).toString().trim()
       .split("\n").filter(Boolean).map(Number);
   } catch {
     return [];

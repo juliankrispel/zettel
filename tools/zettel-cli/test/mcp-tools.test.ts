@@ -7,6 +7,7 @@ import net, { type AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
+  PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
 import { mentionedSeats, questionCardOf, readThreads } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
@@ -616,6 +617,15 @@ test("zettel_export_record: the inside-held-root containment refusal travels the
 // this task's brief names explicitly — every one of them stayed green (verified above this
 // section was added), never touching writeAtDoor's signing branch at all.
 
+// CLEAR, DELIBERATELY, AND PERMANENTLY SO (task 10's ruling). The doors now seal — that is what
+// `sealed-doors.test.ts` is for, and it carries the sealed twin of every claim below that has
+// one (a write lands under an epoch, a grant wraps, a revoke mints and evicts, a regime mismatch
+// is refused at both doors). This helper stays CLEAR because its dependants are about the tv:1
+// CHAIN specifically: they assert `"tv":1` on disk, hand-sign tv:1 files with `signTxnFile` to
+// force a frontier or a foreign key, and replay through a keyless `loadDoc`. Flipping them would
+// not strengthen them — it would delete them and leave a differently-named test in their place.
+// The individual `clear: true` sites further down each carry their own one-line reason.
+
 /** A signed record: `custody.birth` (Ruling 1) mints the founding self-grant with `founder`'s
  *  own keystore key. Returns the tools/ctx/dir this section's tests share. */
 const signedRecord = (
@@ -625,8 +635,9 @@ const signedRecord = (
   const tools = zettelTools(custody, { keysRoot });
   const ctx = ctxOver(held);
   const dir = join(held, `${name}.zettel`);
-  const receipt = custody.birth(name, founder);
+  const receipt = custody.birth(name, founder, { clear: true });
   assert.ok(receipt.keyPath, "custody.birth with a keysRoot signs by default (Ruling 1)");
+  assert.equal(receipt.regime, "clear");
   return { tools, ctx, dir };
 };
 
@@ -1160,7 +1171,7 @@ test(
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
 
-    custody.birth("shared", "julian");
+    custody.birth("shared", "julian", { clear: true }); // clear: this scene SHARES the record end to end, and a sealed share needs the join box's key (task 11) and the sealed tracer (task 15)
     const dir = join(held, "shared.zettel");
     // Grow the record beyond its founding txn -- the founding itself lands via the relay's own
     // `create`, so this is the one file whose PUSH this test can actually observe.
@@ -1173,11 +1184,15 @@ test(
     const relay = await startRelay("tools-share-relay-");
     try {
       const receipt = JSON.parse(await toolNamed(tools, "zettel_share").call(
-        { record: "shared", relay: relay.origin }, ctx)) as { recordId: string; relay: string; pushed: string[] };
+        { record: "shared", relay: relay.origin }, ctx)) as
+        { recordId: string; relay: string; regime: string; pushed: string[] };
 
       const { txns } = readDir(dir);
       assert.equal(receipt.recordId, recordIdOf(txns));
       assert.equal(receipt.relay, relay.origin);
+      // A SHARE TAKES NO REGIME FLAG (spec §0.5 ruling 5): it carries whatever the record was born
+      // under, and says which. This fixture was born `clear: true`, and the receipt agrees.
+      assert.equal(receipt.regime, "clear");
       assert.deepEqual(receipt.pushed, [appended.name]);
 
       const bindings = listBindings(syncRoot);
@@ -1417,7 +1432,8 @@ test(
       });
       stop = stopServe;
 
-      const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian" })) as
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
+      const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(birthReceipt.custody, "held");
       recordDir = join(heldRoot, "shared3.zettel");
@@ -1468,7 +1484,7 @@ test(
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
 
-    custody.birth("pushed", "julian");
+    custody.birth("pushed", "julian", { clear: true }); // clear: this scene SHARES the record end to end, and a sealed share needs the join box's key (task 11) and the sealed tracer (task 15)
     const dir = join(held, "pushed.zettel");
     await toolNamed(tools, "zettel_grant").call({ record: "pushed", seat: "julian", grantee: "nik" }, ctx);
 
@@ -1576,7 +1592,8 @@ test(
     try {
       hostA = await rootsA.open({});
 
-      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian" })) as
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
+      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(createReceipt.custody, "held");
 
@@ -1773,7 +1790,16 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-c1-a-");
+      // SEALED (task 11's own default -- the earlier "clear: sealed once Task 11..." note is
+      // stale as of this task): the join body now carries the joiner's own box key, and the
+      // countersign wraps every epoch the founder holds to it, so a sealed record's own C1 proof
+      // is exactly as meaningful as the clear one used to be -- and additionally proves the
+      // honest joiner's grant is a REAL wrap, not a local placeholder the joiner can never open.
       await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
+      // THE FOUNDER'S SENTINEL, written BEFORE the record is even shared -- `zettel_share` pushes
+      // the full record synchronously, so it is already on the relay by the time B's join fetches
+      // it, sealed under the founding epoch nik will be wrapped into below (task 11).
+      await mcpTool(hostA.origin, "zettel_append", { record: "c1rec", markdown: "hello from the founder", seat: "julian" });
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;
@@ -1788,6 +1814,13 @@ test(
       const joinReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_join", { blob })) as { name: string; seat: string };
       assert.equal(joinReceipt.seat, "nik");
       joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
+      // zettel_join writes the fetched base VERBATIM -- sealed bytes land exactly as fetched, no
+      // re-serialization (task 11 brief).
+      assert.equal(
+        readFileSync(join(joinedDir, "base.json"), "utf8"),
+        readFileSync(join(hostA.heldRoot, "c1rec.zettel", "base.json"), "utf8"),
+        "the joined record's base.json is not byte-identical to the founder's own -- it was re-serialized, not written verbatim",
+      );
 
       // THE ATTACKER: reads the (public) joins box using nothing but the record id -- spec §3's
       // own read-capability design -- and inspects what it carries.
@@ -1821,6 +1854,14 @@ test(
         const cls = classifyRecord(readDir(joinedDir).txns);
         return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
       }, 30_000, "nik was never granted at all");
+
+      // TASK 11 (spec §5): the join carried nik's OWN box key, and the countersign wrapped the
+      // founding epoch to it -- so nik's own host, through its own MCP surface, reads the
+      // founder's sealed sentinel at once. Before this task's fix, `grantAtDoor` would have
+      // minted a LOCAL box under hostA's keystore instead -- a wrap nik's host could never open --
+      // and this read would come back refusing (`noKeyToReadSentence`) or empty.
+      const joinedRead = await mcpTool(hostB.origin, "zettel_read", { record: joinReceipt.name });
+      assert.ok(joinedRead.includes("hello from the founder"), "nik's own host could not read the founder's sealed text");
 
       const finalCls = classifyRecord(readDir(joinedDir).txns);
       assert.equal(finalCls.kind, "signed");
@@ -1902,7 +1943,8 @@ test(
       // A SHORT poll -- this is what proves the timer, not the 3s production default, which a
       // test would otherwise just get lucky waiting past.
       hostA = await openFixWaveHost("tools-i1b-a-", { countersignPollMs: 50 });
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian" });
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian", clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i1brec", relay: relay.origin });
       const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i1brec", seat: "nik" })) as
         { blob: string };
@@ -1949,7 +1991,8 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-i3-a-");
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian" });
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian", clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i3rec", relay: relay.origin });
       const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i3rec", seat: "nik" })) as
         { blob: string };
@@ -1982,8 +2025,15 @@ test(
         await watcherB.waitUntil(() => syncCount > before, 15_000, `sync round ${i} never completed`);
       }
 
-      assert.deepEqual(readdirSync(hostB.keysRoot), ["nik.pem"], "B's keystore holds ONLY its own seat's key");
+      // `keyFor` mints a box (X25519) key beside the signing (Ed25519) key (Task 7), so B's own
+      // seat now owns TWO files -- still only its own seat's files, never the founder's.
+      assert.deepEqual(
+        readdirSync(hostB.keysRoot).sort(),
+        ["nik.box.pem", "nik.pem"],
+        "B's keystore holds ONLY its own seat's keys (signing + box)",
+      );
       assert.ok(!existsSync(join(hostB.keysRoot, "julian.pem")), "no key was ever minted under the founder's name on B's host");
+      assert.ok(!existsSync(join(hostB.keysRoot, "julian.box.pem")), "no box key was ever minted under the founder's name on B's host");
     } finally {
       if (hostB) await hostB.stop();
       if (hostA) await hostA.stop();
@@ -2639,6 +2689,79 @@ test("renudge: SEAT_BEARING_TOOLS is exhaustive -- every real tool declaring a '
   // EXCLUDED_SEAT_TOOLS (matching no real tool name) can't silently launder an unclassified tool
   // past the loop above.
   assert.deepEqual(Object.keys(EXCLUDED_SEAT_TOOLS).sort(), ["zettel_create_record", "zettel_invite"]);
+});
+
+// ── Task 9: the regime is a birth flag, and a plaintext export says what it is (spec §0.5, §8.3) ─
+
+test("zettel_create_record: sealed by default, `clear: true` opts out, and the receipt names the regime", async () => {
+  const held = tmp("tools-regime-");
+  const keysRoot = tmp("tools-regime-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+
+  const sealed = JSON.parse(await toolNamed(tools, "zettel_create_record").call(
+    { name: "sealed", seat: "julian" }, ctx)) as { regime: string; custody: string };
+  assert.equal(sealed.regime, "sealed");
+  assert.equal(sealed.custody, "held");
+  assert.equal(
+    (JSON.parse(readDir(join(held, "sealed.zettel")).txns[0]!.json) as { tv: unknown }).tv, 2,
+    "the receipt's word matches the bytes on disk",
+  );
+
+  const clear = JSON.parse(await toolNamed(tools, "zettel_create_record").call(
+    { name: "readable", seat: "julian", clear: true }, ctx)) as { regime: string };
+  assert.equal(clear.regime, "clear");
+  assert.equal((JSON.parse(readDir(join(held, "readable.zettel")).txns[0]!.json) as { tv: unknown }).tv, 1);
+
+  // A host with no keystore births unsigned, and says so rather than claiming a regime it has no
+  // key to produce.
+  const plainHeld = tmp("tools-regime-plain-");
+  const plain = JSON.parse(await toolNamed(zettelTools(custodyHandlers(plainHeld)), "zettel_create_record").call(
+    { name: "plain", seat: "cc/mcp" }, ctxOver(plainHeld))) as { regime: string };
+  assert.equal(plain.regime, "unsigned");
+
+  // A regime is forever, so the flag is never guessed at: a non-boolean refuses by name.
+  await assert.rejects(
+    toolNamed(tools, "zettel_create_record").call({ name: "guessed", seat: "julian", clear: "yes" }, ctx),
+    /clear must be a boolean/,
+  );
+  assert.ok(!existsSync(join(held, "guessed.zettel")), "the refused flag birthed nothing");
+});
+
+test("zettel_export_record: `clear: true` writes the reading and says so; the default writes the record", async () => {
+  const held = tmp("tools-export-clear-");
+  const keysRoot = tmp("tools-export-clear-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "thesis", seat: "julian" }, ctx);
+
+  const plainDest = join(tmp("tools-export-clear-dest-"), "thesis.zettel");
+  const reading = JSON.parse(await toolNamed(tools, "zettel_export_record").call(
+    { record: "thesis", dest: plainDest, clear: true }, ctx)) as { plaintext?: true; note?: string };
+  assert.equal(reading.plaintext, true);
+  assert.equal(reading.note, PLAINTEXT_EXPORT_SENTENCE, "the sentence travels the wire, verbatim");
+  const exported = readDir(plainDest);
+  assert.equal((JSON.parse(exported.txns[0]!.json) as { tv: unknown }).tv, 1);
+  assert.notEqual(classifyRecord(exported.txns).kind, "signed", "a reading is not a chain");
+
+  // A regime is never guessed at on the way OUT either: a non-boolean refuses by name, and the
+  // destination stays untouched, so a caller who typed `"yes"` does not find a half-artifact whose
+  // regime nobody can name.
+  const guessedDest = join(tmp("tools-export-guessed-dest-"), "thesis.zettel");
+  await assert.rejects(
+    toolNamed(tools, "zettel_export_record").call({ record: "thesis", dest: guessedDest, clear: "yes" }, ctx),
+    /clear must be a boolean/,
+  );
+  assert.ok(!existsSync(guessedDest), "the refused flag wrote nothing");
+
+  const sealedDest = join(tmp("tools-export-sealed-dest-"), "thesis.zettel");
+  const snapshot = JSON.parse(await toolNamed(tools, "zettel_export_record").call(
+    { record: "thesis", dest: sealedDest }, ctx)) as { plaintext?: true; note?: string };
+  assert.equal(snapshot.plaintext, undefined);
+  assert.equal(snapshot.note, undefined);
+  assert.deepEqual(readDir(sealedDest).txns, readDir(join(held, "thesis.zettel")).txns, "sealed bytes, verbatim");
 });
 
 test("zettel_suggest → zettel_accept: the agent proposes, julian lands it, authorship is the agent's (spec §6)", async () => {

@@ -47,7 +47,7 @@ fn cfg() -> (TempDir, Config) {
     (tmp, cfg)
 }
 fn facts(pid: u32) -> serde_json::Value {
-    serde_json::json!({"protocol":5,"pid":pid,"epoch":format!("epoch-{pid}"),"version":"0.86.2","seat":"julian","roots":[],"documents":[],"unreachableRoots":[],"rootsProblem":null})
+    serde_json::json!({"protocol":6,"pid":pid,"epoch":format!("epoch-{pid}"),"version":"0.98.0","seat":"julian","roots":[],"documents":[],"unreachableRoots":[],"rootsProblem":null})
 }
 
 // The adoption fixture intentionally exits before its successor; the parent test stops that successor.

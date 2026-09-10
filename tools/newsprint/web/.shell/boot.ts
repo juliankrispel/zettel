@@ -1,5 +1,7 @@
+import { paintSealedAbsences } from "../sealed-reading.ts";
 import {
   Client,
+  clearEnvelopeOf,
   nextCounterFor,
   parseAnyTxn,
   rangeStart,
@@ -110,6 +112,7 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
+  readonly regime?: "sealed" | "clear";
   readonly base: unknown;
   readonly txns: readonly { readonly name: string; readonly content: unknown }[];
 }> => {
@@ -123,6 +126,7 @@ const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
     throw new Error(`${base}/doc did not return a record`);
   }
   return body as {
+    readonly regime?: "sealed" | "clear";
     readonly base: unknown;
     readonly txns: readonly { readonly name: string; readonly content: unknown }[];
   };
@@ -180,6 +184,7 @@ export const bootShell = async (
   }
   let routeName = firstName;
   let mountedName: string | null = null;
+  let currentRegime: "sealed" | "clear" | undefined;
   let shelfIndex: IndexAnswer | null = opts.shelf?.currentIndex() ?? null;
   let currentEditor: Editor | null = null;
   let linksShelfChanged = (): void => {};
@@ -192,6 +197,16 @@ export const bootShell = async (
     page.querySelector<HTMLElement>("#record-path-disclosure > summary")!
       .setAttribute("aria-label", `Show path for ${shown}`);
     page.getElementById("record-path")!.textContent = record?.path ?? "Path unavailable.";
+    let regime = page.getElementById("record-regime");
+    if (regime === null) {
+      regime = page.createElement("span");
+      regime.id = "record-regime";
+      if (opts.shelf === undefined) editorHost.before(regime);
+      else page.getElementById("record-name")!.after(regime);
+    }
+    regime.textContent = currentRegime === "sealed" ? "sealed" : "";
+    regime.title = "Only members with a key can read this record";
+    regime.hidden = currentRegime !== "sealed";
   };
   // Route identity is local information: paint it before either the shelf or the record answers.
   paintIdentity();
@@ -345,9 +360,12 @@ export const bootShell = async (
     const recordBase = recordBaseFor(name);
     const record = await readRecord(recordBase, doFetch);
     if (mine !== generation) return null;
+    currentRegime = record.regime;
+    paintIdentity();
     activeRecordBase = recordBase;
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
+    paintSealedAbsences(editorHost, files);
     const scheduler = createCommitScheduler({
       commitLocal: timestampedCommitLocal((txn, door, time) => client.commitLocal(txn, door, time)),
       post: poster.post,
@@ -417,13 +435,14 @@ export const bootShell = async (
         if (!response.ok) throw new Error(`${recordBase}/txns answered ${response.status}`);
         const body = await response.json() as { txns?: unknown };
         if (!Array.isArray(body.txns)) throw new Error(`${recordBase}/txns did not return transactions`);
-        const known = new Set(client.files().map((file) => file.name));
+        const known = new Set(client.files().filter((f) => clearEnvelopeOf(parseAnyTxn(f.json)).meta.origin !== "sealed").map((file) => file.name));
         const fresh = asFiles(body.txns as { name: string; content: unknown }[])
           .filter((file) => !known.has(file.name))
           .sort(compareOrder);
         if (fresh.length === 0 || mine !== generation) return;
-        client.integrate(fresh);
-        editor.observeIds(fresh.map((file) => txnOf(parseAnyTxn(file.json))), { resolveAgainst: client.doc });
+        if (!client.integrate(fresh)) return;
+        paintSealedAbsences(editorHost, client.files());
+        editor.observeIds(fresh.map((file) => txnOf(clearEnvelopeOf(parseAnyTxn(file.json)))), { resolveAgainst: client.doc });
         live.boundary.peerArrived();
       } catch (error) {
         if (mine === generation) refuse(messageOf(error), "Live updates stopped");
@@ -499,10 +518,13 @@ export const bootShell = async (
     currentEditor = null;
     linksShelfChanged = () => {};
     mountedName = null;
+    currentRegime = undefined;
+    paintIdentity();
     opts.onRecordClosed?.();
     closing.close();
     editorHost.replaceChildren();
     editorHost.removeAttribute("contenteditable");
+    paintSealedAbsences(editorHost, []);
   };
   const goToRecord = async (name: string): Promise<void> => {
     const mine = ++generation;

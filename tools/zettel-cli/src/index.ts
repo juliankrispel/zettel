@@ -12,8 +12,8 @@ import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerFigureIsland } from "@zettel/island-figure";
-import { Client } from "@zettel/collaboration";
-import { loadDoc, type TxnFile, emptyMarkdownRefusal } from "@zettel/collaboration";
+import { Client, classifyRecord, noKeyToReadSentence, emptyMarkdownRefusal } from "@zettel/collaboration";
+import { type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
@@ -21,6 +21,9 @@ import { readSessions } from "./sessions-state.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
+import { defaultKeysRoot } from "./keystore.ts";
+import { readRecord } from "./read-record.ts";
+import { viewsOf } from "./epoch-keys.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdImage } from "./image.ts";
@@ -81,9 +84,22 @@ registerFigureIsland();
 // ---- doc directory on disk -------------------------------------------------
 // (readDir/writeTxn now live in ./doc-io.ts, imported above)
 
+// A SEALED RECORD IS READ THROUGH VIEWS (E2EE spec §8.1, §8.2). A `Client` materializes CLEAR
+// ops — `entryOf` throws by name on a tv:2 envelope — so on a sealed record it is built over
+// `viewsOf`'s unsealed `tv:1`-shaped bytes, which preserve every file NAME (the allocator ledger)
+// and every clear identity field. That is what makes §8.2's headline true for the terminal's own
+// reading verbs: `read` in all its forms, and `find`.
+//
+// The keystore is `defaultKeysRoot()` because that is what "this terminal" means — the same
+// machine and user the host runs as (spec §8.2). A sealed record no key here can open refuses by
+// name, with the sentence that says which door does work; it never reads ciphertext as content.
 const clientFor = (dir: string, agent: string): Client => {
   const { baseJson, txns } = readDir(dir);
-  return new Client(agent, baseJson, txns);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed" || cls.regime !== "sealed") return new Client(agent, baseJson, txns);
+  const views = viewsOf(dir, defaultKeysRoot());
+  if (views === null) throw new Error(noKeyToReadSentence(dir));
+  return new Client(agent, views.baseJson, views.txns);
 };
 
 const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
@@ -187,8 +203,10 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
         throw new Error("read: --handles --json cannot be mixed with comments, markdown, deleted, or scoped output");
       }
       const { baseJson, txns } = readDir(dir);
-      const c = new Client(resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read", baseJson, txns);
-      const output = renderBodyJson(bodyReadings(c.doc), currentReading(baseJson, txns, c.doc).token);
+      // `clientFor`, not `new Client`: a sealed record's own bytes are ciphertext to a Client
+      // (spec §8.2). `currentReading` keeps the RAW bytes — it classifies and folds for itself.
+      const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+      const output = renderBodyJson(bodyReadings(c.doc), currentReading(baseJson, txns, c.doc, { dir, keysRoot: defaultKeysRoot() }).token);
       if (output.length > 0) console.log(output);
       return;
     }
@@ -213,8 +231,7 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
         "needs to know who you are. Pass --agent <name> or set ZETTEL_AGENT.",
       );
     }
-    const { baseJson, txns } = readDir(dir);
-    const doc = new Client(seat, baseJson, txns).doc;
+    const doc = clientFor(dir, seat).doc; // views on a sealed record (spec §8.2)
     console.log(renderUnanswered(unansweredFor(doc, seat), seat));
     return;
   }
@@ -229,7 +246,7 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     const since = Number(scope.since);
     if (!Number.isSafeInteger(since)) throw new Error(`read --since: seq is outside the safe integer range: ${scope.since}`);
     const { baseJson, txns } = readDir(dir);
-    console.log(renderSince(readSince(baseJson, txns, since)));
+    console.log(renderSince(readSince(baseJson, txns, since, { dir, keysRoot: defaultKeysRoot() })));
     return;
   }
 
@@ -638,7 +655,7 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
         if (opts.handle !== null || opts.reading !== null || opts.oldText !== null) {
           throw new Error("zettel revise: --at replaces the block/--reading/--old address; choose one form. Nothing was written.");
         }
-        return tokenTarget(baseJson, txns, opts.at, opts.expect);
+        return tokenTarget(baseJson, txns, opts.at, opts.expect, { dir, keysRoot: defaultKeysRoot() });
       })()
     : (() => {
         if (opts.handle === null || opts.reading === null || opts.oldText === null) {
@@ -647,7 +664,7 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
           );
         }
         if (opts.expect !== null) throw new Error("zettel revise: --expect belongs to --at. Nothing was written.");
-        const reading = resolveReading(baseJson, txns, opts.reading);
+        const reading = resolveReading(baseJson, txns, opts.reading, { dir, keysRoot: defaultKeysRoot() });
         const block = requireBodyBlock(reading.doc, dir, opts.handle, "revise");
         return quotedTarget(reading, block, opts.oldText);
       })();
@@ -728,7 +745,7 @@ const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
   // ONE reading for the whole call: every entry resolves against this SAME frozen `reading.doc`,
   // so `bodyReadings`'s memo (keyed on doc.store + doc.markOps) is hit once, not once per entry --
   // the shape that once cost minutes on a 77-block section (see cmdRemove, above).
-  const reading = resolveReading(baseJson, txns, opts.reading);
+  const reading = resolveReading(baseJson, txns, opts.reading, { dir, keysRoot: defaultKeysRoot() });
   const entries = parseBatch(opts.json);
 
   const live: LiveEntry[] = [];
@@ -739,7 +756,7 @@ const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
     try {
       let target: EditTarget;
       if (entry.at !== undefined) {
-        target = tokenTarget(baseJson, txns, entry.at, entry.expect ?? null);
+        target = tokenTarget(baseJson, txns, entry.at, entry.expect ?? null, { dir, keysRoot: defaultKeysRoot() });
       } else {
         // RULING (fix round 1): an `old` that cannot be resolved REFUSES, naming the entry --
         // it never used to. `quotedTarget` throws v1's own "does not occur" wording, which is
@@ -1331,9 +1348,12 @@ const cmdRoots = (action: string | undefined, target: string | undefined): void 
 };
 
 const cmdStat = (dir: string): void => {
-  const { baseJson, txns } = readDir(dir);
+  // `loadMs` now times the WHOLE read -- the directory walk, the classification and the replay --
+  // because `readRecord` is one act and there is no longer a seam inside it to time separately.
+  // It was the replay alone before; the number is therefore slightly larger for the same record,
+  // and slightly more honest about what "loading this record" costs.
   const t0 = performance.now();
-  const doc = loadDoc(baseJson, txns);
+  const { doc, txns } = readRecord(dir, { keysRoot: defaultKeysRoot() });
   const loadMs = +(performance.now() - t0).toFixed(2);
   const bytes = serialize(doc).length;
   const runs = [...allRuns(doc)];
@@ -1345,7 +1365,7 @@ const cmdStat = (dir: string): void => {
   // Excluded, not folded into `(pre-instrument)`: absence of `door` means pre-instrument, a
   // derived origin means something else entirely, and the two must never be conflated.
   const doors: Record<string, number> = {};
-  // Routed through `validTxns`, not a raw `JSON.parse` over `txns`: `loadDoc` above already
+  // Routed through `validTxns`, not a raw `JSON.parse` over `txns`: `readRecord` above already
   // quarantines an unloadable txn file (skip + warn) so the record stays readable, and this tally
   // must honour the same quarantine rather than re-parsing the same raw file unguarded and
   // throwing on it -- `stat` is the verb reached for when a record is misbehaving, so it must not

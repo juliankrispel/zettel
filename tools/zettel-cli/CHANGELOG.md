@@ -10,6 +10,71 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.99.0
+
+- **Suggest from the float.** Select a passage and choose the fifth item, Suggest, to edit its
+  replacement wording in the float. Enter proposes; Escape returns to the selection tools.
+  Unchanged wording refuses without writing. This closes Z1's omission: the fifth item arrives
+  with `cc/zoom-suggest`.
+- **Decide on the conversation page.** Pending wording shows a quoted struck-old/underlined-new
+  diff with Accept and Reject. Decisions collapse to a faint receipt naming the seat; a losing
+  liveness bid refuses the whole write. Pending wording also reads as an inline diff at Level 0.
+
+## 0.98.0
+
+- Protocol 6: host document responses and shelf metadata identify sealed records. All three
+  Newsprint surfaces read and edit host-unsealed views without holding keys; unreadable files
+  show “sealed to others” and become readable after a later wrap arrives.
+- `zettel_read` reports the regime, epoch tips, and whether a heal is owed. CLI reading uses
+  this machine's keystore and refuses sealed records without a member key.
+- Join proofs bind both signing and box keys, preventing a relay from substituting a reading
+  key. Existing clear join claims without a box remain supported.
+- Records born at the host are **sealed**: their transactions and their `base.json` are
+  end-to-end encrypted, readable only by the seats holding a wrap for the epoch. The regime is a
+  birth property and can never be changed afterwards -- sealing an existing record means export
+  and re-create, the same law as signing.
+- `zettel_create_record` gains `clear: true`, the opt-out into a signed-but-readable record, and
+  its receipt now names the regime it produced (`sealed`, `clear` or `unsigned`).
+- `zettel_export_record` gains `clear: true`, which writes an UNSEALED copy: the base as
+  plaintext and each transaction as its readable shape with no signature. Its receipt says what
+  that artifact is -- "this export is plaintext: a reading, not a record; its signatures do not
+  verify and it cannot be re-shared or re-imported." A default export still carries the record's
+  own bytes, sealed ones included.
+- `zettel_share` takes no regime flag: it shares whatever the record was born under, and its
+  receipt now names that regime.
+- **Every write door seals.** A write, a grant, and a revoke into a sealed record now produce
+  `tv:2` transactions: the operations and the claimed metadata are one ciphertext, and the
+  signature covers it, so a relay that holds no key still catches tampering. Nothing about how a
+  write is asked for changed -- the same tools, the same arguments, the same receipts.
+- **A grant into a sealed record hands over keys.** It publishes the grantee's box key in the
+  clear and carries one wrapped epoch key per epoch the granter can open, so a new member reads
+  the whole history immediately. A granter that can open no epoch refuses by name rather than
+  admitting a member who could never read a word.
+- **A revoke into a sealed record closes the future.** It mints a new epoch, wrapped to every
+  member except the revoked seat, and its receipt names the epoch, how many members were wrapped,
+  whether a heal was folded in, and what eviction actually means: "revocation keeps history
+  readable to <seat> up to epoch(s) <tips> and closes the future: nothing sealed after epoch
+  <name> is readable by that seat." That replaces the clear record's "revocation does not revoke
+  reading", which is still printed -- and still true -- for clear records. The revoke door also
+  rings the doorbell now, so other replicas learn the epoch they will need.
+- **The next write heals.** When a record's epochs fork, the next write by a member who can heal
+  mints the heal first and seals under it -- two files, no verb to remember. A writer who cannot
+  heal and holds no safe epoch is refused before anything is written, with a sentence naming who
+  can. A writer who holds a safe epoch writes normally and its receipt carries the standing debt.
+- **One record, one regime, refused at both doors.** A clear transaction posted into a sealed
+  record -- or a sealed one into a clear record -- is now refused at the host's `POST /txn` door
+  AND at the relay's gate with the identical sentence, before anything is written, instead of
+  landing and quarantining on the next read.
+- `zettel read` (in all its forms) and `zettel find` read sealed records, unsealing through this
+  machine's keystore. A terminal holding no key for any of the record's seats refuses by name and
+  says which door does work.
+- Exporting a sealed record no longer needs a key, **or a live chain**. The copy is proved by byte
+  equality of every file plus transaction count, so a host can export a record it holds but cannot
+  read — and a record whose founding transaction is tampered or missing exports under that same
+  proof rather than failing on a base it cannot open. A clear or unsigned record is still proved by
+  replaying both sides and comparing document digests. A plaintext export of such a damaged record
+  refuses instead: there is no salt left to unseal anything with.
+
 ## 0.97.0
 
 - **Fixed: the passage's travel was over before you could see it.** It was animating correctly the

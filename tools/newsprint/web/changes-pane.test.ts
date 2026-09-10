@@ -56,6 +56,12 @@ const paint = (over: {
 };
 
 const rows = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>(".changes-act")];
+
+test("an unreadable act names the absence and epoch without claiming an operation count", () => {
+  const host = paint({ acts: [act({ file: "julian.1.json", sealedEpoch: "julian.0.json" })] });
+  expect(host.querySelector(".changes-act-verb")?.textContent).toBe("sealed to others");
+  expect(host.querySelector(".changes-act-verb")?.getAttribute("title")).toBe("julian.0.json");
+});
 const textOf = (host: HTMLElement, selector: string) =>
   [...host.querySelectorAll(selector)].map((el) => el.textContent ?? "");
 

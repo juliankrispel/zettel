@@ -271,6 +271,14 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const insertSorted = (entry: LogEntry): number => {
     let i = log.length;
     while (i > 0 && compareOrder(log[i - 1]!.order, entry.order) > 0) i--;
+    // A host can reveal a previously sealed-to-others reading after a grant. Replace only the
+    // empty placeholder at the SAME causal key; ordinary record entries remain immutable.
+    const previous = log[i - 1];
+    if (previous !== undefined && compareOrder(previous.order, entry.order) === 0
+      && previous.txn.meta?.origin === "sealed" && previous.txn.ops.length === 0) {
+      log[i - 1] = entry;
+      return i - 1;
+    }
     log.splice(i, 0, entry);
     return i;
   };

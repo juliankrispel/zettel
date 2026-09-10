@@ -1,7 +1,8 @@
 import type { Thread } from "@zettel/marginalia";
 import { readThreads } from "@zettel/marginalia";
-import { loadDoc, type TxnFile } from "@zettel/collaboration";
+import { type TxnFile } from "@zettel/collaboration";
 import { txnFromJson } from "@zettel/collaboration";
+import { replayRecord, type ReadOpts } from "./read-record.ts";
 import {
   bodyReadings, renderBody, renderThread,
   type BlockReading,
@@ -25,15 +26,25 @@ const blockValue = (block: BlockReading): string => JSON.stringify({
 
 const threadValue = (thread: Thread): string => renderThread(thread);
 
-export const readSince = (baseJson: string, txns: readonly TxnFile[], since: number): SinceReading => {
+/**
+ * `dir` is what a sealed record's refusal names (spec §8.2) and `keysRoot` is what unseals it.
+ * Both optional because the before-image is replayed from bytes the caller already holds, and a
+ * caller working on a clear record (every test in this suite, every unsigned record) legitimately
+ * has neither. A sealed record read without them refuses by name rather than reading ciphertext.
+ */
+export const readSince = (
+  baseJson: string, txns: readonly TxnFile[], since: number,
+  opts: ReadOpts & { readonly dir?: string } = {},
+): SinceReading => {
   const valid: { readonly file: TxnFile; readonly seq: number }[] = [];
   for (const file of txns) {
     try { valid.push({ file, seq: txnFromJson(file.json).seq }); }
-    catch { /* loadDoc below owns the visible quarantine warning */ }
+    catch { /* the replay below owns the visible quarantine warning */ }
   }
   const through = valid.reduce((highest, entry) => Math.max(highest, entry.seq), 0);
-  const beforeDoc = loadDoc(baseJson, valid.filter((entry) => entry.seq <= since).map((entry) => entry.file));
-  const currentDoc = loadDoc(baseJson, txns);
+  const subject = opts.dir ?? "this record";
+  const beforeDoc = replayRecord(baseJson, valid.filter((entry) => entry.seq <= since).map((entry) => entry.file), subject, opts).doc;
+  const currentDoc = replayRecord(baseJson, txns, subject, opts).doc;
   const beforeBlocks = bodyReadings(beforeDoc);
   const currentBlocks = bodyReadings(currentDoc);
   const oldBlocks = new Map(beforeBlocks.map((block) => [block.handle, block]));

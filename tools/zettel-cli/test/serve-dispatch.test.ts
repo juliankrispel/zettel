@@ -153,11 +153,14 @@ test(
         onSyncDone: () => { watcher.poke(); },
       });
 
+      // `clear: true`, AND IT STAYS (task 10's ruling): dispatch reads the arriving file's mentions
+      // from raw bytes, which a sealed record does not carry in the clear. Serving a sealed record
+      // to the surfaces that fold for themselves is task 12; the sealed tracer is task 15.
       // BIRTH (signed by default -- `keysRoot` is configured) AND SHARE. Birth itself never
       // rings `onLanded` (`custody.ts`'s `birth` calls `writeTxn` directly, not `writeAtDoor`),
       // and `zettel_share` only pushes what ALREADY landed locally -- neither step should add to
       // `landed` at all, which the assertions below (exact provenance match) would catch if wrong.
-      const birthReceipt = JSON.parse(await mcpTool(host.origin, "zettel_create_record", { name: "dispatch", seat: "julian" })) as
+      const birthReceipt = JSON.parse(await mcpTool(host.origin, "zettel_create_record", { name: "dispatch", seat: "julian", clear: true })) as
         { readonly custody: string };
       assert.equal(birthReceipt.custody, "held");
       const dir = join(heldRoot, "dispatch.zettel");
@@ -316,8 +319,12 @@ const bootDispatchHost = async (
 };
 
 const birthAndGrant = async (origin: string, heldRoot: string, grantees: readonly string[]): Promise<string> => {
-  await mcpTool(origin, "zettel_create_record", { name: "dispatch", seat: "julian" });
-  for (const grantee of grantees) await mcpTool(origin, "zettel_grant", { record: "dispatch", seat: "julian", grantee });
+  const receipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "dispatch", seat: "julian", clear: true })) as
+    { readonly custody: string };
+  assert.equal(receipt.custody, "held");
+  for (const grantee of grantees) {
+    await mcpTool(origin, "zettel_grant", { record: "dispatch", seat: "julian", grantee });
+  }
   return join(heldRoot, "dispatch.zettel");
 };
 

@@ -74,11 +74,11 @@ test("a signature under a DIFFERENT key fails, naming the rule", () => {
   expect(back.ok).toBe(false);
 });
 
-test("parseAnyTxn still parses tv:0 unchanged, and refuses tv:2 with a sentence", () => {
+test("parseAnyTxn still parses tv:0 unchanged, and refuses tv:3 with a sentence", () => {
   const t = someTxn();
   const env = parseAnyTxn(t.json);
   expect(env.tv).toBe(0);
-  expect(() => parseAnyTxn(t.json.replace("\"tv\":0", "\"tv\":2"))).toThrow(/tv/);
+  expect(() => parseAnyTxn(t.json.replace("\"tv\":0", "\"tv\":3"))).toThrow(/tv/);
 });
 
 test("grant.keys must be a list — length is the caller's rule, the format carries a list (ADR 027)", () => {

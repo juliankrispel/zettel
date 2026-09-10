@@ -20,6 +20,10 @@ const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), l
 const binding = (recordId: string, dir: string): SyncBinding =>
   ({ recordId, relay: "http://127.0.0.1:1", dir, collisions: [], pendingInvites: [] });
 
+// FLIPPED BACK TO THE SEALED DEFAULT (task 10): the doors seal now, and every claim below —
+// who holds a granted key, what a pending join says, what a watcher may write — is about the
+// trust CHAIN, whose fields are clear in both regimes. So these fixtures take the real
+// default a host gives them, and prove the claim holds over ciphertext too.
 /** A signed record, founded by `founder` — mirrors mcp-tools.test.ts's own `signedRecord` fixture. */
 const signedRecord = (held: string, keysRoot: string, name: string, founder: string): string => {
   const custody = custodyHandlers(held, { keysRoot });
@@ -50,11 +54,18 @@ test("mintInvite/parseInvite: roundtrip, and the token hash matches", () => {
   // C1 (final review): the relay never sees the raw secret — only a proof bound to the invitee's
   // OWN posted pubkey. The SAME proof recomputed here, over the SAME pubkey, matches; recomputed
   // over any OTHER pubkey, it does not (proven below).
-  const payload = redeemPayload(parsed, "some-pubkey");
-  assert.deepEqual(payload, { proof: redeemProof(parsed.secret, "some-pubkey"), seat: "nik", pubkey: "some-pubkey" });
+  const payload = redeemPayload(parsed, "some-pubkey", "some-box-key");
+  assert.deepEqual(
+    payload,
+    { proof: redeemProof(parsed.secret, "some-pubkey", "some-box-key"), seat: "nik", pubkey: "some-pubkey", box: "some-box-key" },
+  );
   assert.notEqual(
     payload.proof, redeemProof(parsed.secret, "a-different-pubkey"),
     "the proof is bound to the specific pubkey it was computed over",
+  );
+  assert.notEqual(
+    redeemPayload(parsed, "some-pubkey", "a-different-box-key").proof, payload.proof,
+    "a relay cannot substitute the encryption key while replaying the signing-key proof",
   );
 
   // Two mints for the same seat never share a secret -- each invite is its own one-time token.
@@ -192,4 +203,10 @@ test("pendingSeatsFor: a seat with a pending invite and no chain-valid grant is 
   grantAtDoor(ctx, keysRoot)({ record: "trust5", seat: "julian", grantee: "nik" });
   const { txns: afterGrant } = readDir(dir);
   assert.deepEqual(pendingSeatsFor(afterGrant, [{ seat: "nik", secret: "deadbeef" }]), []);
+});
+
+test("a relay cannot substitute a joiner's box key while replaying its proof", () => {
+  const honest = redeemProof("secret", "signing-key", "honest-box");
+  assert.notEqual(honest, redeemProof("secret", "signing-key", "relay-box"));
+  assert.notEqual(honest, redeemProof("secret", "signing-key"));
 });

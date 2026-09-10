@@ -34,3 +34,11 @@ export const createHash = (..._args: unknown[]): never => {
     "sync manifests are the host's job; the browser never hashes them — node:crypto is stubbed in the newsprint bundle (called: createHash)",
   );
 };
+
+// E2EE (spec §3.4): sealing is the host's job too. These names exist so the bundle RESOLVES;
+// every one of them throws, because the browser never holds a key.
+export const randomBytes = (..._args: unknown[]): never => unreachable("randomBytes");
+export const hkdfSync = (..._args: unknown[]): never => unreachable("hkdfSync");
+export const createCipheriv = (..._args: unknown[]): never => unreachable("createCipheriv");
+export const createDecipheriv = (..._args: unknown[]): never => unreachable("createDecipheriv");
+export const diffieHellman = (..._args: unknown[]): never => unreachable("diffieHellman");

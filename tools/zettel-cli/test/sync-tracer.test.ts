@@ -18,6 +18,8 @@ import { relayClient } from "../src/relay-client.ts";
 import { syncOnce, collisionSentence, type SyncReport } from "../src/sync-engine.ts";
 import type { SyncBinding } from "../src/sync-state.ts";
 import { readDir } from "../src/doc-io.ts";
+import { readRecord } from "../src/read-record.ts";
+import { viewsOf } from "../src/epoch-keys.ts";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 
@@ -84,18 +86,20 @@ const makeDocDir = (label: string, files: readonly TxnFile[]): string => {
   return dir;
 };
 
-/** Strict: throws on any quarantine -- for convergence checks where NONE is expected. */
-const digestOf = (dir: string): string => {
-  const { baseJson, txns } = readDir(dir);
-  return docDigest(loadDoc(baseJson, txns, () => { throw new Error("unexpected quarantine"); }));
-};
 /** Tolerant: for a replica whose OWN file set is expected to carry a quarantined (above-frontier)
  *  txn -- the quarantine itself contributes nothing to the replayed doc either way, which is
- *  exactly the property under test. */
+ *  exactly the property under test. Used only by arm (a)'s CLEAR fixtures (`birthOf`, never
+ *  `custody.birth`), so it stays a bare `loadDoc` -- no sealed record ever reaches it. */
 const digestAllowingQuarantine = (dir: string): string => {
   const { baseJson, txns } = readDir(dir);
   return docDigest(loadDoc(baseJson, txns, () => {}));
 };
+/** The §1 scene's own convergence check (task 11): that scene's record seals by default now, so a
+ *  bare `loadDoc` (no unsealer) throws "a sealed record needs an unsealer" -- this goes through
+ *  `readRecord`, which builds one from the given host's own keysRoot, exactly like a real reader
+ *  would. Each replica reads with its OWN keysRoot: still a genuine byte-level convergence check,
+ *  not a claim about what any one seat can see. */
+const digestOfSealed = (dir: string, keysRoot: string): string => docDigest(readRecord(dir, { keysRoot }).doc);
 
 const validSetOf = (txns: readonly TxnFile[]): readonly string[] => {
   const cls = classifyRecord(txns);
@@ -147,7 +151,7 @@ const createMailbox = async (relayOrigin: string, founding: TxnFile): Promise<st
   return (JSON.parse(text) as { recordId: string }).recordId;
 };
 
-interface Host { readonly origin: string; readonly heldRoot: string; readonly stop: () => Promise<void> }
+interface Host { readonly origin: string; readonly heldRoot: string; readonly keysRoot: string; readonly stop: () => Promise<void> }
 
 /** A host's fixed roots, minted once -- restarting against the SAME `HostRoots` resumes the SAME
  *  held records and the SAME sync bindings, exactly like a real "the machine comes back online."
@@ -162,6 +166,7 @@ const hostRoots = (label: string): HostRoots => {
   mkdirSync(root, { recursive: true });
   assert.equal(addRoot(root, { configDir: join(base2, "config") }).kind, "added");
   const heldRoot = join(base2, "held");
+  const keysRoot = join(base2, "keys");
   const staticDir = join(base2, "static");
   mkdirSync(staticDir, { recursive: true });
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>newsprint</title>");
@@ -169,14 +174,14 @@ const hostRoots = (label: string): HostRoots => {
     open: async (opts) => {
       const { origin, stop } = await cmdServe({
         configDir: join(base2, "config"), stateDir: join(base2, "state"), staticDir,
-        heldRoot, keysRoot: join(base2, "keys"), syncRoot: join(base2, "sync"),
+        heldRoot, keysRoot, syncRoot: join(base2, "sync"),
         noBrowser: true, log: () => {}, onSyncDone: opts.onSyncDone,
         // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
         // claim the real default (9388) — colliding with sibling suites and with any live host on
         // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
         port: 0,
       });
-      return { origin, heldRoot, stop };
+      return { origin, heldRoot, keysRoot, stop };
     },
   };
 };
@@ -250,6 +255,13 @@ test(
       const reportsA: SyncReport[] = [];
       hostA = await rootsA.open({ onSyncDone: (_dir, report) => { reportsA.push(report); watcherA.onSyncDone(); } });
 
+      // SEALED (task 11 -- this supersedes task 10's own "`clear: true`, AND IT STAYS" note): this
+      // scene now proves the join-carries-the-box-key fix end to end, which needs a REAL sealed
+      // record -- a clear one exercises no wrap at all. The two raw-byte convergence checks below
+      // that used to call the bare `digestOf` now go through `digestOfSealed`, which builds each
+      // replica's own unsealer from its own keysRoot (`readRecord`), so they remain genuine
+      // byte-level convergence proofs, not a claim about what either seat can see. The sealed
+      // tracer's OWN relay-inspector arm (an observer who holds no key at all) is still task 15.
       // BIRTH SIGNED ON A.
       const birthReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "scene", seat: "julian" })) as
         { readonly custody: string };
@@ -275,11 +287,22 @@ test(
       assert.equal(joinReceipt.seat, "nik");
       const dirB = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
       assert.ok(existsSync(join(dirB, "base.json")), "the record is readable at once -- the id IS the read capability");
+      // zettel_join writes the fetched base VERBATIM -- sealed bytes land exactly as fetched, no
+      // re-serialization (task 11 brief).
+      assert.equal(
+        readFileSync(join(dirB, "base.json"), "utf8"), readFileSync(join(dirA, "base.json"), "utf8"),
+        "the joined record's base.json is not byte-identical to A's own -- it was re-serialized, not written verbatim",
+      );
 
       // A WRITES through the RAW door (POST /txn) -- the one path that actually pushes (the
       // doorbell) AND wakes the countersign loop (spec §6: "on seeing the join-request... while
       // online"). This is A's own half of "both write" AND the thing that discovers B's join.
-      const grownA1 = readDir(dirA);
+      // `viewsOf`, not a bare `readDir` (task 11): the record is sealed now, so `base.json` is
+      // ciphertext a plain `Client` cannot deserialize -- `viewsOf` hands back the UNSEALED view
+      // this seat's own keysRoot can build, and the tv:0 body `Client.append` produces off it gets
+      // sealed+signed automatically at the door (`txn-door.ts`'s own `sealForWriter` branch).
+      const grownA1 = viewsOf(dirA, hostA.keysRoot);
+      if (grownA1 === null) throw new Error("fixture: A holds no key to read its own record");
       const aWrite = new Client("julian", grownA1.baseJson, grownA1.txns).append("hello from A", "test/scene", 0);
       const postedA = await fetch(`${hostA.origin}/scene/txn?name=${encodeURIComponent(aWrite.name)}`, { method: "POST", body: aWrite.json });
       assert.equal(postedA.status, 201, await postedA.text());
@@ -290,8 +313,17 @@ test(
         return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
       }, 60_000, "the grant never reached B -- the countersign loop never fired, or never pushed");
 
+      // TASK 11 (spec §5): the join carried nik's OWN box key, and the countersign wrapped the
+      // founding epoch to it -- so B's own host, through its own MCP surface, reads A's sealed
+      // "hello from A" at once. Before this task's fix, `grantAtDoor` would have minted a LOCAL
+      // box under A's own keystore instead -- a wrap B's host could never open -- and this read
+      // would come back refusing or empty.
+      const joinedRead = await mcpTool(hostB.origin, "zettel_read", { record: joinReceipt.name });
+      assert.ok(joinedRead.includes("hello from A"), "B's own host could not read the founder's sealed text");
+
       // BOTH WRITE: B's own half, now that nik is really authorized -- through the same raw door.
-      const grownB1 = readDir(dirB);
+      const grownB1 = viewsOf(dirB, hostB.keysRoot);
+      if (grownB1 === null) throw new Error("fixture: B holds no key to read the record it just joined");
       const bWrite = new Client("nik", grownB1.baseJson, grownB1.txns).append("hello from B", "test/scene", 0);
       const postedB = await fetch(`${hostB.origin}/${joinReceipt.name}/txn?name=${encodeURIComponent(bWrite.name)}`, { method: "POST", body: bWrite.json });
       assert.equal(postedB.status, 201, await postedB.text());
@@ -300,7 +332,7 @@ test(
       // already holds A's (A's write landed on the relay strictly before the grant was pushed).
       await watcherA.waitUntil(() => existsSync(join(dirA, "txns", bWrite.name)), 30_000, "A never fetched B's write");
       assert.ok(existsSync(join(dirB, "txns", aWrite.name)), "B never fetched A's write, though it landed before the grant");
-      assert.equal(digestOf(dirA), digestOf(dirB), "both replicas converge to the identical document");
+      assert.equal(digestOfSealed(dirA, hostA.keysRoot), digestOfSealed(dirB, hostB.keysRoot), "both replicas converge to the identical document");
 
       // B GOES OFFLINE: its server stops entirely -- no sync happens while it is down.
       await hostB.stop();
@@ -312,12 +344,14 @@ test(
       // next one starts: without this, B's reconnect could race A's second push still in flight
       // and catch up in two rounds instead of one -- a true fact about THAT race, not about B's
       // own catch-up mechanism, which is what this step means to prove.
-      const grownA2 = readDir(dirA);
+      const grownA2 = viewsOf(dirA, hostA.keysRoot);
+      if (grownA2 === null) throw new Error("fixture: A holds no key to read its own record");
       const aWrite2 = new Client("julian", grownA2.baseJson, grownA2.txns).append("A's second line, while B sleeps", "test/scene", 0);
       assert.equal((await fetch(`${hostA.origin}/scene/txn?name=${encodeURIComponent(aWrite2.name)}`, { method: "POST", body: aWrite2.json })).status, 201);
       await watcherA.waitUntil(() => reportsA.some((r) => r.pushed.includes(aWrite2.name)), 30_000, "A's own second write never reached the relay");
 
-      const grownA3 = readDir(dirA);
+      const grownA3 = viewsOf(dirA, hostA.keysRoot);
+      if (grownA3 === null) throw new Error("fixture: A holds no key to read its own record");
       const aWrite3 = new Client("julian", grownA3.baseJson, grownA3.txns).append("A's third line, while B sleeps", "test/scene", 0);
       assert.equal((await fetch(`${hostA.origin}/scene/txn?name=${encodeURIComponent(aWrite3.name)}`, { method: "POST", body: aWrite3.json })).status, 201);
       await watcherA.waitUntil(() => reportsA.some((r) => r.pushed.includes(aWrite3.name)), 30_000, "A's own third write never reached the relay");
@@ -339,7 +373,7 @@ test(
         "ONE sync round caught both of A's offline writes -- not two separate rounds",
       );
 
-      assert.equal(digestOf(dirA), digestOf(dirB), "both replicas converge to the identical document again, after catch-up");
+      assert.equal(digestOfSealed(dirA, hostA.keysRoot), digestOfSealed(dirB, hostB.keysRoot), "both replicas converge to the identical document again, after catch-up");
     } finally {
       if (hostB) await hostB.stop();
       if (hostA) await hostA.stop();
@@ -566,7 +600,7 @@ test(
     let hostB: Host | null = null;
     try {
       hostA = await rootsA.open({});
-      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "armc", seat: "julian" })) as
+      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "armc", seat: "julian", clear: true })) as
         { readonly custody: string };
       assert.equal(createReceipt.custody, "held");
 

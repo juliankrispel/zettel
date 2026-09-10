@@ -197,7 +197,7 @@ export const mountShellLinks = (opts: {
       closeCompletion();
       return;
     }
-    const matches = matchingDocuments(index.docs, found.query);
+    const matches = matchingDocuments(index.docs.map((d) => ({ ...d, active: d.active ?? undefined })), found.query);
     if (matches.length === 0) {
       closeCompletion();
       return;

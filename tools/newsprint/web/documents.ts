@@ -34,6 +34,8 @@ export interface ShelfDocument {
    * Absent when talking to a server older than the field.
    */
   readonly active?: string;
+  readonly regime?: "sealed" | "clear";
+  readonly title?: string;
 }
 
 export interface DocumentsAnswer {
@@ -129,7 +131,9 @@ interface WireShelfDocument {
   readonly path: string;
   /** Optional for a live server from before grouped navigation shipped. */
   readonly root?: string;
-  readonly active?: string;
+  readonly active?: string | null;
+  readonly regime?: "sealed" | "clear";
+  readonly title?: string;
 }
 
 const isDocument = (value: unknown): value is WireShelfDocument =>
@@ -139,6 +143,7 @@ const isDocument = (value: unknown): value is WireShelfDocument =>
   && ((value as { root?: unknown }).root === undefined
     || typeof (value as { root?: unknown }).root === "string")
   && ((value as { active?: unknown }).active === undefined
+    || (value as { active?: unknown }).active === null
     || typeof (value as { active?: unknown }).active === "string");
 
 const messageOf = (thrown: unknown): string =>
@@ -233,7 +238,9 @@ export const fetchDocuments = async (
       name: doc.name,
       path: doc.path,
       root: doc.root ?? rootFor(doc.path, roots),
-      ...(doc.active === undefined ? {} : { active: doc.active }),
+      ...(doc.active == null ? {} : { active: doc.active }),
+      ...(doc.regime === undefined ? {} : { regime: doc.regime }),
+      ...(doc.title === undefined ? {} : { title: doc.title }),
     })),
   };
 };

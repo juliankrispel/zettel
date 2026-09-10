@@ -200,6 +200,8 @@ export const VERBS: Record<string, VerbHelp> = {
     ],
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
+      "Sealed records require a member key in this machine's keystore;\n" +
+      "files whose epoch key is missing are named as sealed to others.\n" +
       "--markdown prints it AS markdown, ready to redirect into a .md file;\n" +
       "anything markdown cannot spell (comment threads) is named on stderr and\n" +
       "stays in the record, so stdout is only ever the document.\n" +

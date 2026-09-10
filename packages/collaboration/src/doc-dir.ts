@@ -1,6 +1,8 @@
-import { deserialize, serialize, apply, type Doc, type AgentId, type Skip } from "@zettel/model";
-import { txnFromJson, type TxnEnvelope } from "./txn-io.ts";
-import { classifyRecord, parseAnyTxn, type TxnEnvelopeV1 } from "./identity.ts";
+import { createHash } from "node:crypto";
+import { deserialize, serialize, apply, doc as emptyDocOf, type Doc, type AgentId, type Skip, type Op } from "@zettel/model";
+import { txnFromJson, type TxnMeta } from "./txn-io.ts";
+import { classifyRecord, clearEnvelopeOf, parseAnyTxn, type AnyEnvelope, type TxnEnvelopeV2 } from "./identity.ts";
+import { parseSealedBase, BASE_FILE_NAME } from "./seal.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
 // REPLAY: the txn set is sorted by a deterministic total order — (agent, from-counter) —
@@ -16,8 +18,9 @@ export interface TxnFile {
 }
 
 interface Loaded {
-  readonly env: TxnEnvelope | TxnEnvelopeV1;
+  readonly env: AnyEnvelope;
   readonly name: string;
+  readonly json: string;
 }
 
 // The canonical replay order: Lamport `seq` first (so a reply always replays AFTER the
@@ -67,6 +70,106 @@ const warnSkips = (skips: readonly LoadSkip[]): void => {
   console.warn(`loadDoc: ${skips.length} op(s) skipped: ${summary}`);
 };
 
+// The E2EE unsealer (spec §8.1): `loadDoc` never touches a key itself — it is handed one of
+// these, backed by the caller's keystore, the same injection idiom as `signedOf`/`acceptTxn`. A
+// `null` from either method is a NAMED ABSENCE ("this reader holds no wrap for the file's
+// epoch"), never an error — the fold still sees the file, the projection just doesn't (spec
+// §4.6). A THROW is a real failure (a tag/auth mismatch: the bytes don't decrypt under the key
+// this reader DOES hold) and is the loader's cue to quarantine the file instead.
+//
+// `reader` (fix 1, task-6 review): a fingerprint of the reading seat plus its box public key
+// (e.g. `${seat}:${sha256(boxPublicKey)}`), supplied by whoever builds the `Unsealer` — Task 8's
+// keystore. The per-process memo below is keyed on it: ONE PROCESS CAN HOLD MANY SEATS' KEYS (a
+// host with several seats' keystores, or a tracer running several hosts in one process), so
+// keying the memo on the sealed bytes alone would let a reader with no wrap for a file be served
+// another reader's cached plaintext for the SAME bytes instead of the `SealedAbsence` it should
+// see. `reader` is what keeps the cache from crossing that boundary.
+export interface Unsealer {
+  readonly reader: string;
+  readonly unsealTxn: (env: TxnEnvelopeV2, name: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null;
+  readonly unsealBase: (sealedBaseJson: string) => string | null;
+}
+
+// A file this reader holds no wrap for — sealed to others (spec §4.6). Carries the epoch so a
+// caller can render "sealed to others (epoch <name>)" without re-parsing the envelope.
+export interface SealedAbsence {
+  readonly name: string;
+  readonly epoch: string;
+}
+
+// Unsealed plaintext is memoized on the READER plus the sealed bytes' hash, for the process's
+// life, so a second read of the same file BY THE SAME READER never decrypts twice (spec §8.1,
+// §10's cost gate — a COUNT gate, never a duration: `unsealCountForTests` is the instrument the
+// gate reads). Keyed by `reader` **and** name **and** content hash (fix 1, task-6 review): keying
+// on bytes alone let one reader's successful plaintext be served to a DIFFERENT reader asking
+// about the identical bytes — invisible in a single-seat process, but real wherever one process
+// holds more than one seat's keys (a multi-seat host, or a tracer running several hosts in one
+// process), where it would silently substitute another reader's plaintext for the `SealedAbsence`
+// this reader should see. Bounded to MEMO_MAX entries (oldest insertion evicted first, a plain
+// FIFO — this is a process-life cache for a read path, not an LRU worth the bookkeeping) so a
+// host that churns through many records/readers never grows this without limit.
+//
+// Sealed-to-others (`null`) results are deliberately NOT memoized: a later grant/heal can make a
+// previously-unreadable file readable to the SAME reader, and a cached `null` would hide that. A
+// tag failure (the real unsealer throwing) is likewise never memoized — it isn't a value to
+// remember, and the throw already becomes a quarantine at the call site.
+type MemoValue =
+  | { readonly kind: "txn"; readonly meta: TxnMeta; readonly ops: readonly Op[] }
+  | { readonly kind: "base"; readonly text: string };
+// ponytail: bounded FIFO; evicted files decrypt again. Use a byte budget if large histories need it.
+const MEMO_MAX = 4096;
+const unsealMemo = new Map<string, MemoValue>();
+let unsealCount = 0;
+/** Test-only instrument for spec §10's cost gate: how many times this process has actually
+ * INVOKED the injected unsealer — every call, not just the ones that return a value (a `null`
+ * "sealed to others" answer is a real invocation too; only a memo HIT, which never calls the
+ * injected unsealer at all, is free and leaves this unchanged). */
+export const unsealCountForTests = (): number => unsealCount;
+
+const memoKey = (reader: string, name: string, json: string): string =>
+  `${reader}\n${name}\n${createHash("sha256").update(json).digest("hex")}`;
+
+const memoRemember = (key: string, value: MemoValue): void => {
+  if (!unsealMemo.has(key) && unsealMemo.size >= MEMO_MAX) {
+    const oldest = unsealMemo.keys().next().value;
+    if (oldest !== undefined) unsealMemo.delete(oldest);
+  }
+  unsealMemo.set(key, value);
+};
+
+// The base's cached-or-real unseal. A throw from `real` (the injected `unsealBase`) is not
+// expected — the interface promises `string | null`, never a throw — and is left to propagate:
+// a base that fails to unseal in a way its own type can't express is a defect worth a hard stop,
+// not a quarantine (there is no "quarantine the base" surface). `unsealCount` bumps on every
+// actual CALL to `real` (memo hits never call it at all), whether it returns text or `null`.
+export const unsealBaseCached = (reader: string, name: string, json: string, real: () => string | null): string | null => {
+  const key = memoKey(reader, name, json);
+  const cached = unsealMemo.get(key);
+  if (cached !== undefined && cached.kind === "base") return cached.text;
+  unsealCount++;
+  const text = real();
+  if (text === null) return null;
+  memoRemember(key, { kind: "base", text });
+  return text;
+};
+
+// A transaction's cached-or-real unseal. `real` may THROW (a tag/auth failure) — that propagates
+// to the caller uncaught, exactly like `real()` returning null propagates a plain `null`; neither
+// path touches the memo, but BOTH count as an invocation (the counter bumps before `real` runs,
+// so it is charged even when `real` throws).
+export const unsealTxnCached = (
+  reader: string, name: string, json: string, real: () => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
+): { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null => {
+  const key = memoKey(reader, name, json);
+  const cached = unsealMemo.get(key);
+  if (cached !== undefined && cached.kind === "txn") return { meta: cached.meta, ops: cached.ops };
+  unsealCount++;
+  const result = real();
+  if (result === null) return null;
+  memoRemember(key, { kind: "txn", meta: result.meta, ops: result.ops });
+  return result;
+};
+
 // Phase 1 (parse) + phase 2 (apply), shared by every branch of the trichotomy below. `parse`
 // decides which envelope dialect a file may declare (`txnFromJson`, tv:0 only, for the unsigned
 // path; `parseAnyTxn`, tv:0 or tv:1, for the signed path's already-chain-valid files) — everything
@@ -92,30 +195,52 @@ const warnSkips = (skips: readonly LoadSkip[]): void => {
 // files) and are only folded into the record-wide `skips` once `apply` RETURNS — i.e. once that
 // transaction is known to have actually applied. A throw discards `fileSkips` along with the
 // transaction: it never applied, so it has nothing to confess.
+// `unsealOf`, present only on a sealed record's replay, is where a `tv:2` envelope's `ops`/`meta`
+// come from — everything else (`tv:0`/`tv:1`) still goes through `clearEnvelopeOf` exactly as
+// before. It may return `null` (sealed to others — buffered into `sealed`, the file contributes
+// nothing and replay moves on) or throw (a tag/auth failure — caught by the SAME per-file
+// try/catch that already turns an `apply` throw into a quarantine, so a corrupt-to-this-reader
+// file is quarantined with the crypto library's own message, never silently dropped).
 const replay = (
   base: Doc,
   files: readonly TxnFile[],
-  parse: (json: string) => TxnEnvelope | TxnEnvelopeV1,
-): { readonly doc: Doc; readonly quarantined: readonly QuarantinedTxn[]; readonly skips: readonly LoadSkip[] } => {
+  parse: (json: string) => AnyEnvelope,
+  unsealOf?: (env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
+): {
+  readonly doc: Doc;
+  readonly quarantined: readonly QuarantinedTxn[];
+  readonly skips: readonly LoadSkip[];
+  readonly sealed: readonly SealedAbsence[];
+} => {
   const quarantined: QuarantinedTxn[] = [];
   const loaded: Loaded[] = [];
   for (const t of files) {
-    try { loaded.push({ env: parse(t.json), name: t.name }); }
+    try { loaded.push({ env: parse(t.json), name: t.name, json: t.json }); }
     catch (e) { quarantined.push({ name: t.name, reason: reasonOf(e) }); }
   }
   loaded.sort(orderKey);
   const skips: LoadSkip[] = [];
+  const sealed: SealedAbsence[] = [];
   let doc = base;
   for (const l of loaded) {
     const fileSkips: LoadSkip[] = [];
     try {
-      doc = apply(doc, { ops: l.env.ops, meta: l.env.meta }, (s) => fileSkips.push({ ...s, file: l.name }));
+      let resolved: { readonly meta: TxnMeta; readonly ops: readonly Op[] };
+      if (l.env.tv === 2) {
+        if (unsealOf === undefined) throw new Error("doc-dir: a sealed transaction reached replay without an unsealer");
+        const r = unsealOf(l.env, l.name, l.json);
+        if (r === null) { sealed.push({ name: l.name, epoch: l.env.epoch }); continue; }
+        resolved = r;
+      } else {
+        resolved = clearEnvelopeOf(l.env);
+      }
+      doc = apply(doc, { ops: resolved.ops, meta: resolved.meta }, (s) => fileSkips.push({ ...s, file: l.name }));
       skips.push(...fileSkips);
     } catch (e) {
       quarantined.push({ name: l.name, reason: reasonOf(e) });
     }
   }
-  return { doc, quarantined, skips };
+  return { doc, quarantined, skips, sealed };
 };
 
 // Load base.json + txn files into a Doc by canonical-order replay. Before anything else, classify
@@ -140,19 +265,70 @@ const replay = (
 // the SAME rule and applies the SAME valid subset in the SAME canonical order, so the loaded doc
 // stays convergent. A bad file therefore warns, never bricks. Warnings go to `onQuarantine`
 // (default: a console.warn naming every skipped file).
+//
+// A fifth, OPTIONAL argument (spec §8.1): `seal.unseal` is an injected `Unsealer`, the same
+// injection idiom `signedOf`/`acceptTxn` already use so this package stays `node:crypto`-only —
+// the butler that calls `loadDoc` never has to depend on it. It is consulted for exactly one
+// case: `classified.kind === "signed" && classified.regime === "sealed"`. Every other regime
+// (`clear`, `unsigned`) never references `seal` at all — not even to check it is `undefined` —
+// which is what makes it safe for a caller who does not have a sealed record to hand to omit it,
+// or to hand one whose methods throw: they are simply never called (house law: absence refuses,
+// it never substitutes — here the *absence of sealing* is what makes `seal` irrelevant, not a
+// fallback path that quietly ignores it). ABSENCE REFUSES the other way too: a sealed record
+// with no `seal` argument throws rather than silently returning the bare (still-ciphertext)
+// base — there is no reading to fall back to.
 export const loadDoc = (
   baseJson: string,
   txns: readonly TxnFile[],
   onQuarantine: (bad: readonly QuarantinedTxn[]) => void = warnQuarantine,
   onSkips: (skips: readonly LoadSkip[]) => void = warnSkips,
+  seal?: { readonly unseal: Unsealer; readonly onSealed?: (absent: readonly SealedAbsence[]) => void },
 ): Doc => {
-  const base = deserialize(baseJson);
   const classified = classifyRecord(txns);
 
   if (classified.kind === "malformed-signed") {
     const bad = classified.withheld.map((name) => ({ name, reason: classified.reason }));
     if (bad.length > 0) onQuarantine(bad);
-    return base;
+    return deserialize(baseJson);
+  }
+
+  const sealedRegime = classified.kind === "signed" && classified.regime === "sealed";
+  if (sealedRegime && seal === undefined) throw new Error("doc-dir: a sealed record needs an unsealer");
+
+  // The base (spec §6): sealed at share time as `{ tv: 2, epoch, enc }`, the same shape as a
+  // transaction's sealed half. `parseSealedBase` failing here is a DEFECT, not an absence — a
+  // sealed record's base.json that isn't even shaped like a sealed base never got sealed in the
+  // first place, which is not the same fact as "sealed, but not to this reader."
+  const absences: SealedAbsence[] = [];
+  let base: Doc;
+  // `unsealOf`, filled in below, is what `replay` calls per `tv:2` file. It stays `undefined` for
+  // a non-sealed record (never consulted); for a sealed one it is EITHER the real memoized
+  // unsealer, OR — when the base itself came back unreadable — a synthetic `() => null` that
+  // never touches `seal.unseal.unsealTxn` at all. See the `plaintext === null` branch below for
+  // why (task-6 review, Important 3).
+  let unsealOf: ((env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null) | undefined;
+  if (sealedRegime && seal !== undefined) {
+    const sb = parseSealedBase(baseJson);
+    if (sb === null) throw new Error("doc-dir: sealed record has a clear base.json");
+    const plaintext = unsealBaseCached(seal.unseal.reader, BASE_FILE_NAME, baseJson, () => seal.unseal.unsealBase(baseJson));
+    if (plaintext === null) {
+      absences.push({ name: BASE_FILE_NAME, epoch: sb.epoch });
+      base = emptyDocOf();
+      // Without the true base, this reader has no trustworthy doc to apply ANY txn onto — a
+      // splice's `deleteIds` name positions that only exist relative to the real base, so
+      // attempting one over the empty stand-in risks a false `apply` throw that would read as
+      // corruption rather than what it actually is: a member holding later epochs but not epoch
+      // zero, who reads nothing until re-wrapped. The grant + heal shapes (spec §4.5) make that
+      // transient — so every eligible txn is reported sealed-to-others UNDER ITS OWN EPOCH,
+      // without even attempting to unseal it (never a quarantine either way, task-6 review
+      // Important 3).
+      unsealOf = () => null;
+    } else {
+      base = deserialize(plaintext);
+      unsealOf = (env, name, json) => unsealTxnCached(seal.unseal.reader, name, json, () => seal.unseal.unsealTxn(env, name));
+    }
+  } else {
+    base = deserialize(baseJson);
   }
 
   const preQuarantined: QuarantinedTxn[] = (
@@ -160,12 +336,19 @@ export const loadDoc = (
   ).map((x) => ({ name: x.name, reason: x.reason }));
   const excluded = new Set(preQuarantined.map((x) => x.name));
   const eligible = txns.filter((t) => !excluded.has(t.name));
-  const parse: (json: string) => TxnEnvelope | TxnEnvelopeV1 = classified.kind === "signed" ? parseAnyTxn : txnFromJson;
+  // `parseAnyTxn` returns whichever signed dialect the file actually carries (tv:1 clear, tv:2
+  // sealed) — `replay` is the layer that decides what each one means, via `unsealOf` below for
+  // tv:2 and `clearEnvelopeOf` (unchanged) for tv:0/tv:1. Deferring the clear/sealed decision out
+  // of `parse` and into `replay`'s per-file loop is what lets a sealed record's tv:2 files reach
+  // the unsealer instead of being refused by `clearEnvelopeOf` at parse time.
+  const parse: (json: string) => AnyEnvelope = classified.kind === "signed" ? parseAnyTxn : txnFromJson;
 
-  const { doc, quarantined: postQuarantined, skips } = replay(base, eligible, parse);
+  const { doc, quarantined: postQuarantined, skips, sealed: postAbsences } = replay(base, eligible, parse, unsealOf);
   const quarantined = [...preQuarantined, ...postQuarantined];
   if (quarantined.length > 0) onQuarantine(quarantined);
   if (skips.length > 0) onSkips(skips);
+  const allAbsences = [...absences, ...postAbsences];
+  if (allAbsences.length > 0) seal?.onSealed?.(allAbsences);
   return doc;
 };
 

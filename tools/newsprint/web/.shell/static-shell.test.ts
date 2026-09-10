@@ -31,7 +31,7 @@ test("the static shell is fenced to the ruled rows", () => {
     expect(host.childElementCount, id).toBe(0);
   }
   expect(document.querySelector("[contenteditable]")).toBeNull();
-  expect(`${html}\n${boot}`).not.toMatch(/\bsealed\b/i);
+  expect(html).not.toMatch(/\bsealed\b/i); // The regime is learned from the record, never static chrome.
   expect(html).toContain('<link rel="stylesheet" href="./document.css">');
   expect(html).toContain('<link rel="stylesheet" href="./toolbar.css">');
   expect(html).toContain('<link rel="stylesheet" href="./minimap.css">');

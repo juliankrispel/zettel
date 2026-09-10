@@ -1,3 +1,4 @@
+import { paintSealedAbsences } from "./sealed-reading.ts";
 import {
   runLength,
   serializePositionId,
@@ -17,7 +18,7 @@ import { explainDecisionRefusal } from "./decision-refusal.ts";
 import { Client } from "@zettel/collaboration";
 import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
 import { nextCounterFor } from "@zettel/collaboration";
-import { parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
+import { clearEnvelopeOf, parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
@@ -524,7 +525,7 @@ const readShelf = async (read: number): Promise<void> => {
   const entries = documents.error === undefined ? documents.docs : null;
   shelf = entries === null ? null : shelfFromEntries(entries);
   composerDocDir = entries?.find((doc) => doc.name === attentionRecord)?.path ?? null;
-  renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: recordBase });
+  renderRecordTools($("record-tools"), { docDir: composerDocDir, regime: recordRegime, butler: recordBase });
   editor?.refresh();
   shelfLoading = false;
   paintDocuments();
@@ -714,7 +715,7 @@ const workMandateKey = (file: string, seat: string): string => `${file}\0${seat}
 const rememberWorkMandates = (files: readonly { readonly name: string; readonly json: string }[]): void => {
   for (const file of files) {
     try {
-      const txn = txnOf(parseAnyTxn(file.json));
+      const txn = txnOf(clearEnvelopeOf(parseAnyTxn(file.json)));
       for (const seat of mentionedSeats(txn)) {
         const mandate = mandateFromTxn(txn.ops, seat);
         if (mandate !== null) workMandates.set(workMandateKey(file.name, seat), mandate);
@@ -757,7 +758,7 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
   // history instead of only to the live stream.
   const own: string[] = [];
   for (const f of [...files].sort(compareOrder)) {
-    const env = parseAnyTxn(f.json);
+    const env = clearEnvelopeOf(parseAnyTxn(f.json));
     if (env.agent === AGENT) own.push(f.name);
     const activity = classifyTxnActivity(env.ops);
     const mentionsReader = mentionedSeats(env).includes(AGENT);
@@ -1547,6 +1548,7 @@ const installMastheadMeasure = (): void => {
 // The record's own directory, once the shared shelf-index read resolves. Null before then, or
 // after a refusal.
 let composerDocDir: string | null = null;
+let recordRegime: "sealed" | "clear" | undefined;
 // THE SHELF RECORD LINKS RESOLVE NAMES AGAINST. Built from the same `GET /` roster as
 // `composerDocDir`, immediately above -- one fetch, two derived answers. Threaded into
 // `mountConversation` below as a getter. `null` here (not resolved yet, or failed) reaches
@@ -2267,7 +2269,7 @@ const refresh = async (): Promise<void> => {
   // The generation check on the line above is the one that catches the swap; this catches any
   // future release path that does not go through `closeRecord`, and costs three reads.
   if (!client || !editor || !peerBoundary) return;
-  const known = new Set(client.files().map((f) => f.name));
+  const known = new Set(client.files().filter((f) => clearEnvelopeOf(parseAnyTxn(f.json)).meta.origin !== "sealed").map((f) => f.name));
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
   // CAUSAL ORDER FIRST (final whole-branch review, I3). The butler serves `/txns` in
@@ -2283,9 +2285,10 @@ const refresh = async (): Promise<void> => {
   // editor's allocator observes its ids right now, whatever the editor is doing. Only the
   // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store
   // that does not yet hold the user's unflushed keystrokes would discard them.
-  client.integrate(fresh);
+  if (!client.integrate(fresh)) return;
+  paintSealedAbsences($("editor"), client.files());
   rememberWorkMandates(fresh);
-  const arriving = fresh.map((f) => txnOf(parseAnyTxn(f.json)));
+  const arriving = fresh.map((f) => txnOf(clearEnvelopeOf(parseAnyTxn(f.json))));
   passageArrival?.clearIfAffected(footprintOf(client.doc, arriving));
   // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
   // doc already contains every one of these transactions. Resolving island types against IT --
@@ -2319,7 +2322,7 @@ const connect = (): void => {
   // transaction, never per keystroke, and the keypress ADR's O(record) bar is about typing.
   const tryEnvelope = (json: string) => {
     try {
-      return parseAnyTxn(json);
+      return clearEnvelopeOf(parseAnyTxn(json));
     } catch {
       return null; // an undecodable envelope costs a label, never the feed
     }
@@ -2722,6 +2725,7 @@ const closeRecord = (): void => {
   recordAlloc = null;
   seatsInRecord.clear();
   composerDocDir = null;
+  recordRegime = undefined;
   // THE ARRIVAL FEED, WHICH IS THIS TAB'S READING OF ONE RECORD. It dedupes by FILE NAME and file
   // names collide across records -- `julian.1.json` is in nearly all of them -- so carrying it
   // over corrupts the next record's Changes surface in both directions: `seedAttentionFromRecord`
@@ -2775,7 +2779,7 @@ const openRecord = async (base: string): Promise<void> => {
   // this repository's real shelf while this `/doc` took 9.6ms; waiting for both hid the document
   // behind unrelated navigation chrome. The shelf is started after this record paints below.
   const body = await fetch(`${base}/doc`).then((res) => res.json()) as {
-    base: unknown; txns: { name: string; content: unknown }[];
+    base: unknown; txns: { name: string; content: unknown }[]; regime?: "sealed" | "clear";
   };
   // THE RECORD MAY HAVE LEFT WHILE THIS WAS IN FLIGHT, and from here on every line acquires
   // something. `closeRecord` bumps the generation as its last act, so a swap during either of
@@ -2787,8 +2791,10 @@ const openRecord = async (base: string): Promise<void> => {
   composerDocDir = shelf === null
     ? null
     : shelfDocs.find((doc) => doc.name === attentionRecord)?.path ?? null;
-  renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: base });
+  recordRegime = body.regime;
+  renderRecordTools($("record-tools"), { docDir: composerDocDir, regime: recordRegime, butler: base });
   const files = asFiles(body.txns);
+  paintSealedAbsences($("editor"), files);
   // THE SECOND SUSPENSION. Opened into a local and only then published, so a swap during the
   // ledger open leaves nothing of this record's behind to null: `closeRecord` has already run,
   // and an assignment after it would be an acquisition with no matching release.

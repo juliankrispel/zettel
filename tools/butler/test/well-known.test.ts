@@ -131,6 +131,6 @@ test("identity reports the running version and re-reads the global seat", async 
     assert.equal((await read()).seat, "julian");
     seat = null;
     assert.equal((await read()).seat, null);
-    assert.equal((await read()).protocol, 5);
+    assert.equal((await read()).protocol, 6);
   } finally { await stop(); }
 });

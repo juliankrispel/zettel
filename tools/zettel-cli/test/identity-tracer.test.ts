@@ -114,8 +114,10 @@ test(
       port: 0,
     });
     try {
+      // `clear: true`, AND IT STAYS (task 10's ruling): the doors seal now, but every adversarial
+      // arm here is a hand-signed tv:1 file and a raw-bytes reading. The sealed tracer is task 15.
       // ── 1. Birth signed, over MCP ─────────────────────────────────────────────────────────
-      const birthReceipt = JSON.parse(await tool(origin, "zettel_create_record", { name: "notebook", seat: "julian" })) as
+      const birthReceipt = JSON.parse(await tool(origin, "zettel_create_record", { name: "notebook", seat: "julian", clear: true })) as
         { name: string; keyPath?: string; keyNote?: string; custody: string };
       assert.equal(birthReceipt.name, "notebook");
       assert.equal(birthReceipt.custody, "held");
@@ -396,7 +398,7 @@ test(
       // A dedicated, untampered signed record — "notebook" already carries this slice's
       // adversarial fixtures, and arm (f) needs a copy whose quarantine set is genuinely empty
       // both before AND after the refused write.
-      await tool(origin, "zettel_create_record", { name: "exportme", seat: "julian" });
+      await tool(origin, "zettel_create_record", { name: "exportme", seat: "julian", clear: true });
       const exportmeDir = join(heldRoot, "exportme.zettel");
       await tool(origin, "zettel_append", { record: "exportme", markdown: "a clean line", seat: "julian" });
       {

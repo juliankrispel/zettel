@@ -15,6 +15,7 @@ import type { EditorMountSession } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import type { Level } from "./levels.ts";
 import { backLabel, mountBack } from "./back.ts";
+import { decideSuggestion } from "./conversation/decision.ts";
 import { mountComposer, type Composer, type ComposerTarget } from "./conversation/composer.ts";
 import { mountConversationFoot, type ConversationFoot } from "./conversation/foot.ts";
 import { createTimeLookup } from "./conversation/times.ts";
@@ -133,6 +134,7 @@ export interface ZoomPage {
    * turn -- targeting a field the reader then has to click into is half a gesture.
    */
   focusComposer(): void;
+  decide(handle: string, verb: "accept" | "reject"): void;
   destroy(): void;
 }
 
@@ -315,11 +317,25 @@ export const withZoomPage = (
     opts.onCommit?.();
   };
 
+  let decide: ((handle: string, verb: "accept" | "reject") => void) | null = null;
+
   const mount: CreateEditorMount = (session) => {
     const inner = createMount(session);
     return (record, element, callbacks: EditorMountCallbacks) => {
       const made = inner(record, element, callbacks);
       editor = made;
+      const alloc = session.alloc;
+      decide = alloc === undefined ? null : (handle, verb) => {
+        try {
+          decideSuggestion(made, alloc, handle, verb);
+          callbacks.onRefusal();
+          // Client state catches up only after dispatch returns (the composer's same ordering).
+          opts.onCommit?.();
+        } catch (error) {
+          callbacks.onRefusal(error instanceof Error ? error.message : String(error));
+          throw error; // The decision renders this beside its actions as well as reporting it.
+        }
+      };
       host = element;
       sidebar.setEditor(element);
       sidebar.render();
@@ -384,6 +400,7 @@ export const withZoomPage = (
         } finally {
           if (editor === made) {
             editor = null;
+            decide = null;
             host = null;
             composer = null;
             convoFoot = null;
@@ -401,10 +418,11 @@ export const withZoomPage = (
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
-    closed: () => { editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
+    closed: () => { decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next) => { trail = next; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; repaint(); },
     focusComposer: () => composer?.focus(),
+    decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
       navObserver.disconnect();
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click

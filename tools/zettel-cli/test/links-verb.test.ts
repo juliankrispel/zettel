@@ -19,7 +19,7 @@ test("GATE 6: a record that gains a txn is re-swept; one that has not is not", (
   const source = shelf.docs.find((d) => d.name === "source")!;
 
   let txns = 1;
-  const io = { countTxns: () => txns, loadDoc: () => docWithLink("target") };
+  const io = { countTxns: () => txns, docAt: () => docWithLink("target") };
   const sweep = createSweep(io);
 
   sweep.outboundFor(source);
@@ -37,7 +37,7 @@ test("GATE 6: the cache does not load a doc it is not going to scan", () => {
   const shelf = shelve(["/r/source.zettel"]);
   const source = shelf.docs[0]!;
   let loads = 0;
-  const sweep = createSweep({ countTxns: () => 1, loadDoc: () => { loads++; return docWithLink("x"); } });
+  const sweep = createSweep({ countTxns: () => 1, docAt: () => { loads++; return docWithLink("x"); } });
 
   sweep.outboundFor(source);
   sweep.outboundFor(source);

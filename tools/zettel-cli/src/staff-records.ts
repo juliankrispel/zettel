@@ -8,6 +8,7 @@ export type StaffRecord =
       readonly name: string;
       readonly signed: true;
       readonly founder: string;
+      readonly regime?: "sealed" | "clear";
       readonly granted: readonly string[];
       readonly revoked: readonly string[];
     }
@@ -18,6 +19,7 @@ type StaffIdentity =
   | {
       readonly signed: true;
       readonly founder: string;
+      readonly regime?: "sealed" | "clear";
       readonly granted: readonly string[];
       readonly revoked: readonly string[];
     }
@@ -29,6 +31,7 @@ const identityFor = (cls: RecordClass): StaffIdentity => {
   return {
     signed: true,
     founder: cls.founder,
+    ...(cls.regime === "sealed" ? { regime: cls.regime } : {}),
     granted: [...cls.authorized.keys()].sort(),
     revoked: [...cls.revoked.keys()].sort(),
   };
