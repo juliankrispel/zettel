@@ -1661,6 +1661,25 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
     zoom-turn-ink calc(var(--settle) * 0.4) var(--ease) calc(var(--settle) * 0.6) backwards;
 }
 
+/* A departure reverses the arrival's two beats on the ORIGINAL nodes: ink leaves during
+ * the first 40% of --settle, then its space closes during the remaining 60%. Hold full ink
+ * through the first half of the rise so the movement is visible, not merely measurable. */
+.zoom-turn[data-leaving], .zoom-day-rule[data-leaving] {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  min-block-size: 0;
+  animation:
+    zoom-turn-leave-rise calc(var(--settle) * 0.4) var(--ease-travel) forwards,
+    zoom-turn-leave-ink calc(var(--settle) * 0.2) var(--ease) calc(var(--settle) * 0.2) forwards,
+    zoom-turn-leave-space calc(var(--settle) * 0.6) var(--ease-travel) calc(var(--settle) * 0.4) forwards;
+}
+
+@keyframes zoom-turn-leave-rise { to { transform: translateY(-6px); } }
+@keyframes zoom-turn-leave-ink { to { opacity: 0; } }
+@keyframes zoom-turn-leave-space {
+  to { block-size: 0; margin-block-start: 0; margin-block-end: 0; }
+}
+
 @keyframes zoom-turn-grow {
   from {
     block-size: 0;
