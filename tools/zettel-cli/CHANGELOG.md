@@ -26,6 +26,18 @@ now does what its help already said — visible bug fixes included. When in doub
   three collapse to 0ms and every end state is exactly what it was — asserted by measuring both
   preferences in a browser and comparing, not by reading the variable back.
 - `--travel` is minted but unspent: the passage travelling between levels is not implemented here.
+- **The composer answers in rich text, and can name people.** A reply is written with bold, italic
+  and links rather than as flat text, and typing `@` opens a menu of the seats on the record —
+  connected ones first, and said so rather than left for you to infer. Enter picks from an open
+  menu instead of sending, which is the one place on the page Enter means something else. The
+  mention is completed as text and minted as an object at send time, so there is exactly one
+  minting mechanism, not a second one beside the classic surface.
+- **Fixed: the composer silently ate every space you typed.** Its field is a `contenteditable` that
+  carried no `white-space` rule, so the browser collapsed whitespace as it was entered — typing
+  "A reply from inside the branch." wrote `Areplyfrominsidethebranch.` to the record, under a clean
+  receipt and with nothing to notice until you read it back. `jsdom` implements no whitespace
+  collapsing, so 258 passing unit tests could not see it; three end-to-end scenes against a real
+  browser caught it on the first run.
 
 ## 0.93.0
 

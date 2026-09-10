@@ -107,6 +107,24 @@ const selectPhrase = async (page: Page, phrase: string): Promise<void> => {
   await page.mouse.up();
 };
 
+// SAMPLE THE END STATE, NEVER A FRAME OF THE JOURNEY. Since 0.94.0 the ground, the door and an
+// arriving turn all travel (spec §11), so a colour or a visibility read taken the instant after an
+// interaction catches the transition mid-flight -- `background-color` comes back interpolated in
+// `oklab(...)` rather than the `color(srgb ...)` the token declares, at an alpha part-way to its
+// destination. Three scenes here failed exactly that way on the merge that brought motion in.
+//
+// The spec's own rule is the one to test against: "The end states are the truth; the motion is
+// only how you get there." So drain `getAnimations()` first. This is NOT a sleep -- it resolves as
+// soon as the page is genuinely still, and it would hang rather than pass if a transition never
+// finished, which is the failure worth catching.
+//
+// A `toBeVisible()` is no longer a proxy for the door's own state either: the door transitions
+// `display` with `allow-discrete`, so paint legitimately outlives the `hidden` attribute by
+// `--tint`. Read the attribute; that is the contract.
+const settled = async (page: Page): Promise<void> => {
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
+};
+
 const boxOf = (page: Page, selector: string) =>
   page.locator(selector).evaluate((el) => {
     const rect = el.getBoundingClientRect();
@@ -950,6 +968,7 @@ test("debt shows in the ground and in the door's dot, and nowhere else", async (
     // THE GROUND. Read as the resolved background, and compared against the two mixes zoom.css
     // actually ships rather than against each other alone: two marks painting NOTHING would
     // differ from nobody and agree with everybody.
+    await settled(page);
     const grounds = await page.evaluate(() => {
       const of = (owed: boolean) => {
         const el = [...document.querySelectorAll("#editor .zthread")]
@@ -1171,8 +1190,11 @@ test("clicking a mark on the reading page does not wash it amber, while the clas
 
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
-    const wash = () => page.locator("#editor .zthread")
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    const wash = async () => {
+      await settled(page);
+      return page.locator("#editor .zthread")
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+    };
     // THE BASELINE IS THE GROUND, NOT PAPER (design §3B). Until 0.92 a mark on this page carried
     // no background at all, so "washed" and "not washed" were "amber" and "transparent". The mark
     // is a ground now, so the comparison has to be against the RESTING ground -- a scene that
@@ -1591,10 +1613,13 @@ test("the selection float and the passage door are never up at the same time", a
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
 
-    const up = () => page.evaluate(() => ({
+    const up = async () => {
+      await settled(page);
+      return page.evaluate(() => ({
       float: document.querySelector<HTMLElement>(".zoom-float")?.hidden === false,
       door: document.querySelector<HTMLElement>(".zoom-door")?.hidden === false,
-    }));
+      }));
+    };
     expect(await up(), "at rest neither is up").toEqual({ float: false, door: false });
 
     // A CARET IN THE MARK: the door, and only the door.
