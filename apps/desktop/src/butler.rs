@@ -115,117 +115,98 @@ pub async fn identity(http: &Client, origin: Url) -> Result<Host> {
     result
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct Recipe {
-    pub program_arguments: Vec<String>,
-    pub working_directory: Option<PathBuf>,
-    #[serde(default)]
-    pub environment_variables: BTreeMap<String, String>,
-    pub standard_out_path: PathBuf,
-    pub standard_error_path: PathBuf,
+#[derive(Clone, Debug)]
+pub struct Sidecar {
+    pub node: PathBuf,
+    pub entry: PathBuf,
 }
-impl Recipe {
-    pub fn read(path: &Path) -> Result<Self> {
-        let recipe: Self =
-            plist::from_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if recipe
-            .program_arguments
-            .first()
-            .is_none_or(|s| !Path::new(s).is_absolute())
-            || !recipe.program_arguments.iter().any(|s| s == "serve")
-            || recipe
-                .working_directory
-                .as_ref()
-                .is_some_and(|p| !p.is_absolute())
-        {
-            return Err("launch agent needs absolute executable/cwd and serve argv".into());
-        }
-        Ok(recipe)
-    }
-    pub fn environment(&self, baseline: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-        let mut env = baseline.clone();
-        env.extend(self.environment_variables.clone());
-        env
-    }
-    pub fn spawn(&self, baseline: &BTreeMap<String, String>) -> Result<Child> {
-        let env = self.environment(baseline);
-        let log = |path: &Path| -> Result<File> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+impl Sidecar {
+    pub fn resolve(executable: &Path, resources: &Path, dev: Option<&Path>) -> Result<Self> {
+        if let Some(root) = dev {
+            if !root.is_absolute() {
+                return Err(format!(
+                    "sidecar override must be absolute: {}",
+                    root.display()
+                ));
             }
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .map_err(|e| e.to_string())
-        };
-        let cwd = self.working_directory.as_deref().unwrap_or(Path::new("/"));
+            return Ok(Self {
+                node: root.join(concat!("node-", env!("TAURI_ENV_TARGET_TRIPLE"))),
+                entry: root.join("dist/zettel.js"),
+            });
+        }
+        // Tauri externalBin places the unsuffixed binary beside the app executable.
+        Ok(Self {
+            node: executable.with_file_name("node"),
+            entry: resources.join("zettel-dist/zettel.js"),
+        })
+    }
+    pub fn spawn(&self, env: &BTreeMap<String, String>, log: &Path) -> Result<Child> {
+        for path in [&self.node, &self.entry] {
+            if !path.is_absolute() || !path.is_file() {
+                return Err(format!(
+                    "missing bundled sidecar file (absolute path required): {}",
+                    path.display()
+                ));
+            }
+        }
+        if let Some(parent) = log.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let output = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .map_err(|e| format!("{}: {e}", log.display()))?;
         eprintln!(
-            "spawn argv={:?} cwd={} env_keys={:?}",
-            self.program_arguments,
-            cwd.display(),
+            "spawn argv={:?} cwd=/ env_keys={:?}",
+            [
+                &self.node.to_string_lossy(),
+                &self.entry.to_string_lossy(),
+                &"serve".into(),
+                &"--no-browser".into()
+            ],
             env.keys().collect::<Vec<_>>()
         );
-        Command::new(&self.program_arguments[0])
-            .args(&self.program_arguments[1..])
-            .current_dir(cwd)
+        Command::new(&self.node)
+            .arg(&self.entry)
+            .args(["serve", "--no-browser"])
+            .current_dir("/")
             .env_clear()
             .envs(env)
             .stdin(Stdio::null())
-            .stdout(log(&self.standard_out_path)?)
-            .stderr(log(&self.standard_error_path)?)
+            .stderr(output.try_clone().map_err(|e| e.to_string())?)
+            .stdout(output)
             .spawn()
-            .map_err(|e| e.to_string())
+            .map_err(|e| format!("{}: {e}", self.node.display()))
     }
 }
 
 pub struct Config {
-    pub recipe: Recipe,
+    pub sidecar: Sidecar,
     pub baseline: BTreeMap<String, String>,
+    pub log: PathBuf,
     pub note: PathBuf,
     pub lock: PathBuf,
     pub port: u16,
 }
 impl Config {
-    pub fn load(home: &Path, baseline: BTreeMap<String, String>) -> Result<Self> {
-        let recipe = Recipe::read(&home.join("Library/LaunchAgents/com.zettel.serve.plist"))?;
-        let env = recipe.environment(&baseline);
-        let xdg = |key: &str, fallback: PathBuf| {
-            env.get(key)
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| PathBuf::from(s.trim()))
-                .unwrap_or(fallback)
-        };
-        let state = xdg("XDG_STATE_HOME", home.join(".local/state")).join("zettel");
-        let config = xdg("XDG_CONFIG_HOME", home.join(".config")).join("zettel/serve.json");
+    pub fn load(home: &Path, baseline: BTreeMap<String, String>, sidecar: Sidecar) -> Result<Self> {
+        let state = home.join(".local/state/zettel");
+        let config = home.join(".config/zettel/serve.json");
         let port = match fs::read(&config) {
             Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{}: {e}", config.display()))?
                 .get("port")
                 .and_then(|v| v.as_u64())
                 .filter(|n| *n <= 65535)
                 .ok_or("invalid serve.json port")? as u16,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 9388,
-            Err(e) => return Err(e.to_string()),
-        };
-        let port = if let Some(at) = recipe
-            .program_arguments
-            .iter()
-            .rposition(|arg| arg == "--port")
-        {
-            recipe
-                .program_arguments
-                .get(at + 1)
-                .ok_or("--port has no value")?
-                .parse::<u16>()
-                .map_err(|_| "invalid launch-agent --port")?
-        } else {
-            port
+            Err(e) => return Err(format!("{}: {e}", config.display())),
         };
         Ok(Self {
-            recipe,
+            sidecar,
             baseline,
+            log: home.join("Library/Logs/Colophon/butler.log"),
             note: state.join("server.json"),
             lock: home.join("Library/Application Support/app.colophon.desktop/startup.lock"),
             port,
@@ -327,7 +308,7 @@ pub async fn discover(http: &Client, cfg: &Config) -> Result<Option<Host>> {
     let mut ports = vec![cfg.port];
     if let Some(n) = &note {
         if n.port != cfg.port {
-            ports.insert(0, n.port);
+            ports.push(n.port);
         }
     }
     for port in ports.into_iter().filter(|p| *p != 0) {
@@ -378,7 +359,7 @@ async fn launch_checked(http: &Client, cfg: &Config) -> Result<Ownership> {
     if let Some(host) = discover(http, cfg).await? {
         return Ok(Ownership::Attached(host));
     }
-    let mut child = cfg.recipe.spawn(&cfg.baseline)?;
+    let mut child = cfg.sidecar.spawn(&cfg.baseline, &cfg.log)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let exited = child.try_wait().map_err(|e| e.to_string())?;
@@ -406,26 +387,5 @@ async fn launch_checked(http: &Client, cfg: &Config) -> Result<Ownership> {
             return Err("serve did not become ready within 30 seconds; inspect its log".into());
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-pub fn job_loaded() -> Result<bool> {
-    let output = Command::new("/bin/launchctl")
-        .args([
-            "print",
-            &format!("gui/{}/com.zettel.serve", unsafe { libc::getuid() }),
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if output.status.success() {
-        return Ok(true);
-    }
-    let message = String::from_utf8_lossy(&output.stderr);
-    if message.contains("Could not find service")
-        || message.contains("Could not find specified service")
-    {
-        Ok(false)
-    } else {
-        Err(format!("cannot determine launchd job state: {message}"))
     }
 }

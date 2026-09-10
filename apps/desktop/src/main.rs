@@ -245,13 +245,7 @@ fn request_quit(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ownership = state.ownership.lock().await;
-        let warn = ownership.owns_running_child().and_then(|owns| {
-            if owns {
-                butler::job_loaded().map(|loaded| !loaded)
-            } else {
-                Ok(false)
-            }
-        });
+        let warn = ownership.owns_running_child();
         let proceed = match warn {
             Ok(false) => true,
             Ok(true) => {
@@ -437,7 +431,6 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
     }
 }
 fn main() {
-    let config = baseline().and_then(|(home, env)| Config::load(&home, env));
     let state = Arc::new(State {
         ownership: AsyncMutex::new(Ownership::None("starting".into())),
         host: Mutex::new(None),
@@ -450,6 +443,18 @@ fn main() {
         .manage(state.clone())
         .setup(move |app| {
             install_native_quit(app.handle())?;
+            let config = baseline().and_then(|(home, env)| {
+                let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+                let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+                // Checkout override is debug-only and never enters the child's environment.
+                let dev: Option<PathBuf> = if cfg!(debug_assertions) {
+                    std::env::var_os("COLOPHON_SIDECAR_DIR").map(PathBuf::from)
+                } else {
+                    None
+                };
+                let sidecar = butler::Sidecar::resolve(&executable, &resources, dev.as_deref())?;
+                Config::load(&home, env, sidecar)
+            });
             let wake = state.refresh.clone();
             TrayIconBuilder::with_id("colophon")
                 .icon(icon(false))

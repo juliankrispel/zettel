@@ -1,34 +1,64 @@
 # Colophon desktop (macOS development only)
 
-A native Tauri v2 window and menu-bar presence for the existing butler. The app reads
-`~/Library/LaunchAgents/com.zettel.serve.plist`; it never installs or edits that job.
-The running butler must include this branch's identity and shelf-debt fence grants.
-No seat prompt: the butler's global seat is authoritative, and Library opens `/` bare.
+A native Tauri v2 window and menu-bar presence carrying its own Node runtime and butler.
+It probes loopback (default 9388) first and attaches to a live dev host. On confirmed absence,
+it starts exactly `<bundled Node> <bundled zettel.js> serve --no-browser`. No Node or zettel
+installation is needed to run the app. No seat prompt: the butler's global seat is authoritative,
+and Library opens `/` bare.
 
-Build from this checkout with Rust 1.92+ and Xcode:
+**Fresh-profile blocker:** the current butler refuses when no folders are configured. The bundled
+runtime launches, but the no-config front-door receipt fails. See `receipts/STATUS.md` and the
+worktree `REPORT.md`; initial-library behavior needs a coordinator/owner decision.
+
+Build from this checkout with Rust 1.92+, Xcode and an official standalone Node **22.22.2**:
 
 ```sh
+# Default dev source: /Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node
+# On another builder, set COLOPHON_NODE_SOURCE to an absolute Node 22.22.2 executable.
+./apps/desktop/sidecar/build.sh
 ./apps/desktop/dev-build.sh
 ```
 
-The result is `apps/desktop/target/Colophon.app`. Open it in Finder. This script only builds
-and assembles a local dev bundle: no signing, notarisation, installation, distribution or CI.
-It uses `cargo build --locked`; the system WebKit webview loads whatever the butler serves.
-No TS bridge, frontend bundle, special webview UI, or remote Tauri capabilities are needed.
+The result is `apps/desktop/target/Colophon.app`. Open it in Finder. The sidecar script verifies
+Node's version, host architecture and system-only dylib dependencies, prints its SHA256, builds
+the existing CLI dist, and copies **all** of it (including both sweeper children and hidden static
+shell assets). It writes an explicit ESM package marker beside the JS. No dependency installation
+or `pnpm` invocation occurs. The Node binary and generated dist are git-ignored.
 
-The app attaches before considering a spawn. On confirmed absence, it starts exactly the
-plist's argv with its cwd (default `/`) and the pinned environment subset: PATH, HOME, USER,
-TMPDIR, then plist EnvironmentVariables. Account/temp values come from macOS, not the app's
-inherited environment. Missing recipe or an uncertain/unhealthy live process refuses startup.
+Tauri CLI builds use **v2**, never the globally installed `cargo tauri` v1:
+
+```sh
+cd apps/desktop
+npx @tauri-apps/cli@2 build
+```
+
+Run `sidecar/build.sh` first for either build path, including plain Cargo tests/builds.
+`externalBin` names `sidecar/node`; the source file carries the Rust host-triple suffix, and
+Tauri places it beside the app executable without that suffix. Resources map `sidecar/dist/`
+to `zettel-dist/`. `bundle.active` remains false: the Tauri command compiles the release executable;
+use dev-build for the local `.app` until the separate distribution work enables packaging.
+No signing, notarisation, DMG, installation or distribution is performed here.
+[Tauri sidecar reference](https://v2.tauri.app/develop/sidecar/).
+
+The dev bundle uses the same paths as packaging: `Contents/MacOS/node` and
+`Contents/Resources/zettel-dist/zettel.js`. For a bare debug executable, set
+`COLOPHON_SIDECAR_DIR` to this checkout's absolute `apps/desktop/sidecar` directory.
+Release builds ignore that override. There is no PATH fallback; a missing runtime or entry
+refuses startup and names its path. A healthy pre-existing host can still attach without them.
+
+Spawn cwd is `/`; child environment is only PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), HOME, USER,
+TMPDIR. Account/temp values come from macOS APIs, not the app's inherited environment.
+Configuration/discovery use the corresponding home defaults (`.config/zettel/serve.json` and
+`.local/state/zettel/server.json`). An uncertain/unhealthy live process refuses startup.
 The startup lock is in `~/Library/Application Support/app.colophon.desktop/startup.lock`.
 That file stores no seat or ownership; an OS lock serializes concurrent starts.
+Butler output appends to `~/Library/Logs/Colophon/butler.log`.
 
-Closing the window leaves the tray running. Library reopens it. Quit only signals an owned,
-still-unreaped child. An attached host is left alone. Owner Quit confirms only while the
-launchd job is unloaded; loaded launchd may independently restart a stopped host.
+Closing the window leaves the tray running. Library reopens it. Owner Quit always confirms,
+then signals and reaps only its still-unreaped child. An attached host is left alone.
 A native applicationShouldTerminate callback routes Cmd-Q and Dock Quit into that same path;
-Tauri ExitRequested alone does not cover them (https://github.com/tauri-apps/tauri/issues/13778). Cancel changes
-nothing. The app never takes over, uninstalls or bootouts the launch agent.
+Tauri ExitRequested alone does not cover them (https://github.com/tauri-apps/tauri/issues/13778).
+Cancel changes nothing. The app neither reads a launchd recipe nor inspects its loaded state.
 
 Tray count is the sum of `owed.count` across all shelf-state rows. It survives another reader's
 presence. One coalesced refresh polls every 15 seconds and wakes from anonymous record SSE;
@@ -43,7 +73,8 @@ The shelf sweep has its own 60-second deadline because it can replay the whole l
 Checks:
 
 ```sh
-cargo test --locked --manifest-path apps/desktop/Cargo.toml
+cargo test --manifest-path apps/desktop/Cargo.toml
+cargo build --locked --manifest-path apps/desktop/Cargo.toml
 cargo clippy --manifest-path apps/desktop/Cargo.toml --all-targets -- -D warnings
 cargo fmt --manifest-path apps/desktop/Cargo.toml --check
 ```
@@ -52,7 +83,8 @@ Tests run fake butler processes using temporary directories and ports, including
 controllers, an adopting launcher, foreign/mismatched listeners, live-PID refusal, and the full
 10-second health timeout. They do not stop a real butler or alter a live record. The fake executable
 links AppKit, which itself adds `__CF_USER_TEXT_ENCODING` before the fixture runs; the test excludes
-that OS-added key while asserting every environment entry passed to the child.
+that OS-added key while asserting every environment entry passed to the child. The fake Node
+wrapper records argv then execs the Rust fixture, removing its own shell-added PWD/SHLVL.
 
 Tray source: Paper **Colophon quiet / Desktop — tray and menu**, node `24S-0`.
 `icons/render.mjs` is an optional developer asset generator using the repository's existing
@@ -60,4 +92,12 @@ Playwright; its SVG/PNG outputs are checked in. The monochrome glyph uses the bo
 paths, with transparency around the owed dot for macOS template rendering.
 
 See `receipts/STATUS.md` for passed checks and outstanding live gates. A design board or a fake
-process test is not a substitute for the required launchd/owner captures and process counts.
+process test is not a substitute for owned GUI captures or the second-machine fresh-Mac receipt.
+When a live host occupies 9388, leave it alone. After building the dev app, an optional isolated
+real-runtime gate exercises its bundled Node, front door and shell assets with a temporary HOME
+and port, prints `ps` evidence, and stops/reaps only that child:
+
+```sh
+cd apps/desktop
+cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture
+```

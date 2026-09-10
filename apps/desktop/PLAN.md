@@ -1,8 +1,9 @@
 # Colophon.app — attach, own, and stay in the menu bar
 
-Status: implemented; live process-count and ownership Quit gates passed. Tray-menu captures and the second-instance Quit retest remain pending; see receipts/STATUS.md.
-Branch: `cc/desktop-attach`, worktree `.worktrees/desktop-attach`, base `8b6d7752`.
-Date: 2026-09-07. No merge, publishing, signing, notarisation, deployment, or credentials.
+Status: desktop 0.2.0 carries the butler (row 95); fresh-profile readiness is blocked by the
+butler refusing an empty roots configuration. The 2026-09-07 receipts remain historical;
+see receipts/STATUS.md for the sidecar checks and outstanding fresh-Mac receipt.
+Date: 2026-09-10. No merge, publishing, signing, notarisation, deployment, or credentials.
 
 ## Design source
 
@@ -60,16 +61,16 @@ Transitions:
 1. Serialize desktop discovery/startup using an OS advisory lock in the standard app-data dir.
    Hold it only through discovery/startup; a second instance waits, then repeats discovery.
    Do not use Tauri's single-instance plugin: the requirement explicitly permits two instances.
-2. Under the lock read the launch recipe and discovery note; probe loopback only, with HTTP
-   redirects disabled and strict payload validation. If the note is missing/stale, also inspect
-   the configured port (`serve.json`, default 9388) to avoid spawning beside a noteless host.
+2. Under the lock probe the configured loopback port first (`serve.json`, default 9388), then
+   any different port in the discovery note, with HTTP redirects disabled and strict payload
+   validation. This also finds a noteless dev host.
    A valid live response wins over stale PID/epoch hints and yields Attached.
 3. Timeout with a live recorded PID, an occupied foreign port, protocol mismatch, permission
    denial, or an unreadable config yields None with its specific reason; never kill or spawn
    over uncertainty. A recorded PID alone is insufficient to attach or signal.
-4. Confirmed absence permits exactly one launch using the recipe. Keep the Child handle and
+4. Confirmed absence permits exactly one launch of the bundled Node and zettel entry. Keep the Child handle and
    poll identity/discovery with a bounded startup deadline. Matching Child PID and epoch yields
-   Owner. A child that exits after adopting a host which won a launchd/CLI race yields Attached
+   Owner. A child that exits after adopting a host which won an external CLI race yields Attached
    after a fresh identity request. Never infer ownership merely because spawn returned.
 5. Startup failure cleans up only the child this instance created and yields None. Keep no
    ownership claim across an app restart. A surviving orphan is Attached on the next launch.
@@ -86,21 +87,25 @@ Transitions:
 Two Colophon instances therefore produce two windows, one Owner at most, and one serving
 butler. No transfer of ownership: quitting the owner may disconnect the attached instance.
 The startup lock coordinates desktop instances; the existing serve bind/adoption path handles
-external launchd/CLI races. Do not claim that those external processes share the desktop lock.
+external CLI races. Do not claim that those external processes share the desktop lock.
 
 ## Launch environment and runner boundary
 
-Use `Command` without a shell. Read `~/Library/LaunchAgents/com.zettel.serve.plist` at runtime:
-argv verbatim, cwd = WorkingDirectory or `/`. Missing or malformed recipe refuses startup.
-Environment is exactly baseline PATH, HOME, USER, TMPDIR and plist EnvironmentVariables;
-obtain user/home/tmp from macOS account/platform APIs, never the app's inherited environment.
-Log env keys only. If that subset breaks the butler, stop and name its missing assumption.
-Logs follow the plist. Supervisor remains unchanged: runner cwd is `job.wake.dir`.
+Use `Command` without a shell: `<bundled Node> <bundled zettel.js> serve --no-browser`, cwd `/`.
+The Node `externalBin` is beside the running executable; Tauri's resource directory holds
+`zettel-dist/`, including both sweeper scripts and the entire `newsprint-static/` tree. Missing
+Node or entry refuses startup with its absolute path; never substitute a PATH executable.
+Debug builds alone accept an absolute `COLOPHON_SIDECAR_DIR` pointing to a prepared checkout
+`sidecar/`; this override is not passed to the child. Tests inject explicit sidecar paths.
 
-Owner Quit checks whether `launchctl print` finds the job loaded. Loaded: stop owned child
-without staff warning, since launchd may restart it. Unloaded: one confirmation with
-“Staff will stop answering until Colophon runs again.” Cancel preserves both processes.
-No app-side bootout/uninstall; live owner verification temporarily bootouts and restores the job.
+Environment is exactly baseline PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), HOME, USER, TMPDIR;
+obtain user/home/tmp from macOS account/platform APIs, never the app's inherited environment.
+Log env keys only. Logs append to `~/Library/Logs/Colophon/butler.log`. Supervisor remains
+unchanged: runner cwd is `job.wake.dir`. No desktop read of launchd configuration or job state.
+
+Owner Quit always confirms with “Staff will stop answering until Colophon runs again.”
+Cancel preserves both processes; confirmation SIGTERMs and reaps only the retained Child.
+Attached is still valid for a pre-existing dev butler; a fresh Mac establishes absence and spawns.
 
 ## Implementation
 
@@ -128,8 +133,8 @@ server with `std::net`, leaving no production fake-host switch. No tests touch J
 | Gate | Required assertion |
 |---|---|
 | Attached | Prestart fake; launch controller; zero spawn calls; Quit leaves fake health/PID alive |
-| Owner | No fake; controller launches one; exact recipe receipt; ready PID matches Child; cancel survives; confirmed Quit terminates/reaps it |
-| None | Missing recipe, startup exit, malformed reply, timeout with live PID, foreign listener and protocol mismatch report reasons; no foreign signal, duplicate or false Owner |
+| Owner | No fake; controller launches one; exact bundled-pair argv and baseline env/cwd receipt; ready PID matches Child; cancel survives; confirmed Quit terminates/reaps it |
+| None | Missing sidecar, startup exit, malformed reply, timeout with live PID, foreign listener and protocol mismatch report reasons; no foreign signal, duplicate or false Owner |
 | Two instances | Barrier-start two controllers sharing app-data; total one spawn; second attaches; attached Quit preserves owner |
 | External race / replacement | Child adopts an external winner or exits and is replaced; replacement remains attached and never gets an owner stop |
 | Tray | Wire fixture includes here/owed/unknown; count, first target, zero-row removal, stale failures and anonymous SSE are checked |
@@ -139,25 +144,19 @@ Run `cargo test`, formatting/checks and a Tauri dev build from this worktree. If
 package is used, verify its realpath resolves inside this worktree before trusting a result.
 Implementation receipts live in `receipts/`; the live process-count gates remain required.
 
-On Julian's machine after advisor clearance, save short captures and raw receipts under
-`apps/desktop/receipts/`, recording exact commit/build, OS, timestamp and scenario:
+Live receipts for this slice:
 
-1. Launch with launchd running: before/after `ps` enumeration of all actual zettel serve
-   processes proves exactly one, same PID/epoch; show webview; attached Quit leaves it alive.
-2. Temporarily bootout the launchd job while keeping its plist, then launch app: one app-owned
-   host with exact argv/cwd/environment checks; second instance opens another window without
-   spawning; quitting that attached instance does not stop it. Capture owner confirmation and
-   cancellation, then confirmed Quit, zero remaining host, released discovery and child reaped.
-3. Tray screenshots at rest and owed, using a disposable held record/seat; anonymous tray SSE
-   must not create a 423 seat collision. Real gates must not be represented by the design board.
-   Do not create test debt on a live document or delete immutable transactions to clean up.
-4. Record every macOS prompt that appears (or explicitly none): held-directory TCC in
-   particular, and any prompts from the unchanged runner cwd. Never silently pre-grant access.
-   Keep the existing browser “not removed” alarm unobscured; no cross-seat delete experiments.
-5. Restore the original launchd state and report the final process count. Scrub credentials and
-   private content from captures without falsifying process/permission evidence.
+1. Check `lsof -nP -iTCP:9388 -sTCP:LISTEN`. Never stop a live user host to make a receipt.
+   If occupied, use isolated Rust startup gates and explicitly defer the owned GUI receipt.
+2. Build the sidecar then the dev app (README). With no host, launch the app and record `ps`:
+   one child using `Contents/MacOS/node` and `Contents/Resources/zettel-dist/zettel.js`.
+   Verify front door, owner confirmation/cancellation, SIGTERM/reaping, and attached second Quit.
+3. On a second Mac with no Node or zettel on PATH, open the prepared app and reach the front door.
+   The coordinator/owner runs this receipt; a local isolated HOME is not a fresh-Mac receipt.
+4. Keep the pending tray rest/owed, anonymous-SSE and second-instance UI checks from 2026-09-07.
+   Record macOS prompts honestly; do not pre-grant TCC or create test debt on live records.
 
 ## Delivery
 
-Advisor approved bb2a39a2 with the pins above. Implement fence grants first, then the desktop.
-Report implementation hash and receipts. No merge; both live process-count receipts are the gate.
+Report implementation hashes, exact check counts and outstanding live receipts. The coordinator
+merges. Signing, notarisation, DMG and enabling bundling belong to rows 101/102.
