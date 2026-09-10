@@ -1382,7 +1382,10 @@ export const zettelTools = (
       }
 
       const seatKey = keyFor(invite.seat, identity.keysRoot);
-      const posted = await client.postJoin(invite.recordId, redeemPayload(invite, seatKey.publicKey));
+      // Posts THIS host's own box public key alongside the signing pubkey (task 11, spec §5): the
+      // countersigner wraps every epoch it holds to this key, so this host -- not a placeholder
+      // minted on the founder's own machine -- is the one that can open them.
+      const posted = await client.postJoin(invite.recordId, redeemPayload(invite, seatKey.publicKey, seatKey.box.publicKey));
       if (posted.status !== 200 && posted.status !== 201) {
         throw new Error(`join: the relay refused the join claim (${posted.status}): ${JSON.stringify(posted.body)}`);
       }

@@ -1790,9 +1790,16 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-c1-a-");
-      // clear: sealed once Task 11 threads the join body's box into the countersign; a sealed C1
-      // today would mint a local box the joiner cannot open.
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian", clear: true });
+      // SEALED (task 11's own default -- the earlier "clear: sealed once Task 11..." note is
+      // stale as of this task): the join body now carries the joiner's own box key, and the
+      // countersign wraps every epoch the founder holds to it, so a sealed record's own C1 proof
+      // is exactly as meaningful as the clear one used to be -- and additionally proves the
+      // honest joiner's grant is a REAL wrap, not a local placeholder the joiner can never open.
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
+      // THE FOUNDER'S SENTINEL, written BEFORE the record is even shared -- `zettel_share` pushes
+      // the full record synchronously, so it is already on the relay by the time B's join fetches
+      // it, sealed under the founding epoch nik will be wrapped into below (task 11).
+      await mcpTool(hostA.origin, "zettel_append", { record: "c1rec", markdown: "hello from the founder", seat: "julian" });
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;
@@ -1807,6 +1814,13 @@ test(
       const joinReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_join", { blob })) as { name: string; seat: string };
       assert.equal(joinReceipt.seat, "nik");
       joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
+      // zettel_join writes the fetched base VERBATIM -- sealed bytes land exactly as fetched, no
+      // re-serialization (task 11 brief).
+      assert.equal(
+        readFileSync(join(joinedDir, "base.json"), "utf8"),
+        readFileSync(join(hostA.heldRoot, "c1rec.zettel", "base.json"), "utf8"),
+        "the joined record's base.json is not byte-identical to the founder's own -- it was re-serialized, not written verbatim",
+      );
 
       // THE ATTACKER: reads the (public) joins box using nothing but the record id -- spec §3's
       // own read-capability design -- and inspects what it carries.
@@ -1840,6 +1854,14 @@ test(
         const cls = classifyRecord(readDir(joinedDir).txns);
         return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
       }, 30_000, "nik was never granted at all");
+
+      // TASK 11 (spec §5): the join carried nik's OWN box key, and the countersign wrapped the
+      // founding epoch to it -- so nik's own host, through its own MCP surface, reads the
+      // founder's sealed sentinel at once. Before this task's fix, `grantAtDoor` would have
+      // minted a LOCAL box under hostA's keystore instead -- a wrap nik's host could never open --
+      // and this read would come back refusing (`noKeyToReadSentence`) or empty.
+      const joinedRead = await mcpTool(hostB.origin, "zettel_read", { record: joinReceipt.name });
+      assert.ok(joinedRead.includes("hello from the founder"), "nik's own host could not read the founder's sealed text");
 
       const finalCls = classifyRecord(readDir(joinedDir).txns);
       assert.equal(finalCls.kind, "signed");

@@ -54,11 +54,20 @@ test("mintInvite/parseInvite: roundtrip, and the token hash matches", () => {
   // C1 (final review): the relay never sees the raw secret — only a proof bound to the invitee's
   // OWN posted pubkey. The SAME proof recomputed here, over the SAME pubkey, matches; recomputed
   // over any OTHER pubkey, it does not (proven below).
-  const payload = redeemPayload(parsed, "some-pubkey");
-  assert.deepEqual(payload, { proof: redeemProof(parsed.secret, "some-pubkey"), seat: "nik", pubkey: "some-pubkey" });
+  const payload = redeemPayload(parsed, "some-pubkey", "some-box-key");
+  assert.deepEqual(
+    payload,
+    { proof: redeemProof(parsed.secret, "some-pubkey"), seat: "nik", pubkey: "some-pubkey", box: "some-box-key" },
+  );
   assert.notEqual(
     payload.proof, redeemProof(parsed.secret, "a-different-pubkey"),
     "the proof is bound to the specific pubkey it was computed over",
+  );
+  // The proof stays over pubkey ONLY (task 11) -- carrying a box key never changes it, so an
+  // older relay's already-stored joins (minted before this field existed) still match unchanged.
+  assert.equal(
+    redeemPayload(parsed, "some-pubkey", "a-different-box-key").proof, payload.proof,
+    "the proof does not depend on the box key at all",
   );
 
   // Two mints for the same seat never share a secret -- each invite is its own one-time token.

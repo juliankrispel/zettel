@@ -382,9 +382,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       // comment there), rather than overwrite it with this round's own possibly-stale snapshot.
       const discardedSecrets: string[] = [];
       for (const entry of joins) {
-        const body = entry.body as { readonly proof?: unknown; readonly seat?: unknown; readonly pubkey?: unknown };
+        const body = entry.body as { readonly proof?: unknown; readonly seat?: unknown; readonly pubkey?: unknown; readonly box?: unknown };
         if (typeof body.proof !== "string" || typeof body.seat !== "string" || typeof body.pubkey !== "string") {
           continue; // a claim, not a truth (spec §6/§3) -- a malformed one is simply ignored
+        }
+        // TASK 11 (spec §5): a SEALED record's grant is a wrap -- `grantAtDoor` needs the
+        // joiner's OWN box public key (posted alongside the proof, `invite.ts`'s `redeemPayload`)
+        // to wrap the epochs to. Without one it would fall back to minting a LOCAL box for the
+        // grantee under THIS (the founder's) keystore -- a wrap the remote joiner can never
+        // open, since the matching private half lives only on the joiner's own machine
+        // (`identity-door.ts`'s own `box?` doc comment). Refused here, by name, rather than
+        // completing a countersign that admits a member who can never read a word.
+        if (cls.regime === "sealed" && typeof body.box !== "string") {
+          log(`countersign: ${body.seat} posted no box key -- skipping (a sealed record needs one to wrap epochs to; spec §5)`);
+          continue;
         }
         // KEY-BOUND MATCH (C1, final review). Before: the relay carried the raw one-time SECRET,
         // and a match was "same sha256(secret) AND same seat" -- but that box is served to
@@ -408,7 +419,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // needed.
         const result = grantAtDoor(
           { resolveDir: () => ({ dir: binding.dir }) }, keysRoot,
-        )({ record: binding.recordId, seat: cls.founder, grantee: body.seat, key: body.pubkey });
+        )({
+          record: binding.recordId, seat: cls.founder, grantee: body.seat, key: body.pubkey,
+          box: typeof body.box === "string" ? body.box : undefined,
+        });
         if (!result.ok) { log(`countersign: ${result.refusal}`); continue; }
 
         // SINGLE-USE: discard the stored secret so a second redemption of the same blob (a fresh

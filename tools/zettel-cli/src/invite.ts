@@ -124,11 +124,19 @@ export const parseInvite = (blob: string): InviteBlob => {
  * THEMSELVES, with their own key; it can never rebind the legitimate invitee's promised seat to
  * the attacker's key, because a proof recomputed over a DIFFERENT pubkey never matches the one
  * the honest invitee posted.
+ *
+ * `box` (task 11, spec §5): the invitee's own X25519 box public key, minted on the INVITEE's own
+ * host, alongside `pubkey`. Carried, never hashed — `proof` stays over `pubkey` ONLY, so a relay
+ * that stored an older join (minted before this field existed) still matches unchanged. Without
+ * it, the countersigner's `grantAtDoor` falls back to minting a LOCAL box for the grantee (a wrap
+ * the remote joiner can never open — `identity-door.ts`'s own `box?` doc comment); with it, the
+ * countersign wraps every epoch the founder holds to the joiner's REAL key, on the joiner's own
+ * machine.
  */
 export const redeemPayload = (
-  blob: InviteBlob, pubkey: string,
-): { readonly proof: string; readonly seat: string; readonly pubkey: string } =>
-  ({ proof: redeemProof(blob.secret, pubkey), seat: blob.seat, pubkey });
+  blob: InviteBlob, pubkey: string, box: string,
+): { readonly proof: string; readonly seat: string; readonly pubkey: string; readonly box: string } =>
+  ({ proof: redeemProof(blob.secret, pubkey), seat: blob.seat, pubkey, box });
 
 /**
  * A fresh, contained directory name under `heldRoot` for a joined record — mirrors custody.ts's
