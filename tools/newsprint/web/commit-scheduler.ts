@@ -66,7 +66,10 @@ export interface CommitScheduler {
 export const isBlockBoundary = (txn: Transaction): boolean =>
   txn.ops.some((op) => op.op === "splice" && (op.insert?.content ?? []).some((r) => r.kind === "marker"));
 
-export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitScheduler => {
+export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitScheduler & {
+  /** Permanently discard buffered edits when this tab can no longer write. */
+  stop(): void;
+} => {
   const idleMs = opts.idleMs ?? 500;
   const setTimer = opts.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
@@ -74,6 +77,7 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   let pending: Transaction[] = [];
   let timer: unknown = null;
   let composing = false;
+  let stopped = false;
 
   const clearPendingTimer = (): void => {
     if (timer !== null) {
@@ -108,6 +112,7 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   };
 
   const onCommit = (txn: Transaction, meta: { readonly origin: string }): void => {
+    if (stopped) return;
     // Non-"edit" origins (dispatch/undo/redo) are each a single, deliberate, discrete
     // action -- coalescing those would blur intent, not help. Flush whatever burst preceded
     // it FIRST so wire order matches local commit order, then send this one immediately.
@@ -129,6 +134,11 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   return {
     onCommit,
     flush,
+    stop() {
+      stopped = true;
+      clearPendingTimer();
+      pending = [];
+    },
     setComposing: (value: boolean): void => {
       composing = value;
       if (!value) flush();

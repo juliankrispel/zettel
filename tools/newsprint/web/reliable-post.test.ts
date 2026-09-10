@@ -49,3 +49,43 @@ test("flushForUnload stops at the first rejected beacon and keeps that write que
 
   expect(poster.pendingCount()).toBe(2);
 });
+
+test("412 reports stale once and stops queued, future, retry and unload writes", async () => {
+  const sent: string[] = [];
+  const stale: string[] = [];
+  const timers: (() => void)[] = [];
+  const beacons: string[] = [];
+  const poster = createReliablePoster({
+    butler: () => "https://example.test/record",
+    fetch: async (url) => { sent.push(String(url)); return new Response("fell behind", { status: 412 }); },
+    onStale: (reason) => stale.push(reason),
+    setTimer: (fn) => timers.push(fn),
+    sendBeacon: (url) => { beacons.push(url); return true; },
+  });
+  poster.post({ name: "julian.1-4.json", json: "one" });
+  poster.post({ name: "julian.5-8.json", json: "two" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(stale).toHaveLength(1);
+  expect(stale[0]).toContain("fell behind");
+  poster.post({ name: "julian.9-12.json", json: "three" });
+  timers.forEach((fn) => fn());
+  poster.flushForUnload();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent).toHaveLength(1);
+  expect(stale).toHaveLength(1);
+  expect(timers).toHaveLength(0);
+  expect(beacons).toHaveLength(0);
+});
+
+test("409 remains delivered and drains the following file", async () => {
+  const sent: string[] = [];
+  const poster = createReliablePoster({
+    butler: () => "https://example.test/record",
+    fetch: async (url) => { sent.push(String(url)); return new Response("", { status: 409 }); },
+  });
+  poster.post({ name: "julian.1.json", json: "one" });
+  poster.post({ name: "julian.2.json", json: "two" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent).toHaveLength(2);
+  expect(poster.pendingCount()).toBe(0);
+});

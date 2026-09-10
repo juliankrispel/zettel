@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "@zettel/collaboration";
-import type { Editor } from "@zettel/editor";
-import { doc, marker, pid, serialize, text, tx, spliceAt } from "@zettel/model";
+import { createEditor, type Editor } from "@zettel/editor";
+import { doc, marker, pid, serialize, text, tx, spliceAt, positionCount } from "@zettel/model";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
@@ -251,7 +251,7 @@ test("a later shelf reading supplies path and decorations, while arrivals invali
   shell?.destroy();
 });
 
-test("a stream interruption says it will retry and names the persistent seat-collision remedy", async () => {
+test("a stream interruption says it will retry and names the server remedy", async () => {
   const stream = new FakeEvents();
   await bootShell(() => () => fakeEditor(), {
     document,
@@ -263,7 +263,7 @@ test("a stream interruption says it will retry and names the persistent seat-col
   stream.emit("error");
   expect(document.getElementById("refusal")?.textContent).toContain("Live updates interrupted");
   expect(document.getElementById("refusal")?.textContent).toContain("Reconnecting automatically");
-  expect(document.getElementById("refusal")?.textContent).toContain("another tab");
+  expect(document.getElementById("refusal")?.textContent).toContain("record server");
 
   stream.emit("open");
   expect(document.getElementById("refusal")?.hidden).toBe(true);
@@ -464,4 +464,153 @@ test("working snapshots clear on disconnect and cannot leak across record naviga
   expect(onWorking).toHaveBeenLastCalledWith([claim]);
   shell!.destroy();
   expect(onWorking).toHaveBeenLastCalledWith([]);
+});
+
+
+const editableMount = (session: EditorMountSession): EditorMount => (record, host, callbacks) => {
+  const editor = createEditor({ agent: session.agent, alloc: session.alloc, doc: record }).mount(host);
+  editor.onCommit(callbacks.onCommit);
+  return editor;
+};
+
+const typeIntoEditor = (data: string): void => {
+  const host = document.getElementById("editor")!;
+  const text = host.querySelector("h1")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+};
+
+test("the browser stream explicitly opts into shared claims", async () => {
+  const openEventSource = vi.fn((_url: string) => new FakeEvents());
+  const shell = await bootShell(editableMount, {
+    document, url: new URL("https://example.test/notes/demo/?as=julian"), fetch: network(), openEventSource,
+  });
+  try {
+    const url = new URL(openEventSource.mock.calls[0]![0]!);
+    expect(url.searchParams.get("as")).toBe("julian");
+    expect(url.searchParams.get("shared")).toBe("1");
+  } finally { shell!.destroy(); }
+});
+
+test("a stale write freezes editing and composers, names the loss, and keeps reading", async () => {
+  const stream = new FakeEvents();
+  const fallback = network();
+  let posts = 0;
+  let peerFiles: { name: string; content: unknown }[] = [];
+  const doFetch: typeof fetch = async (input, init) => {
+    if (String(input).includes("/txn?")) { posts++; return new Response("stale", { status: 412 }); }
+    if (String(input).endsWith("/txns")) return json({ txns: peerFiles });
+    return fallback(input, init);
+  };
+  const composer = document.createElement("div");
+  composer.id = "zoom-composer";
+  composer.innerHTML = '<textarea></textarea><button>Send</button>';
+  document.body.append(composer);
+  const margin = document.getElementById("margin")!;
+  margin.innerHTML = '<p>Conversation reading</p><textarea></textarea><button>Send</button>';
+  const shell = await bootShell(editableMount, {
+    document, url: new URL("https://example.test/notes/demo/?as=julian"), fetch: doFetch, openEventSource: () => stream,
+  });
+  try {
+    stream.emit("open");
+    typeIntoEditor("unsaved");
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.waitFor(() => expect(document.getElementById("editor")!.hasAttribute("contenteditable")).toBe(false));
+    expect(composer.inert).toBe(true);
+    expect(margin.inert).not.toBe(true); // read-only conversation prose stays accessible
+    expect(margin.querySelector("button")!.inert).toBe(true);
+    expect(document.getElementById("refusal")!.textContent).toBe(
+      "This tab fell behind — Another tab (or the CLI) wrote as julian first. The last burst typed here was not saved. Reload to keep writing.",
+    );
+    expect(stream.closed).toBe(false);
+    typeIntoEditor("blocked");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(posts).toBe(1);
+    const peer = new Client("peer", base);
+    const file = peer.edit((d, a) => tx({ agent: "peer", origin: "test" }, spliceAt(d, positionCount(d), 0, [text(a.alloc(4)[0]!, "live")])), "test");
+    peerFiles = [{ name: file.name, content: JSON.parse(file.json) }];
+    stream.emit("txn");
+    await vi.waitFor(() => expect(document.getElementById("editor")!.textContent).toContain("live"));
+    stream.emit("error");
+    stream.emit("open");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.getElementById("editor")!.hasAttribute("contenteditable")).toBe(false);
+    expect(document.getElementById("refusal")!.textContent).toContain("This tab fell behind");
+  } finally { shell!.destroy(); }
+});
+
+for (const wake of ["reconnect", "visible"] as const) {
+  test(`${wake} holds input until the delayed catch-up has integrated same-seat counters`, async () => {
+    const stream = new FakeEvents();
+    const fallback = network();
+    const answers: ((response: Response) => void)[] = [];
+    const posts: string[] = [];
+    const doFetch: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/txns")) return new Promise<Response>((resolve) => answers.push(resolve));
+      if (String(input).includes("/txn?")) posts.push(String(init!.body));
+      return fallback(input, init);
+    };
+    const shell = await bootShell(editableMount, {
+      document, url: new URL("https://example.test/notes/demo/?as=julian"), fetch: doFetch, openEventSource: () => stream,
+    });
+    try {
+      stream.emit("open");
+      expect(answers).toHaveLength(0); // first open is not a reconnect
+      if (wake === "reconnect") { stream.emit("error"); stream.emit("open"); }
+      else {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+      expect(document.getElementById("editor")!.hasAttribute("contenteditable")).toBe(false);
+      const before = shell!.client.files().length;
+      typeIntoEditor("blocked");
+      window.dispatchEvent(new Event("pagehide"));
+      expect(posts).toEqual([]);
+      expect(shell!.client.files()).toHaveLength(before);
+      expect(document.getElementById("editor")!.textContent).not.toContain("blocked");
+      const peer = new Client("julian", base);
+      const file = peer.edit((d, a) => tx({ agent: "julian", origin: "test" }, spliceAt(d, positionCount(d), 0, [text(a.alloc(4)[0]!, "peer")])), "test");
+      expect(answers).toHaveLength(1);
+      answers[0]!(json({ txns: [{ name: file.name, content: JSON.parse(file.json) }] }));
+      await vi.waitFor(() => expect(document.getElementById("editor")!.hasAttribute("contenteditable")).toBe(true));
+      expect(document.getElementById("editor")!.textContent).toContain("peer");
+      expect(document.getElementById("refusal")!.hidden).toBe(true);
+      typeIntoEditor("saved");
+      window.dispatchEvent(new Event("pagehide"));
+      await vi.waitFor(() => expect(posts).toHaveLength(1));
+      expect(JSON.parse(posts[0]!).range).not.toEqual(JSON.parse(file.json).range);
+    } finally { vi.restoreAllMocks(); shell!.destroy(); }
+  });
+}
+
+test("overlapping catch-ups cannot reopen a newer hold, and a failure stays read-only until a successful retry", async () => {
+  const stream = new FakeEvents();
+  const fallback = network();
+  const answers: ((response: Response) => void)[] = [];
+  const shell = await bootShell(editableMount, {
+    document, url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: async (input, init) => String(input).endsWith("/txns")
+      ? new Promise<Response>((resolve) => answers.push(resolve)) : fallback(input, init),
+    openEventSource: () => stream,
+  });
+  const host = document.getElementById("editor")!;
+  try {
+    stream.emit("open");
+    stream.emit("open");
+    stream.emit("open");
+    expect(answers).toHaveLength(2);
+    answers[0]!(json({ txns: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.hasAttribute("contenteditable")).toBe(false);
+    answers[1]!(json({}, 503));
+    await vi.waitFor(() => expect(document.getElementById("refusal")!.textContent).toContain("Live updates stopped"));
+    expect(host.hasAttribute("contenteditable")).toBe(false);
+    stream.emit("open");
+    answers[2]!(json({ txns: [] }));
+    await vi.waitFor(() => expect(host.hasAttribute("contenteditable")).toBe(true));
+  } finally { shell!.destroy(); }
 });

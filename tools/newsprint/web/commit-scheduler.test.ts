@@ -267,3 +267,24 @@ test("Gate 5: a dispatch-origin commit posts AFTER the typing burst it followed"
   expect(scheduler.pendingCount()).toBe(0);
   expect(materialize(e.doc)).toBe(" abcZ");
 });
+
+test("stopping a scheduler drops the pending burst and refuses every later commit or flush", () => {
+  const clock = fakeClock();
+  const posted: unknown[] = [];
+  const scheduler = createCommitScheduler({
+    commitLocal: () => { throw new Error("stopped scheduler minted a file"); },
+    post: (file) => posted.push(file),
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  const txn = tx({ agent: "julian", origin: "edit" });
+  scheduler.onCommit(txn, { origin: "edit" });
+  expect(scheduler.pendingCount()).toBe(1);
+  scheduler.stop();
+  scheduler.onCommit(txn, { origin: "dispatch" });
+  scheduler.onCommit(txn, { origin: "edit" });
+  scheduler.setComposing(false);
+  scheduler.flush();
+  expect(scheduler.pendingCount()).toBe(0);
+  expect(posted).toEqual([]);
+});

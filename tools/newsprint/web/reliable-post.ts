@@ -22,6 +22,7 @@ export interface ReliablePostOptions {
   readonly setTimer?: (fn: () => void, ms: number) => unknown;
   readonly onFailing?: (reason: string, pendingCount: number) => void;
   readonly onHealthy?: () => void;
+  readonly onStale?: (reason: string) => void;
 }
 
 export interface ReliablePoster {
@@ -50,9 +51,10 @@ export const createReliablePoster = (opts: ReliablePostOptions): ReliablePoster 
 
   const undelivered: Queued[] = [];
   let draining = false;
+  let stale = false;
   let retryTimer: unknown = null;
 
-  const send = async (queued: Queued): Promise<{ ok: true } | { ok: false; reason: string }> => {
+  const send = async (queued: Queued): Promise<{ ok: true } | { ok: false; reason: string; stale?: boolean }> => {
     let res: Response;
     try {
       res = await fetchImpl(queued.url, { method: "POST", body: queued.file.json });
@@ -65,16 +67,21 @@ export const createReliablePoster = (opts: ReliablePostOptions): ReliablePoster 
     }
     if (res.ok || res.status === 409) return { ok: true };
     const detail = await res.text().catch(() => "");
-    return { ok: false, reason: `the record server refused this write (${res.status}${detail ? `: ${detail.slice(0, 200)}` : ""})` };
+    return { ok: false, stale: res.status === 412, reason: `the record server refused this write (${res.status}${detail ? `: ${detail.slice(0, 200)}` : ""})` };
   };
 
   const drain = async (): Promise<void> => {
-    if (draining) return;
+    if (draining || stale) return;
     draining = true;
     try {
       while (undelivered.length > 0) {
         const result = await send(undelivered[0]!);
         if (!result.ok) {
+          if (result.stale) {
+            stale = true;
+            opts.onStale?.(result.reason);
+            return;
+          }
           opts.onFailing?.(result.reason, undelivered.length);
           if (retryTimer === null) retryTimer = setTimer(() => { retryTimer = null; void drain(); }, 2000);
           return;
@@ -94,6 +101,7 @@ export const createReliablePoster = (opts: ReliablePostOptions): ReliablePoster 
       void drain();
     },
     flushForUnload() {
+      if (stale) return;
       const beacon = opts.sendBeacon ?? globalThis.navigator?.sendBeacon?.bind(globalThis.navigator);
       if (!beacon) return;
       while (undelivered.length > 0) {

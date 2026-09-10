@@ -66,12 +66,7 @@ export interface ShellBootOptions {
   /**
    * Who else is in this record right now, as the butler's roster reports it.
    *
-   * ADDITIVE, AND OPTIONAL, BECAUSE THE SEAT IS SINGLE-OCCUPANCY. The butler refuses a second
-   * connection claiming the same seat, so a surface that wants presence cannot open its own
-   * `EventSource` beside this one -- it would be fighting its own boot for the seat. The stream
-   * this function already owns is the only place the roster can be read, which is why the hook
-   * lives here rather than in the page that wants it. A caller that passes nothing sees no
-   * change: the listener below is registered either way and its callback short-circuits.
+   * Read from the stream this boot already owns; a presence consumer needs no second claim.
    */
   readonly onPresence?: (seats: readonly PresenceSeat[]) => void;
   /**
@@ -152,7 +147,8 @@ export const bootShell = async (
   const connectionText = page.getElementById("connection-text")!;
   const editorHost = page.getElementById("editor")!;
   const bootStatus = page.getElementById("boot-status")!;
-  let noticeOwner: "connection" | "write" | "action" | null = null;
+  let noticeOwner: "connection" | "write" | "action" | "stale" | null = null;
+  let stale = false;
 
   const setConnection = (state: "connecting" | "connected" | "degraded", words: string): void => {
     connection.dataset["state"] = state;
@@ -165,6 +161,7 @@ export const bootShell = async (
     connectionText.textContent = words;
   };
   const showNotice = (reason: string, label: string, owner: typeof noticeOwner): void => {
+    if (stale && owner !== "stale") return;
     renderStatusNotice(refusal, { label, detail: reason });
     noticeOwner = owner;
   };
@@ -288,6 +285,7 @@ export const bootShell = async (
     readonly editor: Editor;
     readonly links: ShellLinks;
     flush(): void;
+    freeze(): void;
     close(): void;
   }
   let session: RecordSession | null = null;
@@ -345,6 +343,15 @@ export const bootShell = async (
       );
       setConnection("degraded", reason);
     },
+    onStale: () => {
+      stale = true;
+      session?.freeze();
+      showNotice(
+        `Another tab (or the CLI) wrote as ${seat} first. The last burst typed here was not saved. Reload to keep writing.`,
+        "This tab fell behind",
+        "stale",
+      );
+    },
     onHealthy: () => {
       if (!writeFailure) return;
       writeFailure = false;
@@ -366,6 +373,7 @@ export const bootShell = async (
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
     paintSealedAbsences(editorHost, files);
+    let held = false;
     const scheduler = createCommitScheduler({
       commitLocal: timestampedCommitLocal((txn, door, time) => client.commitLocal(txn, door, time)),
       post: poster.post,
@@ -381,7 +389,7 @@ export const bootShell = async (
     let editor: Editor;
     try {
       editor = mount(client.doc, editorHost, {
-        onCommit: scheduler.onCommit,
+        onCommit: (txn, meta) => { if (!held && !stale) scheduler.onCommit(txn, meta); },
         onPassageArrival: (handle, source) => {
           if (source === "in-page-link") passageHash.followLink(handle);
           else showPassage(handle);
@@ -421,15 +429,56 @@ export const bootShell = async (
       invalidateShelf: () => opts.shelf?.invalidate(),
       anchorPreview: opts.anchorPreview,
     });
+    // Inert disables composers and action controls without tearing down their live reading.
+    const writingControls = '#margin textarea, #margin input, #margin button, #zoom-composer, .zoom-float, .zoom-decision button, .zoom-foot-resolve, .shell-block-plus, .shell-block-menu, [role="toolbar"]';
+    const inertBefore = new Map<HTMLElement, boolean>();
+    const editableBefore = new Map<HTMLElement, string>();
+    const restoreInput = (): void => {
+      for (const [element, value] of editableBefore) element.setAttribute("contenteditable", value);
+      for (const [element, value] of inertBefore) element.inert = value;
+      editableBefore.clear();
+      inertBefore.clear();
+    };
+    const holdInput = (): void => {
+      held = true;
+      for (const element of [editorHost, ...editorHost.querySelectorAll<HTMLElement>("[contenteditable]")]) {
+        const value = element.getAttribute("contenteditable");
+        if (value !== null) {
+          if (!editableBefore.has(element)) editableBefore.set(element, value);
+          element.removeAttribute("contenteditable");
+        }
+      }
+      for (const element of page.querySelectorAll<HTMLElement>(writingControls)) {
+        if (!inertBefore.has(element)) inertBefore.set(element, element.inert);
+        if (!element.inert) element.inert = true;
+      }
+    };
+    // Removing contenteditable alone does not disable the editor's keydown/beforeinput
+    // listeners (including undo and synthetic input). Capture before any writer sees them.
+    const blockInput = (event: Event): void => {
+      if ((!held && !stale) || !(event.target instanceof win.Element)) return;
+      if (!event.target.closest(`#editor, ${writingControls}`)) return;
+      if (event instanceof win.KeyboardEvent &&
+        (["Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)
+          || ((event.metaKey || event.ctrlKey) && ["a", "c"].includes(event.key.toLowerCase())))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const inputEvents = ["beforeinput", "keydown", "paste", "cut", "drop", "compositionstart", "compositionend"];
+    for (const type of inputEvents) page.addEventListener(type, blockInput, true);
+    const inputObserver = new win.MutationObserver(() => { if (held || stale) holdInput(); });
+    inputObserver.observe(page.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["contenteditable", "inert"] });
+    const freeze = (): void => { scheduler.stop(); holdInput(); };
+    if (stale) freeze();
     const live = createLiveSync({ editor, client, scheduler });
-    const onCompositionStart = (): void => { scheduler.setComposing(true); };
+    const onCompositionStart = (): void => { if (!stale) scheduler.setComposing(true); };
     const onCompositionEnd = (): void => {
       scheduler.setComposing(false);
       live.compositionEnded();
     };
     editorHost.addEventListener("compositionstart", onCompositionStart);
     editorHost.addEventListener("compositionend", onCompositionEnd);
-    const refresh = async (): Promise<void> => {
+    const refresh = async (): Promise<boolean> => {
       try {
         const response = await doFetch(`${recordBase}/txns`);
         if (!response.ok) throw new Error(`${recordBase}/txns answered ${response.status}`);
@@ -439,20 +488,38 @@ export const bootShell = async (
         const fresh = asFiles(body.txns as { name: string; content: unknown }[])
           .filter((file) => !known.has(file.name))
           .sort(compareOrder);
-        if (fresh.length === 0 || mine !== generation) return;
-        if (!client.integrate(fresh)) return;
+        if (mine !== generation) return false;
+        if (fresh.length === 0 || !client.integrate(fresh)) return true;
         paintSealedAbsences(editorHost, client.files());
         editor.observeIds(fresh.map((file) => txnOf(clearEnvelopeOf(parseAnyTxn(file.json)))), { resolveAgainst: client.doc });
         live.boundary.peerArrived();
+        return true;
       } catch (error) {
         if (mine === generation) refuse(messageOf(error), "Live updates stopped");
+        return false;
       }
     };
+    let catchUp = 0;
+    const holdUntilCaughtUp = async (): Promise<void> => {
+      const attempt = ++catchUp;
+      holdInput();
+      if (await refresh() && attempt === catchUp && mine === generation && !stale) {
+        held = false;
+        restoreInput();
+      }
+    };
+    const onVisible = (): void => {
+      if (page.visibilityState === "visible") void holdUntilCaughtUp();
+    };
+    page.addEventListener("visibilitychange", onVisible);
+    let opened = false;
     let stream: ShellEventSource | null = null;
     try {
-      stream = openEventSource(`${recordBase}/events?${new URLSearchParams({ as: seat })}`);
+      stream = openEventSource(`${recordBase}/events?${new URLSearchParams({ as: seat, shared: "1" })}`);
       stream.addEventListener("open", () => {
         if (mine !== generation) return;
+        if (opened) void holdUntilCaughtUp();
+        opened = true;
         setConnection("connected", "Connected to the record.");
         if (noticeOwner === "connection") {
           renderStatusNotice(refusal, null);
@@ -463,7 +530,7 @@ export const bootShell = async (
         if (mine !== generation) return;
         opts.onWorking?.([]);
         refuse(
-          "Reconnecting automatically. If this persists, another tab may already be using this seat; close it and reload.",
+          "Reconnecting automatically. If this persists, check that the record server is reachable.",
           "Live updates interrupted",
         );
       });
@@ -494,6 +561,7 @@ export const bootShell = async (
       client,
       editor,
       links,
+      freeze,
       flush() {
         scheduler.flush();
       },
@@ -501,6 +569,11 @@ export const bootShell = async (
         if (closed) return;
         closed = true;
         scheduler.setComposing(false);
+        scheduler.stop();
+        inputObserver.disconnect();
+        page.removeEventListener("visibilitychange", onVisible);
+        for (const type of inputEvents) page.removeEventListener(type, blockInput, true);
+        restoreInput();
         stream?.close();
         opts.onWorking?.([]);
         editorHost.removeEventListener("compositionstart", onCompositionStart);
