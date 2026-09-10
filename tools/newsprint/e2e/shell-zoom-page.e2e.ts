@@ -2093,12 +2093,25 @@ for (const destination of ["conversation", "passage"] as const) {
         await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.at(-1)!.finish());
         await expect(page.locator("#editor")).toBeVisible();
         await expect(page.locator(".zoom-convo-passage")).toHaveCount(0);
-        await page.evaluate(() => window.scrollTo(0, 900));
-        await expect.poll(() => page.evaluate(() => {
+        // PINNED MEANS A CONSTANT OFFSET, NOT A ZERO ONE. This used to assert the mark sat flush
+        // with the slot's top, which was true only while the aperture cropped to the passage
+        // alone. It now keeps a line of context above (0.101.0), so the mark sits one context line
+        // down -- measured 30.29px on this fixture, which is a 27.5px line at the 1.1 scale. The
+        // claim the old assertion was really making is that scrolling the conversation does not
+        // move the passage, and that is what is asserted now: the same offset either side of a
+        // 900px scroll, and an offset no larger than the context band allows.
+        const pinOffset = () => page.evaluate(() => {
           const mark = document.querySelector("#editor .zthread")!.getBoundingClientRect();
           const slot = document.querySelector(".zoom-convo-head")!.getBoundingClientRect();
-          return Math.abs(mark.top - slot.top);
-        })).toBeLessThan(1);
+          return mark.top - slot.top;
+        });
+        const before = await pinOffset();
+        expect(before, "the passage sits in the slot, below at most one context line").toBeGreaterThanOrEqual(-1);
+        expect(before, "and never more than the 32px context cap at the 1.1 scale below it").toBeLessThan(36);
+        await page.evaluate(() => window.scrollTo(0, 900));
+        await expect.poll(async () => Math.abs((await pinOffset()) - before), {
+          message: "scrolling the conversation must not move the passage in its window",
+        }).toBeLessThan(1);
         expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
         await page.screenshot({ path: info.outputPath("aperture-pinned.png") });
         await page.keyboard.press("Escape");

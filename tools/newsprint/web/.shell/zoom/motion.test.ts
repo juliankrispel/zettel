@@ -259,6 +259,11 @@ test("nothing in zoom.css spends time it did not get from a token", () => {
 
   for (const property of ["transition", "animation"]) {
     for (const [, value] of code.matchAll(new RegExp(`\\b${property}:\\s*([^;]+);`, "g"))) {
+      // `none` is the one value that passes without a token, and it is not a loophole: it spends
+      // no time at all, which is what this gate is really about. The aperture needs it -- while the
+      // window is up, the mark's ground must NOT run its own --tint transition, or it fights the
+      // aperture's fade of the same property and the ground lands somewhere neither chose.
+      if (value?.trim() === "none") continue;
       expect(value, `every ${property} must name a duration token`)
         .toMatch(/var\(--(travel|settle|tint)\)/);
     }

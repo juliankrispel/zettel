@@ -237,7 +237,12 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
         });
       } else if (direction === "out" && outgoing !== null && !still()) {
         if (from?.kind === "conversation" || from?.kind === "passage") subject(from);
-        editor.inert = true;
+        // NOT INERT ON THE WAY BACK. `release()` at the top of this render already made the
+        // document live again, and re-arming it here made every click in the climb's 200ms land on
+        // nothing -- a reader who presses Escape and immediately clicks a mark had the click
+        // swallowed. Inert exists to stop editing THROUGH the aperture while the window is up; the
+        // climb is the document returning, and it should answer the pointer the whole way. Hit
+        // testing follows the transform, so a click during the reverse lands where it looks.
         editor.style.transformOrigin = "left top";
         frame = win.requestAnimationFrame(() => {
           const target = editor.getBoundingClientRect();
