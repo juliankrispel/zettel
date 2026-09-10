@@ -276,10 +276,10 @@ const INERT_HOSTS = [
   "#go-back", "#seat", "#connection", "#birth-receipt",
 ] as const;
 
-/** Classic surfaces that do not exist on this page at all — not hidden, not stubbed: absent. */
+/** Classic chrome is absent; reply selection tools must be closed on the reading page at rest. */
 const ABSENT_SURFACES = [
   "#masthead", "#minimap", "#pane", "#document-region", "#loud-chrome", "#settings",
-  ".floating-toolbar",
+  ".floating-toolbar.is-open",
 ] as const;
 
 test("?view=zoom lands on the reading page: crumb, marks, and no chrome around them", async ({ page }, info) => {
@@ -570,7 +570,7 @@ test("a conversation with turns from two seats renders both, every turn names it
 // composer beside it is asserted to say nothing about the debt, which is the half that keeps the
 // sentence in exactly one place.
 //
-// (3) SEND, AND THE CARET. Enter mints a real reply into a real record over HTTP; and a draft that
+// (3) SEND, AND THE CARET. Cmd/Ctrl+Enter mints a real reply into a real record over HTTP; and a draft that
 // survived a dismissal must come back with its caret at the end -- the half of draft safety that
 // an `input.value` assertion cannot see (the same weaker-gate trap Task 2 already hit once).
 test("the composer answers the open conversation: the owed label, a sent reply, and the Escape handshake", async ({ page }, info) => {
@@ -613,11 +613,11 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     await expect(page.locator(".zoom-composer-owed")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("zoom-composer-owed.png") });
 
-    // SEND. Enter, no button, no Shift+Enter newline -- the field is one row.
+    // SEND. Cmd/Ctrl+Enter sends; plain Enter belongs to the editor.
     const before = txnNames(session.rec);
     const REPLY = "It reads well enough to me.";
     await typeInComposer(page, REPLY);
-    await field.press("Enter");
+    await field.press("ControlOrMeta+Enter");
 
     await expect(body.locator(".zoom-turn")).toHaveCount(3);
     await expect(body.locator(".zoom-turn").nth(2)).toContainText(REPLY);
@@ -1525,7 +1525,7 @@ test("a branch: the reply count opens the turn, the head is that turn, and Escap
     // leave the page and come back.
     await page.locator("#zoom-composer .zoom-composer-input").click();
     await page.keyboard.type("A reply from inside the branch.");
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     await expect(conversation).toContainText("A reply from inside the branch.");
     await expect.poll(() => {
       const run = zettel(["read", session.rec, "--comments"], session.home);
@@ -1864,7 +1864,7 @@ test("Reply on a turn targets the composer there, and sending makes a branch", a
     const before = txnNames(session.rec);
     const BRANCHED = "Only after a meal, surely?";
     await page.keyboard.type(BRANCHED);
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
 
     // THE RECORD HOLDS THE EDGE. `--comments` prints `in-reply-to` for a branch member; a reply
     // that went top-level instead would still be in the record and still render on this page.
@@ -2304,3 +2304,93 @@ test("Staff opens from the reading page with the reader's seat, and its way back
     await expect(page.locator("#zoom-frame")).toBeVisible();
   } finally { await session.stop(); }
 });
+
+// Browser-only gates: real geometry, native Enter/beforeinput, and focus in the shared URL form.
+test("reply selection tools float over the draft, preserve a link, and Cmd/Ctrl+Enter sends", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-reply-toolbar-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    const prose = "A passage to answer with formatting.";
+    append(session, prose);
+    const thread = comment(session, handleFor(session, prose), "A question.");
+    replyAs(session, "nik", thread, "A known mention seat.");
+    await zoomReady(page, session);
+    await clickDoor(page);
+    const field = page.locator(".zoom-composer-input");
+    await expect(page.locator(".zoom-composer-bar")).toHaveCount(0);
+    await expect(page.locator(".zoom-composer-hint")).toHaveText("⌘Enter to send");
+    await field.click();
+    await page.keyboard.type("read the spec");
+    await field.press("ControlOrMeta+A");
+    const toolbar = page.getByRole("toolbar", { name: "Selection tools" });
+    await expect(toolbar).toBeVisible();
+    const geometry = await toolbar.evaluate((el) => {
+      const bar = el.getBoundingClientRect();
+      const selection = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+      return { dx: (bar.left + bar.right - selection.left - selection.right) / 2,
+        gap: selection.top - bar.bottom };
+    });
+    expect(Math.abs(geometry.dx)).toBeLessThan(3);
+    expect(geometry.gap).toBeGreaterThanOrEqual(0);
+    expect(geometry.gap).toBeLessThan(20);
+    await toolbar.getByRole("button", { name: "Bold", exact: true }).click();
+    await toolbar.getByRole("button", { name: "Edit link", exact: true }).click();
+    const url = page.getByRole("textbox", { name: "Link URL" });
+    await expect(url).toBeFocused();
+    await url.fill("https://example.test/spec");
+    await url.press("Enter");
+    await expect(field.locator('a[href="https://example.test/spec"]')).toHaveText("read the spec");
+    await field.press("ArrowRight");
+    await field.press("Enter");
+    await page.keyboard.type("Second paragraph @ni", { delay: 20 });
+    await expect(page.locator(".zoom-mention-menu")).toBeVisible();
+    const before = txnNames(session.rec);
+    await field.press("Enter"); // completion, never Send
+    await expect(field).toContainText("@nik ");
+    expect(txnNames(session.rec)).toEqual(before);
+    await field.press("ControlOrMeta+Enter");
+    await expect(field).toHaveText("");
+    await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(before.length);
+    await page.reload();
+    const reply = page.locator("#zoom-convo-body .zoom-turn").last();
+    await expect(reply.locator('a[href="https://example.test/spec"]')).toHaveText("read the spec");
+    await expect(reply.locator("strong, b").first()).toContainText("read the spec");
+    await expect(reply).toContainText("Second paragraph");
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+for (const [trigger, selector] of [["- ", "ul li"], ["1. ", "ol li"], ["> ", "blockquote"], ["```", "pre"]] as const) {
+  test(`reply Markdown ${JSON.stringify(trigger)} and plain Enter survive Send and reload`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-reply-markdown-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      const prose = "A passage to answer with blocks.";
+      append(session, prose);
+      comment(session, handleFor(session, prose), "A question.");
+      await zoomReady(page, session);
+      await clickDoor(page);
+      const field = page.locator(".zoom-composer-input");
+      await field.click();
+      await page.keyboard.type(trigger, { delay: 20 });
+      if (trigger === "```") await field.press("Enter");
+      await page.keyboard.type("first");
+      await expect(field.locator(selector).first()).toContainText("first");
+      const before = txnNames(session.rec);
+      await field.press("Enter");
+      await page.keyboard.type("second");
+      expect(txnNames(session.rec)).toEqual(before);
+      if (trigger === "```") await expect(field.locator("pre")).toHaveText("first\nsecond");
+      else await expect(field.locator(selector)).toHaveCount(2);
+      await field.press("ControlOrMeta+Enter");
+      await expect(field).toHaveText("");
+      await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(before.length);
+      await page.reload();
+      const reply = page.locator("#zoom-convo-body .zoom-turn").last();
+      await expect(reply).toContainText("first");
+      await expect(reply).toContainText("second");
+      await expect(reply.locator(selector).first()).toContainText("first");
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}

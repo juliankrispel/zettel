@@ -1075,72 +1075,11 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   text-underline-position: from-font;
 }
 
-/* ---- the bar: B I link @ … Enter to send (board 2B8-0, node 2CY-0) ---- */
-
-.zoom-composer-bar {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.zoom-composer-mark {
-  flex: 0 0 auto;
-  border: 0;
-  border-radius: var(--radius-sheet);
-  padding: 0;
-  background: none;
-  color: var(--ink-soft);
-  font: 12.5px/16px var(--font-talk);
-  cursor: pointer;
-}
-
-.zoom-composer-mark[data-mark="bold"] { font-weight: 700; }
-.zoom-composer-mark[data-mark="italic"] { font-style: italic; }
-.zoom-composer-mark[data-mark="link"] {
-  text-decoration: underline 1px;
-  text-underline-position: from-font;
-}
-
-/*
- * ON IS --ink, NOT A FILL. The bar sits on a --paper-soft sheet a few pixels from the prose; a
- * pressed button wearing a background would be the loudest thing on a page whose whole argument is
- * that nothing competes with the text. Ink weight is enough to read as "this word is bold".
- */
-.zoom-composer-mark[data-on="true"] { color: var(--ink-strong); }
-
-.zoom-composer-mark:hover { color: var(--ink); }
-
-.zoom-composer-mark:focus-visible {
-  outline: 2px solid var(--action);
-  outline-offset: 2px;
-}
-
-.zoom-composer-spacer { flex: 1 1 0%; }
-
 .zoom-composer-hint {
-  flex: 0 0 auto;
+  display: block;
+  text-align: right;
   color: var(--ink-muted);
   font: 11px/14px var(--font-talk);
-}
-
-/*
- * THE URL FIELD, and it lives IN the bar rather than floating over the text. Revealed only by the
- * link button, over a selection that exists -- a link with nothing to wrap is refused rather than
- * asked about.
- */
-.zoom-composer-url {
-  flex: 1 1 0%;
-  min-width: 0;
-  box-sizing: border-box;
-  border: 0;
-  border-bottom: 1px solid var(--hairline);
-  /* --radius-paper is 0px, and naming it is how the contract's "every radius is a token" rule
-     stays a rule rather than a rule with one literal exception. */
-  border-radius: var(--radius-paper);
-  padding: 0 2px;
-  background: none;
-  color: var(--ink);
-  font: 12.5px/16px var(--font-talk);
 }
 
 /* ---- the @ menu ---- */

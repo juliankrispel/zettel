@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { doc, marker, pid, positionCount, serialize, spliceAt, text } from "@zettel/model";
+import { createAllocator, doc, marker, pid, positionCount, serialize, spliceAt, text } from "@zettel/model";
 import type { Allocator } from "@zettel/model";
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock, readThreads } from "@zettel/marginalia";
@@ -66,6 +66,7 @@ const setup = () => {
   } as unknown as Editor;
   const comments: { from: number; to: number }[] = [];
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host,
     editor: () => editor,
@@ -195,6 +196,7 @@ test("formatting buttons expose and refresh the current selection state", async 
   editor.selectAll();
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -270,6 +272,7 @@ test("todo button turns a multi-block selection into task list items", () => {
   sel.addRange(range);
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -312,6 +315,7 @@ test("Collapse selection wraps the selected blocks in one details block", () => 
   sel.addRange(range);
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -365,6 +369,7 @@ test("link editor preserves the document selection while its input is focused", 
   editor.selectAll();
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -405,6 +410,7 @@ test("editor links reveal their preview without opening, while the preview URL r
   editor.link("https://example.com/initial");
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -474,6 +480,7 @@ test("a blocked link can be previewed for editing but cannot be opened", () => {
   editor.link("javascript:alert(1)");
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -558,6 +565,7 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
 
   let mintedHandle: string | null = null;
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
@@ -593,6 +601,7 @@ test("a nested-host selection keeps formatting tools but omits the root-only com
   const host = bareHost();
   selectText(host, rect(100, 100, 80, 16));
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host,
     editor: () => null,
@@ -609,6 +618,7 @@ test("a nested-host selection keeps formatting tools but omits the root-only com
 
 test("a reply toolbar offers no headings and no comment button, but the record's five block kinds", () => {
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: REPLY_FEATURES,
     host: bareHost(),
     editor: () => null,
@@ -637,6 +647,7 @@ test("a reply toolbar offers no headings and no comment button, but the record's
 
 test("a document toolbar keeps headings and the comment button", () => {
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: DOCUMENT_FEATURES,
     host: bareHost(),
     editor: () => null,
@@ -655,6 +666,7 @@ test("a document toolbar keeps headings and the comment button", () => {
 // PIN 2, the stamp is WRITTEN. Task 1's surfaces.test.ts proved surfaceAt can READ one.
 test("the shell is stamped with the surface id it serves", () => {
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: REPLY_FEATURES,
     surfaceId: "surface-7",
     host: bareHost(),
@@ -677,6 +689,7 @@ test("a chord issued with focus in the link input resolves to the stamped surfac
   const host = bareHost();
   const handle = registerSurface({ host, editor: () => null, features: REPLY_FEATURES });
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: REPLY_FEATURES,
     surfaceId: handle.id,
     host,
@@ -713,6 +726,7 @@ test("the shell is a direct child of body, whatever the host is nested in", () =
   document.body.append(outer);
 
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: REPLY_FEATURES,
     host,
     editor: () => null,
@@ -727,6 +741,7 @@ test("the shell is a direct child of body, whatever the host is nested in", () =
 
 test("detach removes the shell", () => {
   const detach = attachFloatingToolbar({
+    alloc: createAllocator("toolbar-test", 10000),
     features: REPLY_FEATURES,
     host: bareHost(),
     editor: () => null,

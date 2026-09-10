@@ -26,12 +26,14 @@
     <!--
       THREE STYLESHEETS, AND THE ABSENCES ARE THE POINT. `shell.css` lays out a masthead, a document
       column beside a margin, and a minimap lane; this page has none of those, and linking it would
-      lay out furniture that is not here. `toolbar.css`, `minimap.css` and `margin.css` dress
+      lay out furniture that is not here. `minimap.css` and `margin.css` dress
       surfaces this page does not build. `zoom.css` is injected by the bundle, not linked here, in
       the same shape `changes.css` and `suggestions.css` already use.
     -->
     <link rel="stylesheet" href="../tokens.css">
     <link rel="stylesheet" href="../document.css">
+    <!-- Reply selections use the shared floating toolbar. -->
+    <link rel="stylesheet" href="../toolbar.css">
   </head>
   <body>
     <!--

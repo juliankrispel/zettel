@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.107.0
+
+- **Reply formatting follows the selection.** The reading page's reply composer uses the shared
+  floating toolbar with all six reply marks and five block kinds, including numbered lists.
+  Its Markdown block triggers now work too; the static formatting bar is gone.
+- **Cmd/Ctrl+Enter sends replies in both composers.** Plain Enter in the reading page's reply
+  composer now continues the draft, matching the classic composer. Enter still picks an open mention.
+
 ## 0.106.5
 
 - **Fixed: Staff did not work from the reading page.** Its link dropped your seat, and the staff page
