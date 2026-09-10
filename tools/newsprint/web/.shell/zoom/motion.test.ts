@@ -408,7 +408,7 @@ const apertureRun = async (preference: "reduce" | "no-preference", kind: "passag
     await page.setContent(`<style>${tokens}\n${documentCss}\n${zoomCss}</style>
       <div id="zoom-frame"><header id="zoom-topbar">Record</header><main id="zoom-page">
       <div id="editor"><p>Everything outside the window must leave.</p>
-      <p>Before <span class="zthread zthread-87.anVsaWFu" data-conversation>the actual passage</span> after.</p>
+      <p>A line of context above.<br><span id="context">By </span><span class="zthread zthread-87.anVsaWFu" data-conversation>the actual passage</span> after.<br>A line of context below.</p>
       <p>${"The rest of this long document. ".repeat(100)}</p></div>
       <div id="zoom-conversation" hidden><div id="zoom-passage"><div class="zoom-convo-head"></div><hr class="zoom-convo-rule"></div>
       <div id="zoom-convo-body" style="height:1800px">A long conversation</div></div></main></div>`);
@@ -431,6 +431,15 @@ const apertureRun = async (preference: "reduce" | "no-preference", kind: "passag
         conversation.hidden = level.kind === "document";
       };
       const tick = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+      const context = document.querySelector<HTMLElement>("#context")!;
+      // Resolve modern color-mix()/srgb serialization to actual painted alpha.
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d")!;
+      const alpha = (color: string): number => {
+        ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data[3]! / 255;
+      };
       const frame = () => {
         const s = getComputedStyle(editor);
         const markStyle = getComputedStyle(originalMark);
@@ -448,6 +457,11 @@ const apertureRun = async (preference: "reduce" | "no-preference", kind: "passag
           clip: s.clipPath, transform: s.transform, opacity, containsInk, windowBox,
           visible: originalMark.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
           ink: markStyle.color, font: markStyle.fontFamily, size: markStyle.fontSize,
+          subjectAlpha: alpha(markStyle.webkitTextFillColor), groundAlpha: alpha(markStyle.backgroundColor),
+          contextAlpha: alpha(getComputedStyle(context).webkitTextFillColor),
+          contextVisible: context.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
+          contextInside: context.getBoundingClientRect().left >= windowBox.left - 1
+            && context.getBoundingClientRect().right <= windowBox.right + 1,
           mark: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
           inert: editor.inert, hidden: editor.hidden,
         };
@@ -511,12 +525,28 @@ for (const kind of ["conversation", "passage"] as const) {
     expect(run.middle.mark.y).toBeLessThan(800);
     expect(run.end.mark.width / run.before.mark.width).toBeCloseTo(1.1, 2);
     expect(run.end.inert).toBe(true);
-    expect(run.end.windowBox.right - run.end.windowBox.left).toBeCloseTo(run.end.mark.width, 0);
-    expect(run.end.windowBox.bottom - run.end.windowBox.top).toBeCloseTo(run.end.mark.height, 0);
+    expect(run.end.windowBox.right - run.end.windowBox.left).toBeGreaterThan(run.end.mark.width + 30);
+    expect(run.end.windowBox.bottom - run.end.windowBox.top).toBeGreaterThan(run.end.mark.height + 30);
+    expect(run.end.contextInside).toBe(true);
+    expect(run.end.contextVisible).toBe(true);
+    expect(run.end.contextAlpha).toBeCloseTo(0.38, 2);
+    expect(run.end.groundAlpha).toBe(0);
+    expect(run.before.groundAlpha).toBeGreaterThan(0.1);
+    for (const sample of [run.first, run.quarter, run.middle, run.end, run.halfwayOut]) {
+      expect(sample.subjectAlpha, "fully painted subject, not just an opaque element").toBe(1);
+    }
+    const dimProgress = (run.before.contextAlpha - run.middle.contextAlpha)
+      / (run.before.contextAlpha - run.end.contextAlpha);
+    expect(dimProgress).toBeGreaterThan(0.1);
+    expect(dimProgress, "the dim must remain substantially incomplete halfway through the clip").toBeLessThan(0.85);
+    expect(run.middle.groundAlpha / run.before.groundAlpha).toBeGreaterThan(0.15);
+    expect(run.middle.groundAlpha).toBeLessThan(run.before.groundAlpha);
+    expect(run.home.contextAlpha).toBe(1);
+    expect(run.home.groundAlpha).toBeCloseTo(run.before.groundAlpha, 2);
     expect(run.sameNodes).toBe(true);
     expect(run.scroll).toBeGreaterThan(500);
-    expect(run.pinned.mark.y).toBeCloseTo(run.slotTop, 0);
-    expect(run.refreshed.mark.y).toBeCloseTo(run.slotTop, 0);
+    expect(run.pinned.windowBox.top).toBeCloseTo(run.slotTop, 0);
+    expect(run.refreshed.windowBox.top).toBeCloseTo(run.slotTop, 0);
     expect(run.climbDuration).toBe(200);
     expect(run.halfwayOut.clip).not.toBe(run.home.clip);
     expect(run.home.clip).toBe("none");
@@ -532,3 +562,176 @@ for (const kind of ["conversation", "passage"] as const) {
     expect(reduced.climbDuration).toBe(0);
   });
 }
+
+// Exercise the real renderer too: a FLIP on a freshly built article would pass every geometry
+// assertion below. Identity of the article, body AND text nodes is a separate hard requirement.
+const conversationBundle = buildSync({
+  entryPoints: [resolve(shellDir, "zoom/conversation/view.ts")], bundle: true, write: false,
+  format: "iife", globalName: "conversationModule",
+  alias: { "node:crypto": resolve(shellDir, "../crypto-stub.ts") },
+}).outputFiles[0]!.text;
+const backBundle = buildSync({
+  entryPoints: [resolve(shellDir, "zoom/back.ts")], bundle: true, write: false,
+  format: "iife", globalName: "backModule",
+}).outputFiles[0]!.text;
+
+declare global {
+  interface Window {
+    conversationModule: typeof import("./conversation/view.ts");
+    backModule: typeof import("./back.ts");
+  }
+}
+
+const branchRun = async (reducedMotion: "reduce" | "no-preference") => {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 }, reducedMotion });
+  try {
+    await page.setContent(`<style>${tokens}\n${zoomCss}</style><style>
+      #zoom-convo-body { min-height: 1600px; }
+      .zoom-turn[data-handle="89.anVsaWFu"] { min-height: 260px; }
+      #editor { height: 1800px; }
+    </style><div id="zoom-frame"><header id="zoom-topbar"><nav class="zoom-crumb">Record</nav></header>
+      <main id="zoom-page"><div id="editor"><span class="zthread zthread-87.anVsaWFu" data-conversation>Passage</span></div>
+      <div id="zoom-conversation"><div id="zoom-passage"><div class="zoom-convo-head"></div></div>
+      <div id="zoom-convo-body"></div><div id="zoom-level-foot">Composer</div></div></main></div>`);
+    await page.addScriptTag({ content: travelBundle + conversationBundle });
+    return await page.evaluate(async () => {
+      type Turn = import("./conversation/turns.ts").Turn;
+      const turn = (handle: string, text: string): Turn => ({
+        reply: { author: "julian" as Turn["reply"]["author"], handle, text,
+          blocks: [{ text, marks: [], kind: "paragraph" }], reactions: [], deleted: false },
+        showName: true, startsRun: true, time: undefined, dayLabel: undefined,
+      });
+      const opened = turn("88.anVsaWFu", "These are the original words the reader follows into their branch.");
+      const sibling = turn("89.anVsaWFu", "An earlier turn.");
+      const child = turn("90.anVsaWFu", "The answer inside the branch.");
+      const host = document.querySelector<HTMLElement>("#zoom-convo-body")!;
+      const editor = document.querySelector<HTMLElement>("#editor")!;
+      const passage = document.querySelector<HTMLElement>("#zoom-passage")!;
+      const root = getComputedStyle(document.documentElement);
+      const travel = window.apertureModule.mountPassageTravel({
+        win: window, editorHost: editor, arrivalHost: document.querySelector("#zoom-frame")!,
+        headerOf: () => passage.hidden ? null : passage.querySelector(".zoom-convo-head"),
+        duration: () => Number.parseFloat(root.getPropertyValue("--travel")),
+        easing: () => root.getPropertyValue("--ease-travel").trim(),
+      });
+      const paint = (level: import("./levels.ts").Level) => {
+        const branch = level.kind === "turn";
+        editor.hidden = true;
+        passage.hidden = branch;
+        window.conversationModule.renderConversation(host, {
+          turns: branch ? [child] : [sibling, opened], self: "julian", replies: () => 1,
+          open: () => {}, answer: () => {}, head: branch ? { turn: opened, date: "Today", rule: "1 reply" } : null,
+        });
+      };
+      const tick = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+      const conversation = { kind: "conversation", handle: "87.anVsaWFu" } as const;
+      travel.render(conversation, paint);
+      await tick();
+      const original = host.querySelector<HTMLElement>('[data-handle="88.anVsaWFu"]')!;
+      const body = original.querySelector<HTMLElement>(".zoom-turn-body")!;
+      const text = body.firstChild!.firstChild;
+      const sample = () => {
+        const rect = body.getBoundingClientRect();
+        let opacity = 1;
+        for (let el: HTMLElement | null = body; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+        return { y: rect.y, x: rect.x, width: rect.width, opacity,
+          visible: body.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
+          ink: getComputedStyle(body).color, fill: getComputedStyle(body).webkitTextFillColor,
+          same: host.querySelector('[data-handle="88.anVsaWFu"]') === original
+            && original.querySelector(".zoom-turn-body") === body && body.firstChild!.firstChild === text,
+        };
+      };
+      const before = sample();
+      travel.render({ kind: "turn", handle: opened.reply.handle }, paint);
+      window.scrollTo(0, 0);
+      await tick();
+      const descent = original.getAnimations()[0];
+      const at = (animation: Animation | undefined, time: number) => {
+        if (animation) { animation.pause(); animation.currentTime = time; }
+        return sample();
+      };
+      const first = at(descent, 0), middle = at(descent, 120), end = at(descent, 240);
+      const repliesHeld = Number(getComputedStyle(host.querySelector('[data-handle="90.anVsaWFu"]')!).opacity);
+      descent?.finish();
+      // Finish the page/crumb arrival too, so the climb starts from a settled branch.
+      for (const animation of document.getAnimations()) animation.finish();
+      await tick();
+      travel.render(conversation, paint);
+      window.scrollTo(0, 50); // restore the parent's remembered offset before measuring home
+      await tick();
+      const climb = original.getAnimations()[0];
+      const outFirst = at(climb, 0), outMiddle = at(climb, 100), home = at(climb, 200);
+      const durations = [descent?.effect?.getTiming().duration ?? 0, climb?.effect?.getTiming().duration ?? 0];
+      climb?.finish();
+      await tick();
+      travel.destroy();
+      return { before, first, middle, end, outFirst, outMiddle, home, durations, repliesHeld,
+        clean: original.style.transform === "" && !original.hasAttribute("data-branch-subject") };
+    });
+  } finally { await page.close(); }
+};
+
+test("branch travel keeps the original ink visible and more than 15% of both journeys remains at halfway", async () => {
+  const run = await branchRun("no-preference");
+  expect(run.durations).toEqual([240, 200]);
+  expect(Math.abs(run.before.y - run.end.y)).toBeGreaterThan(100);
+  expect(run.first.y).toBeCloseTo(run.before.y, 1);
+  expect(run.outFirst.y).toBeCloseTo(run.end.y, 1);
+  for (const [start, middle, end] of [[run.first, run.middle, run.end], [run.outFirst, run.outMiddle, run.home]]) {
+    const progress = (middle!.y - start!.y) / (end!.y - start!.y);
+    expect(progress).toBeGreaterThan(0.1);
+    expect(progress).toBeLessThan(0.85);
+  }
+  for (const sample of [run.first, run.middle, run.end, run.outFirst, run.outMiddle, run.home]) {
+    expect(sample.same).toBe(true);
+    expect(sample.visible).toBe(true);
+    expect(sample.opacity).toBe(1);
+    expect(sample.fill).toBe(run.before.fill);
+    expect(sample.ink).toBe(run.before.ink);
+    expect(sample.y).toBeGreaterThan(0);
+    expect(sample.y).toBeLessThan(800);
+    expect(sample.width).toBe(run.before.width);
+  }
+  expect(run.repliesHeld, "branch replies must wait for the shared turn").toBe(0);
+  expect(run.clean).toBe(true);
+});
+
+test("reduced branch travel preserves the same original nodes and reaches both destinations immediately", async () => {
+  const moving = await branchRun("no-preference");
+  const reduced = await branchRun("reduce");
+  expect(reduced.first).toEqual(moving.end);
+  expect(reduced.outFirst).toEqual(moving.home);
+  expect(reduced.durations).toEqual([0, 0]);
+  expect(reduced.clean).toBe(true);
+});
+
+test("the compact back control discloses its parent on hover and keyboard focus at Levels 2 and 3", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<style>${tokens}\n${zoomCss}</style><main id="zoom-page"><div id="zoom-conversation" style="height:300px"><div id="zoom-back"></div></div></main>`);
+    await page.addScriptTag({ content: backBundle });
+    for (const trail of [["passage"], ["passage", "julian, Today"]]) {
+      const parent = await page.evaluate((trail) => {
+        const host = document.querySelector<HTMLElement>("#zoom-back")!;
+        host.replaceChildren();
+        const back = window.backModule.mountBack({ host, up: () => {} });
+        const parent = window.backModule.backLabel("Record", trail)!;
+        back.render(parent);
+        return parent;
+      }, trail);
+      const button = page.getByRole("button", { name: `Back to ${parent}`, exact: true });
+      expect(await button.count()).toBe(1);
+      const tooltip = button.locator('[role="tooltip"]');
+      expect(await tooltip.isVisible()).toBe(false);
+      expect(await button.evaluate((el) => [...el.children].filter((child) => getComputedStyle(child).visibility !== "hidden")
+        .map((child) => child.textContent).join(" "))).toBe("← esc");
+      await button.focus();
+      expect(await tooltip.isVisible()).toBe(true);
+      expect(await tooltip.textContent()).toBe(`Back to ${parent}`);
+      await button.evaluate((el) => (el as HTMLElement).blur());
+      await button.hover();
+      expect(await tooltip.isVisible()).toBe(true);
+      await page.mouse.move(700, 500);
+    }
+  } finally { await page.close(); }
+});

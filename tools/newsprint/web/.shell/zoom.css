@@ -546,7 +546,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * nobody is discussing.
  */
 #editor .zthread[data-conversation] {
-  background: color-mix(in srgb, var(--highlight) 46.7%, transparent);
+  background: color-mix(in srgb, var(--highlight) calc(46.7% * (1 - var(--aperture-focus))), transparent);
 }
 
 /*
@@ -556,7 +556,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * on this page, exactly as §3's "one dot, one appearance" ruled.
  */
 #editor .zthread[data-conversation][data-margin-owed] {
-  background: color-mix(in srgb, var(--obligation) 12%, transparent);
+  background: color-mix(in srgb, var(--obligation) calc(12% * (1 - var(--aperture-focus))), transparent);
 }
 
 /*
@@ -568,7 +568,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  *
  * AFTER the owed rule, and equal in specificity to it, so a raised owed passage reads as raised.
  */
-#editor .zthread[data-conversation][data-door-open] { background: var(--highlight); }
+#editor .zthread[data-conversation][data-door-open] { background: color-mix(in srgb, var(--highlight) calc(100% * (1 - var(--aperture-focus))), transparent); }
 
 /* ---- The floating passage door (passage-door design §3A, board 276-0) ---- */
 
@@ -1291,23 +1291,22 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 13px/16px var(--font-talk);
 }
 
-/*
- * It names its DESTINATION, so the destination is the part that reads as text -- and the only part
- * that gives way when there is not room. A block-anchored conversation's passage is a whole
- * paragraph, so the parent segment of a BRANCH can be a sentence: measured on a real record it read
- * "← Insulin is a peptide hormone produced by the beta cells of…" and ran clean out of the gutter.
- * The arrow and the key hold their size; this shrinks and ellipses.
- */
-.zoom-back-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--ink-soft);
+/* Owner reversal, 2026-09-10: retain the destination, disclose it on hover AND focus.
+ * An absolute tooltip leaves only the arrow and key taking space in the gutter. */
+.zoom-back-tooltip {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: min(300px, 70vw);
+  white-space: normal;
+  padding: 5px 8px;
+  background: var(--paper);
+  color: var(--ink);
   font: var(--size-ui)/16px var(--font-talk);
+  visibility: hidden;
 }
-
-.zoom-back:hover .zoom-back-label { color: var(--ink); }
+.zoom-back:is(:hover, :focus) .zoom-back-tooltip { visibility: visible; }
 
 /* `--font-address` is this page's grammar for a thing you type -- the same face handles and paths
  * wear. A key is not a word, and it must not read as one. */
@@ -1473,7 +1472,23 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * ---------------------------------------------------------------------------------------------
  */
 
-/* The editor is the window's ink at both levels. No copy, fade, or hidden source mark. */
+/* One inherited progress value couples the ground and context to the actual clip flight.
+ * Text fill changes alpha without dimming a parent compositing layer (which would also dim
+ * the subject). currentColor preserves links and rich text's own hues. */
+@property --aperture-focus {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+#editor, #editor * {
+  -webkit-text-fill-color: color-mix(in srgb, currentColor calc(100% - var(--aperture-focus) * 62%), transparent);
+}
+#editor [data-aperture-subject], #editor [data-aperture-subject] * {
+  -webkit-text-fill-color: currentColor;
+}
+#editor:has([data-aperture-subject]) .zthread[data-conversation] { transition: none; }
+
+/* The editor is the window's ink at both levels. The subject never fades. */
 #editor[data-aperture] {
   display: block;
   position: fixed;
@@ -1518,6 +1533,21 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * rule at all is that it used to paint at full ink over a document still fading out.
  */
 [data-zoom-arrival] #zoom-conversation > #zoom-level-foot { animation-name: zoom-level-hold; }
+
+/* A branch's constant is the original turn. The rest of the page waits for it, including
+ * the passage aperture on the climb, which otherwise paints over the travelling turn. */
+[data-zoom-branch-arrival] #zoom-conversation > :not(#zoom-convo-body),
+[data-zoom-branch-arrival] #zoom-convo-body > :not([data-branch-subject]) {
+  animation: zoom-level-hold var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+[data-zoom-branch-arrival] #editor[data-aperture] {
+  animation: zoom-level-hold var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+[data-zoom-branch-arrival] #zoom-topbar .zoom-crumb {
+  animation: zoom-level-hold var(--settle) var(--ease)
+    calc(var(--travel) * 1.25 + var(--settle) * 0.5) backwards;
+}
+.zoom-turn[data-branch-subject] { position: relative; z-index: 22; }
 
 @keyframes zoom-level-hold {
   from { opacity: 0; }

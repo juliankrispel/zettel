@@ -38,17 +38,19 @@ test("an unnamed record is no destination at all", () => {
   expect(backLabel("", ["peptide hormone"])).toBeNull();
 });
 
-test("it names where it goes, prints the key, and is absent when there is nowhere to go", () => {
+test("it discloses the crumb parent at Levels 2 and 3, prints only arrow and key, and hides at Level 0", () => {
   const { back } = setup();
   expect(host.hidden, "nothing is shown before a label arrives").toBe(true);
 
-  back.render("Insulin");
+  back.render(backLabel("Insulin", ["peptide hormone"]));
   expect(host.hidden).toBe(false);
   const button = host.querySelector<HTMLButtonElement>("button.zoom-back")!;
   // A REAL BUTTON. This is the only pointer route out of a level; a <span> with a click handler is
   // reachable by no keyboard at all.
   expect(button.tagName).toBe("BUTTON");
-  expect(button.querySelector(".zoom-back-label")!.textContent).toBe("Insulin");
+  expect(button.querySelector(".zoom-back-label")).toBeNull();
+  expect(button.querySelector("[role=tooltip]")!.textContent).toBe("Back to Insulin");
+  expect(button.getAttribute("aria-labelledby")).toBe(button.querySelector("[role=tooltip]")!.id);
   // The key, in the element that means "a key you press".
   expect(button.querySelector("kbd.zoom-back-key")!.textContent).toBe("esc");
   // The destination is the accessible name too -- "Back" alone answers the wrong half.
@@ -57,8 +59,8 @@ test("it names where it goes, prints the key, and is absent when there is nowher
   expect(button.querySelector(".zoom-back-arrow")!.getAttribute("aria-hidden")).toBe("true");
   expect(button.querySelector(".zoom-back-key")!.getAttribute("aria-hidden")).toBe("true");
 
-  back.render("peptide hormone");
-  expect(button.querySelector(".zoom-back-label")!.textContent).toBe("peptide hormone");
+  back.render(backLabel("Insulin", ["peptide hormone", "archivist, 3h ago"]));
+  expect(button.querySelector("[role=tooltip]")!.textContent).toBe("Back to peptide hormone");
   expect(button.getAttribute("aria-label")).toBe("Back to peptide hormone");
 
   back.render(null);

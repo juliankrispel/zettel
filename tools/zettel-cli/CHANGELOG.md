@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.101.0
+
+- Zoom passage apertures retain a bounded context band. Context dims to 38% ink while the
+  highlight fades to transparent over the closing travel; reduced motion has the same end state.
+- The gutter's back control shows `← esc`, with its crumb-derived parent in a hover/focus tooltip
+  and accessible name. This reverses the earlier always-printed destination ruling.
+- Reply branches carry the original opened turn into their head and back, preserving its unchanged
+  body/text nodes. Descent takes 240ms and the climb 200ms; fresh links do not invent a flight.
+
 ## 0.100.0
 
 - Zoom Levels 1 and 2 now show the real document through a pinned passage aperture, closing,

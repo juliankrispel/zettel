@@ -190,6 +190,13 @@ Insulin" at Level 2, "← peptide hormone" from a branch — and prints `esc` be
 `--font-address`. It is the same act as `router.up()`, through the same router, and it is absent at
 Level 0, where that call returns false.
 
+**Owner reversal, 2026-09-10: disclose the destination progressively.** The printed parent took
+too much gutter space. The resting control now reads `← esc`; hover or keyboard focus reveals
+`Back to <parent>` in a tooltip, which also supplies the button's accessible name. The earlier
+reasoning — a reader choosing whether to leave is choosing where to go — still requires that
+information to be reachable, but no longer requires it to be printed at rest. Keep both gates:
+Level 2 names the crumb's record segment; Level 3 names its passage segment, not the record.
+
 **AMENDED 2026-09-08, from what Z2b actually built.** The paragraph above is unchanged and still
 describes the resting appearance; measured on the running page at 1440×900 it holds exactly —
 field padding 7/11, field text 12.5/16, owed text 11/14, 12px between them, 18px above the row.
@@ -391,11 +398,32 @@ where it lived. **The row is still retired. The act is not.**
 **Superseded 2026-09-10 by the aperture ruling.** The copy/flight/dimming model below is
 historical. The real `#editor`, its text nodes and its mark remain rendered at Levels 1 and 2,
 inert and seen through a rectangular aperture. Over `--travel` (240ms), `--ease-travel` closes
-`clip-path` from the full document to the union of the passage rectangles while translating it
+`clip-path` from the full document to a band around the union of the passage rectangles while translating it
 to the shared sticky slot and scaling it by `--aperture-scale` (1.1). Nothing outside that window
 remains painted. The frame, not a new type size or a copy of the sentence, identifies the subject.
-The slot reserves the scaled passage height and supplies its accessible name; the words keep
+The slot reserves the scaled context-band height and supplies its accessible passage name; the words keep
 the document's face and size. Live changes remeasure the real mark.
+
+**Context refinement, 2026-09-10.** Keep one computed document line-height above and below the
+passage, and up to 32px of its sentence on either side, clipped to the document's bounds. This
+bounded band keeps a long block from becoming the whole header. The existing 1.1 scale is a ceiling;
+shrink it only when necessary to fit the band into the header slot, without reflowing the document.
+As the clip closes, the mark's ground fades to transparent and surrounding text reaches 38% ink
+alpha. The original passage fragments and their descendants stay at full ink. Both use `--travel`
+and `--ease-travel`: one progress value replaces the ground with contrast as the frame closes,
+rather than dropping the highlight before the context has dimmed. Text-fill alpha preserves each
+fragment's own hue without dimming a compositing ancestor of the subject. The climb reverses both;
+reduced motion reaches the identical context, transparent ground and full subject ink immediately.
+
+**Branch refinement, 2026-09-10.** The constant between a conversation and a branch is the turn
+the reader opens. Reuse that original article and its unchanged body/text nodes when it becomes
+the head; update its date and actions in place. Animate its translation over `--travel` (240ms),
+on `--ease-travel`, then admit the replies and chrome, with the crumb last. The climb returns the
+same turn to its parent's list in 200ms. This also applies to deeper branches that share a turn;
+unrelated pages and fresh links have no source to move. Never animate a newly rendered copy of
+the turn. The gate requires node identity, visible full ink and more than 15% of the journey still
+remaining halfway through, in both directions. Reduced motion keeps the same nodes and end states.
+
 
 The turn, door, ground and arrival rules below remain. Reduced motion reaches the identical clip,
 transform and rendered text immediately; neither distance nor scale is zeroed. Perceptibility
@@ -488,7 +516,8 @@ x:0 under reduced motion and x:-24 without, which is exactly what the end-state 
 ## 11B. Two curves, and the crumb last (amended 2026-09-10)
 
 **Amended by the aperture ruling (§11).** Both curves and the crumb-last ordering remain.
-`--ease-travel` now governs the real editor's clip, translation and scale together. The copied
+`--ease-travel` now governs the real editor's clip, translation, scale and context focus together,
+and the original shared turn's translation on branch edges. The copied
 header flight discussed below is retired. Its halfway geometry gate alone did not catch a fading,
 invisible source; the aperture gate also requires the real passage to remain fully inked.
 
@@ -502,8 +531,8 @@ and every existing gate passed throughout, because they all measured the flight'
 measured its perceptibility.
 
 `--ease-travel` (`cubic-bezier(.4, 0, .2, 1)`) is 24% at a quarter and 78% at half. **Things that
-move take it; things that fade keep `--ease`.** Today exactly one thing moves on its own path: the
-passage. **Gate: the flight must still be more than 15% short of home at its halfway point.**
+move take it; things that fade keep `--ease`.** One shared subject moves on each edge: the
+passage at the document boundary, the opened turn at a branch boundary. **Gate: the flight must still be more than 15% short of home at its halfway point.**
 Against the fade curve that reads 0.054.
 
 **The crumb arrives last.** The passage travels, the level arrives behind it, and the crumb — which
@@ -524,6 +553,13 @@ removed, so the same clip opens and the same document translates/scales home in 
 the destination after the router's synchronous scroll restoration; the animation then runs against
 that real destination, leaving no clip, transform or inert state at Level 0. An interrupted flight
 is cancelled before the next one and a queued frame is cancelled on destruction.
+
+**The branch climb uses the same synchronous seam.** The renderer now retains the shared turn's
+article and unchanged ink through `replaceChildren`, so it can move home after the router restores
+scroll. Capture its actual painted rect before cancelling an interrupted flight, hold that original
+until the next frame measures home, and cancel queued work on destruction. Its date and actions
+change with its role; its body is never replaced merely to travel. No second window or copied turn
+is needed. Browser perceptibility checks remain a required pre-merge gate.
 
 No generic deferred-paint router was introduced. Message departure and record navigation remain
 separate, unimplemented work; this change makes no ruling on their seams.
