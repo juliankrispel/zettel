@@ -4,6 +4,10 @@ cd "$(dirname "$0")"
 cargo build --locked
 bundle=target/Colophon.app
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+# Remove before copying. `cp` over an existing file rewrites it in place, and macOS kills a signed
+# binary whose file was rewritten under it (exit 137, SIGKILL) -- measured on 2026-09-10, when a
+# rebuild with the app running left a bundled Node that could no longer start a host.
+rm -f "$bundle/Contents/MacOS/Colophon" "$bundle/Contents/MacOS/node"
 cp target/debug/colophon-desktop "$bundle/Contents/MacOS/Colophon"
 cp target/debug/node "$bundle/Contents/MacOS/node"
 rm -rf "$bundle/Contents/Resources/zettel-dist"
