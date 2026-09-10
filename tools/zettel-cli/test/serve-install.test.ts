@@ -12,7 +12,13 @@ const fixture = (env: NodeJS.ProcessEnv = {}): Fixture => {
   const lines: string[] = [];
   return {
     launchAgentsDir: mkdtempSync(join(tmpdir(), "serve-install-")),
-    launchctl: (args) => { calls.push([...args]); return { status: 0, detail: "" }; },
+    // `print` models a service that is already gone -- the ordinary case once bootout has returned
+    // and the job has exited. The race test below overrides it to say "still here" for a while.
+    launchctl: (args) => {
+      calls.push([...args]);
+      return args[0] === "print" ? { status: 113, detail: "Could not find service" } : { status: 0, detail: "" };
+    },
+    sleep: () => {},
     log: (l) => { lines.push(l); },
     env, uid: 501, platform: "darwin",
     calls, lines,
@@ -42,6 +48,7 @@ test("gate 4: install writes the unit — every plist key asserted — and boots
   assert.doesNotMatch(plist, /XDG_STATE_HOME/u, "unset vars are not stamped");
   assert.deepEqual(f.calls, [
     ["bootout", `gui/501/${LAUNCHD_LABEL}`],
+    ["print", `gui/501/${LAUNCHD_LABEL}`],
     ["bootstrap", "gui/501", plistPathFor(f)],
   ]);
 });
@@ -52,7 +59,7 @@ test("gate 4: install twice converges — same plist bytes, bootout-then-bootstr
   const first = readFileSync(plistPathFor(f), "utf8");
   cmdServeInstall(f);
   assert.equal(readFileSync(plistPathFor(f), "utf8"), first);
-  assert.equal(f.calls.length, 4, "reinstall is the restart: it bounces the unit again");
+  assert.equal(f.calls.length, 6, "reinstall is the restart: it bounces the unit again");
 });
 
 test("gate 4: a bootout failure on install is tolerated (nothing loaded yet); a bootstrap failure throws, naming launchctl's own words", () => {
@@ -79,4 +86,49 @@ test("gate 4: uninstall boots out and removes; uninstall twice reports and exits
 test("install refuses off-darwin with the systemd sentence", () => {
   const f: Fixture = { ...fixture(), platform: "linux" };
   assert.throws(() => cmdServeInstall(f), /the login item is launchd, macOS only for now\. The Linux story is a systemd --user unit behind this same command — a named follow-up, not a missing thought\./u);
+});
+
+// THE RACE THAT TOOK THE HOST DOWN (2026-09-10). `launchctl bootout` returns once it has signalled the
+// job, not once it has exited; the service stays registered until then, and a bootstrap in that window
+// fails with "Bootstrap failed: 5: Input/output error" and leaves nothing loaded. It never shows on a
+// first install -- nothing to boot out -- only on reinstall, which this command documents as the way
+// to restart. The fake below models a job that takes three polls to go away, and refuses a bootstrap
+// that arrives while it is still registered, exactly as launchctl does.
+test("install waits for bootout's teardown before bootstrapping, so a reinstall does not race it", () => {
+  const calls: string[][] = [];
+  let registered = true;
+  let polls = 0;
+  let slept = 0;
+  cmdServeInstall({
+    launchAgentsDir: mkdtempSync(join(tmpdir(), "serve-install-race-")),
+    env: {}, uid: 501, platform: "darwin", log: () => {},
+    sleep: () => { slept++; },
+    launchctl: (args) => {
+      calls.push([...args]);
+      if (args[0] === "print") {
+        if (registered && ++polls >= 3) registered = false; // the job exits during the third poll
+        return registered ? { status: 0, detail: "state = running" } : { status: 113, detail: "Could not find service" };
+      }
+      if (args[0] === "bootstrap" && registered) return { status: 5, detail: "Bootstrap failed: 5: Input/output error" };
+      return { status: 0, detail: "" };
+    },
+  });
+  assert.equal(calls.at(-1)![0], "bootstrap", "it bootstrapped");
+  assert.equal(registered, false, "and only once the old service had gone");
+  assert.equal(slept, 2, "having waited between the polls that still found it");
+});
+
+test("a job that will not go away is waited on for a bounded time, then bootstrap is tried anyway", () => {
+  const calls: string[][] = [];
+  assert.throws(() => cmdServeInstall({
+    launchAgentsDir: mkdtempSync(join(tmpdir(), "serve-install-stuck-")),
+    env: {}, uid: 501, platform: "darwin", log: () => {}, sleep: () => {},
+    launchctl: (args) => {
+      calls.push([...args]);
+      if (args[0] === "print") return { status: 0, detail: "state = running" };
+      if (args[0] === "bootstrap") return { status: 5, detail: "Bootstrap failed: 5: Input/output error" };
+      return { status: 0, detail: "" };
+    },
+  }), /Bootstrap failed: 5/u, "launchctl's own words still reach the reader");
+  assert.equal(calls.filter(([verb]) => verb === "print").length, 50, "bounded, not forever");
 });
