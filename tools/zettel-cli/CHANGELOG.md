@@ -51,6 +51,11 @@ now does what its help already said — visible bug fixes included. When in doub
   menu instead of sending, which is the one place on the page Enter means something else. The
   mention is completed as text and minted as an object at send time, so there is exactly one
   minting mechanism, not a second one beside the classic surface.
+- **Fixed: an empty composer stood two lines tall.** The resting "Reply…" is a `::before`, and the
+  draft's content is a `<p>` — a block — so a statically-positioned pseudo-element could not share
+  a line with it: it generated an anonymous block above, stranding the placeholder over a caret on
+  the second line and making an empty field read as though it already held something. It is out of
+  flow now.
 - **Fixed: the composer silently ate every space you typed.** Its field is a `contenteditable` that
   carried no `white-space` rule, so the browser collapsed whitespace as it was entered — typing
   "A reply from inside the branch." wrote `Areplyfrominsidethebranch.` to the record, under a clean

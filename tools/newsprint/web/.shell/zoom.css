@@ -1024,8 +1024,23 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * attribute exists rather than an `:empty` selector: a draft holding one mention and no prose has
  * empty text, and an `:empty` rule would print "Reply…" straight through the reader's own writing.
  */
+/*
+ * OUT OF FLOW, OR IT TAKES A LINE OF ITS OWN. The draft's content is a `<p>` -- a block -- so a
+ * static `::before` cannot sit beside it: it generates an anonymous block above, and the caret
+ * gets pushed onto a second line with "Reply…" stranded above it. The empty field renders two
+ * lines tall and looks like it already holds something.
+ *
+ * `position: absolute` against the field takes the placeholder out of flow entirely, so the caret
+ * rests on the first line where the reader's first character will land. `inset-inline-start: 0`
+ * rather than `left`, because the field inherits the document's direction.
+ */
+.zoom-composer-input { position: relative; }
+
 .zoom-composer-input[data-empty="true"]::before {
   content: attr(data-placeholder);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
   color: var(--ink-muted);
   pointer-events: none;
 }

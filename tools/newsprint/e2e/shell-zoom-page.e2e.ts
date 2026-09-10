@@ -1506,6 +1506,18 @@ test("a branch: the reply count opens the turn, the head is that turn, and Escap
     // attribute, which composer.ts maintains.
     await expect(page.locator("#zoom-composer .zoom-composer-input"))
       .toHaveAttribute("data-placeholder", "Reply to archivist…");
+
+    // THE RESTING FIELD IS ONE LINE TALL, and this is the gate for a bug the owner caught by
+    // looking: the placeholder is a `::before`, and the draft's content is a `<p>` -- a block. A
+    // statically-positioned `::before` therefore cannot share a line with it. It generated an
+    // anonymous block ABOVE the draft, so an empty composer stood two lines tall with "Reply…"
+    // stranded over a caret on the second line, reading as though it already held something.
+    //
+    // MEASURING THE FIELD IS WHAT CATCHES IT. Asserting the placeholder's presence, its text, or
+    // its colour all stayed green throughout -- the placeholder was never missing, it was in the
+    // wrong flow. The height is the only reading that can tell those apart.
+    const resting = (await page.locator("#zoom-composer .zoom-composer-input").boundingBox())!;
+    expect(resting.height, "an empty composer is one line, not two").toBeLessThan(34);
     await page.screenshot({ path: info.outputPath("zoom-level-3-branch.png") });
 
     // AND A REPLY SENT HERE ANSWERS THAT TURN, not the thread at large -- read back from the
