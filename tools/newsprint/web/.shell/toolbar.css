@@ -1,0 +1,248 @@
+.floating-toolbar-shell {
+  z-index: 40;
+  width: fit-content;
+  max-width: calc(100vw - 1rem);
+  pointer-events: none;
+}
+
+.floating-toolbar {
+  display: flex;
+  width: max-content;
+  max-width: calc(100vw - 1rem);
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  background: var(--paper-raised);
+  color: var(--ink);
+  box-shadow: 0 0.65rem 1.6rem color-mix(in srgb, var(--ink) 16%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(0.25rem) scale(0.98);
+  transition: opacity 130ms ease, transform 130ms ease, visibility 130ms step-end;
+  visibility: hidden;
+}
+
+.floating-toolbar.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  transition: opacity 130ms ease, transform 130ms ease, visibility 0ms;
+  visibility: visible;
+}
+
+.floating-toolbar.is-below:not(.is-open) {
+  transform: translateY(-0.25rem) scale(0.98);
+}
+
+.floating-toolbar,
+.floating-toolbar-btn,
+.floating-link-input,
+.ui-tooltip {
+  box-sizing: border-box;
+  border-radius: var(--radius-control);
+}
+
+.floating-toolbar-buttons,
+.floating-link-form,
+.floating-link-preview {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 1px;
+}
+
+.floating-toolbar-buttons {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.floating-toolbar-btn {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.floating-toolbar-btn:hover,
+.floating-toolbar-btn:active,
+.floating-toolbar-btn:focus-visible {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 10%, transparent);
+  color: var(--action);
+}
+
+.floating-toolbar-btn[aria-pressed="true"] {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 18%, var(--paper-raised));
+  color: var(--action);
+  box-shadow: inset 0 -2px 0 var(--action);
+}
+
+.floating-toolbar-btn:focus-visible,
+.floating-link-input:focus-visible,
+.floating-link-target:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.floating-toolbar-separator {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--hairline);
+}
+
+.floating-link-form {
+  min-width: min(20rem, calc(100vw - 2rem));
+  padding-left: 3px;
+  border-left: 1px solid var(--hairline);
+}
+
+.floating-link-preview {
+  min-width: 0;
+}
+
+.floating-link-target {
+  overflow: hidden;
+  max-width: min(20rem, calc(100vw - 8rem));
+  padding: 0 0.45rem;
+  color: var(--ink-soft);
+  font-family: var(--font-address);
+  font-size: var(--size-kicker);
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.floating-link-target {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+a.floating-link-target:hover {
+  color: var(--action);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+.floating-link-input {
+  flex: 1 1 10rem;
+  min-width: 7rem;
+  height: 28px;
+  padding: 0 0.45rem;
+  border: 1px solid var(--hairline);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-address);
+  font-size: var(--size-kicker);
+}
+
+.floating-link-input:focus-visible {
+  border-color: var(--action);
+}
+
+.ui-tooltip-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ui-tooltip {
+  position: absolute;
+  z-index: 30;
+  bottom: calc(100% + 0.35rem);
+  left: 50%;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--hairline);
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  box-shadow: 0 0.3rem 0.9rem color-mix(in srgb, var(--ink) 10%, transparent);
+  font-family: var(--font-address);
+  font-size: var(--size-kicker);
+  line-height: 1.35;
+  white-space: pre-wrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 0.12rem);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.ui-tooltip::before {
+  content: attr(data-label);
+}
+
+.ui-tooltip-root.is-visible .ui-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.ui-tooltip-root[data-tooltip-side="below"] .ui-tooltip {
+  top: calc(100% + 0.35rem);
+  bottom: auto;
+  transform: translate(-50%, -0.12rem);
+}
+
+.ui-tooltip-root[data-tooltip-side="below"].is-visible .ui-tooltip {
+  transform: translate(-50%, 0);
+}
+
+.ui-tooltip-root[data-tooltip-align="start"] .ui-tooltip {
+  left: 0;
+  transform: translate(0, 0.12rem);
+}
+
+.ui-tooltip-root[data-tooltip-align="end"] .ui-tooltip {
+  right: 0;
+  left: auto;
+  transform: translate(0, 0.12rem);
+}
+
+.ui-tooltip-root[data-tooltip-align="start"][data-tooltip-side="below"] .ui-tooltip,
+.ui-tooltip-root[data-tooltip-align="end"][data-tooltip-side="below"] .ui-tooltip {
+  transform: translate(0, -0.12rem);
+}
+
+.ui-tooltip-root[data-tooltip-align="start"].is-visible .ui-tooltip,
+.ui-tooltip-root[data-tooltip-align="end"].is-visible .ui-tooltip {
+  transform: none;
+}
+
+[data-toolbar-treatment="accept"],
+[data-toolbar-treatment="accept"]:hover,
+[data-toolbar-treatment="accept"]:focus-visible {
+  border-color: var(--action);
+  border-radius: var(--radius-control);
+  background: var(--action);
+  color: var(--action-ink);
+}
+
+[data-toolbar-treatment="reject"],
+[data-toolbar-treatment="reject"]:hover,
+[data-toolbar-treatment="reject"]:focus-visible {
+  border-color: var(--action);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--action);
+}
+
+[data-toolbar-treatment]:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-toolbar-shell,
+  .floating-toolbar,
+  .ui-tooltip {
+    transition: none;
+    transform: none;
+  }
+}

@@ -3,7 +3,7 @@
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { doc, marker, pid, text, serialize } from "@zettel/model";
+import { doc, marker, materialize, pid, text, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "@zettel/collaboration";
 import { classify, ORPHAN_SENTENCE } from "./threads.ts";
@@ -1000,4 +1000,110 @@ test("an empty thread says it once, not once in the head and again in the body",
   expect(el.querySelector(".pane-where-turns")).toBeNull();
   expect(el.querySelector(".pane-where")?.textContent).toContain("What's next?");
   expect((el.textContent!.match(/[Nn]o turns yet/g) ?? []).length).toBe(1);
+});
+
+test("an open proposal's card shows the diff and Accept/Reject; a decided one shows the decision line (spec §5)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 20, "the slow brown pug", "tighter", "suggest/mcp");
+  const julian = new Client("julian", base, [s.file]);
+  const view = classify(julian.doc).open.find((v) => v.thread.handle === s.handle)!;
+  const el = paneEl();
+  renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  const header = el.querySelector("p.pane-proposal")!;
+  expect(header.querySelectorAll("del").length).toBe(2);
+  expect(header.querySelectorAll("ins").length).toBe(2);
+  expect(header.textContent).toContain("quick"); expect(header.textContent).toContain("slow");
+  // THE VERBATIM JOINING RULE: an adjacent delete+insert reads joined, with no separator between
+  // them ("quick" struck directly against "slow" underlined); a hunk boundary (fox's delete does
+  // not immediately follow slow's insert) gets the ellipsis. Pins the exact rendered text, not
+  // just its parts.
+  expect(header.textContent).toBe("quickslow … foxpug");
+
+  const clicked: string[] = [];
+  const opts: ThreadActionOpts = { onResolve: () => {}, onReopen: () => {}, onAccept: (h) => clicked.push(`accept:${h}`), onReject: (h) => clicked.push(`reject:${h}`) };
+  const host = paneEl();
+  act(() => { render(h(PaneThreadActions, { view, opts }), host); });
+  (host.querySelector("[data-proposal-accept]") as HTMLButtonElement).click();
+  (host.querySelector("[data-proposal-reject]") as HTMLButtonElement).click();
+  expect(clicked).toEqual([`accept:${s.handle}`, `reject:${s.handle}`]);
+
+  julian.acceptProposal(s.handle, "editor/accept");
+  const decided = [...classify(julian.doc).open, ...classify(julian.doc).group].find((v) => v.thread.handle === s.handle)!;
+  renderPane({ view: decided, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect(el.querySelector("p.pane-proposal")).toBeNull();
+  expect(el.querySelector("p.pane-proposal-decided")?.textContent).toBe("accepted by julian");
+  act(() => { render(h(PaneThreadActions, { view: decided, opts }), host); });
+  expect(host.querySelector("[data-proposal-accept]")).toBeNull();
+});
+
+test("the card's decided line says so when the accepted text was since removed (spec §3.6, §5, finding H)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 20, "the slow brown pug", undefined, "suggest/mcp");
+  const julian = new Client("julian", base, [s.file]);
+  julian.acceptProposal(s.handle, "editor/accept");
+  // Both accepted words gone -- nothing `proposal.inserts` names is still live, so `survives`
+  // flips to false (spec §3.6): the record now reads neither the old nor the proposed text.
+  let at = materialize(julian.doc).indexOf("slow");
+  julian.deleteRange(at, "slow".length, "test/edit");
+  at = materialize(julian.doc).indexOf("pug");
+  julian.deleteRange(at, "pug".length, "test/edit");
+
+  const decided = [...classify(julian.doc).open, ...classify(julian.doc).group].find((v) => v.thread.handle === s.handle)!;
+  const el = paneEl();
+  renderPane({ view: decided, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect(el.querySelector("p.pane-proposal-decided")?.textContent)
+    .toBe("accepted by julian, but the accepted text was since removed");
+});
+
+test("the card's decided line says so when the kept (rejected) text was since removed (spec §3.6, §5, finding H)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 20, "the slow brown pug", undefined, "suggest/mcp");
+  const julian = new Client("julian", base, [s.file]);
+  julian.rejectProposal(s.handle, "editor/reject");
+  // A reject keeps the ORIGINAL words ("quick", "fox"); delete both, so nothing
+  // `proposal.removes` names is still live and `survives` flips to false.
+  let at = materialize(julian.doc).indexOf("quick");
+  julian.deleteRange(at, "quick".length, "test/edit");
+  at = materialize(julian.doc).indexOf("fox");
+  julian.deleteRange(at, "fox".length, "test/edit");
+
+  const decided = [...classify(julian.doc).open, ...classify(julian.doc).group].find((v) => v.thread.handle === s.handle)!;
+  const el = paneEl();
+  renderPane({ view: decided, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect(el.querySelector("p.pane-proposal-decided")?.textContent)
+    .toBe("rejected by julian, but the kept text was since removed");
+});
+
+test("a resolved-but-open proposal still shows its buttons (spec §3.7)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 20, "the slow brown pug", undefined, "suggest/mcp");
+  const julian = new Client("julian", base, [s.file]);
+  julian.resolve(s.handle, "editor/resolve");
+  const view = classify(julian.doc).group.find((v) => v.thread.handle === s.handle)!;
+  const host = paneEl();
+  act(() => { render(h(PaneThreadActions, { view, opts: { onResolve: () => {}, onReopen: () => {}, onAccept: () => {}, onReject: () => {} } }), host); });
+  expect(host.querySelector("[data-proposal-accept]")).not.toBeNull();
+});
+
+test("G20: a record thread's pane has no quote, no locate control, no orphan note; an anchored one keeps all three states", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const record = c.recordThread("post", 1_785_000_000_000).handle;
+  c.replyMarkdown(record, "About the whole thing.", "post", 1_785_000_000_001);
+  const view = classify(c.doc).open.find((v) => v.thread.handle === record)!;
+  const el = paneEl();
+  renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect(el.querySelector(".pane-quote")).toBeNull();
+  expect(el.querySelector(".pane-note")).toBeNull();
+  expect(el.textContent).toContain("About the whole thing.");
+  const acts = actions(view, { onGoToAnchor: () => {} });
+  expect(acts.querySelector(".pane-locate")).toBeNull();
+  expect(acts.querySelector(".pane-action")).not.toBeNull(); // resolve is still there
+  const anchored = c.comment(1, 7, "test", 1_785_000_000_002).handle;
+  const aView = classify(c.doc).open.find((v) => v.thread.handle === anchored)!;
+  expect(actions(aView, { onGoToAnchor: () => {} }).querySelector(".pane-locate")).not.toBeNull();
 });

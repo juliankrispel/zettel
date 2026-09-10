@@ -31,6 +31,11 @@ const scene = () => {
   // jsdom does not implement contenteditable's native tabIndex/focusability; Chromium does.
   editor.tabIndex = 0;
 
+  const minimap = document.createElement("aside");
+  minimap.id = "minimap";
+  minimap.tabIndex = 0;
+  minimap.hidden = true;
+
   const toolbar = document.createElement("div");
   toolbar.className = "floating-toolbar is-open";
   const tool = document.createElement("button");
@@ -49,9 +54,24 @@ const scene = () => {
   separator.tabIndex = 0;
   separator.setAttribute("role", "separator");
 
-  document.body.append(masthead, editor, toolbar, pane, separator);
-  return { chrome, editor, toolbar, tool, pane, paneAction, separator };
+  document.body.append(masthead, minimap, editor, toolbar, pane, separator);
+  return { chrome, minimap, editor, toolbar, tool, pane, paneAction, separator };
 };
+
+test("the minimap and margin are F6 stops immediately before the document", () => {
+  const s = scene();
+  s.toolbar.classList.remove("is-open");
+  s.pane.classList.remove("is-open");
+  const margin = document.createElement("aside");
+  margin.id = "margin";
+  margin.tabIndex = 0;
+  document.body.insertBefore(margin, s.editor);
+  s.minimap.hidden = false;
+
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "minimap", "margin", "editor"]);
+  s.minimap.hidden = true;
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "margin", "editor"]);
+});
 
 test("F6 and Shift+F6 cycle every available major region while Tab remains the editor's", () => {
   const s = scene();
@@ -80,6 +100,31 @@ test("closed, hidden, and actionless regions are absent rather than focus traps"
   s.toolbar.classList.remove("is-open");
   s.pane.classList.remove("is-open");
 
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
+});
+
+test("the loud notice region joins F6 only while one of its notices is visible", () => {
+  const s = scene();
+  s.toolbar.classList.remove("is-open");
+  s.pane.classList.remove("is-open");
+  const loud = document.createElement("section");
+  loud.id = "loud-chrome";
+  loud.tabIndex = -1;
+  const notice = document.createElement("p");
+  notice.textContent = "This passage was removed.";
+  loud.append(notice);
+  document.body.append(loud);
+
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "loud-chrome", "editor"]);
+  const detach = installKeyboardNavigation();
+  s.chrome.focus();
+  key("F6");
+  expect(document.activeElement).toBe(loud);
+  key("F6");
+  expect(document.activeElement).toBe(s.editor);
+  detach();
+
+  notice.hidden = true;
   expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
 });
 

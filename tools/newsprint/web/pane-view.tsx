@@ -78,6 +78,8 @@ export interface ThreadActionOpts {
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
   readonly onAgentWorkAction?: (seat: string) => void;
+  readonly onAccept?: (handle: string) => void;
+  readonly onReject?: (handle: string) => void;
 }
 
 const workTooltip = (work: AgentWorkView, seat: string): string => {
@@ -122,6 +124,24 @@ const WorkingIndicator = ({ work }: { readonly work: AgentWorkView }) => {
   return <span className="working-spinner" aria-hidden="true" title={work.title} />;
 };
 
+const decisionLine = (p: NonNullable<ThreadView["thread"]["proposal"]>): string => {
+  const by = `${p.status} by ${p.decidedBy ?? "?"}`;
+  if (p.survives) return by;
+  return p.status === "accepted" ? `${by}, but the accepted text was since removed` : `${by}, but the kept text was since removed`;
+};
+
+// THE PROPOSAL HEADER (spec §5): the diff, from the reading's live spans, in document order.
+const ProposalHeader = ({ proposal }: { readonly proposal: NonNullable<ThreadView["thread"]["proposal"]> }) => {
+  if (proposal.status !== "open") return <p className="pane-proposal-decided">{decisionLine(proposal)}</p>;
+  const parts = [
+    ...proposal.deletes.map((s) => ({ from: s.from, to: s.to, node: <del>{s.text}</del> })),
+    ...proposal.inserts.map((s) => ({ from: s.from, to: s.to, node: <ins>{s.text}</ins> })),
+  ].sort((a, b) => a.from - b.from);
+  // A delete immediately followed by its insert reads joined ("quick" struck, "slow" underlined);
+  // separate hunks are joined by an ellipsis, same as the CLI's `proposes:` line.
+  return <p className="pane-proposal">{parts.map((p, i) => <span key={`${p.from}-${p.to}`}>{i > 0 && parts[i - 1]!.to < p.from ? " … " : null}{p.node}</span>)}</p>;
+};
+
 export const PaneThreadActions = ({ view, work, opts }: {
   readonly view: ThreadView;
   readonly work?: AgentWorkView | null;
@@ -131,13 +151,17 @@ export const PaneThreadActions = ({ view, work, opts }: {
   {work != null && work.state === "working"
     ? <WorkingIndicator work={work} />
     : <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />}
-  <IconButton
-    className="pane-locate"
-    label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
-    icon="locate"
-    disabled={opts.onGoToAnchor === undefined}
-    onClick={opts.onGoToAnchor === undefined ? undefined : () => opts.onGoToAnchor?.(view.thread.handle)}
-  />
+  {view.thread.proposal?.status === "open" && opts.onAccept !== undefined && <button type="button" className="pane-proposal-accept" data-proposal-accept onClick={() => opts.onAccept?.(view.thread.handle)}>Accept</button>}
+  {view.thread.proposal?.status === "open" && opts.onReject !== undefined && <button type="button" className="pane-proposal-reject" data-proposal-reject onClick={() => opts.onReject?.(view.thread.handle)}>Reject</button>}
+  {view.scope === "anchored" && (
+    <IconButton
+      className="pane-locate"
+      label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
+      icon="locate"
+      disabled={opts.onGoToAnchor === undefined}
+      onClick={opts.onGoToAnchor === undefined ? undefined : () => opts.onGoToAnchor?.(view.thread.handle)}
+    />
+  )}
   <IconButton
     className="pane-action"
     label={view.resolved ? "Reopen thread" : "Resolve thread"}
@@ -195,6 +219,7 @@ const speakersOf = (thread: ThreadView["thread"]): readonly string[] => {
 };
 
 const PaneQuote = ({ view, viewer }: { readonly view: ThreadView; readonly viewer?: string }) => {
+  if (view.scope === "record") return null;
   const passage = view.thread.anchorText?.trim() ?? "";
   if (passage === "" || view.orphaned) return null;
   // THE SAME QUESTION THE UNDERLINE ANSWERS, so the quote here and the mark in the prose agree at
@@ -222,6 +247,7 @@ export const PaneContextView = ({ view, section, turns, viewer }: {
   const speakers = speakersOf(view.thread);
   return <>
   <PaneQuote view={view} viewer={viewer} />
+  {view.thread.proposal !== undefined && <ProposalHeader proposal={view.thread.proposal} />}
   {(section != null || turns !== undefined) && <p className="pane-where">
     {section != null && <>
       {section.ordinal !== undefined &&

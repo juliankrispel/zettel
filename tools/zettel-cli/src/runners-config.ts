@@ -1,40 +1,72 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
+import { isMintableSeat } from "@zettel/collaboration";
 import { defaultConfigDir } from "./seat.ts";
 
-export interface RunnerEntry { readonly prefix: string; readonly url: string; }
+export const DEFAULT_RESUME_WITHIN_MS = 30 * 60_000;
+
+export interface RunnerEntry {
+  readonly seat: string;
+  readonly argv: readonly string[];
+  readonly sessionIdField: string;
+  readonly resumeArgv?: readonly string[];
+  readonly timeoutMs: number;
+  readonly resumeWithinMs: number;
+  /**
+   * Declared policy for the later staff reading. This label confines nothing: the executable or
+   * sandbox wrapper in argv is the machine-access enforcement boundary. Internet-reaching agents
+   * are barred from sealed records by default; sealing is spec-only today, so that invariant has
+   * no runtime branch to enforce in this slice.
+   */
+  readonly machine: {
+    readonly repos: readonly string[];
+    readonly egress: "none" | "internet";
+  };
+}
+
 export type RunnersRead =
   | { readonly kind: "ok"; readonly entries: readonly RunnerEntry[] }
   | { readonly kind: "unreadable"; readonly reason: string };
 
-// Normalize a prefix or seat to its `/`-delimited segments, dropping a trailing
-// empty segment so "cc/" and "cc" are the same namespace.
-const segments = (s: string): string[] => {
-  const parts = s.split("/");
-  if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
-  return parts;
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe"]);
+const positiveSafeInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const parseArgv = (value: unknown, tokens: readonly string[]): readonly string[] | null => {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((a) => typeof a === "string" && a.length > 0 && !a.includes("\0"))) return null;
+  const args = value as string[];
+  if (!isAbsolute(args[0]!) || SHELLS.has(basename(args[0]!).toLowerCase())) return null;
+  if (tokens.some((token) => args.filter((arg) => arg === token).length !== 1)) return null;
+  if (args.some((arg) => !tokens.includes(arg) && (arg.includes("{") || arg.includes("}")))) return null;
+  return args;
 };
 
-// Whole-segment prefix: every segment of `pre` equals the same-index segment of `seat`.
-const isSegmentPrefix = (pre: string, seat: string): boolean => {
-  const p = segments(pre), s = segments(seat);
-  if (p.length === 0 || p.length > s.length) return false;
-  return p.every((seg, i) => seg === s[i]);
+const parseEntry = (item: unknown): RunnerEntry | null => {
+  if (item === null || typeof item !== "object" || Array.isArray(item)) return null;
+  const row = item as Record<string, unknown>;
+  const {
+    seat, argv, sessionIdField = "session_id", resumeArgv,
+    timeoutMs, resumeWithinMs = DEFAULT_RESUME_WITHIN_MS, machine,
+  } = row;
+  if (typeof seat !== "string" || !isMintableSeat(seat)) return null;
+  const args = parseArgv(argv, ["{prompt}"]);
+  if (args === null) return null;
+  if (args.some((a) => a === "--resume" || a.startsWith("--resume="))) return null;
+  if (typeof sessionIdField !== "string" || sessionIdField.length === 0) return null;
+  const resumeArgs = resumeArgv === undefined ? undefined : parseArgv(resumeArgv, ["{session}", "{prompt}"]);
+  if (resumeArgs === null) return null;
+  if (!positiveSafeInt(timeoutMs) || !positiveSafeInt(resumeWithinMs)) return null;
+  if (machine === null || typeof machine !== "object" || Array.isArray(machine)) return null;
+  const policy = machine as Record<string, unknown>;
+  if (!Array.isArray(policy.repos) || !policy.repos.every((p) => typeof p === "string" && isAbsolute(p))) return null;
+  if (policy.egress !== "none" && policy.egress !== "internet") return null;
+  return {
+    seat, argv: args, sessionIdField, ...(resumeArgs === undefined ? {} : { resumeArgv: resumeArgs }),
+    timeoutMs, resumeWithinMs,
+    machine: { repos: policy.repos as string[], egress: policy.egress },
+  };
 };
 
-export const matchRunner = (
-  seat: string,
-  entries: readonly RunnerEntry[],
-): RunnerEntry | null => {
-  let best: RunnerEntry | null = null;
-  let bestLen = -1;
-  for (const e of entries) {
-    if (!isSegmentPrefix(e.prefix, seat)) continue;
-    const len = segments(e.prefix).length;
-    if (len > bestLen) { best = e; bestLen = len; }   // longest matching prefix wins
-  }
-  return best;
-};
+export const matchRunner = (seat: string, entries: readonly RunnerEntry[]): RunnerEntry | null =>
+  entries.find((entry) => entry.seat === seat) ?? null;
 
 export const runnersPath = (
   opts?: { configDir?: string | null },
@@ -49,26 +81,20 @@ export const readRunnersChecked = (
   let raw: string;
   try { raw = readFileSync(path, "utf8"); }
   catch (err) {
-    // Absent file = no runners, a valid state. Anything else (permission-denied, EISDIR, ...)
-    // fails loudly per spec §3 rather than silently booting with zero runners.
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "ok", entries: [] };
     return { kind: "unreadable", reason: `runners.json could not be read: ${(err as Error).message} (${path})` };
   }
   let parsed: unknown;
   try { parsed = JSON.parse(raw); }
   catch { return { kind: "unreadable", reason: `runners.json is not valid JSON (${path})` }; }
-  if (!Array.isArray(parsed)) {
-    return { kind: "unreadable", reason: `runners.json must be a JSON array (${path})` };
+  if (!Array.isArray(parsed)) return { kind: "unreadable", reason: `runners.json must be a JSON array (${path})` };
+  const entries = parsed.map(parseEntry);
+  if (entries.some((entry) => entry === null)) {
+    return { kind: "unreadable", reason: `runners.json contains an invalid runner entry (${path})` };
   }
-  const entries: RunnerEntry[] = [];
-  for (const item of parsed) {
-    const prefix = (item as { prefix?: unknown } | null)?.prefix;
-    const url = (item as { url?: unknown } | null)?.url;
-    if (typeof prefix !== "string" || prefix.length === 0 ||
-        typeof url !== "string" || !/^https?:\/\//.test(url)) {
-      return { kind: "unreadable", reason: `runners.json entry needs {prefix, http(s) url} (${path})` };
-    }
-    entries.push({ prefix, url });
+  const valid = entries as RunnerEntry[];
+  if (new Set(valid.map((entry) => entry.seat)).size !== valid.length) {
+    return { kind: "unreadable", reason: `runners.json contains duplicate seats (${path})` };
   }
-  return { kind: "ok", entries };
+  return { kind: "ok", entries: valid };
 };

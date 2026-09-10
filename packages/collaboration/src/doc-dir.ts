@@ -116,6 +116,7 @@ export interface SealedAbsence {
 type MemoValue =
   | { readonly kind: "txn"; readonly meta: TxnMeta; readonly ops: readonly Op[] }
   | { readonly kind: "base"; readonly text: string };
+// ponytail: bounded FIFO; evicted files decrypt again. Use a byte budget if large histories need it.
 const MEMO_MAX = 4096;
 const unsealMemo = new Map<string, MemoValue>();
 let unsealCount = 0;
@@ -141,7 +142,7 @@ const memoRemember = (key: string, value: MemoValue): void => {
 // a base that fails to unseal in a way its own type can't express is a defect worth a hard stop,
 // not a quarantine (there is no "quarantine the base" surface). `unsealCount` bumps on every
 // actual CALL to `real` (memo hits never call it at all), whether it returns text or `null`.
-const unsealBaseCached = (reader: string, name: string, json: string, real: () => string | null): string | null => {
+export const unsealBaseCached = (reader: string, name: string, json: string, real: () => string | null): string | null => {
   const key = memoKey(reader, name, json);
   const cached = unsealMemo.get(key);
   if (cached !== undefined && cached.kind === "base") return cached.text;
@@ -156,7 +157,7 @@ const unsealBaseCached = (reader: string, name: string, json: string, real: () =
 // to the caller uncaught, exactly like `real()` returning null propagates a plain `null`; neither
 // path touches the memo, but BOTH count as an invocation (the counter bumps before `real` runs,
 // so it is charged even when `real` throws).
-const unsealTxnCached = (
+export const unsealTxnCached = (
   reader: string, name: string, json: string, real: () => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
 ): { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null => {
   const key = memoKey(reader, name, json);

@@ -107,6 +107,8 @@ test("the well-known route answers even when the server is also serving the edit
   const root = bootRoot("margin");
   const staticDir = realpathSync(mkdtempSync(join(tmpdir(), "well-known-chrome-")));
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>editor</title>");
+  mkdirSync(join(staticDir, ".shell"));
+  writeFileSync(join(staticDir, ".shell", "index.html"), "<!doctype html><title>editor</title>");
   const { base, stop } = await serving(root, { staticDir });
   try {
     const res = await fetch(`${base}/.well-known/zettel`);
@@ -116,5 +118,19 @@ test("the well-known route answers even when the server is also serving the edit
     // Prove the fixture: the chrome really is mounted, so the assertion above is about ordering
     // and not about a server that has no page to shadow it with.
     assert.match(await (await fetch(`${base}/margin/`)).text(), /<title>editor<\/title>/);
+  } finally { await stop(); }
+});
+
+
+test("identity reports the running version and re-reads the global seat", async () => {
+  let seat: string | null = "julian";
+  const { base, stop } = await serving(bootRoot(), { version: "0.86.2", seatFor: () => seat });
+  try {
+    const read = async () => (await (await fetch(`${base}/.well-known/zettel`)).json()) as { version: string; seat: string | null; protocol: number };
+    assert.equal((await read()).version, "0.86.2");
+    assert.equal((await read()).seat, "julian");
+    seat = null;
+    assert.equal((await read()).seat, null);
+    assert.equal((await read()).protocol, 6);
   } finally { await stop(); }
 });

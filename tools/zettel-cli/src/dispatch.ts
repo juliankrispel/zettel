@@ -8,30 +8,54 @@ export interface Wake {
   readonly file: string;
   readonly seq: number | null;
 }
+
 export interface DispatchCtx {
   readonly recordId: string | null;
   readonly record: string;
   readonly file: string;
+  readonly thread: string | null;
   readonly signed: boolean;
-  readonly homed: (seat: string) => boolean;
+  readonly granted: (seat: string) => boolean;
   readonly runners: readonly RunnerEntry[];
 }
-export interface Posting { readonly url: string; readonly wake: Wake; }
 
-export const decideDispatch = (env: unknown, ctx: DispatchCtx): readonly Posting[] => {
+export interface Dispatch {
+  readonly runner: RunnerEntry;
+  readonly thread: string;
+  readonly wake: Wake;
+}
+
+export interface DispatchRefusal {
+  readonly seat: string;
+  readonly reason: "no thread" | "author-skip" | "no runner" | "no grant";
+}
+
+export interface DispatchDecision {
+  readonly mentioned: readonly string[];
+  readonly dispatches: readonly Dispatch[];
+  readonly refusals: readonly DispatchRefusal[];
+}
+
+export const decideDispatch = (env: unknown, ctx: DispatchCtx): DispatchDecision => {
+  const mentioned = mentionedSeats(env);
+  const dispatches: Dispatch[] = [];
+  const refusals: DispatchRefusal[] = [];
+  if (ctx.thread === null) {
+    return { mentioned, dispatches, refusals: mentioned.map((seat) => ({ seat, reason: "no thread" })) };
+  }
   const author = (env as { agent?: unknown } | null)?.agent;
   const rawSeq = (env as { seq?: unknown } | null)?.seq;
   const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : null;
-  const out: Posting[] = [];
-  for (const seat of mentionedSeats(env)) {
-    if (seat === author) continue;                       // author-skip (§4)
-    if (ctx.signed && !ctx.homed(seat)) continue;        // homed-seat check (§4/§6)
-    const runner = matchRunner(seat, ctx.runners);       // whole-segment, longest wins (§3)
-    if (runner === null) continue;
-    out.push({
-      url: runner.url,
+  for (const seat of mentioned) {
+    if (seat === author) { refusals.push({ seat, reason: "author-skip" }); continue; }
+    const runner = matchRunner(seat, ctx.runners);
+    if (runner === null) { refusals.push({ seat, reason: "no runner" }); continue; }
+    if (ctx.signed && !ctx.granted(seat)) { refusals.push({ seat, reason: "no grant" }); continue; }
+    dispatches.push({
+      runner,
+      thread: ctx.thread,
       wake: { recordId: ctx.recordId, record: ctx.record, seat, file: ctx.file, seq },
     });
   }
-  return out;
+  return { mentioned, dispatches, refusals };
 };

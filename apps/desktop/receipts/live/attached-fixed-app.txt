@@ -1,0 +1,8 @@
+identity pid=46503 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=105 result=ok
+ownership=attached
+identity pid=46503 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=74 result=ok
+identity pid=46503 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=149 result=ok
+quit stop_sent=false

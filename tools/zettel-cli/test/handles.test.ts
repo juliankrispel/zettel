@@ -146,7 +146,9 @@ const SRC_DIR = join(CLI_DIR, "src");
 // handles, never parsePositionId. This is not a CLI verb argument at all (no `dir`/grain to
 // resolve against — block-input.ts is deliberately door-agnostic, reusable by any structured
 // write, per task-3-brief.md), so requireHandle's grain-aware refusal shape does not fit it.
-const PARSE_POSITION_ID_ALLOWLIST = new Set(["structured-writes.ts", "block-input.ts"]);
+// unanswered reads thread handles produced by readThreads, never raw user input.
+const PARSE_POSITION_ID_ALLOWLIST = new Set([
+  "unanswered.ts","structured-writes.ts", "block-input.ts"]);
 // FIX ROUND 3 (structured-writes-v2, nesting-ceiling depth): append.ts briefly reached the
 // symbol this allowlist bans directly -- a nesting-depth helper re-derived a PositionId from a
 // live handle string to feed `listDepthOf` (client-core.ts), unguarded (no try/catch), which is

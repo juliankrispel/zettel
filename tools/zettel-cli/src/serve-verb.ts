@@ -1,3 +1,5 @@
+import { readRecord } from "./read-record.ts";
+import { viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve as resolvePath } from "node:path";
@@ -8,31 +10,36 @@ import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
-import { checkGrantRules, grantAtDoor, type OnLanded } from "./identity-door.ts";
+import { checkGrantRules, grantAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
+import { landedStateOf } from "./landed-state.ts";
 import { arrangementOf } from "./arrangement-io.ts";
-import { classifyRecord, recordIdOf } from "@zettel/collaboration";
+import { Client, classifyRecord, noKeyToReadSentence, recordIdOf } from "@zettel/collaboration";
+import { seatsInDoc } from "@zettel/marginalia";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
+import { createAgentSupervisor, type AgentWake, type SpawnFn } from "../../butler/src/agent-supervisor.ts";
+import { createStaffRecordReader } from "./staff-records.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake, mismatchMessage, type ServerFacts } from "./handshake.ts";
 import {
-  claimServer, originOfRecord, readServer, releaseServer, replaceServer,
+  claimServer, defaultStateDir, originOfRecord, readServer, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
 import { resolve as resolveShelfName, scan, shelfFor, shelve } from "./shelf.ts";
 import { BUILD_SHA, BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
-import { versionLine } from "./version.ts";
+import { version, versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
-import { postWake } from "./wake-post.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
+import { branchRootFor } from "./branch-root.ts";
+import { wakeContextFromFile } from "./wake-context.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE -- by a hand at a terminal, or by
@@ -109,7 +116,13 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    *  provenance gate exists — decoupled from whatever the relay's own manifest diff would or
    *  would not have re-sent, which stays a no-op for a just-fetched file regardless of the gate. */
   readonly onPushObserved?: (dir: string) => void;
+  /** Process injection for tests. Production uses node:child_process.spawn with shell:false. */
+  readonly agentSpawn?: SpawnFn;
+  readonly agentNow?: () => number;
+  readonly agentRunId?: () => string;
 }
+
+export const AGENT_TIMEOUT_RECEIPT = "this run reached its configured timeout and was sent SIGTERM";
 
 /** A running server, and the one way to stop it. */
 export interface ServeHandle {
@@ -216,7 +229,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // config that goes bad mid-run must not crash the doorbell, only keep serving the last table
   // that parsed. `readRunnersChecked({ configDir: opts.configDir }, env)` treats an ABSENT file as
   // `{kind:"ok", entries:[]}` (runners-config.ts) -- a host with no runners configured boots fine
-  // and simply never dispatches, which `dispatchLanded` below short-circuits on cheaply.
+  // and simply never dispatches. `dispatchLanded` still reads each mention so its no-runner
+  // decision is visible in the terminal rather than indistinguishable from a dead consumer.
   const bootRunners = readRunnersChecked({ configDir: opts.configDir }, env);
   if (bootRunners.kind === "unreadable") {
     throw new Error(`serve: ${bootRunners.reason} Nothing was started.`);
@@ -331,6 +345,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // `onShared` hook — task 5 — can be wired straight to `subscribeSse` below: a record shared
   // MID-RUN gains its live receive subscription immediately, not only on the next boot.
   const syncRoot = opts.syncRoot ?? syncRootDefault;
+  const agentStateDir = opts.stateDir ?? defaultStateDir(env);
 
   // THE COUNTERSIGN LOOP (spec §6): "the inviter's host, on seeing the join-request (SSE while
   // online, catch-up poll otherwise), verifies the posted proof against its own stored secret,
@@ -407,7 +422,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // secret) can never produce a proof that matches ANY entry, for ANY pubkey; a genuine
         // entry's proof matches ONLY the pubkey it was actually computed over, so an intercepted
         // proof cannot be rebound to a different key either.
-        const match = remaining.find((p) => p.seat === body.seat && redeemProof(p.secret, body.pubkey as string) === body.proof);
+        const match = remaining.find((p) => p.seat === body.seat && redeemProof(p.secret, body.pubkey as string, typeof body.box === "string" ? body.box : undefined) === body.proof);
         if (match === undefined) continue; // no match -- ignore (claims, not truths)
 
         // RE-RUN §3a (spec §6): the record may have changed since mint (a revoke, another grant).
@@ -499,33 +514,100 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const found = shelve(scan([...roots, heldRootReal]).docs).docs.find((d) => resolvePath(d.path) === target);
     return found?.name ?? basename(dir).replace(/\.zettel$/u, "");
   };
+  const postTimeout = (wake: AgentWake): void => {
+    const { baseJson, txns } = readDir(wake.dir);
+    const cls = classifyRecord(txns);
+    const views = viewsOf(wake.dir, keysRoot);
+    if (views === null) throw new Error(noKeyToReadSentence(wake.dir));
+    const eligible = cls.kind === "signed" ? views.txns.filter((txn) => cls.valid.has(txn.name)) : views.txns;
+    const client = new Client(wake.seat, views.baseJson, eligible);
+    if (cls.kind === "signed") client.reserveCounters(txns.filter((txn) => !cls.valid.has(txn.name)));
+    const reply = client.replyMarkdown(
+      wake.thread, AGENT_TIMEOUT_RECEIPT, "supervisor/timeout", Date.now(), seatsInDoc(client.doc),
+    );
+    writeAtDoor(wake.dir, reply, wake.seat, txns, { keysRoot }, { syncRoot, onLanded });
+  };
+  const supervisor = createAgentSupervisor({
+    stateDir: agentStateDir,
+    ...(opts.agentSpawn === undefined ? {} : { spawn: opts.agentSpawn }),
+    ...(opts.agentNow === undefined ? {} : { now: opts.agentNow }),
+    ...(opts.agentRunId === undefined ? {} : { id: opts.agentRunId }),
+    onTimeout: async (wake) => postTimeout(wake),
+    log,
+  });
+  const staffRecords = createStaffRecordReader();
+
   // THE DISPATCH CONSUMER (task 7, spec §4/§6). Wired into `onLanded` below for BOTH arms -- a
   // mention summons its runner whether it arrived through this host's own door or through a
   // synced fetch; the provenance gate a few lines down is for the OUTBOUND PUSH alone, never for
   // dispatch. `runnersNow()` re-reads `runners.json` live (defined at boot, above) so a table
-  // edited after this process started takes effect on the very next landing, no restart. Every
-  // POST is `void`-ed (`postWake` itself never throws) -- a hung or hostile runner endpoint must
-  // never block, delay, or fail the write that is summoning it, which already succeeded locally
-  // before this consumer ever runs. This function NEVER spawns a process: it only builds an HTTP
-  // POST body and hands it to `fetch` inside `postWake` -- the host summons, it does not run.
+  // edited after this process started takes effect on the very next landing, no restart. A spawn
+  // failure never rolls back the write that summoned it: this consumer runs only after landing.
   const dispatchLanded = (dir: string, files: readonly string[]): void => {
     const runners = runnersNow();
-    if (runners.length === 0) return; // no runners configured -- nothing could ever match
     const binding = bindingForDir(dir);
-    const { txns } = readDir(dir);
+    const { baseJson, txns } = readDir(dir);
     const recordId = binding?.recordId ?? recordIdOf(txns); // null on an unsigned record
     const record = recordNameFor(dir);
-    const signed = classifyRecord(txns).kind !== "unsigned";
-    const homed = (seat: string): boolean => hasKeyFor(seat, keysRoot);
+    const cls = classifyRecord(txns);
+    // A join lands before its grant. Dispatch has no readable content until the host is admitted.
+    let reading;
+    let views;
+    try {
+      reading = readRecord(dir, { keysRoot });
+      views = viewsOf(dir, keysRoot);
+      if (views === null) throw new Error(noKeyToReadSentence(dir));
+    } catch (err) {
+      log(`dispatch: ${dir}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const doc = reading.doc;
+    const report = (
+      name: string,
+      mentioned: readonly string[],
+      dispatches: readonly string[],
+      refusals: readonly { readonly seat: string; readonly reason: string }[],
+      error?: string,
+    ): void => log(
+      `dispatch: ${name} mentioned=${JSON.stringify(mentioned)} dispatches=${JSON.stringify(dispatches)} ` +
+      `refusals=${JSON.stringify(refusals)}${error === undefined ? "" : ` error=${JSON.stringify(error)}`}`,
+    );
     for (const name of files) {
-      let env0: unknown;
-      try {
-        env0 = JSON.parse(readFileSync(join(dir, "txns", name), "utf8"));
-      } catch {
-        continue; // an unreadable/malformed txn file names nothing to dispatch about
+      const source = views.txns.find((txn) => txn.name === name);
+      if (source === undefined) {
+        report(name, [], [], [], "landed file not found");
+        continue;
       }
-      const ctx = { recordId, record, file: name, signed, homed, runners };
-      for (const { url, wake } of decideDispatch(env0, ctx)) void postWake(url, wake, { log });
+      let env0: unknown;
+      try { env0 = JSON.parse(source.json); }
+      catch {
+        report(name, [], [], [], "malformed transaction");
+        continue;
+      }
+      const { thread, reply } = wakeContextFromFile(dir, name, doc, source.json);
+      const ctx = {
+        recordId, record, file: name, thread,
+        signed: cls.kind !== "unsigned",
+        granted: (seat: string): boolean => cls.kind === "signed" && (cls.authorized.get(seat)?.length ?? 0) > 0,
+        runners,
+      };
+      const decision = decideDispatch(env0, ctx);
+      report(
+        name,
+        decision.mentioned,
+        decision.dispatches.map(({ wake }) => wake.seat),
+        decision.refusals,
+      );
+      for (const dispatch of decision.dispatches) {
+        // `ctx.signed` rather than a second classify: the briefing must describe the SAME record
+        // this decision was made against, and re-deriving it here is how those two drift apart.
+        const branch = branchRootFor(doc, dispatch.thread, reply);
+        supervisor.summon(dispatch.runner, {
+          ...dispatch.wake, dir, thread: dispatch.thread, signed: ctx.signed,
+          ...(branch === null ? {} : { branch }),
+          ...(reply === null ? {} : { reply }),
+        });
+      }
     }
   };
   // THE ONE BELL, TWO PRODUCERS, PROVENANCE-GATED CONSUMERS (task 6, spec §6). Before this it was
@@ -606,6 +688,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     facts: ServerFacts,
     o: { readonly heal: boolean; readonly boundListener: boolean },
   ): Promise<ServeHandle> => {
+    supervisor.stop();
     clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
     if (o.boundListener) await shutDown(server);
@@ -720,12 +803,30 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     },
   };
 
+  // Display metadata only: write authorization continues to read and verify at its own door.
+  // Reuse the staff/title cache's recursive landed count; namespaced writes invalidate it too.
+  const metadata = new Map<string, {
+    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; recordId: string | null; regime: "sealed" | "clear" | null;
+  }>();
+  const metadataOf = (dir: string) => {
+    const landed = landedStateOf(dir);
+    const hit = metadata.get(dir);
+    if (hit?.landed === landed) return hit;
+    const { txns } = readDir(dir);
+    const cls = classifyRecord(txns);
+    const reading = { landed, txns, signed: cls.kind !== "unsigned", recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null };
+    metadata.set(dir, reading);
+    return reading;
+  };
+
   const server = serveRoots(() => readRootsChecked(opts), {
+    supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
     // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
     // host visible; startedAt is the same value the note carries — one start, one timestamp.
     build: BUILD_SHA,
+    version,
     startedAt,
     heldRoot,
     custody,
@@ -742,19 +843,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a
     // malformed-signed record (a tampered/deleted birth) still reports `signed: true`, not
     // `false`: it IS a signed record, just one whose chain is currently broken, and the two MCP
-    // and HTTP surfaces answering differently for the same record would be its own bug. A fresh
-    // `classifyRecord(readDir(dir).txns)` per request -- cheap (one directory read, one in-memory
-    // fold, no crypto unless a chain-valid key check actually runs) beside `refreshed()`'s own
-    // directory walk, and correctness over caching: a cached answer could go stale exactly when a
-    // birth or a grant just landed.
-    signedOf: (dir: string) => classifyRecord(readDir(dir).txns).kind !== "unsigned",
+    // and HTTP surfaces answering differently for the same record would be its own bug.
+    signedOf: (dir: string) => metadataOf(dir).signed,
+    regimeOf: (dir) => metadataOf(dir).regime,
+    readView: (dir) => {
+      const view = viewsOf(dir, keysRoot);
+      if (view === null) throw new Error(noKeyToReadSentence(dir));
+      return view;
+    },
     // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s
     // type-only injection — the SAME shape `zettel_list_records`'s own `syncBlockFor`
     // (mcp-tools.ts) answers with, `null` for a record with no binding rather than an omitted
     // field, since the router's own fold (above) is what decides omission vs. inclusion.
     syncOf: (dir: string) => {
-      const { txns } = readDir(dir);
-      const recordId = recordIdOf(txns);
+      const { txns, recordId } = metadataOf(dir);
       if (recordId === null) return null;
       const binding = loadBinding(syncRoot, recordId);
       if (binding === null) return null;
@@ -770,6 +872,34 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // the keys are; the butler's own signature stays `(roots, shelf)` and it never learns of a
     // keystore, which is what keeps its zero-dependency law intact.
     arrangement: (roots, shelf) => arrangementOf(roots, shelf, keysRoot),
+    staff: (shelf) => {
+      const freshRunners = readRunnersChecked({ configDir: opts.configDir }, env);
+      if (freshRunners.kind === "unreadable") throw new Error(freshRunners.reason);
+
+      let ledger = "";
+      try { ledger = readFileSync(join(agentStateDir, "agent-runs.jsonl"), "utf8"); }
+      catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+      const runs = ledger.split("\n").filter((line) => line.trim() !== "").slice(-100).map((line) => {
+        let row: unknown;
+        try { row = JSON.parse(line); }
+        catch { throw new Error("agent-runs.jsonl contains malformed JSON"); }
+        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+          throw new Error("agent-runs.jsonl contains a non-object row");
+        }
+        return row;
+      });
+
+      return {
+        runners: freshRunners.entries.map(({ seat, machine, resumeArgv }) => ({
+          seat, machine, hasResumeArgv: resumeArgv !== undefined,
+        })),
+        running: supervisor.running(),
+        runs,
+        records: staffRecords(shelf.docs),
+      };
+    },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this
@@ -791,6 +921,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   try {
     await listen(server, askPort);
   } catch (err) {
+    supervisor.stop();
     if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
     // THE PORT ITSELF IS ASKED, not only the note: the note may be gone (a wiped state dir)
     // while the host lives. Only a completed handshake turns "something is on 9388" into
@@ -878,6 +1009,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     stopped = true;
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    supervisor.stop();
     clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
     // Ours only: `releaseServer` compares pid AND epoch, so a successor that already took the name

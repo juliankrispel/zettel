@@ -354,7 +354,9 @@ the only possible place.
 Join requests gain `box` beside the signing key. They stay in the clear: both keys are public on
 the grant anyway, and the joins box's contents were already claims, not truths. The inviter's
 host countersigns as today and, being a member, holds the epochs to wrap. Founder-mint-only
-invites stand.
+invites stand. The proof is `sha256(secret + "\n" + pubkey + "\n" + box)`, binding both keys
+so a relay cannot substitute a box key while replaying the invitee's claim. Only legacy clear
+claims without a box use the previous two-field proof; sealed countersigns require a box.
 
 ## 6. The base document
 
@@ -387,7 +389,9 @@ the sync engine's landing through `acceptTxn`. Unsealing happens in `loadDoc` th
 injected unsealer backed by the keystore, the same injection idiom as `signedOf` and `acceptTxn`,
 so the butler stays zero-dependency (type-only imports) and `@zettel/collaboration` gains the
 crypto with `node:crypto` alone. Unsealed plaintext per file is memoized on the sealed bytes'
-hash for the process's life and never decrypted twice (§10's cost gate).
+hash and reader identity in a shared 4,096-entry process cache (§10's cost gate). Repeated
+reads reuse successful decryptions while resident; eviction can require another decryption.
+Missing-key results and authentication failures never become cached plaintext.
 
 ### 8.2 The CLI
 

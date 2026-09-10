@@ -1,0 +1,614 @@
+import { paintSealedAbsences } from "../sealed-reading.ts";
+import {
+  Client,
+  clearEnvelopeOf,
+  nextCounterFor,
+  parseAnyTxn,
+  rangeStart,
+  txnOf,
+  type TxnFile,
+} from "@zettel/collaboration";
+import type { Editor } from "@zettel/editor";
+import type { Allocator } from "@zettel/model";
+import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
+import { waitingSentence } from "../shelf-state.ts";
+import { skipCollector } from "../boot.ts";
+import type { PresenceSeat } from "../record-tools.tsx";
+import { timestampedCommitLocal } from "../attribution.ts";
+import { createCommitScheduler } from "../commit-scheduler.ts";
+import type { EditorMount } from "../editor-mount-contract.ts";
+import type { EditorMountSession } from "../editor-mount.ts";
+import { focusNextRegion, installKeyboardNavigation } from "../keyboard-navigation.ts";
+import { createLiveSync } from "../live-sync.ts";
+import { createRecordNavigator } from "../navigator.ts";
+import { createPassageHashCoordinator } from "../passage-hash.ts";
+import { createReliablePoster } from "../reliable-post.ts";
+import { shelfFromEntries } from "../record-links.ts";
+import { createRemovedPassagePresenter } from "../removed-passage.ts";
+import { renderStatusNotice } from "../status-notice.tsx";
+import { installThemeControl } from "../theme.ts";
+import { rememberLastRecord } from "../last-record.ts";
+import { displayTitle, shellNameFromPath, shellPathFor, type IndexAnswer, type ShelfMount } from "./shelf.ts";
+import { mountShellLinks, type ShellLinks } from "./links.ts";
+
+export interface ShellEventSource {
+  addEventListener(type: string, listener: EventListener): void;
+  close(): void;
+}
+
+export interface ShellBootOptions {
+  readonly onWorking?: (claims: readonly AgentWorkClaim[]) => void;
+  readonly document?: Document;
+  readonly url?: URL;
+  /**
+   * THE RECORD'S OWN PATH, FROM THE PATH THE BROWSER IS STANDING ON -- for a surface served from
+   * somewhere OTHER than the record's route.
+   *
+   * `opts.url` already lets such a page say where the record is fetched from, and the zoom shell
+   * uses it: it is served from `/<record>/zoom/` and hands this function the parent. But the
+   * RECORD NAVIGATOR reads the live `location.pathname` on every popstate, and it read
+   * `/<record>/zoom/` as a record called `<record>/zoom` -- a name no shelf holds. Every Escape
+   * climb and every browser Back therefore looked like a swap to a different record, and the page
+   * tore the editor down and re-mounted it under the wrong name. Found 2026-09-10 by the way
+   * back's own gate, which is the first thing on this page ever to print that name after a
+   * history move.
+   *
+   * Identity by default, so the classic shell -- served from the record's own route -- is
+   * untouched.
+   */
+  readonly routePath?: (pathname: string) => string;
+  readonly fetch?: typeof fetch;
+  readonly openEventSource?: (url: string) => ShellEventSource;
+  readonly shelf?: ShelfMount | null;
+  readonly onRecordClosed?: () => void;
+  readonly onRecordMounted?: (record: { readonly name: string; readonly client: Client }) => void;
+  readonly openThread?: (handle: string) => void;
+  /**
+   * Who else is in this record right now, as the butler's roster reports it.
+   *
+   * ADDITIVE, AND OPTIONAL, BECAUSE THE SEAT IS SINGLE-OCCUPANCY. The butler refuses a second
+   * connection claiming the same seat, so a surface that wants presence cannot open its own
+   * `EventSource` beside this one -- it would be fighting its own boot for the seat. The stream
+   * this function already owns is the only place the roster can be read, which is why the hook
+   * lives here rather than in the page that wants it. A caller that passes nothing sees no
+   * change: the listener below is registered either way and its callback short-circuits.
+   */
+  readonly onPresence?: (seats: readonly PresenceSeat[]) => void;
+  /**
+   * Whether to attach the classic-shell anchor hovercard. Threaded straight through to
+   * `mountShellLinks`'s `anchorPreview` (links.ts), which documents the default and the reason
+   * for the opt-out. Defaults to `true` (undefined is treated the same as `true`) so every
+   * existing caller -- the classic page among them -- is unaffected by construction.
+   */
+  readonly anchorPreview?: boolean;
+  /**
+   * Whether a clicked thread anchor is washed with `--highlight` in the prose. Threaded straight
+   * through to `mountConversation`'s own `activeAnchor` (boot.ts), which documents the default and
+   * the reason for the opt-out. Defaults to `true` (undefined is treated the same as `true`) so
+   * every existing caller -- the classic page among them -- is unaffected by construction.
+   */
+  readonly activeAnchor?: boolean;
+}
+
+const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
+  txns.map(({ name, content }) => ({ name, json: JSON.stringify(content) }));
+
+const compareOrder = (a: TxnFile, b: TxnFile): number => {
+  const ea = parseAnyTxn(a.json), eb = parseAnyTxn(b.json);
+  return ea.seq !== eb.seq ? ea.seq - eb.seq
+    : ea.agent < eb.agent ? -1 : ea.agent > eb.agent ? 1
+      : rangeStart(ea.range) - rangeStart(eb.range);
+};
+
+const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
+  let next = nextCounterFor(names, agent);
+  return {
+    agent,
+    alloc: (count) => Array.from({ length: count }, () => ({ agent, counter: next++ })),
+    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
+  };
+};
+
+const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
+  readonly regime?: "sealed" | "clear";
+  readonly base: unknown;
+  readonly txns: readonly { readonly name: string; readonly content: unknown }[];
+}> => {
+  const response = await doFetch(`${base}/doc`);
+  if (!response.ok) throw new Error(`${base}/doc answered ${response.status}`);
+  const body = await response.json() as unknown;
+  if (typeof body !== "object" || body === null || !("base" in body) || !("txns" in body)
+    || !Array.isArray(body.txns)
+    || !body.txns.every((txn) => typeof txn === "object" && txn !== null
+      && typeof (txn as { name?: unknown }).name === "string" && "content" in txn)) {
+    throw new Error(`${base}/doc did not return a record`);
+  }
+  return body as {
+    readonly regime?: "sealed" | "clear";
+    readonly base: unknown;
+    readonly txns: readonly { readonly name: string; readonly content: unknown }[];
+  };
+};
+
+export interface ShellBoot {
+  readonly client: Client;
+  navigate(event: MouseEvent, name: string): boolean;
+  destroy(): void;
+}
+
+export const bootShell = async (
+  createMount: (session: EditorMountSession) => EditorMount,
+  opts: ShellBootOptions = {},
+): Promise<ShellBoot | null> => {
+  const page = opts.document ?? document;
+  const url = opts.url ?? new URL(page.defaultView?.location.href ?? location.href);
+  const win = page.defaultView;
+  const doFetch = opts.fetch ?? fetch;
+  const refusal = page.getElementById("refusal")!;
+  const connection = page.getElementById("connection")!;
+  const connectionState = page.getElementById("connection-state")!;
+  const connectionText = page.getElementById("connection-text")!;
+  const editorHost = page.getElementById("editor")!;
+  const bootStatus = page.getElementById("boot-status")!;
+  let noticeOwner: "connection" | "write" | "action" | null = null;
+
+  const setConnection = (state: "connecting" | "connected" | "degraded", words: string): void => {
+    connection.dataset["state"] = state;
+    connectionState.textContent = state === "connecting" ? "Connecting" : state === "degraded" ? "Degraded" : "";
+    connection.querySelector("summary")!.setAttribute(
+      "aria-label",
+      state === "connecting" ? "Connecting to the record"
+        : state === "degraded" ? "Record connection degraded" : "Record connected",
+    );
+    connectionText.textContent = words;
+  };
+  const showNotice = (reason: string, label: string, owner: typeof noticeOwner): void => {
+    renderStatusNotice(refusal, { label, detail: reason });
+    noticeOwner = owner;
+  };
+  const refuse = (reason: string, label = "Could not open record"): void => {
+    showNotice(reason, label, "connection");
+    setConnection("degraded", reason);
+  };
+
+  // ONE RULE FOR "WHICH RECORD IS THIS PAGE SHOWING", used by the first mount and by every later
+  // history move alike (`nameFromPath` below). Two rules is what the defect was.
+  const routePath = opts.routePath ?? ((pathname: string) => pathname);
+  const nameFromRoute = (pathname: string): string | null => shellNameFromPath(routePath(pathname));
+  const firstName = shellNameFromPath(url.pathname);
+  if (firstName === null) {
+    refuse("The record name cannot be read from this route.");
+    return null;
+  }
+  let routeName = firstName;
+  let mountedName: string | null = null;
+  let currentRegime: "sealed" | "clear" | undefined;
+  let shelfIndex: IndexAnswer | null = opts.shelf?.currentIndex() ?? null;
+  let currentEditor: Editor | null = null;
+  let linksShelfChanged = (): void => {};
+  const paintIdentity = (): void => {
+    const record = shelfIndex?.error === undefined
+      ? shelfIndex?.docs.find((candidate) => candidate.name === routeName)
+      : undefined;
+    const shown = record === undefined ? routeName : displayTitle(record);
+    page.getElementById("record-name")!.textContent = shown;
+    page.querySelector<HTMLElement>("#record-path-disclosure > summary")!
+      .setAttribute("aria-label", `Show path for ${shown}`);
+    page.getElementById("record-path")!.textContent = record?.path ?? "Path unavailable.";
+    let regime = page.getElementById("record-regime");
+    if (regime === null) {
+      regime = page.createElement("span");
+      regime.id = "record-regime";
+      if (opts.shelf === undefined) editorHost.before(regime);
+      else page.getElementById("record-name")!.after(regime);
+    }
+    regime.textContent = currentRegime === "sealed" ? "sealed" : "";
+    regime.title = "Only members with a key can read this record";
+    regime.hidden = currentRegime !== "sealed";
+  };
+  // Route identity is local information: paint it before either the shelf or the record answers.
+  paintIdentity();
+  const seat = url.searchParams.get("as")?.trim() ?? "";
+  if (seat === "") {
+    connection.hidden = true;
+    bootStatus.textContent = "Reading as a seat is how Colophon works. Add ?as=<seat> to this URL.";
+    return null;
+  }
+  if (win === null) {
+    refuse("The record name cannot be read from this route.");
+    return null;
+  }
+
+  page.getElementById("seat-value")!.textContent = Array.from(seat)[0]?.toLocaleUpperCase() ?? "?";
+  page.getElementById("seat")!.setAttribute("aria-label", `Seat: ${seat}`);
+  page.getElementById("seat")!.setAttribute("title", seat);
+  setConnection("connecting", "Connecting to the record.");
+
+  const stopShelf = opts.shelf?.onIndex((index) => {
+    shelfIndex = index;
+    paintIdentity();
+    if (currentEditor === null) return;
+    linksShelfChanged();
+  }) ?? (() => {});
+  const obligations = page.getElementById("obligations-host")!;
+  const stopWaiting = opts.shelf?.onWaiting((count) => {
+    obligations.title = waitingSentence(count);
+    obligations.replaceChildren();
+    obligations.hidden = count === 0;
+    if (count === 0) return;
+    const button = page.createElement("button");
+    button.className = "masthead-obligations";
+    button.type = "button";
+    button.title = waitingSentence(count);
+    button.setAttribute("aria-label", count === null ? "Open Documents — Colophon isn't reachable" : `Open ${count} waiting on you in Documents`);
+    button.innerHTML = '<span aria-hidden="true">●</span><span></span>';
+    button.lastElementChild!.textContent = waitingSentence(count);
+    button.addEventListener("click", () => opts.shelf?.openWaiting());
+    obligations.append(button);
+  }) ?? (() => {});
+  void opts.shelf?.refresh();
+  const skips = skipCollector();
+  const receipt = page.getElementById("birth-receipt")!;
+  let receiptRecord = firstName;
+  const receiptKey = (): string => `newsprint:birth-receipt:${receiptRecord}`;
+  try {
+    const note = win.localStorage.getItem(receiptKey());
+    if (note !== null) {
+      page.getElementById("birth-receipt-text")!.textContent = note;
+      receipt.hidden = false;
+    }
+  } catch {}
+  const showBirthReceipt = (record: string, note: string | null): void => {
+    receiptRecord = record;
+    if (note === null) {
+      receipt.hidden = true;
+      return;
+    }
+    try { win.localStorage.setItem(receiptKey(), note); } catch {}
+    page.getElementById("birth-receipt-text")!.textContent = note;
+    receipt.hidden = false;
+  };
+  const dismissReceipt = (): void => {
+    try { win.localStorage.removeItem(receiptKey()); } catch {}
+    receipt.hidden = true;
+  };
+  page.getElementById("birth-receipt-dismiss")!.addEventListener("click", dismissReceipt);
+  const theme = typeof win.matchMedia === "function"
+    ? installThemeControl(page.getElementById("theme-control-host")!, { win })
+    : null;
+  const removeKeyboardNavigation = installKeyboardNavigation(page);
+  const regionSkip = page.getElementById("region-skip")!;
+  const onRegionSkip = (event: Event): void => { focusNextRegion(page, (event as MouseEvent).shiftKey); };
+  regionSkip.addEventListener("click", onRegionSkip);
+
+  interface RecordSession {
+    readonly client: Client;
+    readonly editor: Editor;
+    readonly links: ShellLinks;
+    flush(): void;
+    close(): void;
+  }
+  let session: RecordSession | null = null;
+  const removedPassage = createRemovedPassagePresenter({
+    host: page.getElementById("named-absences")!,
+    locate: (position) => {
+      if (currentEditor === null) return null;
+      for (const offset of [position, Math.max(0, position - 1), position + 1]) {
+        try {
+          const handle = currentEditor.blockHandleAt(offset);
+          const element = handle === null ? null : page.getElementById(handle);
+          if (element !== null) return element;
+        } catch {}
+      }
+      return typeof editorHost.scrollIntoView === "function" ? editorHost : null;
+    },
+  });
+  const showPassage = (handle: string): void => {
+    try {
+      const target = currentEditor?.resolveBlockHandle(handle) ?? null;
+      if (target !== null && !target.exact) removedPassage.show(target.position);
+      else {
+        removedPassage.clear();
+        if (target?.exact === true) page.getElementById(handle)?.scrollIntoView({ block: "center" });
+      }
+    } catch { removedPassage.clear(); }
+    session?.links.syncPassage();
+  };
+  const passageHash = createPassageHashCoordinator({
+    browser: win,
+    arrive: showPassage,
+    restore: showPassage,
+  });
+  passageHash.start();
+
+  let generation = 0;
+  const recordBaseFor = (name: string): string =>
+    new URL(shellPathFor(name), url.origin).toString().replace(/\/$/, "");
+  const openEventSource = opts.openEventSource
+    ?? ((href: string): ShellEventSource => new EventSource(href));
+  let activeRecordBase = recordBaseFor(firstName);
+  let writeFailure = false;
+  const poster = createReliablePoster({
+    butler: () => activeRecordBase,
+    fetch: doFetch,
+    ...(win.navigator.sendBeacon === undefined
+      ? {}
+      : { sendBeacon: win.navigator.sendBeacon.bind(win.navigator) }),
+    onFailing: (reason, pending) => {
+      writeFailure = true;
+      showNotice(
+        `${reason}. ${pending} edit${pending === 1 ? " is" : "s are"} not in the record.`,
+        "Not saving",
+        "write",
+      );
+      setConnection("degraded", reason);
+    },
+    onHealthy: () => {
+      if (!writeFailure) return;
+      writeFailure = false;
+      if (noticeOwner === "write") {
+        renderStatusNotice(refusal, null);
+        noticeOwner = null;
+      }
+      setConnection("connected", "Connected to the record.");
+    },
+  });
+
+  const openRecord = async (name: string, mine: number): Promise<RecordSession | null> => {
+    const recordBase = recordBaseFor(name);
+    const record = await readRecord(recordBase, doFetch);
+    if (mine !== generation) return null;
+    currentRegime = record.regime;
+    paintIdentity();
+    activeRecordBase = recordBase;
+    const files = asFiles(record.txns);
+    const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
+    paintSealedAbsences(editorHost, files);
+    const scheduler = createCommitScheduler({
+      commitLocal: timestampedCommitLocal((txn, door, time) => client.commitLocal(txn, door, time)),
+      post: poster.post,
+    });
+    const alloc = seatAllocator(seat, files.map((file) => file.name));
+    const mount = createMount({
+      agent: seat,
+      alloc,
+      activeAnchor: opts.activeAnchor,
+      shelf: () => shelfIndex?.error === undefined ? shelfFromEntries(shelfIndex?.docs ?? []) : null,
+      onSkip: skips.sink,
+    });
+    let editor: Editor;
+    try {
+      editor = mount(client.doc, editorHost, {
+        onCommit: scheduler.onCommit,
+        onPassageArrival: (handle, source) => {
+          if (source === "in-page-link") passageHash.followLink(handle);
+          else showPassage(handle);
+        },
+        onRefusal: (reason) => {
+          if (reason === undefined) {
+            if (noticeOwner === "action") {
+              renderStatusNotice(refusal, null);
+              noticeOwner = null;
+            }
+          } else showNotice(reason, "Could not complete that action", "action");
+        },
+      });
+    } catch (error) {
+      editorHost.replaceChildren();
+      editorHost.removeAttribute("contenteditable");
+      throw error;
+    }
+    if (mine !== generation) {
+      editor.destroy();
+      return null;
+    }
+    const links = mountShellLinks({
+      page,
+      win,
+      editor,
+      alloc,
+      recordBase,
+      seat,
+      shelf: () => shelfIndex,
+      fetch: doFetch,
+      followRecord: (target) => recordNavigator.follow(target),
+      clickRecord: (event, target) => recordNavigator.clicked(event, target),
+      followPassage: (handle) => passageHash.followLink(handle),
+      openThread: (handle) => { opts.openThread?.(handle); },
+      birthReceipt: showBirthReceipt,
+      invalidateShelf: () => opts.shelf?.invalidate(),
+      anchorPreview: opts.anchorPreview,
+    });
+    const live = createLiveSync({ editor, client, scheduler });
+    const onCompositionStart = (): void => { scheduler.setComposing(true); };
+    const onCompositionEnd = (): void => {
+      scheduler.setComposing(false);
+      live.compositionEnded();
+    };
+    editorHost.addEventListener("compositionstart", onCompositionStart);
+    editorHost.addEventListener("compositionend", onCompositionEnd);
+    const refresh = async (): Promise<void> => {
+      try {
+        const response = await doFetch(`${recordBase}/txns`);
+        if (!response.ok) throw new Error(`${recordBase}/txns answered ${response.status}`);
+        const body = await response.json() as { txns?: unknown };
+        if (!Array.isArray(body.txns)) throw new Error(`${recordBase}/txns did not return transactions`);
+        const known = new Set(client.files().filter((f) => clearEnvelopeOf(parseAnyTxn(f.json)).meta.origin !== "sealed").map((file) => file.name));
+        const fresh = asFiles(body.txns as { name: string; content: unknown }[])
+          .filter((file) => !known.has(file.name))
+          .sort(compareOrder);
+        if (fresh.length === 0 || mine !== generation) return;
+        if (!client.integrate(fresh)) return;
+        paintSealedAbsences(editorHost, client.files());
+        editor.observeIds(fresh.map((file) => txnOf(clearEnvelopeOf(parseAnyTxn(file.json)))), { resolveAgainst: client.doc });
+        live.boundary.peerArrived();
+      } catch (error) {
+        if (mine === generation) refuse(messageOf(error), "Live updates stopped");
+      }
+    };
+    let stream: ShellEventSource | null = null;
+    try {
+      stream = openEventSource(`${recordBase}/events?${new URLSearchParams({ as: seat })}`);
+      stream.addEventListener("open", () => {
+        if (mine !== generation) return;
+        setConnection("connected", "Connected to the record.");
+        if (noticeOwner === "connection") {
+          renderStatusNotice(refusal, null);
+          noticeOwner = null;
+        }
+      });
+      stream.addEventListener("error", () => {
+        if (mine !== generation) return;
+        opts.onWorking?.([]);
+        refuse(
+          "Reconnecting automatically. If this persists, another tab may already be using this seat; close it and reload.",
+          "Live updates interrupted",
+        );
+      });
+      const onArrival: EventListener = () => {
+        opts.shelf?.invalidate();
+        void refresh();
+      };
+      stream.addEventListener("working", (event) => {
+        if (mine !== generation) return;
+        opts.onWorking?.(parseWorkingClaims((event as MessageEvent<string>).data));
+      });
+      stream.addEventListener("presence", (event) => {
+        if (mine !== generation) return;
+        // Presence is advisory. A malformed frame should cost the roster, not the document.
+        try {
+          const seats = JSON.parse((event as MessageEvent<string>).data) as PresenceSeat[];
+          opts.onPresence?.(seats.filter((seat) =>
+            typeof seat.agent === "string" && typeof seat.since === "number"));
+        } catch { /* keep the last good roster */ }
+      });
+      stream.addEventListener("txn", onArrival);
+      stream.addEventListener("mention", onArrival);
+    } catch (error) {
+      if (mine === generation) refuse(messageOf(error), "Live updates stopped");
+    }
+    let closed = false;
+    return {
+      client,
+      editor,
+      links,
+      flush() {
+        scheduler.flush();
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        scheduler.setComposing(false);
+        stream?.close();
+        opts.onWorking?.([]);
+        editorHost.removeEventListener("compositionstart", onCompositionStart);
+        editorHost.removeEventListener("compositionend", onCompositionEnd);
+        links.destroy();
+        editor.destroy();
+      },
+    };
+  };
+
+  const closeRecord = (): void => {
+    if (session === null) return;
+    const closing = session;
+    session = null;
+    currentEditor = null;
+    linksShelfChanged = () => {};
+    mountedName = null;
+    currentRegime = undefined;
+    paintIdentity();
+    opts.onRecordClosed?.();
+    closing.close();
+    editorHost.replaceChildren();
+    editorHost.removeAttribute("contenteditable");
+    paintSealedAbsences(editorHost, []);
+  };
+  const goToRecord = async (name: string): Promise<void> => {
+    const mine = ++generation;
+    opts.shelf?.close();
+    closeRecord();
+    routeName = name;
+    opts.shelf?.setCurrent(name);
+    paintIdentity();
+    setConnection("connecting", "Connecting to the record.");
+    try {
+      const opened = await openRecord(name, mine);
+      if (opened === null || mine !== generation) return;
+      session = opened;
+      currentEditor = opened.editor;
+      linksShelfChanged = () => opened.links.shelfChanged();
+      mountedName = name;
+      try { rememberLastRecord(win.localStorage, name); } catch {}
+      bootStatus.hidden = true;
+      if (noticeOwner === "connection") {
+        renderStatusNotice(refusal, null);
+        noticeOwner = null;
+      }
+      opts.onRecordMounted?.({ name, client: opened.client });
+    } catch (error) {
+      if (mine === generation) refuse(messageOf(error));
+    }
+  };
+
+  const back = page.getElementById("go-back") as HTMLButtonElement;
+  const recordNavigator = createRecordNavigator({
+    browser: win,
+    pathForRecord: shellPathFor,
+    nameFromPath: nameFromRoute,
+    mounted: () => mountedName ?? routeName,
+    go: goToRecord,
+    restorePassage: showPassage,
+    suppressNextHashChange: (handle) => passageHash.suppressNextHashChange(handle),
+    historyMoved: () => {
+      back.hidden = !recordNavigator.canGoBack();
+      session?.links.syncPassage();
+    },
+  });
+  recordNavigator.start();
+  back.hidden = !recordNavigator.canGoBack();
+  const onBack = (): void => { win.history.back(); };
+  back.addEventListener("click", onBack);
+  opts.shelf?.setRecordClick((event, name) => recordNavigator.clicked(event, name));
+  const flush = (): void => {
+    session?.flush();
+    poster.flushForUnload();
+  };
+  win.addEventListener("pagehide", flush);
+  win.addEventListener("beforeunload", flush);
+
+  await goToRecord(firstName);
+  if (session === null) return null;
+  const initialHash = win.location.hash.slice(1);
+  if (initialHash !== "") {
+    try { showPassage(decodeURIComponent(initialHash)); } catch {}
+  }
+  const result: ShellBoot = {
+    get client() {
+      if (session === null) throw new Error("No record is open.");
+      return session.client;
+    },
+    navigate: (event, name) => recordNavigator.clicked(event, name),
+    destroy() {
+      generation++;
+      opts.shelf?.setRecordClick(null);
+      closeRecord();
+      poster.flushForUnload();
+      win.removeEventListener("pagehide", flush);
+      win.removeEventListener("beforeunload", flush);
+      back.removeEventListener("click", onBack);
+      regionSkip.removeEventListener("click", onRegionSkip);
+      page.getElementById("birth-receipt-dismiss")!.removeEventListener("click", dismissReceipt);
+      stopShelf();
+      stopWaiting();
+      recordNavigator.destroy();
+      passageHash.destroy();
+      removeKeyboardNavigation();
+      removedPassage.destroy();
+      theme?.destroy();
+    },
+  };
+  return result;
+};

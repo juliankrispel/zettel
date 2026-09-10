@@ -200,6 +200,8 @@ export const VERBS: Record<string, VerbHelp> = {
     ],
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
+      "Sealed records require a member key in this machine's keystore;\n" +
+      "files whose epoch key is missing are named as sealed to others.\n" +
       "--markdown prints it AS markdown, ready to redirect into a .md file;\n" +
       "anything markdown cannot spell (comment threads) is named on stderr and\n" +
       "stays in the record, so stdout is only ever the document.\n" +
@@ -270,6 +272,17 @@ export const VERBS: Record<string, VerbHelp> = {
       "something first; --handles shows those as (empty) rather than as a handle.\n" +
       "Options come before the text — anywhere up to the block handle. Everything\n" +
       "after it is your text, verbatim.",
+  },
+  post: {
+    usage: "zettel post [--server <origin>] [-m <message>] <dir> <text>",
+    example: `zettel post thesis.zettel "@julian is anything missing from the argument?"`,
+    prose:
+      "Posts to the record itself: a thread scoped to the whole record, not to a\n" +
+      "block, with your text as its first reply. Prints the new thread's handle.\n" +
+      "'append' adds prose to the document; 'post' starts a conversation about it,\n" +
+      "addressed with @ -- mention a seat to summon it. Read, reply, resolve and\n" +
+      "retract it like any thread. Options come before the text — anywhere up to\n" +
+      "<dir>. Everything after it is your text, verbatim.",
   },
   revise: {
     usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--batch (- | PATH)] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
@@ -519,6 +532,25 @@ export const VERBS: Record<string, VerbHelp> = {
       "not an error. A note pointing at nothing alive is taken over rather than\n" +
       "believed, and the process it named is never signalled: a note can be\n" +
       "stale, and its number may belong to something else entirely by now.\n" +
+      "An exact seat in runners.json may be supervised here when a landed thread\n" +
+      "reply mentions it. Each entry supplies an absolute argv array containing one\n" +
+      "whole {prompt} token, timeoutMs, optional resumeWithinMs (default 30 minutes),\n" +
+      "optional sessionIdField (default session_id), and declared machine.repos/egress\n" +
+      "policy. An optional full resumeArgv contains exactly one whole {session} and\n" +
+      "{prompt}; without it every start is cold. No shell is involved. Put {prompt}\n" +
+      "LAST, and never straight after one of the runner binary's own variable-length\n" +
+      "options: such an option swallows every token up to the next option, {prompt}\n" +
+      "included, so the runner starts with no prompt at all and dies saying one was\n" +
+      "never given. Either write it closed, as option=value, or follow it with another\n" +
+      "option. In Claude's argv, add-dir and allowedTools are both like this.\n" +
+      "Claude example:\n" +
+      "resumeArgv [\"/absolute/claude\",\"-p\",\"--resume\",\"{session}\",\"{prompt}\"].\n" +
+      "Codex example: argv [\"/absolute/codex\",\"exec\",\"--json\",\"{prompt}\"],\n" +
+      "sessionIdField \"thread_id\", resumeArgv [\"/absolute/codex\",\"exec\",\"resume\",\n" +
+      "\"--json\",\"{session}\",\"{prompt}\"]. One process runs per seat; later thread\n" +
+      "work queues. A recent same-thread id uses that declared resume template; every\n" +
+      "server restart starts cold. Run logs and the\n" +
+      "append-only run ledger live in the machine state directory, never the record.\n" +
       "Ctrl-C stops it and takes the note with it.\n" +
       "'zettel serve install' writes a macOS login item (launchd): the server\n" +
       "starts at login, restarts on crash, and re-checks itself every five\n" +
@@ -550,30 +582,6 @@ export const VERBS: Record<string, VerbHelp> = {
       "one directory per record id, retained forever -- store-and-forward, no\n" +
       "expiry. --port picks a fixed port; omitted, the operating system chooses\n" +
       "and this command prints where it landed. Ctrl-C stops it.",
-  },
-  runner: {
-    usage: "zettel runner [--port <port>] [--config-dir <dir>]",
-    example: "zettel runner",
-    prose:
-      "Runs a stock agent-hub runner: a small, opt-in HTTP daemon that receives a\n" +
-      "wake (POST /wake with a JSON envelope of recordId/record/seat/file/seq) and\n" +
-      "spawns an agent to answer it. This is the second half of the RCE defense\n" +
-      "started at the wake's grammar gate -- a wake that fails validation spawns\n" +
-      "NOTHING, and every accepted wake is exec'd as an argv array (never a shell\n" +
-      "string, never 'sh -c'), so no field can inject shell syntax.\n" +
-      "The exec template lives under --config-dir (default: your Zettel config\n" +
-      "directory, ~/.config/zettel/, the same directory 'zettel seat' reads and\n" +
-      "writes) as a small config file: { \"exec\": [\"claude\", \"-p\", \"{seat}\"] }. Each\n" +
-      "{recordId}/{record}/{seat}/{file}/{seq} token becomes exactly one argv\n" +
-      "element; the same fields are also exported as env vars on the spawned\n" +
-      "process: recordId/record/seat/file/seq, each prefixed 'ZETTEL_' and\n" +
-      "upper-cased. Default exec is [\"claude\", \"-p\"] when no config file is\n" +
-      "present.\n" +
-      "Dedupes identical (recordId, seat, file) wakes and coalesces concurrent\n" +
-      "wakes for the same (recordId, seat) into the one already in flight, so a\n" +
-      "host may fire on every event without tracking spawns itself.\n" +
-      "--port picks a fixed port; omitted, the operating system chooses. Ctrl-C\n" +
-      "stops it.",
   },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
@@ -648,7 +656,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "is the one that can actually write to it. An empty registry prints 'no sessions\n" +
       "registered.' A row this machine cannot parse is skipped with a warning on\n" +
       "stderr, and every other row still prints -- one bad row must not blank the whole\n" +
-      "registry, same posture as 'runner's exec-template quarantine. A registry nobody\n" +
+      "registry, the same tolerant posture as a live runners.json reload. A registry nobody\n" +
       "can inspect is a registry nobody trusts.",
   },
   stat: {
@@ -694,7 +702,7 @@ Intent:   record write verbs accept -m/--message with one line of claimed intent
           The message is attributed speech; the transaction ops remain the evidence.
 
 Arguments: options are read up to the point a verb's own free text begins —
-          after <dir> for 'append', after the image file for 'image', after the handle for 'comment', 'revise',
+          after <dir> for 'append' and 'post', after the image file for 'image', after the handle for 'comment', 'revise',
           'reply', and 'answer'.
           Every other verb takes options anywhere. From the text onward every
           token is content, written exactly as given and needing no escaping.

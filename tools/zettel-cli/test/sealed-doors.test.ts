@@ -779,3 +779,26 @@ test("a Client that mints AFTER a door call sees the heal's counter: zettel_ask 
   assert.equal(view.healOwed, false);
   assert.match(await toolNamed(tools, "zettel_read").call({ record: "notebook" }, ctx), /Which way across the fork\?/);
 });
+
+test("current-main post and suggestion tools seal, read, and preserve counter disjointness", async () => {
+  const { held, dir, keysRoot } = sealed("new-tools");
+  const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
+  const ctx = ctxOver(held);
+  const call = (name: string, args: Record<string, unknown>) => toolNamed(tools, name).call({ record: "notebook", seat: "julian", ...args }, ctx);
+  await call("zettel_append", { markdown: "original words" });
+  const handle = bodyReadings(readRecord(dir, { keysRoot }).doc).find((b) => b.text === "original words")!.handle;
+  await call("zettel_post", { text: "a private conversation" });
+  const proposal = JSON.parse(await call("zettel_suggest", { handle, text: "replacement words" }));
+  await call("zettel_accept", { handle: proposal.thread });
+  const rejected = JSON.parse(await call("zettel_suggest", { handle, text: "discarded words" }));
+  await call("zettel_reject", { handle: rejected.thread });
+  assert.equal(textOf(dir, keysRoot), "replacement words");
+  const reading = await call("zettel_read", {});
+  assert.match(reading, /^regime: sealed · tips: .* · heal owed: no/);
+  assert.match(reading, /a private conversation/);
+  assertDisjointRanges(readDir(dir).txns.map((t) => t.name));
+  for (const file of readDir(dir).txns) {
+    assert.equal(parseAnyTxn(file.json).tv, 2);
+    assert.doesNotMatch(file.json, /original words|replacement words|a private conversation/);
+  }
+});

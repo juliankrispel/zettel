@@ -1,0 +1,1 @@
+{"agent":"julian","meta":{"agent":"julian","door":"editor/resolve","origin":"resolve"},"ops":[{"change":{"id":{"agent":"julian","counter":4},"kind":"setResolved","value":true},"islandId":{"agent":"cc/question-cards-spec","counter":0},"op":"island"}],"range":"4","seq":10,"tv":0}

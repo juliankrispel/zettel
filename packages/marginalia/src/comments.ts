@@ -18,6 +18,15 @@ import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 // erased at compile time) — there is no runtime cycle for a bundler or Node's ESM loader to trip
 // on, only a type-level one that TypeScript itself resolves lazily.
 import { rulingsTargeting } from "./question-card.js";
+// suggested-edits Task 3: the SAME circular-import shape as question-card.ts's own import above
+// (this file's own comment, lines 13-20) -- proposals.ts imports `anchorAddOp`/`buildReplyRich`/
+// `liveMarkClaims` from THIS file, and this file imports these value bindings back. Every use on
+// both sides is inside a function body (never at top-level module-init evaluation), so ESM's
+// live-binding circular-import handling resolves both directions once both modules finish
+// loading -- ordinary, not `import type`-only, because `readThreads`/`buildRetractThread` need
+// the runtime VALUES `ProposalRefusedError`/`SUGGEST_INSERT_MARK`/`SUGGEST_DELETE_MARK`/
+// `proposalReading`, not just their types.
+import { ProposalRefusedError, SUGGEST_INSERT_MARK, SUGGEST_DELETE_MARK, proposalReading, type ProposalReading } from "./proposals.js";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -106,7 +115,7 @@ const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 // The comment mark is NON-EXPANDING (like `link`): editing at either boundary does not
 // pull the comment over the new text. Built directly (the model's `configFor` treats an
 // unknown type as expanding), so this needs no model change.
-const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle: string): { op: "mark"; markOp: MarkOp } => ({
+export const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle: string): { op: "mark"; markOp: MarkOp } => ({
   op: "mark",
   markOp: { id, type: COMMENT_MARK, action: "add", start: anchorAt(doc, from, "before"), end: anchorAt(doc, to, "after"), value: handle },
 });
@@ -148,6 +157,21 @@ export const buildComment = (
 
   const mark = commentMark(doc, from, to, alloc.alloc(1)[0]!, handle);
   return { txn: tx(meta("comment", agent), file, mark), handle };
+};
+
+// A thread scoped to the RECORD (record-scoped-threads spec §3.2): the same island, filed the
+// same way (`island-file` into `doc.unplaced`), with `scope: "record"` in its props and NO
+// comment mark. A sibling of `buildComment`, never a flag on it -- a `from`/`to` that could be
+// omitted is how a caller files a fake anchor by accident, and the wrong shape must be
+// unconstructible rather than discouraged. `_doc` is unused on purpose: nothing about the
+// document decides anything here, and the signature stays parallel to `buildResolve`'s.
+export const buildRecordThread = (
+  _doc: Doc, agent: AgentId, alloc: Allocator,
+): { txn: Transaction; handle: string } => {
+  const threadId = alloc.alloc(1)[0]!;
+  const handle = serializePositionId(threadId);
+  const thread = commentThreadIsland(threadId, emptyDoc(), { scope: "record" });
+  return { txn: tx(meta("comment", agent), { op: "island-file", island: thread }), handle };
 };
 
 /** The block a ruling act addresses: its live offset and its permanent marker id. */
@@ -933,7 +957,7 @@ export const buildEditReply = (
 // (scripts/whole-record-allowlist.ts, row `packages/marginalia/src/comments.ts` × `doc.markOps`,
 // count 8), so a second hand-rolled loop would be a ratchet turn paid for a read this shape
 // already performs.
-const liveMarkClaims = (body: Doc, types: readonly string[], selects: (op: MarkOp) => boolean): MarkOp[] => {
+export const liveMarkClaims = (body: Doc, types: readonly string[], selects: (op: MarkOp) => boolean): MarkOp[] => {
   const retired = retiredSet(body.markOps);
   const out: MarkOp[] = [];
   for (const op of body.markOps) {
@@ -977,7 +1001,7 @@ const liveMarkClaimsAnchoredAt = (body: Doc, markerId: PositionId, types: readon
 
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
 // uses (by op.value === handle among action:"add" comment ops).
-const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
+export const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
   // ADR 019: skip claims that are already retired, or a second retract would name an op that is
   // dead anyway and leave the LIVE anchor (a re-anchored one) standing.
   const retired = retiredSet(doc.markOps);
@@ -1014,7 +1038,21 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
 export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
   const threadId = parsePositionId(thread);
   const hit = requireIsland(doc, threadId); // refuses (IslandAbsentError) if the thread never existed at all
-  const add = anchorAddOp(doc, thread);
+  // suggested-edits §3.7: retract refuses while the proposal is OPEN -- tombstoning the island
+  // would leave live `suggest-insert`/`suggest-delete` claims painted over text with no card to
+  // answer them, forever. Reject is always available to the proposing agent (except the §3.3
+  // losing-bid case, which reject's own refusal names); a DECIDED proposal has no live claims
+  // and retracts like any ordinary thread, so this check is scoped to `status === "open"` alone.
+  const proposal = (hit.island.props as CommentProps).proposal;
+  if (proposal !== undefined && proposal.status === "open") {
+    throw new ProposalRefusedError(
+      `retract-thread: ${thread} is an open proposal; retracting it would leave painted text with no card. ` +
+      "Reject it instead (zettel_reject), or ask a human to decide it.",
+    );
+  }
+  // Spec §3.3: a record-scoped thread never owned an anchor, so a live `comment` claim valued
+  // with its handle is somebody else's forgery, not this thread's to retire. Skip the lookup.
+  const add = (hit.island.props as CommentProps).scope === "record" ? undefined : anchorAddOp(doc, thread);
 
   if (hit.placement === "unplaced") {
     const span = add ? { start: add.start, end: add.end } : undefined;
@@ -1070,6 +1108,14 @@ export interface Reply {
 }
 export interface Thread {
   readonly handle: string;
+  /**
+   * WHAT THIS THREAD IS ABOUT: prose it points at, or the record itself (spec §4.1). Derived by
+   * STRICT EQUALITY on the island's own `props.scope === "record"`; absence -- and any third
+   * value this reader does not know -- is the anchored ground state, not a fallback. A future
+   * scope is a new named claim with its own reader update (spec §4.1's inheritance warning).
+   * ALWAYS present; for `"record"`, `anchor` is null and `anchorText` is "" unconditionally.
+   */
+  readonly scope: "anchored" | "record";
   readonly resolved: boolean;
   readonly deleted: boolean;
   readonly deletedBy?: AgentId | undefined;        // the retractor (island livenessId agent), when deleted — exactOptionalPropertyTypes: allow explicit `undefined` writes below
@@ -1099,6 +1145,9 @@ export interface Thread {
    * reading, so B-G1's byte-identity gate (which never prints it) is untouched by its addition.
    */
   readonly replyBoundaries: ReadonlyMap<string, { readonly deleted: boolean; readonly deletedBy?: AgentId | undefined }>;
+  // suggested-edits §4: present only when this thread's island carries a `proposal` prop --
+  // an ordinary comment has no `proposal`, so it has no field here either. See proposals.ts.
+  readonly proposal?: ProposalReading | undefined;
 }
 
 // Every comment-thread island in the doc, with its resolved state, replies (each with its
@@ -1117,8 +1166,21 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   const retirers = retirerMap(doc.markOps);
   const retired = new Set(retirers.keys());
   const markByHandle = new Map<string, MarkOp>();
-  for (const op of doc.markOps)
+  // suggested-edits §4: the live `suggest-insert`/`suggest-delete` claims, gathered by handle in
+  // this SAME walk (never a second `doc.markOps` loop -- the whole-record fence
+  // (scripts/whole-record-fence.test.ts) counts this file's `doc.markOps` sites and refuses a
+  // new one). `rowFor` hands the per-handle slice to `proposalReading`, which folds it into
+  // live `inserts`/`deletes` spans for threads whose island carries a `proposal` prop.
+  const suggestByHandle = new Map<string, MarkOp[]>();
+  for (const op of doc.markOps) {
     if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
+    if ((op.type === SUGGEST_INSERT_MARK || op.type === SUGGEST_DELETE_MARK) && op.action === "add" && isLiveClaim(op, retired)) {
+      const k = String(op.value);
+      let list = suggestByHandle.get(k);
+      if (list === undefined) { list = []; suggestByHandle.set(k, list); }
+      list.push(op);
+    }
+  }
   const full = materialize(doc);
 
   // THE SPLICES THAT TOOK PROSE WITH THEM. A `livenessId` names the splice that tombstoned a
@@ -1154,7 +1216,12 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   // island lives, which is the whole point of the anchor-carries-placement design (spec §1).
   const rowFor = (r: Extract<Run, { kind: "island" }>, dead: ThreadDeath): Thread => {
     const handle = serializePositionId(r.id);
-    const mark = markByHandle.get(handle);
+    const props = r.props as CommentProps;
+    // SCOPE FIRST (spec §3.3): a record-scoped row never asks `markByHandle` at all -- its anchor
+    // is null because the question was never put, not because a lookup came back empty. A forged
+    // `comment` mark valued with this handle is therefore inert here (G5).
+    const scope: Thread["scope"] = props.scope === "record" ? "record" : "anchored";
+    const mark = scope === "record" ? undefined : markByHandle.get(handle);
     let anchor: Thread["anchor"] = null;
     let anchorText = "";
     if (mark && !dead.deleted) {                          // a retracted thread's anchor mark was removed
@@ -1162,10 +1229,11 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       anchor = { from, to };
       anchorText = full.slice(from, to);
     }
-    const props = r.props as CommentProps;
+    const proposal = props.proposal === undefined ? undefined : proposalReading(doc, full, props.proposal, suggestByHandle.get(handle) ?? []);
     const { replies, replyBoundaries } = readReplies(r.slots["body"], props, showDeleted);
     return {
       handle,
+      scope,
       resolved: props.resolved === true,
       deleted: dead.deleted,
       deletedBy: dead.deletedBy,
@@ -1175,6 +1243,7 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       anchor,
       anchorText,
       replyBoundaries,
+      ...(proposal === undefined ? {} : { proposal }),
     };
   };
 
@@ -1215,9 +1284,9 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   // Placed rows above keep TODAY's byte-stable document order untouched. Unplaced rows have no
   // sequence position to order by, so they sort by the one thing every reading DOES resolve for
   // them — the anchor — with a total tiebreak (pidCompare of the thread's own handle) for two
-  // threads sharing one span, and null-anchor rows (an orphan whose mark is gone entirely — not
-  // reachable via retraction, since retraction never touches an unplaced thread's anchor mark,
-  // but kept total rather than partial) sorted last.
+  // threads sharing one span, and null-anchor rows (a RECORD-SCOPED thread, spec §4.2 -- every one
+  // of them has a null anchor by construction, so they follow every anchored row, in
+  // pidCompare(handle) order; this is the rule, not an incidental null arm) sorted last.
   unplacedRows.sort((x, y) =>
     x.anchor === null ? (y.anchor === null ? pidCompare(parsePositionId(x.handle), parsePositionId(y.handle)) : 1)
     : y.anchor === null ? -1

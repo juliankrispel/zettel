@@ -130,11 +130,34 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // the page's dependencies, and the copy is what drifts -- the list said `bundle.js` existed
   // (it did) while the page asked for `dist/bundle.js` (it did not).
   const staticDir = join(install, "node_modules", "zettel", "dist", "newsprint-static");
-  const packagedHtml = readFileSync(join(staticDir, "index.html"), "utf8");
-  const refs = relativeRefs(packagedHtml);
-  assert.ok(refs.length >= 2, `index.html must reference at least a script and a stylesheet, got: ${refs.join(", ")}`);
-  for (const ref of refs) {
-    assert.ok(existsSync(join(staticDir, ref)), `index.html asks for '${ref}'; the tarball ships no newsprint-static/${ref}`);
+  const packagedChangesCss = join(staticDir, ".shell", "changes.css");
+  const sourceChangesCss = join(dirname(PKG), "newsprint", "web", ".shell", "changes.css");
+  assert.ok(existsSync(packagedChangesCss), "the tarball ships no .shell/changes.css for the mounted Changes link");
+  assert.equal(readFileSync(packagedChangesCss, "utf8"), readFileSync(sourceChangesCss, "utf8"));
+  const packagedSuggestionsCss = join(staticDir, ".shell", "suggestions.css");
+  const sourceSuggestionsCss = join(dirname(PKG), "newsprint", "web", ".shell", "suggestions.css");
+  assert.ok(existsSync(packagedSuggestionsCss), "the tarball ships no .shell/suggestions.css for the mounted Suggestions link");
+  assert.equal(readFileSync(packagedSuggestionsCss, "utf8"), readFileSync(sourceSuggestionsCss, "utf8"));
+  const packagedTransient = join(staticDir, ".shell", "transient.js");
+  const sourceTransient = join(dirname(PKG), "newsprint", "web", ".shell", "transient.js");
+  assert.ok(existsSync(packagedTransient), "the tarball ships no .shell/transient.js for Staff dismissal");
+  assert.equal(readFileSync(packagedTransient, "utf8"), readFileSync(sourceTransient, "utf8"));
+  const htmlPaths = (readdirSync(staticDir, { recursive: true }) as string[])
+    .filter((path) => path.endsWith(".html"))
+    .sort();
+  assert.equal(htmlPaths.length, 4, `the tarball must ship all four static pages, got: ${htmlPaths.join(", ")}`);
+  for (const htmlPath of htmlPaths) {
+    const packagedHtml = readFileSync(join(staticDir, htmlPath), "utf8");
+    const refs = relativeRefs(packagedHtml);
+    assert.ok(refs.length >= 2, `${htmlPath} must reference at least a script and a stylesheet, got: ${refs.join(", ")}`);
+    for (const ref of refs) {
+      assert.ok(
+        existsSync(join(dirname(join(staticDir, htmlPath)), ref)),
+        `${htmlPath} asks for '${ref}'; the tarball ships no matching asset`,
+      );
+    }
+    const sourceHtml = readFileSync(join(dirname(PKG), "newsprint", "web", htmlPath), "utf8");
+    assert.equal(packagedHtml, sourceHtml, `packaged ${htmlPath} must match its source byte for byte`);
   }
 
   for (const f of ["app/manifest.webmanifest", "app/icon-192.png", "app/icon-512.png",
@@ -146,9 +169,6 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // packaged assets ARE the source assets; that only holds if the two layouts resolve the same
   // references the same way, which is the property the packaged 404 disproved. Pinning it here
   // means a future divergence has to be a deliberate act with a failing test in front of it.
-  const sourceHtml = readFileSync(join(dirname(PKG), "newsprint", "web", "index.html"), "utf8");
-  assert.equal(packagedHtml, sourceHtml, "the packaged index.html must be the source index.html, byte for byte");
-
   // 4. init, from a cwd with no git and no repo.
   // XDG_CONFIG_HOME inside the tarball fixture: `init --agent` stores the seat in per-user
   // config now, and this suite must not write to the developer's real ~/.config/zettel.
@@ -197,28 +217,39 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // it. Every relative src/href is fetched here, PARSED OUT OF THE HTML rather than listed, so an
   // asset added tomorrow is covered the day it is added -- and resolved against the page's own URL,
   // which is what makes `/<name>/` versus `/<name>` a thing this can still catch.
-  const index = await fetch(url);
-  assert.equal(index.status, 200, `${url.href} answered ${index.status}`);
-  const html = await index.text();
-  const served = relativeRefs(html);
-  assert.ok(served.length >= 2, `index.html must reference at least a script and a stylesheet, got: ${served.join(", ")}`);
-  for (const ref of served) {
-    const res = await fetch(new URL(ref, url));
-    assert.equal(
-      res.status, 200,
-      `index.html references '${ref}' and the packaged server answers ${res.status} — the page loads and does nothing`,
-    );
-    assert.ok((await res.text()).length > 0, `'${ref}' is served empty`);
-  }
+  for (const htmlPath of htmlPaths) {
+    const pageUrl = new URL(htmlPath.endsWith("index.html") ? htmlPath.slice(0, -"index.html".length) : htmlPath, url);
+    const index = await fetch(pageUrl);
+    assert.equal(index.status, 200, `${pageUrl.href} answered ${index.status}`);
+    const html = await index.text();
+    const served = relativeRefs(html);
+    assert.ok(served.length >= 2, `${htmlPath} must reference at least a script and a stylesheet, got: ${served.join(", ")}`);
+    for (const ref of served) {
+      const res = await fetch(new URL(ref, pageUrl));
+      assert.equal(
+        res.status, 200,
+        `${htmlPath} references '${ref}' and the packaged server answers ${res.status}`,
+      );
+      assert.ok((await res.text()).length > 0, `'${ref}' is served empty`);
+    }
+    if (htmlPath === ".shell/index.html") {
+      const mountedCss = await fetch(new URL("./changes.css", pageUrl));
+      assert.equal(mountedCss.status, 200, "the stylesheet injected by the Changes mount is served");
+      assert.ok((await mountedCss.text()).length > 0, "the mounted Changes stylesheet is served empty");
+      const suggestionsCss = await fetch(new URL("./suggestions.css", pageUrl));
+      assert.equal(suggestionsCss.status, 200, "the stylesheet injected by the Suggestions mount is served");
+      assert.ok((await suggestionsCss.text()).length > 0, "the mounted Suggestions stylesheet is served empty");
+    }
 
-  // ...and the script among them is a real browser bundle, not an empty file with the right name
-  // served by a catch-all.
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*"([^"]+)"/g)].map((m) => m[1]!);
-  assert.equal(scripts.length, 1, `index.html must load exactly one script, got: ${scripts.join(", ")}`);
-  const bundle = await fetch(new URL(scripts[0]!, url));
-  assert.equal(bundle.status, 200);
-  assert.match(bundle.headers.get("content-type") ?? "", /javascript/);
-  assert.ok((await bundle.text()).length > 1000, "the browser bundle must not be empty");
+    // ...and the script among them is a real browser bundle, not an empty file with the right name
+    // served by a catch-all.
+    const scripts = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*"([^"]+)"/g)].map((m) => m[1]!);
+    assert.equal(scripts.length, 1, `${htmlPath} must load exactly one script, got: ${scripts.join(", ")}`);
+    const bundle = await fetch(new URL(scripts[0]!, pageUrl));
+    assert.equal(bundle.status, 200);
+    assert.match(bundle.headers.get("content-type") ?? "", /javascript/);
+    assert.ok((await bundle.text()).length > 1000, "the browser bundle must not be empty");
+  }
 
   // 8. append, then read it back.
   run("node", [bin, "--agent", SEAT, "append", rec, "hello from the tarball"], tmp, XDG);

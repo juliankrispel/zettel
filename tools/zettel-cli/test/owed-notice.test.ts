@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadDoc } from "@zettel/collaboration";
+import { loadDoc, Client } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
 import { zettelTools } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
-import { readDir } from "../src/doc-io.ts";
+import { readDir, writeTxn } from "../src/doc-io.ts";
 import { unansweredFor } from "../src/unanswered.ts";
 import { owedNotice } from "../src/owed-notice.ts";
 
@@ -280,4 +280,25 @@ test("owedNotice: a surrogate pair sitting on the cap boundary is never split --
     Buffer.from(excerpt, "utf8").toString("utf8"), excerpt,
     "the excerpt must survive a UTF-8 round trip -- a lone surrogate would not",
   );
+});
+
+// ── (g) a RECORD-scoped mention is owed and renders the same sentence, no anchor consulted ──
+
+test("owedNotice: a record-scoped mention renders the same sentence shape (record-scoped-threads G16)", async () => {
+  const held = tmp("owed-record-");
+  const { dir } = await freshRecord(held, "rec-owed");
+  const { baseJson, txns } = readDir(dir);
+  const author = new Client("julian", baseJson, txns);
+  const { file, handle } = author.recordThread("post");
+  const reply = author.replyMarkdown(handle, `for the whole record @${MYSEAT}`, "post", undefined, [MYSEAT]);
+  writeTxn(dir, file);
+  writeTxn(dir, reply);
+
+  const doc = docOf(dir);
+  const owed = unansweredFor(doc, MYSEAT);
+  assert.equal(owed.length, 1);
+  assert.equal(owed[0]!.scope, "record");
+  const replyHandle = readThreads(doc).find((t) => t.handle === handle)!.replies[0]!.handle;
+  const expected = `⚠ 1 unanswered in rec-owed — julian, "for the whole record @${MYSEAT}" (reply=${replyHandle})`;
+  assert.equal(owedNotice(doc, MYSEAT, "rec-owed"), expected);
 });

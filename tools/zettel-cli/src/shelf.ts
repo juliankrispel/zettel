@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve as resolvePath, sep } from "node:path";
 
 // The naming half lives in shelf-names.ts, with no filesystem, so the browser can call the same
@@ -238,6 +238,11 @@ export interface ScanOpts {
 const why = (err: unknown): string =>
   (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.message ?? "unknown error";
 
+// Cache directory entries, never the discovered records. Every scan still stats every visited
+// directory and checks base.json, so nested additions and half-born records remain visible.
+// ponytail: warm scans still cost O(directories); move discovery off-thread if that outgrows a stat walk.
+let listings = new Map<string, { version: string; children: readonly string[] }>();
+
 /**
  * Walk the roots.
  *
@@ -256,6 +261,7 @@ const why = (err: unknown): string =>
  * `onUnreachableRoot` decides whether a bad root throws or is reported -- see `ScanOpts`.
  */
 export const scan = (roots: readonly string[], opts: ScanOpts = {}): Scan => {
+  const nextListings: typeof listings = new Map();
   const docs = new Set<string>();
   const malformed = new Set<string>();
   const unreachable: RootTrouble[] = [];
@@ -280,9 +286,16 @@ export const scan = (roots: readonly string[], opts: ScanOpts = {}): Scan => {
     const stack: { dir: string; isRoot: boolean }[] = [{ dir: real, isRoot: true }];
     while (stack.length > 0) {
       const { dir, isRoot } = stack.pop()!;
-      let entries;
+      let children: readonly string[];
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        const stat = statSync(dir, { bigint: true });
+        const version = `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
+        const hit = listings.get(dir);
+        children = hit?.version === version ? hit.children
+          : readdirSync(dir, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory() && !prunes(entry.name))
+            .map((entry) => entry.name);
+        nextListings.set(dir, { version, children });
       } catch (err) {
         // A SUBDIRECTORY is ordinary filesystem noise on a machine with other people's files on
         // it. THE ROOT IS NOT: a mount point that still resolves while its volume is gone fails
@@ -291,15 +304,14 @@ export const scan = (roots: readonly string[], opts: ScanOpts = {}): Scan => {
         if (isRoot) trouble(root, `could not be listed (${why(err)}).`);
         continue;
       }
-      for (const entry of entries) {
+      for (const name of children) {
         // `isDirectory()` is lstat-based, so it is FALSE for a symlink to a directory -- which is
         // what stops the walk following links, and is the whole guard. An explicit
         // `isSymbolicLink()` check beside it looks like the protection and is dead code: removing
         // it changed no test. Symlinks staying unfollowed matters twice over -- they make the walk
         // cyclic, and a link into a worktree reintroduces exactly the copies `prunes` removes.
-        if (!entry.isDirectory() || prunes(entry.name)) continue;
-        const path = join(dir, entry.name);
-        if (entry.name.endsWith(RECORD_SUFFIX)) {
+        const path = join(dir, name);
+        if (name.endsWith(RECORD_SUFFIX)) {
           // Never descended into: `txns/` is not a shelf of documents.
           if (existsSync(join(path, "base.json"))) docs.add(path);
           else malformed.add(path);
@@ -309,6 +321,7 @@ export const scan = (roots: readonly string[], opts: ScanOpts = {}): Scan => {
       }
     }
   }
+  listings = nextListings; // Forget directories no longer reachable from this scan's roots.
   return { docs: [...docs].sort(), malformed: [...malformed].sort(), unreachable };
 };
 

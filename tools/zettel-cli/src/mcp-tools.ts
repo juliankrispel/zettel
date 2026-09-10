@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Client, classifyRecord, foundingTxnFile, noKeyToReadSentence, parseAnyTxn, recordIdOf,
+  Client, classifyRecord, epochsOf, sealedToOthers, emptyMarkdownRefusal, foundingTxnFile, noKeyToReadSentence, parseAnyTxn, recordIdOf,
   txnFromJson, type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
 import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
@@ -128,7 +128,8 @@ const clientFor = (
   // build a write against, and inventing one from ciphertext is not a reading.
   if (views === null) throw new Error(noKeyToReadSentence(dir));
   const eligible = views.txns.filter((t) => cls.valid.has(t.name));
-  const excluded = views.txns.filter((t) => !cls.valid.has(t.name));
+  const readable = new Set(eligible.map((t) => t.name));
+  const excluded = txns.filter((t) => !readable.has(t.name));
   const client = new Client(seat, views.baseJson, eligible);
   client.reserveCounters(excluded);
   return { client, txns, unverified: excluded.map((t) => t.name) };
@@ -299,9 +300,10 @@ const syncBlockFor = (
 // real but the tool takes `name`, never `record`, so the notice can never resolve a record either
 // way).
 export const SEAT_BEARING_TOOLS = new Set([
-  "zettel_comment", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
+  "zettel_comment", "zettel_post", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
   "zettel_resolve", "zettel_reopen", "zettel_react", "zettel_retract", "zettel_rule",
   "zettel_ask", "zettel_edit_reply", "zettel_grant", "zettel_revoke",
+  "zettel_suggest", "zettel_accept", "zettel_reject",
 ]);
 
 export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
@@ -422,10 +424,12 @@ export const zettelTools = (
       "collisions) when zettel_share has bound it (spec §9).",
     inputSchema: { type: "object", properties: {} },
     call: async (_args, ctx) => JSON.stringify(ctx.list().map((e) => {
-      const signed = classifyRecord(readDir(e.dir).txns).kind !== "unsigned";
+      const cls = classifyRecord(readDir(e.dir).txns);
+      const signed = cls.kind !== "unsigned";
+      const regime = cls.kind === "signed" ? { regime: cls.regime } : {};
       const base = e.custody === "held"
-        ? { name: e.name, custody: e.custody, signed }
-        : { name: e.name, custody: e.custody, dir: e.dir, signed };
+        ? { name: e.name, custody: e.custody, signed, ...regime }
+        : { name: e.name, custody: e.custody, dir: e.dir, signed, ...regime };
       const syncBlock = syncBlockFor(e.dir, sync);
       return syncBlock === undefined ? base : { ...base, sync: syncBlock };
     })),
@@ -475,12 +479,23 @@ export const zettelTools = (
       if (view !== "body" && view !== "comments" && view !== "handles") {
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
-      const doc = readRecord(dir, { keysRoot: identity?.keysRoot }).doc;
-      if (view === "comments") return renderThreads(readThreads(doc));
+      const { doc, cls, txns, sealedAbsent } = readRecord(dir, { keysRoot: identity?.keysRoot });
+      const lines: string[] = [];
+      if (cls.kind === "signed") {
+        if (cls.regime === "sealed") {
+          const epochs = epochsOf(cls, txns);
+          const debt = epochs.healOwed
+            ? `yes (${epochs.expectedHealer === null ? "no member currently can" : `${epochs.expectedHealer} can`})` : "no";
+          lines.push(`regime: sealed · tips: ${epochs.tips.join(", ")} · heal owed: ${debt}`);
+        } else lines.push("regime: clear");
+      }
+      lines.push(...sealedAbsent.map((a) => `${a.name}: ${sealedToOthers(a.epoch)}`));
+      const reading = (body: string): string => [...lines, body].join("\n");
+      if (view === "comments") return reading(renderThreads(readThreads(doc)));
       const body = renderBody(bodyReadings(doc), { handles: true, authors: true });
-      if (view === "handles") return body;
+      if (view === "handles") return reading(body);
       const threads = readThreads(doc);
-      return threads.length === 0 ? body : `${body}\n\n${renderThreads(threads)}`;
+      return reading(threads.length === 0 ? body : `${body}\n\n${renderThreads(threads)}`);
     },
   },
   {
@@ -531,6 +546,35 @@ export const zettelTools = (
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
         const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
+        write(dir, file, seat, c);
+        write(dir, reply, seat, c);
+        return receipt({ thread }, unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_post",
+    description: "Post to the record itself — open a thread scoped to the whole record, not to a block, with its first reply. Mention a seat with @ to address it. To add prose to the document, use zettel_append; to comment on a block, use zettel_comment.",
+    inputSchema: {
+      type: "object",
+      properties: { record: { type: "string" }, text: { type: "string" }, seat: { type: "string" } },
+      required: ["record", "text", "seat"],
+    },
+    call: async (args, ctx) => {
+      // THE MIS-GRAB THAT CANNOT SUCCEED QUIETLY (spec §8): a caller who reached for this tool
+      // with a block in mind is told the door that takes one, before anything is minted.
+      if (args["handle"] !== undefined) {
+        throw new Error("zettel_post: takes no handle — it posts to the record itself. To comment on a block, use zettel_comment.");
+      }
+      const { dir } = found(ctx, args["record"]);
+      const text = asString(args, "text");
+      const seat = asString(args, "seat");
+      if (text.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
+      return withWrites(dir, (write) => {
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        // MINT BOTH, THEN WRITE BOTH -- cmdPost's whole-write shape, same reason as zettel_comment.
+        const { file, handle: thread } = c.recordThread("post/mcp", Date.now());
+        const reply = c.replyMarkdown(thread, text, "post/mcp", Date.now(), seatsInDoc(c.doc));
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
         return receipt({ thread }, unverified);
@@ -618,17 +662,113 @@ export const zettelTools = (
         }
         if (oldText === markdown) return receipt({ revised: handle, unchanged: true }, unverified);
         // The liveness stale-guard (Client.commit, via blockedDeletes) refuses this whole-write,
-        // unmodified, when this block's positions carry a stamp this seat cannot outrank.
-        const result = c.replaceBlockMarkdown(
-          range.markerOffset, range.from, range.to, range.blockType, range.parent,
-          oldText, markdown, "revise/mcp", Date.now(),
-        );
+        // unmodified, when this block's positions carry a stamp this seat cannot outrank. When it
+        // does, point at the other door: zettel_suggest never deletes, so it can never be refused
+        // here (spec §9, task-5 brief).
+        let result;
+        try {
+          result = c.replaceBlockMarkdown(
+            range.markerOffset, range.from, range.to, range.blockType, range.parent,
+            oldText, markdown, "revise/mcp", Date.now(),
+          );
+        } catch (err) {
+          if (err instanceof Error && /liveness stamp held by/.test(err.message)) {
+            throw new Error(`${err.message} Or propose it: zettel_suggest files the change for a human to accept.`);
+          }
+          throw err;
+        }
         // Same pattern zettel_rule uses: the message labels the act without touching ops or
         // filename (withTxnMessage, doc-io.ts), so it is applied to the SAME file object that
         // is both written and handed to survivorReceipt below.
         const written = typeof message === "string" && message !== "" ? withTxnMessage(result.file, message) : result.file;
         write(dir, written, seat, c);
         return survivorReceipt({ revised: handle }, c.doc, written, "revise", unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_suggest",
+    description:
+      "Propose a change to a block's text (by handle from zettel_read) without deleting anything: the " +
+      "proposed words land marked, the words to remove stay marked, and a human accepts or rejects " +
+      "the proposal in one tap. Use it when the block is someone else's prose, or when zettel_revise " +
+      "was refused. Text only -- inline formatting is not part of a proposal.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" }, handle: { type: "string" },
+        text: { type: "string", description: "the block's desired new text" },
+        thread: { type: "string", description: "existing conversation handle; attaches the suggestion to a new reply there" },
+        replyTo: { type: "string", description: "reply being answered within thread" },
+        note: { type: "string", description: "optional: why the change is proposed (a reply in the conversation when thread is supplied)" },
+        seat: { type: "string" },
+      },
+      required: ["record", "handle", "text", "seat"],
+    },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const handle = asString(args, "handle");
+      const newText = asString(args, "text");
+      const noteArg = args["note"];
+      const note = typeof noteArg === "string" && noteArg.trim() !== "" ? noteArg : undefined;
+      const seat = asString(args, "seat");
+      return withWrites(dir, (write) => {
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const range = requireBlock(c.doc, dir, handle, "suggest");
+        // ISLAND GUARD (mirrors zettel_revise's own, above): reparsing text holding an inline
+        // object (the "￼" placeholder) cannot preserve that object's identity.
+        if (!range.textOnly) {
+          throw new Error(
+            `suggest: block ${handle} holds an island or inline object, and a whole-block replace ` +
+            "would have to reparse its text -- which cannot preserve that object's identity. " +
+            "Nothing was written.",
+          );
+        }
+        const thread = args["thread"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "thread"), { accept: ["thread"], door: "suggest", surface: "mcp" }).handle;
+        const replyTo = args["replyTo"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "replyTo"), { accept: ["reply"], door: "suggest", surface: "mcp" }).handle;
+        if (replyTo !== undefined && thread === undefined) throw new Error("suggest: replyTo requires thread. Nothing was written.");
+        const conversation = thread === undefined ? undefined : { thread, ...(replyTo === undefined ? {} : { replyTo }) };
+        const r = c.suggest(range.from, range.to, newText, note, "suggest/mcp", Date.now(), conversation);
+        write(dir, r.file, seat, c);
+        const linked = readThreads(c.doc).find((t) => t.handle === r.handle)?.proposal?.conversation;
+        return receipt({ suggested: handle, thread: r.handle, hunks: r.hunks,
+          ...(linked === undefined ? {} : { conversation: linked.thread, reply: linked.reply }) }, unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_accept",
+    description: "Accept a proposal (by its thread handle): the marked words to remove are deleted under YOUR seat, the proposed words stay, the marks retire. Bid-guarded like every delete: refused by name if a higher seat holds the marked text.",
+    inputSchema: { type: "object", properties: { record: { type: "string" }, handle: { type: "string" }, seat: { type: "string" } }, required: ["record", "handle", "seat"] },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const handle = asString(args, "handle");
+      const seat = asString(args, "seat");
+      return withWrites(dir, (write) => {
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const t = requireHandle(c.doc, dir, handle, { accept: ["thread"], door: "accept", surface: "mcp" });
+        const file = c.acceptProposal(t.handle, "accept/mcp", Date.now());
+        write(dir, file, seat, c);
+        const text = readThreads(c.doc).find((x) => x.handle === t.handle)?.anchorText ?? "";
+        return survivorReceipt({ accepted: t.handle, text }, c.doc, file, "accept", unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_reject",
+    description: "Reject a proposal (by its thread handle): the proposed words are deleted under YOUR seat, the words to remove stay, the marks retire.",
+    inputSchema: { type: "object", properties: { record: { type: "string" }, handle: { type: "string" }, seat: { type: "string" } }, required: ["record", "handle", "seat"] },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const handle = asString(args, "handle");
+      const seat = asString(args, "seat");
+      return withWrites(dir, (write) => {
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const t = requireHandle(c.doc, dir, handle, { accept: ["thread"], door: "reject", surface: "mcp" });
+        const file = c.rejectProposal(t.handle, "reject/mcp", Date.now());
+        write(dir, file, seat, c);
+        const text = readThreads(c.doc).find((x) => x.handle === t.handle)?.anchorText ?? "";
+        return survivorReceipt({ rejected: t.handle, text }, c.doc, file, "reject", unverified);
       });
     },
   },

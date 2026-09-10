@@ -3,7 +3,7 @@ import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import { Client } from "@zettel/collaboration";
 import { txnFromJson } from "@zettel/collaboration";
-import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
+import { deriveAgentWork, mandateFromTxn, replyIsPending, type AgentWorkClaim } from "./agent-work.ts";
 
 const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "Shared record")));
 
@@ -115,4 +115,22 @@ describe("agent work state", () => {
 test("mandate extraction quarantines unrelated and malformed ops", () => {
   expect(mandateFromTxn([{ nope: true }, null], "cc/codex")).toBeNull();
   expect(mandateFromTxn([{ insert: { content: [{ kind: "text", text: "hello" }] } }], "cc/codex")).toBeNull();
+});
+
+
+test("a reply ends its pending indicator while a later summons in the same branch stays pending", () => {
+  const { human, handle, wake } = assigned();
+  const root = readThreads(human.doc)[0]!.replies[0]!.handle;
+  const claim = { seat: "cc/codex", thread: handle, file: wake.name, since: 999999, branch: root, reply: root };
+  expect(replyIsPending(readThreads(human.doc)[0]!, claim)).toBe(true);
+  const agent = new Client("cc/codex", base, human.files());
+  const answered = agent.replyMarkdown(handle, "Here is the answer", "test", 0);
+  expect(replyIsPending(readThreads(agent.doc)[0]!, claim)).toBe(false);
+  expect(deriveAgentWork(readThreads(agent.doc)[0]!, [claim], "julian")).toBeNull();
+  human.integrate([answered]);
+  human.replyMarkdown(handle, "One more question", "test", 0, [], root);
+  const followup = readThreads(human.doc)[0]!.replies.at(-1)!.handle;
+  expect(replyIsPending(readThreads(human.doc)[0]!, { ...claim, reply: followup })).toBe(true);
+  expect(replyIsPending(readThreads(human.doc)[0]!, { ...claim, seat: "agent/other" })).toBe(true);
+  expect(replyIsPending(readThreads(human.doc)[0]!, { ...claim, reply: undefined })).toBe(true);
 });

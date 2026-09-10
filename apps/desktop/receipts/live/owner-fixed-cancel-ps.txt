@@ -1,0 +1,4 @@
+PID PPID COMMAND
+39439 39354 /Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node /Users/juliankrispel/projects/zettel/.worktrees/desktop-attach/tools/zettel-cli/dist/zettel.js serve --no-browser
+39354     1 /Users/juliankrispel/projects/zettel/.worktrees/desktop-attach/apps/desktop/target/Colophon.app/Contents/MacOS/Colophon
+zettel_serve_count=1

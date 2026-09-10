@@ -1,0 +1,272 @@
+html.has-minimap,
+html.has-minimap body {
+  scrollbar-width: none;
+}
+
+html.has-minimap::-webkit-scrollbar,
+html.has-minimap body::-webkit-scrollbar {
+  display: none;
+}
+
+#minimap {
+  position: fixed;
+  z-index: 3;
+  top: calc(var(--masthead-h) + 1.5rem);
+  bottom: 1.5rem;
+  left: max(0px, calc(
+    50% - (var(--measure-doc) + var(--gap-columns) + var(--measure-margin)) / 2 - 4rem
+  ));
+  width: min(344px, 100%);
+  pointer-events: none;
+}
+
+.minimap-rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44px;
+  outline: none;
+  pointer-events: auto;
+}
+
+#minimap:focus-visible .minimap-rail {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+
+.minimap-headings,
+.minimap-threads,
+.minimap-ink,
+.minimap-viewport {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.minimap-viewport {
+  z-index: 1;
+  left: 0;
+  right: auto;
+  width: 44px;
+  border-radius: var(--radius-sheet);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  transition: background 120ms ease;
+}
+
+.minimap-viewport:active {
+  cursor: grabbing;
+}
+
+.minimap-rail:hover .minimap-viewport,
+#minimap:focus .minimap-viewport,
+#minimap.is-scrolling .minimap-viewport,
+.minimap-rail:active .minimap-viewport {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.minimap-mark {
+  position: absolute;
+  right: auto;
+  left: 4px;
+  display: block;
+  min-width: 0;
+  height: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-paper);
+  background: var(--ink-soft);
+  pointer-events: auto;
+  transform: translateY(-50%);
+}
+
+.minimap-heading {
+  width: 26px;
+}
+
+.minimap-heading[data-level="2"] {
+  width: 18px;
+  height: 2px;
+}
+
+.minimap-heading[data-level="3"] {
+  width: 18px;
+  height: 2px;
+  background: var(--ink-muted);
+}
+
+.minimap-thread {
+  left: 17px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+}
+
+.minimap-thread.is-cluster {
+  left: 15px;
+  width: 10px;
+  height: 8px;
+  border-radius: var(--radius-control);
+}
+
+.minimap-thread.is-spread {
+  left: 12px;
+  display: flex;
+  width: 20px;
+  height: 6px;
+  justify-content: space-between;
+  border-radius: var(--radius-paper);
+  background: transparent;
+}
+
+.minimap-thread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-soft);
+}
+
+.minimap-thread-dot.is-yours {
+  background: var(--obligation);
+}
+
+.minimap-thread.is-yours {
+  background: var(--obligation);
+}
+
+.minimap-tick {
+  right: 0;
+  left: auto;
+  width: 3px;
+  height: calc(12px + var(--minimap-tick-depth) * 2px);
+  background: var(--obligation);
+}
+
+.minimap-mark:hover,
+.minimap-mark:focus-visible {
+  background: var(--ink-strong);
+  outline: 1px solid var(--paper-raised);
+  outline-offset: 2px;
+}
+
+.minimap-thread.is-yours:hover,
+.minimap-thread.is-yours:focus-visible {
+  background: var(--obligation);
+}
+
+.minimap-thread.is-spread:hover,
+.minimap-thread.is-spread:focus-visible {
+  background: transparent;
+}
+
+.minimap-thread.is-spread:hover .minimap-thread-dot:not(.is-yours),
+.minimap-thread.is-spread:focus-visible .minimap-thread-dot:not(.is-yours) {
+  background: var(--ink-strong);
+}
+
+.minimap-panel {
+  position: absolute;
+  top: var(--minimap-panel-top);
+  left: 48px;
+  box-sizing: border-box;
+  width: min(300px, calc(100% - 48px));
+  max-height: min(360px, calc(100vh - var(--masthead-h) - 3rem));
+  overflow: hidden;
+  padding: var(--pad-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--paper-raised);
+  box-shadow: 0 0.75rem 2rem color-mix(in srgb, var(--ink) 18%, transparent);
+  color: var(--ink);
+  font-family: var(--font-talk);
+  pointer-events: auto;
+}
+
+.minimap-panel-scroll {
+  max-height: calc(min(360px, calc(100vh - var(--masthead-h) - 3rem)) - var(--pad-card) - var(--pad-card) - 2rem);
+  overflow-y: auto;
+}
+
+.minimap-panel-cues {
+  display: flex;
+  margin-top: 0.55rem;
+  border-top: 1px solid var(--hairline);
+  padding-top: 0.45rem;
+}
+
+.minimap-panel-cues[hidden],
+.minimap-panel-cue[hidden] {
+  display: none;
+}
+
+.minimap-panel-cue {
+  padding: 0;
+  border: 0;
+  color: var(--action);
+}
+
+.minimap-panel-later {
+  margin-left: auto;
+}
+
+.minimap-panel-title {
+  margin: 0 0 0.55rem;
+  color: var(--ink-soft);
+  font-family: var(--font-document);
+  font-size: var(--size-masthead);
+  line-height: var(--leading-ui);
+}
+
+.minimap-panel-list {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.minimap-panel-target {
+  width: 100%;
+  padding: 0.35rem 0;
+  border: 0;
+  border-radius: var(--radius-paper);
+  color: var(--ink-soft);
+  text-align: left;
+}
+
+.minimap-panel-target:hover,
+.minimap-panel-target:focus-visible {
+  color: var(--ink-strong);
+  background: color-mix(in srgb, var(--action) 8%, transparent);
+}
+
+.minimap-panel-thread::before {
+  color: var(--obligation);
+  content: "● ";
+}
+
+.minimap-panel-ink::before {
+  color: var(--obligation);
+  content: "│ ";
+}
+
+@media (max-width: 900px) {
+  html.has-minimap #document-region {
+    width: min(calc(100% - 4.75rem), var(--measure-doc));
+    margin-right: 1rem;
+    margin-left: auto;
+  }
+}
+
+body #editor {
+  transition: opacity 120ms ease;
+}
+
+body.is-minimap-hover #editor {
+  opacity: 0.42;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body #editor,
+  .minimap-viewport {
+    transition: none;
+  }
+}

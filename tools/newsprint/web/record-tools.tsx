@@ -10,6 +10,7 @@ export interface RecordToolsOptions {
   readonly docDir: string | null;
   readonly butler: string;
   readonly cli?: string;
+  readonly regime?: "sealed" | "clear";
 }
 
 export interface PresenceSeat {
@@ -278,6 +279,7 @@ const InviteAgent = ({ opts, win }: { readonly opts: RecordToolsOptions; readonl
 const RecordTools = ({ opts, win }: RecordToolsProps) => (
   <div className="record-toolbar">
     <div className="record-summary">
+      {opts.regime === "sealed" && <span className="record-regime" title="Only members with a key can read this record">sealed</span>}
       <Tooltip label={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}>
         {(tooltipProps) => (
           <code className="record-path" tabIndex={0} title={opts.docDir ?? undefined} {...tooltipProps}>

@@ -18,6 +18,7 @@
 // not to make the truth pretty.
 
 import { spawnSync } from "node:child_process";
+import { runShellTypecheck } from "./check-shell-types.mjs";
 
 // One entry per project that owns a tsconfig this repo relies on for the door guarantee (or, for
 // `root`, a `tsc -b` solution file referencing several). Each target's `tsc` invocation matches
@@ -73,11 +74,39 @@ for (const target of TARGETS) {
   }
 }
 
+// tools/newsprint/web/.shell/** (2026-09-08 finding: skipped by every existing tsconfig, because
+// a `**` include glob does not descend into dot-directories) is its own step, not a TARGETS
+// entry, because it is ratchet-aware: a handful of pre-existing errors there are baselined by
+// name in tools/newsprint/web/.shell/typecheck-baseline.json, and this step's job is to fail on
+// anything NOT in that baseline rather than on the raw tsc error count. See
+// scripts/check-shell-types.mjs for the matching rules.
+const shellResult = runShellTypecheck();
+if (!shellResult.ok) {
+  anyCommandFailedToRun = true;
+  results.push({ label: ".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", errors: null, note: shellResult.summary });
+  console.log(`\n---- .shell (tools/newsprint/tsconfig.shell.json, ratcheted) — ${shellResult.summary} ----`);
+  if (shellResult.detail !== null) console.log(shellResult.detail);
+} else {
+  results.push({ label: ".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", errors: 0, note: shellResult.summary });
+}
+
 console.log("\n==== typecheck-all summary ====");
 for (const r of results) {
   console.log(r.note !== null ? `  ${r.label}: ${r.note}` : `  ${r.label}: ${r.errors} error${r.errors === 1 ? "" : "s"}`);
 }
-console.log(`  TOTAL: ${totalErrors} error${totalErrors === 1 ? "" : "s"}`);
+// TOTAL COUNTS ONLY WHAT IS COUNTABLE, AND MUST NEVER READ AS A VERDICT. The ratcheted .shell
+// step reports "N new error(s)" rather than contributing to `totalErrors`, so a run whose ONLY
+// failure is a new .shell error used to print "TOTAL: 0 errors" and then exit 1 -- a summary line
+// flatly contradicting the exit code, which is how a green-looking summary ends up trusted over
+// the status this script actually returns. The verdict line below is the answer; the total is
+// just an ingredient.
+console.log(`  TOTAL: ${totalErrors} counted error${totalErrors === 1 ? "" : "s"}`);
+if (anyCommandFailedToRun) {
+  console.log("  ...plus at least one step that failed or could not be counted — see above.");
+}
 
-if (anyCommandFailedToRun || totalErrors > 0) process.exit(1);
+if (anyCommandFailedToRun || totalErrors > 0) {
+  console.log("typecheck-all: FAILED");
+  process.exit(1);
+}
 console.log("typecheck-all: clean");

@@ -2420,6 +2420,16 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   text-decoration-skip-ink: none;
 }
 
+/* SUGGESTED EDITS (spec §5): proposed words underlined, words to remove struck; one fixed style each. */
+ins.zsuggest { text-decoration: underline; text-decoration-color: rgb(var(--accent-rgb) / 0.7); text-decoration-thickness: 2px; text-underline-offset: 0.3em; background: rgb(var(--accent-rgb) / 0.08); }
+del.zsuggest { text-decoration: line-through; text-decoration-color: rgb(var(--working-rgb) / 0.7); text-decoration-thickness: 2px; background: rgb(var(--working-rgb) / 0.08); }
+.pane-proposal { font-family: var(--font-document); line-height: 1.5; }
+.pane-proposal del { text-decoration: line-through; opacity: 0.7; }
+.pane-proposal ins { text-decoration: underline; }
+.pane-proposal-decided { opacity: 0.8; font-style: italic; }
+.pane-proposal-accept, .pane-proposal-reject { font: inherit; padding: 0.15em 0.6em; border: 1px solid currentColor; border-radius: 4px; background: transparent; cursor: pointer; }
+.pane-proposal-accept { color: rgb(var(--accent-rgb)); }
+
 /* D1 (spec §5): the OPEN thread's own anchor, distinguished from an ordinary anchored span --
    the connection to it survives the rail's own disappearance (scrolled past, or behind the
    Study pane). Toggled directly by marginalia.ts (thread-class.ts's THREAD_ACTIVE_CLASS), not
@@ -3573,14 +3583,14 @@ body.is-resizing-left-pane #contents-toggle { transition: none; }
   pointer-events: none;
   transform: translate3d(-100%, 0, 0);
   transition:
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 240ms;
+    transform 220ms cubic-bezier(.2, .8, .2, 1),
+    visibility 0s linear 220ms;
 }
 body.is-left-open #left-pane {
   visibility: visible;
   pointer-events: auto;
   transform: translate3d(0, 0, 0);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+  transition: transform 220ms cubic-bezier(.2, .8, .2, 1), visibility 0s;
 }
 /* The left pane's reservation is declared with the right one, above, so the two are one piece of
    arithmetic rather than two rules that have to agree. */
@@ -5147,3 +5157,8 @@ body.is-resizing-composer {
 @media (prefers-reduced-motion: no-preference) {
   .documents-band, #documents-results { transition: opacity 120ms ease-out; }
 }
+
+/* A regime is a property of the record; missing history stays visible beside its reading. */
+.record-regime, #record-regime { font: 11px/1.4 monospace; opacity: .7; margin-inline: .5em; }
+.sealed-absences { font: 12px/1.5 monospace; padding: .5em 1em; }
+.sealed-absences[hidden] { display: none; }

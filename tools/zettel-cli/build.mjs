@@ -87,6 +87,7 @@ export const build = async () => {
   // `newsprint-static/dist/` -- the SAME shape as tools/newsprint/web/, on purpose. See the
   // browser-bundle entry below.
   await mkdir(join(DIST, "newsprint-static/dist"), { recursive: true });
+  await mkdir(join(DIST, "newsprint-static/.shell/dist"), { recursive: true });
 
   await Promise.all([
     nodeEntry(join(HERE, "src/index.ts"), join(DIST, "zettel.js"), "#!/usr/bin/env node"),
@@ -129,6 +130,26 @@ export const build = async () => {
       // (tools/newsprint/web/build.mjs) and never saw its node:crypto alias — same stub, third site.
       alias: { "node:crypto": join(TOOLS, "newsprint/web/crypto-stub.ts") },
     }),
+    esbuild.build({
+      entryPoints: [join(TOOLS, "newsprint/web/.shell/zoom/main.ts")],
+      outfile: join(DIST, "newsprint-static/.shell/zoom/dist/bundle.js"),
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      sourcemap: true,
+      logLevel: "info",
+      alias: { "node:crypto": join(TOOLS, "newsprint/web/crypto-stub.ts") },
+    }),
+    esbuild.build({
+      entryPoints: [join(TOOLS, "newsprint/web/.shell/main.ts")],
+      outfile: join(DIST, "newsprint-static/.shell/dist/bundle.js"),
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      sourcemap: true,
+      logLevel: "info",
+      alias: { "node:crypto": join(TOOLS, "newsprint/web/crypto-stub.ts") },
+    }),
   ]);
 
   // Assets are COPIED, not inlined through esbuild's text loader: they stay real files in the
@@ -137,6 +158,13 @@ export const build = async () => {
   for (const f of ["index.html", "newsprint.css"]) {
     await cp(join(TOOLS, "newsprint/web", f), join(DIST, "newsprint-static", f));
   }
+  for (const f of ["index.html", "tokens.css", "shell.css", "document.css", "toolbar.css", "minimap.css", "margin.css", "changes.css", "suggestions.css", "staff.html", "staff.js", "staff.css", "transient.js", "zoom.css"]) {
+    await cp(join(TOOLS, "newsprint/web/.shell", f), join(DIST, "newsprint-static/.shell", f));
+  }
+  // The zoom page is its own directory, so its scaffold copies separately from the flat list
+  // above. Its stylesheets are the shared ones, reached as ../tokens.css and ../document.css.
+  await cp(join(TOOLS, "newsprint/web/.shell/zoom/index.html"),
+    join(DIST, "newsprint-static/.shell/zoom/index.html"));
 
   // The Colophon chrome (manifest + icons) rides beside the page it installs — served at
   // /.app/ from <staticDir>/app in both source and bundle mode, so the layouts stay identical.

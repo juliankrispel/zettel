@@ -15,16 +15,17 @@ import { fileURLToPath } from "node:url";
 // relative path) so it is correct regardless of `absWorkingDir`/cwd at call time.
 const cryptoStub = fileURLToPath(new URL("./crypto-stub.ts", import.meta.url));
 
-export const buildWeb = (opts = {}) =>
-  esbuild.build({
-    entryPoints: ["web/main.ts"],
+export const buildWeb = (opts = {}) => Promise.all(
+  ["", ".shell/", ".shell/zoom/"].map((dir) => esbuild.build({
+    entryPoints: [`web/${dir}main.ts`],
     bundle: true,
     format: "esm",
-    outfile: "web/dist/bundle.js",
+    outfile: `web/${dir}dist/bundle.js`,
     sourcemap: true,
     logLevel: "info",
     ...opts,
     alias: { "node:crypto": cryptoStub, ...opts.alias },
-  });
+  })),
+);
 
 if (import.meta.url === `file://${process.argv[1]}`) buildWeb();

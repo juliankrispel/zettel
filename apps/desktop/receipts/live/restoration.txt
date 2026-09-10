@@ -1,0 +1,4 @@
+Original plist restored byte-for-byte.
+SHA256 421568d18f8bbc2b12704738b8db48d42861d90604ed090ecc3fe18fe410ca12
+Installed CLI files were never replaced.
+launchctl bootstrap exit=0

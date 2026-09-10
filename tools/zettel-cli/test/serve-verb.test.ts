@@ -1,6 +1,7 @@
 import { test, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +11,10 @@ import { discoveryPath, readServer, replaceServer, type ServerRecord } from "../
 import { addRoot, rootsPath } from "../src/roots.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { defaultKeysRoot } from "../src/keystore.ts";
+import { custodyHandlers } from "../src/custody.ts";
+import { readDir, writeTxn } from "../src/doc-io.ts";
+import { recordIdOf } from "@zettel/collaboration";
+import { saveBinding } from "../src/sync-state.ts";
 
 // `zettel serve` -- the one way a server starts.
 //
@@ -438,5 +443,45 @@ test("zettel serve is the host: custody and MCP answer on the served origin", as
     });
     const facts = (await init.json()) as { result: { serverInfo: { name: string } } };
     assert.equal(facts.result.serverInfo.name, "colophon");
+  } finally { await stop(); }
+});
+
+test("record lists reuse unchanged transaction reads and refresh nested landings and sync bindings", async (t) => {
+  const opts = sandbox();
+  const root = rootWith(opts, "notebook");
+  const dir = join(root, "notebook.zettel");
+  const syncRoot = join(opts.stateDir, "sync");
+  const { origin, stop } = await cmdServe({ ...opts, syncRoot });
+  const list = async () => {
+    const response = await fetch(`${origin}/.well-known/zettel/records`);
+    assert.equal(response.status, 200);
+    return await response.json() as { signed: boolean; sync?: { relay: string } }[];
+  };
+  try {
+    assert.equal((await list())[0]!.signed, false);
+    const original = fs.readFileSync;
+    let recordReads = 0;
+    t.mock.method(fs, "readFileSync", (...args: Parameters<typeof original>) => {
+      if (String(args[0]).startsWith(dir + "/")) recordReads++;
+      return original(...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    await list();
+    assert.equal(recordReads, 0, "a warm listing must not reread record contents");
+
+    const fixture = join(opts.stateDir, "fixture");
+    custodyHandlers(fixture, { keysRoot: opts.keysRoot }).birth("signed", "agent/list-cache");
+    const files = readDir(join(fixture, "signed.zettel")).txns;
+    writeTxn(dir, files[0]!);
+    assert.equal((await list())[0]!.signed, true, "a namespaced landing invalidates the unsigned reading");
+    assert.ok(recordReads > 0);
+    recordReads = 0;
+    const binding = { recordId: recordIdOf(files)!, relay: "http://localhost:1", dir, collisions: [], pendingInvites: [] };
+    saveBinding(syncRoot, binding);
+    assert.equal((await list())[0]!.sync?.relay, binding.relay);
+    saveBinding(syncRoot, { ...binding, relay: "http://localhost:2" });
+    assert.equal((await list())[0]!.sync?.relay, "http://localhost:2", "bindings change independently of record transactions");
+    assert.equal(recordReads, 0);
   } finally { await stop(); }
 });

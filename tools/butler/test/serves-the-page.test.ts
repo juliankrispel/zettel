@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -21,7 +21,8 @@ const STATIC = realpathSync(join(import.meta.dirname, "..", "..", "newsprint", "
 // point of the relative-reference gate is that the page's OWN files load, and "the file happened
 // not to exist" is indistinguishable from "the URL resolved to the wrong place" if the gate is
 // allowed to shrug. A skip here would rot into a gate that never runs.
-if (!existsSync(join(STATIC, "dist", "bundle.js"))) {
+if (!existsSync(join(STATIC, "dist", "bundle.js"))
+  || !existsSync(join(STATIC, ".shell", "dist", "bundle.js"))) {
   execFileSync("node", ["web/build.mjs"], { cwd: join(STATIC, ".."), stdio: "inherit" });
 }
 
@@ -35,12 +36,85 @@ const bootRoot = (...names: readonly string[]): string => {
   return root;
 };
 
-const serving = async (root: string): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { staticDir: STATIC });
+const bootStatic = (): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "shell-static-")));
+  mkdirSync(join(root, ".shell", "dist"), { recursive: true });
+  writeFileSync(join(root, "index.html"), "<!doctype html><main id=\"editor\">legacy</main>");
+  writeFileSync(join(root, "doc"), "static must not win");
+  writeFileSync(join(root, ".shell", "index.html"), `<!doctype html>
+    <link rel="stylesheet" href="./tokens.css">
+    <link rel="stylesheet" href="./shell.css">
+    <script type="module" src="./dist/bundle.js"></script>`);
+  writeFileSync(join(root, ".shell", "tokens.css"), ":root { color: black; }");
+  writeFileSync(join(root, ".shell", "shell.css"), "main { display: block; }");
+  writeFileSync(join(root, ".shell", "dist", "bundle.js"), "export {};");
+  return root;
+};
+
+const serving = async (root: string, staticDir = STATIC): Promise<{ base: string; stop: () => Promise<void> }> => {
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { staticDir });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
 };
+
+test("old shell URLs redirect permanently without losing their suffix or seat", async () => {
+  const { base, stop } = await serving(bootRoot("margin"), bootStatic());
+  try {
+    for (const [from, pathname] of [
+      ["/margin/.shell", "/margin/"],
+      ["/margin/.shell/", "/margin/"],
+      ["/margin/.shell/tokens.css", "/margin/tokens.css"],
+    ] as const) {
+      const res = await fetch(`${base}${from}?as=cc/probe`, { redirect: "manual" });
+      assert.equal(res.status, 308, `${from} is a permanent redirect`);
+      const to = new URL(res.headers.get("location")!, base);
+      assert.equal(to.pathname, pathname);
+      assert.equal(to.searchParams.get("as"), "cc/probe");
+    }
+  } finally { await stop(); }
+});
+
+test("the shell page and every relative reference it declares are served with browser MIME types", async () => {
+  const { base, stop } = await serving(bootRoot("margin"), bootStatic());
+  try {
+    const pageUrl = `${base}/margin/`;
+    const page = await fetch(pageUrl);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+    const html = await page.text();
+    const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]!);
+    assert.deepEqual(refs, ["./tokens.css", "./shell.css", "./dist/bundle.js"]);
+    for (const ref of refs) {
+      const res = await fetch(new URL(ref, pageUrl));
+      assert.equal(res.status, 200, `${ref} did not load`);
+      assert.match(res.headers.get("content-type") ?? "", ref.endsWith(".css") ? /text\/css/ : /javascript/);
+    }
+  } finally { await stop(); }
+});
+
+test("default and legacy routes work for nested names without shadowing record routes", async () => {
+  const staticDir = bootStatic();
+  const { base, stop } = await serving(bootRoot("notes/margin"), staticDir);
+  try {
+    assert.equal(
+      await (await fetch(`${base}/notes/margin/`)).text(),
+      readFileSync(join(staticDir, ".shell", "index.html"), "utf8"),
+    );
+    assert.equal(
+      await (await fetch(`${base}/notes/margin/legacy/`)).text(),
+      readFileSync(join(staticDir, "index.html"), "utf8"),
+    );
+    const doc = await fetch(`${base}/notes/margin/doc`);
+    assert.equal(doc.status, 200);
+    assert.match(doc.headers.get("content-type") ?? "", /application\/json/);
+    assert.notEqual(await doc.text(), "static must not win");
+    assert.deepEqual(
+      await (await fetch(`${base}/notes/margin/legacy/doc`)).json(),
+      await (await fetch(`${base}/notes/margin/doc`)).json(),
+    );
+  } finally { await stop(); }
+});
 
 test("GET /<name>/ serves the editor page", async () => {
   const { base, stop } = await serving(bootRoot("margin"));
@@ -88,14 +162,43 @@ test("GET /<name> without the slash redirects to the form the page's own links n
   } finally { await stop(); }
 });
 
-test("two documents get the same page, and each resolves its own copy of it", async () => {
+test("two documents get the same shell page, and each resolves its own copy of it", async () => {
   const { base, stop } = await serving(bootRoot("margin", "roadmap"));
   try {
     const a = await (await fetch(`${base}/margin/`)).text();
     const b = await (await fetch(`${base}/roadmap/`)).text();
     assert.equal(a, b, "one page, doc-agnostic, served for every document");
-    assert.equal((await fetch(`${base}/margin/newsprint.css`)).status, 200);
-    assert.equal((await fetch(`${base}/roadmap/newsprint.css`)).status, 200);
+    assert.equal((await fetch(`${base}/margin/tokens.css`)).status, 200);
+    assert.equal((await fetch(`${base}/roadmap/tokens.css`)).status, 200);
+  } finally { await stop(); }
+});
+
+test("the legacy prefix preserves the page and every relative record or static path", async () => {
+  const root = bootRoot("margin");
+  mkdirSync(join(root, "margin.zettel", "assets"), { recursive: true });
+  writeFileSync(join(root, "margin.zettel", "assets", "same.txt"), "record asset");
+  const { base, stop } = await serving(root);
+  try {
+    const redirect = await fetch(`${base}/margin/legacy?as=cc/probe`, { redirect: "manual" });
+    assert.equal(redirect.status, 302);
+    assert.equal(new URL(redirect.headers.get("location")!, base).href, `${base}/margin/legacy/?as=cc/probe`);
+
+    const pageUrl = `${base}/margin/legacy/`;
+    const html = await (await fetch(pageUrl)).text();
+    assert.equal(html, readFileSync(join(STATIC, "index.html"), "utf8"));
+    const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+      .map((match) => match[1]!)
+      .filter((ref) => !/^(https?:)?\/\//.test(ref) && !ref.startsWith("data:") && !ref.startsWith("#"));
+    assert.ok(refs.length >= 2);
+    for (const ref of refs) {
+      const res = await fetch(new URL(ref, pageUrl));
+      assert.equal(res.status, 200, `${ref} did not survive the legacy prefix`);
+    }
+    assert.deepEqual(
+      await (await fetch(`${base}/margin/legacy/doc`)).json(),
+      await (await fetch(`${base}/margin/doc`)).json(),
+    );
+    assert.equal(await (await fetch(`${base}/margin/legacy/assets/same.txt`)).text(), "record asset");
   } finally { await stop(); }
 });
 
@@ -135,8 +238,9 @@ test("every kind of file the page can ask for arrives with the content type a br
   try {
     const cases: readonly [string, RegExp][] = [
       ["/margin/", /text\/html/],
-      ["/margin/newsprint.css", /text\/css/],
+      ["/margin/tokens.css", /text\/css/],
       ["/margin/dist/bundle.js", /javascript/],
+      ["/margin/legacy/newsprint.css", /text\/css/],
       ["/margin/assets/diagram.png", /image\/png/],
     ];
     for (const [path, type] of cases) {
@@ -188,5 +292,59 @@ test("a static path cannot escape the chrome directory, and an asset path cannot
     // for a document that does not exist, which is a 404 about NAMING, not about escaping.
     const normalised = await fetch(`${base}/margin/assets/../../../etc/passwd`);
     assert.equal(normalised.status, 404);
+  } finally { await stop(); }
+});
+
+/*
+ * THE READING PAGE IS A PAGE PREFIX, AND THE RECORD KEEPS ITS ENDPOINTS UNDER IT.
+ *
+ * `/<record>/zoom/` exists so the page's own relative references reach its own bundle. But the
+ * EDITOR resolves things relative to the page too, and everything a record answers -- `doc`,
+ * `txns`, `backlinks`, `assets/` -- would then be asked for one segment too deep and 404. The
+ * `/zoom` segment is therefore stripped before record routing, exactly as `/legacy` is, so one
+ * record has one set of endpoints no matter which page is reading it. Static files still come
+ * from the reading page's own directory, or `./dist/bundle.js` would resolve, after stripping,
+ * to the CLASSIC bundle -- which is the failure this asserts against by name.
+ */
+test("the reading page keeps the record's endpoints and its own bundle", async () => {
+  const staticDir = bootStatic();
+  mkdirSync(join(staticDir, ".shell", "zoom", "dist"), { recursive: true });
+  writeFileSync(join(staticDir, ".shell", "zoom", "index.html"),
+    "<!doctype html><script type=\"module\" src=\"./dist/bundle.js\"></script>");
+  writeFileSync(join(staticDir, ".shell", "zoom", "dist", "bundle.js"), "export const which = 'zoom';");
+  writeFileSync(join(staticDir, ".shell", "dist", "bundle.js"), "export const which = 'classic';");
+
+  const root = bootRoot("notes/margin");
+  const { base, stop } = await serving(root, staticDir);
+  try {
+    // `?view=zoom` chooses the page and hands off to the directory it lives in, keeping the seat.
+    const chosen = await fetch(`${base}/margin/?view=zoom&as=julian`, { redirect: "manual" });
+    assert.equal(chosen.status, 302);
+    assert.equal(chosen.headers.get("location"), "/margin/zoom/?as=julian");
+
+    // Without the trailing slash the page's relative references would climb one level too far.
+    const slash = await fetch(`${base}/margin/zoom?as=julian`, { redirect: "manual" });
+    assert.equal(slash.status, 302);
+    assert.equal(slash.headers.get("location"), "/margin/zoom/?as=julian");
+
+    // The page itself, and ITS bundle -- not the classic one.
+    const page = await fetch(`${base}/margin/zoom/?as=julian`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /\.\/dist\/bundle\.js/);
+    assert.equal(await (await fetch(`${base}/margin/zoom/dist/bundle.js`)).text(), "export const which = 'zoom';");
+    assert.equal(await (await fetch(`${base}/margin/dist/bundle.js`)).text(), "export const which = 'classic';");
+
+    // THE ONE THIS TEST EXISTS FOR: the record answers under the page prefix.
+    for (const route of ["doc", "txns"]) {
+      assert.equal((await fetch(`${base}/margin/zoom/${route}`)).status, 200,
+        `/margin/zoom/${route} must reach the record, not the chrome`);
+    }
+    // ...and shared chrome one level up still resolves.
+    assert.equal((await fetch(`${base}/margin/tokens.css`)).status, 200);
+
+    // The classic page is untouched by any of it.
+    const classic = await fetch(`${base}/margin/?as=julian`);
+    assert.equal(classic.status, 200);
+    assert.match(await classic.text(), /shell\.css/);
   } finally { await stop(); }
 });

@@ -57,17 +57,15 @@ test("mintInvite/parseInvite: roundtrip, and the token hash matches", () => {
   const payload = redeemPayload(parsed, "some-pubkey", "some-box-key");
   assert.deepEqual(
     payload,
-    { proof: redeemProof(parsed.secret, "some-pubkey"), seat: "nik", pubkey: "some-pubkey", box: "some-box-key" },
+    { proof: redeemProof(parsed.secret, "some-pubkey", "some-box-key"), seat: "nik", pubkey: "some-pubkey", box: "some-box-key" },
   );
   assert.notEqual(
     payload.proof, redeemProof(parsed.secret, "a-different-pubkey"),
     "the proof is bound to the specific pubkey it was computed over",
   );
-  // The proof stays over pubkey ONLY (task 11) -- carrying a box key never changes it, so an
-  // older relay's already-stored joins (minted before this field existed) still match unchanged.
-  assert.equal(
+  assert.notEqual(
     redeemPayload(parsed, "some-pubkey", "a-different-box-key").proof, payload.proof,
-    "the proof does not depend on the box key at all",
+    "a relay cannot substitute the encryption key while replaying the signing-key proof",
   );
 
   // Two mints for the same seat never share a secret -- each invite is its own one-time token.
@@ -205,4 +203,10 @@ test("pendingSeatsFor: a seat with a pending invite and no chain-valid grant is 
   grantAtDoor(ctx, keysRoot)({ record: "trust5", seat: "julian", grantee: "nik" });
   const { txns: afterGrant } = readDir(dir);
   assert.deepEqual(pendingSeatsFor(afterGrant, [{ seat: "nik", secret: "deadbeef" }]), []);
+});
+
+test("a relay cannot substitute a joiner's box key while replaying its proof", () => {
+  const honest = redeemProof("secret", "signing-key", "honest-box");
+  assert.notEqual(honest, redeemProof("secret", "signing-key", "relay-box"));
+  assert.notEqual(honest, redeemProof("secret", "signing-key"));
 });

@@ -1,3 +1,4 @@
+import { unsealCountForTests } from "@zettel/collaboration";
 // THE HOST KEY RING (spec §8.1, §8.2, task 8). What this host can OPEN, as opposed to what the
 // record says it was wrapped for.
 //
@@ -18,6 +19,7 @@ import {
   type RecordClass, type TxnEnvelopeV2, type TxnFile, type Wrap,
 } from "@zettel/collaboration";
 import { keyFor } from "../src/keystore.ts";
+import { readRecord } from "../src/read-record.ts";
 import { heldEpochsFor, seatsWithKeys, unsealerFor, viewFor, viewsOf } from "../src/epoch-keys.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
@@ -288,6 +290,13 @@ test("a file sealed to others views as `ops: []` with `meta.origin: \"sealed\"`,
   }
 });
 
+test("a sealed record refuses a substituted plaintext base", () => {
+  const r = sealedRecord();
+  const dir = r.dirOf("zettel-views-plain-base-");
+  writeFileSync(join(dir, "base.json"), BASE);
+  assert.throws(() => viewsOf(dir, r.keysRoot), /unsealed base/);
+});
+
 test("viewsOf refuses (null) with no member key, and hands back a clear record's bytes verbatim", () => {
   const r = sealedRecord();
   const dir = r.dirOf("zettel-views-null-");
@@ -316,4 +325,25 @@ test("viewFor is the one-file form: held opens, unheld is the named absence", ()
   if (absent.tv !== 1) throw new Error("expected tv:1");
   assert.deepEqual(absent.ops, []);
   assert.equal(absent.meta.origin, "sealed");
+});
+
+test("view reads memoize plaintext and quarantine a signature failure before any decrypt", () => {
+  const r = sealedRecord();
+  const dir = r.dirOf("view-quarantine");
+  const first = viewsOf(dir, r.keysRoot)!;
+  const count = unsealCountForTests();
+  assert.deepEqual(viewsOf(dir, r.keysRoot), first);
+  readRecord(dir, { keysRoot: r.keysRoot });
+  assert.equal(unsealCountForTests(), count);
+  const original = r.txns[1]!;
+  const env = JSON.parse(original.json);
+  const bytes = Buffer.from(env.enc, "base64url");
+  bytes[15] = bytes[15]! ^ 1;
+  env.enc = bytes.toString("base64url");
+  writeFileSync(join(dir, "txns", original.name), JSON.stringify(env));
+  const warnings: string[] = [];
+  const view = viewsOf(dir, r.keysRoot, (line) => warnings.push(line))!;
+  assert.ok(!view.txns.some((file) => file.name === original.name));
+  assert.match(warnings.join("\n"), /signature/);
+  assert.equal(unsealCountForTests(), count, "bad signatures never reach the decryptor");
 });

@@ -68,6 +68,7 @@ export interface ChangesSource {
 }
 
 export interface ChangeAct {
+  readonly sealedEpoch?: string;
   /** The transaction filename. Stable, unique per write, and the read-ledger's identity. */
   readonly file: string;
   readonly seat: string;
@@ -349,7 +350,8 @@ export const buildChangeActs = (
       seat: env.agent,
       agentShaped: agentShaped(env.agent),
       kind: activity.kind,
-      ...(env.meta.message === undefined ? {} : { message: env.meta.message }),
+      ...(env.meta.origin === "sealed" ? { sealedEpoch: env.meta.message ?? "unknown" } : {}),
+      ...(env.meta.message === undefined || env.meta.origin === "sealed" ? {} : { message: env.meta.message }),
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
       ...(activity.thread === undefined ? {} : { thread: activity.thread }),
       logIndex: at ?? null,

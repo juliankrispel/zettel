@@ -47,6 +47,11 @@ const inlineOf = (node: BlockNode, onSkip?: SkipSink): Inline => {
       onSkip?.({ code: "no-markdown-spelling", detail: `inline object '${n.objectType}'` });
       continue;
     }
+    // A PENDING PROPOSAL'S WORDS ARE NOT THE DOCUMENT (spec §4): the export is the current text.
+    if (typeof n.attrs["suggest-insert"] === "string") {
+      if (!reported.has("suggest-insert")) { reported.add("suggest-insert"); onSkip?.({ code: "no-markdown-spelling", detail: "proposed text (pending suggestion)" }); }
+      continue;
+    }
     const from = text.length;
     text += n.text;
     for (const [attr, value] of Object.entries(n.attrs)) {

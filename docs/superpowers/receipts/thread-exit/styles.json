@@ -1,0 +1,59 @@
+{
+  "styles": {
+    ".margin-exit-row": {
+      "font-size": "12.5px",
+      "line-height": "18.75px",
+      "gap": "12px",
+      "padding": "0px",
+      "color": "rgb(26, 23, 18)",
+      "background-color": "rgba(0, 0, 0, 0)",
+      "border-width": "0px"
+    },
+    ".margin-reply-input": {
+      "font-size": "12.5px",
+      "line-height": "16px",
+      "gap": "normal",
+      "padding": "7px 11px",
+      "color": "rgb(141, 134, 122)",
+      "background-color": "rgb(247, 243, 233)",
+      "border-width": "0px"
+    },
+    ".margin-resolve": {
+      "font-size": "12.5px",
+      "line-height": "16px",
+      "gap": "normal",
+      "padding": "0px",
+      "color": "rgb(122, 74, 31)",
+      "background-color": "rgba(0, 0, 0, 0)",
+      "border-width": "0px"
+    },
+    ".margin-owed-line": {
+      "font-size": "11px",
+      "line-height": "14px",
+      "gap": "6px",
+      "padding": "0px",
+      "color": "rgb(26, 23, 18)",
+      "background-color": "rgba(0, 0, 0, 0)",
+      "border-width": "0px"
+    },
+    ".margin-waiting": {
+      "font-size": "11px",
+      "line-height": "14px",
+      "gap": "4.8px",
+      "padding": "0px",
+      "color": "rgb(158, 74, 15)",
+      "background-color": "rgba(0, 0, 0, 0)",
+      "border-width": "0px"
+    },
+    ".margin-owed-exits": {
+      "font-size": "11px",
+      "line-height": "14px",
+      "gap": "normal",
+      "padding": "0px",
+      "color": "rgb(141, 134, 122)",
+      "background-color": "rgba(0, 0, 0, 0)",
+      "border-width": "0px"
+    }
+  },
+  "errors": []
+}

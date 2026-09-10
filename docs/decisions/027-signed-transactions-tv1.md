@@ -5,6 +5,11 @@
 
 ## Context
 
+**2026-09-10 amendment:** [ADR 028](028-sealed-records-tv2.md) adds sealed `tv:2` records and
+becomes the default for new signed births. This ADR remains the clear `tv:1` contract. Regime
+is fixed at birth; neither format may be mixed into the other. Signatures on `tv:2` cover
+ciphertext, so the relay retains offline chain verification without reading operations.
+
 `txn-io.ts` has said since its first line that `tv:0` is explicitly NOT frozen — "a real
 format starts at a declared version with its own ADR." This is that ADR. Kasten's identity
 slice needs transactions that carry proof of who wrote them, verifiable from the record's

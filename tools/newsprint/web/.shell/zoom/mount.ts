@@ -1,0 +1,421 @@
+// The page, as a decorator over the editor mount.
+//
+// `bootShell`'s `onRecordMounted` hands back the record and its client but NOT the editor, and
+// marks and the selection float both need the editor. Wrapping the mount is how every other shell
+// layer solves that (block-menu.ts:11, toolbar.ts:11, margin.ts:1273): call the inner mount, take
+// the editor it returns, decorate it, and monkey-patch `destroy` so the decoration is torn down
+// with it. Doing it this way also means a record swap re-binds automatically -- boot destroys the
+// old editor and mounts a new one, and each carries its own page chrome.
+
+import type { Client } from "@zettel/collaboration";
+import type { Editor } from "@zettel/editor";
+import type { Doc } from "@zettel/model";
+import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contract.ts";
+import type { EditorMountSession } from "../../editor-mount.ts";
+import type { PresenceSeat } from "../../record-tools.tsx";
+import type { Level } from "./levels.ts";
+import { backLabel, mountBack } from "./back.ts";
+import { mountComposer, type Composer, type ComposerTarget } from "./conversation/composer.ts";
+import { mountConversationFoot, type ConversationFoot } from "./conversation/foot.ts";
+import { createTimeLookup } from "./conversation/times.ts";
+import { paintConversations, paintOwedAnchors } from "./marks.ts";
+import { mountPassageDoor, type PassageDoor } from "./door.ts";
+import { mountFoot, owedState } from "./page.ts";
+import { mountSelectionFloat } from "./select.ts";
+import { mountSidebar } from "./sidebar.ts";
+import { mountTopBar } from "./topbar.ts";
+
+type CreateEditorMount = (session: EditorMountSession) => EditorMount;
+
+export interface ZoomPageOptions {
+  readonly topbarHost: HTMLElement;
+  readonly footHost: HTMLElement;
+  readonly seat: string;
+  /**
+   * Widened to the whole `Level` union (FIX 4b, was `PassageLevel | ConversationLevel`): the
+   * crumb's record segment reaches the document level through this same door -- `main.ts`'s
+   * `router.go`, exactly the route every other zoom-in call already takes, rather than a second
+   * routing path invented just for the crumb.
+   */
+  readonly go: (level: Level) => void;
+  /**
+   * Climb one level -- `main.ts`'s `router.up()`, handed in rather than re-derived.
+   *
+   * The gutter's way back (board 2B8-0) is THE SAME ACT as Escape, so it must be the same call.
+   * A second route that computed the parent level itself would be a second idea of where "up" is,
+   * free to disagree with the one the keyboard uses.
+   */
+  readonly up: () => void;
+  readonly title: () => string;
+  /**
+   * The reader activated crumb segment `index` of the trail last handed to `setTrail`. `main.ts`
+   * turns that into a level; this page does not know what its own crumb names.
+   */
+  readonly openTrail: (index: number) => void;
+  /**
+   * LIVE-REFRESH HOOK (review finding, task 4 follow-up). `made.subscribe(repaint)` below
+   * already fires on every commit the editor sees, local OR remote -- but nothing told a
+   * conversation page open beside it, so a reply from a peer sat unrendered until the reader
+   * navigated away and back. Optional: every caller that never opens a conversation (or every
+   * test in this file) is unaffected. `main.ts` wires this to `() => conversation.refresh()`,
+   * which IS a no-op while no conversation is shown -- but only because `conversation.hide()`
+   * clears `conversation/mount.ts`'s internal `handle`, which is what `paint()`'s
+   * `handle === null` guard actually checks (C1, final review: `hide()` used to leave `handle`
+   * set, so this hook kept doing full work into a hidden host after every close). This file does
+   * not need to know any of that; it only needs to call whatever it is given, every time the doc
+   * under the reader changes.
+   */
+  readonly onCommit?: () => void;
+  /**
+   * WHERE THE COMPOSER LIVES, AND WHY IT IS ITS OWN ELEMENT (Task 3, composer plan). It must be a
+   * permanent SIBLING of the turns list, never a child of it: `conversation/view.ts:150` does
+   * `host.replaceChildren(head, rule, ...turns)` on every commit, so a composer mounted inside
+   * that host would be torn out and rebuilt -- destroying an unsent draft and the caret with it --
+   * the moment a peer's reply landed mid-keystroke. `main.ts` splits `#zoom-conversation` into
+   * `#zoom-convo-body` (the turns) and `#zoom-composer` (this), and only the body is ever replaced.
+   */
+  readonly composerHost: HTMLElement;
+  /**
+   * WHERE THE WAY BACK LIVES: the empty gutter left of the reading column, which is the space
+   * spec §3 retired the margin lane out of. Its own element, built by `main.ts` inside
+   * `#zoom-conversation` so that it is present at exactly the levels that have a parent, and a
+   * permanent sibling of the turns for the same reason the composer is one.
+   */
+  readonly backHost: HTMLElement;
+  /**
+   * The foot's second row -- what is owed, and Resolve (board 2B8-0). A sibling of
+   * `composerHost`, not a child: `conversation/foot.ts` and `conversation/composer.ts` own one
+   * element each and neither may replace the other's children.
+   */
+  readonly footRowHost: HTMLElement;
+  /**
+   * The composer sent a reply; `main.ts` wires this to `() => conversation.scrollToLast()`. A
+   * conversation long enough to scroll would otherwise put the reply this seat just sent below
+   * the fold. Optional for the same reason `onCommit` is: a caller that never opens a
+   * conversation has nothing to scroll.
+   */
+  readonly onReplySent?: () => void;
+}
+
+export interface ZoomPage {
+  readonly mount: CreateEditorMount;
+  setPresence(seats: readonly PresenceSeat[]): void;
+  /**
+   * WIDENED FOR THE CONVERSATION LEVEL (Task 4). `bootShell`'s `onRecordMounted` hands back both
+   * the record name and its `Client`; `main.ts` needs the client to build the `doc`/`files`
+   * closures `mountConversationPage` reads from (`client.doc`, `client.files()`) -- txn files are
+   * not reachable any other way at that call site. This page's own chrome (topbar/sidebar/foot)
+   * has no use for the client itself; it is carried through purely so the call site can pass it
+   * without an excess-argument error.
+   */
+  opened(name: string, client: Client): void;
+  closed(): void;
+  /**
+   * THE CRUMB'S SEGMENTS AFTER THE RECORD, one per level below the document (spec §2). `main.ts`'s
+   * level router calls this from its own `paint(level)`: empty at Level 0, `[passage]` at Level 2,
+   * `[passage, "archivist, 3h ago"]` at Level 3. Empty clears it back to the plain `Library ›
+   * <record>` crumb this page has always shown.
+   *
+   * WAS `setConversation(label: string | null)` (FIX 4b), which could carry exactly one segment.
+   * Level 3 needs two, and dropping the passage to make room would have said a branch is a child
+   * of the record.
+   */
+  setTrail(trail: readonly string[]): void;
+  /**
+   * WHAT THE COMPOSER ANSWERS -- the thread at Level 2, a named turn inside it at Level 3. `null`
+   * hides it: every other level, and before a client exists. Mirrors `setTrail`'s own convention,
+   * and for the same reason: the open node is known only to `main.ts`'s level router, and the
+   * composer is built one file away, inside the editor-mount closure where `session.alloc` lives.
+   */
+  setComposerTarget(target: ComposerTarget | null): void;
+  /**
+   * Put the caret in the composer. `main.ts` calls this when the reader activates `Reply` on a
+   * turn -- targeting a field the reader then has to click into is half a gesture.
+   */
+  focusComposer(): void;
+  destroy(): void;
+}
+
+export const withZoomPage = (
+  createMount: CreateEditorMount,
+  opts: ZoomPageOptions,
+): ZoomPage => {
+  // Derived from the topbar host's own document rather than added to ZoomPageOptions -- the page
+  // (index.html) already builds `#zoom-sidebar` as static markup and `#zoom-nav-toggle` is painted
+  // by mountTopBar below, before either lookup below runs, so there is nothing here that a caller
+  // needs to hand in.
+  const pageDoc = opts.topbarHost.ownerDocument;
+  const win = pageDoc.defaultView ?? window;
+
+  // MOUNTED FIRST: `#zoom-nav-toggle` doesn't exist until this runs, and mountSidebar (next)
+  // needs the real node.
+  const topbar = mountTopBar({
+    host: opts.topbarHost,
+    openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
+    followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
+    // FIX 4b: the SAME route every other zoom-in call already takes (`opts.go`, `main.ts`'s
+    // `router.go`), not a second path invented for the crumb -- `up()` would also reach Level 0
+    // from here today, but only because nothing between here and the document is real yet; `go`
+    // names the destination directly instead of relying on that coincidence.
+    openDocument: () => opts.go({ kind: "document" }),
+    // A PARENT SEGMENT IS A DOOR, and where it goes is the level router's business, not the bar's.
+    // `opts.openTrail` is `main.ts`'s own mapping from "the reader activated segment i" to a
+    // `Level` -- built from the same array this page just handed the bar, so the two cannot drift.
+    openTrail: (index) => opts.openTrail(index),
+  });
+
+  // MOUNTED ONCE, NOT PER EDITOR MOUNT. The sidebar outlives a record swap -- `setRecord` and
+  // `setEditor` (below) are how it rebinds to the new record and editor host, not a remount.
+  const sidebar = mountSidebar({
+    host: pageDoc.getElementById("zoom-sidebar")!,
+    // The exact node mountTopBar just created: mountSidebar attaches its OWN click listener to
+    // whatever button it is given (sidebar.ts:146-147, committed, not re-implemented here) and
+    // does the full open/close + aria-expanded/aria-label bookkeeping itself. `topbar.ts` no
+    // longer wires a click here at all (I4, final review) -- there is exactly one owner of this
+    // button's click, this one, so nothing to cancel out and nothing else to keep in sync.
+    toggle: opts.topbarHost.querySelector<HTMLButtonElement>("#zoom-nav-toggle")!,
+    seat: opts.seat,
+    origin: win.location.origin,
+    win,
+    // No `shelf.ts` import here: fence.test.ts forbids any zoom module but boot.ts from reaching
+    // it. What this reimplements by hand is `shelf.ts:83-86`'s `shellPathFor(name)` (`/${path}/`),
+    // for the record being switched TO -- not main.ts's own `recordUrl` just below, which strips
+    // a trailing `zoom/` off THIS page's own URL for a different purpose (bootShell's fetch).
+    openRecord: (name) => {
+      const target = new URL(win.location.href);
+      target.pathname = `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`;
+      win.location.assign(target.toString());
+    },
+  });
+
+  const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
+
+  // NO EDITOR NEEDED, so it is built here with the rest of the page chrome rather than inside the
+  // mount closure: it navigates and never writes, exactly like the passage door.
+  const back = mountBack({ host: opts.backHost, up: opts.up });
+
+  // `body[data-nav="open"]` IS THE CSS HOOK zoom.css reads to push `#zoom-frame` over (Task 5
+  // Step 4). Driven by a MutationObserver on the sidebar's own `hidden` attribute -- the source
+  // of truth sidebar.ts's `applyOpen()` already sets -- rather than by predicting the toggle from
+  // a click, so it stays correct no matter what causes the sidebar to open or close.
+  const sidebarHost = pageDoc.getElementById("zoom-sidebar")!;
+  const syncNav = (): void => {
+    pageDoc.body.dataset["nav"] = sidebarHost.hidden ? "closed" : "open";
+  };
+  syncNav();
+  const navObserver = new MutationObserver(syncNav);
+  navObserver.observe(sidebarHost, { attributes: true, attributeFilter: ["hidden"] });
+
+  let present: readonly PresenceSeat[] = [];
+  let name = "";
+  let editor: Editor | null = null;
+  let host: HTMLElement | null = null;
+  // FIX 4b: set by `setTrail` (below), read here on every repaint so it survives the editor's own
+  // commit-driven repaints rather than being wiped by the next one.
+  let trail: readonly string[] = [];
+  // Set by `setComposerTarget`, read on every repaint -- same shape as `trail` above, and for the
+  // same reason: the editor's own commit-driven repaints must not wipe it.
+  let composer: Composer | null = null;
+  let composerTarget: ComposerTarget | null = null;
+  // The floating passage door (passage-door design §3A). Module-scoped for the same reason
+  // `composer` is: `repaint()` above must reach it, and it is built inside `mount`.
+  //
+  // MERGE NOTE (2026-09-09): `cc/door-floats` was written against `composerHandle: string | null`,
+  // which `cc/zoom-branches` had already widened to `composerTarget: ComposerTarget | null` so a
+  // branch's composer could answer a TURN rather than a thread. The wider contract wins; the door
+  // never read that field.
+  let door: PassageDoor | null = null;
+  // Same shape and same reason as `composer` above: built inside `mount` because it writes (a
+  // resolve is a transaction, so it needs the session's allocator), read from `repaint`.
+  let convoFoot: ConversationFoot | null = null;
+  // KEPT BY `opened(name, client)`, WHICH USED TO DISCARD IT (`(record, _client) => …`, I8 in the
+  // conversation plan's ledger). The owed label's reason names WHEN this seat was named, and a
+  // claimed time lives only in the transaction envelopes `client.files()` exposes.
+  let currentClient: Client | null = null;
+  // This page's OWN lookup, not `conversation/mount.ts`'s private one: threading that instance
+  // across files would couple two modules that otherwise share nothing. The duplication costs one
+  // extra attribution-index derivation per real new commit (memoized by txn-file count,
+  // attribution.ts:82-89), which buys a clean ownership boundary.
+  const composerTimes = createTimeLookup();
+
+  const repaint = (): void => {
+    if (editor === null || host === null) return;
+    const doc: Doc = editor.doc;
+    topbar.render({
+      title: name,
+      libraryHref: "/",
+      present,
+      self: opts.seat,
+      owed: owedState(doc, opts.seat),
+      // The connection element is bootShell's; this reads its state rather than duplicating the
+      // stream, and prints one word only in the one state that earns a word.
+      degraded: opts.topbarHost.ownerDocument
+        .getElementById("connection")?.dataset["state"] === "degraded",
+      trail,
+    });
+    foot.render(doc);
+    paintOwedAnchors(host, doc, opts.seat);
+    // THE SAME SUBSCRIPTION, AND IT HAS TO BE. Mark wrappers are rebuilt on a reconcile
+    // (view-dom/render.ts: "Re-wrapped fresh every time"), so the ground's hook -- like the owed
+    // attribute beside it -- vanishes on the next keystroke unless it is re-applied on every
+    // commit. A one-shot pass at mount would ground the marks once and lose them at the first edit.
+    paintConversations(host, doc);
+    // AND THE DOOR IS RE-PLACED AFTER THEM, NOT BEFORE. It measures a mark's first client rect,
+    // so it has to run once the attributes that decide which marks are grounded have landed --
+    // and it is also how the door leaves when a level change hides `#editor`, since every branch
+    // of `main.ts`'s paint() reaches a chrome setter and every chrome setter repaints.
+    door?.refresh();
+    if (currentClient !== null) composerTimes.refresh(currentClient.files());
+    // THE `@` MENU'S TWO EPHEMERAL HALVES, HANDED OVER ON EVERY REPAINT. `mentionableFrom` takes
+    // the roster and the working claims separately because they mean different things: a ROSTER
+    // seat is connected right now, a WORKING seat has a durable claim on a thread and may have gone
+    // home. `presenceWithWorking` (record-tools.tsx) has already merged them into this one array
+    // and marked which is which -- `connected: false` is exactly "represented by a work claim but
+    // not in the live roster" -- so splitting them again here reads the merge rather than
+    // re-deriving it. The third half, seats that have WRITTEN here, is a fact about the record and
+    // the composer reads it from the doc itself at the moment a menu opens.
+    composer?.setPresent(
+      present.filter((seat) => seat.connected !== false).map((seat) => seat.agent),
+      present.filter((seat) => seat.workingThread !== undefined).map((seat) => seat.agent),
+    );
+    composer?.setThread(composerTarget);
+    // AFTER the composer, and reading the SAME doc and the same time lookup: the two halves of the
+    // foot are one row on screen and must never be one commit apart.
+    convoFoot?.render(composerTarget, doc, composerTimes.of);
+    // The way back names the crumb's parent segment, so it is derived from exactly what the bar
+    // was just handed -- one crumb, read twice, never computed twice.
+    back.render(backLabel(name, trail));
+  };
+
+  /*
+   * A COMMIT IS NOT A REPAINT, AND `onCommit` FIRES ONLY FOR THE FORMER. Found by Task 5's browser
+   * gate (composer plan), which is the only surface where it was ever observable.
+   *
+   * `opts.onCommit?.()` used to be the last statement INSIDE `repaint`, so every chrome update
+   * announced itself as a commit. That is a cycle, because `main.ts`'s `onCommit` legitimately
+   * calls back into this page -- `page.setConversation(conversation.label())`, keeping the crumb
+   * agreeing with a conversation a peer may have just changed -- and every setter here repaints:
+   *
+   *     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
+   *
+   * unbounded, on any repaint taken while the address bar names a conversation. It blew the stack
+   * every time a reader opened one (`setComposerThread` -> repaint -> ...), and nothing saw it: the
+   * conversation's own DOM was already painted by then, and the RangeError escaped a click handler
+   * as an uncaught page error that no assertion reads. The composer is where it stopped being
+   * invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
+   * "Could not complete that action -- Maximum call stack size exceeded" and the reply never landed.
+   *
+   * Hoisting the call to the editor's own commit subscription fixes the CLASS, not the instance: no
+   * chrome setter can announce a commit any more, whatever a future callback does with the news.
+   * The ordering the old comment protected is kept exactly -- chrome first, then the callback, so a
+   * conversation page reads the same doc/files this repaint derived its own state from.
+   */
+  const committed = (): void => {
+    repaint();
+    opts.onCommit?.();
+  };
+
+  const mount: CreateEditorMount = (session) => {
+    const inner = createMount(session);
+    return (record, element, callbacks: EditorMountCallbacks) => {
+      const made = inner(record, element, callbacks);
+      editor = made;
+      host = element;
+      sidebar.setEditor(element);
+      sidebar.render();
+
+      const float = session.alloc === undefined ? null : mountSelectionFloat({
+        editorHost: element,
+        editor: () => editor,
+        alloc: session.alloc,
+        openConversation: (handle) => opts.go({ kind: "conversation", handle }),
+        onRefusal: callbacks.onRefusal,
+      });
+      // THE DOOR NEEDS NO ALLOCATOR, so it has no `session.alloc` guard: it navigates and never
+      // writes. `bindMarks` used to stand here -- it is gone, along with the geometry hit test and
+      // the `Cmd/Ctrl+Enter` binding that a pseudo-element door required (§3A).
+      const passageDoor = mountPassageDoor({
+        editorHost: element,
+        doc: () => made.doc,
+        self: opts.seat,
+        go: opts.go,
+      });
+      door = passageDoor;
+      // THE SAME GUARD, AND THE SAME ANSWER, AS THE FLOAT ABOVE. No allocator means no composer at
+      // all -- declining to mount rather than carrying an `undefined` allocator onward into code
+      // that would only discover the absence at send time (AGENTS.md's absence-refuses law).
+      const composerInstance = session.alloc === undefined ? null : mountComposer({
+        host: opts.composerHost,
+        editor: () => editor,
+        alloc: session.alloc,
+        self: opts.seat,
+        onRefusal: callbacks.onRefusal,
+        onSent: () => opts.onReplySent?.(),
+      });
+      composer = composerInstance;
+      // THE SAME GUARD AGAIN, AND FOR THE SAME REASON: Resolve is a write.
+      const footInstance = session.alloc === undefined ? null : mountConversationFoot({
+        host: opts.footRowHost,
+        editor: () => editor,
+        alloc: session.alloc,
+        self: opts.seat,
+        onRefusal: callbacks.onRefusal,
+      });
+      convoFoot = footInstance;
+
+      // The record changes under the reader as peers write; the chrome derives from the doc, so
+      // it must repaint on every commit, not only on mount. The MOUNT repaint is a repaint and
+      // nothing more -- there has been no commit to announce, and `main.ts` re-paints the current
+      // level itself from `onRecordMounted` for the deep-link case.
+      const unsubscribe = made.subscribe(committed);
+      repaint();
+
+      let liveEditor = true;
+      const destroy = made.destroy.bind(made);
+      made.destroy = () => {
+        if (!liveEditor) return;
+        liveEditor = false;
+        try {
+          unsubscribe();
+          passageDoor.destroy();
+          float?.destroy();
+          composerInstance?.destroy();
+          footInstance?.destroy();
+        } finally {
+          if (editor === made) {
+            editor = null;
+            host = null;
+            composer = null;
+            convoFoot = null;
+            door = null;
+            sidebar.setEditor(null);
+          }
+          destroy();
+        }
+      };
+      return made;
+    };
+  };
+
+  return {
+    mount,
+    setPresence: (seats) => { present = seats; repaint(); },
+    opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
+    closed: () => { editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
+    setTrail: (next) => { trail = next; repaint(); },
+    setComposerTarget: (next) => { composerTarget = next; repaint(); },
+    focusComposer: () => composer?.focus(),
+    destroy: () => {
+      navObserver.disconnect();
+      // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click
+      // listener from `#zoom-nav-toggle` -- a node topbar created and owns -- and `topbar.destroy()`
+      // tears its whole host down with `host.replaceChildren()`. Sidebar must get its own teardown
+      // done against that node before topbar clears it out from under it; reversing this pairs a
+      // node topbar has already discarded with a destroy that still expects to find it.
+      sidebar.destroy();
+      back.destroy();
+      foot.destroy();
+      topbar.destroy();
+    },
+  };
+};

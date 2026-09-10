@@ -1,7 +1,7 @@
 import {
   doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId, parsePositionId,
   blockTypeAt,
-  indent, attributesAt, pidEquals, docAtPath, getIslandModel,
+  indent, attributesAt, pidEquals, findIslandAt, getIslandModel,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId, type MarkOp,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
@@ -11,9 +11,10 @@ import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete }
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import { clearEnvelopeOf, parseAnyTxn } from "./identity.ts";
 import {
-  buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
+  buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, buildRecordThread, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
-  type Thread, type ReplyInputBlock, type RulingInput,
+  buildSuggestion, buildAccept, buildReject,
+  type Thread, type ReplyInputBlock, type RulingInput, type SuggestionHunk,
 } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
@@ -577,11 +578,8 @@ const ownIdsOf = (doc: Doc, op: Op, agent: string, out: number[]): void => {
   } else if (op.op === "mark") {
     if (op.markOp.id.agent === agent) out.push(op.markOp.id.counter);
   } else if (op.op === "island") {
-    const target = docAtPath(doc, op.path ?? []);
-    const run = target.store.runsFrom(op.islandId)[Symbol.iterator]().next().value;
-    const facet = run !== undefined && run.kind === "island" && pidEquals(run.id, op.islandId)
-      ? getIslandModel(run.islandType)
-      : undefined;
+    const run = findIslandAt(doc, op.path, op.islandId)?.island;
+    const facet = run === undefined ? undefined : getIslandModel(run.islandType);
     for (const id of facet?.mintedIdsInChange?.(op.change) ?? []) {
       if (id.agent === agent) out.push(id.counter);
     }
@@ -676,10 +674,17 @@ export class Client {
   integrate(files: readonly TxnFile[]): boolean {
     const newEntries: ExternalEntry[] = [];
     for (const f of files) {
-      if (this.seen.has(f.name)) continue;
-      this.seen.add(f.name);
-      this.txns.push(f);
       const env = clearEnvelopeOf(parseAnyTxn(f.json));
+      if (this.seen.has(f.name)) {
+        const at = this.txns.findIndex((known) => known.name === f.name);
+        const previous = clearEnvelopeOf(parseAnyTxn(this.txns[at]!.json));
+        if (previous.meta.origin !== "sealed" || previous.ops.length !== 0 || env.meta.origin === "sealed"
+          || previous.seq !== env.seq || previous.agent !== env.agent || previous.range !== env.range) continue;
+        this.txns[at] = f;
+      } else {
+        this.seen.add(f.name);
+        this.txns.push(f);
+      }
       this.clock = Math.max(this.clock, env.seq);
       newEntries.push({ txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
     }
@@ -1297,6 +1302,16 @@ export class Client {
     return { file, handle: extra };
   }
 
+  // A thread scoped to the record (record-scoped-threads spec §3.2): the same one-line shape as
+  // `comment`, minus the range there is deliberately no way to pass.
+  recordThread(door: string, time?: number): { file: TxnFile; handle: string } {
+    const { file, extra } = this.commit((doc, alloc) => {
+      const { txn, handle } = buildRecordThread(doc, this.agent, alloc);
+      return { txn, extra: handle };
+    }, door, time);
+    return { file, handle: extra };
+  }
+
   // THE TAP. One transaction, three acts — see buildQuestionRuling's own doc comment for why the
   // acts cannot simply be three verb calls.
   rule(input: RulingInput, door: string, time?: number): { file: TxnFile; thread: string } {
@@ -1305,6 +1320,25 @@ export class Client {
       return { txn, extra: thread };
     }, door, time);
     return { file, thread: extra };
+  }
+
+  // SUGGESTED EDITS (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §3): three
+  // builders in @zettel/marginalia, wrapped here so the MCP door and the browser writer share one
+  // write shape -- the `rule` precedent. `acceptProposal`/`rejectProposal` delete, so both pass
+  // through `commit`'s liveness guard and refuse whole-write when the named atoms carry a holder
+  // this seat cannot outrank (§3.4). `suggest` never deletes and can never be refused there.
+  suggest(from: number, to: number, newText: string, note: string | undefined, door: string, time?: number, conversation?: { thread: string; replyTo?: string }): { file: TxnFile; handle: string; hunks: SuggestionHunk[] } {
+    const { file, extra } = this.commit((doc, alloc) => {
+      const r = buildSuggestion(doc, this.agent, alloc, from, to, newText, note, conversation);
+      return { txn: r.txn, extra: { handle: r.handle, hunks: r.hunks } };
+    }, door, time);
+    return { file, handle: extra.handle, hunks: extra.hunks };
+  }
+  acceptProposal(handle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildAccept(doc, this.agent, alloc, handle), extra: null }), door, time).file;
+  }
+  rejectProposal(handle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReject(doc, this.agent, alloc, handle), extra: null }), door, time).file;
   }
 
   // `seats` is the mentionable set — the caller's knowledge, never fetched here. The browser

@@ -22,7 +22,8 @@ export interface InviteBlob {
 }
 
 /**
- * `sha256(secret + "\n" + pubkey)`, hex — the KEY-BOUND join proof (spec §6, C1 fix). The ONE
+ * `sha256(secret + "\n" + pubkey + "\n" + box)`, hex — binds both signing and reading keys.
+ * Legacy clear claims without a box keep the two-field construction. The ONE
  * construction both the joiner (`redeemPayload`, posts it) and the countersigner
  * (`serve-verb.ts`'s `runCountersign`, recomputes it over the POSTED pubkey) compute, so they can
  * never drift into two different notions of "this claim is genuine."
@@ -42,8 +43,8 @@ export interface InviteBlob {
  * already-encoded, delimiter-free strings, so the two concatenation orders can never collide into
  * the same digest.
  */
-export const redeemProof = (secret: string, pubkey: string): string =>
-  createHash("sha256").update(`${secret}\n${pubkey}`).digest("hex");
+export const redeemProof = (secret: string, pubkey: string, box?: string): string =>
+  createHash("sha256").update(box === undefined ? `${secret}\n${pubkey}` : `${secret}\n${pubkey}\n${box}`).digest("hex");
 
 // A key that can never be any seat's REAL granted key (it isn't valid base64url key material at
 // all) — used ONLY to exercise `checkGrantRules`' rule 2 (one seat, one key) at MINT time, before
@@ -126,8 +127,8 @@ export const parseInvite = (blob: string): InviteBlob => {
  * the honest invitee posted.
  *
  * `box` (task 11, spec §5): the invitee's own X25519 box public key, minted on the INVITEE's own
- * host, alongside `pubkey`. Carried, never hashed — `proof` stays over `pubkey` ONLY, so a relay
- * that stored an older join (minted before this field existed) still matches unchanged. Without
+ * host, alongside `pubkey`. Bound into the proof alongside `pubkey`: a relay must never substitute its own box
+ * while replaying a legitimate proof. Clear records still accept old claims without a box. Without
  * it, the countersigner's `grantAtDoor` falls back to minting a LOCAL box for the grantee (a wrap
  * the remote joiner can never open — `identity-door.ts`'s own `box?` doc comment); with it, the
  * countersign wraps every epoch the founder holds to the joiner's REAL key, on the joiner's own
@@ -136,7 +137,7 @@ export const parseInvite = (blob: string): InviteBlob => {
 export const redeemPayload = (
   blob: InviteBlob, pubkey: string, box: string,
 ): { readonly proof: string; readonly seat: string; readonly pubkey: string; readonly box: string } =>
-  ({ proof: redeemProof(blob.secret, pubkey), seat: blob.seat, pubkey, box });
+  ({ proof: redeemProof(blob.secret, pubkey, box), seat: blob.seat, pubkey, box });
 
 /**
  * A fresh, contained directory name under `heldRoot` for a joined record — mirrors custody.ts's

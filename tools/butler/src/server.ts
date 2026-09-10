@@ -86,24 +86,24 @@ const sendError = (res: ServerResponse, status: number, message: string): void =
 // Build a `{ "name":..., "content":<verbatim file bytes> }` envelope entry
 // without ever parsing the file: the bytes ARE valid JSON, so splicing them
 // verbatim keeps the whole envelope valid while the butler stays opaque.
-const txnEntry = (txnsDir: string, name: string): string =>
-  `{"content":${readFileSync(join(txnsDir, name), "utf8")},"name":${JSON.stringify(name)}}`;
-
-const txnsArray = (txnsDir: string, names: readonly string[]): string =>
-  `[${names.map((n) => txnEntry(txnsDir, n)).join(",")}]`;
-
-const handleGetDoc = (res: ServerResponse, docDir: string, txnsDir: string): void => {
-  const basePath = join(docDir, "base.json");
-  if (!existsSync(basePath)) return sendError(res, 404, "no base.json in doc directory");
-  const baseText = readFileSync(basePath, "utf8");
-  const names = listTxnFiles(txnsDir);
-  sendJson(res, 200, `{"base":${baseText},"txns":${txnsArray(txnsDir, names)}}`);
+// Read one snapshot per response, never re-open the whole key ring per transaction.
+const readView = (docDir: string, opts: RecordOptions): RecordView => opts.readView?.(docDir) ?? {
+  baseJson: readFileSync(join(docDir, "base.json"), "utf8"),
+  txns: listTxnFiles(join(docDir, "txns")).map((name) => ({
+    name, json: readFileSync(join(docDir, "txns", name), "utf8"),
+  })),
 };
+const txnsArray = (txns: RecordView["txns"]): string =>
+  `[${txns.map(({ name, json }) => `{"content":${json},"name":${JSON.stringify(name)}}`).join(",")}]`;
 
-const handleGetTxns = (res: ServerResponse, txnsDir: string, since: string | null): void => {
-  let names = listTxnFiles(txnsDir);
-  if (since !== null) names = names.filter((n) => n > since);
-  sendJson(res, 200, `{"txns":${txnsArray(txnsDir, names)}}`);
+const handleGetDoc = (res: ServerResponse, docDir: string, opts: RecordOptions): void => {
+  if (!existsSync(join(docDir, "base.json"))) return sendError(res, 404, "no base.json in doc directory");
+  const view = readView(docDir, opts);
+  sendJson(res, 200, `{"base":${view.baseJson},"txns":${txnsArray(view.txns)}${view.regime === undefined ? "" : `,"regime":${JSON.stringify(view.regime)}`}}`);
+};
+const handleGetTxns = (res: ServerResponse, docDir: string, since: string | null, opts: RecordOptions): void => {
+  const view = readView(docDir, opts);
+  sendJson(res, 200, `{"txns":${txnsArray(since === null ? view.txns : view.txns.filter((t) => t.name > since))}}`);
 };
 
 const readBody = (req: IncomingMessage): Promise<Buffer> =>
@@ -209,7 +209,7 @@ type Seat = { agent: string; since: number };
 // 10): an older CLI's POST body simply never carries the key, and JSON.stringify already drops an
 // `undefined` property -- so the spread-when-present pattern in `handlePostWorking` is what keeps
 // a branch-less claim's broadcast byte-identical to the pre-Task-10 shape (the compat roundtrip).
-type WorkingClaim = { seat: string; thread: string; file: string; since: number; branch?: string };
+export type WorkingClaim = { seat: string; thread: string; file: string; since: number; branch?: string; reply?: string };
 // A selection endpoint is a NAME -- a position id (or a document edge) plus a bias -- never an
 // offset. The butler does not interpret it and holds no document to interpret it against: it
 // stores the last frame per seat and hands it on, and every reader resolves it against the doc
@@ -297,7 +297,19 @@ type NewButlerEvent =
  * of the server, not of any one record it serves. The record is handed the live `IdleWatch` so
  * its connection bookkeeping still reports, and never builds one of its own.
  */
+export interface RecordView {
+  readonly regime?: "sealed" | "clear";
+  readonly baseJson: string;
+  readonly txns: readonly { readonly name: string; readonly json: string }[];
+}
 export interface RecordOptions {
+  /** Loopback readings only. The relay mailbox always serves stored ciphertext. */
+  readonly readView?: (docDir: string) => RecordView;
+  /** Host-owned runs join the existing working stream without pretending to be watch clients. */
+  readonly supervisedWork?: {
+    read(dir: string): readonly WorkingClaim[];
+    subscribe(dir: string, listener: () => void): () => void;
+  };
   readonly eventSweepMs?: number;
   readonly eventWatch?: boolean;
   readonly eventRetentionLimit?: number;
@@ -364,9 +376,10 @@ const eventHeartbeatMsOf = (opts: RecordOptions): number =>
     ? opts.eventHeartbeatMs as number
     : DEFAULT_EVENT_HEARTBEAT_MS;
 
-const parseTxn = (txnsDir: string, name: string): unknown | null => {
+const parseTxn = (txnsDir: string, name: string, view?: RecordView): unknown | null => {
   try {
-    return JSON.parse(readFileSync(join(txnsDir, name), "utf8"));
+    const json = view === undefined ? readFileSync(join(txnsDir, name), "utf8") : view.txns.find((t) => t.name === name)?.json ?? null;
+    return json === null ? null : JSON.parse(json);
   } catch {
     return null;
   }
@@ -854,11 +867,24 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
 
   const isResolved = (threadKey: string): boolean => threadResolved.get(threadKey)?.value === true;
 
+  let eventView: RecordView | undefined;
+  const refreshEventView = (): void => {
+    const previous = new Map(eventView?.txns.map((file) => [file.name, file.json]));
+    try { eventView = opts.readView?.(servedDocDir); }
+    catch { eventView = { baseJson: "{}", txns: [] }; } // a pending join has no readable history yet
+    // A grant can reveal old files. Recover their branch membership without re-sending old wakes.
+    for (const file of eventView?.txns ?? []) {
+      if (!seenEvents.has(file.name) || previous.get(file.name) === file.json) continue;
+      const txn = parseTxn(txnsDir, file.name, eventView);
+      subscribe(txn, mentionedSeats(txn));
+      turnOf(txn, mintingSeatOf(txn));
+    }
+  };
   const offerTxn = (name: string): void => {
     if (!name.endsWith(".json") || seenEvents.has(name)) return;
     if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
     seenEvents.add(name);
-    const txn = parseTxn(txnsDir, name);
+    const txn = parseTxn(txnsDir, name, eventView);
     const mintingSeat = mintingSeatOf(txn);
     publish({ event: "txn", file: name, mintingSeat });
     const directMentions = mentionedSeats(txn);
@@ -887,21 +913,27 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   };
 
   mkdirSync(txnsDir, { recursive: true });
+  refreshEventView();
   for (const name of listTxnFiles(txnsDir)) {
     seenEvents.add(name);
-    const txn = parseTxn(txnsDir, name);
+    const txn = parseTxn(txnsDir, name, eventView);
     subscribe(txn, mentionedSeats(txn));
     turnOf(txn, mintingSeatOf(txn)); // fold the same per-txn update -- membership survives restart
   }
   let eventWatcher: FSWatcher | undefined;
   let eventTimer: ReturnType<typeof setInterval> | undefined;
   const sweepEvents = (): void => {
-    for (const name of listTxnFiles(txnsDir)) offerTxn(name);
+    const fresh = listTxnFiles(txnsDir).filter((name) => !seenEvents.has(name));
+    if (fresh.length === 0) return;
+    refreshEventView();
+    for (const name of fresh) offerTxn(name);
   };
   try {
     if (opts.eventWatch !== false) {
       eventWatcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
         if (typeof filename !== "string") return;
+        if (seenEvents.has(filename.split(sep).join("/"))) return;
+        refreshEventView();
         offerTxn(filename.split(sep).join("/"));
       });
       eventWatcher.on("error", () => {
@@ -924,7 +956,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   };
 
   const workingJson = (): string =>
-    JSON.stringify([...working.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
+    JSON.stringify([...working.values(), ...(opts.supervisedWork?.read(docDir) ?? [])].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
 
   const selectionJson = (): string =>
     JSON.stringify([...selections.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
@@ -1024,7 +1056,9 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     // refusal: a branch is advisory placement for the pane's spinner, not an address the butler
     // itself routes on, so an older CLI that never learned branches exist still claims cleanly.
     const branch = typeof body.branch === "string" ? body.branch : undefined;
-    working.set(`${seat}\0${thread}\0${file}`, { seat, thread, file, since: Date.now(), ...(branch === undefined ? {} : { branch }) });
+    const reply = typeof body.reply === "string" ? body.reply : undefined;
+    working.set(`${seat}\0${thread}\0${file}`, { seat, thread, file, since: Date.now(),
+      ...(branch === undefined ? {} : { branch }), ...(reply === undefined ? {} : { reply }) });
     broadcastWorking();
     sendJson(res, 200, JSON.stringify({ ok: true }));
   };
@@ -1108,8 +1142,13 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   };
 
   const handle = (req: IncomingMessage, res: ServerResponse, path: string, url: URL): boolean => {
-    if (req.method === "GET" && path === "/doc") { handleGetDoc(res, servedDocDir, txnsDir); return true; }
-    if (req.method === "GET" && path === "/txns") { handleGetTxns(res, txnsDir, url.searchParams.get("since")); return true; }
+    if (req.method === "GET" && (path === "/doc" || path === "/txns")) {
+      try {
+        if (path === "/doc") handleGetDoc(res, servedDocDir, opts);
+        else handleGetTxns(res, servedDocDir, url.searchParams.get("since"), opts);
+      } catch (err) { sendError(res, 403, err instanceof Error ? err.message : String(err)); }
+      return true;
+    }
     // A ONE-SHOT read of the same in-memory roster the `presence` frames carry. `zettel watch`
     // routes its dispatch on this (spec Part B: roster-present → the holder answers,
     // roster-absent → spawn) and must stay connectionless: holding /events open purely to learn
@@ -1191,7 +1230,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
       return true;
     }
     if (req.method === "POST" && path === "/txn") {
-      void handlePostTxn(req, res, servedDocDir, txnsDir, url.searchParams.get("name"), offerTxn, opts.acceptTxn)
+      void handlePostTxn(req, res, servedDocDir, txnsDir, url.searchParams.get("name"), (name) => { refreshEventView(); offerTxn(name); }, opts.acceptTxn)
         .catch(() => sendError(res, 500, "write failed"));
       return true;
     }
@@ -1202,9 +1241,12 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     return false;
   };
 
+  const stopWorking = opts.supervisedWork?.subscribe(docDir, broadcastWorking);
+
   return {
     handle,
     close: () => {
+      stopWorking?.();
       eventWatcher?.close();
       if (eventTimer) clearInterval(eventTimer);
     },

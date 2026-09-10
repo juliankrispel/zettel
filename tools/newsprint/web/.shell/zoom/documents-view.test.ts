@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { expect, test } from "vitest";
+import { documentRows, renderDocuments } from "./documents-view.ts";
+
+const doc = (name: string) => ({ name, path: `/r/${name}.zettel`, root: "/r" });
+
+test("a row per document, titled, with the current one marked", () => {
+  const rows = documentRows(
+    [doc("margin"), { ...doc("insulin"), title: "Insulin" }],
+    [],
+    "margin",
+  );
+  expect(rows).toEqual([
+    { name: "margin", title: "margin", owed: false, current: true },
+    { name: "insulin", title: "Insulin", owed: false, current: false },
+  ]);
+});
+
+// One dot, and only when that record owes THIS seat. `fetchShelfState` is already viewer-scoped.
+test("a record with waiting state gets exactly one dot; others get none", () => {
+  const rows = documentRows(
+    [doc("margin"), doc("insulin")],
+    [{ record: "margin", waiting: true, reason: { rule: "owed", count: 2 } as never }],
+    "insulin",
+  );
+  expect(rows.find((r) => r.name === "margin")!.owed).toBe(true);
+  expect(rows.find((r) => r.name === "insulin")!.owed).toBe(false);
+});
+
+test("a record with a reason but not waiting gets no dot", () => {
+  const rows = documentRows(
+    [doc("margin"), doc("insulin")],
+    [
+      { record: "margin", waiting: false, reason: { rule: "quiet" } as never },
+      { record: "insulin", waiting: true, reason: { rule: "owed", count: 1 } as never },
+    ],
+    null,
+  );
+  expect(rows.find((r) => r.name === "margin")!.owed, "reason present but not waiting").toBe(false);
+  expect(rows.find((r) => r.name === "insulin")!.owed).toBe(true);
+});
+
+test("a state for a record that is not listed is ignored, not rendered", () => {
+  const rows = documentRows([doc("margin")], [{ record: "ghost", waiting: true, reason: { rule: "owed", count: 1 } as never }], "margin");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.owed).toBe(false);
+});
+
+test("the view renders one row each, one dot, and opens by name", () => {
+  const host = document.createElement("div");
+  const opened: string[] = [];
+  renderDocuments(host, [
+    { name: "margin", title: "margin", owed: true, current: false },
+    { name: "insulin", title: "Insulin", owed: false, current: true },
+  ], (n) => opened.push(n));
+
+  const rows = [...host.querySelectorAll<HTMLElement>(".zoom-doc-row")];
+  expect(rows.map((r) => r.textContent)).toEqual(["margin", "Insulin"]);
+  expect(host.querySelectorAll(".zoom-doc-dot")).toHaveLength(1);
+  expect(rows[1]!.getAttribute("aria-current")).toBe("page");
+  expect(rows[0]!.getAttribute("aria-current")).toBeNull();
+
+  rows[0]!.click();
+  expect(opened).toEqual(["margin"]);
+});
+
+// §9 of the zoom-shell spec retires the shelf state sentences. `shelf-state.ts` is reused for
+// its COUNTS; `stateSentence` is never called, and this asserts the wording cannot reappear.
+test("no state sentence is rendered", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, [{ name: "margin", title: "margin", owed: true, current: false }], () => {});
+  expect(host.textContent).not.toMatch(/waiting on you|threads?|across|document[s]? need/i);
+});
+
+test("the dot is the only thing that says owed — no counts", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, [{ name: "margin", title: "margin", owed: true, current: false }], () => {});
+  expect(host.textContent).toBe("margin");
+});

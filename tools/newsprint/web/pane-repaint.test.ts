@@ -42,7 +42,9 @@ test("a reply, applied externally, repaints an already-open pane through the one
   // still `null`, and `paintPane`'s guard must (and does) no-op rather than throw.
   let ed: Editor | null = null;
   let activeHandle: string | null = null;
+  let repaintCalls = 0;
   const paintPane = (): void => {
+    repaintCalls++;
     if (!ed) return;
     const { open, group } = classify(ed.doc);
     const view = activeHandle === null ? null : (open.find((v) => v.thread.handle === activeHandle) ?? group.find((v) => v.thread.handle === activeHandle) ?? null);
@@ -75,8 +77,10 @@ test("a reply, applied externally, repaints an already-open pane through the one
     // whose txn arrives over the wire, exactly as main.ts's `refresh()` decodes and applies one
     // via `editor.applyExternal(txnOf(txnFromJson(f.json)))`.
     const replyFile = c.replyMarkdown(handle, "a summoned agent's reply", "test", 1_785_000_000_001);
+    repaintCalls = 0;
     ed.applyExternal(txnOf(txnFromJson(replyFile.json)));
 
+    expect(repaintCalls, "one document change crosses the repaint seam once").toBe(1);
     expect(paneEl.textContent, "no manual paintPane() call anywhere in this test after the click above").toContain("a summoned agent's reply");
   } finally {
     ed.destroy();

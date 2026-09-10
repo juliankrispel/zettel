@@ -11,6 +11,16 @@ import { startSession, txnNames, waitUntilReady, zettel } from "./harness.ts";
 test("Cmd/Ctrl+P quick-finds another document without writing the one being read", async ({ page }) => {
   const s = await startSession({ prefix: "newsprint-quick-find-e2e-", seat: "agent" });
   try {
+    await page.addInitScript(() => {
+      const animate = Element.prototype.animate;
+      const win = window as typeof window & { __shelfMotion: { className: string; duration: number }[] };
+      win.__shelfMotion = [];
+      Element.prototype.animate = function (frames, options) {
+        const duration = typeof options === "number" ? options : Number(options?.duration ?? 0);
+        win.__shelfMotion.push({ className: this.getAttribute("class") ?? "", duration });
+        return animate.call(this, frames, options);
+      };
+    });
     const roadmap = join(s.home, "roadmap.zettel");
     const born = zettel(["init", roadmap, "--agent", s.seat], s.home);
     expect(born.status, born.stderr || born.stdout).toBe(0);
@@ -22,11 +32,27 @@ test("Cmd/Ctrl+P quick-finds another document without writing the one being read
     const before = txnNames(s.rec);
 
     await page.keyboard.press("ControlOrMeta+p");
+    if (process.env["ZETTEL_PAPER_RECEIPTS"] === "1") {
+      await page.evaluate(() => {
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = Number(animation.effect?.getTiming().duration ?? 0) / 2;
+        }
+      });
+      await page.screenshot({ path: "/private/tmp/shelf-motion-open.png", fullPage: true });
+      await page.evaluate(() => { for (const animation of document.getAnimations()) animation.finish(); });
+    }
     const query = page.getByRole("combobox", { name: "Quick find a document" });
     await expect(query).toBeVisible();
     await expect(query).toBeFocused();
     await expect(page.locator("#shelf-link")).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator("#left-pane")).toHaveAttribute("aria-hidden", "false");
+    await expect.poll(() => page.evaluate(() =>
+      (window as typeof window & { __shelfMotion: { className: string; duration: number }[] }).__shelfMotion
+        .filter(({ className }) => className.includes("measure")).map(({ duration }) => duration)))
+      .toContain(220);
+    expect(await page.locator("#left-pane").evaluate((pane) => getComputedStyle(pane).transitionDuration))
+      .toContain("0.22s");
 
     await query.fill("not-on-this-shelf");
     await expect(page.locator(".documents-no-matches")).toContainText("not-on-this-shelf");
@@ -34,6 +60,9 @@ test("Cmd/Ctrl+P quick-finds another document without writing the one being read
 
     await page.keyboard.press("Escape");
     await expect(page.locator("#left-pane")).toHaveAttribute("aria-hidden", "true");
+    await expect.poll(() => page.evaluate(() =>
+      (window as typeof window & { __shelfMotion: { className: string; duration: number }[] }).__shelfMotion
+        .filter(({ className }) => className.includes("measure")).length)).toBe(2);
     await expect(editor).toBeFocused();
     expect(txnNames(s.rec), "dismissing Quick Find wrote the record").toEqual(before);
 

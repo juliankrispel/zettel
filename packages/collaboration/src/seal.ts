@@ -11,8 +11,9 @@ import { canonicalJson } from "@zettel/model";
 export const SEAL_INFO = "zettel/seal/v1";
 export const WRAP_INFO = "zettel/wrap/v1";
 export const BASE_FILE_NAME = "base.json";
-const SEP = Buffer.from([0]);
-const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex"); // 12 bytes
+// Keep module initialization browser-safe; only hosts call the crypto functions.
+const SEP = new Uint8Array([0]);
+const X25519_SPKI_PREFIX = new Uint8Array([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0]);
 
 export interface Wrap {
   readonly epoch: string;
@@ -24,7 +25,7 @@ export interface Wrap {
 const b64 = (b: Buffer): string => b.toString("base64url");
 const utf8 = (s: string): Buffer => Buffer.from(s, "utf8");
 const infoOf = (...parts: readonly (string | Buffer)[]): Buffer => {
-  const chunks: Buffer[] = [];
+  const chunks: Uint8Array[] = [];
   parts.forEach((p, i) => {
     if (i > 0) chunks.push(SEP);
     chunks.push(typeof p === "string" ? utf8(p) : p);

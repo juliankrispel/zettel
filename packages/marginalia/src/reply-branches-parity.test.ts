@@ -11,7 +11,7 @@
 // variable, so the fixture vocabulary must be the SAME vocabulary that vocabulary's own gates use.
 import { test, expect, beforeAll } from "vitest";
 import {
-  anchorAt, apply, createAllocator, doc as mkDoc, marker, pid, serializePositionId, text, tx,
+  anchorAt, apply, createAllocator, doc as mkDoc, emptyDoc, marker, pid, serializePositionId, text, tx,
   type Doc, type MarkOp,
 } from "@zettel/model";
 import { commentThreadIsland, registerCommentIsland } from "@zettel/island-comment";
@@ -58,6 +58,13 @@ const unplacedFixture = (): Doc => {
   const base = prose();
   const withMark: Doc = { ...base, markOps: [anchorOp(base)] };
   return apply(withMark, tx({ origin: "test", agent: "t" }, { op: "island-file", island: commentThreadIsland(THREAD, mkDoc()) }));
+};
+
+/** RECORD-SCOPED: the same conversation in a thread with no anchor at all (record-scoped-threads G9). */
+const recordFixture = (): Doc => {
+  const d = prose();
+  const island = commentThreadIsland(THREAD, emptyDoc(), { scope: "record" });
+  return apply(d, tx({ origin: "comment", agent: "t" }, { op: "island-file", island }));
 };
 
 // ---- the scripted conversation, identical for both storage forms ------------------------------
@@ -144,6 +151,25 @@ const branchView = (d: Doc) => {
 };
 
 test("B-G4: branch rows are deep-equal across storage forms", () => {
-  expect(branchView(writeConversation(placedFixture())))
-    .toEqual(branchView(writeConversation(unplacedFixture())));
+  const placed = writeConversation(placedFixture());
+  const unplaced = writeConversation(unplacedFixture());
+  const record = writeConversation(recordFixture());
+
+  const placedThread = readThreads(placed, { showDeleted: true })[0]!;
+  const unplacedThread = readThreads(unplaced, { showDeleted: true })[0]!;
+  const recordThread = readThreads(record, { showDeleted: true })[0]!;
+
+  // `replies` and `replyBoundaries` compare deep-equal across all three forms -- the ONE known
+  // difference (`scope`/`anchor`/`anchorText`) lives on the Thread row itself and is never
+  // compared here, per the brief: whole-`Thread` equality would fail on that difference alone.
+  for (const [name, t] of [["unplaced", unplacedThread], ["record", recordThread]] as const) {
+    expect(t.replies, name).toEqual(placedThread.replies);
+    expect(t.replyBoundaries, name).toEqual(placedThread.replyBoundaries);
+  }
+
+  // `foldBranches`/`branchMembers` (branchView folds both in, plus each turn's `inReplyTo`).
+  const placedView = branchView(placed);
+  for (const [name, d] of [["unplaced", unplaced], ["record", record]] as const) {
+    expect(branchView(d), name).toEqual(placedView);
+  }
 });

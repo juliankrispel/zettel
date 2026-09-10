@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
 import {
@@ -11,6 +11,8 @@ import {
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { createStateSweeper, type StateSweeper } from "../../zettel-cli/src/state-sweeper.ts";
+import { landedStateOf } from "../../zettel-cli/src/landed-state.ts";
+import type { RecordTitle } from "../../zettel-cli/src/shelf-state.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, frontDoorPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
@@ -30,7 +32,7 @@ import type { Arrangement } from "../../zettel-cli/src/arrangement-io.ts";
 // found: `zero-dependency.test.ts`'s GATE, red the moment this file first tried the direct
 // import). `state-sweeper.ts`'s client reaches the sweeper child through a TYPE-ONLY declaration
 // -- the compiler erases it before node ever sees it -- so that half of the original claim holds.
-import { shelfStateFor, isWaiting, type ShelfRecordState } from "../../zettel-cli/src/shelf-state-kernel.ts";
+import { shelfStateFor, owedFor, isWaiting, type ShelfRecordState } from "../../zettel-cli/src/shelf-state-kernel.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -65,6 +67,8 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    *  stale RUNNING host is visible from any terminal (stable-origin spec § 7). Optional: the
    *  butler itself has no build identity; the CLI injects its own. */
   readonly build?: string;
+  /** Running CLI semver, injected alongside its build stamp. */
+  readonly version?: string;
   /** When this server came up, ISO — same value the discovery note carries. */
   readonly startedAt?: string;
   /**
@@ -143,6 +147,7 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * list" both; the MCP tool had it, this route did not).
    */
   readonly signedOf?: (dir: string) => boolean;
+  readonly regimeOf?: (dir: string) => "sealed" | "clear" | null;
   /**
    * The `sync` block (spec §9) for a record at `dir` on this host's shelf — relay, recordId,
    * pending (Task 6 fills this in; the field ships now so its shape is stable), and collision
@@ -180,6 +185,9 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * would be substituting for absence.
    */
   readonly arrangement?: (roots: readonly string[], shelf: Shelf) => Arrangement;
+  /** The read-only staff snapshot. Injected because runner config, process state, and ledgers
+   * belong to the CLI host; this router only owns the GET boundary and current shelf. */
+  readonly staff?: (shelf: Shelf) => unknown;
   /**
    * The relay's mailboxes (spec §3, the Kasten sync design) — injected exactly like
    * `custody`/`mcp`/`grantAtDoor`, and for the same law: gating a posted transaction against a
@@ -312,6 +320,9 @@ const STOP = `${WELL_KNOWN}/stop`;
 /** Where a client asks the lifecycle to birth or list records. Under the handshake, same reason. */
 const RECORDS = `${WELL_KNOWN}/records`;
 
+/** One atomic, read-only view of the configured and recently active staff. */
+const STAFF = `${WELL_KNOWN}/staff`;
+
 /** Where a client asks the lifecycle to admit a second seat's key (spec §3a, §7). Nested under
  *  RECORDS -- "records" is unconstructible as a document name (shelf.ts prunes dot-prefixed
  *  directories), and a further path segment under an unconstructible prefix is unconstructible
@@ -348,8 +359,10 @@ const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry {
+  readonly regime?: "sealed" | "clear";
   readonly name: string; readonly path: string; readonly root: string;
   readonly seat: string | null; readonly active: string | null;
+  readonly title?: string;
 }
 
 /**
@@ -436,7 +449,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // Renamed on the way out: `build` (below) is already the name of this closure's own root
     // walker (see the `const build = (roots) => ...` a few lines down) -- a second `const build`
     // in the same scope would be a duplicate declaration, not a shadow.
-    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, build: buildStamp,
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, staff: _staff, build: buildStamp,
     startedAt, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
@@ -590,22 +603,50 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return made;
   };
 
-  const shelfJson = (shelf: Shelf): string => {
+  const shelfReading = (shelf: Shelf): {
+    readonly signature: string;
+    json(titles?: ReadonlyMap<string, RecordTitle>): string;
+  } => {
     // Longest first makes nested configured roots honest: a document beneath `/notes/work` is
     // grouped there, not under an earlier `/notes` prefix. `cachedRoots` and this shelf come from
     // the same shelf consultation at the call site.
     const roots = [...cachedRoots].sort((a, b) => b.length - a.length);
     const rootFor = (path: string): string => roots.find((root) =>
       path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) ?? "";
-    const entries: ShelfEntry[] = shelf.docs.map((doc) => ({
-      name: doc.name,
-      path: doc.path,
-      root: rootFor(doc.path),
-      seat: seatFor === undefined ? null : seatFor(doc.path),
-      active: newestActivity(doc.path),
-    }));
-    return JSON.stringify(entries);
+    const entries = shelf.docs.map((doc) => {
+      let landed: number | null = null;
+      try { landed = landedStateOf(doc.path); } catch {}
+      return {
+        name: doc.name,
+        path: doc.path,
+        root: rootFor(doc.path),
+        seat: seatFor === undefined ? null : seatFor(doc.path),
+        landed,
+      };
+    });
+    return {
+      signature: JSON.stringify(entries),
+      json(titles = new Map()) {
+        return JSON.stringify(entries.map((entry): ShelfEntry => {
+          const title = titles.get(entry.path);
+          const regime = opts.regimeOf?.(entry.path);
+          return {
+            name: entry.name,
+            ...(regime == null ? {} : { regime }),
+            ...(typeof title === "string" && title !== "" ? { title } : {}),
+            path: entry.path,
+            root: entry.root,
+            seat: entry.seat,
+            active: newestActivity(entry.path),
+          };
+        }));
+      },
+    };
   };
+  // The signature omits the expensive title fold AND activity stat walk. Every legitimate
+  // activity change is an append-only landing, so the landed state invalidates both even when a
+  // filesystem gives two writes the same mtime; the ETag still hashes the full body served.
+  let shelfResponse: { readonly signature: string; readonly etag: string } | null = null;
 
   /**
    * The handshake: what a client needs to turn a discovery file's HINT into a fact.
@@ -624,6 +665,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     const documents = refreshed().docs.map((doc) => doc.name);
     return JSON.stringify({
       protocol: PROTOCOL_VERSION,
+      ...(opts.version === undefined ? {} : { version: opts.version }),
+      seat: seatFor?.(null) ?? null,
       epoch,
       pid: process.pid,
       roots: [...cachedRoots],
@@ -643,8 +686,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     });
   };
 
-  const sendJson = (res: ServerResponse, status: number, body: string): void => {
-    res.writeHead(status, { "content-type": "application/json" });
+  const sendJson = (res: ServerResponse, status: number, body: string, headers: Record<string, string> = {}): void => {
+    res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(body);
   };
 
@@ -732,7 +775,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
             : { name: doc.name, custody: "file" as const, dir: doc.path };
           // signed OMITTED (not `signed: false`) when no hook was injected -- byte-identical to
           // every pre-M2 caller/test. See `ServeOptions.signedOf`.
-          const withSigned = signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+          const regime = opts.regimeOf?.(doc.path);
+          const withRegime = regime == null ? base : { ...base, regime };
+          const withSigned = signedOf === undefined ? withRegime : { ...withRegime, signed: signedOf(doc.path) };
           // sync OMITTED both when no hook was injected AND when the hook answers `null` (no
           // binding for this record) -- same present-or-omitted contract as `signed`. See
           // `ServeOptions.syncOf`.
@@ -775,6 +820,28 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         }
       }).catch((err: Error) => refuseBody(req, res, err));
       return;
+    }
+
+    if (pathname === STAFF) {
+      if (req.method !== "GET") {
+        return sendJson(res, 405, JSON.stringify({ error: `staff is a GET at ${STAFF}; ${req.method} is not answered here` }));
+      }
+      if (opts.staff === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server was started without a staff reader" }));
+      }
+      try {
+        const body = JSON.stringify(opts.staff(refreshed()));
+        const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+        const validators = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim()) ?? [];
+        if (validators.includes("*") || validators.includes(etag)) {
+          res.writeHead(304, { etag });
+          return void res.end();
+        }
+        return sendJson(res, 200, body, { etag });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        return sendJson(res, 503, JSON.stringify({ error: `staff could not be read: ${reason}` }));
+      }
     }
 
     // THE GRANT ROUTE (spec §3a, §7): "two doors, one law" — the SAME `grantAtDoor(ctx,
@@ -1129,7 +1196,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
               active: newestActivity(doc.path) ?? undefined,
               now: Date.now(),
             });
-            return { record: doc.name, waiting: isWaiting(reason), reason };
+            return { record: doc.name, waiting: isWaiting(reason), reason, owed: owedFor(conversation) };
           });
           sendJson(res, 200, JSON.stringify({ states }));
         },
@@ -1169,7 +1236,24 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // root again on that same boot only delays `/doc`; the Documents pane and ordinary API
       // callers omit this flag and still receive a fresh disk listing.
       const shelf = url.searchParams.get("cached") === "1" ? currentShelf() : refreshed();
-      return sendJson(res, 200, shelfJson(shelf));
+      const reading = shelfReading(shelf);
+      const signature = reading.signature;
+      const validators = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim()) ?? [];
+      if (shelfResponse?.signature === signature
+        && (validators.includes("*") || validators.includes(shelfResponse.etag))) {
+        res.writeHead(304, { etag: shelfResponse.etag });
+        return void res.end();
+      }
+      const answer = (body: string, remember = true): void => {
+        const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+        shelfResponse = remember ? { signature, etag } : null;
+        sendJson(res, 200, body, { etag });
+      };
+      void stateSweeper.titlesFor(shelf.docs.map((doc) => doc.path)).then(
+        (titles) => answer(reading.json(titles)),
+        () => answer(reading.json(), false),
+      ).catch(() => {});
+      return;
     }
 
     const hit = split(pathname);
@@ -1183,6 +1267,20 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return sendJson(res, 409, JSON.stringify({ error: refusalFor(hit.found) }));
     }
     const doc = hit.found.doc;
+    const legacy = hit.rest.startsWith("/legacy/")
+      || (hit.rest === "/legacy" && pathname.endsWith("/"));
+    // THE READING PAGE IS A PAGE PREFIX, STRIPPED LIKE `/legacy`, AND FOR THE SAME REASON.
+    // The page lives at `/<record>/zoom/` so its own relative assets resolve to its bundle, but
+    // everything the EDITOR resolves relative to the page -- `assets/<sha>.png` above all -- would
+    // then ask for `/<record>/zoom/assets/...` and 404. Stripping the segment before the record
+    // routes means one record has one set of endpoints no matter which page is reading it; without
+    // it every figure in the document renders broken, and only there.
+    const zoom = !legacy && (hit.rest.startsWith("/zoom/") || hit.rest === "/zoom");
+    const rest = legacy
+      ? hit.rest === "/legacy" ? "/" : hit.rest.slice("/legacy".length)
+      : zoom
+        ? hit.rest === "/zoom" ? "/" : hit.rest.slice("/zoom".length)
+        : hit.rest;
 
     // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
     // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,
@@ -1200,7 +1298,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // is what re-reads the roots and re-walks, so `built.shelf` is already current -- and it is the
     // very shelf `doc` was resolved from. Calling `currentShelf()` again would buy nothing but a
     // second roots read, and could hand the sweeper a shelf that no longer contains `doc`.
-    if (req.method === "GET" && hit.rest === "/backlinks") {
+    if (req.method === "GET" && rest === "/backlinks") {
       void linkSweeper.backlinksTo(built.shelf, doc).then(
         (all) => sendJson(res, 200, JSON.stringify({
           backlinks: all
@@ -1217,7 +1315,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // EXPORT: materialize a held record at a caller-chosen path (spec §5). Router-level like
     // /backlinks — it needs the custody boundary, which only this process knows. A file-backed
     // record refuses: it is already the caller's file.
-    if (req.method === "POST" && hit.rest === "/export") {
+    if (req.method === "POST" && rest === "/export") {
       const custody = opts.custody;
       if (custody === undefined || custodyOf(doc.path) !== "held") {
         return sendJson(res, 409, JSON.stringify({ error: `${doc.name} is not app-held; a file-backed record needs no export` }));
@@ -1238,29 +1336,65 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return;
     }
 
-    // THE PAGE, AND WHY THE TRAILING SLASH IS LOAD-BEARING. `index.html` references its stylesheet
-    // and bundle RELATIVELY (`./newsprint.css`). A browser resolves those against the directory of
-    // the current URL: at `/margin/` that is `/margin/newsprint.css`, and at `/margin` it is
-    // `/newsprint.css` — no document, 404, a blank editor. So the slashless form redirects rather
-    // than serving a page whose own links cannot load. The query rides along, or `?as=<seat>` is
-    // lost on the way and the editor opens with no seat.
+    // ONE RECORD, TWO STATIC TREES. The default page and files come from `.shell`; `/legacy/`
+    // strips that one prefix and feeds the same record/static handlers the old page always used.
+    // Nothing is copied and no endpoint list can drift. Trailing slashes remain load-bearing for
+    // both pages because their own references are relative; every redirect keeps the seat query.
     if (staticRoot !== null) {
+      if (hit.rest === "/.shell" || hit.rest.startsWith("/.shell/")) {
+        const marker = pathname.lastIndexOf("/.shell");
+        const recordPath = pathname.slice(0, marker);
+        const suffix = pathname.slice(marker + "/.shell".length) || "/";
+        res.writeHead(308, { location: `${recordPath}${suffix}${url.search}` });
+        return void res.end();
+      }
+      if (hit.rest === "/legacy" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
+      }
+      // Same reason as `/legacy`: the page's own references are relative, so the trailing slash
+      // is what makes `./dist/bundle.js` mean the reading page's bundle rather than the record's.
+      if (zoom && hit.rest === "/zoom" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
+      }
       if (hit.rest === "/" && !pathname.endsWith("/")) {
         res.writeHead(302, { location: `${pathname}/${url.search}` });
         return void res.end();
       }
-      if (hit.rest === "/") return void sendFile(res, staticRoot, "index.html");
+      // THE READING PAGE, CHOSEN BY `?view=zoom`. It redirects to the directory the page actually
+      // lives in rather than rendering it at the record root, and that is not cosmetic: the page's
+      // own `src`/`href` are relative, so serving `.shell/zoom/index.html` at `/<record>/` would
+      // resolve `./dist/bundle.js` to the CLASSIC bundle and `../tokens.css` off the record
+      // entirely. Redirecting makes the served base equal the on-disk directory, which is also
+      // what lets pack-install's parsed-HTML asset gate check this page the same way as the
+      // others. The seat query rides along, minus the `view` that has now been honoured.
+      if (!legacy && url.searchParams.get("view") === "zoom" && hit.rest === "/") {
+        const query = new URLSearchParams(url.search);
+        query.delete("view");
+        const carried = query.toString();
+        res.writeHead(302, { location: `${pathname}zoom/${carried === "" ? "" : `?${carried}`}` });
+        return void res.end();
+      }
+      if (rest === "/") {
+        return void sendFile(res, staticRoot,
+          legacy ? "index.html" : zoom ? ".shell/zoom/index.html" : ".shell/index.html");
+      }
       // A record's own assets live under the record, not the chrome, and each record's are reached
       // only through its own name.
-      if (hit.rest.startsWith("/assets/")) {
-        return void sendFile(res, resolvePath(join(doc.path, "assets")), hit.rest.slice("/assets/".length));
+      if (rest.startsWith("/assets/")) {
+        return void sendFile(res, resolvePath(join(doc.path, "assets")), rest.slice("/assets/".length));
       }
     }
 
-    if (recordFor(doc.path).handle(req, res, hit.rest, url)) return;
+    if (recordFor(doc.path).handle(req, res, rest, url)) return;
     // Not a record route. It may still be a file the page asked for -- the chrome is tried AFTER
     // the record, so a static file can never shadow an endpoint.
-    if (staticRoot !== null && req.method === "GET") return void sendFile(res, staticRoot, hit.rest.slice(1));
+    if (staticRoot !== null && req.method === "GET") {
+      const chrome = legacy ? staticRoot
+        : resolvePath(join(staticRoot, zoom ? ".shell/zoom" : ".shell"));
+      return void sendFile(res, chrome, rest.slice(1));
+    }
     sendJson(res, 404, JSON.stringify({ error: `no route for ${req.method} ${hit.rest}` }));
   };
 

@@ -35,7 +35,7 @@ import type { QuestionTarget } from "@zettel/view-dom";
 import { isBodyBlock } from "@zettel/marginalia";
 import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
-import { anchorSummaries, decorationsFor } from "./threads.ts";
+import { anchorSummaries, classify, decorationsFor, type ThreadClassification } from "./threads.ts";
 import { decorateActiveAnchor, decorateAnchorChips, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
 import { tokenizeCode } from "./code-highlighting.ts";
 import { recordLinkDecorations } from "./record-links.ts";
@@ -121,7 +121,7 @@ export const mountConversation = (opts: {
   // The shelf record-link decorations resolve names against — `GET /` roots, shaped by
   // `shelfFromEntries`. Defaults to `null`, which `recordLinkDecorations` treats as
   // UNCONSTRUCTIBLE rather than "no links": see that module's doc comment. Never guessed here.
-  readonly shelf?: Shelf | null;
+  readonly shelf?: Shelf | null | (() => Shelf | null);
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
   readonly onOpen?: (handle: string) => void;
   // Hands the caller the SAME `openThread` a Comments row uses, so a surface outside this mount
@@ -145,12 +145,9 @@ export const mountConversation = (opts: {
   // called from INSIDE that same `paint()`, once per paint, rather than a caller adding its
   // own independent `editor.subscribe(...)`. Two independent subscriptions repainting
   // overlapping DOM is how a surface starts double-firing and how one of them quietly loses --
-  // round-1 review finding, Task 6. Called with no arguments; a caller that needs the doc
-  // reads it off the `Editor` this function returns (main.ts does, via its own module-scope
-  // `editor` variable) -- never off a value closed over from before `mount()` returned, which
-  // is exactly the reference this call itself cannot supply (the FIRST `paint()` below runs
-  // before `mountConversation` has returned to its caller).
-  readonly onRepaint?: () => void;
+  // round-1 review finding, Task 6. The classification already made for decorations is passed
+  // through so the surrounding chrome does not derive the same thread state again.
+  readonly onRepaint?: (threads: ThreadClassification) => void;
   // Forwarded to `createEditor`'s own `onOptionTap` (Task 6), which threads it to view-dom
   // `mount`'s `onOptionTap` -- the tap on a question card's option button, resolved to the
   // QUESTION's and the chosen OPTION's own markers. Omitted -> a tap does nothing beyond the
@@ -161,7 +158,23 @@ export const mountConversation = (opts: {
     optionText: string,
   ) => void;
   readonly onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
+  /**
+   * Whether a thread's anchor is marked ACTIVE in the prose -- the `--highlight` wash
+   * `THREAD_ACTIVE_CLASS` carries (thread-class.ts, document.css).
+   *
+   * DEFAULTS TO `true`, AND `undefined` MEANS `true`, so the classic shell is untouched by
+   * construction: it is the surface the wash was written for, and board PK-0 rules what it means
+   * there -- "the thread's card is open, hovered, or focused in the margin".
+   *
+   * A SURFACE WITH NO CARDS MUST PASS `false`. The zoom reading page has no margin and no cards,
+   * so the wash asserts something with no referent. It could never fire there before 0.91.0
+   * because a click on marked text zoomed away in the same tick, hiding the washed anchor before
+   * the frame painted; making marks editable (passage-door design §2) did not add a listener, it
+   * made an old one visible. Same shape and same default as `mountShellLinks`'s `anchorPreview`.
+   */
+  readonly activeAnchor?: boolean;
 }): Editor => {
+  let paintedThreads: { readonly doc: Doc; readonly threads: ThreadClassification } | null = null;
   const editor = createEditor({
     agent: opts.agent,
     doc: opts.doc,
@@ -170,11 +183,15 @@ export const mountConversation = (opts: {
     ...(opts.onOptionTap !== undefined ? { onOptionTap: opts.onOptionTap } : {}),
     ...(opts.onQuestionOther !== undefined ? { onQuestionOther: opts.onQuestionOther } : {}),
     showBlock: isBodyBlock,
-    decorations: (doc) => [
-      ...decorationsFor(doc),
-      ...recordLinkDecorations(doc, opts.shelf ?? null),
-      ...(opts.extraDecorations?.(doc) ?? []),
-    ],
+    decorations: (doc) => {
+      const threads = classify(doc);
+      paintedThreads = { doc, threads };
+      return [
+        ...decorationsFor(doc, threads),
+        ...recordLinkDecorations(doc, (typeof opts.shelf === "function" ? opts.shelf() : opts.shelf) ?? null),
+        ...(opts.extraDecorations?.(doc) ?? []),
+      ];
+    },
   });
   editor.decorate("code", tokenizeCode);
   editor.mount(opts.editorHost);
@@ -183,6 +200,9 @@ export const mountConversation = (opts: {
   // Task 6 gives a thread row an `onOpen` path into the pane. Inline anchors use the
   // lighter `selectThread` path below: they mark the text as active but do not summon the pane
   // just because a reader clicked commented prose.
+  // Read once: an option that changed mid-life would leave a washed anchor behind with nothing
+  // left to clear it.
+  const marksActiveAnchor = opts.activeAnchor ?? true;
   let activeHandle: string | null = null;
   const openThread = (handle: string): void => {
     activeHandle = handle;
@@ -204,13 +224,16 @@ export const mountConversation = (opts: {
   // packing cards against them -- went with the column it was for. The Comments root is a list;
   // it needs no geometry, so nothing here is measured any more.
   const paint = (): void => {
-    decorateActiveAnchor(opts.editorHost, activeHandle);
+    const threads = paintedThreads?.doc === editor.doc
+      ? paintedThreads.threads
+      : classify(editor.doc);
+    if (marksActiveAnchor) decorateActiveAnchor(opts.editorHost, activeHandle);
     // The anchor's own summary (depth, whose turn, person-or-agent). Read off `editor.doc`
     // rather than a doc closed over from before mount, and rather than piggy-backing on the
     // `decorations` callback's argument -- that would make the chip depend on render ORDER,
     // and this is the seam that already means "the doc changed, redraw".
-    decorateAnchorChips(opts.editorHost, anchorSummaries(editor.doc, opts.agent));
-    opts.onRepaint?.();
+    decorateAnchorChips(opts.editorHost, anchorSummaries(editor.doc, opts.agent, threads));
+    opts.onRepaint?.(threads);
   };
   const onAnchorClick = (event: MouseEvent): void => {
     const selected = window.getSelection();
@@ -224,7 +247,7 @@ export const mountConversation = (opts: {
     if (handle === null) return;
     selectThread(handle);
   };
-  opts.editorHost.addEventListener("click", onAnchorClick);
+  if (marksActiveAnchor) opts.editorHost.addEventListener("click", onAnchorClick);
   paint();
   editor.subscribe(paint);
 

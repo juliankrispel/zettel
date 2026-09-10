@@ -29,6 +29,7 @@
 // no `unread` variant below and no input from which one could be inferred. See task-board row 94.
 import type { Doc } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
+import { bodyReadings } from "./reading.ts";
 import { unansweredFor } from "./unanswered.ts";
 
 export {
@@ -42,6 +43,14 @@ export {
   type ShelfStateInput,
 } from "./shelf-state-kernel.ts";
 import type { RecordConversation } from "./shelf-state-kernel.ts";
+
+export type RecordTitle = string | null | { readonly unknown: string };
+
+/** The document's first level-one heading, read from the same body projection as the CLI. */
+export const titleOf = (doc: Doc): string | null => {
+  const title = bodyReadings(doc).find((block) => block.blockType === "heading")?.text.trim();
+  return title || null;
+};
 
 /**
  * Replay one record and ask what it owes this reader. SECONDS OF ARITHMETIC on a large record;

@@ -68,7 +68,9 @@ const addNewerSibling = (home: string, seat: string, name: string): void => {
 test("visiting / after reading a record reopens that record, seated", async ({ page }) => {
   const s = await startSession();
   try {
-    await page.goto(s.url);           // read the record once: boot writes last-record
+    // This is the DEFAULT-surface round trip. The shared harness URL deliberately keeps the
+    // legacy suite on /legacy/ after the flip, so name the default page here.
+    await page.goto(`${s.origin}/r/?as=${encodeURIComponent(s.seat)}`); // boot writes last-record
     await waitUntilReady(page);
 
     // See addNewerSibling's doc comment: without this, the assertions below would pass even if

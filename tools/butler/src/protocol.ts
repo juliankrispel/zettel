@@ -41,4 +41,5 @@
 // `/.well-known/zettel/relay/records[/<id>/manifest|base|txns[/<name>]|joins|events]` -- new
 // surface a v4 client never asks for, so this is again the "when it is arguable, bump" rule: a
 // v5 client speaking to a v4 relay would see 404s it cannot tell from "no such mailbox."
-export const PROTOCOL_VERSION = 5;
+// 6: sealed records, unsealed host views and encryption keys in joins.
+export const PROTOCOL_VERSION = 6;

@@ -10,8 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.69.0
+## 0.96.0
 
+- Protocol 6: host document responses and shelf metadata identify sealed records. All three
+  Newsprint surfaces read and edit host-unsealed views without holding keys; unreadable files
+  show “sealed to others” and become readable after a later wrap arrives.
+- `zettel_read` reports the regime, epoch tips, and whether a heal is owed. CLI reading uses
+  this machine's keystore and refuses sealed records without a member key.
+- Join proofs bind both signing and box keys, preventing a relay from substituting a reading
+  key. Existing clear join claims without a box remain supported.
 - Records born at the host are **sealed**: their transactions and their `base.json` are
   end-to-end encrypted, readable only by the seats holding a wrap for the epoch. The regime is a
   birth property and can never be changed afterwards -- sealing an existing record means export
@@ -57,6 +64,847 @@ now does what its help already said — visible bug fixes included. When in doub
   proof rather than failing on a base it cannot open. A clear or unsigned record is still proved by
   replaying both sides and comparing document digests. A plaintext export of such a damaged record
   refuses instead: there is no salt left to unseal anything with.
+
+## 0.95.0
+
+- **Zoom descent now reads at any distance.** The outgoing document dims in place over the
+  passage's flight into Level 1 or Level 2. Conversation turns rise together 60ms after the
+  passage lands, with the header rule drawing alongside them. Fresh conversation links keep
+  their still first paint; live-reply arrival keeps its existing exclusions. Reduced motion
+  reaches the same destination immediately.
+
+## 0.94.1
+
+- **Fixed: the passage only travelled for some marks.** A passage carrying more than one
+  conversation opens Level 1 rather than Level 2, and the travel did not cover that edge — so a
+  paragraph-level mark cut straight to the page while a phrase-level mark flew, the same gesture
+  behaving two ways on a count nothing on screen shows the reader. Both edges travel now. The
+  reason the gap existed was a false claim in the code's own comment, that Level 1 "is a list of
+  conversations … there is no shared element to carry across"; `mountPassageHeader` builds one
+  `.zoom-convo-passage` and `main.ts` hands that same instance to both pages, so the passage is
+  pinned at Level 1 exactly as it is at Level 2. A passing test had locked the wrong belief in.
+
+## 0.94.0
+
+- **The reading page's levels have their own furniture.** Four things arrive together on a
+  conversation, all of them on Paper board `2B8-0`:
+  - **A way back, in the gutter.** The empty space left of the reading column — where the margin
+    used to be — now carries a control that *names where it goes*: `← Insulin` at a conversation,
+    `← peptide hormone` from a branch, with `esc` printed beside it. Escape has climbed a level
+    since the reading page shipped and nothing said so; an invisible route asks every reader to
+    guess. It is the same act as Escape, and it is absent at the document, where Escape does
+    nothing.
+  - **`Reply` on a turn.** The record has held branch replies since 0.93.0 and the page could
+    already walk *down* into one through `N replies ›` — the gesture that MAKES one was missing.
+    Every turn now carries `Reply` beside that door; activating it points the composer at that
+    turn and gives it the caret, so the next thing sent is a member of its branch. Sending
+    finishes the act: the composer goes back to answering the conversation, rather than quietly
+    filing every later message into a branch you chose once.
+  - **Resolve is back, in the foot.** The zoom design retired Resolve along with the thread header
+    row that carried it; the row stays retired and the act returns, on the row that states what is
+    owed — the act beside its reason. Not in the composer: resolving is not a way of writing. The
+    spec's §5 and §9 are amended by name rather than quietly contradicted.
+  - **The foot pins.** The composer and the owed/Resolve row hold the bottom of the level while
+    turns scroll between them and the pinned passage above. Same argument as the header: on a long
+    thread, what is being discussed and the way to answer it are the two things that must never
+    leave.
+- **Fixed: the reading page restored the wrong scroll position, and lost it entirely between
+  records.** Offsets were remembered per *depth*, so every conversation shared one slot and every
+  branch shared another — read one conversation a long way down, come back to a different one, and
+  it opened where the first was left. They are keyed by the level's own identity now, and by the
+  record it belongs to, so returning to a record you were reading returns you to where you were
+  reading it.
+- **Fixed: every Escape on the reading page re-opened the record under the wrong name.** The page
+  is served from `/<record>/zoom/`, and the record navigator read that path as a record called
+  `<record>/zoom` — so every climb looked like a swap to a record nothing holds, and the editor was
+  torn down and re-mounted. Found by the new way-back control, which is the first thing on that
+  page ever to print the record's name after a history move.
+- **The composer answers in rich text, and can name people.** A reply is written with bold, italic
+  and links rather than as flat text, and typing `@` opens a menu of the seats on the record —
+  connected ones first, and said so rather than left for you to infer. Enter picks from an open
+  menu instead of sending, which is the one place on the page Enter means something else. The
+  mention is completed as text and minted as an object at send time, so there is exactly one
+  minting mechanism, not a second one beside the classic surface.
+- **Fixed: an empty composer stood two lines tall.** The resting "Reply…" is a `::before`, and the
+  draft's content is a `<p>` — a block — so a statically-positioned pseudo-element could not share
+  a line with it: it generated an anonymous block above, stranding the placeholder over a caret on
+  the second line and making an empty field read as though it already held something. It is out of
+  flow now.
+- **Fixed: the composer silently ate every space you typed.** Its field is a `contenteditable` that
+  carried no `white-space` rule, so the browser collapsed whitespace as it was entered — typing
+  "A reply from inside the branch." wrote `Areplyfrominsidethebranch.` to the record, under a clean
+  receipt and with nothing to notice until you read it back. `jsdom` implements no whitespace
+  collapsing, so 258 passing unit tests could not see it; three end-to-end scenes against a real
+  browser caught it on the first run.
+- **The reading page moves now, and a turn arriving is the reason.** A reply that lands while you
+  are reading a conversation no longer appears whole between two frames: it takes its space at the
+  foot by growing into it, then rises the last 6px and inks in, over 160ms. Nothing already on
+  screen shifts. Two turns do not animate, deliberately — one you posted yourself (it was on screen
+  as your draft already, and animating it would read as a second event) and every turn on a page
+  you have just opened (opening a conversation must not cascade its whole history at you).
+- **The passage door fades rather than appearing, and the ground under a discussed passage lights
+  rather than snapping** — both over 90ms, opacity and colour only. The door never slides: a door
+  travelling toward the passage competes with the passage for attention.
+- **Motion is now a vocabulary of three durations and one easing** (`--travel` 240ms, `--settle`
+  160ms, `--tint` 90ms), minted once in `tokens.css`. Under `prefers-reduced-motion: reduce` all
+  three collapse to 0ms and every end state is exactly what it was — asserted by measuring both
+  preferences in a browser and comparing, not by reading the variable back.
+- **The passage travels between levels now, and `--travel` is spent.** Opening a conversation no
+  longer cuts from the document to the conversation: the passage lifts out of the paragraph and
+  flies to the header slot over 240ms, growing into it, and the turns arrive after it lands. It is
+  the destination header that moves, under a transform with no fill mode, so nothing is left
+  standing behind the flight. A passage anchored to a whole block travels in position only, since
+  its mark is already exactly as wide as the header it becomes.
+- The climb back out is still a cut: reversing the run needs the paint deferred until the header
+  has travelled back down, which collides with the router restoring scroll immediately after a
+  `popstate` render. Named in `travel.ts` as the next step rather than left to be rediscovered.
+- **The composer answers in rich text, and can name people.** A reply is written with bold, italic
+  and links rather than as flat text, and typing `@` opens a menu of the seats on the record —
+  connected ones first, and said so rather than left for you to infer. Enter picks from an open
+  menu instead of sending, which is the one place on the page Enter means something else. The
+  mention is completed as text and minted as an object at send time, so there is exactly one
+  minting mechanism, not a second one beside the classic surface.
+- **Fixed: the composer silently ate every space you typed.** Its field is a `contenteditable` that
+  carried no `white-space` rule, so the browser collapsed whitespace as it was entered — typing
+  "A reply from inside the branch." wrote `Areplyfrominsidethebranch.` to the record, under a clean
+  receipt and with nothing to notice until you read it back. `jsdom` implements no whitespace
+  collapsing, so 258 passing unit tests could not see it; three end-to-end scenes against a real
+  browser caught it on the first run.
+
+## 0.93.0
+
+- **A branch is a level of the reading page.** Zoom into a turn's "3 replies ›" and that turn
+  becomes the head of the page, with the turns answering it beneath — same discs, same names, same
+  spacing, one level down. Escape climbs back to the conversation, and the crumb grows by one
+  segment per level (`Library › Insulin › Regulation › archivist, 3h ago`), its parent segments
+  doors and the last one not. There is no branch component: it is the conversation page rendered at
+  a turn.
+- **The conversation level shows one turn per branch, not every reply flat.** A reply that answers
+  a named turn — which is what `AGENTS.md` rule 9 instructs every agent in this repository to
+  write, so the ordinary shape of an agent conversation here — now sits under that turn instead of
+  beside it, behind a row saying how many. The count is the turns the door actually opens onto, so
+  "3 replies" always shows three.
+- **The composer names who you are answering.** At a branch it reads "Reply to archivist…" and the
+  reply it sends answers that turn in the record. At a conversation it reads "Reply…" and answers
+  the thread, exactly as before. A draft belongs to what it answers: one written in a branch does
+  not follow you back up a level.
+- **The passage door leaves the text, and the mark becomes a ground.** On the reading page a
+  discussed passage no longer carries a dotted underline and a 7px dot at its end. It carries a
+  wash of `--highlight`, and putting a caret in it — or hovering it — raises a small floating sheet
+  just above where the passage begins, saying who is behind it: `archivist · 3 replies ›` for one
+  conversation, `2 conversations ›` for several, with an obligation dot when one of them is waiting
+  on you. Clicking the sheet goes where the dot went: one conversation opens directly, two or more
+  open the passage. **`Cmd/Ctrl+Enter` is retired** — it existed only because a pseudo-element
+  cannot hold focus, and the door is a real button now, reachable by Tab. A bare Enter in marked
+  text still splits the paragraph, exactly as it does anywhere else.
+- **Why all three at once.** Three defects had one cause. The dot could not be found at 1× against
+  an underline running eight lines; it wrapped onto its own line whenever a mark ended flush
+  against the measure, and no CSS rule fixes that (three were measured); and it needed a modifier
+  key. Every one of those is a consequence of putting a control inside prose. The underline went
+  with it because the line vocabulary was already spent: a conversation mark and a dangling record
+  link were the *same* dotted 1px rule, and a ground is a different kind of mark that no link
+  palette can collide with. It also scales — a whole-block conversation tints a paragraph, where a
+  rule under eight lines reads as damage.
+- **The classic page is untouched.** The dotted anchor, the margin and its cards keep the
+  vocabulary they were designed with; the ground is scoped to the reading page's own stylesheet.
+
+## 0.92.0
+
+- **A turn's text is 14px on a 22px line, up from 13/19.5.** The reading page's conversation level
+  was designed around one- and two-sentence turns, and is used for four-paragraph answers with
+  bulleted lists — `AGENTS.md` asks agents for depth, and this is where that depth lands. Measured
+  on a real record, the old dress was small *and* wide at once: 73 characters a line, where
+  comfortable is 45–75. It is now 68, at a leading long prose can carry.
+
+## 0.91.7
+
+- **No day rule above the first turn.** Spec §5 puts day rules *between* days, and a rule before
+  the first turn is not between anything — it drew a second hairline three pixels under the passage
+  header's own. Days still separate wherever a conversation actually crosses one, and the first
+  turn's own time still says when it happened.
+
+## 0.91.6
+
+- **Only a conversation is underlined on the reading page.** An accepted `zettel suggest` proposal
+  keeps its mark on the text forever, and the dotted underline fires on any thread mark — so a
+  paragraph carrying two accepted suggestions read as one conversation eight lines long, when the
+  only conversation on it was three words. The classic editor is unchanged: there the mark is how
+  you find a suggestion again in the margin.
+
+## 0.91.5
+
+- **A suggested edit no longer routes the door either.** 0.91.4 taught the passage level that a
+  proposal is not a conversation, but left the door counting them — so a paragraph with two
+  accepted suggestions and one real thread sent you to a passage level listing exactly one row,
+  addressed by a proposal's handle. The door, the level decision and the list now read one set.
+
+## 0.91.4
+
+- **A suggested edit is no longer listed as a conversation.** `zettel suggest` mints a thread, and
+  an accepted one stays on the record — so a passage carrying two accepted suggestions showed three
+  rows on the passage level, two of them a bare disc with no name, no line and no reply count. A
+  proposal has no opening turn to read. It is filtered on provenance, not on silence: a
+  conversation somebody opened but has not yet spoken in is still a conversation.
+- **The sentence around a passage stops at its own block.** `materialize` renders a block break as
+  a plain space, indistinguishable from the space between two words, so the context walked out of
+  the paragraph and dragged in whatever came before and after — the reading page showed "Insulin
+  Overview" as the lead-in to the Overview paragraph and the whole next section as its tail.
+
+## 0.91.3
+
+- **The passage door is a filled 7px dot, not a 6px outline.** On a real page it was the faintest
+  thing on screen — a hairline ring competing with a dotted underline running eight lines — and
+  since clicking a mark's text no longer opens its conversation, that dot is the only thing a
+  pointer can aim at. It has to be findable. Filled is what board 1GZ-0 drew in the first place;
+  the outline came from reading PK-0's "no colour fills at rest" as covering the door, and PK-0
+  governs the anchor, not the door beside it.
+
+## 0.91.2
+
+- **A mark you click on the reading page no longer turns amber.** That wash means "this thread's
+  card is open in the margin", and the reading page has no margin and no cards — it says nothing
+  true there. It had been unreachable until marks became editable, because a click on marked text
+  used to navigate away before the colour could be seen. The classic editor is unchanged: its
+  anchors still light when their card opens.
+
+## 0.91.1
+
+- **One door per passage on the reading page, instead of one per fragment.** A paragraph carrying
+  a whole-block conversation *and* a narrower one inside it is drawn as several mark wrappers, and
+  the ring was painted on every one of them — so rings appeared mid-sentence, where nothing ends.
+  The ring now sits at the end of each discussed passage, and only there; the ten pixels that
+  navigate moved with it, so a fragment showing no ring no longer zooms when its right edge is
+  clicked. A passage's conversations are all still reachable: the surviving door opens the passage,
+  which lists them.
+
+## 0.91.0
+
+- **Text that somebody has discussed can be edited again.** Clicking a marked passage on the
+  reading page places a caret and typing lands, exactly as it does in unmarked prose. It used to
+  open the conversation out from under you, which made marked text the one place in a genuinely
+  editable column where a caret could not be seen.
+- **A conversation is opened by its own door instead:** a small ring in the identity hue, just
+  after the marked passage. It looks the same whether or not the thread is waiting on you — that
+  is said by the underline, and by nothing else. One conversation on a passage opens the
+  conversation; two or more open the passage.
+- **The keyboard route moved rather than disappearing.** A bare Enter with the caret in marked
+  text now splits the paragraph, because a mark's text is text first. Cmd/Ctrl+Enter opens the
+  conversation from wherever the caret already is — which is the door's keyboard form, since a
+  ring drawn as a pseudo-element can never be focused, tabbed to, or pressed.
+- **A passage carrying two or more conversations has a page of its own**, listing each one: who
+  opened it, its first line, how many replies followed, and whether it is waiting on you. Each row
+  is a button, so it is reachable without a pointer. That level used to say "Arrives in Z2."
+- **The passage stays pinned** below the top bar while the conversation scrolls beneath it, at
+  both the passage level and the conversation level. On any thread longer than a few replies the
+  thing being discussed used to leave the screen, and the discussion was then about nothing
+  visible.
+
+## 0.90.1
+
+- **The reading page says why it cannot open a record, instead of rendering blank.** Opening
+  `?view=zoom` without `?as=<seat>` showed an empty reading column and nothing else. The
+  explanation existed the whole time — `bootShell` writes "Reading as a seat is how Colophon
+  works. Add ?as=<seat> to this URL." — but it writes it into `#boot-status`, which this page
+  keeps inside a `display: none` block along with the other inert boot stubs it only carries
+  because `bootShell` dereferences them. The classic shell prints the same sentence in its own
+  layout and was never affected. The page now reads that sentence back out and shows it, rather
+  than restating it, so there is still exactly one copy of the wording.
+
+## 0.90.0
+
+- **A conversation can be answered.** A field at the bottom of the reading page's `#c/<thread>`
+  level sends a reply: Enter sends, and a typed `@name` mints a real mention exactly the way the
+  rest of the record already does — there is just no dropdown while you type it. The field is one
+  row; Shift+Enter starts a new line inside it, which scrolls rather than growing the field.
+  There is no Send button and no Resolve.
+- **"● waiting on you", beside the field, only when the thread's last turn names you** — the
+  record's own fact, never a note about your draft — with the reason ("nik named you 2m ago") as
+  its tooltip.
+- **An unsent draft survives leaving and coming back** to the same conversation, in this device's
+  own memory and never in the record. Escape lets go of the field without discarding what is in
+  it; a second Escape climbs a level, as everywhere else on the page.
+- **Fixed: opening a conversation had been overflowing the stack since 0.89.0.** It was invisible
+  — the page painted correctly and the error escaped a click handler where nothing was looking —
+  until the composer's send caught it and reported "Could not complete that action" instead of
+  sending. The page's chrome no longer announces itself as a commit, so the cycle that caused it
+  cannot re-form.
+- **Fixed: a reply you sent did not appear** in the conversation you sent it from, though it did
+  reach the record. The page's two sources — the document and its transaction files — were read
+  one step before the reply was folded into them.
+- Still to come in this surface: rich content in a turn's body, live `@`-autocomplete while
+  typing, a field that grows with a long reply, and accepting a suggestion.
+
+## 0.89.2
+
+Six more fixes to the reading page's conversation level (`?view=zoom`), closing the known-gap
+list the 0.89.1 slice shipped deliberately with. All found by opening the page, same as before —
+nothing here changes a CLI verb, a flag, or any output a script reads.
+
+- **A run's second turn now prints no time.** Spec §5: "A second turn in a run prints no time —
+  it is the turn's second level." The name still repeats on every turn (0.89.1's amendment); only
+  the clock is gated on the run boundary.
+- **Day rules.** A hairline reading "Tuesday 2 September" — or "Today" — now separates turns from
+  different calendar days, including before the very first turn of a single-day thread. Neither
+  `turns.ts` nor `view.ts` carried any day-boundary logic before this.
+- **Mentions render in the page's one hue.** A turn's body rendered `@mentions` in a per-agent
+  colour (`chipHtml`'s own design, correct for the margin pane) — a violation of Level 2's "one
+  hue; the difference is shape, never a palette" law. The page now strips that inline colour and
+  dresses every mention `--identity`, matching the discs beside it.
+- **A turn's time is now gated end to end, in a real browser.** `times.ts` bridges a reply
+  handle's format to the attribution index's key; nothing asserted this actually worked outside a
+  fixture that skipped the bridge entirely. A new unit gate and a new browser assertion both fail
+  if the bridge regresses.
+- **A run that carries over midnight prints the time again.** The two rules above collide on one
+  turn — a speaker's run continuing into a new day is both "a second turn in a run" (no time) and
+  "the first turn of a day" (a day rule above it). Spec §5 states both and does not say which
+  wins. Ruled: the day boundary wins, because suppressing the clock is only ever a redundancy
+  saving, and a day rule is precisely the announcement that the redundancy is gone. A turn printed
+  under "Monday 7 September" that declines to say when it happened is the worst place on the page
+  to omit a time.
+- **The dead `.zoom-turn-replies` CSS rule is gone.** Nothing constructed the class — the reply
+  count it was dressed for is unbuilt (Level 3, spec §10) — so it is deleted rather than kept as
+  pre-dressing for a door that does not exist yet.
+
+## 0.89.1
+
+Seven fixes to the reading page's conversation level (`?view=zoom`), all found by opening the page
+rather than by a test. Nothing here changes a CLI verb, a flag, or any output a script reads.
+
+- **A speaker's name prints on every turn.** It printed once, on a speaker's first appearance; a
+  six-turn run then left five rows with a bare disc and no name. Julian ruled the name repeats
+  (spec §5 is amended, with the alternative that was weighed and not taken).
+- **A speaker is named by the FIRST segment of their seat, not the last.** `advisor/claude` and
+  `nik/claude` both printed "claude" — one name for two different people, on the same page.
+  They now print "advisor" and "nik", and the disc initial beside each agrees.
+- **The conversation head shows the sentence around the passage**, dimmed, rather than the passage
+  alone.
+- **The top bar stays put when a long conversation scrolls**, and its record segment is a door back
+  to the document — until now the only way back was an Escape key nothing advertised.
+- **The crumb names the conversation instead of quoting it.** A thread anchored to a whole block
+  put its entire paragraph in the crumb; measured at 253 characters. Capped at 60, on a word
+  boundary.
+- **The classic shell's anchor hovercard no longer paints over the conversation.** It is not
+  attached on this page at all: the mark here is already the door, so the card was duplicate chrome
+  that, at conversation level, covered the first turn. The classic page keeps it, by default.
+
+## 0.89.0
+
+- A conversation opens as a page. Clicking a mark now shows the passage it is about and the turns
+  said about it — who spoke, when, and in runs, with a name printed once per speaker. Escape
+  returns to the text at the offset you left.
+- Still to come in this surface: the composer, rich content in turns, accepting a suggestion, and
+  a turn's reply count -- it is not shown yet, because the level it would open onto is unbuilt.
+
+## 0.88.0
+
+- The reading page gains a collapsible sidebar: the records on this server, the current
+  record's headings, and a foot carrying the theme control, your seat and Staff. `☰` in the
+  top bar opens and closes it, and the choice is remembered per device. Below 1100px it starts
+  closed. The theme control was previously mounted where it could not be seen.
+- The sidebar is navigation only: one dot when a record is waiting on you, and no counts,
+  sentences, previews or conversation. Escape still belongs to the page's levels.
+## 0.87.1
+
+- The top bar counts owed turns across the shelf, including records with someone present, to
+  agree with the tray. Revalidation reads debt even when the document index is unchanged;
+  a failed state read says “Colophon isn't reachable” instead of reporting zero.
+
+- The identity door reports the running host's version and stored global seat. Shelf state also
+  reports debt independently of presence for the desktop tray; the shelf band's rules are unchanged.
+
+## 0.87.0
+
+- A record opens as a reading page at `?view=zoom`, which redirects to `/<record>/zoom/`. The
+  page is the text, a top bar (crumb, who is here, one dot when something waits on you) and a
+  foot naming conversations whose passage is gone. Marks in the text are doors: a click or Enter
+  zooms in, Escape zooms out to the scroll position you left. Selecting text floats bold, italic,
+  link and Ask. **Suggest is deliberately absent** — there is no suggestion-creation path in the
+  browser yet, and a control wired to a refusal is a locked door; it arrives with its own slice.
+  Conversation and passage levels answer "Arrives in Z2." for now.
+- The reading page is a page prefix, so the record keeps its endpoints under it: `doc`,
+  `txns`, `backlinks` and `assets/` all answer at `/<record>/zoom/…`, stripped before record
+  routing exactly as `/legacy/` is. Without it anything the editor resolved relative to the
+  page asked one segment too deep and 404'd.
+- The default page at `/<record>/` is unchanged. The reading page is a separate entry with its
+  own scaffold and bundle, and shares no margin, minimap, changes panel or toolbar with it.
+
+## 0.86.1
+
+- Open conversations put Resolve beside the reply field and name both exits when waiting on
+  you. Owed labels focus that field; resolving moves focus to the next row or resolved count.
+- A decided proposal's opening turn is settled for everyone. Later replies remain eligible
+  for the shared unanswered reading; decisions do not speak in the parent conversation.
+
+## 0.86.0
+
+- The default shell restores block insertion at an eligible empty caret block through a quiet
+  `+` or `/` menu, with eleven choices including Table and Details. Filtering and keyboard
+  dismissal are transient; existing Question cards stay read-only and have no insertion entry.
+- Table and Details insertion share the editor's commit door and consume the empty host.
+  Table initially focuses its first cell without an additional transaction. Known limitation:
+  a subsequent document repaint can lose that cell focus; the regression remains recorded.
+
+## 0.85.3
+
+- Mention selection leaves bare @ inactive and only inserts text. Document and reply composers
+  explain pending grants beside “Grant and send”; Send grants before posting, and refusals keep
+  the draft. The composer grant confirmation card is removed.
+
+## 0.85.2
+
+- Creating records and refreshing the shelf reuse unchanged directory listings and record metadata,
+  reducing synchronous disk work that delays requests. Nested filesystem additions, transaction
+  landings and sync-setting changes remain visible on the next read.
+
+## 0.85.1
+
+- Reply spinners keep rotating through margin layout updates. Unchanged working indicators retain
+  their DOM nodes instead of repeatedly restarting their CSS animation.
+
+## 0.85.0
+
+- Colophon's default shell now follows resolved record links without reloading, completes `[[name]]`
+  from its held shelf reading, and offers explicit creation for missing records without creating
+  anything merely by reading. Backlinks retain real browser links while plain clicks stay in-shell.
+- Opening an anchored conversation now puts its passage in the record URL. Passage links can be
+  copied and preview their conversation from the document.
+- Links still resolve by name, so renaming a record, or adding a same-named record elsewhere, can
+  make an existing link point somewhere its writer did not mean. This is inherited legacy behavior;
+  `cc/path-backed-record-links` is the follow-up that closes it.
+
+## 0.84.6
+
+- Colophon's margin now renders keyed Preact nodes inside its aside while editor decorations and
+  suggestion doors remain imperative. Focus, caret, scroll and authored drafts persist through
+  paints by node identity. Folded anchors resolve through the minimap's published frame to their
+  nearest visible ancestor and are marked as ancestor-resolved until the passage becomes visible.
+- Per keystroke, paints, `readThreads` and `unansweredFor` remain one each while DOM mutation
+  records fall from 11 to 4. The emitted JavaScript falls from 734,448 to 733,530 bytes; gzip moves
+  from 180,827 to 181,241 bytes. CSS remains 6,443 bytes, and the anchored solve remains 0 ms
+  median / 0.100000143 ms p95.
+
+## 0.84.5
+
+- Colophon's transient surfaces now dismiss one layer at a time, return keyboard focus to their
+  opener, and reopen without stale presentation state. Prose drafts survive dismissal for the
+  page session, while the minimap opens from the keyboard and keeps its focus paint inside its rail.
+
+## 0.84.4
+
+- The record masthead now uses the shelf title, exposes the shelf's waiting count without a
+  second reading, and leaves unseen changes as a quiet dot. Shelf headings keep sentence case,
+  while Staff follows the saved dark theme and explains where to configure an empty roster.
+
+## 0.84.3
+
+- Open margin conversations keep long passage labels compact, with the full text available on
+  hover. History disclosures now read as actions instead of unstyled body copy.
+
+## 0.84.2
+
+- Long conversations are contracted by default again while keeping suggestion-bearing turns
+  visible. Revealing or hiding their history now reflows in place. The shelf drawer and reading
+  measure move together without repeatedly laying out the document.
+
+## 0.84.1
+
+- Margin rows and clusters now reveal and reflow in place instead of jumping between layouts.
+  Conversation disclosures and reply fields use the same restrained motion timings. Accepting a
+  suggestion briefly marks the changed passage so the decision's destination is visible. Reduced
+  motion keeps state changes instant while retaining focus and the destination mark.
+
+## 0.84.0
+
+- Open conversation cards show every turn. Suggestions appear with clean proposed wording,
+  an Original disclosure, and Accept/Reject decisions inside the conversation; the document keeps
+  its current reading while a proposal is pending. New suggestions retain their original and
+  proposed wording for review after a decision. The separate suggestion card and review queue
+  are retired. Human text inserted inside a proposal's marked span remains visible and survives
+  either decision.
+- `zettel_suggest` accepts an optional `thread` and `replyTo` to file its note as a reply in an
+  existing conversation. Its receipt includes `conversation` and `reply` when linked. Summoned
+  agents receive this recipe. Existing proposals without a recorded link remain independently
+  reviewable, as do proposals whose conversation or attached reply was removed.
+
+## 0.83.2
+
+- Pending replies name the responding agent on a separate line instead of putting a spinner beside
+  the message author's name. The indicator stops when that agent's reply lands, including after
+  reconnecting while the runner is still finishing. Working claims carry the exact summoning turn
+  so an earlier answer in the same branch cannot hide a later pending reply. Acknowledgements count
+  as replies; this indicator does not claim that all assigned work is complete.
+
+## 0.83.1
+
+- The shell now records the browser's claimed time when saving edits and replies, reusing
+  the existing timestamp wrapper. New margin replies show their time immediately and after
+  reload. Earlier writes without a recorded time continue to say “time unclaimed”.
+
+## 0.83.0
+
+- Colophon keeps conversations in one anchored margin column. Clusters, overlapping passage
+  anchors, and minimap cluster doors fan out in place; the filtered pane and register mode
+  are retired. Resolved conversations and those whose passage is gone share one footer
+  disclosure. Threads inside closed details seat at the visible summary and move with it.
+- Conversation cards use quiet text actions, claimed times, and an always-present inline
+  reply field, with the measured margin typography and spacing. Live work indicators continue
+  to preserve reply drafts and focus.
+
+## 0.82.3
+
+- Colophon shows live agent work on the responding branch, with a header fallback when its turn
+  is not visible. Automatic runners publish activity through the existing event stream and clear
+  it on exit, failure, timeout or shutdown; disconnects clear the browser indicator. Activity
+  updates preserve reply drafts and focus, and respect reduced motion.
+- Summoned agents are directed to use `zettel_suggest` for concrete changes to document wording,
+  allowing anchored proposal threads while keeping discussion in the original conversation.
+
+## 0.82.2
+
+- Clicking an anchored passage or pressing Enter with the caret inside it now opens its margin
+  conversation and highlight without moving the caret, scrolling, or writing. Overlapping anchors
+  open the filtered thread pane, and decorated prose adds no Tab stops.
+
+## 0.82.1
+
+- Colophon once again applies the existing Markdown input rules and heading shortcuts, restoring
+  typed headings, lists, tasks, blockquotes, code fences, inline code, and heading key chords.
+
+## 0.82.0
+
+- Colophon now renders text suggestions in place and gives readers explicit Accept and Reject
+  actions through the existing editor dispatch. Large paragraph rewrites use one alternate reading,
+  decisions refuse before writing when current liveness forbids them, and concurrent decisions show
+  the vanished outcome without turning a read or queue navigation into a decision.
+
+## 0.81.2
+
+- Colophon now places anchored conversations beside their passages instead of spending a shared
+  five-row budget. Open cards push later rows without adding an inner scrollbar, resolved threads
+  retain a quiet block-aligned row, and crowded passages collapse into a truthful cluster that
+  opens the existing filtered register. The minimap's one geometry pass supplies both surfaces,
+  including folded-details visibility, without rebuilding compose or grant-confirm drafts.
+
+## 0.81.1
+
+- In-shell navigation now keeps the one page-lifetime reliable write queue its transport contract
+  requires. An edit still pending when its record is replaced remains addressed to that record,
+  and page hide or teardown can flush it instead of seeing only the new record's queue.
+- A shelf validator is now keyed by each record's append-only landed state rather than mtime alone,
+  so a same-timestamp title landing cannot receive a stale `304`. One response computes activity
+  once, a failed background check keeps the last honest rows, and an unchanged retained shelf
+  revalidates with exactly one conditional index request instead of also replaying arrangement and
+  state.
+- Corrective serve-snappy receipt omitted from 0.80.0: the same live 41-record shelf now held 5,919
+  base/transaction files. These are one process-cold trace and medians of three process-warm reads;
+  CI still gates work counts, never elapsed time. Work counts remain the 0.78.1 ruled-memoization
+  outcomes, rerun by the focused gates with the current landed-state key.
+
+  | Stage 1 operation | 0.77.1 cold / warm | 0.81.1 cold / warm |
+  |---|---:|---:|
+  | JSON `GET /` | 5.947 s / 4.919 s | **5.320 s / 0.494 s** |
+  | `GET /.well-known/zettel/staff` | 1.098 s / 1.023 s | **1.001 s / 0.463 s** |
+  | Conditional unchanged staff | — | **0.452 s / `304`** |
+  | `/margin/` + `/margin/doc` transport | 28.0 ms / 9.6 ms | **27.7 ms / 9.6 ms** |
+  | Browser `/margin/.shell/` open until editable | 5.161 s / 5.089 s | **0.376 s / 0.353 s** |
+
+  | Request work (materializations / folds / files / sweeper trips) | 0.81.1 cold | 0.81.1 warm |
+  |---|---:|---:|
+  | JSON `GET /` | 41 / 41 / 5,919 / 1 | **0 / 0 / 0 / 0** |
+  | Staff | 0 / 41 / 5,919 / 0 | **0 / 0 / 0 / 0** |
+  | Unchanged conditional staff | — | **0 / 0 / 0 / 0**, `304` |
+  | Isolated record transport | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 |
+  | Browser open, blocking work | **0 / 0 / 455 / 0** | **0 / 0 / 455 / 0** |
+
+## 0.81.0
+
+- Colophon is now the default record surface at `/<record>/`; the complete legacy application
+  remains at `/<record>/legacy/`, and old `/<record>/.shell/` URLs redirect permanently with their
+  suffix and query intact. A seatless visit names the record and quietly explains how to add
+  `?as=<seat>` without fetching or mounting it.
+## 0.80.0
+
+- Colophon's quiet shell now paints the route's record name before any read and reaches an editable
+  record after `/doc` alone. Shelf and staff readings live for the page, revalidate conditionally,
+  and keep their last honest snapshot; opening or filtering an `@` menu starts no request. JSON
+  `GET /` now carries an ETag and answers an unchanged conditional read with an empty `304` before
+  title work begins.
+- A plain shelf-row choice now replaces the record session inside the existing page, preserving
+  the seat and browser history while destroying the old editor and live stream. Modified clicks
+  remain native links, Back remounts the prior record and restores its passage once, and failed or
+  overtaken target reads leave no stale editable record behind.
+- Performance receipt from the same live 41-record shelf as the 0.78.1 work, at 1440×1000. These
+  are one cold-server and one process-warm fresh-browser trace, not thresholds. Interaction timing
+  starts at the gesture and ends when the named row or editable record is present. The first cold
+  shelf read remains real work, but it no longer withholds the editor; a retained reopen paints
+  before its background revalidation.
+
+  | Quiet-shell interaction | Before cold | Before warm | After cold | After warm |
+  |---|---:|---:|---:|---:|
+  | Navigation to editable | 5.923 s | 0.894 s | **0.464 s** | **0.355 s** |
+  | First shelf rows | 5.829 s | 1.817 s | 11.346 s | 2.309 s |
+  | Retained shelf repaint | — | — | **27.4 ms** | **26.4 ms** |
+  | First `@` menu row | 1.205 s | 0.567 s | **8.5 ms** | **5.4 ms** |
+  | Shelf record change to editable | 2.108 s | 2.172 s | **1.548 s** | **1.489 s** |
+
+  | Exact work gate | Before | After |
+  |---|---:|---:|
+  | JSON index requests before editable | 1 | **0** |
+  | Record `/doc` reads before editable | 1 | 1 |
+  | Staff requests caused by typing `@` | 1 | **0** |
+  | Shelf requests before a retained repaint | 3 | **0** |
+  | New document navigations on a plain shelf record change | 1 | **0** |
+  | Title-sweeper trips on an unchanged conditional JSON index read | — | **0** |
+
+## 0.79.1
+
+- The new shell now shows a peer-only Changes card, a document byline, and a quiet arrival reading
+  for unseen work from other hands. All three consume the minimap's existing browser-local read
+  state; only readable-visibility dwell retires the ink, and reading writes no record receipt.
+- The document-scoped dwell tracker now runs on short documents even while the minimap rail stays
+  hidden, fixing stale unseen ink that could surface when a three-heading document gained a fourth.
+
+## 0.79.0
+
+- Signed-record mention menus now offer `not yet granted on this document` only when the viewer
+  can grant that runner, then confirm and write the grant before minting the mention. The staff
+  page exposes the same grant door, adds confirmed revocation, and renders retired seats as
+  `revoked` without an action.
+- Signed rows in the staff JSON reading now include `founder` and sorted `revoked` seat names;
+  `granted` keeps its historical-authorized meaning.
+
+## 0.78.1
+
+- Colophon record pages now paint from their own transport without waiting for the shelf, one
+  page boot shares one index request, and process-local title and staff-identity memos replay only
+  records whose landed state changed. Staff polling uses ETag/304 and pauses in hidden tabs. The
+  margin's duplicate pane-button path is gone: one document change now makes one chrome/button
+  paint and one classification pass. This closes the doubled thread chrome defect; the exonerated
+  minimap remains untouched.
+- Performance receipt from the same live 41-record, 5,909-file shelf used for Stage 1. “Warm” is
+  the median of three reads except browser open, which is the second fresh-browser run. Timings
+  were collected without work probes; CI gates the exact work counts below, never elapsed time.
+
+  | Operation | Before cold | Before warm | After cold | After warm |
+  |---|---:|---:|---:|---:|
+  | JSON `GET /` | 5.947 s | 4.919 s | 5.550 s | 0.590 s |
+  | `GET /.well-known/zettel/staff` | 1.098 s | 1.023 s | 1.169 s | 0.522 s |
+  | Conditional unchanged staff | — | — | — | 0.480 s / `304` |
+  | `/margin/` + `/margin/doc` transport | 28.0 ms | 9.6 ms | 28.6 ms | 10.5 ms |
+  | Browser `/margin/` open until editable | 5.161 s | 5.089 s | 0.521 s | 0.505 s |
+
+  | Request work (materializations / folds / files / sweeper trips) | Before cold | Before warm | After cold | After warm |
+  |---|---:|---:|---:|---:|
+  | JSON `GET /` | 41 / 41 / 5,909 / 1 | 41 / 41 / 5,909 / 1 | 41 / 41 / 5,909 / 1 | **0 / 0 / 0 / 0** |
+  | Staff | 0 / 41 / 5,909 / 0 | 0 / 41 / 5,909 / 0 | 0 / 41 / 5,909 / 0 | **0 / 0 / 0 / 0** |
+  | Unchanged conditional staff | — | — | — | **0 / 0 / 0 / 0**, `304` |
+  | Isolated record transport | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 |
+  | Browser open, blocking work | 41 / 41 / 6,364 / 1 | 41 / 41 / 6,364 / 1 | **0 / 0 / 455 / 0** | **0 / 0 / 455 / 0** |
+  | Full first-boot fan-out | 165 / 165 / 24,132 / 4 | — | **124 / 124 / 18,223 / 3** | — |
+
+  | Client work | Open before | Open after | Keystroke before | Keystroke after |
+  |---|---:|---:|---:|---:|
+  | Editor mounts | 1 | 1 | 0 | 0 |
+  | Full thread derivations | 1 | 1 | 0 | 0 |
+  | Decoration derivations | 1 | 1 | 1 | 1 |
+  | Summary derivations | 3 | 1 | 5 | **1** |
+  | Classification calls | 6 | 2 | 10 | **1** |
+  | Conversation paints | 1 | 1 | 1 | **1** |
+  | Pane-chrome paints | 4 | 4 | 1 | **1** |
+  | Pane-button paints | 7 | 6 | 2 | **1** |
+  | `offsetHeight` / other geometry reads | 2 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+
+## 0.78.0
+
+- The briefing handed to a summoned agent now tells it to **reply into the thread it was summoned
+  to** — naming that thread's handle, the record, its seat, and `zettel_reply` — instead of saying
+  "write your result back with zettel post". Every clause of the old sentence was a trap: `post`
+  opens a *new* record-scoped thread, so a guest that succeeded still answered beside the question;
+  `zettel` is a CLI the guest often cannot reach, because the butler runs under launchd's minimal
+  `PATH`; and on a signed record no CLI verb can write at all. The briefing now also states which
+  door that particular record has, signed or unsigned, so a guest under a timer spends its budget
+  answering rather than discovering. Observed cost of the old text: `archivist/claude` was summoned
+  twice into a signed record on 2026-09-03, searched for a door for the full 180s each time, and
+  was SIGTERMed without answering either mention.
+- **Writing a `runners.json` argv: a variadic flag will eat `{prompt}`.** Recorded here in one
+  place because it has now bitten twice. `claude`'s `--add-dir` and `--allowedTools` both take
+  *variable-length* values, so they swallow every following token up to the next flag — including
+  the `{prompt}` the runner substitutes last. `--add-dir` was fixed once by using the closed
+  `--add-dir=<path>` form; `--allowedTools` takes no `=` form, so it must be **followed by another
+  flag** before `{prompt}` (put `--output-format stream-json --verbose` after the tool list). The
+  failure is not subtle but it is misattributed easily: the agent dies instantly with
+  `Error: Input must be provided either through stdin or as a prompt argument when using --print`,
+  which reads like a harness bug rather than an argv-order bug. **`zettel serve --help` now warns
+  about this where the hand hovers**, in the runner-entry section — which is what makes this
+  release a minor rather than a patch: a reader of the help text has something new to learn.
+
+## 0.77.1
+
+- Summoned agents now start in the addressed record directory instead of inheriting the server's
+  working directory, preventing launchd-hosted runners from accidentally probing protected files.
+
+## 0.77.0
+
+- `zettel serve` now prints one dispatch decision line for every landed transaction file, naming
+  structural mentions, dispatches, and exact refusal reasons (`no thread`, `author-skip`,
+  `no runner`, or `no grant`); malformed landed files are visible too instead of disappearing.
+
+## 0.76.1
+
+- Margin mentions now render as plain inline addresses, anchored passages carry their quiet or
+  owed dotted mark and transient open-thread wash, and tall conversations remain reachable through
+  the page's single scrollbar.
+
+## 0.76.0
+
+- Typing `@` in the shell margin's Compose or Reply textarea now opens an accessible, transient
+  promise ledger. It joins in-document people with this machine's exact Staff runners, says only
+  `answers in minutes` or `sees it next time they read`, and lets a chosen runner-only seat become
+  a structural mention while the same manually typed text keeps its existing record vocabulary.
+
+## 0.75.0
+
+- The shell now offers a read-only Staff register from the shelf overflow. It rereads declared
+  runners, live supervisor state, record grants, and the recent run ledger; each seat can Summon
+  into the existing record margin, while runner argv, editing, stopping, and roster ownership stay
+  absent. `GET /.well-known/zettel/staff` supplies the same atomic reading and refuses unreadable
+  configuration or ledger state instead of presenting an empty staff.
+
+## 0.74.0
+
+- **Migration: existing Claude runner entries must add a full `resumeArgv` to keep resuming;
+  without it every start is cold.** Resume is now a per-runner declaration rather than an implicit
+  supervisor-inserted `--resume`: optional `sessionIdField` names the top-level JSONL stdout field
+  to cache (default `"session_id"`), and optional `resumeArgv` is the complete resumed-start
+  template with one whole `{session}` and one whole `{prompt}` token. Cache scope, the `cold` and
+  `resume` ledger temperatures, and cooling on server restart are unchanged.
+
+## 0.73.2
+
+- The new shell now reports an interrupted live stream as a reconnecting condition and names a
+  duplicate browser tab as the likely cause when it persists, instead of claiming the butler is
+  not answering.
+
+## 0.73.1
+
+- The new shell now carries its 400px conversation margin beside the 660px document: record-scoped
+  threads render before anchored threads, open cards can Reply or Resolve, the plain compose door
+  posts to the document, and minimap dots and clusters open the matching filtered margin reading.
+- Comment on selection is present only when the mounted margin can receive it, and posts through
+  that callback when available. This closes quiet-chrome audit row 23.
+- Editor-dispatched resolves now persist for both placed and unplaced record-scoped threads. The
+  legacy Resolve path was unaffected because it already used `Client.resolve`; `zettel post`
+  already used `Client.commit`, whose Store allocator supplied ownership directly.
+
+## 0.73.0
+
+- The new shell's Documents door now opens the quiet shelf: document titles, grouped and quick
+  navigation, the exact waiting-on-you band, and the existing New document flow. The JSON `GET /`
+  shelf index adds an optional `title` field derived from each record's first level-one heading;
+  every existing field and the HTML front door remain unchanged.
+
+## 0.72.2
+
+- The floating shell toolbar now reports and clearly draws the active block and inline formats.
+  Collapsible headings keep their compact triangle while gaining a 24px pointer target, and focus
+  no longer outlines the whole editable heading instead of its toggle.
+
+## 0.72.1
+
+- The new shell now replaces its native scrollbar with a proportional minimap for documents with
+  at least four headings: heading strokes, clustered conversation dots and browser-local new-ink
+  ticks share one rail and a transient hover panel. Short documents keep the native scrollbar.
+
+## 0.72.0
+
+- **The butler now supervises agents and summons them on mention.** Both locally landed and synced
+  thread replies pass through the same dispatch consumer; outbound sync remains door-only. One
+  process may hold each seat, with later work queued per thread, and agent answers use `zettel post`.
+- `runners.json` now registers exact seats with an absolute argv array, one whole `{prompt}` token,
+  timeout and optional `resumeWithinMs` (30 minutes by default), plus declared
+  `machine.repos`/`machine.egress` policy. The argv executable or sandbox wrapper—not that JSON
+  label—is the enforcement boundary. Namespace prefixes, webhook URLs, `POST /wake`, and the
+  separate `zettel runner` daemon are retired. Write variadic flags in closed `--flag=value` form
+  before `{prompt}`, or the target program may consume the prompt as another flag value.
+- Runs have only two starts: `cold` and `--resume`. A recent same-thread session id may resume;
+  other threads and every butler restart start cold. stdout/stderr stay in private per-run files and
+  completed runs append to the machine-local `agent-runs.jsonl` ledger.
+- A timed-out run receives one `SIGTERM`; the supervisor replies about it with exactly
+  `this run reached its configured timeout and was sent SIGTERM`. A child that survives SIGTERM
+  holds its seat until it closes or the butler stops—pending wakes queue and no ledger row appears.
+  This is designed behavior; there is no SIGKILL escalation without a new ruling.
+- Record grants and machine/egress registration remain separate ledgers. Presence is never written
+  to a record. Internet-reaching agents are barred from sealed records by default; sealing remains
+  spec-only today.
+- **Known limit:** runner configuration is per machine. Nothing yet prevents two butlers on two
+  machines from backing the same seat, so a synced mention can spawn and answer twice. Until a
+  claim mechanism exists, preventing that is operator discipline.
+
+## 0.71.3
+
+- The new shell now opens its formatting and link toolbar only for a live text selection, with no
+  resting chrome. This partially fulfills audit row 23; Comment remains pending until the margin
+  slice supplies its working selection path.
+
+## 0.71.2
+
+- The new shell now matches Paper's authoritative 38-token contract at resolved runtime values.
+  Its masthead uses quiet chrome and document typography, Back stays beside Documents and hides
+  without history, and the Theme and connection words live inside their ruled disclosures.
+
+## 0.71.1
+
+- The new shell now gives the mounted document its ruled 660px reading measure and full editor
+  typography for headings, lists, todos, collapsibles, tables, code, figures, selection and record
+  links. The masthead title is unlined, Theme stays inside Settings, and Back is absent when the
+  browser has no earlier entry. The legacy surface remains unchanged.
+
+## 0.71.0
+
+- **New shell preview.** Every served record now has a second, temporary surface at
+  `/<record>/.shell/`. It keeps the existing editor and collaboration path while introducing the
+  ruled quiet masthead, design tokens, loud refusal/birth/removed-passage notices, and exact-seat
+  attribution. The existing `/<record>/` surface is unchanged.
+
+## 0.70.0
+
+- **Record-scoped threads.** `zettel post <dir> <text>` opens a thread scoped to the whole record —
+  not to a block — with the text as its first reply; `zettel_post {record, text, seat}` is the MCP
+  door. `append` adds prose to the document; `post` starts a conversation about it, addressed with @.
+  Same island, filed with no anchor mark and `scope: "record"` in its props; nothing about existing
+  records changes.
+- **`read --comments` heads a record thread `● (this record)  thread=…`** instead of quoting a
+  passage; `read --unanswered` prints no `on:` line for one. `Thread` rows from `readThreads` carry
+  `scope: "anchored" | "record"` (always present).
+- Reply, answer, resolve, react, retract and edit reach a record thread exactly as any other (and
+  `zettel_reopen` at the MCP door).
+  `zettel_post` refuses a `handle` by name and points at `zettel_comment`; empty text refuses as
+  `zettel post: empty markdown` with nothing written.
+
+## 0.69.1
+
+- The table of contents now starts at the top of the document gutter instead of being pushed
+  below the attribution strip.
+
+## 0.69.0
+
+- **Suggested edits.** Three MCP tools: `zettel_suggest {record, handle, text, note?, seat}` files a
+  proposal against a block without deleting anything (the proposed words land marked
+  `suggest-insert`, the words to remove stay marked `suggest-delete`, and a comment thread carries
+  the decision); `zettel_accept` and `zettel_reject` decide it in one transaction from the deciding
+  seat. Both decisions are bid-guarded like every delete. Retracting an open proposal is refused
+  and points at reject.
+- **`read` shows a pending proposal in place** as CriticMarkup — `{++proposed++}` and
+  `{--to remove--}` — while `--json` block `text` stays the sequence and gains
+  `proposals: [<thread handle>]`. `--comments` prints a `proposes:` line with the diff and its
+  status, and says `text since removed` when a decision's text is gone. The `proposes:` line joins
+  an adjacent delete-then-insert pair with no separator (`{--quick--}{++slow++}`) and keeps a ` … `
+  gap between hunks that are not actually adjacent in the record — by record position, not by
+  what the stringified output happens to look like.
+- **Markdown export is the current text, never the proposed one:** pending insertions are dropped
+  and reported through the skip sink.
+- **`zettel_revise`'s liveness refusal now names `zettel_suggest`** as the way through.
+- Spec: `docs/superpowers/specs/2026-09-02-suggested-edits-design.md`.
 
 ## 0.68.0
 

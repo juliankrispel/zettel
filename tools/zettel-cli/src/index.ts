@@ -1,10 +1,9 @@
 #!/usr/bin/env -S node --import tsx
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   serialize, serializePositionId,
-  materialize, type Doc, type PositionId, type Skip,
+  materialize, type Doc, type Skip,
   allRuns, allMarkOps,
   spliceAt, text as textRun, tx,
   attributesAt,
@@ -13,10 +12,10 @@ import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerFigureIsland } from "@zettel/island-figure";
-import { Client, classifyRecord, noKeyToReadSentence } from "@zettel/collaboration";
+import { Client, classifyRecord, noKeyToReadSentence, emptyMarkdownRefusal } from "@zettel/collaboration";
 import { type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
-import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
+import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import { readSessions } from "./sessions-state.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -60,7 +59,6 @@ import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdServeInstall, cmdServeUninstall } from "./serve-install.ts";
 import { cmdRelay } from "./relay-verb.ts";
-import { cmdRunner } from "./runner-verb.ts";
 import { cmdLinks } from "./links-verb.ts";
 import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
 import { branchRootFor } from "./branch-root.ts";
@@ -73,6 +71,7 @@ import {
 } from "./structured-writes.ts";
 import { readStructuredInput } from "./structured-input.ts";
 import { parseBatch, type BatchEntry } from "./batch-input.ts";
+import { wakeContextFromFile } from "./wake-context.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -102,11 +101,6 @@ const clientFor = (dir: string, agent: string): Client => {
   if (views === null) throw new Error(noKeyToReadSentence(dir));
   return new Client(agent, views.baseJson, views.txns);
 };
-
-const positionLike = (v: unknown): v is PositionId =>
-  v !== null && typeof v === "object" &&
-  typeof (v as Partial<PositionId>).agent === "string" &&
-  typeof (v as Partial<PositionId>).counter === "number";
 
 const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
   const found = requireHandle(doc, dir, handle, { accept: ["block"], door });
@@ -168,35 +162,6 @@ const requireQuestionParent = (doc: Doc, dir: string, option: BlockReading): Blo
 // owner, and not the seat running `rule`. A marker's minting agent is permanent, embedded in
 // its own id (PositionId.agent), which is exactly what `buildQuestionRuling` needs to summon.
 const askerSeatOf = (question: BlockReading): string => question.markerId.agent;
-
-interface WakeContext {
-  readonly thread: string | null;
-  readonly reply: string | null;
-}
-
-const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext => {
-  const threads = new Set(readThreads(doc, { showDeleted: true }).map((t) => t.handle));
-  let thread: string | null = null;
-  let reply: string | null = null;
-  try {
-    const env = JSON.parse(readFileSync(join(dir, "txns", file), "utf8"));
-    for (const op of Array.isArray(env?.ops) ? env.ops : []) {
-      const path = Array.isArray(op?.path) ? op.path : [];
-      const islandId = path[0]?.islandId;
-      if (thread === null && positionLike(islandId)) {
-        const candidate = serializePositionId(islandId);
-        if (threads.has(candidate)) thread = candidate;
-      }
-      const content = Array.isArray(op?.insert?.content) ? op.insert.content : [];
-      for (const run of content) {
-        if (reply === null && run?.kind === "marker" && positionLike(run.id)) reply = serializePositionId(run.id);
-      }
-    }
-  } catch {
-    return { thread: null, reply: null };
-  }
-  return { thread, reply };
-};
 
 // THE refusal predicate, stated once. `comment` throws on it; `--handles` still prints the marker
 // handle because the handle names the block, while the write verb owns this refusal.
@@ -572,6 +537,27 @@ const cmdComment = async (
   writeTxn(dir, file);
   if (reply) writeTxn(dir, reply);
   console.log(`commented ${handle} → thread ${thread}${reply ? summoned(reply) : ""}${actingSuffix()}`);
+};
+
+// `zettel post` -- record-scoped-threads spec §5.1. The same MINT BOTH, THEN WRITE BOTH shape as
+// cmdComment (a refused reply must not leave a permanent empty thread in an append-only record),
+// with one difference cmdComment does not have: the text is REQUIRED, because a record thread
+// with no first turn says nothing to anyone. Emptiness is refused before anything is minted.
+const cmdPost = async (
+  dir: string,
+  textArg: string,
+  butler: string | null,
+  message: string | null,
+): Promise<void> => {
+  if (textArg.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
+  const c = clientFor(dir, requireAgent(dir));
+  const { file: rawFile, handle: thread } = c.recordThread("post", Date.now());
+  const rawReply = c.replyMarkdown(thread, textArg, "post", Date.now(), await mintableSeats(c.doc, butler));
+  const file = withTxnMessage(rawFile, message);
+  const reply = withTxnMessage(rawReply, message);
+  writeTxn(dir, file);
+  writeTxn(dir, reply);
+  console.log(`posted to ${dir} → thread ${thread}${summoned(reply)}${actingSuffix()}`);
 };
 
 /**
@@ -1145,7 +1131,10 @@ const cmdAttend = async (
           throw new Error(`wake ${wake.file} does not identify a comment thread; no working claim was made`);
         }
         const branch = branchRootFor(wakeDoc, context.thread, context.reply);
-        await markWorking(server, { seat, thread: context.thread, file: wake.file, ...(branch === null ? {} : { branch }) }, true);
+        await markWorking(server, {
+          seat, thread: context.thread, file: wake.file,
+          ...(branch === null ? {} : { branch }), ...(context.reply === null ? {} : { reply: context.reply }),
+        }, true);
       }
     },
     settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
@@ -1413,7 +1402,10 @@ const printWake = async (
   const ctx = wakeContextFromFile(dir, wake.file, doc);
   if (ctx.thread !== null) {
     const branch = branchRootFor(doc, ctx.thread, ctx.reply);
-    await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file, ...(branch === null ? {} : { branch }) });
+    await markWorking(butler, {
+      seat: self, thread: ctx.thread, file: wake.file,
+      ...(branch === null ? {} : { branch }), ...(ctx.reply === null ? {} : { reply: ctx.reply }),
+    });
   }
   if (json) {
     console.log(JSON.stringify({
@@ -1495,17 +1487,8 @@ const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
 // and this is that same name given a live meaning again, for a different verb.
 const RELAY_PORT_ARG = PARSED.options["port"] ?? null;
 const RELAY_STATE_DIR_ARG = PARSED.options["state-dir"] ?? null;
-// `zettel runner`'s own two options, same shape as relay's above: `port` reads the same shared
-// `--port` declaration under its own name (RELAY_PORT_ARG and RUNNER_PORT_ARG both read
-// PARSED.options["port"] — the two verbs are mutually exclusive on a command line, so there is
-// nothing to disambiguate, but a shared variable read from two dispatch branches with different
-// error messages is a false economy), and `config-dir` is new -- where the exec template
-// (runner.json) is read from, injectable so tests never touch the developer's real
-// ~/.config/zettel.
-const RUNNER_PORT_ARG = PARSED.options["port"] ?? null;
-const RUNNER_CONFIG_DIR_ARG = PARSED.options["config-dir"] ?? null;
-// `zettel serve`'s own `--port`, same shared `"port"` option as relay's and runner's above
-// (mutually exclusive on a command line, so nothing to disambiguate at read time).
+const CONFIG_DIR_ARG = PARSED.options["config-dir"] ?? null;
+// `zettel serve`'s own `--port`, the same shared `"port"` option relay reads under its own verb.
 const SERVE_PORT_ARG = PARSED.options["port"] ?? null;
 const argv = PARSED.positionals;
 
@@ -1805,11 +1788,7 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
 
 const main = async (): Promise<void> => {
   const message = validateMessage(MESSAGE_ARG);
-  const messageVerbs = new Set([
-    "init", "append", "image", "comment", "revise", "remove", "reply", "answer", "resolve", "react", "retract",
-    "mark", "rule",
-  ]);
-  if (message !== null && !messageVerbs.has(verb ?? "")) {
+  if (message !== null && !MESSAGE_VERBS.has(verb ?? "")) {
     throw new Error(`zettel: -m/--message belongs to a record write verb, not ${verb ?? "this command"}`);
   }
   if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append" && verb !== "image") {
@@ -1869,10 +1848,8 @@ const main = async (): Promise<void> => {
       }
       await cmdServe({
         noBrowser: flags.has("no-browser"),
-        // `--config-dir` (spec §3, Task 7): the SAME flag `zettel runner` already reads --
-        // `runners.json` lives beside `roots.json`, one config directory per host, and a caller
-        // testing the whole hub end-to-end points both `serve` and `runner` at the same temp dir.
-        ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
+        // `runners.json` lives beside `roots.json`, one config directory per host.
+        ...(CONFIG_DIR_ARG === null ? {} : { configDir: CONFIG_DIR_ARG }),
         ...(SERVE_PORT_ARG === null ? {} : { port: Number(SERVE_PORT_ARG) }),
       });
     }
@@ -1890,22 +1867,9 @@ const main = async (): Promise<void> => {
       ...(RELAY_STATE_DIR_ARG === null ? {} : { stateDir: RELAY_STATE_DIR_ARG }),
     });
   }
-  // `zettel runner` also takes no positional -- the port and the config directory are options,
-  // and there is no document to name: the daemon receives wakes over HTTP for whichever record
-  // a caller's wake payload names, not one fixed at the command line.
-  else if (verb === "runner") {
-    if (dir !== undefined || rest.length > 0) usage();
-    if (RUNNER_PORT_ARG !== null && !/^\d+$/.test(RUNNER_PORT_ARG)) {
-      throw new Error(`zettel runner: --port must be a non-negative integer, not ${JSON.stringify(RUNNER_PORT_ARG)}. Nothing was started.`);
-    }
-    await cmdRunner({
-      ...(RUNNER_PORT_ARG === null ? {} : { port: Number(RUNNER_PORT_ARG) }),
-      ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
-    });
-  }
-  // `zettel sessions` also takes no positional -- like `runner`, there is no document to name:
+  // `zettel sessions` also takes no positional -- there is no document to name:
   // the registry is one machine-local file, not a per-record thing. Sits before the `!dir`
-  // catch-all below (line ~1953) for exactly the reason `runner`/`relay`/`roots`/`serve` do: that
+  // catch-all below (line ~1953) for exactly the reason `relay`/`roots`/`serve` do: that
   // gate assumes every remaining verb needs a <dir>, and this one does not. A trivial reader over
   // sessions-state.ts's `readSessions` (renudge design §3) -- "a registry nobody can inspect is a
   // registry nobody trusts". Warnings for unparseable rows go to stderr via readSessions' own
@@ -2001,6 +1965,7 @@ const main = async (): Promise<void> => {
     );
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
+  else if (verb === "post") { warnIfUnbootstrapped(verb, dir); if (rest[0] === undefined) usage(); else await cmdPost(dir, text(0), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {
     warnIfUnbootstrapped(verb, dir);
     if (REVISE_BATCH !== null) {

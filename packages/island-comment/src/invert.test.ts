@@ -7,8 +7,8 @@
 // general, not table-shaped.
 import { test, expect, beforeAll } from "vitest";
 import { doc, pid, createAllocator, tx, apply, invert, getIslandModel, emptyHistory, commit, undo, redo } from "@zettel/model";
-import type { IslandRun, Doc } from "@zettel/model";
-import { commentThreadIsland, setResolved, registerCommentIsland, type CommentProps } from "./index.js";
+import type { IslandRun, Doc, Transaction } from "@zettel/model";
+import { commentThreadIsland, setResolved, registerCommentIsland, react, setProposal, type CommentProps } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
 
@@ -112,4 +112,48 @@ test("undo -> redo round-trips a setResolved exactly via History", () => {
 
   ({ doc: d, history: h } = redo(h, d, alloc));
   expect(resolvedOf(d)).toBe(true); // re-resolved
+});
+
+const proposalStatusOf = (d: Doc): string | undefined => (findThread(d).props as CommentProps).proposal?.status;
+
+test("setProposal -> invert -> apply restores the prior status (open), with a fresh op id", () => {
+  const open = { status: "open" as const, removes: [{ id: pid("julian", 5), length: 3 }], inserts: [{ id: pid("bot", 10), length: 4 }] };
+  const before = doc(commentThreadIsland(THREAD, doc(), { proposal: open }));
+  expect(proposalStatusOf(before)).toBe("open");
+
+  const t = tx({ origin: "test", agent: "a" }, setProposal(THREAD, pid("a", 1), "accepted"));
+  const after = apply(before, t);
+  expect(proposalStatusOf(after)).toBe("accepted");
+
+  const inv = invert(t, before);
+  if (inv.barrier) throw new Error("unexpected barrier");
+  const change = inv.tx.ops.find((op) => op.op === "island");
+  expect(change && change.op === "island" ? change.change : null).toMatchObject({ kind: "setProposal", status: "open" });
+  expect(change && change.op === "island" ? (change.change as { id: unknown }).id : null).not.toEqual(pid("a", 1)); // fresh, never the original
+  const restored = apply(after, inv.tx);
+  expect(proposalStatusOf(restored)).toBe("open");
+  expect((findThread(restored).props as CommentProps).proposal!.removes).toEqual(open.removes); // the ranges never move
+});
+
+test("G1: scope survives every change kind and every inverse", () => {
+  const SCOPED = pid("s", 0);
+  const scopeOf = (d: Doc): unknown => {
+    const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.id.agent === "s");
+    return (isl!.props as CommentProps).scope;
+  };
+  const base = doc(commentThreadIsland(SCOPED, doc(), { scope: "record" }));
+  const changes = [
+    setResolved(SCOPED, pid("a", 1), true),
+    react(SCOPED, pid("a", 2), SCOPED, "👍", true),
+    setProposal(SCOPED, pid("a", 3), "accepted"), // identity on a non-proposal; scope must still ride through
+  ];
+  for (const change of changes) {
+    const t = tx({ origin: "test", agent: "a" }, change);
+    const after = apply(base, t);
+    expect(scopeOf(after), `after ${JSON.stringify(change)}`).toBe("record");
+    const inv = invert(t, base, createAllocator("a", 100));
+    expect(inv.barrier).toBe(false);
+    const back = apply(after, (inv as { tx: Transaction }).tx);
+    expect(scopeOf(back), `after inverting ${JSON.stringify(change)}`).toBe("record");
+  }
 });

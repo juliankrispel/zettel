@@ -46,6 +46,14 @@ const bareSource: ChangesSource = {
   logTxnAt: () => null,
 };
 
+test("a sealed placeholder carries its epoch as absence, not a writer's message", () => {
+  const acts = buildChangeActs([file("julian.1.json", {
+    agent: "julian", range: "1", seq: 2, meta: { origin: "sealed", message: "julian.0.json" },
+  })], bareSource);
+  expect(acts[0]?.sealedEpoch).toBe("julian.0.json");
+  expect(acts[0]?.message).toBeUndefined();
+});
+
 test("a signed (tv:1) file still yields its act", () => {
   // Signed records hold tv:1 envelopes. The ledger's parse-or-skip guard (pin (2)) is for
   // UNDECODABLE files; a dialect this build speaks must not be skipped, or every signed

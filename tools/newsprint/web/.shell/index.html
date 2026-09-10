@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Zettel — shell</title>
+    <script>
+      (() => {
+        let preference = "system";
+        try {
+          const saved = localStorage.getItem("newsprint:theme");
+          if (saved === "system" || saved === "light" || saved === "dark") preference = saved;
+        } catch {}
+        const dark = preference === "dark"
+          || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = preference;
+        document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
+    <link rel="stylesheet" href="./tokens.css">
+    <link rel="stylesheet" href="./shell.css">
+    <link rel="stylesheet" href="./document.css">
+    <link rel="stylesheet" href="./toolbar.css">
+    <link rel="stylesheet" href="./minimap.css">
+    <link rel="stylesheet" href="./margin.css">
+  </head>
+  <body>
+    <header id="masthead" aria-label="Record controls">
+      <a id="documents" href="/" data-audit-row="1" aria-label="Documents">
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <path d="M3 5h14M3 10h14M3 15h9" fill="none" stroke="var(--ink-soft)" stroke-width="1.5"/>
+        </svg>
+      </a>
+
+      <button id="go-back" type="button" data-audit-row="10" hidden
+        aria-label="Back to the previous record">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M10 2 4 8l6 6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        </svg>
+      </button>
+
+      <button id="region-skip" type="button" data-audit-row="13"
+        aria-label="Move to the next region" aria-keyshortcuts="F6 Shift+F6">
+        Move to the next region
+      </button>
+
+      <div class="record-identity">
+        <details id="record-path-disclosure" data-audit-row="3">
+          <summary aria-label="Show record path">
+            <span id="record-name" role="heading" aria-level="1" data-audit-row="2">Record</span>
+          </summary>
+          <p id="record-path">Path unavailable.</p>
+        </details>
+        <details id="connection" data-state="connecting" data-audit-row="6">
+          <summary aria-label="Connecting to the record"><span id="connection-state">Connecting</span></summary>
+          <p id="connection-text">Connecting to the record.</p>
+        </details>
+      </div>
+
+      <div id="presence-host" class="integration-host" hidden></div>
+      <div id="changes-host" class="integration-host" hidden></div>
+      <div id="obligations-host" class="integration-host" hidden></div>
+
+      <div class="masthead-controls">
+        <span id="seat" data-seat data-audit-row="14" aria-label="Seat required" title="Seat required">
+          <span id="seat-value" aria-hidden="true">?</span>
+        </span>
+        <div id="comments-host" class="integration-host" hidden></div>
+        <details id="settings" data-audit-row="12">
+          <summary aria-label="Settings">
+            <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <circle cx="4.5" cy="10" r="1.1" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"/>
+              <circle cx="10" cy="10" r="1.1" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"/>
+              <circle cx="15.5" cy="10" r="1.1" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"/>
+            </svg>
+          </summary>
+          <span id="theme-control-host"></span>
+        </details>
+      </div>
+    </header>
+
+    <section id="loud-chrome" aria-label="Record notices" tabindex="-1">
+      <div id="refusal" class="refusal" role="alert" aria-live="assertive"
+        data-audit-row="15" hidden></div>
+      <div id="birth-receipt" class="birth-receipt" role="status" aria-live="polite"
+        data-audit-row="15" hidden>
+        <span id="birth-receipt-text"></span>
+        <button id="birth-receipt-dismiss" type="button">Dismiss birth receipt</button>
+      </div>
+      <div id="record-link-offer" role="status" aria-live="polite"
+        data-audit-row="15" hidden></div>
+      <section id="named-absences" class="named-absences" aria-label="Named absences"
+        data-audit-row="28" hidden></section>
+      <p id="boot-status" role="status" aria-live="polite" data-audit-row="15">Opening the record…</p>
+    </section>
+
+    <main id="document-region" data-audit-row="21" tabindex="-1">
+      <div id="document-column">
+        <div id="editor" role="textbox" aria-multiline="true" aria-autocomplete="list"
+          aria-controls="record-link-completion" aria-expanded="false"></div>
+        <div id="record-link-completion" role="listbox" aria-label="Record link completions" hidden></div>
+        <div id="passage-link-tools" hidden>
+          <button id="copy-passage-link" type="button">Copy passage link</button>
+          <span id="passage-link-status" role="status" aria-live="polite"></span>
+        </div>
+        <div id="backlinks-foot-host"></div>
+      </div>
+      <aside id="margin" data-audit-row="32" aria-label="Conversations" tabindex="0"></aside>
+    </main>
+    <aside id="minimap" data-audit-row="22" role="scrollbar" aria-label="Document minimap"
+      aria-orientation="vertical" aria-controls="document-region" aria-valuemin="0"
+      aria-valuemax="0" aria-valuenow="0" tabindex="0" hidden></aside>
+    <script type="module" src="./dist/bundle.js"></script>
+  </body>
+</html>

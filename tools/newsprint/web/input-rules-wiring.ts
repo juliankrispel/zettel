@@ -12,6 +12,7 @@
 // handler here would double-fire the gesture.
 import { matchInputRule, type InputRule } from "../../../packages/editor/src/input-rules.ts";
 import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
+import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { type Editor } from "@zettel/editor";
 import { docAtPath, type Allocator, readingOf } from "@zettel/model";
 import type { BlockFeature, SurfaceFeatures } from "./surfaces.ts";
@@ -49,6 +50,18 @@ export interface InputRuleDeps {
   // nothing is worse than not converting at all.
   readonly features: SurfaceFeatures;
 }
+
+export const handleMarkdownKeydown = (e: KeyboardEvent, deps: InputRuleDeps): boolean => {
+  const editor = deps.editor();
+  if (editor === undefined) return false;
+  const heading = matchHeadingBinding(e, deps.features.blocks);
+  if (heading !== null) {
+    e.preventDefault();
+    editor.setBlockType(heading.type);
+    return true;
+  }
+  return handleVocabularyKeydown(e, deps);
+};
 
 // Returns whether the keystroke was consumed. The caller attaches this to `keydown` and
 // needs no other logic; `preventDefault` is called HERE and only on the paths that

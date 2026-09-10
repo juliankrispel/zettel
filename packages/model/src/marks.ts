@@ -134,6 +134,11 @@ export const markConfig: Readonly<Record<string, MarkTypeConfig>> = {
   // id (verified 2026-08-20, reply-branches slice Task 2 fix round), matching the spec's own
   // language ("in-reply-to" names ONE reply, never a range that can pick up a second by accident).
   "in-reply-to": { startBias: "before", endBias: "after" },
+  // A PROPOSAL'S SPAN (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §3.1): the
+  // marks say WHERE a suggestion paints; the decision acts on named ids. Non-expanding so a
+  // human typing at either edge does not grow the painted span.
+  "suggest-insert": { startBias: "before", endBias: "after" },
+  "suggest-delete": { startBias: "before", endBias: "after" },
 };
 export const configFor = (type: string): MarkTypeConfig => markConfig[type] ?? DEFAULT_MARK_CONFIG;
 

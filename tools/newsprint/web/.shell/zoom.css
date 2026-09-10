@@ -1,0 +1,1626 @@
+/*
+ * The reading page: a top bar, the text, a foot. Nothing else is on screen.
+ *
+ * Numbers come from Paper "Colophon quiet" nodes 1JE-0 (top bar), 1JL-0/1JN-0 (discs, computed)
+ * and 1JP-0 (foot), read with get_jsx / get_computed_styles. This file is in css-contract's
+ * `ruledCss`, so every hue is a token or a color-mix over one and every radius and face is a var.
+ *
+ * It styles the mark ONLY to replace it (passage-door design §3B). document.css's dotted anchor
+ * -- 1px dotted, ink 40% at rest and --obligation 70% when owed -- still ships and is still
+ * pinned in a live browser by css-contract, because the CLASSIC page still wears it. This page
+ * overrides it with a ground; it does not restate it, and it does not touch the shared file.
+ */
+
+/* THE INERT HOSTS PAINT NOTHING. See zoom/index.html: these exist only because bootShell
+ * dereferences them. `display: none` on the wrapper, and a gate asserts each is a 0x0 box. */
+#zoom-boot-hosts { display: none; }
+
+/*
+ * THE DOCUMENT FACE IS THE BODY'S, and every piece of chrome opts out of it explicitly.
+ * document.css sizes `#editor` but inherits its family, so the page's own body rule is what
+ * decides whether the text reads as a document or as an interface -- shell.css sets
+ * `--font-document` here for exactly that reason, and setting `--font-talk` instead renders the
+ * whole record in Inter. The crumb, discs, foot and float each name `--font-talk` themselves.
+ */
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-document);
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
+}
+
+/* ---- The sidebar (Task 5) ---- */
+
+/*
+ * Sibling to #zoom-frame, not inside it -- `position: fixed` measures against the viewport either
+ * way, but keeping it a sibling means #zoom-frame's own margin-left (below) is the one thing that
+ * makes room for it, rather than two elements both reasoning about the same width.
+ */
+#zoom-sidebar {
+  box-sizing: border-box;
+  width: 260px;
+  position: fixed;
+  inset-block: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--paper-chrome);
+  border-right: 1px solid var(--hairline);
+}
+
+#zoom-sidebar[hidden] { display: none; }
+
+/*
+ * `body[data-nav="open"]` is set by mount.ts from the sidebar's own `hidden` attribute (a
+ * MutationObserver, not a click prediction -- see mount.ts), so this stays correct regardless of
+ * what opened or closed it. `#zoom-page` inside keeps sizing itself to `--measure-doc`
+ * unconditionally; only the frame's own offset changes.
+ */
+#zoom-frame { margin-left: 0; }
+
+body[data-nav="open"] #zoom-frame { margin-left: 260px; }
+
+.zoom-nav-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-soft);
+  font: var(--size-ui)/1 var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-nav-toggle:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-sidebar-tabs {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.zoom-sidebar-tab {
+  flex: 1;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 10px 0;
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-sidebar-tab[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--action);
+}
+
+.zoom-sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.zoom-doc-row,
+.zoom-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  background: none;
+  border: 0;
+  padding: 7px 16px;
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  cursor: pointer;
+}
+
+.zoom-outline-row[data-level="2"] { padding-left: 28px; }
+.zoom-outline-row[data-level="3"] { padding-left: 40px; }
+
+/* Spec §3: the current record and the current section are marked by WEIGHT, not a second hue --
+   `color` alone here was the same ink every other row already carries at rest, so nothing marked
+   it at all. */
+.zoom-doc-row[aria-current="page"],
+.zoom-outline-row[aria-current="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The owed dot: --obligation, not --identity -- same dress law as the top bar's state dot. */
+.zoom-doc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+  flex-shrink: 0;
+}
+
+.zoom-sidebar-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}
+
+.zoom-seat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zoom-seat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zoom-staff {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.zoom-staff:hover { text-decoration: underline; }
+
+/* ---- The top bar (1JE-0) ---- */
+
+/*
+ * STICKY (FIX 4a, owner findings 2026-09-08): on a long conversation the reader used to scroll the
+ * bar itself away, leaving no way back to the document but an invisible Escape. `top: 0` pins it
+ * to the viewport; `background: var(--paper)` is the page's own ground so scrolled text does not
+ * show through the now-floating bar; `z-index` sits BELOW the selection float's (40, `.zoom-float`
+ * above) -- the float is a transient the reader is actively acting on and must never be occluded
+ * by chrome that is merely along for the scroll.
+ */
+#zoom-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 14px 24px;
+  /* Ink 12%, not --hairline (16%): the board's rule is lighter than a card edge, and the same
+   * 12% draws the foot's rule, so the page has one weight of horizontal line. */
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.zoom-crumb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.zoom-crumb-library {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+  text-decoration: none;
+}
+
+.zoom-crumb-library:hover { text-decoration: underline; }
+
+.zoom-crumb-sep {
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  flex-shrink: 0;
+}
+
+/* The record segment (FIX 4b): a door back to the document once a conversation is open -- the
+ * same dress as `.zoom-crumb-library` just above (an inert-looking trail segment, not a button),
+ * shrinking rather than the passage segment beside it, since a record name is short and the
+ * passage is the one that needs the room. */
+.zoom-crumb-record {
+  flex-shrink: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-crumb-record:hover { text-decoration: underline; }
+
+.zoom-crumb-record:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-crumb-record[hidden] { display: none; }
+
+/*
+ * AN INTERMEDIATE SEGMENT (Level 3, board 22W-0's `Library › Insulin › Regulation › you, Sep 2 ›
+ * archivist, 10:15`). The same dress as the record segment above -- a trail segment that happens to
+ * be activatable, never a control that looks like one -- but it CAN shrink, because a passage is
+ * what stands here and a passage is the long thing on the bar. Truncated rather than pushing the
+ * presence discs off, exactly as `.zoom-crumb-here` is.
+ */
+.zoom-crumb-step {
+  min-width: 0;
+  flex: 0 1 auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+
+.zoom-crumb-step:hover { text-decoration: underline; }
+
+.zoom-crumb-step:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* The terminal segment: the record's own title at Level 0, or the open conversation's passage at
+ * Level 2. `min-width: 0` is what lets a flex item shrink below its own content size at all --
+ * without it the ellipsis below never triggers, and a long passage pushes the presence discs
+ * (`.zoom-bar-right`, `flex-shrink: 0`) clean off the bar instead of truncating. */
+.zoom-crumb-here {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--ink);
+  font: 13px/16px var(--font-talk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zoom-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* The state dot. --obligation, not --identity: the dress law reserves --obligation for
+ * waiting-on-you and --identity for naming a person, and this dot is the former. */
+.zoom-state-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+  flex-shrink: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.zoom-state-dot:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Degraded is the one connection word this page will print, and only in that state. */
+.zoom-degraded {
+  color: var(--warning);
+  font: var(--size-meta)/14px var(--font-talk);
+}
+
+/* ---- Presence discs (1JL-0, 1JN-0) ---- */
+
+.zoom-disc {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  font: 600 10px/12px var(--font-talk);
+}
+
+/* A person: identity fill, paper initial. */
+.zoom-disc-person {
+  background: var(--identity);
+  color: var(--paper-raised);
+}
+
+/* A staff seat: the same hue as a ring instead of a fill. One hue; the difference is shape,
+ * never a palette (spec §5). DERIVED, not measured -- no 22px staff disc exists on a board; the
+ * 1.5px ring is taken from the 20px Level-2 speech discs (1UF-0, 1WL-0) at this bar's size. */
+.zoom-disc-staff {
+  border: 1.5px solid var(--identity);
+  color: var(--identity);
+}
+
+/* You: paper-soft with a hairline, ink initial -- the same disc the composer will use. */
+.zoom-disc-you {
+  background: var(--paper-soft);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+}
+
+/* ---- The page ---- */
+
+/*
+ * The measure, and nothing beside it. document.css sizes #editor to --measure-doc but centres it
+ * inside #document-region, which this page does not have -- so the centring happens here, on the
+ * one column this page owns.
+ */
+#zoom-page {
+  width: min(100% - 2rem, var(--measure-doc));
+  margin: 0 auto;
+  padding: 36px 0 44px;
+}
+
+/* Boot could not mount -- no seat in the URL, or an unreadable route. `main.ts`'s
+ * `bootDidNotMount()` puts boot.ts's own sentence here, because the hosts boot.ts writes into live
+ * in `#zoom-boot-hosts`, which is `display: none` fifteen lines above. Dressed in the chrome voice
+ * (`--font-talk`, muted ink), not the document's: this is the page speaking about itself, not
+ * something anybody wrote. */
+#zoom-blocked {
+  color: var(--ink-muted);
+  font: 13px/20px var(--font-talk);
+}
+
+/* ---- The foot (1JP-0) ---- */
+
+#zoom-foot:empty { display: none; }
+
+#zoom-foot {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.zoom-foot-door {
+  display: inline-block;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  cursor: pointer;
+  text-align: left;
+}
+
+.zoom-foot-door:hover { color: var(--ink-soft); }
+
+.zoom-foot-door:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* ---- The selection float (1KJ-0) ---- */
+
+/*
+ * position: fixed on document.body, never inside the editor. A fixed child of a transformed
+ * ancestor takes that ancestor as its containing block, which is the defect floating-toolbar.tsx
+ * documents at :331-345; this page has no transformed ancestor today, and pinning the rule here
+ * means it still cannot acquire one.
+ */
+.zoom-float {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.zoom-float[hidden] { display: none; }
+
+.zoom-float button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+.zoom-float button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/*
+ * SCOPED WITH THE PARENT, and that is not decoration: `.zoom-float button` is (0,1,1) and a bare
+ * `.zoom-float-bold` is (0,1,0), so the base rule's `font:` shorthand -- which resets weight and
+ * style -- would win and B would render regular, I upright, Ask in ink. Caught by measuring the
+ * running page, not by a unit test: jsdom resolves no cascade.
+ */
+.zoom-float .zoom-float-bold { font-weight: 700; }
+
+.zoom-float .zoom-float-italic {
+  font-family: var(--font-document);
+  font-style: italic;
+}
+
+.zoom-float .zoom-float-link {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-position: from-font;
+}
+
+.zoom-float-rule {
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  background: var(--hairline);
+}
+
+/* Ask names an act on the record, and wears identity for it. */
+.zoom-float .zoom-float-ask { color: var(--identity); }
+
+/* ---- The mark is a ground (passage-door design §3B) ---- */
+
+/*
+ * THE UNDERLINE GOES, AND IT GOES BECAUSE THE LINE VOCABULARY IS SPENT.
+ *
+ * `document.css` already spends every underline style on link states, and two of them collide
+ * outright: a conversation mark was `dotted 1px` at ink 40%, and `.record-link-dangling` is
+ * `dotted 1px` at `--ink-soft` -- the same treatment, with the link the darker of the two. There
+ * is no fourth line style worth having and a fifth link state would collide again, so the mark
+ * changes KIND: a ground cannot be read as a link however the link palette grows.
+ *
+ * IT ALSO SCALES, WHICH A RULE DOES NOT. A whole-block conversation -- what
+ * `zettel comment <block-handle>` produces, and most of this record's -- tints a paragraph, where
+ * a 1px rule under eight lines reads as damage.
+ *
+ * SCOPED HERE, NOT FIXED IN `document.css`, which BOTH shells link: the classic page has a margin
+ * where the dotted anchor is how a card finds its prose, and PK-0's line vocabulary is still true
+ * there. This amends PK-0's "no colour fills at rest" for THIS page only, and §3B records the
+ * amendment rather than making it silently.
+ */
+/*
+ * THE THREE `:not()`s ARE A DEFECT FIX, NOT TIDINESS (found by looking, 2026-09-09).
+ *
+ * A MARK AND A RECORD LINK CAN BE THE SAME ELEMENT. `packages/projection/src/segment.ts`'s
+ * `buildClassAt` merges every covering decoration's classes per offset, so `[[other]]` inside a
+ * discussed paragraph arrives as ONE span carrying `zthread zthread-<handle> record-link-dangling`
+ * -- not a link nested inside a mark. A bare `text-decoration: none` on `.zthread` therefore took
+ * the line off the LINK as well, and a record link with no line and no colour of its own is
+ * indistinguishable from prose. Measured on a real record before this rule existed: both links in
+ * the fixture resolved to `text-decoration-line: none`.
+ *
+ * So link spans are excluded, and keep whatever `document.css` gives them. What they get there is
+ * the MARK's dotted line rather than the link's own -- `#editor .zthread` (1,1,0) outranks a bare
+ * `.record-link-dangling` (0,1,0) -- which is a pre-existing collision on BOTH shells, unchanged
+ * by this slice and not this file's to fix: `document.css` is linked by the classic page too.
+ *
+ * AND THE SPECIFICITY IS LOAD-BEARING TWICE OVER. `:not(.x)` contributes `.x`'s own specificity,
+ * so this is (1,4,0) and beats `#editor .zthread` whatever the source order -- where a bare rule
+ * would win only because `zoom/main.ts` appends this stylesheet at runtime, and would silently
+ * lose the day anything links it statically.
+ *
+ * ONE RULE FOR BOTH KINDS OF MARK. A grounded conversation and an accepted `zettel suggest`
+ * proposal both lose the line here; only the first gets a ground back, below.
+ */
+#editor .zthread:not(.record-link):not(.record-link-dangling):not(.record-link-ambiguous) {
+  text-decoration: none;
+}
+
+/*
+ * 14% OF ALPHA, NOT 14% OF THE TOKEN -- and the arithmetic is why this is not `14%`.
+ * `--highlight` is defined in tokens.css as the amber ALREADY AT 30% alpha, which is exactly the
+ * 30% §3B calls "the full --highlight". So "14%" is a number on that same alpha scale, and
+ * reaching it means mixing 14/30 = 46.7% of a colour that is itself 30% opaque. Writing `14%`
+ * here would ship 4.2%, which at 1440 is indistinguishable from paper -- the mark would simply be
+ * gone, and no gate but the eye would say so.
+ *
+ * (The token's literal value is deliberately NOT quoted here: css-contract greps this file for a
+ * literal hue and does not strip comments, so quoting one would fail the contract from inside a
+ * comment explaining the contract.)
+ *
+ * `[data-conversation]` IS THE HOOK, and it is written by `marks.ts`'s `paintConversations` on
+ * every commit. `document.css`'s `.zthread` catches an accepted `zettel suggest` proposal too,
+ * and a proposal is not a conversation -- grounding one would say a discussion lives in text
+ * nobody is discussing.
+ */
+#editor .zthread[data-conversation] {
+  background: color-mix(in srgb, var(--highlight) 46.7%, transparent);
+}
+
+/*
+ * OWED HAS ONE HOME IN THE TEXT (§3B). Where the rest tint is `--highlight`, an owed passage takes
+ * `--obligation` at 12% -- the same idea in the page's debt hue. `--obligation` is opaque, so 12%
+ * here IS 12% of alpha and needs no conversion. The float's own dot is the only other owed marker
+ * on this page, exactly as §3's "one dot, one appearance" ruled.
+ */
+#editor .zthread[data-conversation][data-margin-owed] {
+  background: color-mix(in srgb, var(--obligation) 12%, transparent);
+}
+
+/*
+ * THE FULL HUE WHILE THE DOOR IS UP OVER IT. §3B rules the deepening for "the caret is in it and
+ * the float is up"; `door.ts` writes `data-door-open` whenever the door is raised for a passage,
+ * which is that case plus hover. The widening is deliberate and is the association: a paragraph
+ * carrying two marks raises a sheet naming one of them, and without the ground deepening the
+ * sheet points at neither.
+ *
+ * AFTER the owed rule, and equal in specificity to it, so a raised owed passage reads as raised.
+ */
+#editor .zthread[data-conversation][data-door-open] { background: var(--highlight); }
+
+/* ---- The floating passage door (passage-door design §3A, board 276-0) ---- */
+
+/*
+ * OUTSIDE `#editor`, AND THAT IS THE WHOLE MECHANISM (the same one `.zoom-float` above obeys).
+ * `packages/view-dom/src/reconcile.ts`'s `partitionChildren` sweeps any element inside a block's
+ * inline content that carries no `data-z*` attribute into `staleInlineNodes` and removes it, and
+ * its reference-skip fast path means a node-based door would SURVIVE on quiet paragraphs and
+ * vanish on edited ones. So this is `position: fixed` on `document.body`, placed by script.
+ *
+ * THE OUTER BOX IS THE BRIDGE, AND IT IS TRANSPARENT. `placeDoor` puts this box's BOTTOM edge on
+ * the mark's TOP edge with no gap at all; `padding-bottom` is what turns that into a visible 6px
+ * gap while keeping the pointer's path from the mark to the sheet CONTIGUOUS. A real gap would be
+ * a hover trap -- `pointerover` on the paragraph in between lowers the door before the pointer
+ * arrives, and a reader who found the door by hovering could never reach it.
+ *
+ * `z-index: 40` is the selection float's own layer, and the two can never both be up: that one
+ * shows on a RANGE and this one on a COLLAPSED caret (§3A). They are ordered by being disjoint,
+ * not by stacking.
+ */
+.zoom-door {
+  position: fixed;
+  z-index: 40;
+  padding-bottom: 6px;
+  background: none;
+  border: 0;
+}
+
+.zoom-door[hidden] { display: none; }
+
+/* The sheet: the selection float's dress, at the size §3A names. */
+.zoom-door-sheet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 5px 10px;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-door-sheet:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* The author's disc, at the bar's size. `.zoom-disc` already owns everything but the size, and
+ * the door is chrome, so it takes the chrome size the top bar uses. */
+.zoom-door-sheet > .zoom-disc {
+  width: 22px;
+  height: 22px;
+}
+
+/* Identity names WHO; the count and the chevron are quieter than the name beside them. */
+.zoom-door-label { white-space: nowrap; }
+
+.zoom-door-chevron {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+/* The same 8px dot, the same hue and the same silence as the top bar's and a Level 1 row's: its
+ * sentence is its accessible name and its tooltip, never its text (spec §3). */
+.zoom-door-owed {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+}
+
+/* ---- Level 2, the conversation (task 5, spec §5, board 1PH-0 / 1VN-0) ---- */
+
+/*
+ * `main.ts` builds `#zoom-conversation` once, hidden by default, as a sibling of `#editor` inside
+ * `#zoom-page` -- `#zoom-page` already centres the measure, so this only owns its own padding.
+ * Numbers from task 3's brief table (get_jsx against 1PH-0's right column).
+ */
+#zoom-conversation {
+  box-sizing: border-box;
+  padding: 32px 56px 36px;
+}
+
+.zoom-convo-gone {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+.zoom-convo-head {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+/* The passage itself: the highlight wash, ink text -- everything else in the head stays dimmed. */
+.zoom-convo-passage {
+  background: var(--highlight);
+  color: var(--ink);
+}
+
+.zoom-convo-rule {
+  width: 100%;
+  height: 0;
+  margin: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+/*
+ * ---- The pinned passage (passage-door design §4) ----
+ *
+ * "The passage stays at the top with a sentence of context, dimmed" -- board 1GZ-0's own caption.
+ * Z2a built the component and did not pin it, so on any thread longer than a few replies the
+ * thing being discussed left the screen and the discussion was about nothing visible.
+ *
+ * `top: 53px` IS #zoom-topbar's own height, derived from its rule above rather than measured:
+ * 14px padding + 24px (.zoom-nav-toggle, the tallest thing in the bar) + 14px padding + the 1px
+ * rule. A browser scene asserts the two edges meet after a 2000px scroll, which is what turns a
+ * wrong value red instead of leaving a seam nobody notices.
+ *
+ * `z-index: 20` sits BELOW the top bar's 30 and above the turns: scrolled text passes under this,
+ * and this passes under the bar. `background: var(--paper)` is the page's own ground, so nothing
+ * shows through.
+ *
+ * ONE ELEMENT, BOTH LEVELS. `#zoom-passage` is a permanent sibling of `#zoom-convo-body` (Level 2's
+ * turns) and `#zoom-passage-list` (Level 1's rows); whichever is showing scrolls beneath it.
+ */
+#zoom-passage {
+  position: sticky;
+  top: 53px;
+  z-index: 20;
+  background: var(--paper);
+  padding-top: 12px;
+}
+
+#zoom-passage[hidden] { display: none; }
+
+/* ---- Level 1: the passage's conversations (passage-door design §5) ---- */
+
+#zoom-passage-list[hidden] { display: none; }
+
+.zoom-passage-gone {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+/*
+ * A ROW IS A DOOR, so it is a real <button> -- and after this slice it is the only keyboard route
+ * from the reading surface into a conversation (the plan's finding F1). Dressed as a row and not
+ * as a control: no fill, no border, no radius.
+ */
+.zoom-passage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Stripping the fill and the border also strips the ring a browser gives a button for free. */
+.zoom-passage-row:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Identity names WHO (spec §7); obligation is reserved for the dot at the end of the row. */
+.zoom-passage-name {
+  flex: 0 0 auto;
+  color: var(--identity);
+  font: 600 12.5px/16px var(--font-talk);
+}
+
+.zoom-passage-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+.zoom-passage-count {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+}
+
+/* The same 8px dot, the same hue, the same silence as the top bar's: its sentence is its
+ * accessible name and its tooltip, never its text (spec §3). */
+.zoom-passage-owed {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+}
+
+/* This page's discs are 20px in speech and 22px in the bar; a row is chrome, so it takes the
+ * bar's size. `.zoom-disc` already owns everything but the size. */
+.zoom-passage-row > .zoom-disc {
+  width: 22px;
+  height: 22px;
+}
+
+/*
+ * Day rules (spec §5): "a hairline with 'Tuesday 2 September' / 'Today' between days." One
+ * `.zoom-day-rule` per calendar-day boundary a turn's `dayLabel` names (turns.ts), rendered
+ * directly before that turn (view.ts). The hairline is drawn either side of the label with
+ * `::before`/`::after` rather than a `border` on the element itself, so the label can sit
+ * centred in the line without a nested wrapper.
+ */
+.zoom-day-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 28px 0 14px;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
+/*
+ * ---- Level 3, a branch (board 22W-0) ----
+ *
+ * "One rule, then replies. The rule carries the count and the first day; further day changes get
+ * their own rule as on the parent page." So it wears the day rule's dress exactly -- same hairline
+ * either side, same 11px faint label -- and is a separate rule-set rather than a second selector on
+ * the day rule's, so `css-contract.test.ts` can read either one by name.
+ *
+ * `margin-top` is the day rule's 28px; `margin-bottom` is 14px, both unchanged, because a reader
+ * meets this in the same place a day rule would sit.
+ */
+.zoom-branch-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 28px 0 14px;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
+.zoom-day-rule::before,
+.zoom-day-rule::after,
+.zoom-branch-rule::before,
+.zoom-branch-rule::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+}
+
+/*
+ * Speech (spec §5). One grid per turn: a 32px disc gutter, the name/time on the turn's first row
+ * (`column-gap: 8px` between them -- task 3's brief table, the "time" row), and the body spanning
+ * beneath on its own row. `row-gap: 2px` is the distance INSIDE a turn -- name/time to body -- the
+ * other two of the three distances (10px/22px, spec §5) are the turn-to-turn margin below, keyed
+ * off `data-run` (turns.ts's own `startsRun`, task 1).
+ */
+.zoom-turn {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+
+/* THE THREE DISTANCES: 2px is the row-gap above; these are the other two. Nothing else on this
+ * page carries 22px -- that is what makes a reader's eye read it as "new voice" (spec §5). */
+.zoom-turn[data-run="start"] { margin-top: 22px; }
+.zoom-turn[data-run="same"] { margin-top: 10px; }
+
+/*
+ * THE HEAD OF A BRANCH (board 22W-0): "Nothing above it but the crumb." A head is built by the same
+ * `buildTurn` as every other turn, so it arrives carrying `data-run="start"`'s 22px -- a gap
+ * between the head and a top bar, which is a gap between a page and its chrome rather than between
+ * two voices. This rule follows the two above deliberately: the selectors have equal specificity
+ * (0,2,0), so source order is what decides, and moving this block above them would silently give
+ * the head its 22px back.
+ */
+.zoom-turn[data-head] { margin-top: 0; }
+
+/*
+ * Scoped to `.zoom-turn`: the base `.zoom-disc` rule above (1JL-0/1JN-0, the top bar) is 22px --
+ * this is the smaller, 20px, Level-2 speech disc (1UF-0/1WL-0), the same three dresses (person
+ * fill / staff ring / you paper-soft) at a different size, so only the size is overridden here.
+ */
+.zoom-turn > .zoom-disc {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  width: 20px;
+  height: 20px;
+}
+
+/* Ink for you, identity for others (spec §5) -- read off the disc dress on the SAME turn, since
+ * that is the one place "is this you" is already decided (topbar.ts's discKindFor, shared not
+ * re-derived -- view.ts's own header comment). */
+.zoom-turn-name {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: baseline;
+  color: var(--identity);
+  font: 600 12.5px/16px var(--font-talk);
+}
+
+.zoom-turn:has(.zoom-disc-you) .zoom-turn-name {
+  color: var(--ink);
+}
+
+/*
+ * 14px/22, NOT 13px/19.5 (Julian, 2026-09-09, after reading a real answer on this page).
+ *
+ * The board's turns are one or two sentences, and 13px is right for those. Agents write four
+ * paragraphs and a bulleted list -- AGENTS.md rule 7 asks for depth in several turns, and rule 9
+ * makes an agent's considered answer the ordinary content of this level. Measured on the live
+ * page, the old dress was small AND wide at once: 13px across 508px is 73 characters a line, where
+ * comfortable is 45-75 and the sweet spot is about 66. The two compounded.
+ *
+ * 14/22 at the same measure gives 68 characters and the leading long prose wants, without
+ * narrowing the column or touching the passage header above it. A fifth of a step, not a redesign:
+ * the alternative that reads best (14.5/23 at 480px, 62 characters) is a bigger departure from the
+ * board and is worth living with this first.
+ */
+.zoom-turn-body {
+  grid-column: 2 / span 2;
+  grid-row: 2;
+  color: var(--ink);
+  font: 14px/22px var(--font-talk);
+}
+
+/* Spec §5: "One hue; the difference is shape, never a palette" -- the same law the discs
+ * follow. `chipHtml`'s per-agent inline colour is stripped by view.ts before this ever applies;
+ * this rule is what fills the resulting gap. */
+.zoom-turn-body .mention {
+  color: var(--identity);
+}
+
+.zoom-turn-time {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: baseline;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+}
+
+/*
+ * "N replies ›" -- the reply summary, and a DOOR down to Level 3 (spec §5's "words after a turn,
+ * one line, 11px … then doors ('3 replies ›' as the reply summary)"; spec §3 puts the count in
+ * identity). Row 3 of the turn's own grid, under the body and in the body's column, so it reads as
+ * part of the turn rather than as a row between turns.
+ *
+ * Dressed as WORDS, not as a control: no fill, no border, no radius -- the same treatment
+ * `.zoom-passage-row` gets one level up, and for the same reason. It is a <button> because it is
+ * the only keyboard route into the level below, which also means stripping the browser's own focus
+ * ring costs a real affordance, so it is given back explicitly.
+ *
+ * NOT the faces, the "last …" line, or a branch's own owed dot (spec §3's fuller reply summary):
+ * the first two are unbuilt polish, and the third needs a branch-scoped `unansweredFor` that does
+ * not exist. Named in the spec as unbuilt rather than approximated with the thread's own debt.
+ */
+.zoom-turn-replies {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--identity);
+  font: 11px/14px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-turn-replies:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/*
+ * ---- The composer (spec §5's fourth kind of thing) ----
+ *
+ * Numbers verified against board 1PH-0 (get_jsx/get_node_info, nodes 1S7-0 the row, 1S8-0 the
+ * field, 1SA-0 the label). `#zoom-composer` is a permanent SIBLING of `#zoom-convo-body`, not a
+ * child of it -- `renderConversation` replaces the body's children on every commit, and a draft
+ * living in there would be destroyed by a peer's reply landing mid-keystroke (main.ts's own
+ * comment at the split). Both sit inside `#zoom-conversation`, so the row inherits that element's
+ * 32px 56px 36px padding for free and owns no horizontal inset of its own.
+ */
+.zoom-composer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+/*
+ * THE SHEET. Board 2B8-0's own numbers (get_jsx against node 2CW-0): --paper-soft, a 1px --hairline
+ * border, --radius-sheet, 9px/11px padding, an 8px column gap between the field and the bar.
+ *
+ * `position: relative` is load-bearing and is the ONE geometric claim this file makes: the `@` menu
+ * is absolutely positioned against this box. It is deliberately not `fixed` and deliberately not
+ * measured against the viewport by JS -- the composer's container is becoming sticky, and a menu
+ * pinned to the page would part company with the field the moment it moved.
+ */
+.zoom-composer-box {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  padding: 9px 11px;
+  background: var(--paper-soft);
+}
+
+.zoom-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--action) 45%, transparent);
+}
+
+.zoom-composer-input {
+  box-sizing: border-box;
+  min-height: 22px;
+  color: var(--ink);
+  font: 14px/22px var(--font-talk);
+  outline: none;
+  overflow-wrap: anywhere;
+  /*
+   * A CONTENTEDITABLE EATS SPACES WITHOUT THIS. The default `white-space: normal` collapses runs
+   * of whitespace, and the editor renders each styled run as its own inline node -- so a space
+   * typed between two words lands in a text node of its own, between elements, and collapses to
+   * nothing. Typing "A reply from inside" produced "Areplyfrominside" in the record.
+   *
+   * jsdom does not implement whitespace collapsing, so 258 green unit tests could not see this and
+   * an e2e against a real browser found it on the first run. Do not replace this with `pre`: that
+   * would stop the field wrapping at all.
+   */
+  white-space: pre-wrap;
+}
+
+/*
+ * A CONTENTEDITABLE HAS NO `::placeholder`, so the resting sentence is content on an attribute
+ * `composer.ts` maintains -- and it is keyed on `data-empty`, which is computed from the DRAFT
+ * BLOCKS (`draftIsEmpty`), never from `textContent`. That distinction is the whole reason the
+ * attribute exists rather than an `:empty` selector: a draft holding one mention and no prose has
+ * empty text, and an `:empty` rule would print "Reply…" straight through the reader's own writing.
+ */
+/*
+ * OUT OF FLOW, OR IT TAKES A LINE OF ITS OWN. The draft's content is a `<p>` -- a block -- so a
+ * static `::before` cannot sit beside it: it generates an anonymous block above, and the caret
+ * gets pushed onto a second line with "Reply…" stranded above it. The empty field renders two
+ * lines tall and looks like it already holds something.
+ *
+ * `position: absolute` against the field takes the placeholder out of flow entirely, so the caret
+ * rests on the first line where the reader's first character will land. `inset-inline-start: 0`
+ * rather than `left`, because the field inherits the document's direction.
+ */
+.zoom-composer-input { position: relative; }
+
+.zoom-composer-input[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.zoom-composer-input p { margin: 0; }
+
+.zoom-composer-input a {
+  color: var(--action);
+  text-decoration: underline 1px;
+  text-underline-position: from-font;
+}
+
+/* ---- the bar: B I link @ … Enter to send (board 2B8-0, node 2CY-0) ---- */
+
+.zoom-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.zoom-composer-mark {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: var(--radius-sheet);
+  padding: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: 12.5px/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-composer-mark[data-mark="bold"] { font-weight: 700; }
+.zoom-composer-mark[data-mark="italic"] { font-style: italic; }
+.zoom-composer-mark[data-mark="link"] {
+  text-decoration: underline 1px;
+  text-underline-position: from-font;
+}
+
+/*
+ * ON IS --ink, NOT A FILL. The bar sits on a --paper-soft sheet a few pixels from the prose; a
+ * pressed button wearing a background would be the loudest thing on a page whose whole argument is
+ * that nothing competes with the text. Ink weight is enough to read as "this word is bold".
+ */
+.zoom-composer-mark[data-on="true"] { color: var(--ink-strong); }
+
+.zoom-composer-mark:hover { color: var(--ink); }
+
+.zoom-composer-mark:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-composer-spacer { flex: 1 1 0%; }
+
+.zoom-composer-hint {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
+/*
+ * THE URL FIELD, and it lives IN the bar rather than floating over the text. Revealed only by the
+ * link button, over a selection that exists -- a link with nothing to wrap is refused rather than
+ * asked about.
+ */
+.zoom-composer-url {
+  flex: 1 1 0%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  /* --radius-paper is 0px, and naming it is how the contract's "every radius is a token" rule
+     stays a rule rather than a rule with one literal exception. */
+  border-radius: var(--radius-paper);
+  padding: 0 2px;
+  background: none;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+/* ---- the @ menu ---- */
+
+.zoom-mention-menu {
+  position: absolute;
+  z-index: 3;
+  left: 11px;
+  min-width: 180px;
+  max-width: 320px;
+  max-height: 220px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  padding: 4px;
+  background: var(--paper-raised);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+/*
+ * ABOVE OR BELOW, decided by `menuPlacement` -- the same arithmetic the classic surface uses. The
+ * attribute is the only thing this file reads; the choice is made in TypeScript against a measured
+ * viewport, because CSS cannot see how much room is left below the field.
+ */
+.zoom-mention-menu[data-place="above"] { bottom: calc(100% + 4px); }
+.zoom-mention-menu[data-place="below"] { top: calc(100% + 4px); }
+
+.zoom-mention-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--radius-sheet);
+  padding: 4px 6px;
+  background: none;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+  text-align: left;
+  cursor: pointer;
+}
+
+.zoom-mention-row[data-active] { background: color-mix(in srgb, var(--action) 12%, transparent); }
+
+.zoom-mention-disc {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  color: var(--ink-muted);
+  font: var(--size-kicker)/1 var(--font-talk);
+}
+
+/* PRESENT IS A FACT THE ROSTER REPORTS, and --identity is the hue this page already spends on it. */
+.zoom-mention-disc[data-present] {
+  border-color: color-mix(in srgb, var(--identity) 55%, transparent);
+  color: var(--identity);
+}
+
+.zoom-mention-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * `.zoom-composer-owed` STOOD HERE and went with its element (board 2B8-0). The obligation label
+ * is `.zoom-foot-owed` now, on the row that also carries Resolve -- see "Level 2's chrome" at the
+ * end of this file. The W9 clause it carried ("only a fact about the record may wear this hue")
+ * moved with it, because it is a rule about the hue and not about the row.
+ */
+
+/* ==== Level 2's chrome: the way back, the act, and the foot (board 2B8-0) ==================== */
+/*
+ * ONE BLOCK, DELIBERATELY. Four things arrive together here -- a way back in the gutter, `Reply`
+ * beside the reply door, Resolve on the row that states the debt, and a foot that pins -- and they
+ * are one design: the level's own furniture, at its edges, around a column that does not move.
+ * Written as one region so it reads as one and merges as one.
+ */
+
+/*
+ * THE POSITIONING GROUND FOR THE GUTTER, and the reason the bottom padding leaves.
+ *
+ * `padding-bottom` moved into `#zoom-level-foot` below, because `position: sticky; bottom: 0`
+ * unsticks at its CONTAINING BLOCK's edge -- 36px of padding beneath the foot would let it lift
+ * off the bottom of the window 36px before the turns ran out. `#zoom-page` already carries 44px
+ * under this, so nothing is lost at Level 1, which has no foot.
+ */
+#zoom-conversation {
+  position: relative;
+  padding-bottom: 0;
+}
+
+/*
+ * ---- The way back, in the gutter ----
+ *
+ * OUT OF THE COLUMN AND INTO THE SPACE THE MARGIN LEFT (spec §3). `right: calc(100% - 56px)` puts
+ * this element's right edge on the reading column's own left edge -- 56px is `#zoom-conversation`'s
+ * inline padding, so the control lines up with the TEXT rather than with the box around it. The
+ * board draws a 300px gutter with a 20px gap; both are here, and `width: min(...)` is what keeps a
+ * narrow window from growing a horizontal scrollbar out of a control that has nowhere to go.
+ *
+ * `pointer-events` IS NOT DECORATION HERE. The wrapper spans the whole height of the level so the
+ * button inside it can be sticky; left clickable it would swallow every click in the left half of
+ * the page, including the sidebar's own edge.
+ */
+#zoom-back {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(100% - 56px);
+  width: min(300px, 34vw);
+  box-sizing: border-box;
+  display: flex;
+  justify-content: flex-end;
+  /*
+   * `flex-start` IS LOAD-BEARING, AND ITS ABSENCE WAS INVISIBLE. This wrapper spans the whole
+   * height of the level so the button inside it can be sticky -- and a flex container's default
+   * `align-items: stretch` therefore made the button 2486px tall (measured, 2026-09-10). It was
+   * `visible`, at full opacity, in the right column, and `elementFromPoint` found it: everything a
+   * probe asks was correct. Its own `align-items: center` then centred the words halfway down
+   * those 2486 pixels, roughly 1300px below the fold, and the gutter looked simply empty.
+   *
+   * 44px is where the passage's first line sits (32px of `#zoom-conversation` padding plus the
+   * pinned header's own 12), less the button's 5px, so the two read as one line.
+   */
+  align-items: flex-start;
+  /*
+   * ALIGNED WITH THE FIRST THING IN THE COLUMN, WHICH IS NOT THE SAME THING AT EVERY LEVEL. At
+   * Levels 1 and 2 that is the pinned passage, which adds 12px of its own above a 27px line; at
+   * Level 3 the header is cleared (board 22W-0: "nothing above the head but the crumb") and the
+   * first thing is a turn's 16px name. 27px centres the control on the latter; the `:has` below
+   * adds the difference back when the header is standing. Measured, not guessed.
+   */
+  padding: 27px 20px 0 0;
+  pointer-events: none;
+}
+
+#zoom-conversation:has(> #zoom-passage:not([hidden])) #zoom-back { padding-top: 44px; }
+
+#zoom-back[hidden] { display: none; }
+
+/*
+ * `top: 65px` is the pinned passage's own 53px plus the 12px it holds above itself, so the way back
+ * rests on the same line the passage does and stays there for the same reason: a route out of a
+ * level that scrolls away is a route the reader has to go looking for.
+ *
+ * Dressed as WORDS, like every other control on this page -- no fill, no border, no radius. The
+ * browser's focus ring goes with the border, so it is given back explicitly.
+ */
+.zoom-back {
+  position: sticky;
+  top: 65px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.zoom-back:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-back-arrow {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+}
+
+/*
+ * It names its DESTINATION, so the destination is the part that reads as text -- and the only part
+ * that gives way when there is not room. A block-anchored conversation's passage is a whole
+ * paragraph, so the parent segment of a BRANCH can be a sentence: measured on a real record it read
+ * "← Insulin is a peptide hormone produced by the beta cells of…" and ran clean out of the gutter.
+ * The arrow and the key hold their size; this shrinks and ellipses.
+ */
+.zoom-back-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-soft);
+  font: var(--size-ui)/16px var(--font-talk);
+}
+
+.zoom-back:hover .zoom-back-label { color: var(--ink); }
+
+/* `--font-address` is this page's grammar for a thing you type -- the same face handles and paths
+ * wear. A key is not a word, and it must not read as one. */
+.zoom-back-key {
+  flex: 0 0 auto;
+  padding-left: 4px;
+  color: var(--ink-muted);
+  font: 10px/12px var(--font-address);
+}
+
+/*
+ * ---- Two verbs on one row ----
+ *
+ * Row 3 of the turn's own grid, in the body's column, so the pair reads as part of the turn rather
+ * than as a row between turns -- exactly where the door alone used to sit, and its grid placement
+ * moved here from `.zoom-turn-replies` for that reason. 14px is the whole separation between an act
+ * and a door (board 2B8-0): no container, no rule, no second hue beyond the ones they already wear.
+ */
+.zoom-turn-actions {
+  grid-column: 2 / span 2;
+  grid-row: 3;
+  justify-self: start;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+/*
+ * `Reply` in identity, the door in muted ink (`.zoom-turn-replies`, above). That is the difference
+ * between them: identity names a thing you do to a person's turn, and the count is a count.
+ */
+.zoom-turn-reply {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--identity);
+  font: 11px/14px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-turn-reply:hover { text-decoration: underline; }
+
+.zoom-turn-reply:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/*
+ * ---- The foot pins ----
+ *
+ * SAME ARGUMENT AS THE HEADER, AT THE OTHER EDGE. On a long thread the two things that must never
+ * leave are what is being discussed and the way to answer it; `#zoom-passage` holds the first and
+ * this holds the second. `z-index: 20` matches it too -- above the turns, below the top bar.
+ *
+ * The negative inline margin takes the band to the reading column's edges, so a turn scrolling
+ * underneath disappears at a rule rather than at a ragged text edge. It is the mirror of the
+ * header's own full-width ground.
+ */
+#zoom-level-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  /*
+   * 18px above it, which is the distance the composer row carried before the foot existed. Zero
+   * put the band's rule hard against the last turn's own `Reply` -- seen on a real record at 1440
+   * (2026-09-10), the line passing within two pixels of the word.
+   */
+  margin: 18px -56px 0;
+  padding: 12px 56px 14px;
+  background: var(--paper);
+  border-top: 1px solid var(--hairline);
+}
+
+#zoom-level-foot[hidden] { display: none; }
+
+#zoom-composer[hidden],
+#zoom-foot-row[hidden] { display: none; }
+
+/*
+ * The row that states the debt, with the act at the other end of it. 8px above it is the gap the
+ * board draws between the field and this line -- close enough to read as one foot, far enough that
+ * the sentence is not part of the field.
+ */
+.zoom-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* The same dot as the top bar's, a Level 1 row's and the door's: --obligation, and silent. Its
+ * sentence is the words beside it, never inside it. */
+.zoom-foot-owed-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+}
+
+/*
+ * --obligation, and NEVER tied to whether a draft exists (W9 clause 3, carried here from
+ * `.zoom-composer-owed`): only `unansweredFor`'s "the last turn names you" -- a fact about the
+ * record -- may wear this hue. A draft is visible as the field's contents and nothing else.
+ */
+.zoom-foot-owed {
+  flex: 0 0 auto;
+  color: var(--obligation);
+  font: 600 var(--size-ui)/16px var(--font-talk);
+  white-space: nowrap;
+}
+
+/* The reason, at the debt's second level: quieter, and the first thing to be given up when the
+ * row runs out of width. */
+.zoom-foot-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ink-muted);
+  font: var(--size-ui)/16px var(--font-talk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * RESOLVE, AT THE FAR END. `margin-left: auto` is what puts it there, so the row needs no spacer
+ * element and the reason can take whatever width is left. Ink-soft, not identity and not
+ * obligation: it is an act on the conversation, not a person and not a debt.
+ */
+.zoom-foot-resolve {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--ink-soft);
+  font: var(--size-ui)/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-foot-resolve:hover { color: var(--ink); }
+
+
+/* =============================================================================================
+ * ===== MOTION (spec §11, board 2DQ-0) — ONE BLOCK, ON PURPOSE ================================
+ * =============================================================================================
+ *
+ * Every animated rule this page has lives between this banner and the end of the file, rather than
+ * beside the rule it moves. Two reasons, and the second is the durable one:
+ *
+ *   - §11 rules a CLOSED vocabulary: "Five transitions, three duration tokens and one easing.
+ *     Nothing else in the shell animates … a sixth transition is a spec change, not an
+ *     implementation detail." A vocabulary you can count is one you can keep. Scattered through
+ *     900 lines of dress, a sixth transition is an edit nobody reviews; gathered here, it is a
+ *     line someone has to add to a list that says how long the list is.
+ *   - Nothing here re-states an end state. Every rule below animates toward a value some rule
+ *     ABOVE already declares, which is what makes `prefers-reduced-motion` a one-line collapse in
+ *     tokens.css instead of a second copy of the design.
+ *
+ * WHAT IS NOT HERE: `--travel`, the passage moving between levels -- and it is absent for a reason
+ * that survives, rather than because it was unbuilt. The travel is a FLIP: it measures the mark
+ * before the paint and the header after it, and animates between two rects no stylesheet can know.
+ * It lives in `zoom/travel.ts` and reads `--travel` and `--ease` from this cascade, so the token
+ * still governs it and reduced motion still collapses it.
+ * ---------------------------------------------------------------------------------------------
+ */
+
+/* The document dims and HOLDS STILL (§11). Its hidden flag remains the destination's
+ * truth; this temporary paint layer is inert and removed at landing or interruption. */
+#editor[data-falling] {
+  display: block;
+  position: fixed;
+  left: var(--fall-left);
+  top: var(--fall-top);
+  width: var(--fall-width);
+  margin: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation: zoom-document-away var(--travel) var(--ease) backwards;
+}
+
+@keyframes zoom-document-away {
+  from { opacity: 1; }
+}
+
+/* Those words now belong to the flying header; leave their space in the outgoing prose. */
+#editor[data-falling] [data-lifted] { visibility: hidden; }
+
+/* A page arriving is one rise, with its existing layout intact. Fresh links carry no hook.
+ * The 60ms beat is a quarter of --travel, so reduced motion removes the wait as well.
+ * The rule draws on that same beat; neither animation leaves a transform behind. */
+[data-zoom-arrival] > #zoom-convo-body {
+  animation: zoom-turn-ink var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+
+[data-zoom-arrival] .zoom-convo-rule {
+  transform-origin: left;
+  animation: zoom-rule-draw var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+
+@keyframes zoom-rule-draw {
+  from { transform: scaleX(0); }
+}
+
+/*
+ * A TURN ARRIVING — `--settle`. "A turn that arrives while you are reading must not move what you
+ * are reading. Every existing turn keeps its exact position; the new one takes space at the foot
+ * by animating its own height from zero, then rises the last 6px and gains its ink."
+ *
+ * TWO ANIMATIONS, NOT ONE, AND THE SPLIT IS THE SENTENCE. `zoom-turn-grow` takes the space
+ * (60% of --settle); `zoom-turn-ink` then rises and inks into it (the remaining 40%, delayed by
+ * the first). One keyframe list with the ink held flat until 60% would say the same thing in a
+ * form that has to be re-derived every time --settle changes.
+ *
+ * NEITHER KEYFRAME LIST HAS A `to`. An implicit final keyframe means "whatever this element's own
+ * rules say" — so the height it grows into is its real content height, the top margin it grows
+ * into is whichever of `[data-run]`'s two values applies, and NOTHING here has an opinion about
+ * any of them. That is what keeps this block from being a second, drifting copy of the dress above.
+ *
+ * `backwards`, NOT `both`, AND THE BROWSER GATE IS WHAT SETTLED IT. `backwards` covers the ink's
+ * delay (without it the turn would ink in at full opacity and only THEN drop back to fade); a
+ * `forwards` half would additionally hold the finished animation's values on the element for the
+ * rest of its life, which leaves an arrived turn computing `transform: matrix(1, 0, 0, 1, 0, 0)`
+ * where an ordinary turn computes `none` — an identity matrix, but a stacking context and a
+ * containing block all the same. §11's requirement is that end states are unchanged; a turn that
+ * arrived must be indistinguishable from one that was always there, and under `both` it was not.
+ * Measured, not reasoned: `motion.test.ts` read `matrix(1, 0, 0, 1, 0, 0)` where it expected `none`.
+ *
+ * `interpolate-size: allow-keywords` is what makes `block-size: 0` -> `auto` a real interpolation
+ * rather than a discrete jump at the halfway point. Scoped to the arriving turn rather than set on
+ * `:root`, because it changes how EVERY keyword size on an element interpolates and this is the
+ * only element on the page that needs it.
+ *
+ * `data-arrived` is written by `conversation/view.ts` before insertion, on a turn that is new to a
+ * page the reader already had open — never on first paint, never on a level change, and never on a
+ * turn you posted yourself. Those three exclusions are logic, not dress; the gates are in
+ * `conversation/view.test.ts`.
+ */
+.zoom-turn[data-arrived] {
+  interpolate-size: allow-keywords;
+  animation:
+    zoom-turn-grow calc(var(--settle) * 0.6) var(--ease) backwards,
+    zoom-turn-ink calc(var(--settle) * 0.4) var(--ease) calc(var(--settle) * 0.6) backwards;
+}
+
+@keyframes zoom-turn-grow {
+  from {
+    block-size: 0;
+    /* The run margin (22px or 10px) is part of the space the turn takes, so it is part of the
+     * space the turn grows into. Left alone it would appear at full size on frame one — a 22px
+     * jolt underneath a box that then grows into it. */
+    margin-block-start: 0;
+  }
+}
+
+@keyframes zoom-turn-ink {
+  from {
+    opacity: 0;
+    /* "then rises the last 6px". Six, from the spec, and the only literal length in this block. */
+    transform: translateY(6px);
+  }
+}
+
+/*
+ * THE DOOR — `--tint`, OPACITY ONLY. "It never slides; a door that moves toward the passage is
+ * competing with the passage for attention." No transform here, and that absence is the rule.
+ *
+ * The door is raised and lowered by `door.ts` setting `box.hidden`, and `[hidden]` is
+ * `display: none` — a discrete property, which normally means nothing can fade. `transition-
+ * behavior: allow-discrete` plus `@starting-style` is what lets the box keep its layout for the
+ * length of the fade and only then leave: on the way in, `display` flips at once and opacity runs
+ * from the starting style; on the way out, `display` holds until the opacity transition ends.
+ *
+ * `door.ts` is untouched by this. `isOpen()` still reads `box.hidden`, which is still the truth
+ * about whether the door is up — the fade is 90ms of paint on either side of that fact, not a
+ * second state for anything to consult.
+ */
+.zoom-door {
+  opacity: 1;
+  transition: opacity var(--tint) var(--ease), display var(--tint) allow-discrete;
+}
+
+.zoom-door[hidden] { opacity: 0; }
+
+@starting-style {
+  .zoom-door:not([hidden]) { opacity: 0; }
+}
+
+/*
+ * THE GROUND — `--tint`. "The ground behind a selected passage lights on the same 90ms."
+ *
+ * `background-color`, not `background`: the shorthand carries `background-image` and friends, and
+ * naming the one property that actually differs between the three ground rules above keeps this
+ * from quietly animating anything else if one of them ever grows a gradient.
+ *
+ * This transitions the DEEPENING, not the first paint. `marks.ts` builds these spans fresh on the
+ * commit that creates a mark, and a brand-new element has no previous value to travel from —
+ * correct, and the same reason a turn's arrival needed logic rather than CSS. What DOES travel is
+ * `data-door-open` and `data-margin-owed` being written to and deleted from a span already
+ * standing there, which is every case a reader can actually watch.
+ */
+#editor .zthread[data-conversation] {
+  transition: background-color var(--tint) var(--ease);
+}

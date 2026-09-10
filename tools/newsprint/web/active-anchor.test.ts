@@ -39,7 +39,10 @@ const twoThreads = () => {
 };
 
 /** The assembly, plus the two doors the Comments root and the inline anchors both go through. */
-const mounted = (over: { readonly onOpen?: (handle: string) => void } = {}) => {
+const mounted = (over: {
+  readonly onOpen?: (handle: string) => void;
+  readonly activeAnchor?: boolean;
+} = {}) => {
   const editorHost = document.createElement("div");
   document.body.append(editorHost);
   let openThread: ((handle: string) => void) | null = null;
@@ -52,10 +55,17 @@ const mounted = (over: { readonly onOpen?: (handle: string) => void } = {}) => {
     registerOpenThread: (open) => { openThread = open; },
     registerCloseThread: (close) => { closeThread = close; },
     ...(over.onOpen === undefined ? {} : { onOpen: over.onOpen }),
+    ...(over.activeAnchor === undefined ? {} : { activeAnchor: over.activeAnchor }),
   });
   const active = () => [...editorHost.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`)];
+  /** Click a thread's anchor in the prose, the way a reader does. */
+  const clickAnchor = (handle: string): void => {
+    const anchor = editorHost.querySelector(selectorFor(handle));
+    if (anchor === null) throw new Error(`no anchor in the prose for ${handle}`);
+    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  };
   return {
-    ed, editorHost, first, second, active,
+    ed, editorHost, first, second, active, clickAnchor,
     open: (handle: string) => openThread!(handle),
     close: () => closeThread!(),
     teardown: () => { ed.destroy(); editorHost.remove(); },
@@ -127,6 +137,54 @@ test("opening a thread tells the caller, so one path serves every opener", () =>
     m.open(m.first);
     expect(opened).toEqual([m.first]);
     expect(m.active().length).toBeGreaterThan(0);
+  } finally {
+    m.teardown();
+  }
+});
+
+// THE SURFACE OPT-OUT (defect found by looking at the live reading page, 2026-09-09).
+//
+// Board PK-0 rules what this wash MEANS: "the thread's card is open, hovered, or focused in the
+// margin". The zoom page has no margin and no cards, so on that surface the wash asserts something
+// with no referent. It could never fire there before 0.91.0 -- a click on marked text zoomed away
+// in the same tick, hiding the washed anchor before the frame painted -- so making marks editable
+// did not add a listener, it made an old one visible.
+//
+// THE OPT-OUT IS AT THE ATTACH SITE and defaults to ON, so the classic page is untouched by
+// construction: `undefined` behaves exactly like `true`, which is every test above this line,
+// unchanged and still passing with no override. Same shape as `mountShellLinks`'s `anchorPreview`.
+test("a click on an anchor lights it: the classic default, with no option passed", () => {
+  const m = mounted();
+  try {
+    m.clickAnchor(m.first);
+    const marked = m.active();
+    expect(marked.length, "the classic shell still lights the anchor it was clicked on")
+      .toBeGreaterThan(0);
+    for (const el of marked) expect(el.matches(selectorFor(m.first))).toBe(true);
+  } finally {
+    m.teardown();
+  }
+});
+
+test("activeAnchor: false leaves a clicked anchor unwashed -- no listener is even attached", () => {
+  const m = mounted({ activeAnchor: false });
+  try {
+    m.clickAnchor(m.first);
+    expect(m.active(), "a surface with no cards must not claim a card is open").toHaveLength(0);
+  } finally {
+    m.teardown();
+  }
+});
+
+// THE OTHER DOOR INTO THE SAME STATE. `registerOpenThread` sets `activeHandle` without going
+// through the click listener at all, so an opt-out that only skipped the listener would still
+// wash the prose for any caller that registered an opener. The zoom page registers none today --
+// which is exactly why this would go unnoticed until one did.
+test("activeAnchor: false paints nothing even when a thread is opened through the registered door", () => {
+  const m = mounted({ activeAnchor: false });
+  try {
+    m.open(m.first);
+    expect(m.active()).toHaveLength(0);
   } finally {
     m.teardown();
   }

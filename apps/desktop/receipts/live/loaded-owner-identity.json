@@ -1,0 +1,12 @@
+{
+  "protocol": 5,
+  "version": "0.86.3",
+  "seat": "julian",
+  "pid": 54706,
+  "epoch": "88b664b3-3008-452d-a35a-1cc5f4ca9aed",
+  "build": "66ac5bd3",
+  "latency_seconds": 0.082379667,
+  "root_count": 4,
+  "document_count": 43,
+  "root_failures": 0
+}

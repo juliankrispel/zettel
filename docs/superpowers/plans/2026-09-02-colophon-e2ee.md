@@ -1,6 +1,52 @@
 # Colophon E2EE — Sealed Records Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+## Completion record — 2026-09-10
+
+Resumed on `codex/e2ee-completion` in `.worktrees/e2ee-completion`, preserving `cc/e2ee`
+and its uncommitted task 11 files. Tasks 1–10 were already committed; task 11 was recovered
+in `430f3f59`. The remaining implementation is complete, including integration with main's
+new post/suggestion tools, host dispatch and state sweeper, default shell, and zoom surface.
+
+| Tasks | Result |
+| --- | --- |
+| 1–10 | Existing envelope, vectors, epoch fold, keystore, readers and write doors retained and regression-tested |
+| 11 | Box-bearing joins and countersigning recovered; proof now binds the box against relay substitution |
+| 12 | Protocol 6, regime metadata, host-unsealed HTTP readings and mention routing |
+| 13 | Sealed label and named absences on all three browser surfaces; grants reveal placeholders without duplicate log entries |
+| 14 | MCP regime/tips/heal-debt reading and encrypted writes through current-main post/suggestion tools |
+| 15 | Real relay privacy/tamper/restart tests, concurrent revokes, grant/revoke recovery and duplicate heals |
+| 16 | ADR 028, ADR 027 and sync amendments, help, changelog and version; verification below |
+
+Implementation adjustments:
+
+- One injected `readView(dir)` snapshot supplies base and transactions, replacing the proposed
+  per-file callbacks so a document read does not repeatedly traverse its directory. Local SSE
+  carries names, not payload bytes; catch-up reads return the unsealed views.
+- Join proofs bind `secret`, signing key, and box key. Keeping the original signing-key-only
+  proof would let a relay substitute its own box and receive readable history. Older clear
+  claims without a box retain their previous proof.
+- Durable and browser reads share a bounded 4,096-entry decryption cache. The bound prevents
+  unbounded plaintext retention; an evicted entry can be decrypted again.
+- The historical checklist below is the original execution recipe, not a claim that this
+  session performed every original red-first or mutation step. The implementation and current
+  runnable gates are the completion evidence. No lifecycle session or unsolicited document
+  reply was started for this chat assignment.
+
+Verification in this worktree (workspace package realpaths checked):
+
+- Full CLI suite: **1,478 passed**.
+- Core/UI Vitest suite: **3,818 passed, 6 skipped, 1 failed**. The table-focus assertion at
+  `web/.shell/block-menu.test.ts:280` also fails on main, confirmed with the unchanged test.
+- Browser E2EE: default shell, zoom and legacy each pass initial reading, typing, MCP live
+  arrival, sealed disk bytes, regime label and absence of browser exceptions.
+- Additional focused UI checks: **116 passed**, including browser-safe crypto module loading
+  and the unreadable Changes row.
+- Host event checks: **35 passed**, including mention routing from a decrypted view.
+- Final key/view/invite/help/version checks: **58 passed**.
+- `node scripts/typecheck-all.mjs`: clean. `node build.mjs` in `tools/zettel-cli`: clean,
+  including all browser bundles. No new dependencies.
+
+---
 
 **Goal:** Signed records whose operations travel and rest as ciphertext, readable only by members holding an epoch key, with revocation closing the future to the revoked seat.
 
@@ -1220,7 +1266,7 @@ Spec §5 (joins).
 
 - [ ] **Step 2: Run** — FAIL.
 
-- [ ] **Step 3: Implement**: `redeemPayload(blob, pubkey, box)` returns `{proof, seat, pubkey, box}` (proof stays over `pubkey` only, so old relays' stored joins are unaffected); the countersign requires `typeof body.box === "string"` on sealed records (a join without one is skipped with a warn line naming it) and calls `grantAtDoor(...)({record, seat: cls.founder, grantee: body.seat, key: body.pubkey, box: body.box})`.
+- [ ] **Step 3: Implement**: `redeemPayload(blob, pubkey, box)` returns `{proof, seat, pubkey, box}` (proof binds both keys; legacy clear claims without a box keep the two-field proof); the countersign requires `typeof body.box === "string"` on sealed records (a join without one is skipped with a warn line naming it) and calls `grantAtDoor(...)({record, seat: cls.founder, grantee: body.seat, key: body.pubkey, box: body.box})`.
 
 - [ ] **Step 4: Run** `sync-tracer.test.ts`, `invite.test.ts`, `mcp-tools.test.ts` → PASS.
 

@@ -1,0 +1,146 @@
+import { expect, test } from "vitest";
+import { apply, createAllocator, doc, marker, pid, text } from "@zettel/model";
+import { buildRecordThread, buildReplyRich, readThreads } from "@zettel/marginalia";
+import { registerCommentIsland } from "@zettel/island-comment";
+import type { ReplyBlock } from "@zettel/marginalia";
+import { replyBlocksToDoc } from "../../../reply-doc.ts";
+import { blocksFromDraft, composerOwed, draftIsEmpty } from "./compose.ts";
+
+registerCommentIsland();
+
+/**
+ * A draft editor's Doc, built from the blocks a reader would have produced by typing.
+ *
+ * `replyBlocksToDoc` is the same seeding function the composer uses to restore a stored draft, so
+ * these tests exercise the ROUND TRIP -- blocks in, Doc, blocks out -- rather than asserting
+ * against a hand-built Doc that only this file knows how to make.
+ */
+const draftOf = (...blocks: readonly Omit<ReplyBlock, "kind">[]) =>
+  replyBlocksToDoc(blocks.map((block) => ({ kind: "paragraph" as const, ...block })));
+
+test("blocksFromDraft reads one paragraph of plain prose back out", () => {
+  const [block] = blocksFromDraft(draftOf({ text: "hello there", marks: [] }), []);
+  expect(block!.text).toBe("hello there");
+  expect(block!.spans).toEqual([]);
+  expect(block!.kind).toBe("paragraph");
+});
+
+// THE WHOLE POINT OF THE SLICE, AS ONE ASSERTION. A textarea could carry "hello **there**"; only a
+// span reaches `buildReplyRich`'s `addMark`. If this comes back with asterisks in `text` and an
+// empty `spans`, the composer is drawing a bold button over a field that cannot be bold.
+test("blocksFromDraft carries bold and italic through as SPANS, not as punctuation in the text", () => {
+  const [block] = blocksFromDraft(draftOf({
+    text: "one two three",
+    marks: [{ type: "bold", from: 0, to: 3 }, { type: "italic", from: 4, to: 7 }],
+  }), []);
+  expect(block!.text, "no source punctuation anywhere in the text").toBe("one two three");
+  expect(block!.spans).toEqual(expect.arrayContaining([
+    { type: "bold", from: 0, to: 3 },
+    { type: "italic", from: 4, to: 7 },
+  ]));
+});
+
+// A LINK IS A SPAN WITH A VALUE, and the value is the half a mark-type-only reader loses. A span
+// list that carried `{type:"link"}` and dropped the URL would satisfy any assertion counting spans.
+test("blocksFromDraft carries a link's address, not just the fact of a link", () => {
+  const [block] = blocksFromDraft(draftOf({
+    text: "read the spec",
+    marks: [{ type: "link", from: 9, to: 13, value: "https://example.test/spec" }],
+  }), []);
+  expect(block!.spans).toEqual([
+    { type: "link", from: 9, to: 13, value: "https://example.test/spec" },
+  ]);
+});
+
+test("blocksFromDraft turns a known seat's @token into a mention object", () => {
+  const [block] = blocksFromDraft(draftOf({ text: "ping @nik please", marks: [] }), ["nik"]);
+  expect(block!.text).toBe("ping  please");
+  expect(block!.objects).toEqual([{ offset: 5, seat: "nik" }]);
+});
+
+test("blocksFromDraft leaves an unlisted @token as plain text", () => {
+  const [block] = blocksFromDraft(draftOf({ text: "email julian@example.com", marks: [] }), ["nik"]);
+  expect(block!.objects ?? []).toHaveLength(0);
+});
+
+// A MARK THAT OVERLAPS A MENTION SURVIVES THE REWRITE. `parseMentions` replaces `@nik` (four
+// characters) with one object position and remaps every span around it (`mentions.ts`'s
+// `mapOffset`). A composer that applied marks and mentions in the other order, or that rebuilt
+// blocks from scratch after tokenizing, would land this span on the wrong words silently.
+test("a bold span keeps covering its own words after a mention is minted out of the text", () => {
+  const [block] = blocksFromDraft(draftOf({
+    text: "hey @nik urgent please",
+    marks: [{ type: "bold", from: 9, to: 15 }],
+  }), ["nik"]);
+  expect(block!.text).toBe("hey  urgent please");
+  expect(block!.objects).toEqual([{ offset: 4, seat: "nik" }]);
+  // CONTENT SPACE IS CHARACTERS PLUS OBJECTS, and the span moved from 9 to 6 because four typed
+  // characters (`@nik`) became one object position. Spelling the reverse mapping out is the point:
+  // the object sits at content 4, so every content offset past it is one ahead of its plain-text
+  // index, and "urgent" at content [6,12) is `text.slice(5, 11)`.
+  expect(block!.text.slice(5, 11)).toBe("urgent");
+  expect(block!.spans).toEqual([{ type: "bold", from: 6, to: 12 }]);
+});
+
+// THE EMPTINESS TEST THAT `text.trim() === ""` GETS WRONG. After `parseMentions` lifts the token
+// out, a draft of exactly `@nik` has NO text at all -- so a text-only guard would silently refuse
+// to send the one reply whose entire content is a summons.
+test("a draft holding only a mention is not empty", () => {
+  const blocks = blocksFromDraft(draftOf({ text: "@nik", marks: [] }), ["nik"]);
+  expect(blocks[0]!.text).toBe("");
+  expect(draftIsEmpty(blocks)).toBe(false);
+});
+
+test("a draft holding only whitespace is empty", () => {
+  expect(draftIsEmpty(blocksFromDraft(draftOf({ text: "   ", marks: [] }), []))).toBe(true);
+});
+
+test("composerOwed is null before anyone has spoken", () => {
+  const nik = createAllocator("nik", 100);
+  let current = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+  const opened = buildRecordThread(current, nik.agent, nik);
+  current = apply(current, opened.txn);
+  expect(composerOwed(current, "julian", opened.handle, () => undefined)).toBeNull();
+});
+
+// THE PARTICIPATION TRAP. `julian` never replies in this thread at all -- only nik does, twice --
+// so a future mention-only `unansweredFor` (page.ts:12-15) agrees with this test unchanged. The
+// point is the SECOND reply: the last turn names nobody, even though the first one did.
+test("composerOwed is null when the LAST turn does not mention self, even if an earlier one did", () => {
+  const nik = createAllocator("nik", 100);
+  let current = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+  const opened = buildRecordThread(current, nik.agent, nik);
+  current = apply(current, opened.txn);
+  current = apply(current, buildReplyRich(current, nik.agent, nik, opened.handle,
+    [{ text: "@julian a question for you", spans: [] }]));
+  current = apply(current, buildReplyRich(current, nik.agent, nik, opened.handle,
+    [{ text: "never mind, answered myself", spans: [] }]));
+  expect(composerOwed(current, "julian", opened.handle, () => undefined)).toBeNull();
+});
+
+test("composerOwed carries the reason sentence when the last turn names self", () => {
+  const nik = createAllocator("nik", 100);
+  let current = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+  const opened = buildRecordThread(current, nik.agent, nik);
+  current = apply(current, opened.txn);
+  current = apply(current, buildReplyRich(current, nik.agent, nik, opened.handle,
+    [{ text: "@julian what do you think?", spans: [] }]));
+  const lastHandle = readThreads(current).find((t) => t.handle === opened.handle)!.replies.at(-1)!.handle;
+  const now = 1_785_000_300_000;
+  const owed = composerOwed(
+    current, "julian", opened.handle,
+    (h) => (h === lastHandle ? now - 2 * 60 * 60 * 1000 : undefined),
+    now,
+  );
+  expect(owed).toEqual({ reason: "nik named you 2h ago" });
+});
+
+test("composerOwed is null for a thread that resolves to no row (unknown handle)", () => {
+  const nik = createAllocator("nik", 100);
+  let current = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+  const opened = buildRecordThread(current, nik.agent, nik);
+  current = apply(current, opened.txn);
+  current = apply(current, buildReplyRich(current, nik.agent, nik, opened.handle,
+    [{ text: "@julian ping", spans: [] }]));
+  expect(composerOwed(current, "julian", "999.bm9ib2R5", () => undefined)).toBeNull();
+});

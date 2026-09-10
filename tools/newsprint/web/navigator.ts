@@ -25,6 +25,9 @@ import { currentDocumentName } from "./documents.ts";
 
 export interface NavigatorOptions {
   readonly browser: Window;
+  /** Optional route adapter for a surface served somewhere other than `/<record>/`. */
+  readonly pathForRecord?: (name: string) => string;
+  readonly nameFromPath?: (pathname: string) => string | null;
   /** Which record is mounted right now. Read at pop time, never captured. */
   readonly mounted: () => string;
   /** Swap to `name`. Resolves once the new record is on screen. */
@@ -89,6 +92,7 @@ const fragmentOf = (browser: Window): string | null => {
 };
 
 export const createRecordNavigator = (options: NavigatorOptions): RecordNavigator => {
+  const nameFromPath = options.nameFromPath ?? currentDocumentName;
   /** How deep the entry the browser is standing on is. An entry with no depth is the floor. */
   const depthHere = (): number => {
     const state = options.browser.history.state as NavState | null;
@@ -141,14 +145,14 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     options.historyMoved();
     // WHICH RECORD THIS ENTRY IS, asked in the order of what can be trusted. The state is the
     // answer when it has one. When it does not -- an entry pushed before this page was loaded,
-    // or by a writer predating ruling R10 -- the URL is, because this page is served at
-    // `/<name>/` and the path IS the record. What must never happen is the third reading, "no
+    // or by a writer predating ruling R10 -- the URL is, because the surface's route adapter
+    // reads the record from its path. What must never happen is the third reading, "no
     // record in state means the record on screen": that one is silent, and it is wrong in both
     // directions at once (the swap that does not happen, and the fragment restored into the
     // record that did not move).
     const target = typeof state?.record === "string"
       ? state.record
-      : currentDocumentName(options.browser.location.pathname);
+      : nameFromPath(options.browser.location.pathname);
     // AN ENTRY THIS CANNOT ATTRIBUTE TO ANY RECORD. There is nothing to swap to -- and no ground
     // for a restore either: a fragment whose record is unknown could belong to any of them, and
     // `offset.agent-b64` will resolve against whatever is mounted and look right.
@@ -171,21 +175,19 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     // arm cannot survive a navigation.
     options.suppressNextHashChange(null);
     const url = new URL(options.browser.location.href);
-    // ONE PATH-BUILDER, NOT A SECOND COPY OF THE RULE. `hrefFor` is what the shelf rows and
-    // `main.ts`'s `baseForRecord` both build from; the hand-rolled join this replaced dropped
-    // `hrefFor`'s empty-segment filter, so the URL this pushed and the base the page then talked
-    // to disagreed for any name with an empty segment.
-    url.pathname = hrefFor(name, "");
+    // ONE PATH-BUILDER CHOSEN BY THE SURFACE. The legacy page uses `hrefFor`; the quiet shell's
+    // adapter keeps its reviewed record-root shape without forking this history state machine.
+    url.pathname = options.pathForRecord?.(name) ?? hrefFor(name, "");
     url.hash = "";
-    // NORMALISE ONCE, AND THE STAMP AND THE URL AGREE BY CONSTRUCTION. `hrefFor` above filters
-    // empty segments and `currentDocumentName` filters them again, so the round trip through the
-    // path is LOSSY for exactly the names this repo designs for: a shelf name that is an absolute
+    // NORMALISE ONCE, AND THE STAMP AND THE URL AGREE BY CONSTRUCTION. The paired path writer and
+    // reader above define that round trip, which is LOSSY for exactly the names this repo designs
+    // for: a shelf name that is an absolute
     // path (`candidatesFor`'s last-resort candidate, gated in backlinks-view.test.ts and
     // documents-pane.test.ts) goes in as `/a/m` and comes back as `a/m`.
     //
-    // The header of this file records the URL half of that bug being fixed by adopting `hrefFor`;
-    // the state stamp beside it was left raw, which is the same bug one line over. `main.ts`'s
-    // `mounted()` is `requireDocumentName(new URL(base).pathname)` -- i.e. the round trip -- so a
+    // The header of this file records the URL half of that bug being fixed by one path builder;
+    // the state stamp beside it was left raw, which is the same bug one line over. `mounted()`
+    // is the name returned by the surface's paired path reader -- i.e. the round trip -- so a
     // raw stamp never equals it: `target === options.mounted()` below takes the swap branch for a
     // record that is already mounted (so the fragment is never restored), and `goToRecord`'s own
     // `if (attentionRecord !== name) return;` fires on every navigation to such a record, leaving
@@ -197,7 +199,7 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     // normal form -- a name whose every segment is empty, which `hrefFor` collapses to `/`. That
     // record cannot be opened at all (`requireDocumentName` refuses the path), so the entry is
     // dead either way and keeping what the reader asked for is the more honest label on it.
-    const record = currentDocumentName(url.pathname) ?? name;
+    const record = nameFromPath(url.pathname) ?? name;
     // `?as=` rides along untouched: this page refuses a URL with no seat, so a pushed URL that
     // dropped it would be a link to a refusal.
     options.browser.history.pushState(

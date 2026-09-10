@@ -517,6 +517,23 @@ test("GET /events?since drains missed txn and mention frames by event sequence",
   catchup.close();
 });
 
+test("sealed event routing derives mentions from the host view while disk stays opaque", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { readView: (dir) => ({
+    baseJson: BASE_JSON,
+    txns: readdirSync(join(dir, "txns")).map((name) => ({ name, json: mentionBytes("julian", "cc/probe") })),
+  }) });
+  const watcher = await openEvents("cc/probe");
+  t.after(watcher.close);
+  const response = await fetch(`${base}/txn?name=julian.0-1.json`, {
+    method: "POST", body: '{"agent":"julian","enc":"opaque"}',
+  });
+  assert.equal(response.status, 201);
+  await until(() => watcher.mentions.length === 1);
+  assert.equal((watcher.mentions[0] as { to: string }).to, "cc/probe");
+  assert.doesNotMatch(readFileSync(join(docDir, "txns/julian.0-1.json"), "utf8"), /mention|cc\/probe/);
+});
+
 test("a mention subscribes its seated agent to every later reply in that thread", async (t) => {
   t.after(cleanup);
   await startWith({});

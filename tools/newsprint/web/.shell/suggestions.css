@@ -1,0 +1,96 @@
+/* Pending edits have one comparison, in the margin. The prose stays current. */
+#editor .suggestion-pending-insert { display: none; }
+#editor ins.zsuggest, #editor del.zsuggest {
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+}
+#editor .suggestion-landed { background-color: color-mix(in srgb, var(--highlight) 73%, transparent); }
+.suggestion-door {
+  display: block;
+  width: fit-content;
+  margin-top: 6px;
+  color: var(--identity);
+  font: 11px/16px var(--font-talk);
+  cursor: pointer;
+}
+.suggestion-door:focus-visible, .suggestion-original summary:focus-visible {
+  outline: 1px solid var(--identity);
+  outline-offset: 3px;
+}
+.suggestion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 10px 0 0 6px;
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--identity) 25%, transparent);
+  color: var(--ink);
+  font-family: var(--font-talk);
+  font-style: normal;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.suggestion-card p { margin: 0; }
+.suggestion-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.suggestion-status { color: var(--ink-muted); font-size: 10.5px; font-weight: 400; line-height: 14px; }
+.suggestion-proposed, .suggestion-original p {
+  font-family: var(--font-document);
+  font-size: 14px;
+  line-height: 22px;
+}
+.suggestion-original summary {
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--identity);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.suggestion-original p {
+  margin-top: 8px;
+  padding: 10px 11px;
+  border-radius: 2px;
+  background: var(--paper-soft);
+  color: var(--ink-soft);
+}
+.suggestion-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+.suggestion-action {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 3px;
+  font-family: var(--font-talk);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.suggestion-decision { color: var(--ink-soft); font-size: 11px; line-height: 16px; }
+.suggestion-decision.is-vanished, .suggestion-refusal { color: var(--warning); }
+.suggestion-refusal { font-size: 11px; line-height: 16px; }
+
+.suggestion-action.is-reject {
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.suggestion-history-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+  font-family: var(--font-talk);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+}

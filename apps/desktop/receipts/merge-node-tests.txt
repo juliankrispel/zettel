@@ -1,0 +1,376 @@
+TAP version 13
+# Subtest: old shell URLs redirect permanently without losing their suffix or seat
+ok 1 - old shell URLs redirect permanently without losing their suffix or seat
+  ---
+  duration_ms: 19.126958
+  type: 'test'
+  ...
+# Subtest: the shell page and every relative reference it declares are served with browser MIME types
+ok 2 - the shell page and every relative reference it declares are served with browser MIME types
+  ---
+  duration_ms: 12.300042
+  type: 'test'
+  ...
+# Subtest: default and legacy routes work for nested names without shadowing record routes
+ok 3 - default and legacy routes work for nested names without shadowing record routes
+  ---
+  duration_ms: 9.486458
+  type: 'test'
+  ...
+# Subtest: GET /<name>/ serves the editor page
+ok 4 - GET /<name>/ serves the editor page
+  ---
+  duration_ms: 3.982959
+  type: 'test'
+  ...
+# Subtest: EVERY relative reference the page makes resolves against its own document
+ok 5 - EVERY relative reference the page makes resolves against its own document
+  ---
+  duration_ms: 212.420541
+  type: 'test'
+  ...
+# Subtest: GET /<name> without the slash redirects to the form the page's own links need
+ok 6 - GET /<name> without the slash redirects to the form the page's own links need
+  ---
+  duration_ms: 2.494708
+  type: 'test'
+  ...
+# Subtest: two documents get the same shell page, and each resolves its own copy of it
+ok 7 - two documents get the same shell page, and each resolves its own copy of it
+  ---
+  duration_ms: 6.240375
+  type: 'test'
+  ...
+# Subtest: the legacy prefix preserves the page and every relative record or static path
+ok 8 - the legacy prefix preserves the page and every relative record or static path
+  ---
+  duration_ms: 198.30175
+  type: 'test'
+  ...
+# Subtest: a record's assets are served under its own name, and only its own
+ok 9 - a record's assets are served under its own name, and only its own
+  ---
+  duration_ms: 3.924625
+  type: 'test'
+  ...
+# Subtest: every kind of file the page can ask for arrives with the content type a browser needs
+ok 10 - every kind of file the page can ask for arrives with the content type a browser needs
+  ---
+  duration_ms: 6.483583
+  type: 'test'
+  ...
+# Subtest: a file the chrome does not have 404s rather than throwing
+ok 11 - a file the chrome does not have 404s rather than throwing
+  ---
+  duration_ms: 3.137584
+  type: 'test'
+  ...
+# Subtest: a static path cannot escape the chrome directory, and an asset path cannot escape its record
+ok 12 - a static path cannot escape the chrome directory, and an asset path cannot escape its record
+  ---
+  duration_ms: 3.21125
+  type: 'test'
+  ...
+# Subtest: the reading page keeps the record's endpoints and its own bundle
+ok 13 - the reading page keeps the record's endpoints and its own bundle
+  ---
+  duration_ms: 6.85875
+  type: 'test'
+  ...
+# Subtest: answers one state per record, and joins presence with the sweep
+ok 14 - answers one state per record, and joins presence with the sweep
+  ---
+  duration_ms: 293.421542
+  type: 'test'
+  ...
+# Subtest: a missing ?as= refuses with 400 -- guessing a seat would answer nobody's question
+ok 15 - a missing ?as= refuses with 400 -- guessing a seat would answer nobody's question
+  ---
+  duration_ms: 5.132584
+  type: 'test'
+  ...
+# Subtest: an empty ?as= is refused the same way as a missing one
+ok 16 - an empty ?as= is refused the same way as a missing one
+  ---
+  duration_ms: 2.459666
+  type: 'test'
+  ...
+# Subtest: a non-GET method is refused with 405
+ok 17 - a non-GET method is refused with 405
+  ---
+  duration_ms: 2.489542
+  type: 'test'
+  ...
+# Subtest: a failed sweep answers 503 with a sentence, never {states: []}
+ok 18 - a failed sweep answers 503 with a sentence, never {states: []}
+  ---
+  duration_ms: 568.194166
+  type: 'test'
+  ...
+# Subtest: the state sweeper is closed when the server closes
+ok 19 - the state sweeper is closed when the server closes
+  ---
+  duration_ms: 287.14325
+  type: 'test'
+  ...
+# Subtest: GET /.well-known/zettel names the protocol this build speaks and the documents on the shelf
+ok 20 - GET /.well-known/zettel names the protocol this build speaks and the documents on the shelf
+  ---
+  duration_ms: 17.8395
+  type: 'test'
+  ...
+# Subtest: a document cannot shadow the well-known route, and the route shadows no document
+ok 21 - a document cannot shadow the well-known route, and the route shadows no document
+  ---
+  duration_ms: 195.261083
+  type: 'test'
+  ...
+# Subtest: the well-known route answers even when the server is also serving the editor chrome
+ok 22 - the well-known route answers even when the server is also serving the editor chrome
+  ---
+  duration_ms: 5.911458
+  type: 'test'
+  ...
+# Subtest: identity reports the running version and re-reads the global seat
+ok 23 - identity reports the running version and re-reads the global seat
+  ---
+  duration_ms: 7.094292
+  type: 'test'
+  ...
+# Subtest: a handshake with a real zettel server returns its facts
+ok 24 - a handshake with a real zettel server returns its facts
+  ---
+  duration_ms: 17.880042
+  type: 'test'
+  ...
+# Subtest: a stranger's dev server is not-a-zettel-server, never unreachable
+ok 25 - a stranger's dev server is not-a-zettel-server, never unreachable
+  ---
+  duration_ms: 3.91875
+  type: 'test'
+  ...
+# Subtest: a body that parses but is missing a field is not-a-zettel-server, not a half-trusted fact
+ok 26 - a body that parses but is missing a field is not-a-zettel-server, not a half-trusted fact
+  ---
+  duration_ms: 11.113959
+  type: 'test'
+  ...
+# Subtest: handshake: build and startedAt ride along when the host says them, and are null when it does not
+ok 27 - handshake: build and startedAt ride along when the host says them, and are null when it does not
+  ---
+  duration_ms: 4.101292
+  type: 'test'
+  ...
+# Subtest: a non-200 from the well-known route is not-a-zettel-server
+ok 28 - a non-200 from the well-known route is not-a-zettel-server
+  ---
+  duration_ms: 1.161083
+  type: 'test'
+  ...
+# Subtest: a closed port is unreachable
+ok 29 - a closed port is unreachable
+  ---
+  duration_ms: 1.196875
+  type: 'test'
+  ...
+# Subtest: a socket that accepts and never answers times out as unreachable
+ok 30 - a socket that accepts and never answers times out as unreachable
+  ---
+  duration_ms: 250.901459
+  type: 'test'
+  ...
+# Subtest: a different protocol version refuses, naming both versions and a remedy
+ok 31 - a different protocol version refuses, naming both versions and a remedy
+  ---
+  duration_ms: 1.503709
+  type: 'test'
+  ...
+# Subtest: a mismatch is decided by the protocol number alone, even when the rest of the body is unrecognisable
+ok 32 - a mismatch is decided by the protocol number alone, even when the rest of the body is unrecognisable
+  ---
+  duration_ms: 0.863292
+  type: 'test'
+  ...
+# Subtest: the refusal names which side to act on
+ok 33 - the refusal names which side to act on
+  ---
+  duration_ms: 0.381708
+  type: 'test'
+  ...
+# Subtest: additive desktop facts distinguish an absent seat from null and reject malformed fields
+ok 34 - additive desktop facts distinguish an absent seat from null and reject malformed fields
+  ---
+  duration_ms: 4.181
+  type: 'test'
+  ...
+# Subtest: the first level-one heading is the document title
+ok 35 - the first level-one heading is the document title
+  ---
+  duration_ms: 2.017208
+  type: 'test'
+  ...
+# Subtest: rule 1: seats connected now outrank every other rule
+ok 36 - rule 1: seats connected now outrank every other rule
+  ---
+  duration_ms: 1.516125
+  type: 'test'
+  ...
+# Subtest: rule 2: owed threads name the counterpart and count the rest
+ok 37 - rule 2: owed threads name the counterpart and count the rest
+  ---
+  duration_ms: 0.083041
+  type: 'test'
+  ...
+# Subtest: rule 4: open threads owed by nobody here
+ok 38 - rule 4: open threads owed by nobody here
+  ---
+  duration_ms: 0.047291
+  type: 'test'
+  ...
+# Subtest: rule 5: quiet since, only past the seven-day line
+ok 39 - rule 5: quiet since, only past the seven-day line
+  ---
+  duration_ms: 0.057666
+  type: 'test'
+  ...
+# Subtest: rule 6: a young quiet record has no line at all
+ok 40 - rule 6: a young quiet record has no line at all
+  ---
+  duration_ms: 0.048708
+  type: 'test'
+  ...
+# Subtest: rule 5 needs an observation; without one the record is silent, never quiet
+ok 41 - rule 5 needs an observation; without one the record is silent, never quiet
+  ---
+  duration_ms: 0.0715
+  type: 'test'
+  ...
+# Subtest: an unreadable record reports unknown, never quiet
+ok 42 - an unreadable record reports unknown, never quiet
+  ---
+  duration_ms: 0.042167
+  type: 'test'
+  ...
+# Subtest: an owed count with no counterpart is unknown, never open
+ok 43 - an owed count with no counterpart is unknown, never open
+  ---
+  duration_ms: 0.145625
+  type: 'test'
+  ...
+# Subtest: presence outranks an unreadable record
+ok 44 - presence outranks an unreadable record
+  ---
+  duration_ms: 0.234959
+  type: 'test'
+  ...
+# Subtest: there is no unread rule, and no input that could fake one
+ok 45 - there is no unread rule, and no input that could fake one
+  ---
+  duration_ms: 0.04025
+  type: 'test'
+  ...
+# Subtest: debt survives presence on the real shelf route, without changing the band
+ok 46 - debt survives presence on the real shelf route, without changing the band
+  ---
+  duration_ms: 239.893208
+  type: 'test'
+  ...
+# Subtest: --version answers with a build, and is NOT the front page
+ok 47 - --version answers with a build, and is NOT the front page
+  ---
+  duration_ms: 253.591625
+  type: 'test'
+  ...
+# Subtest: -v is the same question
+ok 48 - -v is the same question
+  ---
+  duration_ms: 465.550791
+  type: 'test'
+  ...
+# Subtest: versionLine names `source` when there is no build to name
+ok 49 - versionLine names `source` when there is no build to name
+  ---
+  duration_ms: 0.152
+  type: 'test'
+  ...
+# Subtest: source mode warns about nothing — there is no build to be stale
+ok 50 - source mode warns about nothing — there is no build to be stale
+  ---
+  duration_ms: 0.111084
+  type: 'test'
+  ...
+# Subtest: a real verb prints no staleness line on stdout, ever
+ok 51 - a real verb prints no staleness line on stdout, ever
+  ---
+  duration_ms: 500.407458
+  type: 'test'
+  ...
+# Subtest: outside any checkout there is nothing to be behind
+ok 52 - outside any checkout there is nothing to be behind
+  ---
+  duration_ms: 15.381083
+  type: 'test'
+  ...
+# Subtest: a checkout that is not Zettel's own source says nothing, however unfamiliar the build
+ok 53 - a checkout that is not Zettel's own source says nothing, however unfamiliar the build
+  ---
+  duration_ms: 127.795458
+  type: 'test'
+  ...
+# Subtest: a build from a commit this checkout has never seen is named as unrelated, not as behind
+ok 54 - a build from a commit this checkout has never seen is named as unrelated, not as behind
+  ---
+  duration_ms: 196.223083
+  type: 'test'
+  ...
+# Subtest: a build level with the checkout says nothing at all
+ok 55 - a build level with the checkout says nothing at all
+  ---
+  duration_ms: 206.027
+  type: 'test'
+  ...
+# Subtest: commits touching tools/ or packages/ count as behind; commits elsewhere do not
+ok 56 - commits touching tools/ or packages/ count as behind; commits elsewhere do not
+  ---
+  duration_ms: 500.523292
+  type: 'test'
+  ...
+# Subtest: a dirty build says so even when it is level with the checkout
+ok 57 - a dirty build says so even when it is level with the checkout
+  ---
+  duration_ms: 215.004292
+  type: 'test'
+  ...
+# Subtest: a tree dirty with only records is NOT a dirty build
+ok 58 - a tree dirty with only records is NOT a dirty build
+  ---
+  duration_ms: 300.434542
+  type: 'test'
+  ...
+# Subtest: the newest changelog entry is the version being shipped
+ok 59 - the newest changelog entry is the version being shipped
+  ---
+  duration_ms: 1.450625
+  type: 'test'
+  ...
+# Subtest: that entry actually says something
+ok 60 - that entry actually says something
+  ---
+  duration_ms: 0.251125
+  type: 'test'
+  ...
+# Subtest: --version reports the same version the manifest declares
+ok 61 - --version reports the same version the manifest declares
+  ---
+  duration_ms: 234.897625
+  type: 'test'
+  ...
+1..61
+# tests 61
+# suites 0
+# pass 61
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 6633.430417

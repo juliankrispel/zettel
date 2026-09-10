@@ -30,18 +30,25 @@
 // indefinitely, for as long as two seats stay active, rather than once per server lifetime. This
 // repository routinely has a human seat and one or more agent seats live at once, and unlike the
 // link sweeper (a rare verb) this one is spawned by the front door and polled continuously.
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { defaultKeysRoot } from "./keystore.ts";
 import { readRecord } from "./read-record.ts";
-import { conversationOf, type RecordConversation, type UnreadableRecord } from "./shelf-state.ts";
+import { landedStateOf } from "./landed-state.ts";
+import { conversationOf, titleOf, type RecordConversation, type RecordTitle, type UnreadableRecord } from "./shelf-state.ts";
 
 /** One question: which records, for whom. Paths, because a name is a fact about a shelf. */
-export interface StateRequest {
+interface ConversationRequest {
   readonly id: number;
   readonly paths: readonly string[];
   readonly viewer: string;
 }
+
+interface TitleRequest {
+  readonly id: number;
+  readonly paths: readonly string[];
+  readonly titles: true;
+}
+
+export type StateRequest = ConversationRequest | TitleRequest;
 
 export interface StateReply {
   readonly id: number;
@@ -50,6 +57,15 @@ export interface StateReply {
   /** How many records this call actually replayed, cache misses only. The cost gate reads it. */
   readonly replays: number;
 }
+
+export interface TitleReply {
+  readonly id: number;
+  /** One entry per path asked about, in the same order. Never short, never reordered. */
+  readonly titles: readonly RecordTitle[];
+  readonly replays: number;
+}
+
+export type SweeperReply = StateReply | TitleReply;
 
 // NOTHING BUT TYPES IS EXPORTED ABOVE THIS LINE, and nothing but types may be: everything below
 // runs at import, so a value exported from here would be a value nobody can import without
@@ -86,20 +102,6 @@ const KEYS_ROOT = defaultKeysRoot(process.env);
 // report ("an agent replied, you owe a turn"). Measured 2026-09-01: 27 of ~40 records on this
 // repository's own shelf have nested txn directories (`docs/roadmap.zettel`: 196 top-level
 // entries, 405 total). Still a cheap directory-entry count: no file contents, no parsing.
-const txnCount = (dir: string): number => {
-  const txnsDir = join(dir, "txns");
-  if (!existsSync(txnsDir)) return -1; // no txns directory is a real state, and a distinct one from "zero txns"
-  let count = 0;
-  const walk = (d: string): void => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      if (e.isDirectory()) walk(join(d, e.name));
-      else count++;
-    }
-  };
-  walk(txnsDir);
-  return count;
-};
-
 interface Cached {
   readonly dir: string;
   readonly count: number;
@@ -113,7 +115,7 @@ const cache = new Map<string, Cached>();
 let replays = 0;
 
 const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRecord => {
-  const count = txnCount(dir);
+  const count = landedStateOf(dir);
   const key = cacheKeyOf(viewer, dir);
   const hit = cache.get(key);
   if (hit !== undefined && hit.count === count) return hit.state;
@@ -128,6 +130,15 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
   }
   cache.set(key, { dir, count, state });
   return state;
+};
+
+const titleOfPath = (dir: string): RecordTitle => {
+  replays++;
+  try {
+    return titleOf(readRecord(dir, { keysRoot: KEYS_ROOT }).doc);
+  } catch (err) {
+    return { unknown: err instanceof Error ? err.message : String(err) };
+  }
 };
 
 // EVICT WHAT FELL OFF THE SHELF (fix round 2, finding F5, deferred from round 1). Every request
@@ -148,6 +159,15 @@ process.on("message", (raw: unknown) => {
   const request = raw as StateRequest;
   const before = replays;
   try {
+    if ("titles" in request) {
+      const titles: RecordTitle[] = [];
+      for (const dir of request.paths) {
+        if (orphaned()) process.exit(0);
+        titles.push(titleOfPath(dir));
+      }
+      send({ id: request.id, titles, replays: replays - before } satisfies TitleReply);
+      return;
+    }
     const states: (RecordConversation | UnreadableRecord)[] = [];
     for (const dir of request.paths) {
       // THE RECORD BOUNDARY IS WHERE AN ORPHAN BECOMES CHECKABLE WITHOUT A LOOP, but only

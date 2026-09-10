@@ -55,8 +55,8 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
   const configDir = join(base, "config");
   const stateDir = join(base, "state");
   const staticDir = join(base, "static");
-  mkdirSync(staticDir, { recursive: true });
-  writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>newsprint</title>");
+  mkdirSync(join(staticDir, ".shell"), { recursive: true });
+  writeFileSync(join(staticDir, ".shell", "index.html"), "<!doctype html><title>newsprint</title>");
   const root = join(base, "root");
   mkdirSync(root, { recursive: true });
   assert.equal(addRoot(root, { configDir }).kind, "added");
@@ -100,7 +100,7 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
     // the refusal travels the wire), the block is grown through the record surface's own door
     // (POST /txn — the same door Newsprint uses), and then the comment lands over MCP.
     const read1 = await tool(origin, "zettel_read", { record: "notebook" });
-    const handle = read1.trim().split(/\s+/)[0]!;
+    const handle = read1.split("\n").find((line) => !line.startsWith("regime:"))!.trim().split(/\s+/)[0]!;
     const refusal = await call(origin, "tools/call",
       { name: "zettel_comment", arguments: { record: "notebook", handle, text: "hi", seat: "cc/tracer" } });
     assert.equal(refusal["isError"], true, "an empty birth block refuses a comment, over the wire too");

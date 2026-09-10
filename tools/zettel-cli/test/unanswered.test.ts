@@ -5,6 +5,46 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { apply, createAllocator, doc, marker, pid, text } from "@zettel/model";
+import { buildAccept, buildReject, buildRecordThread, buildReplyRich, buildRetractReply, buildSuggestion, readThreads } from "@zettel/marginalia";
+import { unansweredFor } from "../src/unanswered.ts";
+import { registerCommentIsland } from "@zettel/island-comment";
+
+registerCommentIsland();
+
+test("a decided proposal settles its own turn, not later proposer replies or the parent", () => {
+  for (const decide of [buildAccept, buildReject]) {
+    const proposer = createAllocator("agent/proposer", 100);
+    const reader = createAllocator("reader", 1_000);
+    let current = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+    const suggested = buildSuggestion(current, proposer.agent, proposer, 1, 12, "new wording", "@reader Please review.");
+    current = apply(current, suggested.txn);
+    const opening = readThreads(current)[0]!.replies[0]!.handle;
+    assert.deepEqual(unansweredFor(current, reader.agent).map((row) => row.thread), [suggested.handle]);
+    current = apply(current, decide(current, reader.agent, reader, suggested.handle));
+    assert.deepEqual(unansweredFor(current, reader.agent), [], "the proposal's own turn is settled");
+    assert.deepEqual(unansweredFor(current, proposer.agent), [], "a decision does not summon its proposer");
+    current = apply(current, buildReplyRich(current, proposer.agent, proposer, suggested.handle,
+      [{ text: "@reader Another point.", spans: [] }]));
+    assert.deepEqual(unansweredFor(current, reader.agent).map((row) => row.thread), [suggested.handle],
+      "a later turn from the same proposer is owed again");
+    current = apply(current, buildRetractReply(current, proposer.agent, proposer, suggested.handle, opening));
+    assert.deepEqual(unansweredFor(current, reader.agent).map((row) => row.thread), [suggested.handle],
+      "retracting the opening note does not turn a later reply into the proposal's own turn");
+
+    const parent = buildRecordThread(current, reader.agent, reader);
+    current = apply(current, parent.txn);
+    current = apply(current, buildReplyRich(current, reader.agent, reader, parent.handle,
+      [{ text: "Discuss this wording.", spans: [] }]));
+    const linked = buildSuggestion(current, proposer.agent, proposer, 1, 4, "best", "A parent turn.", { thread: parent.handle });
+    current = apply(current, linked.txn);
+    const before = unansweredFor(current, reader.agent);
+    current = apply(current, decide(current, reader.agent, reader, linked.handle));
+    assert.deepEqual(unansweredFor(current, reader.agent).find((row) => row.thread === parent.handle),
+      before.find((row) => row.thread === parent.handle), "deciding the child never speaks in its parent");
+    assert.ok(before.some((row) => row.thread === parent.handle));
+  }
+});
 
 // THE COMPLETENESS QUESTION. `watch` says when something arrived and `--since` says what changed
 // between two points; neither can say "is anything outstanding". Treating "no new wake" as
@@ -172,4 +212,24 @@ test("it is its own reading and says so rather than half-honouring another flag"
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("G10/G12: a record thread mentioning the seat is owed and prints no on: line; one mentioning nobody is not owed", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-unanswered-record-"));
+  const dir = join(root, "r.zettel");
+  run(root, ["init", dir], "julian");
+  run(root, ["append", dir, "Some prose."], "julian");
+  const block = handleOf(root, dir, "Some prose");
+  const anchored = threadOn(root, dir, block, "please look @agent/x", "julian");
+  const mentioned = /thread (\S+)/.exec(run(root, ["post", dir, "record-level: @agent/x what do you think"], "julian").out)![1]!;
+  run(root, ["post", dir, "record-level, addressed to nobody"], "julian");
+  const out = run(root, ["read", dir, "--unanswered"], "agent/x").out;
+  assert.match(out, /^2 unanswered for agent\/x/);
+  const rows = out.split("\n\n").slice(1);
+  const anchoredRow = rows.find((r) => r.includes(`thread=${anchored}`))!;
+  const recordRow = rows.find((r) => r.includes(`thread=${mentioned}`))!;
+  assert.match(anchoredRow, /\n  on: "Some prose\."/);
+  assert.doesNotMatch(recordRow, /\n  on: /);
+  assert.equal(recordRow.trim().split("\n").length, 3, `three lines, no on: line:\n${recordRow}`);
+  rmSync(root, { recursive: true, force: true });
 });

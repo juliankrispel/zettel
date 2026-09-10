@@ -11,6 +11,8 @@ import { agentShaped } from "./attribution.ts";
 // the predicate is `to === from` and never `anchor === null`.
 export interface ThreadView {
   readonly thread: Thread;
+  /** Mirrors `Thread.scope` so a row or pane can branch without reaching into the thread. */
+  readonly scope: Thread["scope"];
   readonly open: boolean;
   readonly orphaned: boolean;
   readonly resolved: boolean;
@@ -128,8 +130,10 @@ export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) =>
 };
 
 const viewOf = (t: Thread): ThreadView => {
-  const orphaned = t.anchor === null || t.anchor.to === t.anchor.from;
-  return { thread: t, orphaned, resolved: t.resolved, open: !t.resolved && !orphaned };
+  // A RECORD-SCOPED thread has no anchor by construction and is never an orphan (spec §4.3):
+  // orphan-ness is a fact about prose that died, and there was never any prose.
+  const orphaned = t.scope === "anchored" && (t.anchor === null || t.anchor.to === t.anchor.from);
+  return { thread: t, scope: t.scope, orphaned, resolved: t.resolved, open: !t.resolved && !orphaned };
 };
 
 // Spec unplaced-islands §1.2/§2: an `island-file` (a new filing) or an `island`-change
@@ -343,8 +347,12 @@ const translateClassification = (
 ): ThreadClassification | null => {
   const views: ThreadView[] = [];
   for (const view of [...previous.classification.open, ...previous.classification.group]) {
+    // A proposal's spans are offsets this arithmetic does not model (spec §4): decline, full read.
+    if (view.thread.proposal !== undefined && view.thread.proposal.status === "open") return null;
     const mark = previous.anchorMarksByHandle.get(view.thread.handle);
-    if (!mark || view.thread.deleted) { views.push(view); continue; }
+    // A record-scoped row owns no anchor mark; a forged one valued with its handle must not be
+    // resolved into a cached view (spec §3.3).
+    if (!mark || view.thread.deleted || view.thread.scope === "record") { views.push(view); continue; }
     const anchor = { from: resolveAnchor(d, mark.start), to: resolveAnchor(d, mark.end) };
     const anchorText = patchAnchorText(view.thread.anchor, anchor, view.thread.anchorText, edit);
     if (anchorText === null) return null; // unpatchable thread -- the whole translation is off
@@ -423,8 +431,8 @@ export const classify = (d: Doc): ThreadClassification => {
 export const groupLine = (counts: { resolved: number; orphaned: number }): string =>
   `${counts.resolved} resolved · ${counts.orphaned} orphaned`;
 
-export const decorationsFor = (d: Doc): Decoration[] =>
-  classify(d).open.flatMap((v) => {
+export const decorationsFor = (d: Doc, classified = classify(d)): Decoration[] => {
+  return classified.open.flatMap((v) => {
     const anchor = v.thread.anchor;
     if (!anchor || anchor.to <= anchor.from) return [];
     const firstBlock = d.store.blockAt(anchor.from);
@@ -442,6 +450,7 @@ export const decorationsFor = (d: Doc): Decoration[] =>
     // block. Keep the established absolute form until that representation exists.
     return [{ from: anchor.from, to: anchor.to, className: classFor(v.thread.handle) }];
   });
+};
 
 // ---- the anchor's own summary (Colophon stage 1) -----------------------------------------
 //
@@ -524,9 +533,10 @@ export const summariseThread = (thread: Thread, viewer: string): AnchorSummary =
 export const anchorSummaries = (
   d: Doc,
   viewer: string,
+  classified = classify(d),
 ): ReadonlyMap<string, AnchorSummary> => {
   const out = new Map<string, AnchorSummary>();
-  for (const v of classify(d).open) {
+  for (const v of classified.open) {
     out.set(v.thread.handle, summariseThread(v.thread, viewer));
   }
   return out;

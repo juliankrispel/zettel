@@ -1,0 +1,122 @@
+# Desktop verification — 2026-09-07
+
+**The live process-count gates pass. Julian subsequently authorized merging into local main
+with the remaining UI checks recorded as follow-up work. Tray-menu screenshots at rest/owed,
+tray navigation, isolated anonymous SSE, and a corrected second-instance Quit capture remain pending.**
+
+Implementation: `948b918a`; fence grants: `53c156e5` (protocol remains 5).
+Live-discovered corrections: `66ac5bd3` (CLI 0.86.3, top-bar debt) and `b2f23555`
+(desktop 0.1.1, native macOS Quit). The tested desktop executable matches `b2f23555`;
+the dev butler bundle identifies as `66ac5bd3`. Paper board: `24S-0`.
+
+## Integration with main
+
+Before landing, current main's zoom-page work was merged in the feature worktree. The combined
+CLI version is 0.87.1; main's 0.87.0 changelog is preserved, with the desktop fence/count changes
+recorded in the new patch entry. The merged tree passed 63 browser tests, 61 focused Node tests,
+CLI/Butler/Newsprint TypeScript checks, and the CLI build including the zoom-page bundle.
+The Node tests were run serially after the parallel run's process-discovery test attempted to
+signal an already-exited sweeper (ESRCH). No source change was needed for that test race.
+Raw integration output: `merge-browser-tests.txt`, `merge-node-tests.txt`.
+The previously recorded live receipts have not been re-run against the combined CLI build.
+
+## Live ownership receipts
+
+macOS 26.3 (25D125), arm64. Julian authorized temporary host replacement in chat.
+The temporary launchd recipe preserved the original absolute Node executable and `serve
+--no-browser` flags, substituted only this worktree's dev CLI entry and log destinations,
+and retained the original job settings. There was no WorkingDirectory or EnvironmentVariables.
+The installed CLI was not overwritten.
+
+| Scenario | App PID | Butler PID | Result | Evidence |
+|---|---:|---:|---|---|
+| Corrected app attaches to running launchd | 47105 | 46503 | Exactly one serve; `ownership=attached` | `live/attached-fixed-ps.txt`, `live/attached-fixed-app.txt` |
+| Attached native Cmd-Q | exited | 46503 | Same PID/epoch healthy; `stop_sent=false`; no warning | `live/attached-fixed-quit-ps.txt`, before/after identity JSON |
+| Corrected app owns child, job unloaded | 39354 | 39439 | Exactly one serve; owner is the child's parent | `live/owner-fixed-cancel-ps.txt`, `live/owner-fixed-app.txt` |
+| Owner Cancel | 39354 | 39439 | Both survive; warning shown once per Quit request | `live/owner-quit-confirm.jpg`, `live/owner-fixed-cancel-identity.json` |
+| Owner confirmed native Cmd-Q | exited | exited | Zero serve processes; `stop_sent=true`; child reaped | `live/owner-fixed-quit-ps.txt`, `live/owner-fixed-app.txt` |
+| Job loaded but idle, app becomes owner | 54695 | 54706 | Exactly one serve | `live/loaded-owner-ps.txt`, `live/loaded-owner-app.txt` |
+| Loaded-job owner native Cmd-Q | exited | exited | No warning; zero serve; `stop_sent=true` | `live/loaded-owner-quit-ps.txt`, `live/loaded-owner-app.txt` |
+| Two instances before native Quit correction | 9261, 12154 | 9262 | Exactly one serve; second logged Attached and opened a window | `live/second-instance-ps.txt`, `live/second-app.txt` |
+| Original launchd setup restored | none | 60184 | Exactly one installed serve; cwd `/` | `live/restored-ps.txt`, `live/restoration.txt` |
+
+Owner spawn logged exact argv, cwd `/`, and only the supplied child environment **keys**:
+`HOME`, `PATH`, `TMPDIR`, `USER`. All four configured roots were readable and the identity door
+reported 43 records, including the held population. No missing-environment assumption surfaced
+in startup, identity, or shelf reads. Runner dispatch itself was not exercised.
+
+Successful health reads from the final corrected app runs ranged **70–151 ms** (18 readings),
+none over 2s; see `live/latency.json`. The earlier 3s timeout on PID 31742 remains a distinct
+observation, not disproven by these later hosts. There is no evidence here of routinely >2s
+identity reads on this dev build.
+
+**No macOS permission prompt appeared** during attached or owner launch, including access to
+the held population. No TCC permission was pre-granted, reset, or changed. Command-line
+`screencapture` could not create an image from the display; native CUA window captures worked.
+
+## Captures and UI findings
+
+The native confirmation screenshot is committed at `live/owner-quit-confirm.jpg`. Actual attached
+and owner window captures are in `private-captures/attached-fixed-window.jpg` and
+`private-captures/owner-fixed-window.jpg`, kept locally and git-ignored because the front door
+redirected to a private record. They show the server's shell in the native window and the corrected
+37-turn top-bar count. These are still captures, not video and not tray-menu captures.
+
+Two failures were found and fixed during live testing:
+
+1. The top bar showed 10 waiting records while the same endpoint reported 37 owed turns.
+   It now sums the independent `owed.count` across all endpoint rows, including presence-hidden
+   debt, with no document-index join. An unchanged index no longer suppresses the state read.
+   A failed state read now reaches the ruled unreachable tooltip instead of becoming zero.
+2. Native Cmd-Q bypassed Tauri's ExitRequested handler and exited owner PID 9261, leaving child
+   9262 alive. Native `applicationShouldTerminate:` now routes through the same guarded Quit
+   handler as the tray, retaining the standard app menu. Cancellation, confirmed child shutdown,
+   attached survival and the loaded-job exception all passed on the corrected binary.
+   Upstream context: https://github.com/tauri-apps/tauri/issues/13778.
+
+The failed two-instance Quit attempt targeted owner 9261 through CUA's bundle selection despite
+selecting the second instance in the tool. It is **not** a passing second-instance Quit receipt.
+The leftover child was explicitly stopped before the corrected tests; none remains. Automated
+simultaneous-controller tests cover the second-attached Quit behavior, but its real UI retest is open.
+
+The webview also displayed the existing degraded/live-updates-interrupted notice for `julian`:
+another browser can already claim that record's seat. No document edits were made. The tray
+uses anonymous SSE URLs, but this sitting did not isolate and prove that warning's source with
+a disposable record; the live anonymous-SSE/no-collision gate remains open.
+
+CUA cannot reach the tray item when the app window is hidden; its accessibility and screenshot
+calls time out. Keyboard menu-bar navigation did not expose it. Julian was asked to open the
+menu manually, but no reply arrived before restoration. Consequently these remain required:
+
+- Actual tray menu screenshots at zero and owed, plus Library/focus and first-owed navigation.
+- Disposable held-record/seat check of anonymous SSE invalidation without a seat collision.
+- A second-instance Quit capture with the intended attached instance unambiguously selected.
+
+## Automated checks
+
+- 53 focused Node tests from the fence-grant commit: identity, handshake, shelf debt independent
+  of presence, existing route behavior, butler dependency boundary, version/changelog.
+- 44 browser tests after the live count correction: tooltip wiring including failure, aggregation
+  across all records, presence-hidden debt, index-304 revalidation, existing shelf behavior.
+- 10 Rust tests (9 substantive checks plus fake-process entrypoint), including attached/owner/none,
+  simultaneous startup, replacement/adoption, exact spawn recipe, protocol/timeout refusal,
+  anonymous SSE URL, navigation policy, debt aggregation and failure/zero target removal.
+- CLI/Butler TypeScript checks from fence work; Newsprint TypeScript check after the count fix.
+- Version/changelog test after 0.86.3; Cargo Clippy with warnings denied; formatting and dev build.
+- Worktree package realpaths verified inside this worktree, not primary-checkout symlinks.
+
+Raw logs: `fence-tests.txt`, `browser-tests.txt`, `rust-tests.txt`, `clippy.txt`, `dev-build.txt`.
+
+## Restoration
+
+The original plist was restored **byte-for-byte** (SHA256 in `live/restoration.txt`) and loaded.
+The installed CLI is unchanged and lacks the new identity fields, so opening this desktop against
+that restored old host will refuse until the fence-grant CLI is deliberately installed later.
+All dev apps and their owned children are stopped. Final installed host PID: 60184.
+
+The pre-existing source-test host PID 99371 (`thread-exit`, ephemeral port 64749), stopped along
+with the production host for the exact-one-process gates, was **not restarted**: its owning
+session's temporary environment was not available to reconstruct. The restored setup is the
+original production launchd recipe; it does not claim to resurrect that separate test session.
+
+No merge, signing/notarisation, publication, deployment, credential storage, or live-record edits.

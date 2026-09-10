@@ -1,0 +1,175 @@
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-italic-400-700-latin-ext.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-italic-400-700-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-normal-400-700-latin-ext.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-normal-400-700-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/inter-normal-400-700-latin-ext.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/inter-normal-400-700-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-400-latin-ext.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-400-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-600-latin-ext.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-600-latin.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light;
+  --ink: #1A1712;
+  --ink-strong: #0E0C09;
+  --ink-soft: #4A4137;
+  --ink-muted: #8D867A;
+  --paper: #EFEBE0;
+  --paper-chrome: #F4F0E6;
+  --paper-soft: #F7F3E9;
+  --paper-raised: #FFFDF8;
+  --hairline: rgb(26 23 18 / 16%);
+  --action: #2E6152;
+  --action-ink: #F2EFE7;
+  --identity: #7A4A1F;
+  --obligation: #9E4A0F;
+  --warning: #8A5424;
+  --danger: #8A3324;
+  --danger-deep: #7A1F14;
+  --highlight: rgb(241 188 38 / 30%);
+  --font-document: Literata, 'Iowan Old Style', Charter, Georgia, serif;
+  --font-talk: Inter, system-ui, sans-serif;
+  --font-address: 'IBM Plex Mono', 'SF Mono', Menlo, monospace;
+  --size-kicker: 10.5px;
+  --size-meta: 11px;
+  --size-ui: 12.5px;
+  --size-masthead: 14.5px;
+  --size-body: 17px;
+  --size-h2: 24px;
+  --size-title: 38px;
+  --leading-body: 162%;
+  --leading-ui: 150%;
+  --masthead-h: 52px;
+  --measure-doc: 660px;
+  --measure-margin: 400px;
+  --gap-columns: 40px;
+  --pad-card: 14px;
+  --radius-paper: 0px;
+  --radius-sheet: 3px;
+  --radius-control: 5px;
+  --radius-pill: 999px;
+  /*
+   * MOTION (spec §11, board 2DQ-0). "Five transitions, three duration tokens and one easing.
+   * Nothing else in the shell animates." The tokens live here, beside the type scale and the
+   * measure, because a duration is a dimension of this design in exactly the way 17px and 660px
+   * are -- and because a vocabulary you can only spend from one purse cannot quietly grow a
+   * sixth member.
+   *
+   * --travel  the passage moving between levels (zoom in; zoom out runs it back)
+   * --settle  a turn arriving into a conversation you are reading
+   * --tint    the door, and the ground lighting under a passage
+   */
+  --travel: 240ms;
+  --settle: 160ms;
+  --tint: 90ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/*
+ * REDUCED MOTION COLLAPSES THE VOCABULARY, NOT THE RULES THAT SPEND IT (spec §11: "every duration
+ * above is zero and every end state is unchanged").
+ *
+ * Written as a token override rather than as a `transition: none` sweep, and the difference is the
+ * whole requirement. A sweep turns each animated rule OFF, which means every such rule has to be
+ * written twice -- once for motion and once for its end state -- and the second copy is what drifts.
+ * Zeroing the durations leaves exactly one description of every end state: the rule itself, reached
+ * in no time at all.
+ *
+ * This lives in tokens.css because tokens.css is the one stylesheet BOTH shells link (the reading
+ * page deliberately links no shell.css, so shell.css's own `prefers-reduced-motion` sweep does not
+ * reach it -- checked, 2026-09-09, not assumed).
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --travel: 0ms;
+    --settle: 0ms;
+    --tint: 0ms;
+  }
+}
+
+:root[data-color-scheme="dark"] {
+  color-scheme: dark;
+  --paper: #181613;
+  --paper-chrome: #1F1C18;
+  --paper-soft: #23201B;
+  --paper-raised: #2B2721;
+  --hairline: rgb(238 232 220 / 16%);
+  --ink: #EEE8DC;
+  --ink-strong: #FFFAF1;
+  --ink-soft: #CFC5B7;
+  --ink-muted: #9B9388;
+  --warning: #DDA066;
+  --danger: #E18170;
+  --danger-deep: #7B3028;
+  --highlight: rgb(213 160 107 / 30%);
+}

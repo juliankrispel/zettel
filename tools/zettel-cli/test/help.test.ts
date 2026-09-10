@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderHelp, VERBS, FRONT_PAGE, EXAMPLE_PLACEHOLDERS } from "../src/help.ts";
-import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "../src/args.ts";
+import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "../src/args.ts";
 import { shellWords as words } from "./shell-words.ts";
 
 const examplesOf = (v: { readonly example: string; readonly additionalExamples?: readonly string[] }): readonly string[] =>
@@ -111,6 +111,21 @@ test("every verb's help has a usage line and a concrete example", () => {
     assert.match(help, /usage:/, `${verb} help must show usage`);
     assert.ok(v.example.includes("zettel"), `${verb} example must be a real command, got: ${v.example}`);
     assert.match(help, /zettel/, `${verb} help must show an example`);
+  }
+});
+
+// Closes the class of bug where a verb's usage line advertises -m/--message but main()'s
+// verb-acceptance set doesn't know it (or vice versa) -- `zettel post -m <message>` was
+// advertised in help.ts and refused at dispatch because a local Set inside main() had 13 of
+// the 14 message-taking verbs. MESSAGE_VERBS is the one list both sides now read from.
+test("MESSAGE_VERBS agrees with every verb's advertised -m/--message usage, both directions", () => {
+  for (const [verb, v] of Object.entries(VERBS)) {
+    const advertised = /-m <message>|--message/.test(v.usage);
+    assert.equal(
+      MESSAGE_VERBS.has(verb), advertised,
+      `'${verb}': usage ${advertised ? "advertises" : "does not advertise"} -m/--message ` +
+      `(${v.usage}) but MESSAGE_VERBS ${MESSAGE_VERBS.has(verb) ? "includes" : "omits"} it`,
+    );
   }
 });
 
@@ -321,7 +336,7 @@ test("every placeholder used in an example is in the vocabulary the gate substit
       // so requiring the spelling would force a fake one the gate would then have to special-case
       // anyway. Naming the set here makes the next addition a decision rather than an `!==`
       // someone slips in.
-      const RECORDLESS = new Set(["bootstrap", "roots", "serve", "relay", "runner", "sessions"]);
+      const RECORDLESS = new Set(["bootstrap", "roots", "serve", "relay", "sessions"]);
       if (!RECORDLESS.has(verb) && example !== "zettel seat --global julian-krispel") {
         assert.ok(
           example.includes("thesis.zettel"),

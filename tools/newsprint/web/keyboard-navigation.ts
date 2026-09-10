@@ -49,10 +49,21 @@ export const keyboardRegions = (doc: Document): readonly KeyboardRegion[] => {
   const add = (root: HTMLElement | null, target: HTMLElement | null = null): void => {
     if (root === null || !isRendered(root)) return;
     const resolved = target ?? firstFocusable(root);
-    if (resolved !== null && isFocusable(resolved)) regions.push({ root, target: resolved });
+    if (resolved !== null && (isFocusable(resolved)
+      || (target !== null && resolved.hasAttribute("tabindex") && isRendered(resolved)))) {
+      regions.push({ root, target: resolved });
+    }
   };
 
   add(doc.getElementById("masthead"));
+  const notices = doc.getElementById("loud-chrome");
+  if (notices !== null && [...notices.children].some((child) => child instanceof HTMLElement && isRendered(child))) {
+    add(notices, notices);
+  }
+  const minimap = doc.getElementById("minimap");
+  add(minimap, minimap);
+  const margin = doc.getElementById("margin");
+  add(margin, margin);
   const editor = doc.getElementById("editor");
   add(editor);
   if (editor !== null) {

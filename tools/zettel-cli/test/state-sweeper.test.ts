@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { createStateSweeper, type SpawnSweeper } from "../src/state-sweeper.ts";
 
 // A record on disk with one thread, opened by `other`, so `julian` is involved via a mention.
@@ -50,6 +51,59 @@ test("a record that will not load reports unknown, not an empty conversation", a
     assert.ok(badState !== undefined && "unknown" in badState, "the bad record is unknown");
     const goodState = answer.get(good);
     assert.ok(goodState !== undefined && !("unknown" in goodState), "the good record is not");
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("title reads stay off-thread and one unreadable record degrades only itself", async () => {
+  const root = scratch();
+  const title = serialize(doc(
+    marker(pid("julian", 0), "heading"), text(pid("julian", 1), "The quiet shelf"),
+  ));
+  const good = recordWith(join(root, "good.zettel"), {}, title);
+  const bad = recordWith(join(root, "bad.zettel"), {}, "{ this is not json");
+  const sweeper = createStateSweeper();
+  try {
+    const answer = await sweeper.titlesFor([good, bad]);
+    assert.equal(answer.get(good), "The quiet shelf");
+    const badTitle = answer.get(bad);
+    assert.ok(typeof badTitle === "object" && badTitle !== null && "unknown" in badTitle);
+    assert.notEqual(sweeper.pid(), process.pid);
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("two unchanged title reads replay once and make one sweeper round-trip", async () => {
+  const root = scratch();
+  const dir = recordWith(join(root, "a.zettel"), {});
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.titlesFor([dir]);
+    await sweeper.titlesFor([dir]);
+    assert.equal(sweeper.replays(), 1, "the unchanged record was materialized once");
+    assert.equal(sweeper.roundTrips(), 1, "the cache hit never crossed into the child");
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a title landing invalidates that record alone, including a namespaced landing", async () => {
+  const root = scratch();
+  const changed = recordWith(join(root, "changed.zettel"), {});
+  const untouched = recordWith(join(root, "untouched.zettel"), {});
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.titlesFor([changed, untouched]);
+    mkdirSync(join(changed, "txns", "cc"), { recursive: true });
+    writeFileSync(join(changed, "txns", "cc", "serve-snappy.0.json"), "{}");
+    await sweeper.titlesFor([changed, untouched]);
+    assert.equal(sweeper.replays(), 3, "two cold records plus changed, never untouched twice");
+    assert.equal(sweeper.roundTrips(), 2, "the changed subset crossed once");
   } finally {
     sweeper.close();
     rmSync(root, { recursive: true, force: true });
@@ -227,6 +281,15 @@ test("a reply with fewer states than paths asked about is rejected, not silently
   const asked = sweeper.conversationsFor(["/a.zettel", "/b.zettel"], "julian");
   one.reply({ id: 0, states: [{ owedCount: 0, counterpart: null, counterparts: 0, openCount: 0 }], replays: 1 });
   await assert.rejects(asked, (err: Error) => /1 record\(s\) for a question about 2/.test(err.message));
+  sweeper.close();
+});
+
+test("a title reply cannot omit a record", async () => {
+  const one = stub();
+  const sweeper = createStateSweeper(spawning(one));
+  const asked = sweeper.titlesFor(["/a.zettel", "/b.zettel"]);
+  one.reply({ id: 0, titles: ["A"], replays: 1 });
+  await assert.rejects(asked, /1 record\(s\) for a question about 2/);
   sweeper.close();
 });
 

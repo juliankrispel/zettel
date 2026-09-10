@@ -1,0 +1,24 @@
+[package]
+name = "colophon-desktop"
+version = "0.1.1"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+plist = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+tokio = { version = "1", features = ["time", "sync", "macros", "rt-multi-thread"] }
+futures-util = "0.3"
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", features = ["NSAlert"] }
+
+[dev-dependencies]
+tempfile = "3"

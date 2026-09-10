@@ -1,0 +1,123 @@
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=93 result=ok
+ownership=attached
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=113 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=255 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=95 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=93 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=69 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=115 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=120 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=116 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=95 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=92 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=89 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=87 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=93 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=88 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=93 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=117 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=102 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=100 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=95 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=89 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=92 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=93 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=90 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=89 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=111 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=114 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=100 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=110 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=124 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=121 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=118 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=106 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=93 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=121 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=116 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=110 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=115 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=105 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=100 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=107 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=99 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=112 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=94 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=113 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=98 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=119 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=114 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=114 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=105 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=112 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=90 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=101 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=90 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=110 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=110 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=119 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=107 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=111 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=95 result=ok
+identity pid=9262 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=94 result=ok

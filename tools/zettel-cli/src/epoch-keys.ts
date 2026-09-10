@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize, type Op } from "@zettel/model";
 import {
   classifyRecord, epochsOf, parseAnyTxn, parseSealedBase, parseSealedHalf, txnToJsonV1,
-  unsealBase as unsealBaseContent, unsealContent, unwrapEpochKey,
+  unsealBase as unsealBaseContent, unsealContent, unwrapEpochKey, unsealBaseCached, unsealTxnCached,
   type EpochView, type RecordClass, type TxnEnvelopeV2, type TxnFile, type TxnMeta,
   type Unsealer,
 } from "@zettel/collaboration";
@@ -242,13 +242,15 @@ export const viewFor = (
   name: string,
   ring: ReadonlyMap<string, Buffer>,
   salt: string,
+  reader?: string,
+  sourceJson: string = JSON.stringify(env),
 ): string => {
   const epochKey = ring.get(env.epoch);
   const half: { readonly meta: TxnMeta; readonly ops: readonly Op[] } = epochKey === undefined
     ? { meta: { agent: env.agent, origin: "sealed", message: env.epoch }, ops: [] }
-    : parseSealedHalf(unsealContent({
+    : unsealTxnCached(reader ?? createHash("sha256").update(epochKey).digest("hex"), name, sourceJson, () => parseSealedHalf(unsealContent({
         epochKey, recordSalt: salt, epochName: env.epoch, fileName: name, enc: env.enc,
-      }));
+      })))!;
   return txnToJsonV1({
     agent: env.agent, range: env.range, seq: env.seq,
     meta: half.meta, ops: half.ops, key: env.key,
@@ -263,12 +265,13 @@ export const viewFor = (
 // base anyway (spec §6), so for every record born here the two readings are the same bytes; for
 // an imported record with content in its base, the empty document is the honest absence and the
 // per-file markers say which epoch locked it.
-const baseViewOf = (baseJson: string, ring: ReadonlyMap<string, Buffer>, salt: string): string => {
+const baseViewOf = (baseJson: string, ring: ReadonlyMap<string, Buffer>, salt: string, reader: string): string => {
   const sb = parseSealedBase(baseJson);
-  if (sb === null) return baseJson; // already plaintext: nothing to unseal
+  if (sb === null) throw new Error("epoch-keys: sealed record has an unsealed base; refusing to read it");
   const epochKey = ring.get(sb.epoch);
   if (epochKey === undefined) return serialize(emptyDocOf());
-  return unsealBaseContent({ epochKey, recordSalt: salt, sealedBaseJson: baseJson });
+  return unsealBaseCached(reader, "base.json", baseJson,
+    () => unsealBaseContent({ epochKey, recordSalt: salt, sealedBaseJson: baseJson }))!;
 };
 
 /** What a reader says when the bytes are sealed and nothing in the record can say under what. */
@@ -276,6 +279,7 @@ export const SEALED_WITHOUT_SALT =
   "epoch-keys: sealed record without a salt — refusing to hand ciphertext back as a view";
 
 export interface RecordViews {
+  readonly regime?: "sealed" | "clear";
   readonly baseJson: string;
   readonly txns: readonly TxnFile[];
 }
@@ -305,25 +309,32 @@ export const viewsOf = (dir: string, keysRoot: string, warn: Warn = console.warn
     // `isFoundingSelfGrant` makes unconstructible and which would therefore be a defect, not a
     // regime. Both refuse in the same sentence rather than one refusing and one lying.
     if (parseSealedBase(baseJson) !== null) throw new Error(SEALED_WITHOUT_SALT);
-    return { baseJson, txns };
+    return { baseJson, txns, ...(cls.kind === "signed" ? { regime: cls.regime } : {}) };
   }
   const salt = sealed.salt;
   const seats = seatsWithKeys(sealed, keysRoot);
   if (seats.length === 0) return null;
   const ring = ringOver(seats, sealed, salt, txns, keysRoot, warn);
+  const reader = readerIdOf(seats, keysRoot);
+  const base = parseSealedBase(baseJson);
+  // Match loadDoc: later operations cannot be applied without their true base.
+  const readableRing = base !== null && !ring.has(base.epoch) ? new Map<string, Buffer>() : ring;
   return {
-    baseJson: baseViewOf(baseJson, ring, salt),
-    // A non-tv:2 file inside a sealed record is regime landfill the fold already quarantines
-    // (spec §2.5); it is passed through as it stands rather than reinterpreted here, so the view
-    // shows exactly the file that is on disk and the fold stays the one authority on what counts.
-    txns: txns.map((t) => {
-      let env;
-      try {
-        env = parseAnyTxn(t.json);
-      } catch {
-        return t; // unparseable on disk: shown as it stands, never invented into a shape
+    regime: "sealed",
+    baseJson: baseViewOf(baseJson, ring, salt, reader),
+    txns: txns.flatMap((t) => {
+      if (!sealed.valid.has(t.name)) {
+        warn(`views: ${t.name}: ${sealed.quarantined.find((q) => q.name === t.name)?.reason ?? "not chain-valid"}; skipped`);
+        return [];
       }
-      return env.tv === 2 ? { name: t.name, json: viewFor(env, t.name, ring, salt) } : t;
+      const env = parseAnyTxn(t.json);
+      if (env.tv !== 2) return [];
+      try {
+        return [{ name: t.name, json: viewFor(env, t.name, readableRing, salt, reader, t.json) }];
+      } catch (err) {
+        warn(`views: ${t.name}: ${reasonOf(err)}; skipped`);
+        return [];
+      }
     }),
   };
 };
