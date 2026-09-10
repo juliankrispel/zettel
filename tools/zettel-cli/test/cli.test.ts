@@ -188,8 +188,8 @@ test("a refused nested list in `comment` writes NO txn and leaves NO orphan thre
   commentRefusalLeavesNothing("- a\n  - nested\n", /nested list/);
 });
 
-test("a refused heading in `comment` writes NO txn and leaves NO orphan thread", () => {
-  commentRefusalLeavesNothing("# a heading", /heading/);
+test("a refused H4 heading in `comment` writes NO txn and leaves NO orphan thread", () => {
+  commentRefusalLeavesNothing("#### a heading", /heading-4/);
 });
 
 // The control: the accepted path must still file BOTH txns and open a real thread carrying the

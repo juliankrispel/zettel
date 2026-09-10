@@ -473,8 +473,8 @@ const inlineOf = (i: Inline): Pick<ReplyInputBlock, "text" | "spans"> => ({
 export const parseMarkdownToParas = (md: string): ReplyInputBlock[] => {
   const out: ReplyInputBlock[] = [];
   for (const b of parseMarkdown(md)) {
-    if (b.kind === "heading") { out.push({ ...inlineOf(b.inline), kind: "heading" }); continue; }
-    if (b.kind === "image") { out.push({ text: b.alt, spans: [], kind: "image" }); continue; }
+    if (b.kind === "heading") { out.push({ ...inlineOf(b.inline), kind: b.level === 1 ? "heading" : `heading-${b.level}` }); continue; }
+    if (b.kind === "image") { out.push({ text: "", spans: [], kind: "image", asset: b.src, alt: b.alt }); continue; }
     if (b.kind === "paragraph") { out.push({ ...inlineOf(b.inline) }); continue; }
     if (b.kind === "blockquote") { out.push({ ...inlineOf(b.inline), kind: "blockquote" }); continue; }
     if (b.kind === "code") { out.push({ text: b.text, spans: [], kind: "code", ...(b.lang === undefined ? {} : { lang: b.lang }) }); continue; }

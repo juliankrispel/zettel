@@ -26,7 +26,7 @@ import { readRecord } from "./read-record.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
-import { cmdImage } from "./image.ts";
+import { cmdImage, requireReplyAssets } from "./image.ts";
 import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
 import { versionLine, stalenessWarning } from "./version.ts";
@@ -192,8 +192,18 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
 
   const json = flags.has("json");
   if (json) {
+    if (flags.has("comments")) {
+      if (flags.has("handles") || flags.has("marks") || flags.has("markdown") || selected.length > 0) {
+        throw new Error("read: --comments --json cannot be mixed with handles, marks, markdown, or scoped output");
+      }
+      const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+      for (const thread of readThreads(c.doc, { showDeleted: flags.has("show-deleted") })) {
+        console.log(JSON.stringify(thread, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value));
+      }
+      return;
+    }
     if (!flags.has("handles") && !flags.has("marks")) {
-      throw new Error("read: --json requires --handles or --marks");
+      throw new Error("read: --json requires --handles, --marks, or --comments");
     }
     if (flags.has("marks")) {
       if (scope.block === null) throw new Error("read: --marks reads one block; add --block <handle>");
@@ -528,6 +538,7 @@ const cmdComment = async (
   //
   // Opening a thread and mentioning an agent in one command is the real first-use path for a fresh
   // watcher, so it goes through the same minting set rather than being a second, weaker door.
+  requireReplyAssets(dir, textArg);
   const { file: rawFile, handle: thread } = c.comment(range.from, range.to, "comment", Date.now());
   const rawReply = textArg
     ? c.replyMarkdown(thread, textArg, "comment", Date.now(), await mintableSeats(c.doc, butler))
@@ -552,6 +563,7 @@ const cmdPost = async (
   if (textArg.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
   const c = clientFor(dir, requireAgent(dir));
   const { file: rawFile, handle: thread } = c.recordThread("post", Date.now());
+  requireReplyAssets(dir, textArg);
   const rawReply = c.replyMarkdown(thread, textArg, "post", Date.now(), await mintableSeats(c.doc, butler));
   const file = withTxnMessage(rawFile, message);
   const reply = withTxnMessage(rawReply, message);
@@ -950,6 +962,7 @@ const cmdReply = async (
   // strips the label before resolving); a thread= target carries no reply to point at, so it
   // stays top-level exactly as before this slice.
   const replyTo = target.kind === "reply" ? target.handle : null;
+  requireReplyAssets(dir, textArg);
   const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message, replyTo, "reply");
   for (const file of files) writeTxn(dir, file);
   console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${replyToSuffix(replyTo)}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
@@ -1009,6 +1022,7 @@ const cmdAnswer = async (
       console.error(`zettel: could not acknowledge presence lease for ${targetArg}: ${(err as Error).message}`);
     }
   }
+  requireReplyAssets(dir, textArg);
   const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message, replyTo, "answer");
   for (const file of files) writeTxn(dir, file);
   console.log(`answered ${targetArg} in ${thread}${replyToSuffix(replyTo)}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);

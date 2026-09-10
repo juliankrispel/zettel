@@ -14,13 +14,13 @@ const hostIn = (): HTMLElement => {
   return el;
 };
 
-test("REPLY_FEATURES has no headings, no comment, no image; DOCUMENT_FEATURES has all three", () => {
+test("REPLY_FEATURES grants headings and images but keeps comment and details out", () => {
   for (const h of ["heading", "heading-2", "heading-3"] as const) {
-    expect(REPLY_FEATURES.blocks.has(h), `reply must not offer ${h}`).toBe(false);
+    expect(REPLY_FEATURES.blocks.has(h), `reply must offer ${h}`).toBe(true);
     expect(DOCUMENT_FEATURES.blocks.has(h)).toBe(true);
   }
   expect(REPLY_FEATURES.comment).toBe(false);
-  expect(REPLY_FEATURES.image).toBe(false);
+  expect(REPLY_FEATURES.image).toBe(true);
   expect(DOCUMENT_FEATURES.comment).toBe(true);
   expect(DOCUMENT_FEATURES.image).toBe(true);
   expect(DOCUMENT_FEATURES.blocks.has("details")).toBe(true);
@@ -30,14 +30,12 @@ test("REPLY_FEATURES has no headings, no comment, no image; DOCUMENT_FEATURES ha
 // OPENED 2026-08-07: the reply format (`InlinePara.kind: ReplyBlockKind`, Task 1) can now keep
 // a block, so the guess that shipped as an empty `blocks` set (0b3d770 -- "it gains the
 // gestures, and the record cannot hold the result") is no longer necessary. This is a READING of
-// what the format accepts, not a judgement about what a composer should offer -- headings stay
-// out on principle (R-1, an outline is the document's vocabulary, not a turn's), and images stay
-// out on scope, not principle.
+// what the format accepts. Julian reversed R-1 and the image scope exclusion on 2026-09-10.
 test("REPLY_FEATURES.blocks is exactly what the reply format accepts", () => {
   expect([...REPLY_FEATURES.blocks].sort())
-    .toEqual(["blockquote", "code-block", "list", "ordered-list", "todo-list"].sort());
-  expect(REPLY_FEATURES.blocks.has("heading"), "R-1: headings are outline vocabulary").toBe(false);
-  expect(REPLY_FEATURES.image, "R-1: images are out as SCOPE, not principle").toBe(false);
+    .toEqual(["heading", "heading-2", "heading-3", "blockquote", "code-block", "list", "ordered-list", "todo-list"].sort());
+  expect(REPLY_FEATURES.blocks.has("heading"), "R-1 reversed by Julian: headings granted").toBe(true);
+  expect(REPLY_FEATURES.image, "Julian reopened image scope").toBe(true);
 });
 
 // Inline marks are unaffected: they ARE representable -- `InlinePara.spans` carries them, and

@@ -408,13 +408,13 @@ test("a block rule the surface lacks is declined, and the keystroke is left alon
   expect(el.textContent).toBe("-"); // the dash is still there for the browser to keep typing after
 });
 
-test("a heading rule is declined on the reply surface", () => {
+test("a heading rule is granted on the reply surface", () => {
   const { deps } = setup("##", { features: REPLY_FEATURES });
   const e = key(" ");
-  expect(handleVocabularyKeydown(e, deps)).toBe(false);
-  expect(e.defaultPrevented).toBe(false);
-  expect(el.querySelector("h2")).toBeNull();
-  expect(el.textContent).toBe("##");
+  expect(handleVocabularyKeydown(e, deps)).toBe(true);
+  expect(e.defaultPrevented).toBe(true);
+  expect(el.querySelector("h2")).not.toBeNull();
+  expect(el.textContent).toBe("");
 });
 
 // OPENED 2026-08-07: the reply surface now carries the record's block vocabulary

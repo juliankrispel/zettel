@@ -1,5 +1,6 @@
 import type { ReplyBlock, ReplyMarkSpan } from "@zettel/marginalia";
-import { REPLY_LIST_FAMILY } from "@zettel/marginalia";
+import { imageMarkdown } from "@zettel/collaboration";
+import { REPLY_LIST_FAMILY, isReplyImageAsset } from "@zettel/marginalia";
 import { serialize } from "@zettel/markdown";
 
 const expandMentions = (block: ReplyBlock): { text: string; spans: ReplyMarkSpan[] } => {
@@ -49,6 +50,13 @@ export const renderReplyBlocks = (blocks: readonly ReplyBlock[]): string => {
     if (index > 0 && !(previous !== undefined && sameList(block, previous))) lines.push("");
     if (block.kind !== "ordered-list-item") ordinal = 0;
     switch (block.kind) {
+      case "heading": lines.push(`# ${body}`); break;
+      case "heading-2": lines.push(`## ${body}`); break;
+      case "heading-3": lines.push(`### ${body}`); break;
+      case "image":
+        lines.push(isReplyImageAsset(block.asset) ? imageMarkdown(block.asset, block.alt ?? "") : "Image unavailable: invalid asset reference");
+        if (block.caption !== undefined) lines.push(renderReplyBlocks(block.caption));
+        break;
       case "paragraph": lines.push(body); break;
       case "list-item": lines.push(`- ${body}`); break;
       case "ordered-list-item": lines.push(`${++ordinal}. ${body}`); break;

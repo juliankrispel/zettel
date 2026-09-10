@@ -104,9 +104,12 @@ export const DOCUMENT_FEATURES: SurfaceFeatures = {
 // mapping that named it would be a UI gesture pointing at the absence of one. The exclusion is
 // derived from the record's own vocabulary (`REPLY_BLOCK_KINDS`), so it tracks a rename.
 export const BLOCK_FEATURE_TO_REPLY_KIND: Readonly<Record<
-  "list" | "ordered-list" | "todo-list" | "blockquote" | "code-block",
+  "heading" | "heading-2" | "heading-3" | "list" | "ordered-list" | "todo-list" | "blockquote" | "code-block",
   Exclude<ReplyBlockKind, "paragraph">
 >> = {
+  "heading": "heading",
+  "heading-2": "heading-2",
+  "heading-3": "heading-3",
   "list": "list-item",
   "ordered-list": "ordered-list-item",
   "todo-list": "task-list-item",
@@ -121,20 +124,20 @@ export const BLOCK_FEATURE_TO_REPLY_KIND: Readonly<Record<
 // `InlinePara.kind: ReplyBlockKind`, so every block `BLOCK_FEATURE_TO_REPLY_KIND` names above is
 // one the record can actually keep -- the set below is that mapping's domain, nothing more.
 //
-// R-1: headings are outline vocabulary, and a reply with an outline is a document pretending to
-// be a turn -- the margin argues, it doesn't structure. IMAGES ARE OUT AS SCOPE, NOT PRINCIPLE:
-// the door reopens without relitigating the ruling.
+// R-1 originally excluded headings as outline vocabulary; images were out as scope.
+// Reversed by the owner, Julian, 2026-09-10: "almost full parity would be good with the
+// exception of nesting, no collapsibles or nested lists". H1-H3 and asset figures are now in.
 //
 // R-3: flat lists only in v1. Tab-to-indent is absent rather than declined-with-a-message --
 // honest by absence. Nested input through the CLI refuses; see client-core's parseMarkdownToParas.
 //
 // `comment` is false because a draft is not in the record yet, so there is nothing for a
-// thread to anchor to. `image` is out of scope, not refused on principle.
+// thread to anchor to. Images now use the document's asset-backed figure islands.
 export const REPLY_FEATURES: SurfaceFeatures = {
   blocks: new Set(Object.keys(BLOCK_FEATURE_TO_REPLY_KIND) as BlockFeature[]),
   marks: new Set(ALL_MARKS),
   comment: false,
-  image: false,
+  image: true,
   // R-3: flat lists only. The reply format is a FLAT block sequence, so a nested block is
   // refused on the way in -- and a surface must never be able to build what its own Send would
   // refuse. That is `0b3d770`'s defect restated ("it gains the gestures, and the record cannot

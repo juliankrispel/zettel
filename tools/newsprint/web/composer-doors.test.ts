@@ -1,3 +1,4 @@
+import { replyBlocksFromDoc } from "./reply-doc.ts";
 // @vitest-environment jsdom
 // tools/newsprint/web/composer-doors.test.ts
 //
@@ -185,25 +186,25 @@ test("pasting a flat Markdown list converts inside the composer", () => {
   expect(nestingDepthOf(editor.doc)).toBe(1);
 });
 
-test("pasted heading Markdown cannot bypass the composer's flat reply vocabulary", () => {
+test("pasted heading Markdown enters the composer's reply vocabulary", () => {
   const { input, editor } = mounted();
   caretAtEndOf(input.querySelector("p")!);
 
   firePaste(input, "# Title");
 
-  expect(forestShape(editor.doc)).toBe('root\n  paragraph "# Title"');
-  expect(input.querySelector("h1")).toBeNull();
+  expect(forestShape(editor.doc)).toBe('root\n  heading "Title"');
+  expect(input.querySelector("h1")?.textContent).toBe("Title");
 });
 
-test("pasted image Markdown cannot bypass the composer's image-free reply vocabulary", () => {
+test("pasted image Markdown becomes a figure in the composer", () => {
   const { input, editor } = mounted();
   caretAtEndOf(input.querySelector("p")!);
   const markdown = `![diagram](assets/${"a".repeat(64)}.png)`;
 
   firePaste(input, markdown);
 
-  expect(forestShape(editor.doc)).toBe(`root\n  paragraph "${markdown}"`);
-  expect(input.querySelector("img")).toBeNull();
+  expect(replyBlocksFromDoc(editor.doc)).toMatchObject([{ kind: "image", asset: `assets/${"a".repeat(64)}.png`, alt: "diagram" }]);
+  expect(input.querySelector("img")).not.toBeNull();
 });
 
 test("pasted nested Markdown cannot bypass the composer's flat reply vocabulary", () => {
@@ -282,8 +283,8 @@ test("the derivation is real: reply capabilities shut unsupported structure, doc
     indent: false,
     inheritBlockContextOnPaste: false,
     inheritQuoteContextOnSplit: false,
-    markdownHeadings: false,
-    markdownImages: false,
+    markdownHeadings: true,
+    markdownImages: true,
     nestedMarkdown: false,
   });
   expect(capabilitiesFor(DOCUMENT_FEATURES)).toEqual({

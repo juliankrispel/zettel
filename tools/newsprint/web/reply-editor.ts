@@ -19,8 +19,9 @@
 // the impure counterpart -- it constructs -- and it registers nothing, because who registers,
 // with which host, and for how long is still each surface's own business (the composer registers
 // once for the page's life; the in-turn editor churns per edit).
-import { createEditor, type Editor } from "@zettel/editor";
-import type { Doc } from "@zettel/model";
+import { boundaryAfterBlock, blockKeyAt, createEditor, type Editor } from "@zettel/editor";
+import { createAllocator, doc as makeDoc, island, marker, positionCount, serializePositionId, spliceAt, type Doc } from "@zettel/model";
+import { installImageIngest } from "./image-ingest.ts";
 import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
 
 /**
@@ -32,12 +33,11 @@ import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
  * The draft doc is LOCAL-ONLY on both surfaces. Its ids are temporary source ids; the durable
  * builder clone-and-remints every run, so `createEditor`'s fresh opaque id is exactly right.
  */
-export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor =>
-  createEditor({
+export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor => {
+  const editor = createEditor({
     ...(doc === undefined ? {} : { doc }),
-    // Neither reply surface renders islands: a reply's content is inline prose, and the
-    // built-in table/figure types would only add registrations nothing can reach.
-    registerBuiltinIslands: false,
+    // Reply images are the same figure islands the document editor mounts.
+    registerBuiltinIslands: true,
     // No native `window.prompt` on a page that has no other browser chrome.
     promptFor: (current) => current ?? "https://",
     // WHAT THIS SURFACE MAY BUILD, derived from what a reply may HOLD. The toolbar and the input
@@ -47,3 +47,47 @@ export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor =>
     // only call site of it in the reply half of the app.
     capabilities: capabilitiesFor(REPLY_FEATURES),
   }).mount(host);
+  // This draft belongs to the record in its URL and dies on a thread/record switch. An upload
+  // may finish afterwards; its bytes may stay, but it must never insert into a replacement draft.
+  const recordUrl = host.ownerDocument.location.pathname;
+  const base = `${host.ownerDocument.location.origin}${recordUrl.replace(/\/+$/, "")}`;
+  let destroyed = false;
+  let notice: HTMLElement | undefined;
+  const ingest = installImageIngest({
+    host, butler: () => base,
+    getInsertionAnchor: () => {
+      const selection = editor.selectionOffsets();
+      return selection === null ? undefined : blockKeyAt(editor.doc, selection.to) ?? undefined;
+    },
+    onInsert: (image, alt, afterBlock) => {
+      if (destroyed || host.ownerDocument.location.pathname !== recordUrl) {
+        throw new Error("the draft changed while this image was uploading; image not added");
+      }
+      const at = afterBlock === undefined ? positionCount(editor.doc) : boundaryAfterBlock(editor.doc, afterBlock);
+      if (at === null) throw new Error("the image insertion block is gone; image not added");
+      const alloc = createAllocator(`reply/image-${crypto.randomUUID()}`);
+      const block = alloc.alloc(1)[0]!;
+      const content = [
+        marker(block, "paragraph"),
+        island(alloc.alloc(1)[0]!, "figure", { asset: image.path, alt }, {
+          caption: makeDoc(marker(alloc.alloc(1)[0]!, "paragraph")),
+        }),
+        marker(alloc.alloc(1)[0]!, "paragraph"),
+      ];
+      editor.dispatchRoot(spliceAt(editor.doc, at, 0, content), { select: { lo: at + 3, hi: at + 3 } });
+      host.dispatchEvent(new Event("input", { bubbles: true }));
+      notice?.remove();
+      return serializePositionId(block);
+    },
+    onError: (error) => {
+      if (destroyed) return;
+      notice ??= host.ownerDocument.createElement("p");
+      notice.setAttribute("role", "alert");
+      notice.textContent = error.message;
+      host.after(notice);
+    },
+  });
+  const destroy = editor.destroy;
+  editor.destroy = () => { destroyed = true; ingest.destroy(); notice?.remove(); destroy(); };
+  return editor;
+};

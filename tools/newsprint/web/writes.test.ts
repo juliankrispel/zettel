@@ -18,9 +18,10 @@ import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-re
 registerCommentIsland();
 
 const blocks = (text: string): ReplyInputBlock[] => [{ text, spans: [] }];
-const editable = (saved: readonly ReplyBlock[]): ReplyInputBlock[] => saved.map(({ marks, ...block }) => ({
+const editable = (saved: readonly ReplyBlock[]): ReplyInputBlock[] => saved.map(({ marks, caption, ...block }) => ({
   ...block,
   spans: marks,
+  ...(caption === undefined ? {} : { caption: editable(caption) }),
 }));
 
 // Task 8 fix round 1, Finding 1: `createWriter` now routes its render through a

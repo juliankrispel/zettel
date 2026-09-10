@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { mentionedSeats, type ReplyBlock } from "@zettel/marginalia";
+import { mentionedSeats, readThreads, type ReplyBlock } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { Run } from "@zettel/model";
 import { Client } from "@zettel/collaboration";
@@ -108,4 +108,45 @@ test("browser draft ids are source-only; one reply transaction clone-and-remints
   expect(new Set(freshAgents)).toEqual(new Set(["writer"]));
   expect(mentionedSeats(txn)).toEqual(["cc/reviewer"]);
   expect(file.name).toMatch(/^writer\./);
+});
+
+test("headings and a figure survive the draft and Send, with disposable island ids", () => {
+  const asset = `assets/${"a".repeat(64)}.png`;
+  const saved = [
+    { text: "One", marks: [], kind: "heading" },
+    { text: "Two", marks: [], kind: "heading-2" },
+    { text: "Three", marks: [], kind: "heading-3" },
+    { text: "", marks: [], kind: "image", asset, alt: "diagram" },
+  ] as unknown as ReplyBlock[];
+  const blocks = replyBlocksFromDoc(replyBlocksToDoc(saved));
+  const client = new Client("writer", HELLO_WORLD_BASE, []);
+  const { handle } = client.comment(1, 6, "test", 1);
+  client.replyMarkdown(handle, "first", "test", 2);
+  client.replyBlocks(handle, blocks, "test", 3);
+  expect(blocks).toEqual(saved.map(({ marks, ...b }) => ({ ...b, spans: marks })));
+});
+
+test("a figure caption stays in its slot through draft, Send, edit, and a later reply", () => {
+  const asset = `assets/${"c".repeat(64)}.png`;
+  const saved: ReplyBlock[] = [
+    { kind: "image", asset, alt: "figure", text: "", marks: [], caption: [
+      { kind: "paragraph", text: "caption", marks: [{ type: "bold", from: 0, to: 7 }] },
+      { kind: "list-item", text: "source", marks: [] },
+    ] },
+    { kind: "heading-3", text: "After image", marks: [] },
+  ];
+  const client = new Client("writer", HELLO_WORLD_BASE, []);
+  const { handle } = client.comment(1, 6, "test", 1);
+  client.replyMarkdown(handle, "first", "test", 2);
+  client.replyBlocks(handle, replyBlocksFromDoc(replyBlocksToDoc(saved)), "test", 3);
+  const before = readThreads(client.doc)[0]!.replies[1]!;
+  expect(before.blocks).toEqual(saved);
+  client.editReplyBlocks(handle, before.handle, replyBlocksFromDoc(replyBlocksToDoc(before.blocks)), "test", 4);
+  client.replyMarkdown(handle, "## Third reply", "test", 5);
+  const replies = readThreads(client.doc)[0]!.replies;
+  expect(replies).toHaveLength(3);
+  expect(replies[1]!.blocks).toEqual(saved);
+  expect(replies[2]!.blocks).toEqual([{ kind: "heading-2", text: "Third reply", marks: [] }]);
+  client.retractReply(handle, before.handle, "test", 6);
+  expect(readThreads(client.doc)[0]!.replies.at(-1)!.blocks[0]!.kind).toBe("heading-2");
 });

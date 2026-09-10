@@ -2,7 +2,7 @@ import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
   pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering, retirerMap, requireIsland, emptyDoc,
-  retireIsland, docAtPath,
+  retireIsland, docAtPath, island, doc as makeDoc,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
@@ -400,7 +400,7 @@ export const buildReply = (
 // and `REPLY_LIST_FAMILY` must account for all three (a compile error until it does — see there).
 export const REPLY_BLOCK_KINDS = [
   "paragraph", "list-item", "ordered-list-item", "task-list-item", "blockquote", "code",
-  "question", "option", "ruling",
+  "question", "option", "ruling", "heading", "heading-2", "heading-3", "image",
 ] as const;
 export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
 
@@ -417,6 +417,10 @@ export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
 export type ReplyListFamily = "bullet" | "ordered";
 export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily | null>> = {
   "paragraph": null,
+  "heading": null,
+  "heading-2": null,
+  "heading-3": null,
+  "image": null,
   "list-item": "bullet",
   "task-list-item": "bullet",
   "ordered-list-item": "ordered",
@@ -436,6 +440,9 @@ export interface ReplyInputBlock {
   // The public doors accept an open string so the canonical builder can refuse unsupported
   // vocabulary at runtime. Narrowing this at an adapter would recreate adapter-owned policy.
   readonly kind?: string;
+  readonly asset?: string;       // `image`: record-relative assets/<sha256>.<ext>
+  readonly alt?: string;         // `image`: accessibility text, never Markdown
+  readonly caption?: readonly ReplyInputBlock[]; // figure caption slot; flat blocks
   readonly lang?: string;        // `code` only
   readonly checked?: boolean;    // `task-list-item` only
   readonly recommended?: boolean; // `option` only (margin-questions Task 1)
@@ -447,6 +454,9 @@ export interface ReplyInputBlock {
 export interface InlinePara extends ReplyInputBlock {
   readonly kind?: ReplyBlockKind;
 }
+
+export const isReplyImageAsset = (asset: unknown): asset is string =>
+  typeof asset === "string" && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset);
 
 const REPLY_BLOCK_KIND_SET: ReadonlySet<string> = new Set(REPLY_BLOCK_KINDS);
 const REPLY_MARK_KIND_SET: ReadonlySet<string> = new Set([
@@ -473,6 +483,16 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
     }
     if (para.nested === true) {
       throw new Error(`reply: block ${index + 1} contains a nested list or block; replies take flat blocks. Nothing was written.`);
+    }
+    if (kind === "image") {
+      if (!isReplyImageAsset(para.asset)) throw new Error(`reply: block ${index + 1} needs a valid record image asset. Nothing was written.`);
+      if (para.alt !== undefined && typeof para.alt !== "string") throw new Error("reply: invalid image alt text. Nothing was written.");
+      if (para.text !== "" || para.spans.length > 0 || (para.objects?.length ?? 0) > 0) {
+        throw new Error("reply: image content belongs in its caption. Nothing was written.");
+      }
+      if (para.caption !== undefined) validateReplyBlocks(para.caption);
+    } else if (para.asset !== undefined || para.alt !== undefined || para.caption !== undefined) {
+      throw new Error(`reply: block ${index + 1} has image metadata on '${kind}'. Nothing was written.`);
     }
     let previousOffset = -1;
     (para.objects ?? []).forEach((object, objectIndex) => {
@@ -560,6 +580,13 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
 // Clone one block's structured inline content into freshly allocated runs. Object offsets are
 // CONTENT offsets (characters + earlier objects), while `text` contains characters only.
 const appendInlineRuns = (content: Run[], para: InlinePara, alloc: Allocator): number => {
+  if (para.kind === "image") {
+    // The document's figure shape, inside this reply block. Bytes stay beside the record.
+    content.push(island(alloc.alloc(1)[0]!, "figure", { asset: para.asset, alt: para.alt ?? "" }, {
+      caption: replyCaptionDoc(para.caption ?? [], alloc),
+    }));
+    return 1;
+  }
   let textCursor = 0;
   let objectCount = 0;
   let positions = 0;
@@ -581,6 +608,27 @@ const appendInlineRuns = (content: Run[], para: InlinePara, alloc: Allocator): n
     positions += tail.length;
   }
   return positions;
+};
+
+const replyCaptionDoc = (paras: readonly ReplyInputBlock[], alloc: Allocator): Doc => {
+  const source = paras.length === 0 ? [{ text: "", spans: [] }] : paras as readonly InlinePara[];
+  const runs: Run[] = [];
+  const ids: PositionId[] = [];
+  const marks: { from: number; span: ReplyMarkSpan }[] = [];
+  let offset = 0;
+  for (const para of source) {
+    const id = alloc.alloc(1)[0]!;
+    ids.push(id);
+    runs.push(marker(id, "paragraph"));
+    offset += 1;
+    for (const span of para.spans) marks.push({ from: offset, span });
+    offset += appendInlineRuns(runs, para, alloc);
+  }
+  const base = makeDoc(...runs);
+  return apply(base, tx(meta("reply", ids[0]!.agent),
+    ...blockKindMarks(base, ids, source, alloc, []),
+    ...marks.map(({ from, span }) => addMark(base, from + span.from, from + span.to, span.type, alloc.alloc(1)[0]!, span.value)),
+  ));
 };
 
 export const buildReplyRich = (
@@ -925,7 +973,13 @@ export const buildEditReply = (
   // ADR 019, and NOT a competing claim: among live adds of one type the winner is pidCompare-max,
   // which compares agent name first — so "just write a newer one" means "hope you outrank the
   // original author". Retire the old claim by NAME, then add the new one.
-  const staleClaims = liveMarkClaimsOn(body, start, BLOCK_MARK_TYPES);
+  const staleClaims = [
+    ...liveMarkClaimsOn(body, start, BLOCK_MARK_TYPES),
+    // Replacing the content must retire its inline claims too: expanding anchors on deleted
+    // text otherwise stretch across the replacement, bolding later headings and the image.
+    ...liveMarkClaims(body, [...REPLY_MARK_KIND_SET], op =>
+      resolveAnchor(body, op.start) >= start + 1 && resolveAnchor(body, op.end) <= start + len),
+  ];
   const retirements: MarkChange[] = staleClaims.map((op) => retireMark(op, alloc.alloc(1)[0]!, path));
 
   // EMISSION IS EVERY BLOCK'S. The same call buildReplyRich makes, over the same contract: one
@@ -1078,6 +1132,9 @@ export interface ReplyMarkSpan { readonly type: string; readonly from: number; r
 // `objects` is present only when the block holds at least one inline object. `text` contains
 // characters only; object and mark offsets are in content space (characters plus objects).
 export interface ReplyBlock {
+  readonly asset?: string;
+  readonly alt?: string;
+  readonly caption?: readonly ReplyBlock[];
   readonly text: string;
   readonly marks: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
@@ -1429,7 +1486,7 @@ const readReplies = (
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
     // `markerOffset` is `null` for a TOMBSTONED marker — see `blockClaims`.
-    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null }[];
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null; image?: Pick<ReplyBlock, "asset" | "alt" | "caption"> }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
 
@@ -1533,6 +1590,7 @@ const readReplies = (
         marks: blockMarks(body, b.start, b.end),
         ...(b.objects.length > 0 ? { objects: b.objects } : {}),
         ...blockClaims(b.markerOffset),
+        ...b.image,
       })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
@@ -1593,6 +1651,24 @@ const readReplies = (
         if (block && live) { block.text += r.text; block.end += r.text.length; }
       }
       if (live) offset += r.text.length;
+      continue;
+    }
+    if (r.kind === "island") {
+      const block = current?.blocks[current.blocks.length - 1];
+      if (block && live) {
+        if (r.islandType === "figure") {
+          const captionReplies = readReplies(r.slots["caption"], {}, false).replies;
+          const caption = captionReplies.flatMap(reply => reply.blocks);
+          current!.text += captionReplies.map(reply => reply.text).join("\n");
+          block.image = {
+            ...(typeof r.props["asset"] === "string" ? { asset: r.props["asset"] } : {}),
+            alt: typeof r.props["alt"] === "string" ? r.props["alt"] : "",
+            ...(caption.some(b => b.text !== "" || b.objects?.length || b.kind !== "paragraph") ? { caption } : {}),
+          };
+        }
+        block.end += 1;
+      }
+      if (live) offset += 1;
       continue;
     }
     // An inline object occupies ONE content position. `block.end` advances so mark offsets stay

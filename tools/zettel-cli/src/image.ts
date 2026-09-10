@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { imageMarkdown } from "@zettel/collaboration";
+import { imageMarkdown, parseMarkdownToParas } from "@zettel/collaboration";
 import { cmdAppend, type AppendOptions } from "./append.ts";
 
 type ImageOptions = Pick<AppendOptions, "before" | "after" | "message">;
@@ -36,4 +36,15 @@ export const cmdImage = (dir: string, source: string, alt: string, seat: string,
     },
   });
   console.log(`  asset=${relative}`);
+};
+
+/** Check all image references before a multi-beat reply or a comment can file anything. */
+export const requireReplyAssets = (dir: string, markdown: string): void => {
+  for (const block of parseMarkdownToParas(markdown)) {
+    if (block.kind !== "image") continue;
+    const asset = block.asset!; // the Markdown parser only recognizes record asset paths
+    if (!existsSync(join(dir, asset)) || !statSync(join(dir, asset)).isFile()) {
+      throw new Error(`reply: image asset not found: ${asset}. Nothing was written.`);
+    }
+  }
 };

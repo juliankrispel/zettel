@@ -530,3 +530,26 @@ test("opening and closing a branch retains the original turn, body and text node
   expect(original.querySelector(".zoom-turn-body")).toBe(body);
   expect(original.querySelector(".zoom-turn-replies")!.textContent).toBe("1 reply ›");
 });
+
+test("the second turn renders H1-H3 and an asset figure, and reports missing bytes", () => {
+  const host = document.createElement("div");
+  const asset = `assets/${"a".repeat(64)}.png`;
+  const rich = turn("writer", "", { reply: {
+    author: "writer", handle: "second", text: "", reactions: [], deleted: false,
+    blocks: [
+      { kind: "heading", text: "One", marks: [] },
+      { kind: "heading-2", text: "Two", marks: [] },
+      { kind: "heading-3", text: "Three", marks: [] },
+      { kind: "image", text: "", marks: [], asset, alt: "diagram" },
+    ],
+  } });
+  renderConversation(host, model([turn("writer", "first"), rich]));
+  const second = host.querySelector('[data-handle="second"]')!;
+  expect([...second.querySelectorAll("h1,h2,h3")].map(h => h.textContent)).toEqual(["One", "Two", "Three"]);
+  const image = second.querySelector("img")!;
+  expect(image.getAttribute("src")).toBe(asset);
+  image.dispatchEvent(new Event("error"));
+  expect(image.hidden).toBe(true);
+  expect(second.querySelector<HTMLElement>(".reply-image-error")!.hidden).toBe(false);
+  expect(second.textContent).toContain(`Image unavailable: ${asset}`);
+});
