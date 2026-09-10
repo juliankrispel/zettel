@@ -819,15 +819,23 @@ test("the reading page's mark is a ground, and the underline it replaces is gone
   // already carries the 30% §3B calls "the full --highlight" -- so reaching 14% means mixing
   // 14/30 = 46.7% of it. A literal `14%` here would ship 4.2% alpha, which at 1440 is
   // indistinguishable from paper: the mark would simply be gone, and nothing else would fail.
-  expect(ground).toMatch(/background:\s*color-mix\(in srgb, var\(--highlight\) 46\.7%, transparent\)/);
+  expect(ground).toMatch(/background:\s*color-mix\(in srgb, var\(--highlight\) calc\(46\.7% \* \(1 - var\(--aperture-focus\)\)\), transparent\)/);
 
+  // The original alpha stays exact at focus=0; the aperture now takes it to zero at focus=1.
+  // Browser scenes in motion.test.ts sample that interpolation and visible context together.
   // OWED IS THE SAME IDEA IN THE DEBT HUE, and `--obligation` is opaque, so 12% here IS 12%.
   expect(rule("#editor .zthread[data-conversation][data-margin-owed]", zoomCss))
-    .toMatch(/background:\s*color-mix\(in srgb, var\(--obligation\) 12%, transparent\)/);
+    .toMatch(/background:\s*color-mix\(in srgb, var\(--obligation\) calc\(12% \* \(1 - var\(--aperture-focus\)\)\), transparent\)/);
 
-  // THE FULL HUE WHILE THE DOOR IS UP OVER IT.
+  // THE FULL HUE WHILE THE DOOR IS UP OVER IT -- ON THE READING PAGE. Codex's 0.101.0 draft
+  // rewrote this to expect the window's colour-mix rule on THIS selector, which was the defect
+  // itself: the window's fade replaced Level 0's deepening instead of sitting beside it. The two
+  // are separate facts and are asserted separately.
   expect(rule("#editor .zthread[data-conversation][data-door-open]", zoomCss))
     .toMatch(/background:\s*var\(--highlight\)/);
+  // AND ONLY INSIDE THE WINDOW does the raised passage's ground fade toward transparent.
+  expect(rule("#editor[data-aperture] .zthread[data-conversation][data-door-open]", zoomCss))
+    .toMatch(/background:\s*color-mix\(in srgb, var\(--highlight\) calc\(100% \* \(1 - var\(--aperture-focus\)\)\), transparent\)/);
 });
 
 // THE RETIRED DOT, ASSERTED ABSENT. §3A retires the inline `::after` ring outright: it was a 7px

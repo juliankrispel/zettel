@@ -6,10 +6,12 @@
 // that already works was invisible, which is not the same thing as absent, and is worse: the page
 // silently asked every reader to guess.
 //
-// IT NAMES ITS DESTINATION, NOT ITSELF. "← Insulin" at Level 2, "← peptide hormone" from a branch
+// PREVIOUS RULING (reversed by the owner, 2026-09-10): IT NAMES ITS DESTINATION, NOT ITSELF. "← Insulin" at Level 2, "← peptide hormone" from a branch
 // -- because the reader is choosing between staying here and going THERE, and "Back" answers the
 // wrong half of that. The key prints beside it in `--font-address`, which is this page's own
 // grammar for a thing you type.
+// The destination now lives in a hover/focus tooltip: the owner found the printed name too
+// wide. Keep the crumb-parent derivation and accessible name; only disclosure changed.
 //
 // ONE ACT, NOT TWO. Activating this is `router.up()` -- the same call Escape makes, through the
 // same router, so there is no second idea of where "up" is that could drift from the first.
@@ -68,8 +70,11 @@ export const mountBack = (opts: BackOptions): BackControl => {
   arrow.textContent = "←";
   arrow.setAttribute("aria-hidden", "true");
 
-  const label = doc.createElement("span");
-  label.className = "zoom-back-label";
+  const tooltip = doc.createElement("span");
+  tooltip.id = "zoom-back-destination";
+  tooltip.className = "zoom-back-tooltip";
+  tooltip.setAttribute("role", "tooltip");
+  button.setAttribute("aria-labelledby", tooltip.id);
 
   // `<kbd>`, not a styled span: this is a key you press, and the element that means that already
   // exists. Hidden from the accessible name for the same reason the arrow is -- the keystroke is
@@ -79,7 +84,7 @@ export const mountBack = (opts: BackOptions): BackControl => {
   key.textContent = "esc";
   key.setAttribute("aria-hidden", "true");
 
-  button.append(arrow, label, key);
+  button.append(arrow, key, tooltip);
   opts.host.append(button);
   opts.host.hidden = true;
 
@@ -90,9 +95,9 @@ export const mountBack = (opts: BackOptions): BackControl => {
     render: (next) => {
       opts.host.hidden = next === null;
       if (next === null) return;
-      label.textContent = next;
+      tooltip.textContent = `Back to ${next}`;
       button.setAttribute("aria-label", `Back to ${next}`);
-      button.title = `Back to ${next} (Escape)`;
+      button.setAttribute("aria-keyshortcuts", "Escape");
     },
     destroy: () => {
       button.removeEventListener("click", onClick);

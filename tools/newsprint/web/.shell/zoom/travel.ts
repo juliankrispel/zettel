@@ -5,8 +5,8 @@ import { selectorFor } from "../../thread-class.ts";
 /** The direction a level change travels in, or null when it is not a travel at all. */
 export type Direction = "in" | "out";
 
-// Only the document ↔ pinned-passage edge travels. Both levels share the same window;
-// a branch instead has a turn at its head.
+// Passage direction only. Branch direction is decided by the actual shared turn below;
+// a URL alone cannot establish that two branch pages share a visible turn.
 export const directionOf = (from: Level, to: Level): Direction | null => {
   const pinsPassage = (level: Level): boolean =>
     level.kind === "conversation" || level.kind === "passage";
@@ -81,12 +81,23 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   let previous: Level | null = null;
   let running: Animation | null = null;
   let frame = 0;
-  let aperture: { document: Box; passage: Box; scale: number } | null = null;
+  let aperture: { document: Box; passage: Box; crop: Box; scale: number } | null = null;
   const wasInert = editor.inert;
   const still = (): boolean => win.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-  const clearArrival = (): void => { delete opts.arrivalHost.dataset["zoomArrival"]; };
+  let travellingTurn: HTMLElement | null = null;
+  const clearArrival = (): void => {
+    delete opts.arrivalHost.dataset["zoomArrival"];
+    delete opts.arrivalHost.dataset["zoomBranchArrival"];
+    if (travellingTurn !== null) {
+      delete travellingTurn.dataset["branchSubject"];
+      travellingTurn.style.removeProperty("transform");
+      travellingTurn = null;
+    }
+  };
   const onArrivalEnd = (event: AnimationEvent): void => {
-    if (event.animationName === "zoom-rule-draw") clearArrival();
+    if (opts.arrivalHost.hasAttribute("data-zoom-branch-arrival")) {
+      if (event.animationName === "zoom-level-hold" && (event.target as Element).matches(".zoom-crumb")) clearArrival();
+    } else if (event.animationName === "zoom-rule-draw") clearArrival();
   };
   opts.arrivalHost.addEventListener("animationend", onArrivalEnd);
 
@@ -96,17 +107,22 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     running = null;
     clearArrival();
   };
+  const subject = (level: ConversationLevel | PassageLevel): void => {
+    for (const el of editor.querySelectorAll<HTMLElement>("[data-aperture-subject]")) delete el.dataset["apertureSubject"];
+    for (const el of editor.querySelectorAll<HTMLElement>(selectorFor(level.handle))) el.dataset["apertureSubject"] = "";
+  };
   const release = (): void => {
+    for (const el of editor.querySelectorAll<HTMLElement>("[data-aperture-subject]")) delete el.dataset["apertureSubject"];
     aperture = null;
     delete editor.dataset["aperture"];
-    for (const name of ["--aperture-left", "--aperture-top", "--aperture-width", "clip-path", "transform", "transform-origin"]) {
+    for (const name of ["--aperture-left", "--aperture-top", "--aperture-width", "clip-path", "transform", "transform-origin", "--aperture-focus"]) {
       editor.style.removeProperty(name);
     }
     editor.inert = wasInert;
   };
-  const animate = (from: Keyframe, to: Keyframe, duration: number, finish = (): void => {}): void => {
+  const animate = (from: Keyframe, to: Keyframe, duration: number, finish = (): void => {}, element = editor): void => {
     if (still() || duration === 0) { finish(); return; }
-    const animation = editor.animate([from, to], { duration, easing: opts.easing() });
+    const animation = element.animate([from, to], { duration, easing: opts.easing() });
     running = animation;
     animation.addEventListener("finish", () => {
       if (running !== animation) return;
@@ -117,7 +133,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   const pin = (): void => {
     const header = opts.headerOf();
     if (aperture === null || header === null) return;
-    const { document: box, passage: p, scale } = aperture;
+    const { document: box, crop: p, scale } = aperture;
     const slot = header.getBoundingClientRect();
     editor.style.transform = `translate(${slot.left - box.left - p.left * scale}px, ${slot.top - box.top - p.top * scale}px) scale(${scale})`;
   };
@@ -132,16 +148,27 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
       release(); editor.hidden = true; header.style.height = "0px"; return null;
     }
     const p = { ...source, left: source.left - box.left, top: source.top - box.top };
-    const scale = Number.parseFloat(win.getComputedStyle(editor).getPropertyValue("--aperture-scale")) || 1;
-    aperture = { document: box, passage: p, scale };
+    const style = win.getComputedStyle(editor);
+    const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5 || 24;
+    // One line above/below, 32px of sentence on either side, bounded by the document.
+    const left = Math.max(0, p.left - 32), top = Math.max(0, p.top - line);
+    const crop = { left, top, width: Math.min(box.width, p.left + p.width + 32) - left,
+      height: Math.min(box.height, p.top + p.height + line) - top };
+    const scale = Math.min(
+      Number.parseFloat(style.getPropertyValue("--aperture-scale")) || 1,
+      header.getBoundingClientRect().width / crop.width,
+    );
+    aperture = { document: box, passage: p, crop, scale };
+    subject(level);
+    editor.style.setProperty("--aperture-focus", "1");
     for (const [name, value] of Object.entries({ left: box.left, top: box.top, width: box.width })) {
       editor.style.setProperty(`--aperture-${name}`, `${value}px`);
     }
     editor.dataset["aperture"] = "";
     editor.hidden = false;
     editor.inert = true;
-    header.style.height = `${p.height * scale}px`;
-    editor.style.clipPath = `inset(${p.top}px ${box.width - p.left - p.width}px ${box.height - p.top - p.height}px ${p.left}px)`;
+    header.style.height = `${crop.height * scale}px`;
+    editor.style.clipPath = `inset(${crop.top}px ${box.width - crop.left - crop.width}px ${box.height - crop.top - crop.height}px ${crop.left}px)`;
     pin();
     return source;
   };
@@ -162,10 +189,20 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     render(next, paint) {
       const from = previous;
       const direction = from === null ? null : directionOf(from, next);
+      // A branch shares a TURN, never the passage. Prefer the turn being opened; on a climb
+      // the old head is the shared one. DOM identity after paint is the continuity gate.
+      const turns = from?.kind === "conversation" || from?.kind === "turn"
+        ? [...opts.arrivalHost.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")] : [];
+      const shared = (next.kind === "turn" ? turns.find((el) => el.dataset["handle"] === next.handle) : undefined)
+        ?? (from?.kind === "turn" ? turns.find((el) => el.dataset["handle"] === from.handle) : undefined);
+      const turnBefore = shared === undefined
+        || shared.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) === false ? null : {
+        element: shared, box: shared.getBoundingClientRect(), head: shared.hasAttribute("data-head"),
+      };
       // Capture the actual painted frame before cancelling, including an interrupted descent.
       const style = win.getComputedStyle(editor);
       const outgoing = aperture === null ? null : {
-        box: editor.getBoundingClientRect(), clipPath: style.clipPath, document: aperture.document, passage: aperture.passage,
+        focus: style.getPropertyValue("--aperture-focus"), box: editor.getBoundingClientRect(), clipPath: style.clipPath, document: aperture.document, passage: aperture.passage,
       };
       cancel();
       release();
@@ -193,13 +230,19 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
         frame = win.requestAnimationFrame(() => {
           pin();
           if (direction === "in") animate(
-            { clipPath: "inset(0px 0px 0px 0px)", transform: opening },
-            { clipPath: editor.style.clipPath, transform: editor.style.transform },
+            { clipPath: "inset(0px 0px 0px 0px)", transform: opening, "--aperture-focus": "0" },
+            { clipPath: editor.style.clipPath, transform: editor.style.transform, "--aperture-focus": "1" },
             opts.duration(), refresh,
           );
         });
       } else if (direction === "out" && outgoing !== null && !still()) {
-        editor.inert = true;
+        if (from?.kind === "conversation" || from?.kind === "passage") subject(from);
+        // NOT INERT ON THE WAY BACK. `release()` at the top of this render already made the
+        // document live again, and re-arming it here made every click in the climb's 200ms land on
+        // nothing -- a reader who presses Escape and immediately clicks a mark had the click
+        // swallowed. Inert exists to stop editing THROUGH the aperture while the window is up; the
+        // climb is the document returning, and it should answer the pointer the whole way. Hit
+        // testing follows the transform, so a click during the reverse lands where it looks.
         editor.style.transformOrigin = "left top";
         frame = win.requestAnimationFrame(() => {
           const target = editor.getBoundingClientRect();
@@ -210,10 +253,33 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
           const [t = 0, r = t, b = t, l = r] = outgoing.clipPath.match(/-?[\d.]+(?=px)/g)?.map(Number) ?? [];
           const clipPath = `inset(${t + dy}px ${r + target.width - outgoing.document.width - dx}px ${b + target.height - outgoing.document.height - dy}px ${l + dx}px)`;
           animate(
-            { clipPath, transform: `translate(${outgoing.box.left - target.left - dx * scale}px, ${outgoing.box.top - target.top - dy * scale}px) scale(${scale})` },
-            { clipPath: "inset(0px 0px 0px 0px)", transform: "none" },
+            { clipPath, "--aperture-focus": outgoing.focus, transform: `translate(${outgoing.box.left - target.left - dx * scale}px, ${outgoing.box.top - target.top - dy * scale}px) scale(${scale})` },
+            { clipPath: "inset(0px 0px 0px 0px)", transform: "none", "--aperture-focus": "0" },
             opts.duration() * 5 / 6, release,
           );
+        });
+      }
+      if (turnBefore !== null && turnBefore.box.width > 0 && turnBefore.box.height > 0
+        && turnBefore.element.isConnected
+        && opts.arrivalHost.contains(turnBefore.element)
+        && turnBefore.head !== turnBefore.element.hasAttribute("data-head") && !still()) {
+        const turn = turnBefore.element;
+        travellingTurn = turn;
+        turn.dataset["branchSubject"] = "";
+        opts.arrivalHost.dataset["zoomBranchArrival"] = "";
+        const offset = (): string => {
+          const target = turn.getBoundingClientRect();
+          return `translate(${turnBefore.box.left - target.left}px, ${turnBefore.box.top - target.top}px)`;
+        };
+        // Hold the ORIGINAL at its old position until scroll restoration finishes. Never show
+        // one frame of the destination first; that would read as a snap followed by a rewind.
+        turn.style.transform = offset();
+        win.cancelAnimationFrame(frame);
+        frame = win.requestAnimationFrame(() => {
+          pin();
+          turn.style.removeProperty("transform");
+          animate({ transform: offset() }, { transform: "none" },
+            opts.duration() * (turnBefore.head ? 5 / 6 : 1), () => {}, turn);
         });
       }
     },

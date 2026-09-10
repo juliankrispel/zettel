@@ -357,8 +357,8 @@ const markArrivals = (onScreen: Showing, built: readonly HTMLElement[]): void =>
  * ONE PAGE, RENDERED AT A NODE (board 22W-0). At Level 2 the head is the passage, which left this
  * file with `passage-header.ts` (passage-door design §4) -- a permanent sibling of this host,
  * because this function replaces its host's children on every commit and a pinned header cannot
- * survive that. At Level 3 the head is A TURN, which is rebuilt every time like the rest, because
- * it is a turn: it says the same things, from the same record, and goes stale the same way.
+ * survive that. At Level 3 the head is A TURN. Reuse its article and unchanged ink across levels; a new
+ * article with the same words cannot give the eye anything continuous to follow.
  *
  * There is no branch component. The difference between the two levels is `model.head` and which
  * replies `conversation/mount.ts` put in `model.turns` -- nothing else on this page changes.
@@ -376,5 +376,24 @@ export const renderConversation = (host: HTMLElement, model: ConversationModel):
     ? []
     : [buildHead(doc, model, model.head), ...(model.head.rule === "" ? [] : [buildBranchRule(doc, model.head.rule)])];
   markArrivals(onScreen, [...head, ...turns]);
-  host.replaceChildren(...head, ...turns);
+  const existing = new Map([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
+    .map((turn) => [turn.dataset["handle"], turn]));
+  host.replaceChildren(...[...head, ...turns].map((built) => {
+    const original = existing.get(built.dataset["handle"]);
+    if (original === undefined) return built;
+    existing.delete(built.dataset["handle"]);
+    // Keep the actual ink, including rich text nodes. Actions get fresh handlers; dates and
+    // retractions get fresh content. No stale model closures survive a commit.
+    const children = [...built.children].map((child) => {
+      const old = [...original.children].find((node) => node.className === child.className);
+      return child.className !== "zoom-turn-actions" && old?.isEqualNode(child) ? old : child;
+    });
+    original.replaceChildren(...children);
+    for (const key of ["run", "head", "arrived"]) {
+      const value = built.dataset[key];
+      if (value === undefined) delete original.dataset[key];
+      else original.dataset[key] = value;
+    }
+    return original;
+  }));
 };

@@ -508,3 +508,25 @@ test("climbing back out of a branch cascades nothing", () => {
   renderConversation(host, model([answered, at("nik", "sibling"), at("archivist", "another")]));
   expect(arrived(host)).toEqual([]);
 });
+
+// A coordinate match on a replacement is not continuity: these exact nodes must travel.
+test("opening and closing a branch retains the original turn, body and text nodes", () => {
+  const host = document.createElement("div");
+  const root = turn("nik", "The turn the reader opens");
+  const child = turn("archivist", "Its answer");
+  renderConversation(host, model([root], "julian", { replies: () => 1 }));
+  const original = host.querySelector(".zoom-turn")!;
+  const body = original.querySelector(".zoom-turn-body")!;
+  const text = body.firstChild!.firstChild;
+  renderConversation(host, model([child], "julian", { head: { turn: root, date: "Today", rule: "1 reply" } }));
+  expect(host.querySelector("[data-head]")).toBe(original);
+  expect(original.querySelector(".zoom-turn-body")).toBe(body);
+  expect(body.firstChild!.firstChild).toBe(text);
+  expect(original.querySelector(".zoom-turn-actions")).toBeNull();
+  expect(original.querySelector(".zoom-turn-time")!.textContent).toBe("Today");
+  renderConversation(host, model([root], "julian", { replies: () => 1 }));
+  expect(host.querySelector(".zoom-turn")).toBe(original);
+  expect(original.hasAttribute("data-head")).toBe(false);
+  expect(original.querySelector(".zoom-turn-body")).toBe(body);
+  expect(original.querySelector(".zoom-turn-replies")!.textContent).toBe("1 reply ›");
+});

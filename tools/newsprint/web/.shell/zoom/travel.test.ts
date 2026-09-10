@@ -45,7 +45,7 @@ describe("which edges travel", () => {
     expect(directionOf(convo, passage)).toBeNull();
   });
 
-  test("a branch never travels: its head is a turn, not the passage", () => {
+  test("a branch never travels the passage: the shared turn carries that edge instead", () => {
     expect(directionOf(convo, turn)).toBeNull();
     expect(directionOf(turn, convo)).toBeNull();
     expect(directionOf(doc, turn)).toBeNull();

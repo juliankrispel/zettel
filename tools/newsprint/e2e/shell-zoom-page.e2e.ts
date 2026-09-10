@@ -1723,11 +1723,13 @@ test("Escape belongs to the levels, not to the door: the door is not a layer", a
 // no unit test executes.
 
 /**
- * THE WAY BACK NAMES ITS DESTINATION, AND THE KEY BESIDE IT.
+ * THE WAY BACK DISCLOSES ITS DESTINATION, AND PRINTS THE KEY BESIDE IT.
  *
  * A WEAKER VERSION WOULD NOT CATCH IT. Asserting the control merely EXISTS at Level 2 passes with
  * it reading "Back" -- and "Back" is the thing this control is not, because a reader choosing
- * whether to leave is choosing where to go. So the label is asserted against the crumb's own parent
+ * whether to leave is choosing where to go. OWNER REVERSAL (2026-09-10): the printed name
+ * takes too much space. Keep the information in a hover/focus tooltip and its accessible name.
+ * That name is still asserted against the crumb's own parent
  * segment, and the branch case is asserted separately, because at Level 2 the parent happens to be
  * the record and any wrong rule that reaches for the record would pass there.
  */
@@ -1752,9 +1754,12 @@ test("the gutter names where back goes, prints its key, and is absent at Level 0
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
 
-    // LEVEL 2: the parent is the record, and the record is what it says.
+    // LEVEL 2: the parent is the crumb's record segment, disclosed on request.
     await expect(back).toBeVisible();
-    await expect(back.locator(".zoom-back-label")).toHaveText("r");
+    await expect(back).toHaveAccessibleName("Back to r");
+    await expect(back.locator(".zoom-back-tooltip")).toHaveText("Back to r");
+    await expect(back).toHaveAccessibleName(`Back to ${await page.locator(".zoom-crumb-record").textContent()}`);
+    await expect(back.locator(".zoom-back-label")).toHaveCount(0);
     await expect(back.locator(".zoom-back-key")).toHaveText("esc");
     await expect(back).toHaveAttribute("aria-label", "Back to r");
     // ...and it really is in the GUTTER: entirely to the left of the reading column, in the space
@@ -1775,14 +1780,24 @@ test("the gutter names where back goes, prints its key, and is absent at Level 0
     await page.locator(".zoom-turn-replies").first().click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
     await expect(back).toBeVisible();
-    await expect(back.locator(".zoom-back-label")).not.toHaveText("r");
-    await expect(back.locator(".zoom-back-label")).toContainText("Insulin is a peptide hormone");
+    const parent = await page.locator(".zoom-crumb-step").last().textContent();
+    await expect(back).toHaveAccessibleName(`Back to ${parent}`);
+    await expect(back).not.toHaveAccessibleName("Back to r");
+    await expect(back.locator(".zoom-back-tooltip")).toContainText("Insulin is a peptide hormone");
+    await back.focus();
+    await expect(back.locator(".zoom-back-tooltip")).toBeVisible();
+    await page.mouse.move(0, 0);
+    await back.evaluate((el) => (el as HTMLElement).blur());
+    await expect(back.locator(".zoom-back-tooltip")).toBeHidden();
+    await back.hover();
+    await expect(back.locator(".zoom-back-tooltip")).toBeVisible();
 
     // AND IT IS THE SAME ACT AS ESCAPE. Activating it climbs exactly one level, to the
     // conversation -- not out of the record and not two levels at once.
     await back.click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
-    await expect(back.locator(".zoom-back-label")).toHaveText("r");
+    await expect(back).toHaveAccessibleName("Back to r");
+    await expect(back.locator(".zoom-back-tooltip")).toHaveText("Back to r");
     /*
      * ...AND THE RECORD IS STILL THE RECORD, WHICH IS A SEPARATE DEFECT THIS FOUND.
      *
@@ -2078,12 +2093,25 @@ for (const destination of ["conversation", "passage"] as const) {
         await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.at(-1)!.finish());
         await expect(page.locator("#editor")).toBeVisible();
         await expect(page.locator(".zoom-convo-passage")).toHaveCount(0);
-        await page.evaluate(() => window.scrollTo(0, 900));
-        await expect.poll(() => page.evaluate(() => {
+        // PINNED MEANS A CONSTANT OFFSET, NOT A ZERO ONE. This used to assert the mark sat flush
+        // with the slot's top, which was true only while the aperture cropped to the passage
+        // alone. It now keeps a line of context above (0.101.0), so the mark sits one context line
+        // down -- measured 30.29px on this fixture, which is a 27.5px line at the 1.1 scale. The
+        // claim the old assertion was really making is that scrolling the conversation does not
+        // move the passage, and that is what is asserted now: the same offset either side of a
+        // 900px scroll, and an offset no larger than the context band allows.
+        const pinOffset = () => page.evaluate(() => {
           const mark = document.querySelector("#editor .zthread")!.getBoundingClientRect();
           const slot = document.querySelector(".zoom-convo-head")!.getBoundingClientRect();
-          return Math.abs(mark.top - slot.top);
-        })).toBeLessThan(1);
+          return mark.top - slot.top;
+        });
+        const before = await pinOffset();
+        expect(before, "the passage sits in the slot, below at most one context line").toBeGreaterThanOrEqual(-1);
+        expect(before, "and never more than the 32px context cap at the 1.1 scale below it").toBeLessThan(36);
+        await page.evaluate(() => window.scrollTo(0, 900));
+        await expect.poll(async () => Math.abs((await pinOffset()) - before), {
+          message: "scrolling the conversation must not move the passage in its window",
+        }).toBeLessThan(1);
         expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
         await page.screenshot({ path: info.outputPath("aperture-pinned.png") });
         await page.keyboard.press("Escape");
