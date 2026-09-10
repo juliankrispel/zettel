@@ -614,3 +614,45 @@ test("overlapping catch-ups cannot reopen a newer hold, and a failure stays read
     await vi.waitFor(() => expect(host.hasAttribute("contenteditable")).toBe(true));
   } finally { shell!.destroy(); }
 });
+
+test.each([false, true])("record departure precedes teardown and mounting, but never waits for the fetch (fast=%s)", async (fast) => {
+  window.history.replaceState(null, "", "/notes/demo/?as=julian");
+  let depart!: () => void;
+  let deliver!: (response: Response) => void;
+  const destroy = vi.fn();
+  const mount = vi.fn((_doc: unknown, host: HTMLElement) => {
+    host.innerHTML = '<p>The actual mounted record</p>';
+    return fakeEditor({ destroy });
+  });
+  const net = network();
+  const fetchRecord = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith("/next/doc") ? new Promise<Response>((resolve) => { deliver = resolve; }) : net(input, init));
+  const leave = vi.fn(() => new Promise<void>((resolve) => { depart = resolve; }));
+  const arrive = vi.fn();
+  const shell = await bootShell(() => mount, {
+    document, url: new URL("https://example.test/notes/demo/?as=julian"), fetch: fetchRecord,
+    openEventSource: () => new FakeEvents(), recordTravel: { leave, arrive, fail: vi.fn(), destroy: vi.fn() },
+  });
+  const original = document.querySelector("#editor p");
+  shell!.navigate(new MouseEvent("click", { cancelable: true }), "notes/next");
+  expect(leave).toHaveBeenCalledWith("notes/next", "forward");
+  expect(deliver, "the network starts during departure").toBeTypeOf("function");
+  expect(original?.isConnected).toBe(true);
+  expect(destroy).not.toHaveBeenCalled();
+  if (fast) {
+    deliver(json({ base: JSON.parse(base), txns: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mount).toHaveBeenCalledTimes(1);
+    expect(original?.isConnected).toBe(true);
+  }
+  depart();
+  await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+  expect(original?.isConnected).toBe(false);
+  if (!fast) {
+    expect(mount).toHaveBeenCalledTimes(1);
+    deliver(json({ base: JSON.parse(base), txns: [] }));
+  }
+  await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
+  expect(arrive).toHaveBeenCalledOnce();
+  shell!.destroy();
+});

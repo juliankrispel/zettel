@@ -11,13 +11,14 @@ import type { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { createEditorMount } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
-import { bootShell } from "../boot.ts";
+import { bootShell, type ShellBoot } from "../boot.ts";
 import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
 import { mountPassagePage } from "./passage-page.ts";
 import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, type Level } from "./levels.ts";
 import { mountPassageTravel } from "./travel.ts";
+import { mountRecordTravel } from "./records.ts";
 
 // READ BEFORE ANY THREAD IS READ. `readThreads` decodes comment-thread islands through a type
 // registry that is empty until this runs, and an unregistered read does not fail -- every thread
@@ -197,7 +198,9 @@ const passagePage = mountPassagePage({
  * completes -- so `page` must already exist by then, or that first render throws into the TDZ.
  * `page.mount`/`page.setPresence` etc. are still only reached from `bootShell`, unchanged below.
  */
+let shell: ShellBoot | null = null;
 const page = withZoomPage(createEditorMount, {
+  openRecord: (name) => shell?.follow(name),
   topbarHost,
   footHost,
   seat,
@@ -379,7 +382,7 @@ const msOf = (name: string, fallback: number): number => {
   return Number.isFinite(value) ? value : fallback;
 };
 
-const travel = mountPassageTravel({
+const createTravel = () => mountPassageTravel({
   win: window,
   editorHost,
   // `#zoom-frame`, NOT `#zoom-conversation`: the crumb lives in `#zoom-topbar`, which is a SIBLING
@@ -388,6 +391,7 @@ const travel = mountPassageTravel({
   arrivalHost: document.getElementById("zoom-frame")!,
   headerOf: () => passageHost.hidden ? null : passageHost.querySelector<HTMLElement>(".zoom-convo-head"),
   duration: () => msOf("--travel", 240),
+  suspended: () => pageHost.hasAttribute("aria-busy"),
   // `--ease-travel`, NOT `--ease`. The passage MOVES; everything else in this vocabulary fades.
   // `--ease` spends 77% of its distance in the first quarter, which is right for a fade and makes
   // a short flight imperceptible -- see the token's own note for the measurements.
@@ -395,12 +399,18 @@ const travel = mountPassageTravel({
     || "cubic-bezier(.4, 0, .2, 1)",
 });
 
-const router = createLevelRouter({
+let travel = createTravel();
+const createRouter = () => createLevelRouter({
   win: window,
   render: (level) => travel.render(level, paint),
+  suspended: () => pageHost.hasAttribute("aria-busy"),
   scrollTop: () => window.scrollY,
   scrollTo: (top) => window.scrollTo(0, top),
 });
+
+let router = createRouter();
+const recordTravel = mountRecordTravel(pageHost, () => { router.restore(); travel.refresh(); });
+let firstMount = true;
 
 /*
  * ESCAPE'S OTHER HALF. The float consumes the first Escape by calling preventDefault() on the
@@ -411,7 +421,7 @@ const router = createLevelRouter({
  * must not call history.back(), which would walk the reader out of the record entirely.
  */
 const onEscape = (event: KeyboardEvent): void => {
-  if (event.key !== "Escape" || event.defaultPrevented) return;
+  if (event.key !== "Escape" || event.defaultPrevented || pageHost.hasAttribute("aria-busy")) return;
   if (router.up()) event.preventDefault();
 };
 document.addEventListener("keydown", onEscape);
@@ -455,6 +465,8 @@ const bootDidNotMount = (): void => {
 
 void bootShell(page.mount, {
   url: recordUrl,
+  pathForRecord: (name) => `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`,
+  recordTravel,
   /*
    * ...AND THE SAME STRIP, FOR EVERY LATER READING OF THE PATH. `url` above answers "where is the
    * record fetched from" once, at boot; `bootShell`'s record navigator asks the LIVE
@@ -480,6 +492,8 @@ void bootShell(page.mount, {
   activeAnchor: false,
   onPresence: page.setPresence,
   onRecordClosed: () => {
+    router.destroy();
+    travel.destroy();
     client = null;
     hideLevels();
     page.closed();
@@ -487,25 +501,23 @@ void bootShell(page.mount, {
   onRecordMounted: ({ name, client: opened }) => {
     client = opened;
     page.opened(name, opened);
-    // A `#c/…` or `#p/…` link opened before this callback ran left `paint()`'s own branch waiting
-    // on a null client (see there); re-painting the current level now that one exists is what
-    // shows it without requiring the reader to navigate again.
-    const level = router.current();
-    if (level.kind !== "document") travel.render(level, paint);
-    /*
-     * NOW THERE IS SOMETHING TO SCROLL. The router remembers where each level of each record was
-     * left (levels.ts), and a record swap in this shell is a page load -- so coming back to a
-     * record means a brand-new router whose first paint happens against an empty column, where
-     * `scrollTo` clamps to zero. This is the moment the document exists, which is the earliest
-     * moment the remembered offset means anything.
-     */
+    if (firstMount) {
+      firstMount = false;
+      travel.render(router.current(), paint);
+    } else {
+      // The old level belongs to the departed record; initialize from the arriving URL.
+      travel = createTravel();
+      router = createRouter();
+    }
+    // Restore only after the arriving editor and its level have been laid out.
     router.restore();
   },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
-}).then((mounted) => { if (mounted === null) bootDidNotMount(); });
+}).then((mounted) => { shell = mounted; if (mounted === null) bootDidNotMount(); });
 
 window.addEventListener("pagehide", () => {
   document.removeEventListener("keydown", onEscape);
+  recordTravel.destroy();
   router.destroy();
   travel.destroy();
   conversation.destroy();

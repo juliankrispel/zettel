@@ -545,6 +545,38 @@ at the top of the window, not part of the page that moved.
 This raises the arrival hook from `#zoom-conversation` to `#zoom-frame`, since the crumb is a
 sibling of the page rather than a descendant of the conversation.
 
+## 11C. Between records (amended 2026-09-10)
+
+A record hop has no shared element. The original mounted reading page leaves, then the new
+record's mounted page arrives. Sidebar selections and inline record links use the same in-page
+navigator. A new visit or browser Forward is forward: out to the left, in from the right. Browser
+Back reverses both. Direction comes from the record depth on history entries; level entries keep
+that state. Legacy entries without depth use zero; an ambiguous equal-depth hop defaults forward.
+Selecting the already mounted record does not animate it.
+
+Both halves translate one `--drift` over `--travel`, using `--ease-travel`. Departure retains
+full ink until the final `--tint`, then fades on `--ease`; arrival inks in during its first
+`--tint`. Halfway through either move, ink must be visible and more than 15% of the distance
+must remain. There is no clone, reflow, or shared flight between records. The crumb is outside
+this motion. No new token is introduced.
+
+Fetch starts with departure. Teardown, including the editor and conversation, waits for departure
+only, never for the network. An accessible “Opening <record>…” status covers the network gap;
+a fast response mounts in the same turn after departure. Fetch failure replaces that status with
+an explanation and keeps navigation available. Overtaken requests cannot mount or announce errors.
+Pending edits flush to the old record before its input is frozen. The sidebar and browser history
+remain usable throughout; record content becomes interactive when arrival completes.
+
+The level router and aperture are retired with the old record and initialized from the incoming
+URL after mount. They do not paint a different record's hash on the departing document. Aperture
+remeasurement pauses during record drift, then refreshes at landing so it cannot bake the lateral
+translation into its fixed coordinates. Their within-record transitions are unchanged.
+
+Reduced motion immediately reaches the same pending, failed and mounted states, with no residual
+translation or inert state. The browser gate compares these end states and pauses both halves at
+halfway to inspect the actual text and node identity. E2e covers sidebar/link navigation, browser
+Back/Forward, delayed fetch, failure and retry on the real boot path.
+
 ## 12. The climb reverses (implemented by the aperture, 2026-09-10)
 
 **The deferred-paint blocker below is superseded for the climb.** The document was never
@@ -561,8 +593,8 @@ until the next frame measures home, and cancel queued work on destruction. Its d
 change with its role; its body is never replaced merely to travel. No second window or copied turn
 is needed. Browser perceptibility checks remain a required pre-merge gate.
 
-No generic deferred-paint router was introduced. Message departure and record navigation remain
-separate, unimplemented work; this change makes no ruling on their seams.
+No generic deferred-paint router was introduced. Message departure remains separate work. Record navigation is implemented independently at
+bootShell’s asynchronous swap seam (§11C), rather than through a deferred level paint.
 
 Historical blocker analysis:
 

@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.104.0
+
+- **Records leave and arrive in the direction you travel.** The zoom sidebar and record links
+  now swap in-page: new visits and browser Forward drift left out/right in; Back reverses it.
+  The real mounted page departs while the next record loads, with an explicit opening state
+  across a slow fetch and a recoverable error if it fails. Reduced motion reaches the same states.
+
 ## 0.103.0
 
 - **The passage's context is whole lines of its own paragraph.** The window used to be the passage's

@@ -66,6 +66,8 @@ export interface TravelOptions {
   readonly headerOf: () => HTMLElement | null;
   readonly duration: () => number;
   readonly easing: () => string;
+  /** A record swap owns the page geometry until its independent drift lands. */
+  readonly suspended?: () => boolean;
 }
 
 export interface Travel {
@@ -196,6 +198,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     return source;
   };
   const refresh = (): void => {
+    if (opts.suspended?.()) return;
     if (previous?.kind !== "conversation" && previous?.kind !== "passage") return;
     if (running !== null) return; // Refresh once more at landing; do not replace a flight mid-frame.
     editor.hidden = false;

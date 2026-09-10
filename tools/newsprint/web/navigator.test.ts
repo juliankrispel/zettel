@@ -439,3 +439,25 @@ test("a traversal that changes the path does not leave the guard armed for the n
     .toBe(null);
   h.nav.destroy();
 });
+
+test("record direction follows history depth, including browser Forward and same-record entries", async () => {
+  window.history.replaceState({ record: "a", depth: 0 }, "", "/a/");
+  const journeys: string[] = [];
+  let mounted = "a";
+  const nav = createRecordNavigator({ browser: window, mounted: () => mounted,
+    go: async (name, direction) => { mounted = name; journeys.push(`${name}:${direction}`); },
+    restorePassage: () => {}, suppressNextHashChange: () => {}, historyMoved: () => {},
+  });
+  nav.start();
+  nav.follow("b");
+  const pop = (record: string, depth: number) => {
+    const state = { record, depth };
+    window.history.replaceState(state, "", `/${record}/`);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  };
+  pop("b", 1);
+  pop("a", 0);
+  pop("b", 1);
+  expect(journeys).toEqual(["b:forward", "a:back", "b:forward"]);
+  nav.destroy();
+});

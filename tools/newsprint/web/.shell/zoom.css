@@ -1778,3 +1778,12 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   color: var(--warning);
   font: 11px/150% var(--font-talk);
 }
+
+/* A slow record fetch has a visible destination, after the real page has departed. */
+#zoom-page[data-record-pending] > * { visibility: hidden; }
+#zoom-record-status {
+  position: fixed;
+  inset: 40vh 24px auto;
+  text-align: center;
+  color: var(--ink);
+}
