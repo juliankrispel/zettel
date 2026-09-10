@@ -394,11 +394,17 @@ const msOf = (name: string, fallback: number): number => {
 const travel = mountPassageTravel({
   win: window,
   editorHost,
-  arrivalHost: conversationHost,
+  // `#zoom-frame`, NOT `#zoom-conversation`: the crumb lives in `#zoom-topbar`, which is a SIBLING
+  // of the page rather than a descendant of the conversation. Hooking the arrival one level up is
+  // what lets the crumb take its place in the same sequence instead of needing a second mechanism.
+  arrivalHost: document.getElementById("zoom-frame")!,
   headerOf: () => pageHost.querySelector<HTMLElement>(".zoom-convo-passage"),
   duration: () => msOf("--travel", 240),
-  easing: () => getComputedStyle(document.documentElement).getPropertyValue("--ease").trim()
-    || "cubic-bezier(.2, .8, .2, 1)",
+  // `--ease-travel`, NOT `--ease`. The passage MOVES; everything else in this vocabulary fades.
+  // `--ease` spends 77% of its distance in the first quarter, which is right for a fade and makes
+  // a short flight imperceptible -- see the token's own note for the measurements.
+  easing: () => getComputedStyle(document.documentElement).getPropertyValue("--ease-travel").trim()
+    || "cubic-bezier(.4, 0, .2, 1)",
 });
 
 const router = createLevelRouter({

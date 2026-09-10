@@ -2079,6 +2079,33 @@ test("the passage travels from the mark into the header when a conversation open
     expect(headerBox.y + Number(dy)).toBeCloseTo(markBox.y, 0);
     expect(headerBox.x + Number(dx)).toBeCloseTo(markBox.x, 0);
 
+    // THE FLIGHT IS STILL VISIBLY IN FLIGHT AT ITS HALFWAY POINT, and this gate exists because its
+    // absence let the defect ship three times. Every earlier assertion here was about the flight's
+    // GEOMETRY -- that a transform was requested, that it lands on the mark, that the scale is the
+    // width ratio -- and all of them passed while the reader saw nothing at all, because the curve
+    // spent 95% of the distance in the first half. Measured on a real record before the fix:
+    //   t=0    scale(1.184) translate(-56px, -4.9px)
+    //   t=120  scale(1.010) translate(-3.0px, -0.27px)
+    // Geometry is not perceptibility. This reads the curve where the eye actually is.
+    const midway = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".zoom-convo-passage")!;
+      const [flight] = el.getAnimations();
+      if (flight === undefined) return null;
+      const timing = flight.effect!.getTiming();
+      flight.pause();
+      flight.currentTime = (timing.duration as number) / 2;
+      const half = getComputedStyle(el).transform;
+      flight.finish();
+      const m = half.match(/matrix\(([-\d.]+), 0, 0, [-\d.]+, ([-\d.]+), ([-\d.]+)\)/);
+      return m === null ? null : { scale: Number(m[1]), x: Number(m[2]) };
+    });
+    expect(midway, "the flight is a real animation with a duration").not.toBeNull();
+    // At the halfway point it must still be MEANINGFULLY short of home. Against the fade curve
+    // this read 0.055 of the opening offset -- 94.5% arrived, which is what "no transition" was.
+    const openingX = Math.abs(Number(dx));
+    expect(Math.abs(midway!.x) / openingX, "still visibly travelling at the halfway point")
+      .toBeGreaterThan(0.15);
+
     await page.screenshot({ path: info.outputPath("zoom-travel-landed.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }

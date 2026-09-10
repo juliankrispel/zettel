@@ -464,6 +464,32 @@ an animation never paints its `from`, so there is no jump to prevent. Zeroing th
 *creates* a divergence, because the document's end state includes the drift — it would land at
 x:0 under reduced motion and x:-24 without, which is exactly what the end-state gate forbids.
 
+## 11B. Two curves, and the crumb last (amended 2026-09-10)
+
+**A movement and a fade want different curves, and §11's single easing was wrong.** `--ease`
+(`cubic-bezier(.2, .8, .2, 1)`) is 77% travelled at a QUARTER of its duration. For a fade that is
+right. For a movement it is fatal: the passage flight measured
+`scale(1.184) translate(-56px, -4.9px)` at 0ms and `scale(1.010) translate(-3.0px, -0.27px)` at
+120ms — 95% gone by the halfway point, so the visible travel was over in about 40ms while the
+document faded for the full 240. It was reported three times as "the passage doesn't transition",
+and every existing gate passed throughout, because they all measured the flight's GEOMETRY and none
+measured its perceptibility.
+
+`--ease-travel` (`cubic-bezier(.4, 0, .2, 1)`) is 24% at a quarter and 78% at half. **Things that
+move take it; things that fade keep `--ease`.** Today exactly one thing moves on its own path: the
+passage. **Gate: the flight must still be more than 15% short of home at its halfway point.**
+Against the fade curve that reads 0.054.
+
+**The crumb arrives last.** The passage travels, the level arrives behind it, and the crumb — which
+says where the reader now *is* — settles half a `--settle` after the level. Order is the argument: a
+crumb that updated first would announce a destination before the reader had arrived at it, and one
+that moved with the level would be another thing in motion in an already busy frame. Last, it reads
+as the sentence that closes the move. It fades and rises only, never drifts: it is a fixed address
+at the top of the window, not part of the page that moved.
+
+This raises the arrival hook from `#zoom-conversation` to `#zoom-frame`, since the crumb is a
+sibling of the page rather than a descendant of the conversation.
+
 ## 12. The climb reverses (queued 2026-09-10)
 
 §11 says the climb is "the same run backwards" and does not say how, because when it was

@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.97.0
+
+- **Fixed: the passage's travel was over before you could see it.** It was animating correctly the
+  whole time — it just used the same easing as the fades, which spends 77% of its distance in the
+  first quarter of its duration. On a real record the passage was 95% arrived by the halfway point,
+  so the movement lasted about 40ms while the document faded for 240. Movements now take their own
+  curve; fades keep the old one. Reported three times, and every gate passed throughout, because
+  they all measured where the flight went and none measured whether you could see it go.
+- **The breadcrumb settles last**, half a beat after the level it describes — the passage travels,
+  the level arrives behind it, and the crumb closes the move rather than announcing it early.
+
 ## 0.96.0
 
 - **Fixed: the arriving level painted over the record it was replacing.** Only the turns and the
