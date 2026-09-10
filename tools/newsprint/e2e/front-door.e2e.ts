@@ -70,7 +70,7 @@ test("visiting / after reading a record reopens that record, seated", async ({ p
   try {
     // This is the DEFAULT-surface round trip. The shared harness URL deliberately keeps the
     // legacy suite on /legacy/ after the flip, so name the default page here.
-    await page.goto(`${s.origin}/r/?as=${encodeURIComponent(s.seat)}`); // boot writes last-record
+    await page.goto(`${s.origin}/r/?as=${encodeURIComponent(s.seat)}`); // boot writes last-record (either shell)
     await waitUntilReady(page);
 
     // See addNewerSibling's doc comment: without this, the assertions below would pass even if
@@ -85,13 +85,14 @@ test("visiting / after reading a record reopens that record, seated", async ({ p
     // IS the round trip this test's second half proves, so a click-through would just race it.
     const html = await (await page.request.get(`${s.origin}/`, { headers: { accept: "text/html" } })).text();
     expect(html, "the front door renders the record as a seated a.record anchor").toContain(
-      `<a class="record" href="/r/?as=${encodeURIComponent(s.seat)}">r</a>`,
+      `<a class="record" href="/r/zoom/?as=${encodeURIComponent(s.seat)}">r</a>`,
     );
 
     await page.goto(`${s.origin}/`);  // the dock launch
     // Lands on "r", the record just read -- NOT "second", which is both newer and the door's own
     // fallback pick. Only the remembered-record path explains that.
-    await page.waitForURL(`${s.origin}/r/?as=${encodeURIComponent(s.seat)}`);
+    // The door opens the READING PAGE, the quiet shell, not the margin shell the record was read in.
+    await page.waitForURL(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
     await waitUntilReady(page);       // and the page it landed on actually boots
   } finally { await s.stop(); }
 });
@@ -106,7 +107,7 @@ test("a cold launch at / lands on the most recently active record", async ({ pag
     addNewerSibling(s.home, s.seat, "second");
 
     await page.goto(`${s.origin}/`);  // no last-record in this fresh context
-    await page.waitForURL(`${s.origin}/second/?as=${encodeURIComponent(s.seat)}`);
+    await page.waitForURL(`${s.origin}/second/zoom/?as=${encodeURIComponent(s.seat)}`);
   } finally { await s.stop(); }
 });
 
@@ -165,7 +166,7 @@ test("an empty front door keeps init, births signed with no child, and dismisses
     await expect(page.locator(".empty-terminal")).toContainText("zettel init <dir>");
     await page.locator("#new-document-title").fill(title);
     await page.locator("#new-document-form button[type=submit]").click();
-    await page.waitForURL(`${s.origin}/Front%20door%20birth/?as=${encodeURIComponent(s.seat)}`);
+    await page.waitForURL(`${s.origin}/Front%20door%20birth/zoom/?as=${encodeURIComponent(s.seat)}`);
     await waitUntilReady(page);
 
     expect(birthPaths).toEqual([RECORDS_ROUTE]);

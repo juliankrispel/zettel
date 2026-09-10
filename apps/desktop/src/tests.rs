@@ -254,7 +254,7 @@ fn tray_uses_all_rows_presence_does_not_hide_debt_and_copy_is_pinned() {
     assert_eq!(read.tooltip, "3 waiting on you");
     assert_eq!(
         read.first.unwrap().as_str(),
-        "http://127.0.0.1:9388/a/b%20%3F/?as=julian"
+        "http://127.0.0.1:9388/a/b%20%3F/zoom/?as=julian"
     );
     assert_eq!(tray::sentence(Some(0)), "Nothing waiting on you");
     assert_eq!(tray::sentence(None), "Colophon isn't reachable");

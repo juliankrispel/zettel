@@ -106,7 +106,8 @@ test("a browser at / gets the front door: manifest linked, records as anchors, a
     assert.ok(html.includes("<title>Colophon</title>"), "the page is Colophon");
     assert.ok(html.includes('rel="manifest"') && html.includes("/.app/manifest.webmanifest"), "manifest linked");
     assert.ok(html.includes('rel="apple-touch-icon"'), "apple-touch-icon linked");
-    assert.ok(html.includes('href="/zeal/?as=julian"') && html.includes('href="/quiet/?as=julian"'),
+    // Each anchor opens the READING PAGE, `/<record>/zoom/` -- the quiet shell, not the margin one.
+    assert.ok(html.includes('href="/zeal/zoom/?as=julian"') && html.includes('href="/quiet/zoom/?as=julian"'),
       `both records as seated anchors, got:\n${html}`);
     assert.ok(html.indexOf("/zeal/") < html.indexOf("/quiet/"),
       "the fallback list is ordered by active descending — the pile is not alphabetical " +
@@ -194,9 +195,9 @@ test("frontDoorPage encodes a seat with URL-meaningful characters in the href, n
 test("frontDoorPage still lists an entry with no seat, as an anchor with no ?as=", () => {
   const html = frontDoorPage([{ name: "margin", seat: null, active: "2020-01-01T00:00:00Z" }]);
   // The exact href, quote-terminated right after the trailing slash: if a seat had been appended
-  // the href would read `/margin/?as=...` and this substring would not match.
-  assert.ok(html.includes('href="/margin/"'), `a seatless entry must still be an anchor, got:\n${html}`);
-  assert.ok(!html.includes("/margin/?as="),
+  // the href would read `/margin/zoom/?as=...` and this substring would not match.
+  assert.ok(html.includes('href="/margin/zoom/"'), `a seatless entry must still be an anchor, got:\n${html}`);
+  assert.ok(!html.includes("/margin/zoom/?as="),
     `no seat means the margin anchor itself carries no ?as=, got:\n${html}`);
 });
 
