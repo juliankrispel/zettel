@@ -429,6 +429,16 @@ const bootDidNotMount = (): void => {
 
 void bootShell(page.mount, {
   url: recordUrl,
+  /*
+   * ...AND THE SAME STRIP, FOR EVERY LATER READING OF THE PATH. `url` above answers "where is the
+   * record fetched from" once, at boot; `bootShell`'s record navigator asks the LIVE
+   * `location.pathname` the same question on every popstate -- which is every Escape climb and
+   * every browser Back on this page. Without this it read `/r/zoom/` as a record named `r/zoom`,
+   * decided the reader had swapped records, and re-mounted the editor under that name: measured
+   * on a real record on 2026-09-10, where the crumb went from `r` to `r/zoom` on the first climb.
+   * One transform, named once, used by both.
+   */
+  routePath: (pathname) => pathname.replace(/zoom\/?$/, ""),
   // Spec §3: the margin and its previews retire at this level. The zoom page's own `.zthread`
   // mark is already the door -- a click zooms to the conversation -- so the classic-shell
   // hovercard would be duplicate chrome, and it was observed painting on top of the

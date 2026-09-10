@@ -10,6 +10,42 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.94.0
+
+- **The reading page's levels have their own furniture.** Four things arrive together on a
+  conversation, all of them on Paper board `2B8-0`:
+  - **A way back, in the gutter.** The empty space left of the reading column — where the margin
+    used to be — now carries a control that *names where it goes*: `← Insulin` at a conversation,
+    `← peptide hormone` from a branch, with `esc` printed beside it. Escape has climbed a level
+    since the reading page shipped and nothing said so; an invisible route asks every reader to
+    guess. It is the same act as Escape, and it is absent at the document, where Escape does
+    nothing.
+  - **`Reply` on a turn.** The record has held branch replies since 0.93.0 and the page could
+    already walk *down* into one through `N replies ›` — the gesture that MAKES one was missing.
+    Every turn now carries `Reply` beside that door; activating it points the composer at that
+    turn and gives it the caret, so the next thing sent is a member of its branch. Sending
+    finishes the act: the composer goes back to answering the conversation, rather than quietly
+    filing every later message into a branch you chose once.
+  - **Resolve is back, in the foot.** The zoom design retired Resolve along with the thread header
+    row that carried it; the row stays retired and the act returns, on the row that states what is
+    owed — the act beside its reason. Not in the composer: resolving is not a way of writing. The
+    spec's §5 and §9 are amended by name rather than quietly contradicted.
+  - **The foot pins.** The composer and the owed/Resolve row hold the bottom of the level while
+    turns scroll between them and the pinned passage above. Same argument as the header: on a long
+    thread, what is being discussed and the way to answer it are the two things that must never
+    leave.
+- **Fixed: the reading page restored the wrong scroll position, and lost it entirely between
+  records.** Offsets were remembered per *depth*, so every conversation shared one slot and every
+  branch shared another — read one conversation a long way down, come back to a different one, and
+  it opened where the first was left. They are keyed by the level's own identity now, and by the
+  record it belongs to, so returning to a record you were reading returns you to where you were
+  reading it.
+- **Fixed: every Escape on the reading page re-opened the record under the wrong name.** The page
+  is served from `/<record>/zoom/`, and the record navigator read that path as a record called
+  `<record>/zoom` — so every climb looked like a swap to a record nothing holds, and the editor was
+  torn down and re-mounted. Found by the new way-back control, which is the first thing on that
+  page ever to print the record's name after a history move.
+
 ## 0.93.0
 
 - **A branch is a level of the reading page.** Zoom into a turn's "3 replies ›" and that turn
