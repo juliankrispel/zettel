@@ -34,9 +34,11 @@ cd apps/desktop
 npx @tauri-apps/cli@2 build
 ```
 
-Run `sidecar/build.sh` before `dev-build.sh` or a Tauri build. A plain `cargo build`/`cargo test`
-without it still completes (tauri-build only warns `resource path sidecar/node-… doesn't exist`);
-what needs the sidecar is the dev `.app` and the ignored real-bundle gate.
+Run `sidecar/build.sh` first for EVERY build path, plain `cargo build`/`cargo test` included:
+tauri-build refuses a missing `externalBin` (`failed to run custom build command … resource path
+sidecar/node-aarch64-apple-darwin doesn't exist`). On a tree where the build script's result is
+already cached the same absence only prints as a warning, which is how a coordinator once wrote
+the opposite of this sentence; a fresh checkout is the truth.
 `externalBin` names `sidecar/node`; the source file carries the Rust host-triple suffix, and
 Tauri places it beside the app executable without that suffix. Resources map `sidecar/dist/`
 to `zettel-dist/`. `bundle.active` remains false: the Tauri command compiles the release executable;
