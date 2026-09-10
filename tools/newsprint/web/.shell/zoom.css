@@ -1479,9 +1479,11 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  *     ABOVE already declares, which is what makes `prefers-reduced-motion` a one-line collapse in
  *     tokens.css instead of a second copy of the design.
  *
- * WHAT IS NOT HERE: `--travel`, the passage moving between levels. The token is minted (tokens.css)
- * and the spec describes the move, but the move itself belongs to `zoom/mount.ts` and
- * `zoom/levels.ts` and is deliberately not attempted here.
+ * WHAT IS NOT HERE: `--travel`, the passage moving between levels -- and it is absent for a reason
+ * that survives, rather than because it was unbuilt. The travel is a FLIP: it measures the mark
+ * before the paint and the header after it, and animates between two rects no stylesheet can know.
+ * It lives in `zoom/travel.ts` and reads `--travel` and `--ease` from this cascade, so the token
+ * still governs it and reduced motion still collapses it.
  * ---------------------------------------------------------------------------------------------
  */
 

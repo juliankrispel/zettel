@@ -2000,3 +2000,109 @@ test("on a long thread the foot pins to the window while the passage holds the t
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+// THE PASSAGE TRAVELS BETWEEN LEVELS (spec §11, board `2DQ-0`) -- and this is the ONLY place it
+// can be proven. `travel.test.ts` gates every decision the module makes before it reaches a
+// browser (which edges travel, the FLIP arithmetic, the union of a multi-fragment mark), but jsdom
+// implements neither layout nor the Web Animations API, so `getBoundingClientRect()` is all zeroes
+// and `Element.prototype.animate` does not exist there. The flight itself is a browser fact.
+//
+// WHY A SPY AND NOT `document.getAnimations()`. Reading the live animation list races the flight:
+// at 240ms a slow CI box can finish it before the assertion runs, and the scene would go green for
+// the wrong reason on a fast one and red for the wrong reason on a slow one. Wrapping `animate`
+// records what was ASKED FOR, which is the claim under test and is not time-dependent.
+const spyOnFlights = async (page: Page): Promise<void> => {
+  await page.addInitScript(() => {
+    const flights: { target: string; from: string }[] = [];
+    (window as unknown as { __flights: typeof flights }).__flights = flights;
+    const original = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, keyframes, options) {
+      const frames = Array.isArray(keyframes) ? keyframes : [];
+      const first = frames[0] as { transform?: string } | undefined;
+      if (typeof first?.transform === "string") {
+        flights.push({ target: this.className, from: first.transform });
+      }
+      return original.call(this, keyframes as Keyframe[], options);
+    };
+  });
+};
+
+const flightsOf = (page: Page) => page.evaluate(() =>
+  (window as unknown as { __flights: { target: string; from: string }[] }).__flights
+    .filter((f) => f.target.includes("zoom-convo-passage")));
+
+test("the passage travels from the mark into the header when a conversation opens", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-travel-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // PADDING ABOVE THE PASSAGE IS LOAD-BEARING. The travel's whole subject is the distance the
+    // passage covers; a mark in the first paragraph starts near where the header lands, and a
+    // flight of a few pixels would pass an assertion that the transform merely exists while
+    // telling us nothing. Six paragraphs put real distance between the two.
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    const filler = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} which nobody discussed.`);
+    expect(append(session, filler.join("\n\n") + "\n\n" + PROSE)).toBe(7);
+    comment(session, handleFor(session, PROSE), "What does this mean?");
+    await spyOnFlights(page);
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    expect(await flightsOf(page), "nothing travels on the first paint").toEqual([]);
+
+    const markBox = (await page.locator("#editor .zthread").boundingBox())!;
+    await clickDoor(page);
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+
+    const flights = await flightsOf(page);
+    expect(flights.length, "the header travelled exactly once").toBe(1);
+
+    // THE TRANSFORM CARRIES THE HEADER BACK TO THE MARK, and both halves are read. A gate that
+    // only asserted "a transform was requested" would pass against `translate(0px, 0px) scale(1)`
+    // -- an animation that runs, costs a frame budget, and moves nothing.
+    const from = flights[0]!.from;
+    const [, dx, dy, scale] = from.match(
+      /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)$/,
+    )!;
+    const headerBox = (await page.locator(".zoom-convo-passage").boundingBox())!;
+    expect(Math.abs(Number(dy)), "the flight covers the real distance down the page").toBeGreaterThan(100);
+
+    // SCALE IS THE MEASURED WIDTH RATIO, and asserting the ratio rather than a DIRECTION is the
+    // point. The first draft of this scene asserted `scale < 1` -- "the passage grows into the
+    // header" -- and went red against correct code, because a thread minted through the CLI is
+    // anchored to a BLOCK: its mark spans the whole text column, which is exactly as wide as the
+    // header, so the honest scale is 1. §11's "a phrase in a paragraph" is the selection-anchored
+    // case; a block-anchored passage travels in position only, and that is right, not a shortfall.
+    expect(Number(scale)).toBeCloseTo(markBox.width / headerBox.width, 2);
+
+    // The opening frame must land ON the mark: header position plus the offset is where the mark was.
+    expect(headerBox.y + Number(dy)).toBeCloseTo(markBox.y, 0);
+    expect(headerBox.x + Number(dx)).toBeCloseTo(markBox.x, 0);
+
+    await page.screenshot({ path: info.outputPath("zoom-travel-landed.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+test("reduced motion opens the conversation with no flight at all", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-travel-still-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    const filler = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} which nobody discussed.`);
+    expect(append(session, filler.join("\n\n") + "\n\n" + PROSE)).toBe(7);
+    comment(session, handleFor(session, PROSE), "What does this mean?");
+    await spyOnFlights(page);
+    await zoomReady(page, session);
+    await clickDoor(page);
+
+    // THE END STATE IS UNCHANGED, WHICH IS THE ACTUAL REQUIREMENT (§11). Asserting only "no
+    // flight" would pass against a build where reduced motion broke the level change outright.
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+    await expect(page.locator(".zoom-convo-passage")).toHaveText(PROSE);
+    expect(await flightsOf(page), "reduced motion asks for no animation at all").toEqual([]);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
