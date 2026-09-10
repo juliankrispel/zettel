@@ -941,10 +941,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * not exist. Named in the spec as unbuilt rather than approximated with the thread's own debt.
  */
 .zoom-turn-replies {
-  grid-column: 2 / span 2;
-  grid-row: 3;
-  justify-self: start;
-  margin-top: 4px;
   padding: 0;
   background: none;
   border: 0;
@@ -1180,17 +1176,277 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 /*
- * --obligation, and NEVER tied to whether a draft exists (composer.ts's own header comment, W9
- * clause 3): only `unansweredFor`'s "the last turn names you" -- a fact about the record -- may
- * wear this hue here. An unsent draft is visible as the field's contents and nothing else.
+ * `.zoom-composer-owed` STOOD HERE and went with its element (board 2B8-0). The obligation label
+ * is `.zoom-foot-owed` now, on the row that also carries Resolve -- see "Level 2's chrome" at the
+ * end of this file. The W9 clause it carried ("only a fact about the record may wear this hue")
+ * moved with it, because it is a rule about the hue and not about the row.
  */
-.zoom-composer-owed {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  color: var(--obligation);
-  font: 11px/14px var(--font-talk);
+
+/* ==== Level 2's chrome: the way back, the act, and the foot (board 2B8-0) ==================== */
+/*
+ * ONE BLOCK, DELIBERATELY. Four things arrive together here -- a way back in the gutter, `Reply`
+ * beside the reply door, Resolve on the row that states the debt, and a foot that pins -- and they
+ * are one design: the level's own furniture, at its edges, around a column that does not move.
+ * Written as one region so it reads as one and merges as one.
+ */
+
+/*
+ * THE POSITIONING GROUND FOR THE GUTTER, and the reason the bottom padding leaves.
+ *
+ * `padding-bottom` moved into `#zoom-level-foot` below, because `position: sticky; bottom: 0`
+ * unsticks at its CONTAINING BLOCK's edge -- 36px of padding beneath the foot would let it lift
+ * off the bottom of the window 36px before the turns ran out. `#zoom-page` already carries 44px
+ * under this, so nothing is lost at Level 1, which has no foot.
+ */
+#zoom-conversation {
+  position: relative;
+  padding-bottom: 0;
+}
+
+/*
+ * ---- The way back, in the gutter ----
+ *
+ * OUT OF THE COLUMN AND INTO THE SPACE THE MARGIN LEFT (spec §3). `right: calc(100% - 56px)` puts
+ * this element's right edge on the reading column's own left edge -- 56px is `#zoom-conversation`'s
+ * inline padding, so the control lines up with the TEXT rather than with the box around it. The
+ * board draws a 300px gutter with a 20px gap; both are here, and `width: min(...)` is what keeps a
+ * narrow window from growing a horizontal scrollbar out of a control that has nowhere to go.
+ *
+ * `pointer-events` IS NOT DECORATION HERE. The wrapper spans the whole height of the level so the
+ * button inside it can be sticky; left clickable it would swallow every click in the left half of
+ * the page, including the sidebar's own edge.
+ */
+#zoom-back {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(100% - 56px);
+  width: min(300px, 34vw);
+  box-sizing: border-box;
+  display: flex;
+  justify-content: flex-end;
+  /*
+   * `flex-start` IS LOAD-BEARING, AND ITS ABSENCE WAS INVISIBLE. This wrapper spans the whole
+   * height of the level so the button inside it can be sticky -- and a flex container's default
+   * `align-items: stretch` therefore made the button 2486px tall (measured, 2026-09-10). It was
+   * `visible`, at full opacity, in the right column, and `elementFromPoint` found it: everything a
+   * probe asks was correct. Its own `align-items: center` then centred the words halfway down
+   * those 2486 pixels, roughly 1300px below the fold, and the gutter looked simply empty.
+   *
+   * 44px is where the passage's first line sits (32px of `#zoom-conversation` padding plus the
+   * pinned header's own 12), less the button's 5px, so the two read as one line.
+   */
+  align-items: flex-start;
+  /*
+   * ALIGNED WITH THE FIRST THING IN THE COLUMN, WHICH IS NOT THE SAME THING AT EVERY LEVEL. At
+   * Levels 1 and 2 that is the pinned passage, which adds 12px of its own above a 27px line; at
+   * Level 3 the header is cleared (board 22W-0: "nothing above the head but the crumb") and the
+   * first thing is a turn's 16px name. 27px centres the control on the latter; the `:has` below
+   * adds the difference back when the header is standing. Measured, not guessed.
+   */
+  padding: 27px 20px 0 0;
+  pointer-events: none;
+}
+
+#zoom-conversation:has(> #zoom-passage:not([hidden])) #zoom-back { padding-top: 44px; }
+
+#zoom-back[hidden] { display: none; }
+
+/*
+ * `top: 65px` is the pinned passage's own 53px plus the 12px it holds above itself, so the way back
+ * rests on the same line the passage does and stays there for the same reason: a route out of a
+ * level that scrolls away is a route the reader has to go looking for.
+ *
+ * Dressed as WORDS, like every other control on this page -- no fill, no border, no radius. The
+ * browser's focus ring goes with the border, so it is given back explicitly.
+ */
+.zoom-back {
+  position: sticky;
+  top: 65px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  background: none;
+  border: 0;
+  cursor: pointer;
   white-space: nowrap;
 }
+
+.zoom-back:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-back-arrow {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+}
+
+/*
+ * It names its DESTINATION, so the destination is the part that reads as text -- and the only part
+ * that gives way when there is not room. A block-anchored conversation's passage is a whole
+ * paragraph, so the parent segment of a BRANCH can be a sentence: measured on a real record it read
+ * "← Insulin is a peptide hormone produced by the beta cells of…" and ran clean out of the gutter.
+ * The arrow and the key hold their size; this shrinks and ellipses.
+ */
+.zoom-back-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-soft);
+  font: var(--size-ui)/16px var(--font-talk);
+}
+
+.zoom-back:hover .zoom-back-label { color: var(--ink); }
+
+/* `--font-address` is this page's grammar for a thing you type -- the same face handles and paths
+ * wear. A key is not a word, and it must not read as one. */
+.zoom-back-key {
+  flex: 0 0 auto;
+  padding-left: 4px;
+  color: var(--ink-muted);
+  font: 10px/12px var(--font-address);
+}
+
+/*
+ * ---- Two verbs on one row ----
+ *
+ * Row 3 of the turn's own grid, in the body's column, so the pair reads as part of the turn rather
+ * than as a row between turns -- exactly where the door alone used to sit, and its grid placement
+ * moved here from `.zoom-turn-replies` for that reason. 14px is the whole separation between an act
+ * and a door (board 2B8-0): no container, no rule, no second hue beyond the ones they already wear.
+ */
+.zoom-turn-actions {
+  grid-column: 2 / span 2;
+  grid-row: 3;
+  justify-self: start;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+/*
+ * `Reply` in identity, the door in muted ink (`.zoom-turn-replies`, above). That is the difference
+ * between them: identity names a thing you do to a person's turn, and the count is a count.
+ */
+.zoom-turn-reply {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--identity);
+  font: 11px/14px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-turn-reply:hover { text-decoration: underline; }
+
+.zoom-turn-reply:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/*
+ * ---- The foot pins ----
+ *
+ * SAME ARGUMENT AS THE HEADER, AT THE OTHER EDGE. On a long thread the two things that must never
+ * leave are what is being discussed and the way to answer it; `#zoom-passage` holds the first and
+ * this holds the second. `z-index: 20` matches it too -- above the turns, below the top bar.
+ *
+ * The negative inline margin takes the band to the reading column's edges, so a turn scrolling
+ * underneath disappears at a rule rather than at a ragged text edge. It is the mirror of the
+ * header's own full-width ground.
+ */
+#zoom-level-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  /*
+   * 18px above it, which is the distance the composer row carried before the foot existed. Zero
+   * put the band's rule hard against the last turn's own `Reply` -- seen on a real record at 1440
+   * (2026-09-10), the line passing within two pixels of the word.
+   */
+  margin: 18px -56px 0;
+  padding: 12px 56px 14px;
+  background: var(--paper);
+  border-top: 1px solid var(--hairline);
+}
+
+#zoom-level-foot[hidden] { display: none; }
+
+#zoom-composer[hidden],
+#zoom-foot-row[hidden] { display: none; }
+
+/*
+ * The row that states the debt, with the act at the other end of it. 8px above it is the gap the
+ * board draws between the field and this line -- close enough to read as one foot, far enough that
+ * the sentence is not part of the field.
+ */
+.zoom-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* The same dot as the top bar's, a Level 1 row's and the door's: --obligation, and silent. Its
+ * sentence is the words beside it, never inside it. */
+.zoom-foot-owed-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+}
+
+/*
+ * --obligation, and NEVER tied to whether a draft exists (W9 clause 3, carried here from
+ * `.zoom-composer-owed`): only `unansweredFor`'s "the last turn names you" -- a fact about the
+ * record -- may wear this hue. A draft is visible as the field's contents and nothing else.
+ */
+.zoom-foot-owed {
+  flex: 0 0 auto;
+  color: var(--obligation);
+  font: 600 var(--size-ui)/16px var(--font-talk);
+  white-space: nowrap;
+}
+
+/* The reason, at the debt's second level: quieter, and the first thing to be given up when the
+ * row runs out of width. */
+.zoom-foot-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ink-muted);
+  font: var(--size-ui)/16px var(--font-talk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * RESOLVE, AT THE FAR END. `margin-left: auto` is what puts it there, so the row needs no spacer
+ * element and the reason can take whatever width is left. Ink-soft, not identity and not
+ * obligation: it is an act on the conversation, not a person and not a debt.
+ */
+.zoom-foot-resolve {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--ink-soft);
+  font: var(--size-ui)/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-foot-resolve:hover { color: var(--ink); }
+
 
 /* =============================================================================================
  * ===== MOTION (spec §11, board 2DQ-0) — ONE BLOCK, ON PURPOSE ================================

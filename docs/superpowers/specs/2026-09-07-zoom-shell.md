@@ -148,11 +148,47 @@ A pending suggestion is a small quoted diff (Literata 15/150%, struck old, under
 the 2px spine, with **Accept** as the page's only filled button and **Reject** as a text
 action. Decided, it collapses to one faint line.
 
-### The composer
+### The composer, and the foot it sits in
 
 "Reply…" (paper-soft, 7/11) flexed, and — only when the last turn names you — **● waiting on
-you** beside it, with the reason ("nik named you 2h ago") as its second level. No Resolve.
+you** beside it, with the reason ("nik named you 2h ago") as its second level. ~~No Resolve.~~
 Sending in a branch never mentions anyone by itself.
+
+**AMENDED 2026-09-09, ruled by Julian, board 2B8-0 — and it REVERSES a retirement, which §9
+records under its own name.** Two things in the paragraph above are now wrong, and neither is a
+detail of dress:
+
+- **"No Resolve." is struck.** Resolve is a user act in this shell again. It lives in the foot,
+  on the row that states what is owed — the act beside its reason — and **not in the composer**,
+  because resolving is not a way of writing. It resolves the CONVERSATION at both levels: a branch
+  is not separately resolvable in the record, which is the same scope the debt beside it already
+  has. It is absent once the thread is resolved; the act disappearing is the only receipt a
+  resolve gets.
+- **The owed label is no longer beside the field.** It moved down one row, onto the foot row with
+  Resolve, and its reason is now PRINTED rather than carried in a `title` nobody hovers —
+  "● waiting on you · nik named you 2h ago". W9 clause 3 travels with it unchanged: only a fact
+  about the record may wear `--obligation` here, never the presence of a draft.
+
+**The foot pins.** The composer and the owed/Resolve row are one band at the bottom of the level,
+and turns scroll between it and the pinned passage above. Same argument as the header (§4): on a
+long thread the two things that must never leave the screen are what is being discussed and the
+way to answer it.
+
+**Reply on a turn (board 2B8-0).** Every turn carries a `Reply` beside its "N replies ›", and the
+two must stay visually distinct because they are different verbs: the door goes DOWN into a branch
+that exists, the act MAKES one. Activating it points the composer at that turn (`buildReplyRich`'s
+`replyTo`) and gives it the caret. The head of a branch carries neither, because the composer
+beneath it is already answering that turn. **Sending finishes the act** — the composer returns to
+answering the thread, so a branch chosen once cannot silently swallow every later message. There
+is no explicit cancel before sending; that is named as unbuilt rather than approximated.
+
+**The way back, in the gutter (board 2B8-0).** Escape has climbed a level since Z1 and the crumb's
+parent segments have been doors since FIX 4b, and neither said so — an invisible route is worse
+than an absent one, because the page asks the reader to guess. A control in the empty gutter left
+of the reading column (the space §3's retired margin lane left) **names its destination** — "←
+Insulin" at Level 2, "← peptide hormone" from a branch — and prints `esc` beside it in
+`--font-address`. It is the same act as `router.up()`, through the same router, and it is absent at
+Level 0, where that call returns false.
 
 **AMENDED 2026-09-08, from what Z2b actually built.** The paragraph above is unchanged and still
 describes the resting appearance; measured on the running page at 1440×900 it holds exactly —
@@ -304,8 +340,16 @@ person to act, mention them — a reply that doesn't name them is an answer, not
 The margin lane and anchored positioning, the minimap (band, strokes, dots, ticks), cluster
 rows, the footer register, the changes panel, the shelf state sentences and groups, the
 persistent toolbar, the thread header row (title · seat · count · chevron · label), the card
-head quote line, the owed exit row from cc/thread-exit, Resolve as a user act in the shell,
+head quote line, the owed exit row from cc/thread-exit, ~~Resolve as a user act in the shell,~~
 mono seat labels in turns. Retiring is a board row; hiding is not retiring.
+
+**~~Resolve as a user act in the shell~~ — UNRETIRED 2026-09-09, ruled by Julian, board 2B8-0.**
+Struck above rather than deleted, because the rule cuts both ways: if retiring something takes a
+board row, so does bringing it back, and a list that quietly lost an entry would leave no trace
+that the decision was ever made. Resolve returns in the foot, on the row that states what is owed
+— see §5. What was actually right about the retirement is narrow and worth keeping: this design
+retired the thread header row that USED to carry Resolve, and the act went with it because that is
+where it lived. **The row is still retired. The act is not.**
 
 ## 10. What is not decided here
 

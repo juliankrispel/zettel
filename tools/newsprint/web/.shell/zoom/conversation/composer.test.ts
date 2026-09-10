@@ -55,7 +55,7 @@ const setup = () => {
 
 test("the field is a mounted editor, not a textarea", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   expect(host.querySelector("textarea"), "a textarea cannot hold a mark").toBeNull();
   expect(fieldIn().getAttribute("contenteditable")).toBe("true");
 });
@@ -63,13 +63,13 @@ test("the field is a mounted editor, not a textarea", () => {
 test("hidden with no thread, shown once one is set", () => {
   const { composer, thread } = setup();
   expect(host.hidden).toBe(true);
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   expect(host.hidden).toBe(false);
 });
 
 test("Enter sends: dispatchRoot is called, the field clears, onSent fires", () => {
   const { composer, thread, dispatch, onSent } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("a real reply");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(dispatch).toHaveBeenCalledTimes(1);
@@ -79,7 +79,7 @@ test("Enter sends: dispatchRoot is called, the field clears, onSent fires", () =
 
 test("Shift+Enter does not send", () => {
   const { composer, thread, dispatch } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("still drafting");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", {
     key: "Enter", shiftKey: true, bubbles: true, cancelable: true,
@@ -90,7 +90,7 @@ test("Shift+Enter does not send", () => {
 
 test("an empty or whitespace-only draft does not send", () => {
   const { composer, thread, dispatch } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("   ");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(dispatch).not.toHaveBeenCalled();
@@ -109,10 +109,10 @@ test("an empty or whitespace-only draft does not send", () => {
 // field showing the same restored words, with the caret, the undo history and the mount gone.
 test("a same-thread setThread call (a peer's commit) does not rebuild the field under the reader", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("typing when a peer's reply lands");
   const liveNode = fieldIn().firstChild;
-  composer.setThread(at(thread), seeded().current, () => undefined); // same handle, simulated repaint
+  composer.setThread(at(thread)); // same handle, simulated repaint
   expect(shownText()).toBe("typing when a peer's reply lands");
   expect(fieldIn().firstChild, "the very same DOM the caret is standing in").toBe(liveNode);
 });
@@ -120,11 +120,11 @@ test("a same-thread setThread call (a peer's commit) does not rebuild the field 
 test("switching threads saves the outgoing draft and restores the incoming one", () => {
   const { composer, thread: threadA } = setup();
   const { thread: threadB } = seeded(500);
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadA));
   composer.insertText("draft for A");
-  composer.setThread(at(threadB), seeded().current, () => undefined);
+  composer.setThread(at(threadB));
   expect(shownText()).toBe("");
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadA));
   expect(shownText()).toBe("draft for A");
 });
 
@@ -137,10 +137,10 @@ test("switching threads saves the outgoing draft and restores the incoming one",
 test("a restored draft puts the caret at the end on the next focus, unless a click placed it", () => {
   const { composer, thread: threadA } = setup();
   const { thread: threadB } = seeded(500);
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadA));
   composer.insertText("draft for A");
-  composer.setThread(at(threadB), seeded().current, () => undefined);
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadB));
+  composer.setThread(at(threadA));
 
   fieldIn().dispatchEvent(new FocusEvent("focus"));
   const selection = window.getSelection()!;
@@ -149,8 +149,8 @@ test("a restored draft puts the caret at the end on the next focus, unless a cli
 
   // And now the pointer form: switch away and back so a restore is pending again, then click
   // first. The click's own caret must survive.
-  composer.setThread(at(threadB), seeded().current, () => undefined);
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadB));
+  composer.setThread(at(threadA));
   const node = fieldIn().querySelector("p")!.firstChild as Text;
   const range = document.createRange();
   range.setStart(node, 3);
@@ -164,7 +164,7 @@ test("a restored draft puts the caret at the end on the next focus, unless a cli
 
 test("Escape blurs the field, does not clear the draft, and marks the event handled", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("an unsent draft");
   fieldIn().focus();
   const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
@@ -174,19 +174,17 @@ test("Escape blurs the field, does not clear the draft, and marks the event hand
   expect(shownText()).toBe("an unsent draft");
 });
 
-test("the owed label is invisible with no draft in the field, and vice versa -- draft presence never drives it", () => {
-  const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined); // no mention: label hidden
-  const owed = host.querySelector<HTMLElement>(".zoom-composer-owed")!;
-  expect(owed.hidden).toBe(true);
-  composer.insertText("typing something long");
-  composer.setThread(at(thread), seeded().current, () => undefined); // still no mention, non-empty draft
-  expect(owed.hidden).toBe(true);
-});
+// THE OWED LABEL'S GATE MOVED WITH THE LABEL (board 2B8-0). It used to be asserted here as W9
+// clause 3 -- "the rest state must never signal a draft exists", checked by typing into the field
+// and confirming the label stayed hidden. The label now lives in `conversation/foot.ts`, whose own
+// tests gate the derivation ("nothing owed prints no debt", "the last turn naming this seat prints
+// the debt AND its reason"). The draft-presence half is no longer a property that needs testing:
+// the foot cannot see the draft at all, so it cannot be driven by one. That is a stronger
+// guarantee than the assertion it replaces, and it is structural rather than checked.
 
 test("destroy empties the host and stops listening", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.destroy();
   expect(host.children).toHaveLength(0);
 });
@@ -195,7 +193,7 @@ test("destroy empties the host and stops listening", () => {
 
 test("the bar draws B, I, link and @, and says Enter to send", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   const bar = host.querySelector<HTMLElement>(".zoom-composer-bar")!;
   expect([...bar.querySelectorAll(".zoom-composer-mark")].map((el) => el.textContent))
     .toEqual(["B", "I", "link", "@"]);
@@ -209,7 +207,7 @@ test("the bar draws B, I, link and @, and says Enter to send", () => {
 // the bold button is what makes the fifth control someone adds arrive with the same guard.
 test("every bar control refuses the focus that would collapse the selection", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   for (const el of host.querySelectorAll<HTMLElement>(".zoom-composer-mark")) {
     const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
     el.dispatchEvent(event);
@@ -219,7 +217,7 @@ test("every bar control refuses the focus that would collapse the selection", ()
 
 test("the link button refuses a collapsed caret rather than asking for a URL nothing can wrap", () => {
   const { composer, thread, onRefusal } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("nothing selected here");
   host.querySelector<HTMLButtonElement>('[data-mark="link"]')!.click();
   expect(host.querySelector<HTMLElement>(".zoom-composer-url")!.hidden).toBe(true);
@@ -259,13 +257,13 @@ const withReply = () => {
 test("the field names who you are answering at Level 3, and says plain 'Reply…' at Level 2", () => {
   const { composer, client, thread, turn } = withReply();
 
-  composer.setThread({ thread, replyTo: null, answering: null }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: null, answering: null });
   // A contenteditable has no `placeholder` property; the resting sentence is CSS content over this
   // attribute, which is why it is asserted rather than the field's own text.
   expect(fieldIn().dataset["placeholder"]).toBe("Reply…");
   expect(fieldIn().getAttribute("aria-label")).toBe("Reply to this conversation");
 
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   expect(fieldIn().dataset["placeholder"]).toBe("Reply to archivist…");
   // A `title` on a field gives a screen reader nothing here either -- the aria-label is the name.
   expect(fieldIn().getAttribute("aria-label")).toBe("Reply to archivist");
@@ -277,7 +275,7 @@ test("the field names who you are answering at Level 3, and says plain 'Reply…
 test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
   const { composer, client, thread, turn, dispatch, onRefusal } = withReply();
 
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   composer.insertText("answering that turn");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(dispatch, "a valid reply-to must send").toHaveBeenCalledTimes(1);
@@ -286,7 +284,7 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
   // And a target naming no reply in this thread is REFUSED rather than minted as a dangling
   // reference. This is the half that cannot pass with `replyTo` dropped: without it the send would
   // simply succeed.
-  composer.setThread({ thread, replyTo: thread, answering: "nobody" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: thread, answering: "nobody" });
   composer.insertText("answering a turn that is not one");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(dispatch, "the refused send must mint nothing").toHaveBeenCalledTimes(1);
@@ -298,11 +296,11 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
 test("a draft written at Level 3 does not follow the reader up to Level 2", () => {
   const { composer, client, thread, turn } = withReply();
 
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   composer.insertText("half a branch reply");
-  composer.setThread({ thread, replyTo: null, answering: null }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: null, answering: null });
   expect(shownText(), "the thread's own field is empty").toBe("");
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   expect(shownText(), "and the branch draft is still where it was left").toBe("half a branch reply");
 });
 
@@ -347,7 +345,7 @@ const selectInField = (from: number, to: number): void => {
 // asterisks in its text, and not a class on a DOM node that dies with the page.
 test("a bolded word sends as a bold MARK on the reply, with the text left alone", () => {
   const { composer, client, thread, dispatch } = withReply();
-  composer.setThread(at(thread), client.doc, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("make this strong");
   selectInField(10, 16); // "strong"
   host.querySelector<HTMLButtonElement>('[data-mark="bold"]')!.click();
@@ -361,7 +359,7 @@ test("a bolded word sends as a bold MARK on the reply, with the text left alone"
 
 test("a link sends as a link mark carrying its address", () => {
   const { composer, client, thread, dispatch } = withReply();
-  composer.setThread(at(thread), client.doc, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("read the spec");
   selectInField(9, 13); // "spec"
   host.querySelector<HTMLButtonElement>('[data-mark="link"]')!.click();
@@ -385,7 +383,7 @@ test("a link sends as a link mark carrying its address", () => {
 // invented for the test.
 test("a typed @seat sends as a mention object, and the token leaves the text", () => {
   const { composer, client, thread, dispatch } = withReply();
-  composer.setThread(at(thread), client.doc, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("over to @julian now");
 
   const reply = sendAndReadBack(composer, client, thread, dispatch);
@@ -398,7 +396,7 @@ test("a typed @seat sends as a mention object, and the token leaves the text", (
 // level router -- the innermost open thing is what an Escape closes, and the draft is untouched.
 test("Escape inside the URL field closes only the URL field", () => {
   const { composer, client, thread } = withReply();
-  composer.setThread(at(thread), client.doc, () => undefined);
+  composer.setThread(at(thread));
   composer.insertText("read the spec");
   selectInField(9, 13);
   host.querySelector<HTMLButtonElement>('[data-mark="link"]')!.click();

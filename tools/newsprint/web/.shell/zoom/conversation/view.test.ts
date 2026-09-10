@@ -34,7 +34,15 @@ const model = (
   turns: readonly Turn[],
   self = "julian",
   over: Partial<ConversationModel> = {},
-): ConversationModel => ({ turns, self, replies: () => 0, open: () => {}, head: null, ...over });
+): ConversationModel => ({
+  turns, self, replies: () => 0, open: () => {},
+  // `answer` is a FUNCTION by default, unlike `replies`'s zero above, and for the opposite reason:
+  // every ordinary turn carries a Reply (board 2B8-0), so the default has to be the ordinary case
+  // or the "no Reply on the head" half of the gate below would be vacuous.
+  answer: () => {},
+  head: null,
+  ...over,
+});
 
 test("a turn renders its text, its speaker and its time", () => {
   const host = document.createElement("div");
@@ -266,6 +274,66 @@ test("activating the door opens the turn it names, not the turn beside it", () =
   expect(opened).toEqual([second.reply.handle]);
 });
 
+/*
+ * TWO VERBS, ONE ROW, AND THEY MUST BE TELLABLE APART (board 2B8-0).
+ *
+ * `N replies ›` is the door DOWN into a branch; `Reply` is the act that MAKES one. The record has
+ * held branch replies since 0.93.0 and `branch.ts` has read them since -- only the gesture was
+ * missing. Both sit on `.zoom-turn-actions`, in that order, and the assertion is on the ORDER and
+ * the container as much as on their presence: two controls the reader cannot separate are one
+ * control that does two things.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting "the turn contains a Reply" passes whether the
+ * button lands beside the door, above it, or in the middle of the body -- and a page that put the
+ * act somewhere other than beside its door is exactly what the board is ruling against.
+ */
+test("every turn carries Reply, beside the door when there is one, in that order", () => {
+  const host = document.createElement("div");
+  const answered = turn("nik", "the opening question");
+  const alone = turn("archivist", "a separate point");
+  renderConversation(host, model([answered, alone], "julian", {
+    replies: (handle) => (handle === answered.reply.handle ? 3 : 0),
+  }));
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+
+  const actions = turns[0]!.querySelector<HTMLElement>(".zoom-turn-actions")!;
+  expect([...actions.children].map((child) => child.className))
+    .toEqual(["zoom-turn-reply", "zoom-turn-replies"]);
+  const reply = actions.querySelector<HTMLButtonElement>(".zoom-turn-reply")!;
+  expect(reply.tagName, "an act must be reachable by a keyboard too").toBe("BUTTON");
+  expect(reply.textContent).toBe("Reply");
+  expect(reply.dataset["turn"]).toBe(answered.reply.handle);
+
+  // A turn nobody has answered still gets the act -- that is how it stops being one.
+  const lonely = turns[1]!.querySelector<HTMLElement>(".zoom-turn-actions")!;
+  expect([...lonely.children].map((child) => child.className)).toEqual(["zoom-turn-reply"]);
+});
+
+// The handle, not the position. A Reply wired to the wrong turn renders identically and files the
+// next thing sent under somebody else's name.
+test("activating Reply answers the turn it sits under, not the turn beside it", () => {
+  const host = document.createElement("div");
+  const first = turn("nik", "first");
+  const second = turn("archivist", "second");
+  const answered: string[] = [];
+  renderConversation(host, model([first, second], "julian", {
+    answer: (handle) => answered.push(handle),
+  }));
+  host.querySelectorAll<HTMLButtonElement>(".zoom-turn-reply")[1]!.click();
+  expect(answered).toEqual([second.reply.handle]);
+});
+
+// A TOMBSTONE HAS NOTHING TO ANSWER. The body already says "retracted"; offering to reply to it
+// would be a control pointed at words nobody can read.
+test("a retracted turn carries no Reply", () => {
+  const host = document.createElement("div");
+  const gone = turn("nik", "");
+  const retracted = { ...gone, reply: { ...gone.reply, deleted: true } };
+  renderConversation(host, model([retracted], "julian"));
+  expect(host.querySelector(".zoom-turn-body")!.textContent).toBe("retracted");
+  expect(host.querySelector(".zoom-turn-reply")).toBeNull();
+});
+
 test("the door says one reply in the singular", () => {
   const host = document.createElement("div");
   renderConversation(host, model([turn("nik", "a")], "julian", { replies: () => 1 }));
@@ -310,6 +378,10 @@ test("a head with no replies draws no branch rule", () => {
 // a door onto the page the reader is already on, saying the same thing as the branch rule directly
 // beneath it. The replies BELOW still get their own doors, which is what makes this a rule about
 // the head's position rather than about heads not being turns.
+// ...AND NO REPLY EITHER, for the sibling reason (board 2B8-0): the composer beneath the head is
+// ALREADY answering that turn, so an act offering to point it there would be a second name for the
+// state the page is already in. Same shape as the missing door, same one-line override in
+// `buildHead`.
 test("the head carries no door of its own, while the replies beneath it still do", () => {
   const host = document.createElement("div");
   const head = turn("archivist", "the head");
@@ -324,6 +396,13 @@ test("the head carries no door of its own, while the replies beneath it still do
   ).toBeNull();
   expect(host.querySelector(".zoom-turn:not([data-head]) .zoom-turn-replies")!.textContent)
     .toBe("2 replies ›");
+  expect(
+    host.querySelector(".zoom-turn[data-head] .zoom-turn-reply"),
+    "the composer is already answering the head",
+  ).toBeNull();
+  expect(host.querySelector(".zoom-turn:not([data-head]) .zoom-turn-reply")).not.toBeNull();
+  // ...and with nothing to show, the head grows no actions row at all.
+  expect(host.querySelector(".zoom-turn[data-head] .zoom-turn-actions")).toBeNull();
 });
 
 // ---------------------------------------------------------------------------------------------

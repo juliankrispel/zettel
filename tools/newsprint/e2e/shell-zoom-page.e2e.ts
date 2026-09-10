@@ -561,11 +561,14 @@ test("a conversation with turns from two seats renders both, every turn names it
 // reasoning got written backwards in the plan's first draft. Only a real browser, with all three
 // parties live at once over a real record, decides it.
 //
-// (2) THE OWED LABEL'S REASON, ON THE PAGE. `compose.test.ts` covers `composerOwed`'s positive path
-// as a pure function; nothing proved the label ever reaches the DOM. The assertion here is on the
-// REASON TEXT rather than on `hidden === false`: dropping `owed.title = state.reason` leaves a
-// perfectly visible "waiting on you" beside the field with no reason attached at all, and a
-// visibility-only gate passes under that mutation. Measured against it, not assumed.
+// (2) THE OWED LABEL'S REASON, ON THE PAGE -- WHICH IS NOW THE FOOT ROW, NOT THE COMPOSER (board
+// 2B8-0). `compose.test.ts` covers `composerOwed`'s positive path as a pure function; nothing
+// proved the label ever reaches the DOM. The assertion here is on the REASON TEXT rather than on
+// `hidden === false`: dropping the reason leaves a perfectly visible "waiting on you" with nothing
+// attached at all, and a visibility-only gate passes under that mutation. The reason is PRINTED
+// now rather than carried in a `title`, so the assertion reads the row's own text -- and the
+// composer beside it is asserted to say nothing about the debt, which is the half that keeps the
+// sentence in exactly one place.
 //
 // (3) SEND, AND THE CARET. Enter mints a real reply into a real record over HTTP; and a draft that
 // survived a dismissal must come back with its caret at the end -- the half of draft safety that
@@ -591,7 +594,8 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
 
     const body = page.locator("#zoom-convo-body");
     const field = page.locator("#zoom-composer .zoom-composer-input");
-    const owed = page.locator("#zoom-composer .zoom-composer-owed");
+    const owed = page.locator("#zoom-foot-row .zoom-foot-owed");
+    const reason = page.locator("#zoom-foot-row .zoom-foot-reason");
     await expect(page.locator("#zoom-composer")).toBeVisible();
     await expect(field).toBeVisible();
     await expect(body.locator(".zoom-turn")).toHaveCount(2);
@@ -601,9 +605,12 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     // than left open (`\S+` would swallow it): "time unclaimed" is precisely the silent reading
     // `times.ts` exists to prevent, and a loose pattern would accept it as a reason.
     await expect(owed).toBeVisible();
-    await expect(owed).toHaveText("● waiting on you");
-    await expect(owed).toHaveAttribute("title", /^nik named you (just now|\d+m ago)$/);
-    await expect(owed).toHaveAttribute("aria-label", /^nik named you (just now|\d+m ago)$/);
+    await expect(owed).toHaveText("waiting on you");
+    await expect(reason).toHaveText(/^· nik named you (just now|\d+m ago)$/);
+    // ONE PLACE, AND ONLY ONE. The label used to live in the composer row; leaving a copy behind
+    // would be two sentences about one debt, which is what moving it was meant to end.
+    await expect(page.locator("#zoom-composer")).not.toContainText("waiting on you");
+    await expect(page.locator(".zoom-composer-owed")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("zoom-composer-owed.png") });
 
     // SEND. Enter, no button, no Shift+Enter newline -- the field is one row.
@@ -621,6 +628,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
       .toBeGreaterThan(before.length);
     // And the label is gone: this seat holds the last turn now, and it names nobody.
     await expect(owed).toBeHidden();
+    await expect(reason).toBeHidden();
     await page.screenshot({ path: info.outputPath("zoom-composer-sent.png") });
 
     // THE ESCAPE HANDSHAKE. A draft in the field, focused.
@@ -1690,6 +1698,293 @@ test("Escape belongs to the levels, not to the door: the door is not a layer", a
     await page.keyboard.press("Escape");
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
     await expect(page.locator("#editor")).toBeVisible();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// ==== LEVEL 2's OWN CHROME (board 2B8-0) ====================================================
+//
+// Four things arrive together -- a way back in the gutter, `Reply` beside the reply door, Resolve
+// in the foot, and a foot that pins -- and NONE of them can be gated anywhere but here. Each is
+// either a fact about geometry (what stays on screen when the page scrolls) or a fact about the
+// whole wiring from a click, through `main.ts`, into a served record. `main.ts` is an entry script
+// no unit test executes.
+
+/**
+ * THE WAY BACK NAMES ITS DESTINATION, AND THE KEY BESIDE IT.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting the control merely EXISTS at Level 2 passes with
+ * it reading "Back" -- and "Back" is the thing this control is not, because a reader choosing
+ * whether to leave is choosing where to go. So the label is asserted against the crumb's own parent
+ * segment, and the branch case is asserted separately, because at Level 2 the parent happens to be
+ * the record and any wrong rule that reaches for the record would pass there.
+ */
+test("the gutter names where back goes, prints its key, and is absent at Level 0", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-back-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone, and the gutter is empty beside it.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "Which cells make it?");
+    replyAs(session, "archivist", thread, "The beta cells of the pancreas.");
+    const turn = replyHandleFor(session, "The beta cells of the pancreas.");
+    replyToTurn(session, "nik", turn, "And what triggers the release?");
+
+    await zoomReady(page, session);
+    const back = page.locator("#zoom-back .zoom-back");
+
+    // LEVEL 0: `router.up()` returns false here, so a control would be a door onto nothing.
+    await expect(back).toBeHidden();
+
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+
+    // LEVEL 2: the parent is the record, and the record is what it says.
+    await expect(back).toBeVisible();
+    await expect(back.locator(".zoom-back-label")).toHaveText("r");
+    await expect(back.locator(".zoom-back-key")).toHaveText("esc");
+    await expect(back).toHaveAttribute("aria-label", "Back to r");
+    // ...and it really is in the GUTTER: entirely to the left of the reading column, in the space
+    // the retired margin left. A control that named the right place from inside the measure would
+    // pass every assertion above and have narrowed the text to do it.
+    const geometry = await page.evaluate(() => {
+      const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const control = rect("#zoom-back .zoom-back");
+      const column = rect("#zoom-convo-body");
+      return { controlRight: control.right, columnLeft: column.left, columnWidth: column.width };
+    });
+    expect(geometry.controlRight, "the way back sits left of the reading column")
+      .toBeLessThanOrEqual(geometry.columnLeft);
+    await page.screenshot({ path: info.outputPath("zoom-back-level-2.png") });
+
+    // LEVEL 3: the parent is the CONVERSATION now, not the record -- the one case that separates
+    // "the crumb's parent" from "the record".
+    await page.locator(".zoom-turn-replies").first().click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+    await expect(back).toBeVisible();
+    await expect(back.locator(".zoom-back-label")).not.toHaveText("r");
+    await expect(back.locator(".zoom-back-label")).toContainText("Insulin is a peptide hormone");
+
+    // AND IT IS THE SAME ACT AS ESCAPE. Activating it climbs exactly one level, to the
+    // conversation -- not out of the record and not two levels at once.
+    await back.click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(back.locator(".zoom-back-label")).toHaveText("r");
+    /*
+     * ...AND THE RECORD IS STILL THE RECORD, WHICH IS A SEPARATE DEFECT THIS FOUND.
+     *
+     * This page is served from `/<record>/zoom/`, and `bootShell`'s record navigator read that
+     * path on every popstate as a record named `<record>/zoom`. So every climb -- Escape's as much
+     * as this control's -- looked like a swap to a record nothing holds, and the page tore the
+     * editor down and re-mounted it under that name. It was invisible because no gate on this page
+     * had ever printed the record's name AFTER a history move; the way back does, in the gutter.
+     * Fixed by `ShellBootOptions.routePath` (boot.ts), and this is the assertion that keeps it
+     * fixed -- the crumb's record segment, read after a climb rather than before one.
+     */
+    await expect(page.locator(".zoom-crumb-record")).toHaveText("r");
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+/**
+ * `Reply` MAKES A BRANCH, AND THE PROOF IS IN THE RECORD.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT, and this one has three teeth. Asserting the composer's
+ * placeholder changed proves only that a label was written; asserting a reply landed proves only
+ * that the composer works, which `the composer answers the open conversation` already gates. What
+ * makes this scene decisive is that the sent reply is NOT at Level 2 afterwards -- it is behind a
+ * door that did not exist before, which is what "a branch" means -- and that `zettel read
+ * --comments` says the record itself holds the edge.
+ */
+test("Reply on a turn targets the composer there, and sending makes a branch", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-reply-gesture-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "A paragraph with one answer and one question about it.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "Which signal dominates?");
+    replyAs(session, "archivist", thread, "The dominant signal is insulin.");
+    const turn = replyHandleFor(session, "The dominant signal is insulin.");
+
+    await zoomReady(page, session);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+
+    const body = page.locator("#zoom-convo-body");
+    const field = page.locator("#zoom-composer .zoom-composer-input");
+    await expect(body.locator(".zoom-turn")).toHaveCount(2);
+    // NO DOOR YET. The branch this scene makes must not already exist, or every assertion below
+    // is measuring the fixture.
+    await expect(body.locator(".zoom-turn-replies")).toHaveCount(0);
+    // `data-placeholder`, NOT `placeholder`. This scene was written against the textarea composer;
+    // the field is a contenteditable now, which has no `placeholder` attribute at all -- the
+    // resting sentence is CSS content keyed off this attribute (see `.zoom-composer-input::before`).
+    await expect(field).toHaveAttribute("data-placeholder", "Reply…");
+
+    // The Reply under the ARCHIVIST's turn, which is the second one -- picking the second is what
+    // makes "the turn it sits under" a real claim rather than "the first turn".
+    const reply = body.locator(".zoom-turn").nth(1).locator(".zoom-turn-reply");
+    await expect(reply).toHaveText("Reply");
+    await reply.click();
+
+    // ONE GESTURE, NOT TWO: the composer is targeted AND has the caret.
+    await expect(field).toHaveAttribute("data-placeholder", "Reply to archivist…");
+    await expect(field).toBeFocused();
+    await page.screenshot({ path: info.outputPath("zoom-reply-targeted.png") });
+
+    const before = txnNames(session.rec);
+    const BRANCHED = "Only after a meal, surely?";
+    await page.keyboard.type(BRANCHED);
+    await page.keyboard.press("Enter");
+
+    // THE RECORD HOLDS THE EDGE. `--comments` prints `in-reply-to` for a branch member; a reply
+    // that went top-level instead would still be in the record and still render on this page.
+    await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
+      .toBeGreaterThan(before.length);
+    await expect.poll(
+      () => zettel(["read", session.rec, "--comments"], session.home).stdout,
+      { timeout: 10_000 },
+    ).toContain(BRANCHED);
+
+    /*
+     * ...AND IT IS A BRANCH MEMBER, ASSERTED AGAINST THE PROJECTION RATHER THAN A RENDERING.
+     *
+     * The first draft of this looked for `turn`'s handle on the sent reply's own line of
+     * `zettel read --comments`, and that is not where the CLI puts it: a member answering its
+     * branch root carries no ` ↳ reply=` pointer at all, because the GROUPING is the statement
+     * (reading.ts's `foldBranches` path). The structure is read here instead through the page's
+     * own projection of `inReplyTo` -- the same `foldBranches` the CLI uses -- which is a
+     * structure and not a pretty-printer: a door that did not exist before, carrying THIS turn's
+     * handle, with the reply behind it and gone from the level above.
+     */
+    await expect(body.locator(".zoom-turn")).toHaveCount(2);
+    const door = body.locator(".zoom-turn-replies");
+    await expect(door).toHaveCount(1);
+    await expect(door).toHaveText("1 reply ›");
+    expect(await door.evaluate((el) => (el as HTMLElement).dataset["turn"])).toBe(turn);
+    await expect(body, "a branch member belongs one level down").not.toContainText(BRANCHED);
+
+    // THE ACT IS FINISHED WHEN THE REPLY LANDS. Leaving the composer pointed at that turn would
+    // file the NEXT message into the same branch without the reader choosing it again.
+    await expect(field).toHaveAttribute("data-placeholder", "Reply…");
+
+    // ...and the branch is one click away, with the reply in it.
+    await door.click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+    await expect(page.locator("#zoom-convo-body")).toContainText(BRANCHED);
+    await page.screenshot({ path: info.outputPath("zoom-reply-branched.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+/**
+ * RESOLVE, IN THE FOOT, BESIDE THE REASON -- and it reaches the record.
+ *
+ * This reverses a retirement: spec §5 said "No Resolve." and §9 listed it among the acts this
+ * design retires. Julian ruled it back on 2026-09-09 and both sections are amended, so this gate
+ * and the spec now say the same thing.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting the control disappears after a click passes if it
+ * merely hid itself and wrote nothing -- which is the exact failure mode of a `.txn.ops` read on a
+ * builder that returns a bare Transaction. `zettel read --comments` is what makes it real.
+ */
+test("Resolve sits beside the debt in the foot, and finishes the conversation", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-resolve-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "A paragraph whose conversation is about to be finished.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "Is this settled?");
+    replyAs(session, "nik", thread, `@${session.seat} I think so.`);
+
+    await zoomReady(page, session);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+
+    const footRow = page.locator("#zoom-foot-row");
+    const resolve = footRow.locator(".zoom-foot-resolve");
+    await expect(footRow).toBeVisible();
+    await expect(resolve).toBeVisible();
+    // THE ACT BESIDE ITS REASON, ON ONE ROW. Both on the same element is the whole placement claim;
+    // asserting each is visible somewhere on the page would pass with them a screen apart.
+    await expect(footRow.locator(".zoom-foot-owed")).toHaveText("waiting on you");
+    await expect(footRow.locator(".zoom-foot-reason")).toContainText("nik named you");
+    // ...AND NOT IN THE COMPOSER, because resolving is not a way of writing.
+    await expect(page.locator("#zoom-composer .zoom-foot-resolve")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("zoom-foot-resolve.png") });
+
+    const before = txnNames(session.rec);
+    await resolve.click();
+
+    await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
+      .toBeGreaterThan(before.length);
+    await expect.poll(
+      () => zettel(["read", session.rec, "--comments"], session.home).stdout,
+      { timeout: 10_000 },
+    ).toContain("[resolved]");
+    // The act disappearing is the only feedback a resolve gets, and it must follow the record
+    // rather than the click.
+    await expect(resolve).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+/**
+ * THE FOOT PINS, AND SO DOES THE HEADER -- the two things that must never leave a long thread.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting the foot is `visible` after a scroll passes on a
+ * page that did not scroll at all, and passes again on one where the foot merely happens to be the
+ * last thing in a short document. So the scroll is asserted non-zero first (the same honesty
+ * `pinnedAfterScroll` above needed), and the foot's own bottom edge is measured against the
+ * WINDOW's -- which is what "pinned" actually means and what a foot in ordinary flow would fail.
+ */
+test("on a long thread the foot pins to the window while the passage holds the top", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-foot-pin-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "A paragraph with a very long conversation hanging off it.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "The opening question.");
+    for (let i = 0; i < 16; i += 1) {
+      replyAs(session, i % 2 === 0 ? "nik" : "archivist", thread,
+        `Turn ${i + 1}: a paragraph long enough that this thread runs well past one screen.`);
+    }
+
+    await zoomReady(page, session);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#zoom-convo-body .zoom-turn")).toHaveCount(17);
+
+    const measured = await page.evaluate(() => {
+      window.scrollTo(0, 1200);
+      const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const passage = rect("#zoom-passage");
+      const foot = rect("#zoom-level-foot");
+      const bar = rect("#zoom-topbar");
+      return {
+        scrolled: window.scrollY,
+        passageTop: passage.top,
+        barBottom: bar.bottom,
+        footBottom: foot.bottom,
+        viewport: window.innerHeight,
+        backTop: rect("#zoom-back .zoom-back").top,
+      };
+    });
+    // The page really moved. Without this the two edges below are simply where they started.
+    expect(measured.scrolled, "the fixture must actually scroll").toBeGreaterThan(600);
+    // The header still meets the bar, and the foot still meets the window's lower edge.
+    expect(Math.abs(measured.passageTop - measured.barBottom), "the passage holds under the bar")
+      .toBeLessThanOrEqual(1);
+    expect(Math.abs(measured.footBottom - measured.viewport), "the foot holds at the window's foot")
+      .toBeLessThanOrEqual(1);
+    // ...and the way back came with them, rather than scrolling off the top with the first turn.
+    expect(measured.backTop).toBeGreaterThan(measured.barBottom - 1);
+    expect(measured.backTop).toBeLessThan(measured.viewport / 2);
+    await page.screenshot({ path: info.outputPath("zoom-foot-pinned.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

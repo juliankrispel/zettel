@@ -12,6 +12,51 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.94.0
 
+- **The reading page's levels have their own furniture.** Four things arrive together on a
+  conversation, all of them on Paper board `2B8-0`:
+  - **A way back, in the gutter.** The empty space left of the reading column — where the margin
+    used to be — now carries a control that *names where it goes*: `← Insulin` at a conversation,
+    `← peptide hormone` from a branch, with `esc` printed beside it. Escape has climbed a level
+    since the reading page shipped and nothing said so; an invisible route asks every reader to
+    guess. It is the same act as Escape, and it is absent at the document, where Escape does
+    nothing.
+  - **`Reply` on a turn.** The record has held branch replies since 0.93.0 and the page could
+    already walk *down* into one through `N replies ›` — the gesture that MAKES one was missing.
+    Every turn now carries `Reply` beside that door; activating it points the composer at that
+    turn and gives it the caret, so the next thing sent is a member of its branch. Sending
+    finishes the act: the composer goes back to answering the conversation, rather than quietly
+    filing every later message into a branch you chose once.
+  - **Resolve is back, in the foot.** The zoom design retired Resolve along with the thread header
+    row that carried it; the row stays retired and the act returns, on the row that states what is
+    owed — the act beside its reason. Not in the composer: resolving is not a way of writing. The
+    spec's §5 and §9 are amended by name rather than quietly contradicted.
+  - **The foot pins.** The composer and the owed/Resolve row hold the bottom of the level while
+    turns scroll between them and the pinned passage above. Same argument as the header: on a long
+    thread, what is being discussed and the way to answer it are the two things that must never
+    leave.
+- **Fixed: the reading page restored the wrong scroll position, and lost it entirely between
+  records.** Offsets were remembered per *depth*, so every conversation shared one slot and every
+  branch shared another — read one conversation a long way down, come back to a different one, and
+  it opened where the first was left. They are keyed by the level's own identity now, and by the
+  record it belongs to, so returning to a record you were reading returns you to where you were
+  reading it.
+- **Fixed: every Escape on the reading page re-opened the record under the wrong name.** The page
+  is served from `/<record>/zoom/`, and the record navigator read that path as a record called
+  `<record>/zoom` — so every climb looked like a swap to a record nothing holds, and the editor was
+  torn down and re-mounted. Found by the new way-back control, which is the first thing on that
+  page ever to print the record's name after a history move.
+- **The composer answers in rich text, and can name people.** A reply is written with bold, italic
+  and links rather than as flat text, and typing `@` opens a menu of the seats on the record —
+  connected ones first, and said so rather than left for you to infer. Enter picks from an open
+  menu instead of sending, which is the one place on the page Enter means something else. The
+  mention is completed as text and minted as an object at send time, so there is exactly one
+  minting mechanism, not a second one beside the classic surface.
+- **Fixed: the composer silently ate every space you typed.** Its field is a `contenteditable` that
+  carried no `white-space` rule, so the browser collapsed whitespace as it was entered — typing
+  "A reply from inside the branch." wrote `Areplyfrominsidethebranch.` to the record, under a clean
+  receipt and with nothing to notice until you read it back. `jsdom` implements no whitespace
+  collapsing, so 258 passing unit tests could not see it; three end-to-end scenes against a real
+  browser caught it on the first run.
 - **The reading page moves now, and a turn arriving is the reason.** A reply that lands while you
   are reading a conversation no longer appears whole between two frames: it takes its space at the
   foot by growing into it, then rises the last 6px and inks in, over 160ms. Nothing already on
@@ -25,19 +70,6 @@ now does what its help already said — visible bug fixes included. When in doub
   160ms, `--tint` 90ms), minted once in `tokens.css`. Under `prefers-reduced-motion: reduce` all
   three collapse to 0ms and every end state is exactly what it was — asserted by measuring both
   preferences in a browser and comparing, not by reading the variable back.
-- `--travel` is minted but unspent: the passage travelling between levels is not implemented here.
-- **The composer answers in rich text, and can name people.** A reply is written with bold, italic
-  and links rather than as flat text, and typing `@` opens a menu of the seats on the record —
-  connected ones first, and said so rather than left for you to infer. Enter picks from an open
-  menu instead of sending, which is the one place on the page Enter means something else. The
-  mention is completed as text and minted as an object at send time, so there is exactly one
-  minting mechanism, not a second one beside the classic surface.
-- **Fixed: the composer silently ate every space you typed.** Its field is a `contenteditable` that
-  carried no `white-space` rule, so the browser collapsed whitespace as it was entered — typing
-  "A reply from inside the branch." wrote `Areplyfrominsidethebranch.` to the record, under a clean
-  receipt and with nothing to notice until you read it back. `jsdom` implements no whitespace
-  collapsing, so 258 passing unit tests could not see it; three end-to-end scenes against a real
-  browser caught it on the first run.
 
 ## 0.93.0
 

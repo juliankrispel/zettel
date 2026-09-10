@@ -38,6 +38,23 @@ export interface ShellBootOptions {
   readonly onWorking?: (claims: readonly AgentWorkClaim[]) => void;
   readonly document?: Document;
   readonly url?: URL;
+  /**
+   * THE RECORD'S OWN PATH, FROM THE PATH THE BROWSER IS STANDING ON -- for a surface served from
+   * somewhere OTHER than the record's route.
+   *
+   * `opts.url` already lets such a page say where the record is fetched from, and the zoom shell
+   * uses it: it is served from `/<record>/zoom/` and hands this function the parent. But the
+   * RECORD NAVIGATOR reads the live `location.pathname` on every popstate, and it read
+   * `/<record>/zoom/` as a record called `<record>/zoom` -- a name no shelf holds. Every Escape
+   * climb and every browser Back therefore looked like a swap to a different record, and the page
+   * tore the editor down and re-mounted it under the wrong name. Found 2026-09-10 by the way
+   * back's own gate, which is the first thing on this page ever to print that name after a
+   * history move.
+   *
+   * Identity by default, so the classic shell -- served from the record's own route -- is
+   * untouched.
+   */
+  readonly routePath?: (pathname: string) => string;
   readonly fetch?: typeof fetch;
   readonly openEventSource?: (url: string) => ShellEventSource;
   readonly shelf?: ShelfMount | null;
@@ -152,6 +169,10 @@ export const bootShell = async (
     setConnection("degraded", reason);
   };
 
+  // ONE RULE FOR "WHICH RECORD IS THIS PAGE SHOWING", used by the first mount and by every later
+  // history move alike (`nameFromPath` below). Two rules is what the defect was.
+  const routePath = opts.routePath ?? ((pathname: string) => pathname);
+  const nameFromRoute = (pathname: string): string | null => shellNameFromPath(routePath(pathname));
   const firstName = shellNameFromPath(url.pathname);
   if (firstName === null) {
     refuse("The record name cannot be read from this route.");
@@ -514,7 +535,7 @@ export const bootShell = async (
   const recordNavigator = createRecordNavigator({
     browser: win,
     pathForRecord: shellPathFor,
-    nameFromPath: shellNameFromPath,
+    nameFromPath: nameFromRoute,
     mounted: () => mountedName ?? routeName,
     go: goToRecord,
     restorePassage: showPassage,
