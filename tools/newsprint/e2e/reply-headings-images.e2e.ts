@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { resolve, join } from "node:path";
 import { unlinkSync } from "node:fs";
-import { startSession, waitUntilReady, zettel } from "./harness.ts";
+import { openThreadFromComments, startSession, waitUntilReady, zettel } from "./harness.ts";
 import type { Thread } from "@zettel/marginalia";
 
 for (const surface of ["legacy", "zoom"]) {
-  test(`${surface}: CLI second reply renders headings and real image bytes; absence is explicit`, async ({ page }) => {
+  test(`${surface}: CLI second reply renders headings and real image bytes; absence is explicit`, async ({ page, browser }) => {
     const s = await startSession({ prefix: `reply-image-${surface}-`, seat: "agent" });
     const run = (...args: string[]): string => {
       const result = zettel(["--agent", s.seat, ...args], s.home);
@@ -29,7 +29,7 @@ for (const surface of ["legacy", "zoom"]) {
 
       await page.goto(`${s.origin}/r/${surface}/?as=${encodeURIComponent(s.seat)}${surface === "zoom" ? `#c/${thread.handle}` : ""}`);
       await waitUntilReady(page);
-      if (surface === "legacy") await page.locator("#editor .zthread").click();
+      if (surface === "legacy") await openThreadFromComments(page, thread.handle);
       const bodies = page.locator(surface === "zoom" ? ".zoom-turn-body" : ".turn-bodies");
       await expect(bodies.locator("h1")).toHaveText("One");
       await expect(bodies.locator("h2")).toHaveText("Two");
@@ -39,10 +39,23 @@ for (const surface of ["legacy", "zoom"]) {
       await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
       expect(await image.getAttribute("alt")).toBe("diagram");
 
+      // ABSENCE AS A READER MEETS IT: the bytes are already gone when the page renders. Deleting the
+      // file under an open page and re-pointing its <img> does not model that -- the file's removal
+      // repaints the conversation, and the fresh <img> is served the old bytes from memory. So a
+      // fresh context (no cache) opens the record after the asset is gone.
       unlinkSync(join(s.rec, asset));
-      await image.evaluate((el: HTMLImageElement) => { el.src += "?missing=1"; });
-      await expect(bodies.locator(".reply-image-error")).toBeVisible();
-      await expect(bodies.locator(".reply-image-error")).toContainText(`Image unavailable: ${asset}`);
+      const fresh = await browser.newContext();
+      try {
+        const reader = await fresh.newPage();
+        await reader.goto(page.url());
+        await waitUntilReady(reader);
+        if (surface === "legacy") await openThreadFromComments(reader, thread.handle);
+        const after = reader.locator(surface === "zoom" ? ".zoom-turn-body" : ".turn-bodies");
+        await expect(after.locator("h1")).toHaveText("One");
+        await expect(after.locator(".reply-image-error")).toBeVisible();
+        await expect(after.locator(".reply-image-error")).toContainText(`Image unavailable: ${asset}`);
+        await expect(after.locator("img")).toHaveCount(0);
+      } finally { await fresh.close(); }
     } finally { await s.stop(); }
   });
 }
