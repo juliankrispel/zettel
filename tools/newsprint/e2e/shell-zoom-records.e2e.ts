@@ -137,13 +137,12 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   });
 }
 
-// BLOCKED ON A PRE-EXISTING BUG, NOT ON THIS SLICE. An inline record link is one of the ways a reader
-// travels between records, and it should take the same forward/back swap as the sidebar. It cannot
-// yet: on the zoom page `[[record]]` links never resolve. Measured on main, same fixture, same link --
-// the classic page renders `.record-link`, the zoom page `.record-link-dangling` -- so this is a gap
-// in how the zoom surface resolves links, independent of record travel. Un-fixme this once the zoom
-// page resolves record links; the swap itself needs no further work to serve it.
-test.fixme("an inline record link takes the same forward swap as the sidebar", async ({ page }) => {
+// AN INLINE RECORD LINK TAKES THE SAME FORWARD SWAP AS THE SIDEBAR -- which it could not, until
+// 0.107.0. On the zoom page `[[record]]` links never resolved: the page handed `bootShell` no shelf,
+// so there was no index to resolve against, and every link rendered `.record-link-dangling`. This
+// was parked as a fixme against that bug and is live again now that the page carries the index.
+// The resolution itself is asserted first, so a regression names the bug rather than a click timeout.
+test("an inline record link resolves on the zoom page, and takes the same forward swap as the sidebar", async ({ page }) => {
   const session = await startSession({ prefix: "zoom-record-link-", seat: "agent" });
   try {
     const other = join(session.home, "other.zettel");
@@ -153,6 +152,10 @@ test.fixme("an inline record link takes the same forward swap as the sidebar", a
       ["append", "--agent", session.seat, session.rec, "# First record\n\nOriginal outgoing ink. Follow [[other]]."],
     ]) { expect(zettel(args, session.home).status).toBe(0); }
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
+    await expect(page.locator("#editor")).toContainText("Follow");
+    await expect(page.locator(".record-link", { hasText: "[[other]]" }),
+      "the link resolves: a real `.record-link`, not the dangling variant").toBeVisible();
+    await expect(page.locator(".record-link-dangling", { hasText: "[[other]]" })).toHaveCount(0);
     await page.locator(".record-link", { hasText: "[[other]]" }).click();
     await expect(page.locator("#editor")).toContainText("Different incoming ink");
   } finally { await session.stop(); }

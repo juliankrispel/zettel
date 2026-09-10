@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.106.1
+
+- **Fixed: record links could not be followed on the reading page.** Every `[[record]]` on the zoom
+  page rendered as unresolved, on every version of it, so a link to a record that plainly existed
+  said it did not and went nowhere. The page resolves links against the list of records, and it had
+  never been given that list — it declined the old shelf's interface and, with it, the index the
+  shelf carries. It now carries the index alone. The same link was always a working link on the
+  classic page.
+- A failed read of the record list keeps the last good one, so a network blip no longer turns
+  resolved links back into unresolved ones.
+- Inline record links now take the same forward swap between records as the sidebar.
+
 ## 0.106.0
 
 - **Records leave and arrive in the direction you travel.** The zoom sidebar now swaps records
