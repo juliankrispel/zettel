@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.96.0
+
+- **Fixed: the arriving level painted over the record it was replacing.** Only the turns and the
+  rule waited for the document to fade; the composer, the foot band, the way back — and at Level 1
+  the whole conversation list — arrived at full ink at once, so the two levels crossfaded against
+  each other for 240ms and the transition read as mud. Everything except the passage now waits, and
+  the rule says so by shape (`> :not(#zoom-passage)`) rather than by listing parts somebody has to
+  remember to extend.
+- **A level change now has a direction.** The document leaving drifts 24px left as it fades and the
+  level arriving comes in 24px from the right, so a descent no longer looks identical to a climb.
+  The passage itself drifts neither way — it is the constant, and it keeps its own flight — and the
+  foot does not move either, because it is pinned to the window and a transform would displace it
+  from where `position: sticky` put it.
+
 ## 0.95.0
 
 - **Zoom descent now reads at any distance.** The outgoing document dims in place over the
