@@ -175,17 +175,48 @@ const FORBIDDEN = [
   // ONLY that -- this slice's own `.shell/zoom/conversation/composer.ts` walks in under its full
   // relative name and is untouched by the entry.
   //
-  // All five were checked against the tree on 2026-09-08 and none is reachable from zoom, so
-  // adding them lands green. The chain that could have made one reachable, traced and ruled out:
-  // only `web/main.ts` (the CLASSIC entry, outside this walk), `web/composer.ts` itself, and
-  // `web/turn-editor.ts` import the composer family; `turn-editor.ts` is reached only from
-  // `web/surfaces.ts`; and the sole `.shell` importer of `surfaces.ts` is `.shell/toolbar.ts`,
-  // which this list already blocks above.
+  // The chain that could have made one reachable, traced and ruled out: only `web/main.ts` (the
+  // CLASSIC entry, outside this walk) and `web/composer.ts` itself import the Preact composer
+  // family.
   "composer.ts",
   "composer-view.tsx",
   "composer-layout.ts",
-  "reply-editor.ts",
-  "reply-doc.ts",
+  //
+  // ---------------------------------------------------------------------------------------------
+  // TWO ENTRIES LEFT THIS LIST ON 2026-09-09 (board 2B8-0, the rich composer), AND THE REASON IS
+  // RECORDED HERE RATHER THAN IN A COMMIT MESSAGE, because the next reader meets the list and not
+  // the log. `reply-editor.ts` and `reply-doc.ts` USED TO SIT BETWEEN `composer-layout.ts` above
+  // and this paragraph.
+  //
+  // WHAT THIS LIST IS FOR. Every other name on it puts FURNITURE BESIDE THE TEXT -- a margin, a
+  // minimap, a pane, a Preact view, the classic composer's own selection-anchored toolbar. That is
+  // the rule the zoom page exists to keep, and it is why `composer.ts`, `composer-view.tsx` and
+  // `composer-layout.ts` stay above: the first is 382 lines of Preact chrome, the second IS the
+  // Preact view, and the third is 329 lines of geometry written for the classic margin column --
+  // which this page's composer must not carry, because its container is about to become sticky and
+  // two owners of one element's placement is one too many.
+  //
+  // NEITHER OF THE TWO REMOVED NAMES IS FURNITURE. Both are pure package-consumers whose ENTIRE
+  // relative-import surface is empty or type-only, measured rather than asserted:
+  //   `reply-doc.ts`     -> `@zettel/model`, `@zettel/projection`, `@zettel/marginalia`. No
+  //                         relative import at all, so it adds NOTHING to this walk.
+  //   `reply-editor.ts`  -> `@zettel/editor`, `@zettel/model`, and one relative edge,
+  //                         `./surfaces.ts`, whose own three imports are ALL `import type` and
+  //                         therefore carry no runtime module with them.
+  // The graph this file walks grows by exactly two files and reaches no view, no pane and no
+  // toolbar -- which is why the four "…and no wider" tests below still pass unchanged.
+  //
+  // AND FORBIDDING `reply-editor.ts` WAS ACTIVELY HARMFUL, which is the part worth keeping. That
+  // module is `AGENTS.md`'s "delegate so absence is unconstructible" law made executable: it is the
+  // ONE place a reply surface may be born, and it exists because two surfaces once mounted editors
+  // with byte-identical options and no shared constructor, so a capability gate landed on one and
+  // not the other. A fence forbidding it does not prevent a fourth reply surface -- it FORCES that
+  // surface to construct its own `createEditor` beside the law, which is the exact defect the law
+  // was written against. The pin has been inverted into a positive gate instead: the test named
+  // "the zoom composer is born through reply-editor.ts" below requires the edge rather than
+  // forbidding it, so a hand-rolled `createEditor` inside `.shell/zoom/` fails loudly.
+  // ---------------------------------------------------------------------------------------------
+  //
   // NOT `floating-toolbar.tsx`: `placeToolbar` is a pure geometry function (a rect, a viewport,
   // and an above/below flip) and reusing it is the instruction -- copying it would fork the one
   // piece of placement arithmetic the surfaces share. The cost is measured, not assumed: in the
@@ -360,6 +391,33 @@ test("conversation/view.ts imports blocksToHtml from @zettel/marginalia, never a
   for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["'](\.[^"']+)["']/g)) {
     const named = match[1]!.split(",").map((name) => name.trim());
     expect(named, `blocksToHtml must not arrive via the relative import of ${match[2]}`).not.toContain("blocksToHtml");
+  }
+});
+
+// THE INVERSION OF THE `reply-editor.ts` PIN (board 2B8-0) -- see the long paragraph inside
+// FORBIDDEN for why the pin had to go. A fence entry can only say "do not import this"; the law
+// this module carries needs the opposite sentence, so it is written as the opposite sentence.
+//
+// `reply-editor.ts` is the ONE constructor of a reply surface, and its whole reason for existing is
+// that it passes `capabilitiesFor(REPLY_FEATURES)` -- the block vocabulary a reply may hold -- to
+// every editor it makes. A composer that called `createEditor` itself would type-check, mount, and
+// look identical, while quietly offering gestures (Tab-to-nest, a heading chord) whose result
+// `buildReplyRich` refuses at send time. That failure is invisible until someone presses Tab.
+//
+// So: the zoom composer must reach `createEditor` THROUGH that module and never around it.
+test("the zoom composer is born through reply-editor.ts, never through a bare createEditor", () => {
+  const composer = stripped(resolve(HERE, "conversation/composer.ts"));
+
+  expect(composer, "conversation/composer.ts must construct its draft through createReplyEditor")
+    .toMatch(/import\s*\{[^}]*\bcreateReplyEditor\b[^}]*\}\s*from\s*["'][^"']*reply-editor(?:\.ts)?["']/);
+
+  // AND NO ZOOM MODULE MAY CONSTRUCT ONE ITSELF. Checked over every file authored inside
+  // `.shell/zoom/`, not just the composer: the next reply surface on this page (an in-turn editor,
+  // a suggestion field) must arrive through the same door, and a rule written only about today's
+  // one file would not be there to say so. `reply-editor.ts` is exempt by not being a zoom module.
+  for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/"))) {
+    expect(stripped(file), `${relative(WEB, file)} must not import createEditor directly`)
+      .not.toMatch(/\bcreateEditor\b/);
   }
 });
 

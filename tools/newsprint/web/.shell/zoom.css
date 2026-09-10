@@ -970,31 +970,202 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  */
 .zoom-composer {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   margin-top: 18px;
 }
 
+/*
+ * THE SHEET. Board 2B8-0's own numbers (get_jsx against node 2CW-0): --paper-soft, a 1px --hairline
+ * border, --radius-sheet, 9px/11px padding, an 8px column gap between the field and the bar.
+ *
+ * `position: relative` is load-bearing and is the ONE geometric claim this file makes: the `@` menu
+ * is absolutely positioned against this box. It is deliberately not `fixed` and deliberately not
+ * measured against the viewport by JS -- the composer's container is becoming sticky, and a menu
+ * pinned to the page would part company with the field the moment it moved.
+ */
+.zoom-composer-box {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  padding: 9px 11px;
+  background: var(--paper-soft);
+}
+
+.zoom-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--action) 45%, transparent);
+}
+
 .zoom-composer-input {
+  box-sizing: border-box;
+  min-height: 22px;
+  color: var(--ink);
+  font: 14px/22px var(--font-talk);
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * A CONTENTEDITABLE HAS NO `::placeholder`, so the resting sentence is content on an attribute
+ * `composer.ts` maintains -- and it is keyed on `data-empty`, which is computed from the DRAFT
+ * BLOCKS (`draftIsEmpty`), never from `textContent`. That distinction is the whole reason the
+ * attribute exists rather than an `:empty` selector: a draft holding one mention and no prose has
+ * empty text, and an `:empty` rule would print "Reply…" straight through the reader's own writing.
+ */
+.zoom-composer-input[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.zoom-composer-input p { margin: 0; }
+
+.zoom-composer-input a {
+  color: var(--action);
+  text-decoration: underline 1px;
+  text-underline-position: from-font;
+}
+
+/* ---- the bar: B I link @ … Enter to send (board 2B8-0, node 2CY-0) ---- */
+
+.zoom-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.zoom-composer-mark {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: var(--radius-sheet);
+  padding: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: 12.5px/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-composer-mark[data-mark="bold"] { font-weight: 700; }
+.zoom-composer-mark[data-mark="italic"] { font-style: italic; }
+.zoom-composer-mark[data-mark="link"] {
+  text-decoration: underline 1px;
+  text-underline-position: from-font;
+}
+
+/*
+ * ON IS --ink, NOT A FILL. The bar sits on a --paper-soft sheet a few pixels from the prose; a
+ * pressed button wearing a background would be the loudest thing on a page whose whole argument is
+ * that nothing competes with the text. Ink weight is enough to read as "this word is bold".
+ */
+.zoom-composer-mark[data-on="true"] { color: var(--ink-strong); }
+
+.zoom-composer-mark:hover { color: var(--ink); }
+
+.zoom-composer-mark:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-composer-spacer { flex: 1 1 0%; }
+
+.zoom-composer-hint {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
+/*
+ * THE URL FIELD, and it lives IN the bar rather than floating over the text. Revealed only by the
+ * link button, over a selection that exists -- a link with nothing to wrap is refused rather than
+ * asked about.
+ */
+.zoom-composer-url {
   flex: 1 1 0%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  /* --radius-paper is 0px, and naming it is how the contract's "every radius is a token" rule
+     stays a rule rather than a rule with one literal exception. */
+  border-radius: var(--radius-paper);
+  padding: 0 2px;
+  background: none;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+/* ---- the @ menu ---- */
+
+.zoom-mention-menu {
+  position: absolute;
+  z-index: 3;
+  left: 11px;
+  min-width: 180px;
+  max-width: 320px;
+  max-height: 220px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  padding: 4px;
+  background: var(--paper-raised);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+/*
+ * ABOVE OR BELOW, decided by `menuPlacement` -- the same arithmetic the classic surface uses. The
+ * attribute is the only thing this file reads; the choice is made in TypeScript against a measured
+ * viewport, because CSS cannot see how much room is left below the field.
+ */
+.zoom-mention-menu[data-place="above"] { bottom: calc(100% + 4px); }
+.zoom-mention-menu[data-place="below"] { top: calc(100% + 4px); }
+
+.zoom-mention-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   box-sizing: border-box;
   border: 0;
   border-radius: var(--radius-sheet);
-  padding: 7px 11px;
-  background: var(--paper-soft);
+  padding: 4px 6px;
+  background: none;
   color: var(--ink);
   font: 12.5px/16px var(--font-talk);
-  resize: none;
+  text-align: left;
+  cursor: pointer;
 }
 
-.zoom-composer-input::placeholder {
+.zoom-mention-row[data-active] { background: color-mix(in srgb, var(--action) 12%, transparent); }
+
+.zoom-mention-disc {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
   color: var(--ink-muted);
-  opacity: 1;
+  font: var(--size-kicker)/1 var(--font-talk);
 }
 
-.zoom-composer-input:focus-visible {
-  outline: 2px solid var(--action);
-  outline-offset: 2px;
+/* PRESENT IS A FACT THE ROSTER REPORTS, and --identity is the hue this page already spends on it. */
+.zoom-mention-disc[data-present] {
+  border-color: color-mix(in srgb, var(--identity) 55%, transparent);
+  color: var(--identity);
+}
+
+.zoom-mention-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /*
@@ -1004,6 +1175,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  */
 .zoom-composer-owed {
   flex: 0 0 auto;
+  align-self: flex-start;
   color: var(--obligation);
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
