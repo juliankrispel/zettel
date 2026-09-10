@@ -208,6 +208,8 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 .zoom-crumb {
+  /* The positioning ground for a segment leaving, which is pinned where it stood (topbar.ts). */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -286,6 +288,24 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * Level 2. `min-width: 0` is what lets a flex item shrink below its own content size at all --
  * without it the ellipsis below never triggers, and a long passage pushes the presence discs
  * (`.zoom-bar-right`, `flex-shrink: 0`) clean off the bar instead of truncating. */
+/*
+ * A TRAIL SEGMENT IS ITS OWN ROW (0.104.0). Each segment after the record is now one wrapper holding
+ * its separator and its label, so the crumb can keep that segment's node for as long as the segment
+ * is on screen (see topbar.ts). The wrapper takes the crumb's own row rules: without `gap` the
+ * separator and label run together, and without `min-width: 0` a long passage in the last segment
+ * can no longer shrink, so its ellipsis would stop working and push the discs off the bar.
+ */
+.zoom-crumb-seg,
+.zoom-crumb-leaving {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+/* The segment the reader is on takes the slack, exactly as the bare `here` span did. */
+.zoom-crumb-seg:has(> .zoom-crumb-here) { flex: 1 1 auto; }
+
 .zoom-crumb-here {
   min-width: 0;
   flex: 1 1 auto;
@@ -1574,10 +1594,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 [data-zoom-branch-arrival] #editor[data-aperture] {
   animation: zoom-level-hold var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
 }
-[data-zoom-branch-arrival] #zoom-topbar .zoom-crumb {
-  animation: zoom-level-hold var(--settle) var(--ease)
-    calc(var(--travel) * 1.25 + var(--settle) * 0.5) backwards;
-}
 .zoom-turn[data-branch-subject] { position: relative; z-index: 22; }
 
 @keyframes zoom-level-hold {
@@ -1597,9 +1613,35 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * is not waiting on chrome. It fades and rises only -- no drift. The crumb is a fixed address at
  * the top of the window, not part of the page that moved.
  */
-[data-zoom-arrival] #zoom-topbar .zoom-crumb {
-  animation: zoom-level-hold var(--settle) var(--ease)
+/*
+ * EACH SEGMENT ENTERS OR LEAVES ON ITS OWN (0.104.0), replacing a rule that faded the WHOLE crumb in
+ * as one block. The owner's words: "transitioning each breadcrumb as it enters or leaves the view".
+ * Fading the whole crumb re-announced segments the reader had already seen; only the one that
+ * changed should move. `topbar.ts` reconciles segments by position so a persisting one keeps its
+ * node and never re-enters -- which is what lets this be a rule about arrival at all.
+ *
+ * THE CRUMB STILL CLOSES THE MOVE (§11B). A segment arriving waits for the level beneath it, then
+ * comes in from the right, one --drift across -- the same direction a level arrives from. A segment
+ * leaving goes first, back out to the right, so on the way up the crumb shrinks before the page
+ * does: the reverse of the same sentence.
+ *
+ * The remnant carries `forwards` because it is removed the moment its animation settles (see
+ * `retire` in topbar.ts) -- without it the segment would snap back to full ink for the frame between
+ * finishing and being removed. Nothing is left standing, so no end state outlives it.
+ */
+#zoom-topbar .zoom-crumb-seg[data-entering] {
+  animation: zoom-crumb-enter var(--settle) var(--ease-travel)
     calc(var(--travel) * 1.25 + var(--settle) * 0.5) backwards;
+}
+#zoom-topbar .zoom-crumb-leaving {
+  pointer-events: none;
+  animation: zoom-crumb-leave var(--settle) var(--ease-travel) forwards;
+}
+@keyframes zoom-crumb-enter {
+  from { opacity: 0; transform: translateX(var(--drift)); }
+}
+@keyframes zoom-crumb-leave {
+  to { opacity: 0; transform: translateX(var(--drift)); }
 }
 
 @keyframes zoom-level-arrive {

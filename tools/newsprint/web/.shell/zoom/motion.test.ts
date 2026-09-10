@@ -278,7 +278,7 @@ const descent = async (preference: "reduce" | "no-preference") => {
     await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
       <div id="editor" data-aperture inert style="--aperture-left: 20px; --aperture-top: 129px; --aperture-width: 600px; clip-path: inset(0px); transform: scale(1.1)">The real passage.</div>
       <div id="zoom-frame" data-zoom-arrival>
-      <header id="zoom-topbar"><div class="zoom-crumb"><span>Insulin</span></div></header>
+      <header id="zoom-topbar"><nav class="zoom-crumb"><button class="zoom-crumb-record">Insulin</button><span class="zoom-crumb-seg" data-entering><span class="zoom-crumb-sep">›</span><span class="zoom-crumb-here">peptide hormone</span></span></nav></header>
       <div id="zoom-conversation"><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
         <div id="zoom-convo-body"><article class="zoom-turn">First historical turn</article><article class="zoom-turn">Second historical turn</article></div>
         <div id="zoom-level-foot">Resolve</div><div id="zoom-composer">Reply…</div>
@@ -293,7 +293,15 @@ const descent = async (preference: "reduce" | "no-preference") => {
       // ink over a document that was still fading. Read what the reader sees, not one element of it.
       const chrome = ["#zoom-level-foot", "#zoom-composer", "#zoom-back", "#zoom-passage-list"]
         .map((sel) => document.querySelector<HTMLElement>(sel)!);
-      const crumb = document.querySelector<HTMLElement>(".zoom-crumb")!;
+      // THE SEGMENT THAT STAYS AND THE ONE THAT ARRIVES, sampled separately -- the claim is about the
+      // difference between them, so one reading of the whole crumb could not carry it.
+      const kept = document.querySelector<HTMLElement>(".zoom-crumb-record")!;
+      const seen = (el: Element): number => {
+        let alpha = 1;
+        for (let n: Element | null = el; n !== null; n = n.parentElement) alpha *= Number(getComputedStyle(n).opacity);
+        return Math.round(alpha * 1000) / 1000;
+      };
+      const arriving = document.querySelector<HTMLElement>(".zoom-crumb-seg[data-entering]")!;
       const frame = (el: HTMLElement) => {
         const s = getComputedStyle(el);
         return { opacity: s.opacity, transform: s.transform, display: s.display, height: s.height };
@@ -304,7 +312,13 @@ const descent = async (preference: "reduce" | "no-preference") => {
         return {
           outgoing: frame(outgoing), body: frame(body), rule: frame(rule),
           chrome: chrome.map(frame),
-          crumb: frame(crumb),
+          // EFFECTIVE OPACITY, MULTIPLIED UP THE ANCESTOR CHAIN -- NOT `getComputedStyle().opacity`.
+          // Opacity is not inherited: a child of a fully transparent parent still computes its OWN
+          // opacity as 1 while being entirely invisible. The first version of this gate read the
+          // computed value and passed against a whole-crumb fade, because the record inside the
+          // fading crumb still reported 1. What a person sees is the product.
+          kept: { ...frame(kept), opacity: String(seen(kept)) },
+          arriving: { ...frame(arriving), opacity: String(seen(arriving)) },
           top: outgoing.getBoundingClientRect().top,
         };
       };
@@ -382,15 +396,23 @@ test("the arriving level comes in from the right, a full --drift across", async 
 // THE CRUMB IS LAST, and the ORDER is the claim -- not merely that it animates. A gate asserting
 // "the crumb has an animation" passes with it running first, which would announce where the reader
 // has arrived before they have arrived there.
-test("the crumb settles after the level, not with it", async () => {
+// ONLY THE SEGMENT THAT CHANGED MOVES (0.104.0), and it still moves LAST. This gate replaces one
+// that sampled the whole crumb, which was the defect the owner named: "transitioning each
+// breadcrumb as it enters or leaves the view". A whole-crumb fade passes every ORDER assertion
+// below and fails the first one -- it re-announces "Insulin", which the reader had already seen
+// and which did not change.
+test("only the arriving crumb segment moves, and it settles after the level", async () => {
   const run = await descent("no-preference");
-  expect(Number(run.first.crumb.opacity), "nothing while the document fades").toBe(0);
-  expect(Number(run.waiting.crumb.opacity), "still nothing as the level arrives").toBe(0);
-  // The level is on its way in by 340ms; the crumb has not started.
+  for (const frame of [run.first, run.waiting, run.rising, run.end]) {
+    expect(Number(frame.kept.opacity), "the segment that did not change never fades").toBe(1);
+    expect(frame.kept.transform, "and never moves").toBe("none");
+  }
+  expect(Number(run.first.arriving.opacity), "the new segment is absent while the document goes").toBe(0);
+  expect(Number(run.waiting.arriving.opacity), "and while the level arrives").toBe(0);
   expect(Number(run.rising.body.opacity), "the level is arriving here").toBeGreaterThan(0);
-  expect(Number(run.rising.crumb.opacity), "and the crumb is still holding").toBe(0);
-  expect(Number(run.end.crumb.opacity), "but it does arrive").toBe(1);
-  expect(run.end.crumb.transform, "and leaves no transform behind").toBe("none");
+  expect(Number(run.rising.arriving.opacity), "and the new segment is still holding").toBe(0);
+  expect(Number(run.end.arriving.opacity), "but it does arrive").toBe(1);
+  expect(run.end.arriving.transform, "and leaves no transform behind").toBe("none");
 });
 
 // Real travel module + real cascade. Unlike the old flight spy, these readings must still
