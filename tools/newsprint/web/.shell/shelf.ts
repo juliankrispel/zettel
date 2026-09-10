@@ -107,6 +107,11 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   const newStatus = dialog.querySelector<HTMLOutputElement>("#shelf-new-status")!;
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   let view: "arrangement" | "activity" | "folder" = "arrangement";
+  // WHETHER THE WAITING GROUP IS EXPANDED, KEPT HERE RATHER THAN ON ITS NODE. `render()` rebuilds the
+  // group from scratch every time it runs, so an `open` attribute set on the node was thrown away by
+  // the next render -- a refresh landing, the index updating. Clicking "N waiting on you" in the
+  // masthead opened the shelf with the group expanded and then, a moment later, collapsed it again.
+  let waitingOpen = false;
   let etag: string | null = null;
   let invalidations = 0;
   let reading: Promise<void> | null = null;
@@ -208,6 +213,8 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
       const rows = doc.createElement("div");
       rows.append(...waiting.map((item) => rowFor(item, states.get(item.name), true)));
       details.append(summary, rows);
+      details.open = waitingOpen;
+      details.addEventListener("toggle", () => { waitingOpen = details.open; });
       band.append(details);
     }
 
@@ -356,6 +363,9 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   });
   const onTrigger = (event: MouseEvent): void => { event.preventDefault(); open(); };
   const onClose = (): void => {
+    // Closing the shelf forgets the expansion: the next ordinary open shows the group collapsed, as
+    // it always has. Only the masthead's own gesture opens it expanded.
+    waitingOpen = false;
     resetPresentation();
     trigger.setAttribute("aria-expanded", "false");
     trigger.focus();
@@ -439,6 +449,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
       return () => waitingListeners.delete(listener);
     },
     openWaiting() {
+      waitingOpen = true;
       if (!dialog.open) open();
       dialog.querySelector<HTMLDetailsElement>(".shelf-waiting")?.setAttribute("open", "");
     },
