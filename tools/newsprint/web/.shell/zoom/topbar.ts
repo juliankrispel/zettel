@@ -218,6 +218,19 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       // In position order, ahead of any remnant still leaving at the tail.
       const anchor = next[next.length - 1]?.wrap ?? titleHere;
       anchor.after(wrap);
+      // CLEARED ONCE IT HAS ARRIVED -- and only AFTER the insertion above. An element outside the
+      // document has no computed style and so no animations, and the first version of this asked
+      // before inserting: it found nothing running, cleared `data-entering` at once, and the enter
+      // animation this whole reconciler exists for would never have played in a browser. Left
+      // behind, the attribute described a segment that entered long ago, including on the remnant a
+      // later climb made of it. With nothing running (reduced motion, or no Web Animations) it is
+      // cleared a microtask later, so `render()` still returns with the new segment marked.
+      if (wrap.dataset["entering"] !== undefined) {
+        const settle = (): void => { delete wrap.dataset["entering"]; };
+        const running = typeof wrap.getAnimations === "function" ? wrap.getAnimations() : [];
+        if (running.length === 0) queueMicrotask(settle);
+        else void Promise.allSettled(running.map((a) => a.finished)).then(settle);
+      }
       next.push({ label, wrap, node });
     }
     segments = next;

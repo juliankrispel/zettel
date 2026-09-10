@@ -311,3 +311,16 @@ test("a segment changing role between door and here keeps its wrapper and separa
   expect(wrap.querySelector(".zoom-crumb-sep"), "and the same separator").toBe(sep);
   expect(wrap.querySelector(".zoom-crumb-here"), "now the page the reader is on").not.toBeNull();
 });
+
+test("an arrived segment stops saying it is entering, but only after render has returned", async () => {
+  const { host, bar } = setup();
+  bar.render(model({ trail: ["a discussed passage"] }));
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+  const added = host.querySelectorAll(".zoom-crumb-seg")[1]!;
+  // Still marked when render returns -- the enter animation needs the attribute to be there to run.
+  expect(added.hasAttribute("data-entering")).toBe(true);
+  // jsdom runs no animations, which is the reduced-motion path: nothing to wait for, so it is
+  // cleared a microtask later rather than left describing an arrival that is over.
+  await Promise.resolve();
+  expect(added.hasAttribute("data-entering")).toBe(false);
+});

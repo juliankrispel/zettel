@@ -112,8 +112,17 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await revokeTrigger.focus();
     await revokeTrigger.press("Enter");
     await expect(fresh.locator(".staff-confirm-title")).toHaveText("Revoke cc/fresh on this document?");
+    // THE SEALED SENTENCE, BECAUSE THIS FIXTURE IS SEALED. `staff.js` words revocation by regime:
+    // a sealed record says past history stays readable while future sealed writes close; a clear
+    // one says reading is not revoked. This assertion was written for a clear record and went stale
+    // without anything about revocation changing -- sealed became the birth DEFAULT
+    // (`custody.ts`, spec §0.5 ruling 5), so the fixture changed regime underneath it.
+    //
+    // WHAT THIS COSTS: the clear-regime sentence is no longer asserted anywhere in the browser. The
+    // harness has no way to birth a clear record. That branch still lives in `staff.js:255` and is
+    // now uncovered here -- named, rather than silently traded away.
     await expect(fresh.locator(".staff-confirm-body")).toHaveText(
-      "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Reading is not revoked — and this seat name can never be granted on this document again.",
+      "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Past history stays readable; future sealed writes close to this seat — and this seat name can never be granted on this document again.",
     );
     const colors = await fresh.locator(".staff-confirm").evaluate((card) => {
       const resolve = (value: string): string => {

@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.106.3
+
+- A breadcrumb segment stops being marked as entering once it has arrived, including after a later
+  climb turns it into a departing remnant.
+
+## 0.106.2
+
+- **Fixed: "N waiting on you" opened the shelf and then collapsed its waiting group again.** The
+  shelf rebuilds that group every time it redraws, and the expansion was stored on the group itself,
+  so the next redraw threw it away. The shelf now remembers it, and forgets it when you close the
+  shelf, so an ordinary open still shows the group collapsed.
+
 ## 0.106.1
 
 - **Fixed: record links could not be followed on the reading page.** Every `[[record]]` on the zoom
