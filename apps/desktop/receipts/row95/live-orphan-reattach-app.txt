@@ -1,0 +1,7 @@
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=82 result=ok
+ownership=attached
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=112 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=579 result=ok

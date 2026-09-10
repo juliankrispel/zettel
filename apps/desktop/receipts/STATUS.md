@@ -169,6 +169,23 @@ As prepared this proved invocation only; the seeded run proves the front door an
 shell bundle from the bundled child, and is not GUI readiness. The child exited and was reaped.
 The fixture-only SHLVL defect was fixed by removing shell-added PWD/SHLVL via `env` before exec.
 
+**Live GUI receipts, 2026-09-10 (coordinator, Julian at the keyboard), built app from main `d0c92416`,
+macOS 26.3 arm64.** Raw logs: `row95/live-*.txt`.
+
+| Scenario | Result |
+|---|---|
+| Launch beside the detached dev server (pid 37271) | `ownership=attached`, zero spawns, window opened |
+| Dev server stopped by hand; relaunch | `ownership=owner`; child = `Contents/MacOS/node … Resources/zettel-dist/zettel.js serve --no-browser`, cwd `/`, env keys HOME PATH TMPDIR USER; identity 43 records / 4 roots; front door 200 (first hit after spawn exceeded 3 s while the 43-record listing warmed; 106 ms after) |
+| App killed by **SIGTERM** | Exited at once, no dialog, child survived as an orphan on 9388. A signal is not one of the three guarded quit paths; the orphan is Attached on the next launch, which is the ruled behaviour, and staff keep answering through it |
+| Relaunch over the orphan | `ownership=attached`; quitting that instance left the orphan alive |
+| Orphan stopped by hand; relaunch; **Cmd-Q by Julian, confirmed** | `quit stop_sent=true`; child reaped; nothing listening on 9388 |
+
+Seen twice in the window: the shell's "Live updates interrupted / another tab may already be using
+this seat" banner — a browser tab holding seat `julian` on the same record reclaims it first after
+each server restart, and the app's webview is refused with 423. Not a desktop defect; the one-seat
+rule at work. The window shows the pre-flip shell (margin, waiting pill) because `view=zoom` is
+not the default until row 99.
+
 Live port check found Julian's host PID **37271** on 9388 before and after; it was not stopped.
 No app GUI launch/owned GUI receipt was attempted against that live library. Per the brief,
 spawn verification used the isolated Rust controller instead. `ps` was denied by the implementing
