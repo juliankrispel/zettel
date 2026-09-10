@@ -38,15 +38,20 @@ const setup = () => {
   const host = document.createElement("div");
   const { headerHost, header } = mountHeader();
   const opened: string[] = [];
-  const page = mountConversationPage({
+  // WHAT THE PAGE SAID WHEN IT ANNOUNCED THE CHANGE, not merely that it announced one: `answered`
+  // is a notification and the target is read back through `composerTarget()`, so a page that fired
+  // the callback before repainting would hand `../main.ts` the target it was about to replace.
+  const answers: (ReturnType<ConversationPage["composerTarget"]>)[] = [];
+  const page: ConversationPage = mountConversationPage({
     host,
     header,
     doc: () => client.doc,
     files: () => client.files(),
     self: "julian",
     open: (turn) => opened.push(turn),
+    answered: () => answers.push(page.composerTarget()),
   });
-  return { client, page, host, headerHost, a, b, opened };
+  return { client, page, host, headerHost, a, b, opened, answers };
 };
 
 const pages: ConversationPage[] = [];
@@ -138,7 +143,7 @@ test("trail() caps a whole-paragraph passage for the crumb, while the head keeps
   const host = document.createElement("div");
   const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
-    host, header, doc: () => client.doc, files: () => client.files(), self: "julian", open: () => {},
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian", open: () => {}, answered: () => {},
   });
   pages.push(page);
   page.show(whole);
@@ -156,7 +161,7 @@ test("a record-scoped thread (no anchor) falls back to the bare passage, not a c
   const host = document.createElement("div");
   const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
-    host, header, doc: () => client.doc, files: () => client.files(), self: "julian", open: () => {},
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian", open: () => {}, answered: () => {},
   });
   pages.push(page);
   expect(() => page.show(record.handle)).not.toThrow();
@@ -212,6 +217,7 @@ test("hide() then refresh() does no work: doc() and files() are not called", () 
     files: () => { filesCalls++; return client.files(); },
     self: "julian",
     open: () => {},
+    answered: () => {},
   });
   pages.push(page);
 
@@ -310,6 +316,7 @@ const branchedSetup = () => {
   const page = mountConversationPage({
     host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
     open: (turn) => opened.push(turn),
+    answered: () => {},
   });
   pages.push(page);
   return { client, page, host, headerHost, thread, root, opened };
@@ -386,4 +393,88 @@ test("refresh() at Level 3 picks up a reply added to the branch after it opened"
   page.refresh();
   expect(host.textContent).toContain("a later branch answer");
   expect(host.querySelector(".zoom-branch-rule")!.textContent).toContain("2 replies");
+});
+
+// ---- `Reply` on a turn: the gesture that makes a branch (board 2B8-0) ----
+
+/** The Nth Reply control on screen, reached the way a click reaches it. */
+const replyButton = (host: HTMLElement, index = 0): HTMLButtonElement =>
+  [...host.querySelectorAll<HTMLButtonElement>(".zoom-turn-reply")][index]!;
+
+/*
+ * THE SURVIVAL CLAUSE IS THE WHOLE GATE.
+ *
+ * `paint()` recomputes `currentTarget` from the record on EVERY commit, and a peer's reply is a
+ * commit. A target written once by the click would therefore be correct until the next thing
+ * anybody wrote and then silently revert to the thread -- the reader's next message going
+ * top-level with nothing on screen having changed. So the CHOICE is remembered and re-applied,
+ * and this asserts the target across a `refresh()`.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting the target immediately after the click passes
+ * under a write-once implementation, which is exactly the defect; the refresh is what tells the
+ * two apart.
+ */
+test("Reply points the composer at that turn, and a peer's commit does not take it back", () => {
+  const { page, host, a, client, answers } = setup();
+  pages.push(page);
+  page.show(a);
+  expect(page.composerTarget()).toEqual({ thread: a, replyTo: null, answering: null });
+
+  const turn = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!;
+  replyButton(host).click();
+  expect(page.composerTarget()).toEqual({ thread: a, replyTo: turn.handle, answering: "julian" });
+  // The announcement carried the repainted state, not the one it replaced.
+  expect(answers).toEqual([{ thread: a, replyTo: turn.handle, answering: "julian" }]);
+
+  // A peer writes. The page repaints from the record; the choice must survive it.
+  client.replyMarkdown(a, "somebody else, mid-thought", "nik", T0 + 9);
+  page.refresh();
+  expect(page.composerTarget(), "a commit must not silently untarget the turn")
+    .toEqual({ thread: a, replyTo: turn.handle, answering: "julian" });
+});
+
+// A SENT REPLY FINISHES THE ACT. `../main.ts` calls this from `onReplySent`; without it every later
+// message would be filed into a branch the reader chose once.
+test("clearAnswering puts the composer back on the level's own default", () => {
+  const { page, host, a } = setup();
+  pages.push(page);
+  page.show(a);
+  replyButton(host).click();
+  expect(page.composerTarget()!.replyTo).not.toBeNull();
+
+  page.clearAnswering();
+  expect(page.composerTarget()).toEqual({ thread: a, replyTo: null, answering: null });
+});
+
+// ...AND SO DOES LEAVING. A choice carried across a zoom would point the composer at a turn that
+// may not be on the page at all.
+test("opening another conversation does not carry the answered turn with it", () => {
+  const { page, host, a, b } = setup();
+  pages.push(page);
+  page.show(a);
+  replyButton(host).click();
+  page.show(b);
+  expect(page.composerTarget()).toEqual({ thread: b, replyTo: null, answering: null });
+});
+
+/*
+ * A TURN RETRACTED WHILE IT IS BEING ANSWERED.
+ *
+ * The composer would otherwise be left pointed at a tombstone -- and `buildReplyRich` ACCEPTS a
+ * `replyTo` naming a retracted boundary (comments.ts's `isReplyBoundaryEver` counts dead markers
+ * deliberately), so nothing downstream would refuse it. The reply would land, correctly, under a
+ * turn nobody can read. Dropping back to the level's default is the honest answer, and it is taken
+ * on the next paint rather than at retraction time, because a retraction is a peer's commit.
+ */
+test("a turn retracted underneath the reader drops the composer back to the thread", () => {
+  const { page, host, a, client } = setup();
+  pages.push(page);
+  page.show(a);
+  const turn = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!;
+  replyButton(host).click();
+  expect(page.composerTarget()!.replyTo).toBe(turn.handle);
+
+  client.retractReply(a, turn.handle, "julian", T0 + 10);
+  page.refresh();
+  expect(page.composerTarget()).toEqual({ thread: a, replyTo: null, answering: null });
 });

@@ -151,7 +151,12 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
   const targetFor = (thread: Thread, tree: ConversationTree, fallback: ComposerTarget): ComposerTarget => {
     if (answering === null) return fallback;
     const turn = tree.turnOf(answering);
-    if (turn === null || turn.deleted) { answering = null; return fallback; }
+    // `turnOf` ALONE ANSWERS THIS, and the `|| turn.deleted` that stood beside it is gone rather
+    // than kept. `readThreads`'s default drops retracted replies from `thread.replies` entirely
+    // (branch.test.ts: "the retracted turn is off the default view"), so `live` never holds one and
+    // that clause could not be turned red -- proven by mutation, 2026-09-10. A guard whose partner
+    // hides it is exactly what this file's own `branch.ts` sibling was collapsed for.
+    if (turn === null) { answering = null; return fallback; }
     return { thread: thread.handle, replyTo: turn.handle, answering: displayFormOf(turn.author) };
   };
 
