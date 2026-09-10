@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.106.0
+
+- **Records leave and arrive in the direction you travel.** The zoom sidebar now swaps records
+  in-page instead of reloading: new visits and browser Forward drift left out and right in; Back
+  reverses it.
+  The real mounted page departs while the next record loads, with an explicit opening state
+  across a slow fetch and a recoverable error if it fails. Reduced motion reaches the same states.
+- Inline `[[record]]` links do not take this swap yet, because on the zoom page they do not resolve
+  at all — they render as unresolved, on this version and the ones before it. The swap needs no
+  further work to serve them once they do.
+
 ## 0.105.0
 
 - **Live turns leave before their space closes.** Retractions and branch membership changes keep
@@ -19,7 +30,6 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.104.0
 
-
 - **Each breadcrumb segment enters or leaves on its own.** Zooming in adds one segment to the end of
   the crumb, which comes in from the right after the level beneath it has arrived; climbing out
   sends the last segment back out to the right before the page moves. Segments that did not change
@@ -27,6 +37,7 @@ now does what its help already said — visible bug fixes included. When in doub
   reader had already been.
 - A segment on its way out no longer nudges the top bar. It is taken out of the row while it
   leaves, so nothing that is staying moves.
+
 ## 0.103.0
 
 - **The passage's context is whole lines of its own paragraph.** The window used to be the passage's

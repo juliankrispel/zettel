@@ -101,6 +101,8 @@ export interface LevelRouterOptions {
   readonly win: Window;
   /** Paint this level. Called on construction and on every level change, including popstate. */
   readonly render: (level: Level) => void;
+  /** Keep the mounted level intact while a record is leaving or arriving. */
+  readonly suspended?: () => boolean;
   /** Current scroll offset. Read before leaving a level, so it can be restored on the way back. */
   readonly scrollTop: () => number;
   readonly scrollTo: (top: number) => void;
@@ -117,10 +119,8 @@ export interface LevelRouterOptions {
  * you left somewhere else. Depth cannot tell two siblings apart, and siblings are the ordinary
  * case at every level below the document.
  *
- * AND THE RECORD IS PART OF THE IDENTITY, not a separate register. A record swap in this shell is
- * a document navigation (`zoom/mount.ts`'s `openRecord` assigns a new URL), so it is not a level
- * change at all and never reached the map -- which is why coming back to a record you were
- * reading landed you at the top of it. Keying on `pathname + hash` gives each record its own
+ * AND THE RECORD IS PART OF THE IDENTITY, not a separate register. A record swap rebuilds this router after the async
+ * mount; it is not a level change. The departed router saves its last offset on destruction. Keying on `pathname + hash` gives each record its own
  * entry, and `sessionStorage` is what carries those entries across the load. A tab is the right
  * lifetime: this is where you were reading in THIS session, not a preference.
  *
@@ -156,9 +156,10 @@ const createOffsetStore = (win: Window): OffsetStore => {
 export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   const { win } = opts;
   const offsets = createOffsetStore(win);
+  const recordPath = win.location.pathname;
   // The record AND the level. `hashFor` alone would leave every record's document level sharing
   // the bare `#`, which is the half of the defect that survives a page load.
-  const keyOf = (of: Level): string => `${win.location.pathname} ${hashFor(of)}`;
+  const keyOf = (of: Level): string => `${recordPath} ${hashFor(of)}`;
   let level = levelFromHash(win.location.hash);
 
   const paint = (next: Level): void => {
@@ -167,11 +168,15 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   };
 
   const restore = (): void => {
+    const next = levelFromHash(win.location.hash);
+    if (hashFor(next) !== hashFor(level)) paint(next);
     const remembered = offsets.get(keyOf(level));
     if (remembered !== undefined) opts.scrollTo(remembered);
   };
 
   const onPopState = (): void => {
+    // bootShell owns this edge; keep the departing record intact until it closes.
+    if (win.location.pathname !== recordPath || opts.suspended?.()) return;
     paint(levelFromHash(win.location.hash));
     // Restore AFTER painting: the offset means nothing until the content that scrolls is there.
     restore();
@@ -183,13 +188,15 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   return {
     current: () => level,
     go: (next) => {
+      if (opts.suspended?.()) return;
       if (hashFor(next) === hashFor(level)) return;
       offsets.set(keyOf(level), opts.scrollTop());
-      win.history.pushState(null, "", hashFor(next));
+      win.history.pushState(win.history.state, "", hashFor(next));
       paint(next);
       opts.scrollTo(0);
     },
     up: () => {
+      if (opts.suspended?.()) return false;
       if (level.kind === "document") return false;
       offsets.set(keyOf(level), opts.scrollTop());
       win.history.back();
@@ -198,6 +205,9 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
       return true;
     },
     restore,
-    destroy: () => win.removeEventListener("popstate", onPopState),
+    destroy: () => {
+      offsets.set(keyOf(level), opts.scrollTop());
+      win.removeEventListener("popstate", onPopState);
+    },
   };
 };

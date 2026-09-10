@@ -887,3 +887,95 @@ for (const multiple of [false, true]) {
     expect(reduced.end).toEqual(moving.end);
   });
 }
+
+// Both halves use their own REAL nodes. There is deliberately no continuity assertion between
+// different records: the identity gate covers each half's ink from its first frame to its last.
+const recordsBundle = buildSync({ entryPoints: [resolve(shellDir, "zoom/records.ts")], bundle: true,
+  write: false, format: "iife", globalName: "recordsModule" }).outputFiles[0]!.text;
+declare global { interface Window { recordsModule: typeof import("./records.ts") } }
+
+const measureRecords = async (reducedMotion: "reduce" | "no-preference", direction: "forward" | "back") => {
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 }, reducedMotion });
+  try {
+    await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
+      <header id="zoom-topbar">Fixed record address</header>
+      <main id="zoom-page"><div id="editor"><p>Outgoing original <span class="zthread zthread-87.anVsaWFu">visible ink</span>.</p></div></main>`);
+    await page.addScriptTag({ content: recordsBundle });
+    return await page.evaluate(async ({ direction, reducedMotion }) => {
+      const host = document.getElementById("zoom-page")!;
+      const editor = document.getElementById("editor")!;
+      const original = editor.querySelector("span")!;
+      const originalText = original.firstChild;
+      const crumb = document.getElementById("zoom-topbar")!;
+      const crumbX = crumb.getBoundingClientRect().x;
+      const travel = window.recordsModule.mountRecordTravel(host);
+      const duration = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--travel"));
+      const drift = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--drift"));
+      const snapshot = (el: HTMLElement) => ({
+        x: el.getBoundingClientRect().x, width: el.getBoundingClientRect().width,
+        opacity: Number(getComputedStyle(editor).opacity),
+        visible: el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+        color: getComputedStyle(el).color, translate: getComputedStyle(editor).translate,
+      });
+      const start = snapshot(original);
+      const departure = travel.leave("next", direction);
+      const leaving = editor.getAnimations();
+      for (const animation of leaving) { animation.pause(); animation.currentTime = duration / 2; }
+      const half = snapshot(original);
+      const departureIdentity = editor.querySelector("span") === original && original.firstChild === originalText && original.isConnected;
+      for (const animation of leaving) animation.finish();
+      await departure;
+      const gap = {
+        visible: document.getElementById("zoom-record-status")!.checkVisibility({ checkVisibilityCSS: true }),
+        text: document.getElementById("zoom-record-status")!.textContent,
+        oldVisible: original.checkVisibility({ checkVisibilityCSS: true }),
+        busy: host.getAttribute("aria-busy"),
+      };
+      // Stand in for the mount, AFTER departure has completed, just as bootShell must do.
+      editor.innerHTML = '<p>Incoming record with <span>different original ink</span>.</p>';
+      const incoming = editor.querySelector("span")!;
+      const incomingText = incoming.firstChild;
+      travel.arrive();
+      const arriving = editor.getAnimations();
+      for (const animation of arriving) { animation.pause(); animation.currentTime = duration / 2; }
+      const arrivalHalf = snapshot(incoming);
+      for (const animation of arriving) animation.finish();
+      // Wait for the controller's cleanup, rather than comparing a fill-forwards animation.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const end = snapshot(incoming);
+      const arrivalIdentity = editor.querySelector("span") === incoming && incoming.firstChild === incomingText && incoming.isConnected;
+      const final = { opacity: end.opacity, visible: end.visible, translate: end.translate,
+        busy: host.hasAttribute("aria-busy"), pending: host.hasAttribute("data-record-pending"),
+        inert: host.inert, statusHidden: document.getElementById("zoom-record-status")!.hidden };
+      const fixedCrumb = crumb.getBoundingClientRect().x === crumbX && crumb.getAnimations().length === 0;
+      travel.destroy();
+      return { direction, reducedMotion, drift, start, half, departureIdentity, gap, arrivalHalf, end, arrivalIdentity, final, fixedCrumb };
+    }, { direction, reducedMotion });
+  } finally { await page.close(); }
+};
+
+test.each(["forward", "back"] as const)("record %s: visible original ink and >15%% of both journeys remain halfway; reduced end states match", async (direction) => {
+  const moving = await measureRecords("no-preference", direction);
+  const still = await measureRecords("reduce", direction);
+  const sign = direction === "forward" ? 1 : -1;
+  expect(moving.departureIdentity).toBe(true);
+  expect(moving.arrivalIdentity).toBe(true);
+  expect(moving.half.visible).toBe(true);
+  expect(moving.half.opacity).toBe(1);
+  expect(moving.half.color).not.toMatch(/rgba\([^)]*, 0\)/);
+  expect(moving.half.width).toBeCloseTo(moving.start.width);
+  const left = (moving.start.x - moving.half.x) * sign / moving.drift;
+  expect(left).toBeGreaterThan(0.15);
+  expect(left).toBeLessThan(0.85);
+  const remaining = (moving.arrivalHalf.x - moving.end.x) * sign / moving.drift;
+  expect(remaining).toBeGreaterThan(0.15);
+  expect(remaining).toBeLessThan(0.85);
+  expect(moving.arrivalHalf.visible).toBe(true);
+  expect(moving.arrivalHalf.opacity).toBe(1);
+  expect(moving.fixedCrumb).toBe(true);
+  expect(moving.gap).toEqual({ visible: true, text: "Opening next…", oldVisible: false, busy: "true" });
+  expect(still.gap).toEqual(moving.gap);
+  expect(still.departureIdentity && still.arrivalIdentity).toBe(true);
+  expect(still.final).toEqual(moving.final);
+  expect(moving.final).toEqual({ opacity: 1, visible: true, translate: "none", busy: false, pending: false, inert: false, statusHidden: true });
+});

@@ -7,7 +7,7 @@ const documentLevel: Level = { kind: "document" };
 const conversation: Level = { kind: "conversation", handle: "1.YQ" };
 const passage: Level = { kind: "passage", handle: "1.YQ" };
 
-const scene = (reduced = false) => {
+const scene = (reduced = false, suspended = () => false) => {
   // THE MARK LIVES IN A PARAGRAPH, WITH A HEADING DIRECTLY ABOVE IT -- which is the real shape, and
   // the one the 0.102.0 crop is about. The previous fixture put the mark straight inside #editor
   // with no block around it, so a rule that bounds context by the passage's own block had nothing
@@ -40,7 +40,7 @@ const scene = (reduced = false) => {
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => { pending = undefined; });
   const frame = () => { const fn = pending; pending = undefined; fn?.(0); };
   const travel = mountPassageTravel({ win: window, editorHost, arrivalHost, headerOf: () => arrivalHost.hidden ? null : header,
-    duration: () => 240, easing: () => "linear" });
+    duration: () => 240, easing: () => "linear", suspended });
   const paint = (level: Level) => {
     editorHost.hidden = level.kind !== "document";
     arrivalHost.hidden = level.kind === "document" || level.kind === "turn";
@@ -289,5 +289,22 @@ test("text is never shrunk to fit a narrow slot, and every live fragment retains
   second.className = ""; // a live re-decoration no longer makes it part of this passage
   s.travel.refresh();
   expect(second.hasAttribute("data-aperture-subject")).toBe(false);
+  s.travel.destroy();
+});
+
+
+test("record drift cannot be baked into the aperture's fixed coordinates by a refresh", () => {
+  let suspended = false;
+  const s = scene(false, () => suspended);
+  s.travel.render(conversation, s.paint);
+  s.frame();
+  const left = s.editorHost.style.getPropertyValue("--aperture-left");
+  suspended = true;
+  vi.mocked(s.editorHost.getBoundingClientRect).mockReturnValue({ left: 124, top: 80, width: 600, height: 900 } as DOMRect);
+  s.travel.refresh();
+  expect(s.editorHost.style.getPropertyValue("--aperture-left")).toBe(left);
+  suspended = false;
+  s.travel.refresh();
+  expect(s.editorHost.style.getPropertyValue("--aperture-left")).toBe("124px");
   s.travel.destroy();
 });

@@ -20,7 +20,7 @@ import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { focusNextRegion, installKeyboardNavigation } from "../keyboard-navigation.ts";
 import { createLiveSync } from "../live-sync.ts";
-import { createRecordNavigator } from "../navigator.ts";
+import { createRecordNavigator, type RecordDirection } from "../navigator.ts";
 import { createPassageHashCoordinator } from "../passage-hash.ts";
 import { createReliablePoster } from "../reliable-post.ts";
 import { shelfFromEntries } from "../record-links.ts";
@@ -57,6 +57,13 @@ export interface ShellBootOptions {
    * untouched.
    */
   readonly routePath?: (pathname: string) => string;
+  readonly pathForRecord?: (name: string) => string;
+  readonly recordTravel?: {
+    leave(name: string, direction: RecordDirection): Promise<void>;
+    arrive(): void;
+    fail(reason: string): void;
+    destroy(): void;
+  };
   readonly fetch?: typeof fetch;
   readonly openEventSource?: (url: string) => ShellEventSource;
   readonly shelf?: ShelfMount | null;
@@ -130,6 +137,7 @@ const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
 export interface ShellBoot {
   readonly client: Client;
   navigate(event: MouseEvent, name: string): boolean;
+  follow(name: string): void;
   destroy(): void;
 }
 
@@ -363,9 +371,8 @@ export const bootShell = async (
     },
   });
 
-  const openRecord = async (name: string, mine: number): Promise<RecordSession | null> => {
+  const openRecord = (name: string, mine: number, record: Awaited<ReturnType<typeof readRecord>>): RecordSession | null => {
     const recordBase = recordBaseFor(name);
-    const record = await readRecord(recordBase, doFetch);
     if (mine !== generation) return null;
     currentRegime = record.regime;
     paintIdentity();
@@ -602,16 +609,32 @@ export const bootShell = async (
     editorHost.removeAttribute("contenteditable");
     paintSealedAbsences(editorHost, []);
   };
-  const goToRecord = async (name: string): Promise<void> => {
+  const goToRecord = async (name: string, direction: RecordDirection = "forward"): Promise<void> => {
+    if (session !== null && name === mountedName && name === routeName) return;
     const mine = ++generation;
-    opts.shelf?.close();
-    closeRecord();
+    // Fetch immediately, but never let a fast answer replace the real departing document.
+    // Capture rejection now too: a failed fetch must not reject unhandled during departure.
+    const loading = readRecord(recordBaseFor(name), doFetch).then(
+      (record) => ({ record }), (error: unknown) => ({ error }),
+    );
     routeName = name;
+    const travelling = opts.recordTravel !== undefined && mine > 1;
+    opts.shelf?.close();
+    if (travelling) {
+      session?.flush();
+      session?.freeze();
+      await opts.recordTravel!.leave(name, direction);
+      if (mine !== generation) return;
+    }
+    closeRecord();
     opts.shelf?.setCurrent(name);
     paintIdentity();
     setConnection("connecting", "Connecting to the record.");
     try {
-      const opened = await openRecord(name, mine);
+      const loaded = await loading;
+      if (mine !== generation) return;
+      if ("error" in loaded) throw loaded.error;
+      const opened = openRecord(name, mine, loaded.record);
       if (opened === null || mine !== generation) return;
       session = opened;
       currentEditor = opened.editor;
@@ -624,17 +647,22 @@ export const bootShell = async (
         noticeOwner = null;
       }
       opts.onRecordMounted?.({ name, client: opened.client });
+      if (travelling) opts.recordTravel?.arrive();
     } catch (error) {
-      if (mine === generation) refuse(messageOf(error));
+      if (mine === generation) {
+        refuse(messageOf(error));
+        if (travelling) opts.recordTravel?.fail(messageOf(error));
+      }
     }
   };
 
   const back = page.getElementById("go-back") as HTMLButtonElement;
   const recordNavigator = createRecordNavigator({
     browser: win,
-    pathForRecord: shellPathFor,
+    pathForRecord: opts.pathForRecord ?? shellPathFor,
     nameFromPath: nameFromRoute,
     mounted: () => mountedName ?? routeName,
+    requested: () => routeName,
     go: goToRecord,
     restorePassage: showPassage,
     suppressNextHashChange: (handle) => passageHash.suppressNextHashChange(handle),
@@ -667,8 +695,10 @@ export const bootShell = async (
       return session.client;
     },
     navigate: (event, name) => recordNavigator.clicked(event, name),
+    follow: (name) => recordNavigator.follow(name),
     destroy() {
       generation++;
+      opts.recordTravel?.destroy();
       opts.shelf?.setRecordClick(null);
       closeRecord();
       poster.flushForUnload();

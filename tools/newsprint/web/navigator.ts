@@ -23,6 +23,8 @@
 import { hrefFor } from "./documents-pane.tsx";
 import { currentDocumentName } from "./documents.ts";
 
+export type RecordDirection = "forward" | "back";
+
 export interface NavigatorOptions {
   readonly browser: Window;
   /** Optional route adapter for a surface served somewhere other than `/<record>/`. */
@@ -30,8 +32,10 @@ export interface NavigatorOptions {
   readonly nameFromPath?: (pathname: string) => string | null;
   /** Which record is mounted right now. Read at pop time, never captured. */
   readonly mounted: () => string;
+  /** Destination already in flight; a Back can reverse it before teardown. */
+  readonly requested?: () => string;
   /** Swap to `name`. Resolves once the new record is on screen. */
-  readonly go: (name: string) => Promise<void>;
+  readonly go: (name: string, direction: RecordDirection) => Promise<void>;
   /** A fragment that belongs to the mounted record, to be restored after the swap. */
   readonly restorePassage: (handle: string) => void;
   /**
@@ -123,9 +127,10 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
    * worse in a window with no address bar than declining one that would have worked.
    */
   let floor = 0;
+  let position = depthHere();
 
-  const swapThenRestore = async (name: string): Promise<void> => {
-    await options.go(name);
+  const swapThenRestore = async (name: string, direction: RecordDirection): Promise<void> => {
+    await options.go(name, direction);
     // AFTER the swap, never before: the fragment is only ours once the record it names is the
     // record on screen. Two gates hold this apart from the check on the next line -- "restored
     // after the swap, into the record that arrived" pins the ORDER, and "a swap that was
@@ -136,6 +141,9 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
 
   const onPopState = (event: PopStateEvent): void => {
     const state = event.state as NavState | null;
+    const depth = depthHere();
+    const direction = depth < position ? "back" : "forward";
+    position = depth;
     // ARM THE GUARD FIRST. The paired `hashchange` is already on its way; if it lands unarmed,
     // `passage-hash.ts` reads it as a fresh arrival and the passage is acted on twice.
     options.suppressNextHashChange(fragmentOf(options.browser));
@@ -157,12 +165,12 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     // for a restore either: a fragment whose record is unknown could belong to any of them, and
     // `offset.agent-b64` will resolve against whatever is mounted and look right.
     if (target === null) return;
-    if (target === options.mounted()) {
+    if (target === (options.requested?.() ?? options.mounted())) {
       const handle = fragmentOf(options.browser);
-      if (handle !== null) options.restorePassage(handle);
+      if (handle !== null && target === options.mounted()) options.restorePassage(handle);
       return;
     }
-    void swapThenRestore(target);
+    void swapThenRestore(target, direction);
   };
 
   const follow = (name: string): void => {
@@ -207,8 +215,9 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
       "",
       url,
     );
+    position = depthHere();
     options.historyMoved();
-    void options.go(record);
+    void options.go(record, "forward");
   };
 
   return {
@@ -239,6 +248,7 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
       // Read AFTER the stamp above, which may have rewritten this entry's state, and before any
       // push of this session's own can move it.
       floor = depthHere();
+      position = floor;
       options.browser.addEventListener("popstate", onPopState);
     },
     destroy() { options.browser.removeEventListener("popstate", onPopState); },

@@ -53,7 +53,7 @@ const neverCalled: Parameters<typeof withZoomPage>[0] =
  * mount regardless of whether `mount.ts` ever calls `.render()` again) has something harmless to
  * resolve against -- every test that needs real rows overrides it.
  */
-const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = {}) => {
+const setup = (opts: { readonly net?: typeof fetch; readonly width?: number; readonly openRecord?: (name: string) => void } = {}) => {
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   Object.defineProperty(window, "innerWidth", { value: opts.width ?? 800, configurable: true });
   // `fetchDocuments` (documents.ts) expects the raw JSON body to be a plain ARRAY of
@@ -67,6 +67,7 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = 
   vi.stubGlobal("fetch", net);
 
   const page = withZoomPage(neverCalled, {
+    openRecord: opts.openRecord,
     topbarHost: document.getElementById("topbar")!,
     footHost: document.getElementById("foot")!,
     seat: "julian",
@@ -129,18 +130,8 @@ test("destroy() disconnects the observer: a hidden mutation after destroy no lon
   expect(document.body.dataset["nav"], "must not have moved after destroy()").toBe("open");
 });
 
-test("openRecord(name) navigates to /<name>/zoom/ on this origin, encoding a segment that needs it", async () => {
-  // jsdom's `Location.prototype.assign` is an own, non-writable, non-configurable property --
-  // `vi.spyOn(window.location, "assign")` throws `Cannot redefine property: assign` against it
-  // (confirmed empirically). `vi.stubGlobal("location", ...)` replaces the whole binding instead,
-  // which vitest's environment does permit; reusing the real href/origin keeps `openRecord`'s own
-  // `new URL(win.location.href)` behaving exactly as it would against the unstubbed page. This
-  // MUST run before `setup()`, since `mountSidebar` captures `win.location.origin` at mount time.
-  const assign = vi.fn();
-  const realHref = window.location.href;
-  const realOrigin = window.location.origin;
-  vi.stubGlobal("location", { assign, href: realHref, origin: realOrigin });
-
+test("the sidebar hands the record to the in-page navigator", async () => {
+  const openRecord = vi.fn();
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/")) {
@@ -150,7 +141,7 @@ test("openRecord(name) navigates to /<name>/zoom/ on this origin, encoding a seg
     }
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch;
-  const { sidebarHost } = setup({ net, width: 1440 });
+  const { sidebarHost } = setup({ net, width: 1440, openRecord });
 
   // The sidebar's own paint is async (two fetches via Promise.all); poll rather than guess a
   // fixed number of ticks.
@@ -163,10 +154,7 @@ test("openRecord(name) navigates to /<name>/zoom/ on this origin, encoding a seg
 
   row!.click();
 
-  expect(assign).toHaveBeenCalledTimes(1);
-  const expected = new URL(realHref);
-  expected.pathname = "/notes/needs%20encoding/zoom/";
-  expect(assign.mock.calls[0]![0]).toBe(expected.toString());
+  expect(openRecord).toHaveBeenCalledExactlyOnceWith("notes/needs encoding");
 });
 
 // LIVE REFRESH (review finding, task 4's own report flagged this as a deliberately deferred gap:

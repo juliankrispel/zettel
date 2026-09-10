@@ -317,3 +317,36 @@ test("with the real float mounted, one Escape closes it and does not change leve
     float.destroy();
   }
 });
+
+test("a browser pop during record arrival is painted only when the record has landed", () => {
+  window.history.replaceState({ record: "r", depth: 2 }, "", "/r/zoom/#c/87.anVsaWFu");
+  let suspended = false;
+  const painted: Level[] = [];
+  const router = createLevelRouter({ win: window, render: (level) => painted.push(level),
+    suspended: () => suspended, scrollTop: () => 0, scrollTo: () => {} });
+  suspended = true;
+  window.history.replaceState({ record: "r", depth: 2 }, "", "/r/zoom/");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(painted).toEqual([{ kind: "conversation", handle: "87.anVsaWFu" }]);
+  suspended = false;
+  router.restore();
+  expect(painted.at(-1)).toEqual({ kind: "document" });
+  router.destroy();
+});
+
+test("a record hop leaves the real old level untouched and level pushes retain record direction", () => {
+  window.history.replaceState({ record: "r", depth: 3 }, "", "/r/zoom/");
+  const painted: Level[] = [];
+  const scrolls: number[] = [];
+  const router = createLevelRouter({ win: window, render: (level) => painted.push(level),
+    scrollTop: () => 321, scrollTo: (top) => scrolls.push(top) });
+  router.go({ kind: "conversation", handle: "87.anVsaWFu" });
+  expect(window.history.state).toEqual({ record: "r", depth: 3 });
+  const count = painted.length;
+  window.history.replaceState({ record: "other", depth: 4 }, "", "/other/zoom/");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(painted).toHaveLength(count);
+  expect(scrolls).toEqual([0]);
+  router.destroy();
+  expect(window.sessionStorage.getItem("zoom:offset:/r/zoom/ #c/87.anVsaWFu")).toBe("321");
+});

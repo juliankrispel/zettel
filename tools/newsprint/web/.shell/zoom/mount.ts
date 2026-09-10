@@ -39,6 +39,7 @@ export interface ZoomPageOptions {
    * routing path invented just for the crumb.
    */
   readonly go: (level: Level) => void;
+  readonly openRecord?: (name: string) => void;
   /**
    * Climb one level -- `main.ts`'s `router.up()`, handed in rather than re-derived.
    *
@@ -179,15 +180,7 @@ export const withZoomPage = (
     seat: opts.seat,
     origin: win.location.origin,
     win,
-    // No `shelf.ts` import here: fence.test.ts forbids any zoom module but boot.ts from reaching
-    // it. What this reimplements by hand is `shelf.ts:83-86`'s `shellPathFor(name)` (`/${path}/`),
-    // for the record being switched TO -- not main.ts's own `recordUrl` just below, which strips
-    // a trailing `zoom/` off THIS page's own URL for a different purpose (bootShell's fetch).
-    openRecord: (name) => {
-      const target = new URL(win.location.href);
-      target.pathname = `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`;
-      win.location.assign(target.toString());
-    },
+    openRecord: (name) => opts.openRecord?.(name),
   });
 
   const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
