@@ -394,8 +394,9 @@ const ANSWER: readonly Scenario[] = [
   {
     verb: "answer", name: "refuse-builder-kind",
     seed: OPEN_THREAD,
-    // A heading beat -> validateReplyBlocks' "reply:"-worded refusal, through the answer door.
-    act: step(["answer", DIR, "$THREAD:0", "## heading beat"], "julian"),
+    // A fourth-level heading -> validateReplyBlocks' "reply:"-worded refusal, through the answer
+    // door. H1-H3 became reply kinds in 0.108.0 (docs/reply-headings-images.md); H4 did not.
+    act: step(["answer", DIR, "$THREAD:0", "#### heading beat"], "julian"),
     expectedDoors: [],
   },
 ];

@@ -1,6 +1,5 @@
 import type { ReplyBlock, ReplyMarkSpan } from "@zettel/marginalia";
-import { imageMarkdown } from "@zettel/collaboration";
-import { REPLY_LIST_FAMILY, isReplyImageAsset } from "@zettel/marginalia";
+import { REPLY_LIST_FAMILY, imageMarkdown, isReplyImageAsset } from "@zettel/marginalia";
 import { serialize } from "@zettel/markdown";
 
 const expandMentions = (block: ReplyBlock): { text: string; spans: ReplyMarkSpan[] } => {

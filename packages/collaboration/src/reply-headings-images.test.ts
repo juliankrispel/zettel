@@ -27,6 +27,21 @@ test("H1-H3 and an asset figure survive a SECOND reply, edit, and replay", () =>
   expect([...body.store.runs()].filter(r => r.kind === "island").map(r => r.islandType)).toEqual(["figure"]);
   c.editReplyBlocks(handle, second.handle, second.blocks.map(({ marks, caption: _caption, ...b }) => ({ ...b, spans: marks })), "test", 4);
   expect(readThreads(c.doc)[0]!.replies[1]!.blocks).toEqual(second.blocks);
+  // AFTER the figure, CARRYING A MARK. The figure is one body position; a reader or builder that
+  // miscounts it shifts every later mark by one while the text, kinds and order all still read
+  // right -- a mark is the only thing that can see it (a gate without one passed with the island's
+  // position count deleted).
+  c.replyMarkdown(handle, "after the **image**", "test", 5);
+  c.replyMarkdown(handle, "answering the image", "test", 6, [], second.handle);
+  const after = readThreads(c.doc)[0]!.replies;
+  expect(after.map(r => r.blocks.map(b => b.kind).join("+"))).toEqual([
+    "paragraph", "heading+heading-2+heading-3+image", "paragraph", "paragraph",
+  ]);
+  expect(after[2]!.text).toBe("after the image");
+  expect(after[2]!.blocks[0]!.marks).toEqual([{ type: "bold", from: 10, to: 15 }]);
+  expect(after[3]!.text).toBe("answering the image");
+  expect(after[3]!.inReplyTo?.value).toBe(second.handle);
+  expect(after[1]!.blocks[3]).toMatchObject({ asset, alt: "A diagram" });
   const replay = new Client("reader", corpus("hello-world"), c.files());
   expect(readThreads(replay.doc)).toEqual(readThreads(c.doc));
 });

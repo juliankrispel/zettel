@@ -458,6 +458,16 @@ export interface InlinePara extends ReplyInputBlock {
 export const isReplyImageAsset = (asset: unknown): asset is string =>
   typeof asset === "string" && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset);
 
+// THE one place image markdown is constructed. EXPORTED (row 78) because the CLI's `zettel image`
+// door was hand-building the same string and getting neither the asset-path check nor the alt
+// escaping — and a bad alt did not merely arrive unescaped, it made the markdown malformed so no
+// image block was built at all: the record gained a paragraph of literal `![…](…)` text and the
+// imported asset was orphaned. A second construction site is how the two drifted; there is one now.
+export const imageMarkdown = (src: string, alt: string): string => {
+  if (!isReplyImageAsset(src)) throw new Error("image: invalid asset path");
+  return `![${alt.replace(/[\]\r\n]/g, " ").trim()}](${src})`;
+};
+
 const REPLY_BLOCK_KIND_SET: ReadonlySet<string> = new Set(REPLY_BLOCK_KINDS);
 const REPLY_MARK_KIND_SET: ReadonlySet<string> = new Set([
   "bold", "italic", "underline", "strikethrough", "link", "code",
