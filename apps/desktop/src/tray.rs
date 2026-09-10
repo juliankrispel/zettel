@@ -27,7 +27,8 @@ pub fn sentence(count: Option<u64>) -> String {
         None => "Colophon isn't reachable".into(),
     }
 }
-pub fn record_url(host: &Host, record: &str) -> Result<Url> {
+/// The record's own root, `/<record>/`: where its endpoints (`events`, ...) live.
+fn record_root(host: &Host, record: &str) -> Result<Url> {
     if record.is_empty()
         || record
             .split('/')
@@ -44,14 +45,24 @@ pub fn record_url(host: &Host, record: &str) -> Result<Url> {
         }
         segments.push("");
     }
+    Ok(url)
+}
+/// The page a person opens: the reading page (the quiet shell), as the front door opens it.
+pub fn record_url(host: &Host, record: &str) -> Result<Url> {
+    let mut url = record_root(host, record)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid origin")?
+        .pop_if_empty()
+        .push("zoom")
+        .push("");
     if let Some(seat) = &host.identity.seat {
         url.query_pairs_mut().append_pair("as", seat);
     }
     Ok(url)
 }
 pub fn events_url(host: &Host, record: &str) -> Result<Url> {
-    let mut url = record_url(host, record)?;
-    url.set_query(None); // Observe, never claim the webview's seat.
+    // Observe, never claim the webview's seat: no `?as=`.
+    let mut url = record_root(host, record)?;
     url.path_segments_mut()
         .map_err(|_| "invalid origin")?
         .pop_if_empty()

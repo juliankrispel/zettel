@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.109.0
+
+- **Every way into a record now opens the reading page.** The front door's record list, its jump
+  to the last record read, the landing after creating a record there, and `zettel edit` all open
+  `/<record>/zoom/` — the quiet shell. The margin shell still answers at `/<record>/`.
+- A new record's key notice now shows on the reading page, under the top bar, until dismissed.
+  Before, that page kept the notice in a hidden element, so a birth landing there showed nothing.
+
 ## 0.108.0
 
 - Replies now hold H1–H3 headings and asset-backed figure images through Markdown, the composer,

@@ -1800,3 +1800,33 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   text-align: center;
   color: var(--ink);
 }
+
+/*
+ * THE BIRTH RECEIPT. A new record's key note, under the top bar and on the reading column's
+ * measure, until the reader dismisses it. The one boot host this page renders (see index.html).
+ */
+#birth-receipt {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  box-sizing: border-box;
+  max-width: var(--measure-doc);
+  margin: 16px auto 0;
+  padding: 10px 14px;
+  border: 1px solid var(--action);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}
+#birth-receipt[hidden] { display: none; }
+#birth-receipt-text { flex: 1; overflow-wrap: anywhere; }
+#birth-receipt-dismiss {
+  flex: none;
+  font: inherit;
+  color: var(--action);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}

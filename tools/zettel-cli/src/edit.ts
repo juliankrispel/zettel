@@ -159,7 +159,8 @@ export const cmdEdit = async (dir: string, seat: string, opts: EditOpts = {}): P
   // `?as=` IS THE ONLY QUERY PARAMETER. `?butler=`, `?doc=` and `?agent=` are gone: the page is
   // served from the same place as the record, so it already knows which server it is talking to and
   // which document it is showing. The only thing it cannot know is who is reading.
-  const url = `${origin}/${name}/?as=${encodeURIComponent(seat)}`;
+  // It opens the reading page (the quiet shell), the same page the front door opens.
+  const url = `${origin}/${name}/zoom/?as=${encodeURIComponent(seat)}`;
 
   const unreachable = await whyUnreachable(url);
   if (unreachable !== null) {

@@ -273,8 +273,10 @@ const pinnedAfterScroll = async (page: Page): Promise<{
 /** `bootShell`'s coupling, host by host. None of these is furniture this page renders. */
 const INERT_HOSTS = [
   "#margin", "#record-link-completion", "#passage-link-tools", "#backlinks-foot-host",
-  "#go-back", "#seat", "#connection", "#birth-receipt",
+  "#go-back", "#seat", "#connection",
 ] as const;
+// `#birth-receipt` left this list when the front door began landing births on this page: it is
+// rendered here now, hidden only until a key note is waiting (front-door.e2e.ts proves it shows).
 
 /** Classic chrome is absent; reply selection tools must be closed on the reading page at rest. */
 const ABSENT_SURFACES = [

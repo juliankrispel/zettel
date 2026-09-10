@@ -52,6 +52,15 @@
     -->
     <div id="zoom-frame">
       <header id="zoom-topbar" aria-label="Record"></header>
+      <!--
+        THE BIRTH RECEIPT -- the one `bootShell` host this page SHOWS. It used to sit with the inert
+        hosts below, `display: none`; once the front door started landing births here, a new
+        record's key note would have been written into an element nobody could see. `boot.ts` shows
+        it only when a note is waiting, and Dismiss forgets it.
+      -->
+      <div id="birth-receipt" role="status" aria-live="polite" hidden><span id="birth-receipt-text"></span>
+        <button id="birth-receipt-dismiss" type="button">Dismiss</button>
+      </div>
       <main id="zoom-page">
         <div id="editor" role="textbox" aria-multiline="true" aria-label="Document"></div>
         <div id="zoom-foot"></div>
@@ -103,11 +112,6 @@
       <!-- boot.ts:161-163 — three unconditional derefs painting the seat chip. -->
       <span id="seat"><span id="seat-value"></span></span>
 
-      <!-- boot.ts:187-211 — #birth-receipt-dismiss gets an unconditional addEventListener at
-           boot.ts:211, outside the try/catch; its handler then hides #birth-receipt. -->
-      <div id="birth-receipt"><span id="birth-receipt-text"></span>
-        <button id="birth-receipt-dismiss" type="button">Dismiss</button>
-      </div>
 
       <!-- boot.ts:224-226 — installThemeControl derefs host.ownerDocument immediately. -->
       <div id="theme-control-host"></div>

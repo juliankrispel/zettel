@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 (development)
+
+- The tray's "waiting on you" item opens the record's reading page (`/<record>/zoom/`), the same
+  page the front door now opens. Its live-update subscription still reads the record's own
+  `/<record>/events`.
+
 ## 0.2.0 (development)
 
 - Carry Node and the complete butler distribution inside the app. Attach to a live dev host;

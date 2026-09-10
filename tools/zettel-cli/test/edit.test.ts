@@ -379,7 +379,8 @@ test(
     // `?as=` IS THE ONLY QUERY PARAMETER. `?butler=`, `?doc=` and `?agent=` are gone from the page.
     assert.deepStrictEqual([...url.searchParams.keys()], ["as"], `only ?as= may be on the URL: ${url.href}`);
     assert.strictEqual(url.searchParams.get("as"), "cc/opens", `the seat must reach the page: ${url.href}`);
-    assert.strictEqual(url.pathname, `/${docName(rec)}/`, `the document's name is the path: ${url.href}`);
+    // The document's name is the path, and the page is the reading page -- the one the front door opens.
+    assert.strictEqual(url.pathname, `/${docName(rec)}/zoom/`, `the document's reading page is the path: ${url.href}`);
 
     const res = await fetch(url);
     assert.strictEqual(res.status, 200, `${url.href} answered ${res.status}`);
@@ -693,7 +694,8 @@ test("zettel edit claims no seat — it never asks for one, and the roster is em
 
   // EVERY request, in order. `edit` may ask who the server is, and may ask whether this document's
   // page answers. Anything else -- an `/events` stream, a `/seat/` route -- is it taking a seat.
-  const allowed = new Set(["/.well-known/zettel", `/${docName(rec)}/`]);
+  // The page is the reading page, `/<name>/zoom/` -- the one the front door opens.
+  const allowed = new Set(["/.well-known/zettel", `/${docName(rec)}/zoom/`]);
   const paths = recorder.seen.map((u) => new URL(u, "http://front.invalid").pathname);
   assert.ok(paths.length >= 2, `edit asked the server nothing at all: ${JSON.stringify(recorder.seen)}`);
   assert.deepStrictEqual(
@@ -746,7 +748,7 @@ test("killing zettel edit in flight leaves the server serving — same process, 
   const origin = `http://127.0.0.1:${noted.port}`;
   const before = await (await fetch(`${origin}/.well-known/zettel`)).json() as { pid: number; epoch: string };
 
-  const pausing = await front(origin, `/${docName(rec)}/`);
+  const pausing = await front(origin, `/${docName(rec)}/zoom/`);
   t.after(() => pausing.stop());
 
   const edit = spawn("node", [...CLI, "edit", rec, "--no-browser"], {

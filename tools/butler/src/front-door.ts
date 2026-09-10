@@ -57,9 +57,14 @@ const RECORDS_ROUTE = "/.well-known/zettel/records";
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** `/a/b/` for a possibly-nested record name, each segment URI-encoded. */
+// THE DOOR OPENS THE READING PAGE. Every way in from here -- a listed record, the jump to the
+// last record read, and the landing after a birth -- goes to `/<record>/zoom/`, the quiet shell.
+// The margin shell still answers at `/<record>/`; nothing here links to it any more.
+const READING_PAGE = "/zoom/";
+
+/** `/a/b/zoom/` for a possibly-nested record name, each segment URI-encoded. */
 const recordHref = (name: string, seat: string | null): string => {
-  const path = "/" + name.split("/").map(encodeURIComponent).join("/") + "/";
+  const path = "/" + name.split("/").map(encodeURIComponent).join("/") + READING_PAGE;
   return seat === null ? path : `${path}?as=${encodeURIComponent(seat)}`;
 };
 
@@ -239,7 +244,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
         try { localStorage.setItem(${JSON.stringify(BIRTH_RECEIPT_PREFIX)} + receipt.name, receipt.keyNote); } catch {}
       }
       location.assign("/" + receipt.name.split("/").map(encodeURIComponent).join("/")
-        + "/?as=" + encodeURIComponent(seat));
+        + ${JSON.stringify(READING_PAGE + "?as=")} + encodeURIComponent(seat));
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : String(error);
       submit.disabled = false;
@@ -266,7 +271,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
     return;
   }
   location.replace("/" + chosen.name.split("/").map(encodeURIComponent).join("/")
-    + "/?as=" + encodeURIComponent(chosen.seat));
+    + ${JSON.stringify(READING_PAGE + "?as=")} + encodeURIComponent(chosen.seat));
 })();
 </script>`;
 
