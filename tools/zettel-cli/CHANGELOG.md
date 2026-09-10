@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.99.0
+
+- **Suggest from the float.** Select a passage and choose the fifth item, Suggest, to edit its
+  replacement wording in the float. Enter proposes; Escape returns to the selection tools.
+  Unchanged wording refuses without writing. This closes Z1's omission: the fifth item arrives
+  with `cc/zoom-suggest`.
+- **Decide on the conversation page.** Pending wording shows a quoted struck-old/underlined-new
+  diff with Accept and Reject. Decisions collapse to a faint receipt naming the seat; a losing
+  liveness bid refuses the whole write. Pending wording also reads as an inline diff at Level 0.
+
 ## 0.98.0
 
 - Protocol 6: host document responses and shelf metadata identify sealed records. All three

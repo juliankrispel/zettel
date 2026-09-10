@@ -153,6 +153,7 @@ const conversation = mountConversationPage({
   doc: () => client!.doc,
   files: () => client!.files(),
   self: seat,
+  decide: (handle, verb) => page.decide(handle, verb),
   // "N replies ›" under a turn is a door down (board 22W-0). The page it opens is this same page
   // at a different node -- `#t/<handle>` -- so it goes through the router like every other zoom-in
   // call rather than reaching into the conversation page a second way.
@@ -267,10 +268,8 @@ const page = withZoomPage(createEditorMount, {
    * commit chain -- `commitLocal` included -- has run. `refresh()` before `scrollToLast()`,
    * because there is nothing new to scroll to until the repaint has put it in the DOM.
    *
-   * THE EDITOR IS HIDDEN AT LEVEL 2, so the composer is the only source of a LOCAL commit while a
-   * conversation is open; that is what makes one callback here a complete answer rather than a
-   * patch over one caller. If a later level ever commits from somewhere else, it needs the same
-   * treatment, and this comment is the reason why.
+   * THE EDITOR IS HIDDEN AT LEVEL 2, so the composer and suggestion decisions are sources of LOCAL commits
+   * while a conversation is open. Decisions likewise refresh after dispatch returns, in mount.ts.
    */
   /*
    * A SENT REPLY FINISHES THE ACT IT ANSWERED. `clearAnswering` puts the composer back on whatever

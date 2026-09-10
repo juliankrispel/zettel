@@ -1685,3 +1685,61 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 #editor .zthread[data-conversation] {
   transition: background-color var(--tint) var(--ease);
 }
+
+/* Suggested wording (1KJ-0 / 1RW-0): an in-float draft, then a decision on the spine. */
+.zoom-float .zoom-float-suggest { color: var(--identity); }
+.zoom-float-wording {
+  width: min(320px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 7px 11px;
+  resize: vertical;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--paper-soft);
+  color: var(--ink);
+  font: 15px/150% var(--font-document);
+}
+.zoom-float-wording:focus-visible,
+.zoom-decision button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.zoom-decision {
+  margin: 20px 0 20px 32px;
+  font: 11px/150% var(--font-talk);
+  color: var(--ink-muted);
+}
+.zoom-decision blockquote {
+  margin: 0 0 10px;
+  padding-left: 14px;
+  border-left: 2px solid var(--hairline);
+  white-space: pre-wrap;
+  color: var(--ink);
+  font: 15px/150% var(--font-document);
+}
+.zoom-decision button {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  font: 12.5px/150% var(--font-talk);
+  cursor: pointer;
+}
+.zoom-decision .zoom-decision-accept { background: var(--action); color: var(--action-ink); }
+.zoom-decision .zoom-decision-reject { background: none; color: var(--ink-muted); }
+#editor del.zsuggest, .zoom-decision del { text-decoration-line: line-through; }
+#editor ins.zsuggest, .zoom-decision ins {
+  text-decoration-line: underline;
+  text-decoration-color: var(--action);
+  text-underline-offset: 0.2em;
+}
+
+.zoom-float:has(.zoom-float-wording:not([hidden])) {
+  flex-direction: column;
+  align-items: stretch;
+}
+.zoom-suggestion-refusal {
+  max-width: 320px;
+  margin: 6px 0 0;
+  color: var(--warning);
+  font: 11px/150% var(--font-talk);
+}

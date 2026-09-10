@@ -1,12 +1,10 @@
 // The selection float: the entire writing chrome of this page.
 //
-// Four items (1KJ-0, minus Suggest): bold, italic, link, a hairline, Ask. Suggest is omitted
-// deliberately -- there is no suggestion-creation path in the browser at all, and a control wired
-// to a refusal is a locked door. It arrives with cc/zoom-suggest.
+// Five items (1KJ-0): bold, italic, link, a hairline, Ask, Suggest.
 
 import type { Editor } from "@zettel/editor";
-import type { Allocator } from "@zettel/model";
-import { buildComment } from "@zettel/marginalia";
+import { anchorAt, materialize, resolveAnchor, type Allocator, type Anchor } from "@zettel/model";
+import { buildComment, buildSuggestion } from "@zettel/marginalia";
 import { placeToolbar } from "../../floating-toolbar.tsx";
 
 export interface SelectionFloat {
@@ -20,7 +18,7 @@ export interface SelectionFloatOptions {
   readonly editorHost: HTMLElement;
   readonly editor: () => Editor | null;
   readonly alloc: Allocator;
-  /** Zoom to the conversation Ask just created. */
+  /** Zoom to the conversation Ask or Suggest just created. */
   readonly openConversation: (handle: string) => void;
   readonly onRefusal: (reason?: string) => void;
 }
@@ -82,14 +80,32 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   const rule = page.createElement("span");
   rule.className = "zoom-float-rule";
   const ask = button("zoom-float-ask", "Ask about this passage", "Ask");
-  bar.append(bold, italic, link, rule, ask);
+  const suggest = button("zoom-float-suggest", "Suggest a wording", "Suggest");
+  const field = page.createElement("textarea");
+  field.className = "zoom-float-wording";
+  field.setAttribute("aria-label", "Replacement wording");
+  field.rows = 2;
+  field.hidden = true;
+  const refusal = page.createElement("p");
+  refusal.className = "zoom-suggestion-refusal";
+  refusal.setAttribute("role", "alert");
+  refusal.hidden = true;
+  bar.append(bold, italic, link, rule, ask, suggest, field, refusal);
   page.body.append(bar);
 
   let range: Range | null = null;
+  let proposalRange: { from: Anchor; to: Anchor } | null = null;
+  const plain = (): void => {
+    proposalRange = null;
+    field.hidden = true;
+    refusal.hidden = true;
+    for (const item of [bold, italic, link, rule, ask, suggest]) item.hidden = false;
+  };
 
   const hide = (): boolean => {
     if (bar.hidden) return false;
     bar.hidden = true;
+    plain();
     range = null;
     return true;
   };
@@ -144,19 +160,53 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     }
   });
 
+  suggest.addEventListener("click", () => {
+    const editor = opts.editor();
+    const at = editor?.selectionOffsets();
+    if (!editor || !at || at.from === at.to) return;
+    proposalRange = { from: anchorAt(editor.doc, at.from, "before"), to: anchorAt(editor.doc, at.to, "after") };
+    field.value = materialize(editor.doc).slice(at.from, at.to);
+    for (const item of [bold, italic, link, rule, ask, suggest]) item.hidden = true;
+    field.hidden = false;
+    field.focus();
+    field.select();
+    place();
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    const editor = opts.editor();
+    if (!editor || !proposalRange) return;
+    try {
+      const opened = buildSuggestion(editor.doc, editor.agent, opts.alloc,
+        resolveAnchor(editor.doc, proposalRange.from), resolveAnchor(editor.doc, proposalRange.to), field.value);
+      editor.dispatchRoot(opened.txn.ops);
+      opts.onRefusal();
+      win.getSelection()?.removeAllRanges();
+      hide();
+      opts.openConversation(opened.handle);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      opts.onRefusal(reason);
+      refusal.textContent = reason;
+      refusal.hidden = false;
+      place();
+    }
+  });
+
   const place = (): void => {
     const editor = opts.editor();
     const selection = win.getSelection();
     const composing = editor?.isComposing() === true;
     const collapsed = selection === null || selection.rangeCount === 0 || selection.isCollapsed;
-    const live = collapsed ? null : selection.getRangeAt(0);
+    const live = proposalRange !== null ? range : collapsed ? null : selection.getRangeAt(0);
     // Measured from the live Range every time rather than cached: the text can reflow under the
     // float (a peer's edit arriving, a resize) and a stale rect points at where the passage used
     // to be. A range with no box is also the signal that the text is gone or hidden -- the same
     // test `floating-toolbar.tsx`'s `liveAnchor` makes before it hides.
     const rect = live?.getBoundingClientRect();
     if (!floatShouldShow({
-      collapsed,
+      collapsed: proposalRange === null && collapsed,
       insideEditor: live !== null && inside(editorHost, live.commonAncestorContainer),
       editable: editorHost.isContentEditable,
       composing,
@@ -196,6 +246,17 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
    */
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (proposalRange !== null) {
+      plain();
+      suggest.focus();
+      const selection = win.getSelection();
+      if (range !== null && selection !== null) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      event.preventDefault();
+      return;
+    }
     if (hide()) event.preventDefault();
   };
 
