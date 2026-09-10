@@ -2220,7 +2220,11 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       const body = page.locator("#zoom-convo-body");
       await expect(body.locator(".zoom-turn")).toHaveCount(3);
       await page.locator("#zoom-frame").evaluate(async (el) => {
-        await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished));
+        // SETTLED, NOT ALL-SUCCEEDED. `Animation.finished` REJECTS with an AbortError when a run is
+        // cancelled, and a run being superseded -- a travel replaced by a later render -- is normal
+        // on this page. `Promise.all` turned that into "The user aborted a request" and failed the
+        // scene under ordinary motion, while the reduced-motion twin (no runs to cancel) passed.
+        await Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished));
       });
       const probe = await body.locator(`[data-handle="${handle}"]`).evaluateHandle((element) => {
         const body = element.querySelector(".zoom-turn-body")!;
