@@ -135,6 +135,8 @@ export const sourceBox = (
 export interface TravelOptions {
   readonly win: Window;
   readonly editorHost: HTMLElement;
+  /** Permanent wrapper of the pinned header and conversation body. */
+  readonly arrivalHost: HTMLElement;
   /** Where the passage stands once the conversation is painted. */
   readonly headerOf: () => HTMLElement | null;
   /** Duration in ms. Read at each flight so this cannot drift from the `--travel` token. */
@@ -152,6 +154,46 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   const { win } = opts;
   let previous: Level | null = null;
   let running: Animation | null = null;
+  let releaseDocument = (): void => {};
+
+  const clearArrival = (): void => { delete opts.arrivalHost.dataset["zoomArrival"]; };
+  const onArrivalEnd = (event: AnimationEvent): void => {
+    if (event.animationName === "zoom-rule-draw") clearArrival();
+  };
+  opts.arrivalHost.addEventListener("animationend", onArrivalEnd);
+
+  const clear = (): void => {
+    running?.cancel();
+    running = null;
+    releaseDocument();
+    clearArrival();
+  };
+
+  // Keep the real editor: a clone would lose its inherited dress or duplicate its IDs.
+  // Fixed viewport bounds preserve the outgoing scroll position without deferring the paint.
+  const fallAway = (box: Box, handle: string): void => {
+    const editor = opts.editorHost;
+    const lifted = [...editor.querySelectorAll<HTMLElement>(selectorFor(handle))];
+    for (const mark of lifted) mark.dataset["lifted"] = "";
+    const wasInert = editor.inert;
+    editor.inert = true;
+    for (const [name, value] of Object.entries({ left: box.left, top: box.top, width: box.width })) {
+      editor.style.setProperty(`--fall-${name}`, `${value}px`);
+    }
+    editor.dataset["falling"] = "";
+    const end = (event: AnimationEvent): void => {
+      if (event.target === editor && event.animationName === "zoom-document-away") releaseDocument();
+    };
+    editor.addEventListener("animationend", end);
+    releaseDocument = () => {
+      editor.removeEventListener("animationend", end);
+      delete editor.dataset["falling"];
+      for (const mark of lifted) delete mark.dataset["lifted"];
+      for (const name of ["left", "top", "width"]) editor.style.removeProperty(`--fall-${name}`);
+      editor.inert = wasInert;
+      releaseDocument = () => {};
+    };
+  };
 
   // REDUCED MOTION IS ASKED AT EVERY FLIGHT, NOT CACHED AT MOUNT. The preference can change while
   // the page is open -- macOS flips it live from System Settings -- and a reader who turns it on
@@ -178,6 +220,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
 
   return {
     render(next, paint) {
+      clear();
       const from = previous;
       previous = next;
 
@@ -199,12 +242,21 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
 
       // MEASURE BEFORE THE PAINT, because the paint is what destroys the thing being measured.
       const before = sourceBox(opts.editorHost, next as ConversationLevel | PassageLevel);
+      const documentBox = opts.editorHost.getBoundingClientRect();
       paint(next);
       if (before === null) return;
 
       const header = opts.headerOf();
-      if (header !== null) fly(before, header);
+      if (header === null || flightBetween(before, header.getBoundingClientRect()) === null) return;
+      fallAway(documentBox, (next as ConversationLevel | PassageLevel).handle);
+      // Page arrival belongs to the permanent host, not to markArrivals' new-reply stamps.
+      // A refresh replaces its children, so this rises once even if a commit lands in flight.
+      opts.arrivalHost.dataset["zoomArrival"] = "";
+      fly(before, header);
     },
-    destroy() { running?.cancel(); running = null; },
+    destroy() {
+      clear();
+      opts.arrivalHost.removeEventListener("animationend", onArrivalEnd);
+    },
   };
 };

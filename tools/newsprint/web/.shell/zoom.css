@@ -1487,6 +1487,43 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * ---------------------------------------------------------------------------------------------
  */
 
+/* The document dims and HOLDS STILL (§11). Its hidden flag remains the destination's
+ * truth; this temporary paint layer is inert and removed at landing or interruption. */
+#editor[data-falling] {
+  display: block;
+  position: fixed;
+  left: var(--fall-left);
+  top: var(--fall-top);
+  width: var(--fall-width);
+  margin: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation: zoom-document-away var(--travel) var(--ease) backwards;
+}
+
+@keyframes zoom-document-away {
+  from { opacity: 1; }
+}
+
+/* Those words now belong to the flying header; leave their space in the outgoing prose. */
+#editor[data-falling] [data-lifted] { visibility: hidden; }
+
+/* A page arriving is one rise, with its existing layout intact. Fresh links carry no hook.
+ * The 60ms beat is a quarter of --travel, so reduced motion removes the wait as well.
+ * The rule draws on that same beat; neither animation leaves a transform behind. */
+[data-zoom-arrival] > #zoom-convo-body {
+  animation: zoom-turn-ink var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+
+[data-zoom-arrival] .zoom-convo-rule {
+  transform-origin: left;
+  animation: zoom-rule-draw var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+
+@keyframes zoom-rule-draw {
+  from { transform: scaleX(0); }
+}
+
 /*
  * A TURN ARRIVING — `--settle`. "A turn that arrives while you are reading must not move what you
  * are reading. Every existing turn keeps its exact position; the new one takes space at the foot

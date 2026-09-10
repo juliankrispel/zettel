@@ -394,6 +394,7 @@ const msOf = (name: string, fallback: number): number => {
 const travel = mountPassageTravel({
   win: window,
   editorHost,
+  arrivalHost: conversationHost,
   headerOf: () => pageHost.querySelector<HTMLElement>(".zoom-convo-passage"),
   duration: () => msOf("--travel", 240),
   easing: () => getComputedStyle(document.documentElement).getPropertyValue("--ease").trim()

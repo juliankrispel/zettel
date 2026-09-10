@@ -2152,3 +2152,98 @@ test("a passage with two conversations travels too, though it opens Level 1", as
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+// No padding ABOVE the passage. The outgoing prose, rather than distance travelled, must make
+// this read as a descent. Click and wind the real animations in one browser task so no wall-clock
+// race can let a 240ms effect finish before we inspect it.
+for (const destination of ["conversation", "passage"] as const) {
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    test(`top-of-document descent to ${destination}: ${reducedMotion}`, async ({ page }, info) => {
+      const session = await startSession({ prefix: "zoom-falls-away-", seat: "agent" });
+      const quiet = quietPage(page);
+      try {
+        await page.emulateMedia({ reducedMotion });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const PROSE = "Insulin is a peptide hormone worth discussing.";
+        append(session, `${PROSE}\n\nThe rest of the document stays where it was.\n\nAnd this paragraph falls away with it.`);
+        const block = handleFor(session, PROSE);
+        const thread = comment(session, block, "What does this mean?");
+        replyAs(session, "nik", thread, "A historical reply, already here before the zoom.");
+        if (destination === "passage") comment(session, block, "A second conversation here.");
+        await zoomReady(page, session);
+        await raiseDoor(page);
+        const run = await page.evaluate(() => {
+          const editor = document.querySelector<HTMLElement>("#editor")!;
+          const prose = editor.querySelectorAll("p")[1]!;
+          const before = prose.getBoundingClientRect().toJSON();
+          document.querySelector<HTMLButtonElement>(".zoom-door-sheet")!.click();
+          const body = document.querySelector<HTMLElement>("#zoom-convo-body")!;
+          const rule = document.querySelector<HTMLElement>(".zoom-convo-rule")!;
+          const header = document.querySelector<HTMLElement>(".zoom-convo-passage")!;
+          const flight = header.getAnimations()[0];
+          const opening = (flight?.effect as KeyframeEffect | undefined)?.getKeyframes()[0]?.transform ?? null;
+          const animations = [editor, body, rule, header].flatMap((el) => el.getAnimations());
+          const frame = (el: HTMLElement) => {
+            const s = getComputedStyle(el);
+            return { opacity: s.opacity, transform: s.transform, display: s.display };
+          };
+          const at = (time: number) => {
+            for (const a of animations) { a.pause(); a.currentTime = time; }
+            return { editor: frame(editor), body: frame(body), rule: frame(rule) };
+          };
+          const first = at(0);
+          const middle = at(120);
+          const during = prose.getBoundingClientRect().toJSON();
+          const inert = editor.inert;
+          const waiting = at(299);
+          const rising = at(340);
+          const end = at(600);
+          for (const a of animations) a.finish();
+          return { opening, before, during, inert, first, middle, waiting, rising, end };
+        });
+        expect(page.url()).toContain(destination === "conversation" ? "#c/" : "#p/");
+        if (reducedMotion === "no-preference") {
+          const dy = run.opening!.match(/^translate\([^,]+, (-?[\d.]+)px\)/)![1]!;
+          expect(Math.abs(Number(dy)), "the short flight this fixture exists to exercise").toBeLessThan(20);
+          expect(run.first.editor.display).not.toBe("none");
+          expect(run.first.editor.opacity).toBe("1");
+          expect(Number(run.middle.editor.opacity)).toBeGreaterThan(0);
+          expect(Number(run.middle.editor.opacity)).toBeLessThan(1);
+          expect(run.during).toEqual(run.before);
+          expect(run.inert).toBe(true);
+          expect(run.waiting.rule.transform).toBe("matrix(0, 0, 0, 1, 0, 0)");
+          if (destination === "conversation") {
+            expect(run.waiting.body.opacity).toBe("0");
+            expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 0, 6)");
+            expect(Number(run.rising.body.opacity)).toBeGreaterThan(0);
+            expect(Number(run.rising.body.opacity)).toBeLessThan(1);
+          }
+        } else {
+          expect(run.opening).toBeNull();
+          expect(run.first.editor.display).toBe("none");
+          expect(run.first.body.opacity).toBe("1");
+          expect(run.first.body.transform).toBe("none");
+          expect(run.first.rule.transform).toBe("none");
+        }
+        await expect(page.locator("#editor")).not.toHaveAttribute("data-falling");
+        await expect(page.locator("#editor")).toBeHidden();
+        await expect(page.locator("#zoom-conversation")).not.toHaveAttribute("data-zoom-arrival");
+        await expect(page.locator(".zoom-convo-passage")).toHaveText(PROSE);
+        await expect(page.locator(".zoom-convo-rule")).toHaveCSS("transform", "none");
+        if (destination === "conversation") {
+          await expect(page.locator("#zoom-convo-body")).toHaveCSS("opacity", "1");
+          await expect(page.locator("#zoom-convo-body")).toHaveCSS("transform", "none");
+          await expect(page.locator("#zoom-convo-body")).toContainText("A historical reply");
+        }
+        await page.screenshot({ path: info.outputPath(`top-${destination}-${reducedMotion}.png`) });
+
+        // A fresh link to the SAME content is already there on first paint: no delayed history.
+        await page.reload();
+        await expect(page.locator(".zoom-convo-passage")).toHaveText(PROSE);
+        expect(await page.locator("#zoom-conversation").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+        await expect(page.locator("#zoom-conversation")).not.toHaveAttribute("data-zoom-arrival");
+        quiet.assertQuiet();
+      } finally { await session.stop(); }
+    });
+  }
+}
