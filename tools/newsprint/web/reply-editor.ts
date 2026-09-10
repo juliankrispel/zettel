@@ -20,7 +20,7 @@
 // with which host, and for how long is still each surface's own business (the composer registers
 // once for the page's life; the in-turn editor churns per edit).
 import { boundaryAfterBlock, blockKeyAt, createEditor, type Editor } from "@zettel/editor";
-import { createAllocator, doc as makeDoc, island, marker, positionCount, serializePositionId, spliceAt, type Doc } from "@zettel/model";
+import { createAllocator, doc as makeDoc, island, marker, positionCount, serializePositionId, spliceAt, type Allocator, type Doc } from "@zettel/model";
 import { installImageIngest } from "./image-ingest.ts";
 import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
 
@@ -31,10 +31,12 @@ import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
  * thread switch); omitted, the editor starts on its own empty paragraph.
  *
  * The draft doc is LOCAL-ONLY on both surfaces. Its ids are temporary source ids; the durable
- * builder clone-and-remints every run, so `createEditor`'s fresh opaque id is exactly right.
+ * builder clone-and-remints every run. A caller supplying structural commands shares a fresh
+ * local allocator with the editor and keeps it alive across draft restores.
  */
-export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor => {
+export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocator): Editor => {
   const editor = createEditor({
+    ...(alloc === undefined ? {} : { agent: alloc.agent, alloc }),
     ...(doc === undefined ? {} : { doc }),
     // Reply images are the same figure islands the document editor mounts.
     registerBuiltinIslands: true,

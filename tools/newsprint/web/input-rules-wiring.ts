@@ -11,7 +11,7 @@
 // (packages/view-dom/src/mount.ts), so the surface has inherited them since M1; a second
 // handler here would double-fire the gesture.
 import { matchInputRule, type InputRule } from "../../../packages/editor/src/input-rules.ts";
-import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
+import { inputRuleOps } from "@zettel/editor";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { type Editor } from "@zettel/editor";
 import { docAtPath, type Allocator, readingOf } from "@zettel/model";
@@ -112,4 +112,14 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
   // matches document order (commit-scheduler.ts onCommit, gated by its Gate 5).
   editor.dispatch(built.ops, { select: built.select });
   return true;
+};
+
+/** The numbered-list command shares the Markdown rule's structural builder. */
+export const orderedList = (editor: Editor, alloc: Allocator): void => {
+  const selection = editor.activeSelection();
+  if (selection === null) return;
+  const built = inputRuleOps(docAtPath(editor.doc, selection.path), alloc, {
+    kind: "block", blockType: "ordered-list-item", consume: 0, start: 1,
+  }, selection.from);
+  if (built !== null) editor.dispatch(built.ops, { select: built.select });
 };

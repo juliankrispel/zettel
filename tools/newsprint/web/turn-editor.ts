@@ -15,6 +15,7 @@
 // location.search at module top level and cannot be imported by a test, so anything that only
 // exists there is ungated by construction. The same reason composer.ts, writes.ts and
 // floating-toolbar.tsx are siblings rather than inhabitants of main.ts.
+import { createAllocator } from "@zettel/model";
 import type { Editor } from "@zettel/editor";
 import type { ReplyBlock, ReplyInputBlock } from "@zettel/marginalia";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
@@ -53,7 +54,8 @@ export const mountTurnEditor = (opts: {
   // flat lists today"). Unlike the composer -- whose block vocabulary is still empty, making its
   // guard inert until Task 10 -- this surface seeds from a SAVED reply, so the door was open on
   // real content the day it was written. See reply-editor.ts.
-  const editor = createReplyEditor(opts.host, replyBlocksToDoc(opts.blocks, "edit/local"));
+  const alloc = createAllocator(crypto.randomUUID(), 1);
+  const editor = createReplyEditor(opts.host, replyBlocksToDoc(opts.blocks, "edit/local"), alloc);
 
   const surface = registerSurface({
     host: opts.host,
@@ -62,6 +64,7 @@ export const mountTurnEditor = (opts: {
   });
 
   const detachToolbar = attachFloatingToolbar({
+    alloc,
     host: opts.host,
     features: REPLY_FEATURES,
     surfaceId: surface.id,
