@@ -75,6 +75,14 @@ const CONTRACT = {
   "--radius-sheet": "3px",
   "--radius-control": "5px",
   "--radius-pill": "999px",
+  // THE WHOLE MOTION VOCABULARY (spec §11, board 2DQ-0). Three durations and one easing, defined
+  // once, because "a sixth transition is a spec change, not an implementation detail" is only
+  // enforceable if there is nowhere else to write a duration. Adding a fifth entry here is that
+  // spec change; adding a literal `180ms` to a rule in zoom.css is how the vocabulary rots.
+  "--travel": "240ms",
+  "--settle": "160ms",
+  "--tint": "90ms",
+  "--ease": "cubic-bezier(.2, .8, .2, 1)",
 } as const;
 
 const rule = (selector: string, css = ruledCss): string =>

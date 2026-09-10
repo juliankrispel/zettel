@@ -118,6 +118,43 @@
   --radius-sheet: 3px;
   --radius-control: 5px;
   --radius-pill: 999px;
+  /*
+   * MOTION (spec §11, board 2DQ-0). "Five transitions, three duration tokens and one easing.
+   * Nothing else in the shell animates." The tokens live here, beside the type scale and the
+   * measure, because a duration is a dimension of this design in exactly the way 17px and 660px
+   * are -- and because a vocabulary you can only spend from one purse cannot quietly grow a
+   * sixth member.
+   *
+   * --travel  the passage moving between levels (zoom in; zoom out runs it back)
+   * --settle  a turn arriving into a conversation you are reading
+   * --tint    the door, and the ground lighting under a passage
+   */
+  --travel: 240ms;
+  --settle: 160ms;
+  --tint: 90ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/*
+ * REDUCED MOTION COLLAPSES THE VOCABULARY, NOT THE RULES THAT SPEND IT (spec §11: "every duration
+ * above is zero and every end state is unchanged").
+ *
+ * Written as a token override rather than as a `transition: none` sweep, and the difference is the
+ * whole requirement. A sweep turns each animated rule OFF, which means every such rule has to be
+ * written twice -- once for motion and once for its end state -- and the second copy is what drifts.
+ * Zeroing the durations leaves exactly one description of every end state: the rule itself, reached
+ * in no time at all.
+ *
+ * This lives in tokens.css because tokens.css is the one stylesheet BOTH shells link (the reading
+ * page deliberately links no shell.css, so shell.css's own `prefers-reduced-motion` sweep does not
+ * reach it -- checked, 2026-09-09, not assumed).
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --travel: 0ms;
+    --settle: 0ms;
+    --tint: 0ms;
+  }
 }
 
 :root[data-color-scheme="dark"] {

@@ -109,6 +109,12 @@ const buildTurn = (
   const article = doc.createElement("article");
   article.className = "zoom-turn";
   article.dataset["run"] = turn.startsRun ? "start" : "same";
+  // WHICH TURN THIS IS, ON THE TURN ITSELF (spec §11). Not decoration and not a duplicate of the
+  // reply-count door's own `data-turn`: that one names the turn the door OPENS ONTO, which is this
+  // turn only by coincidence of the door being on it, and it is absent on every turn nobody has
+  // answered. `renderConversation` below reads this one back off the DOM it is about to replace,
+  // which is the only surviving record of what the reader already had on screen.
+  article.dataset["handle"] = reply.handle;
 
   article.append(buildDisc(doc, reply.author, self));
 
@@ -214,6 +220,59 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
   return rule;
 };
 
+/* =============================================================================================
+ * A TURN ARRIVING (spec §11, board 2DQ-0) -- WHICH TURN IS NEW, AND WHEN THAT EVEN MEANS ANYTHING.
+ *
+ * "A turn that arrives while you are reading must not move what you are reading." The motion is
+ * CSS (`.zoom-turn[data-arrived]`, zoom.css); everything here is the question CSS cannot answer,
+ * because `renderConversation` replaces the host's children wholesale and every turn it builds is
+ * a brand-new element whether the record grew or not.
+ *
+ * THREE EXCLUSIONS, AND THE THIRD IS THE ONE A SIMPLER RULE GETS WRONG.
+ *
+ *   1. A turn you posted yourself does not animate -- it was on screen as your draft already, so
+ *      animating it reads as a second event (spec §11, in those words).
+ *   2. First paint does not animate: opening a conversation must not cascade every turn in it.
+ *   3. NEITHER DOES A PAGE SWAP. Zooming from a thread into one of its turns replaces the whole
+ *      list with a different set, and "mark whatever was not here before" marks every one of them
+ *      -- a cascade on a level change, which is exclusion 2 wearing a different face. So an
+ *      arrival counts only when everything that WAS on screen is STILL on screen. A page whose
+ *      turns were swapped out is a different page; a page that only gained turns is the one the
+ *      reader is mid-read of, and it is the only one with a reading position worth protecting.
+ *
+ * State lives in the DOM rather than in a module variable on purpose: the DOM is what the reader
+ * is actually looking at, and a cached "last rendered" set can disagree with it (a `hide()`, a
+ * `destroy()`, a gone-line, a record swap) in exactly the moments this has to be right.
+ * =============================================================================================
+ */
+
+/** The turns currently on screen, read off the DOM this render is about to replace. */
+const handlesIn = (host: HTMLElement): ReadonlySet<string> =>
+  new Set([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
+    .map((turn) => turn.dataset["handle"] ?? ""));
+
+/**
+ * Stamp `data-arrived` on the turns that are genuinely arriving into a page the reader already
+ * has open. Called before insertion, so the CSS animation begins with the element's first frame.
+ */
+const markArrivals = (onScreen: ReadonlySet<string>, built: readonly HTMLElement[]): void => {
+  // Exclusion 2 (`size > 0`) and exclusion 3 (`every`) are one clause, because they are one idea:
+  // this render continues what is on screen only if it still contains all of it.
+  const nowShowing = new Set(built.map((el) => el.dataset["handle"]).filter((h) => h !== undefined));
+  const continues = onScreen.size > 0 && [...onScreen].every((handle) => nowShowing.has(handle));
+  if (!continues) return;
+  for (const turn of built) {
+    const handle = turn.dataset["handle"];
+    if (handle === undefined || onScreen.has(handle)) continue;
+    // Exclusion 1, read off the SAME hook the page's own CSS uses for "this one is yours"
+    // (`.zoom-turn:has(.zoom-disc-you)`, zoom.css) rather than re-deriving it from a seat string.
+    // `discKindFor` is the one rule for that comparison and `buildDisc` has already applied it;
+    // asking `author === self` a second time here is how the two answers get to disagree.
+    if (turn.querySelector(".zoom-disc-you") !== null) continue;
+    turn.dataset["arrived"] = "";
+  }
+};
+
 /*
  * ONE PAGE, RENDERED AT A NODE (board 22W-0). At Level 2 the head is the passage, which left this
  * file with `passage-header.ts` (passage-door design §4) -- a permanent sibling of this host,
@@ -226,6 +285,9 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
  */
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
   const doc = host.ownerDocument;
+  // READ BEFORE BUILDING. This repaints the whole page on every commit, so the DOM about to be
+  // replaced is the only place the reader's current screen is written down -- see `arrivalsIn`.
+  const onScreen = handlesIn(host);
   const turns = model.turns.flatMap((turn) => {
     const built = buildTurn(doc, turn, model);
     return turn.dayLabel === undefined ? [built] : [buildDayRule(doc, turn.dayLabel), built];
@@ -233,5 +295,6 @@ export const renderConversation = (host: HTMLElement, model: ConversationModel):
   const head = model.head === null
     ? []
     : [buildHead(doc, model, model.head), ...(model.head.rule === "" ? [] : [buildBranchRule(doc, model.head.rule)])];
+  markArrivals(onScreen, [...head, ...turns]);
   host.replaceChildren(...head, ...turns);
 };

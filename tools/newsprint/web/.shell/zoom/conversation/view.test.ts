@@ -325,3 +325,78 @@ test("the head carries no door of its own, while the replies beneath it still do
   expect(host.querySelector(".zoom-turn:not([data-head]) .zoom-turn-replies")!.textContent)
     .toBe("2 replies ›");
 });
+
+// ---------------------------------------------------------------------------------------------
+// A TURN ARRIVING (spec §11, board 2DQ-0). "A turn that arrives while you are reading must not
+// move what you are reading."
+//
+// This file paints the whole conversation on every commit -- `host.replaceChildren` -- so the ONLY
+// place the difference between "this turn is new" and "this turn was already here" survives is the
+// DOM this render is about to replace. That is what these gates are about: the marking, not the
+// pixels. The motion itself is CSS keyed off `data-arrived`, and its end state is gated in a real
+// browser by ../motion.test.ts.
+//
+// The three exclusions below are each load-bearing, and each is a way the naive reading of
+// "mark what is new" says the wrong thing.
+// ---------------------------------------------------------------------------------------------
+
+/** The turns marked as having just arrived, by handle, in render order. */
+const arrived = (host: HTMLElement): string[] =>
+  [...host.querySelectorAll<HTMLElement>(".zoom-turn[data-arrived]")].map((t) => t.dataset["handle"]!);
+
+const at = (author: string, handle: string, text = handle): Turn =>
+  turn(author, text, { reply: { author, handle, text, blocks: [{ text, marks: [], kind: "paragraph" }], reactions: [], deleted: false } as never });
+
+// THE ONE JULIAN ASKED FOR BY NAME. Everything already on screen keeps its place; the turn that
+// was not there before is the only one wearing the mark.
+test("a turn arriving into a conversation you are already reading is the only one marked", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([at("nik", "a"), at("archivist", "b")]));
+  expect(arrived(host), "nothing arrives on the first paint").toEqual([]);
+
+  renderConversation(host, model([at("nik", "a"), at("archivist", "b"), at("nik", "c")]));
+  expect(arrived(host)).toEqual(["c"]);
+});
+
+// "A turn you posted yourself does not animate -- it was already on screen as your draft, and
+// animating it would read as a second event." The turn still lands; it just lands already there.
+test("a turn you posted yourself arrives without animating", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([at("nik", "a")], "julian"));
+  renderConversation(host, model([at("nik", "a"), at("julian", "mine"), at("nik", "theirs")], "julian"));
+  expect(arrived(host), "your own turn is not an event you need told about").toEqual(["theirs"]);
+});
+
+// "First paint does not animate. Opening a conversation must not cascade every existing turn."
+// A host with nothing in it has no reader mid-read to protect, so there is no arrival to mark.
+test("opening a conversation cascades nothing", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([at("nik", "a"), at("archivist", "b"), at("nik", "c")]));
+  expect(arrived(host)).toEqual([]);
+});
+
+// THE EXCLUSION THAT A SIMPLER RULE GETS WRONG. Zooming from a thread into one of its turns
+// (Level 2 -> Level 3) replaces every turn on the page with a different set. "Mark what was not
+// here before" marks ALL of them -- a cascade, on a level change, which is the exact thing the
+// first-paint clause exists to prevent. So an arrival is only an arrival when everything that was
+// on screen is STILL on screen: a page whose turns were swapped out is a different page, not a
+// conversation that grew.
+test("zooming to a different page cascades nothing, even though every turn is new to the host", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([at("nik", "a"), at("archivist", "b")]));
+  renderConversation(host, model([at("nik", "x"), at("archivist", "y")]));
+  expect(arrived(host)).toEqual([]);
+});
+
+// The head is part of the page's identity, not part of what arrives: a branch nobody had answered
+// yet has no turns at all, and its first reply must still read as an arrival rather than as a
+// first paint. Marking the head itself would animate the thing the reader zoomed to.
+test("a branch's first reply arrives, and the head it arrives under does not", () => {
+  const host = document.createElement("div");
+  const head = at("archivist", "head");
+  renderConversation(host, model([], "julian", { head: { turn: head, date: "Today", rule: "" } }));
+  renderConversation(host, model([at("nik", "first")], "julian", {
+    head: { turn: head, date: "Today", rule: "1 reply · Today" },
+  }));
+  expect(arrived(host)).toEqual(["first"]);
+});
