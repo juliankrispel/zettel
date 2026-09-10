@@ -1,0 +1,33 @@
+
+  ../../tools/zettel-cli/dist/links-sweeper-child.js  113.0kb
+
+⚡ Done in 87ms
+
+  ../../tools/zettel-cli/dist/state-sweeper-child.js  110.2kb
+
+⚡ Done in 88ms
+
+  ../../tools/zettel-cli/dist/zettel.js  747.6kb
+
+⚡ Done in 120ms
+
+  ../../tools/zettel-cli/dist/newsprint-static/.shell/dist/bundle.js   766.2kb
+  ../../tools/zettel-cli/dist/newsprint-static/.shell/dist/bundle.css    6.3kb
+  ...tools/zettel-cli/dist/newsprint-static/.shell/dist/bundle.js.map    2.7mb
+  ...ools/zettel-cli/dist/newsprint-static/.shell/dist/bundle.css.map   10.6kb
+
+⚡ Done in 435ms
+
+  ...ools/zettel-cli/dist/newsprint-static/.shell/zoom/dist/bundle.js  642.1kb
+  ...ols/zettel-cli/dist/newsprint-static/.shell/zoom/dist/bundle.css    6.3kb
+  .../zettel-cli/dist/newsprint-static/.shell/zoom/dist/bundle.js.map    2.6mb
+  ...zettel-cli/dist/newsprint-static/.shell/zoom/dist/bundle.css.map   10.6kb
+
+⚡ Done in 475ms
+
+  ../../tools/zettel-cli/dist/newsprint-static/dist/bundle.js      931.2kb
+  ../../tools/zettel-cli/dist/newsprint-static/dist/bundle.js.map    3.1mb
+
+⚡ Done in 505ms
+5c899797c4eb8f1db5563eea56538342ddb3e9276ee1b04a5a1f0f1023d2b011  sidecar/node-aarch64-apple-darwin
+Sidecar ready: /Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop/sidecar/node-aarch64-apple-darwin + sidecar/dist/

@@ -120,3 +120,53 @@ session's temporary environment was not available to reconstruct. The restored s
 original production launchd recipe; it does not claim to resurrect that separate test session.
 
 No merge, signing/notarisation, publication, deployment, credential storage, or live-record edits.
+
+
+# Row 95 — bundled butler, 2026-09-10
+
+**Incomplete: the packaged runtime launches, but a fresh profile cannot reach the front door.**
+The existing butler exits 1 with “no folders are configured, so there is nothing to serve.”
+No root was silently created or configured to conceal this failure. The coordinator/owner must
+choose initial-library behavior; see the worktree root `REPORT.md` for the question/recommendation.
+
+Prepared against `25ae2f80` on `codex/butler-sidecar`, macOS 26.3 (25D125), aarch64.
+Desktop version 0.2.0. **No new commit:** the managed filesystem denied creating the worktree
+Git index lock in the primary checkout's `.git/worktrees/butler-sidecar/`. Changes are uncommitted.
+
+Node source: `/Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node`, copied after version,
+architecture and system-dylib checks. SHA256:
+`5c899797c4eb8f1db5563eea56538342ddb3e9276ee1b04a5a1f0f1023d2b011`.
+All generated CLI/assets and Node binaries stay ignored. Workspace package realpaths used by
+the CLI build were checked inside this worktree. No tracked CLI or Newsprint files changed.
+
+| Command (desktop cwd unless stated) | Result |
+|---|---|
+| `cargo test --manifest-path apps/desktop/Cargo.toml sidecar -- --nocapture` (root, before implementation) | 0 pass, 1 fail: missing runtime error did not name its path |
+| `cargo test --manifest-path apps/desktop/Cargo.toml spawned_argv_is_the_bundled_pair -- --nocapture` (root, before implementation) | 0 pass, 1 fail: old fixture argv, not bundled pair |
+| `./apps/desktop/sidecar/build.sh` (root) | 1 successful build; complete dist and host runtime copied |
+| `cargo test --manifest-path apps/desktop/Cargo.toml` (root, first migration run) | 11 pass, 1 fail: fake shell added SHLVL |
+| Same command (second migration run) | 11 pass, 1 fail, 1 ignored: unsetting SHLVL still left shell-added value |
+| `cargo test` (final) | **12 pass, 0 fail, 1 ignored**, including all previous ownership gates |
+| `cargo build --locked` | 1 pass, 0 fail |
+| `cargo clippy --all-targets -- -D warnings` | 1 pass, 0 fail; 0 warnings |
+| `cargo fmt --check` | 1 pass, 0 fail |
+| `./apps/desktop/dev-build.sh` (root) | 1 pass, 0 fail; includes `cargo build --locked` |
+| `cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture` | **0 pass, 1 fail**: bundled process exits before readiness with no configured roots |
+| `git diff --check` (root) | Pass; no whitespace errors |
+
+Raw outputs: `row95/`. The optional test uses the actual dev `.app`'s Node/JS pair, cwd `/`,
+only HOME/PATH/TMPDIR/USER, a temporary home and an isolated port. It does not create a record.
+Its startup log names `Contents/MacOS/node` and `Contents/Resources/zettel-dist/zettel.js`.
+This proves invocation, not a live front door or GUI readiness. The child exited and was reaped.
+The fixture-only SHLVL defect was fixed by removing shell-added PWD/SHLVL via `env` before exec.
+
+Live port check found Julian's host PID **37271** on 9388 before and after; it was not stopped.
+No app GUI launch/owned GUI receipt was attempted against that live library. Per the brief,
+spawn verification used the isolated Rust controller instead. `ps` was denied by the sandbox,
+so there is no ps child evidence. The real integration test failed before its own ps step.
+
+Not run: second-machine fresh-Mac receipt, Tauri CLI v2 packaging, signing/notarisation/DMG,
+new tray screenshots or owner/second-instance GUI Quit receipts. Existing 2026-09-07 receipts
+remain historical; the loaded-launchd owner warning exception is superseded by unconditional
+owner confirmation. The second Mac and GUI checks belong to coordinator/owner follow-up.
+`bundle.active` stays false; only `externalBin` and the dist resource map were added.

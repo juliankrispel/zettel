@@ -1,0 +1,26 @@
+   Compiling colophon-desktop v0.1.1 (/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.32s
+     Running unittests src/main.rs (apps/desktop/target/debug/deps/colophon_desktop-d8f1b24e4bea7afd)
+
+running 1 test
+identity latency_ms=0 result=failed
+spawn argv=["/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop/target/debug/deps/colophon_desktop-d8f1b24e4bea7afd", "--exact", "tests::fake_process", "--nocapture"] cwd=/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/.tmpG9IOu1 env_keys=["COLOPHON_TEST_PORT", "COLOPHON_TEST_ROOT", "HOME", "PATH", "TMPDIR", "USER"]
+identity pid=60644 roots=0 records=0 partial_roots=0 roots_problem=false
+identity latency_ms=1 result=ok
+ownership=owner
+
+thread 'tests::spawned_argv_is_the_bundled_pair' (89997055) panicked at src/tests.rs:368:5:
+assertion `left == right` failed
+  left: Array [String("/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop/target/debug/deps/colophon_desktop-d8f1b24e4bea7afd"), String("--exact"), String("tests::fake_process"), String("--nocapture")]
+ right: Array [String("/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/.tmpG9IOu1/node"), String("/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/.tmpG9IOu1/zettel.js"), String("serve"), String("--no-browser")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tests::spawned_argv_is_the_bundled_pair ... FAILED
+
+failures:
+
+failures:
+    tests::spawned_argv_is_the_bundled_pair
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `--bin colophon-desktop`

@@ -1,0 +1,23 @@
+   Compiling colophon-desktop v0.2.0 (/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.67s
+     Running unittests src/main.rs (target/debug/deps/colophon_desktop-0b3356ba82f5d149)
+
+running 1 test
+identity latency_ms=0 result=failed
+spawn argv=["/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop/target/Colophon.app/Contents/MacOS/node", "/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop/target/Colophon.app/Contents/Resources/zettel-dist/zettel.js", "serve", "--no-browser"] cwd=/ env_keys=["HOME", "PATH", "TMPDIR", "USER"]
+ownership=none reason=serve exited before readiness: exit status: 1; inspect its log
+
+thread 'tests::bundled_sidecar_reaches_front_door' (90087705) panicked at src/tests.rs:390:9:
+serve exited before readiness: exit status: 1; inspect its log: zettel: serve: no folders are configured, so there is nothing to serve. Run 'zettel roots add <dir>' to name a folder your documents live in — the server then serves every *.zettel under it.
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tests::bundled_sidecar_reaches_front_door ... FAILED
+
+failures:
+
+failures:
+    tests::bundled_sidecar_reaches_front_door
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.44s
+
+error: test failed, to rerun pass `--bin colophon-desktop`

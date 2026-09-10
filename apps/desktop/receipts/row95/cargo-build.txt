@@ -1,0 +1,2 @@
+   Compiling colophon-desktop v0.2.0 (/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.70s

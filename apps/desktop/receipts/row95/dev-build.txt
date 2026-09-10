@@ -1,0 +1,13 @@
+   Compiling getrandom v0.4.3
+   Compiling uuid v1.26.0
+   Compiling cfb v0.7.3
+   Compiling schemars v0.8.22
+   Compiling infer v0.19.0
+   Compiling tauri-utils v2.9.3
+   Compiling tauri-build v2.6.3
+   Compiling tauri-codegen v2.6.3
+   Compiling tauri v2.11.5
+   Compiling colophon-desktop v0.2.0 (/Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop)
+   Compiling tauri-macros v2.6.3
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.76s
+Dev app: /Users/juliankrispel/projects/zettel/.worktrees/butler-sidecar/apps/desktop/target/Colophon.app
