@@ -268,7 +268,7 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
    * quadratic once already.
    */
   const settle = (rebuild: boolean): void => {
-    if (editorHost.hidden) { lower(); return; }
+    if (editorHost.hidden || editorHost.inert) { lower(); return; }
     const selection = win.getSelection();
     /*
      * A CARET, NEVER A RANGE (§3A), AND THE RULE BINDS THE HOVER RAISE TOO.

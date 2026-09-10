@@ -130,6 +130,7 @@
    * --tint    the door, and the ground lighting under a passage
    */
   --travel: 240ms;
+  --aperture-scale: 1.1;
   --settle: 160ms;
   --tint: 90ms;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -152,20 +153,8 @@
    * document has gone.
    */
   --ease-travel: cubic-bezier(.4, 0, .2, 1);
-  /*
-   * --drift  HOW FAR A LEVEL MOVES SIDEWAYS, and the only distance in this vocabulary.
-   *
-   * A DISTANCE, NOT A DURATION, and small on purpose. Going one level deeper is a move through
-   * space, and with nothing lateral at all the descent and the climb look identical -- the reader
-   * is told that something changed but never which direction they went. A full push (the level
-   * sliding off one edge while the next slides in from the other) says it loudly, but it would
-   * carry the passage along with the page it sits in, and the passage is the one thing that must
-   * travel its OWN path between levels. It would then have to counter-animate against the slide:
-   * two animations fighting to look like none.
-   *
-   * 24px implies the space without contesting the constant. The document leaving drifts left; the
-   * level arriving comes from the right; the passage drifts neither way.
-   */
+  /* Incoming conversation content keeps its short lateral drift. The document itself now
+   * travels through the aperture; it no longer fades or drifts independently. */
   --drift: 24px;
 }
 
@@ -188,17 +177,7 @@
     --travel: 0ms;
     --settle: 0ms;
     --tint: 0ms;
-    /*
-     * --drift IS DELIBERATELY NOT COLLAPSED HERE, and the first draft of this block got it wrong.
-     * It read "collapsing only the durations would leave a level that still jumps 24px sideways,
-     * instantly" -- which is false. At `0ms` an animation never paints its `from`; the element
-     * renders at its end state on the first frame, so there is no jump to prevent.
-     *
-     * Zeroing it did real harm, and the end-state gate is what said so. The document's end state
-     * INCLUDES `translateX(calc(var(--drift) * -1))`, so a zeroed drift left it at x:0 under
-     * reduced motion and x:-24 without -- two different end states, which is precisely the
-     * divergence this whole block exists to prevent. The durations do all the work.
-     */
+    /* Distances, especially --aperture-scale, stay unchanged: only time collapses. */
   }
 }
 

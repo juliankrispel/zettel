@@ -1,57 +1,12 @@
-// THE PASSAGE TRAVELS. Spec `2026-09-07-zoom-shell.md` §11, board `2DQ-0`.
-//
-// Zoom is the metaphor of this whole shell and it was the one thing that never animated: a level
-// change was a repaint, so the document was there, and then it was not, and a conversation stood
-// in its place. That is a cut, not a zoom -- and it is the reason the way back had to be
-// signposted at all.
-//
-// THE PASSAGE IS THE CONSTANT BETWEEN THE TWO LEVELS. The same words are a phrase inside a
-// paragraph at Level 0 and the header at Level 2. So the passage is the element that moves, and
-// it is the only one: everything else falls away or arrives, and nothing else travels.
-//
-// WHY THE DESTINATION MOVES AND NOT A CLONE. The obvious implementation flies a fixed-position
-// copy of the text from the old rect to the new one. It is also the one that looks wrong: a clone
-// has to reproduce the destination's font, weight, colour and wrapping exactly or the landing
-// visibly swaps one element for another, and `.zoom-convo-passage` is styled by rules a clone
-// does not inherit. Animating the real destination with a transform cannot disagree with itself.
-//
-// NO FILL MODE, DELIBERATELY. `element.animate()` defaults to `fill: "none"`, so the transform is
-// gone the instant the flight ends and the header computes `transform: none` like any other
-// element. The motion slice found the alternative the hard way: a fill of `both` leaves an
-// identity `matrix(1, 0, 0, 1, 0, 0)` standing forever, which is a permanent stacking context and
-// containing block -- an end state that changed, dressed up as one that had not.
-//
-// ONLY THE WAY IN TRAVELS SO FAR. §11 asks for the climb to be "the same run backwards", and this
-// module does not do that yet -- see the note on the climb in `render`. What ships here is the
-// descent, from the document to either page that pins the passage.
-
+// The aperture: the real document closes around its passage, then opens on the climb.
 import { type ConversationLevel, type Level, type PassageLevel } from "./levels.ts";
 import { selectorFor } from "../../thread-class.ts";
 
 /** The direction a level change travels in, or null when it is not a travel at all. */
 export type Direction = "in" | "out";
 
-/**
- * Which way the passage travels between two levels, or null if it does not.
- *
- * THE EDGE THAT TRAVELS IS "THE DOCUMENT TO A PAGE THAT PINS THE PASSAGE", which is Level 1 and
- * Level 2 both. An earlier version of this function excluded Level 1 on the stated grounds that it
- * "is a list of conversations ... there is no shared element to carry across". That was false about
- * this codebase, and a passing test locked it in: `mountPassageHeader` builds ONE
- * `.zoom-convo-passage`, and `main.ts` hands that same instance to `mountConversationPage` AND
- * `mountPassagePage`. The passage is pinned at Level 1 exactly as it is at Level 2.
- *
- * It cost a real defect. A passage carrying TWO conversations routes to Level 1 (`levelForPassage`),
- * so on the record this was first demonstrated on, the paragraph-level marks cut while the
- * phrase-level marks travelled -- the same gesture animating or not depending on a count the reader
- * cannot see.
- *
- * STILL EXCLUDED, now for reasons that are true:
- *   - Level 1 <-> Level 2. The header is the SAME ELEMENT, carrying the same words, and it does not
- *     move between those levels. There is nothing to travel; it stays, which is already right.
- *   - Level 3. A branch's head is a TURN -- a person and their words -- not the passage. The
- *     passage header is not what changes across that edge.
- */
+// Only the document ↔ pinned-passage edge travels. Both levels share the same window;
+// a branch instead has a turn at its head.
 export const directionOf = (from: Level, to: Level): Direction | null => {
   const pinsPassage = (level: Level): boolean =>
     level.kind === "conversation" || level.kind === "passage";
@@ -67,34 +22,6 @@ export interface Box {
   readonly width: number;
   readonly height: number;
 }
-
-/** The transform that puts the destination where the source was. */
-export interface Flight {
-  readonly dx: number;
-  readonly dy: number;
-  readonly scale: number;
-}
-
-/**
- * The FLIP arithmetic: what transform lands the destination on top of the source.
- *
- * Returns null when either box has no area. A zero-area source is not a passage the reader can
- * see -- a mark scrolled out of view, a header measured before layout -- and travelling from it
- * would fling the header in from a corner. Null means "render, do not animate", which is exactly
- * what should happen when there is nothing to travel from.
- *
- * SCALE COMES FROM WIDTH ALONE. Using height would fight wrapping: the same words occupy two
- * lines mid-paragraph and one line as a header, so the height ratio describes the reflow rather
- * than the type-size change the reader actually perceives.
- */
-export const flightBetween = (from: Box, to: Box): Flight | null => {
-  if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return null;
-  return { dx: from.left - to.left, dy: from.top - to.top, scale: from.width / to.width };
-};
-
-/** The transform string for a flight's opening frame. `transform-origin` must be `left top`. */
-export const openingFrame = (flight: Flight): string =>
-  `translate(${flight.dx}px, ${flight.dy}px) scale(${flight.scale})`;
 
 /**
  * The union of every fragment of one conversation's mark.
@@ -135,127 +62,168 @@ export const sourceBox = (
 export interface TravelOptions {
   readonly win: Window;
   readonly editorHost: HTMLElement;
-  /** Permanent wrapper of the pinned header and conversation body. */
   readonly arrivalHost: HTMLElement;
-  /** Where the passage stands once the conversation is painted. */
   readonly headerOf: () => HTMLElement | null;
-  /** Duration in ms. Read at each flight so this cannot drift from the `--travel` token. */
   readonly duration: () => number;
   readonly easing: () => string;
 }
 
 export interface Travel {
-  /** Run `paint`, travelling the passage across it when the two levels share one. */
   render(next: Level, paint: (level: Level) => void): void;
+  refresh(): void;
   destroy(): void;
 }
 
+// One rendered document, held at its original width. The sticky slot supplies the viewport
+// position; the clip and transform carry the real mark there without reflowing its paragraph.
 export const mountPassageTravel = (opts: TravelOptions): Travel => {
-  const { win } = opts;
+  const { win, editorHost: editor } = opts;
   let previous: Level | null = null;
   let running: Animation | null = null;
-  let releaseDocument = (): void => {};
-
+  let frame = 0;
+  let aperture: { document: Box; passage: Box; scale: number } | null = null;
+  const wasInert = editor.inert;
+  const still = (): boolean => win.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
   const clearArrival = (): void => { delete opts.arrivalHost.dataset["zoomArrival"]; };
   const onArrivalEnd = (event: AnimationEvent): void => {
     if (event.animationName === "zoom-rule-draw") clearArrival();
   };
   opts.arrivalHost.addEventListener("animationend", onArrivalEnd);
 
-  const clear = (): void => {
+  const cancel = (): void => {
+    win.cancelAnimationFrame(frame);
     running?.cancel();
     running = null;
-    releaseDocument();
     clearArrival();
   };
-
-  // Keep the real editor: a clone would lose its inherited dress or duplicate its IDs.
-  // Fixed viewport bounds preserve the outgoing scroll position without deferring the paint.
-  const fallAway = (box: Box, handle: string): void => {
-    const editor = opts.editorHost;
-    const lifted = [...editor.querySelectorAll<HTMLElement>(selectorFor(handle))];
-    for (const mark of lifted) mark.dataset["lifted"] = "";
-    const wasInert = editor.inert;
-    editor.inert = true;
-    for (const [name, value] of Object.entries({ left: box.left, top: box.top, width: box.width })) {
-      editor.style.setProperty(`--fall-${name}`, `${value}px`);
+  const release = (): void => {
+    aperture = null;
+    delete editor.dataset["aperture"];
+    for (const name of ["--aperture-left", "--aperture-top", "--aperture-width", "clip-path", "transform", "transform-origin"]) {
+      editor.style.removeProperty(name);
     }
-    editor.dataset["falling"] = "";
-    const end = (event: AnimationEvent): void => {
-      if (event.target === editor && event.animationName === "zoom-document-away") releaseDocument();
-    };
-    editor.addEventListener("animationend", end);
-    releaseDocument = () => {
-      editor.removeEventListener("animationend", end);
-      delete editor.dataset["falling"];
-      for (const mark of lifted) delete mark.dataset["lifted"];
-      for (const name of ["left", "top", "width"]) editor.style.removeProperty(`--fall-${name}`);
-      editor.inert = wasInert;
-      releaseDocument = () => {};
-    };
+    editor.inert = wasInert;
   };
-
-  // REDUCED MOTION IS ASKED AT EVERY FLIGHT, NOT CACHED AT MOUNT. The preference can change while
-  // the page is open -- macOS flips it live from System Settings -- and a reader who turns it on
-  // mid-session is asking for it to take effect now, not at the next reload.
-  const still = (): boolean =>
-    win.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-
-  const fly = (from: Box, target: HTMLElement): void => {
-    const flight = flightBetween(from, target.getBoundingClientRect());
-    if (flight === null) return;
-    running?.cancel();
-    const animation = target.animate(
-      [
-        { transform: openingFrame(flight), transformOrigin: "left top" },
-        { transform: "none", transformOrigin: "left top" },
-      ],
-      { duration: opts.duration(), easing: opts.easing() },
-    );
+  const animate = (from: Keyframe, to: Keyframe, duration: number, finish = (): void => {}): void => {
+    if (still() || duration === 0) { finish(); return; }
+    const animation = editor.animate([from, to], { duration, easing: opts.easing() });
     running = animation;
     animation.addEventListener("finish", () => {
-      if (running === animation) running = null;
+      if (running !== animation) return;
+      running = null;
+      finish();
     }, { once: true });
   };
+  const pin = (): void => {
+    const header = opts.headerOf();
+    if (aperture === null || header === null) return;
+    const { document: box, passage: p, scale } = aperture;
+    const slot = header.getBoundingClientRect();
+    editor.style.transform = `translate(${slot.left - box.left - p.left * scale}px, ${slot.top - box.top - p.top * scale}px) scale(${scale})`;
+  };
+  const close = (level: ConversationLevel | PassageLevel): Box | null => {
+    const header = opts.headerOf();
+    if (header === null) { release(); editor.hidden = true; return null; }
+    // Temporarily remove only the transform to measure live text in document coordinates.
+    editor.style.transform = "none";
+    const box = editor.getBoundingClientRect();
+    const source = sourceBox(editor, level);
+    if (source === null || source.width <= 0 || source.height <= 0 || box.width <= 0) {
+      release(); editor.hidden = true; header.style.height = "0px"; return null;
+    }
+    const p = { ...source, left: source.left - box.left, top: source.top - box.top };
+    const scale = Number.parseFloat(win.getComputedStyle(editor).getPropertyValue("--aperture-scale")) || 1;
+    aperture = { document: box, passage: p, scale };
+    for (const [name, value] of Object.entries({ left: box.left, top: box.top, width: box.width })) {
+      editor.style.setProperty(`--aperture-${name}`, `${value}px`);
+    }
+    editor.dataset["aperture"] = "";
+    editor.hidden = false;
+    editor.inert = true;
+    header.style.height = `${p.height * scale}px`;
+    editor.style.clipPath = `inset(${p.top}px ${box.width - p.left - p.width}px ${box.height - p.top - p.height}px ${p.left}px)`;
+    pin();
+    return source;
+  };
+  const refresh = (): void => {
+    if (previous?.kind !== "conversation" && previous?.kind !== "passage") return;
+    if (running !== null) return; // Refresh once more at landing; do not replace a flight mid-frame.
+    editor.hidden = false;
+    close(previous);
+  };
+  // Font loading and sidebar width changes can move the mark or slot without a commit.
+  const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
+  resize?.observe(editor);
+  resize?.observe(opts.arrivalHost);
+  win.addEventListener("scroll", pin, { passive: true });
+  win.addEventListener("resize", refresh);
 
   return {
     render(next, paint) {
-      clear();
       const from = previous;
-      previous = next;
-
-      // THE FIRST RENDER NEVER TRAVELS. `createLevelRouter` paints synchronously from inside its
-      // own constructor, and a page opened directly on `#c/<handle>` has no Level 0 behind it to
-      // have come from -- there is no source rect, and flying from nothing is worse than a cut.
       const direction = from === null ? null : directionOf(from, next);
-      if (direction === null || still()) { paint(next); return; }
-
-      // THE CLIMB IS NOT IMPLEMENTED, and this is a scope cut rather than a design decision.
-      // Reversing the run needs the paint DEFERRED until the header has travelled back down --
-      // otherwise there is nothing left on screen to animate, because `paint` has already removed
-      // it. Deferring collides with `createLevelRouter`, which restores the scroll offset
-      // immediately after `render` returns on `popstate`; a late paint would land after that
-      // restore and scroll the reader to the wrong place. Doing it properly means teaching the
-      // router to wait, which is a change to a file another branch is rewriting. Until then the
-      // climb is a cut, exactly as it was before this module existed.
-      if (direction === "out") { paint(next); return; }
-
-      // MEASURE BEFORE THE PAINT, because the paint is what destroys the thing being measured.
-      const before = sourceBox(opts.editorHost, next as ConversationLevel | PassageLevel);
-      const documentBox = opts.editorHost.getBoundingClientRect();
+      // Capture the actual painted frame before cancelling, including an interrupted descent.
+      const style = win.getComputedStyle(editor);
+      const outgoing = aperture === null ? null : {
+        box: editor.getBoundingClientRect(), clipPath: style.clipPath, document: aperture.document, passage: aperture.passage,
+      };
+      cancel();
+      release();
+      previous = next;
+      // Measure Level 0 before paint hides it; direct links must also lay it out to find the mark.
+      editor.hidden = false;
+      const documentBox = editor.getBoundingClientRect();
+      const before = next.kind === "conversation" || next.kind === "passage" ? sourceBox(editor, next) : null;
       paint(next);
-      if (before === null) return;
-
-      const header = opts.headerOf();
-      if (header === null || flightBetween(before, header.getBoundingClientRect()) === null) return;
-      fallAway(documentBox, (next as ConversationLevel | PassageLevel).handle);
-      // Page arrival belongs to the permanent host, not to markArrivals' new-reply stamps.
-      // A refresh replaces its children, so this rises once even if a commit lands in flight.
-      opts.arrivalHost.dataset["zoomArrival"] = "";
-      fly(before, header);
+      if (next.kind === "conversation" || next.kind === "passage") {
+        editor.hidden = false;
+        // Fix the document before the level's scroll reset can move it away from its source.
+        for (const [name, value] of Object.entries({ left: documentBox.left, top: documentBox.top, width: documentBox.width })) {
+          editor.style.setProperty(`--aperture-${name}`, `${value}px`);
+        }
+        editor.dataset["aperture"] = "";
+        const fixedSource = close(next);
+        if (fixedSource === null) return;
+        // A fixed formatting context can absorb a first child's collapsed margin. Keep the
+        // actual mark at its pre-paint position, rather than assuming the editor's box is enough.
+        const opening = before === null ? "none"
+          : `translate(${before.left - fixedSource.left}px, ${before.top - fixedSource.top}px)`;
+        if (direction === "in" && !still()) opts.arrivalHost.dataset["zoomArrival"] = "";
+        // Router.go/popstate restores scroll after render returns. Only geometry waits, never paint.
+        frame = win.requestAnimationFrame(() => {
+          pin();
+          if (direction === "in") animate(
+            { clipPath: "inset(0px 0px 0px 0px)", transform: opening },
+            { clipPath: editor.style.clipPath, transform: editor.style.transform },
+            opts.duration(), refresh,
+          );
+        });
+      } else if (direction === "out" && outgoing !== null && !still()) {
+        editor.inert = true;
+        editor.style.transformOrigin = "left top";
+        frame = win.requestAnimationFrame(() => {
+          const target = editor.getBoundingClientRect();
+          const scale = outgoing.box.width / outgoing.document.width;
+          const source = from?.kind === "conversation" || from?.kind === "passage" ? sourceBox(editor, from) : null;
+          const dx = source === null ? 0 : source.left - target.left - outgoing.passage.left;
+          const dy = source === null ? 0 : source.top - target.top - outgoing.passage.top;
+          const [t = 0, r = t, b = t, l = r] = outgoing.clipPath.match(/-?[\d.]+(?=px)/g)?.map(Number) ?? [];
+          const clipPath = `inset(${t + dy}px ${r + target.width - outgoing.document.width - dx}px ${b + target.height - outgoing.document.height - dy}px ${l + dx}px)`;
+          animate(
+            { clipPath, transform: `translate(${outgoing.box.left - target.left - dx * scale}px, ${outgoing.box.top - target.top - dy * scale}px) scale(${scale})` },
+            { clipPath: "inset(0px 0px 0px 0px)", transform: "none" },
+            opts.duration() * 5 / 6, release,
+          );
+        });
+      }
     },
+    refresh,
     destroy() {
-      clear();
+      cancel();
+      release();
+      resize?.disconnect();
+      win.removeEventListener("scroll", pin);
+      win.removeEventListener("resize", refresh);
       opts.arrivalHost.removeEventListener("animationend", onArrivalEnd);
     },
   };

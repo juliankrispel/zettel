@@ -100,19 +100,14 @@ test("refresh() picks up a reply added after mount", () => {
   expect(host.textContent).toContain("added later");
 });
 
-// FIX 1 (2026-09-08 owner findings): the head must show the sentence AROUND the passage, dimmed
-// -- not the bare fragment `context: { before: "", passage: thread.anchorText, after: "" }` this
-// used to pass. `sentenceAround` itself is unit-tested in context.test.ts; this proves it is
-// actually WIRED, against a real materialized doc and a real resolved anchor, not just callable.
-test("the head shows the passage's own sentence around it, materialized from the live doc", () => {
+// The frame exposes the passage to assistive technology; its visible text stays in the editor.
+test("the head names the live passage without rendering a second sentence", () => {
   const { page, headerHost, a } = setup();
   pages.push(page);
   page.show(a);
   const head = headerHost.querySelector(".zoom-convo-head")!;
-  expect(head.querySelector(".zoom-convo-passage")!.textContent).toBe("Insulin");
-  // "Insulin" opens the doc's one sentence -- nothing precedes it but the block marker's own
-  // placeholder character in `materialize(doc)`'s output.
-  expect(head.textContent).toContain("is a peptide hormone produced by the beta cells of the pancreas.");
+  expect(headerHost.getAttribute("aria-label")).toBe("Insulin");
+  expect(head.textContent).toBe("");
 });
 
 // FIX 4b's crumb segment reads this -- proving it here, alongside the context wiring it shares a
@@ -147,7 +142,7 @@ test("trail() caps a whole-paragraph passage for the crumb, while the head keeps
   });
   pages.push(page);
   page.show(whole);
-  expect(headerHost.querySelector(".zoom-convo-passage")!.textContent).toBe(PROSE);
+  expect(headerHost.getAttribute("aria-label")).toBe(PROSE);
   expect(PROSE.length).toBeGreaterThan(60);
   expect(page.trail()[0]!.length).toBeLessThanOrEqual(61);
   expect(PROSE.startsWith(page.trail()[0]!.replace(/…$/, ""))).toBe(true);
@@ -165,7 +160,7 @@ test("a record-scoped thread (no anchor) falls back to the bare passage, not a c
   });
   pages.push(page);
   expect(() => page.show(record.handle)).not.toThrow();
-  expect(headerHost.querySelector(".zoom-convo-passage")!.textContent).toBe("");
+  expect(headerHost.getAttribute("aria-label")).toBe("");
   expect(host.textContent).toContain("about the record itself");
 });
 

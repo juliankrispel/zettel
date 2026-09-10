@@ -47,7 +47,7 @@ const setup = (stamped = false) => {
 
 test("pending wording has a quoted diff and Accept/Reject; Accept applies it and collapses the decision", () => {
   const { editor, host, dispatch } = setup();
-  expect(document.querySelector(".zoom-convo-passage")?.textContent).toBe("old wording");
+  expect(document.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("old wording");
   expect(host.querySelector("blockquote del")?.textContent).toBe("old wording");
   expect(host.querySelector("blockquote ins")?.textContent).toBe("new wording");
   expect([...host.querySelectorAll(".zoom-decision button")].map((b) => b.textContent)).toEqual(["Accept", "Reject"]);

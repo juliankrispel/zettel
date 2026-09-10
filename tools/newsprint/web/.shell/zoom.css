@@ -662,17 +662,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: var(--size-body)/var(--leading-body) var(--font-document);
 }
 
-.zoom-convo-head {
-  color: var(--ink-muted);
-  font: var(--size-body)/var(--leading-body) var(--font-document);
-}
-
-/* The passage itself: the highlight wash, ink text -- everything else in the head stays dimmed. */
-.zoom-convo-passage {
-  background: var(--highlight);
-  color: var(--ink);
-}
-
 .zoom-convo-rule {
   width: 100%;
   height: 0;
@@ -684,7 +673,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 /*
  * ---- The pinned passage (passage-door design §4) ----
  *
- * "The passage stays at the top with a sentence of context, dimmed" -- board 1GZ-0's own caption.
+ * The aperture supersedes the copied sentence on board 1GZ-0. This host supplies its frame.
  * Z2a built the component and did not pin it, so on any thread longer than a few replies the
  * thing being discussed left the screen and the discussion was about nothing visible.
  *
@@ -1479,39 +1468,24 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  *     ABOVE already declares, which is what makes `prefers-reduced-motion` a one-line collapse in
  *     tokens.css instead of a second copy of the design.
  *
- * WHAT IS NOT HERE: `--travel`, the passage moving between levels -- and it is absent for a reason
- * that survives, rather than because it was unbuilt. The travel is a FLIP: it measures the mark
- * before the paint and the header after it, and animates between two rects no stylesheet can know.
- * It lives in `zoom/travel.ts` and reads `--travel` and `--ease` from this cascade, so the token
- * still governs it and reduced motion still collapses it.
+ * The measured aperture lives in zoom/travel.ts: clip, translation and scale all use --travel
+ * and --ease-travel. Its end state is the same rendered document, including under reduced motion.
  * ---------------------------------------------------------------------------------------------
  */
 
-/* The document dims and HOLDS STILL (§11). Its hidden flag remains the destination's
- * truth; this temporary paint layer is inert and removed at landing or interruption. */
-#editor[data-falling] {
+/* The editor is the window's ink at both levels. No copy, fade, or hidden source mark. */
+#editor[data-aperture] {
   display: block;
   position: fixed;
-  left: var(--fall-left);
-  top: var(--fall-top);
-  width: var(--fall-width);
+  left: var(--aperture-left);
+  top: var(--aperture-top);
+  width: var(--aperture-width);
   margin: 0;
+  z-index: 21;
   pointer-events: none;
-  opacity: 0;
-  /* THE END STATE CARRIES THE DRIFT, and the keyframe only says where it started. Putting the
-   * destination on the rule rather than in a `to` is what lets `backwards` hold the opening frame
-   * before the delay, and it is why `--drift: 0px` under reduced motion lands the document in
-   * exactly the place it lands without it. */
-  transform: translateX(calc(var(--drift) * -1));
-  animation: zoom-document-away var(--travel) var(--ease) backwards;
+  background: var(--paper);
+  transform-origin: left top;
 }
-
-@keyframes zoom-document-away {
-  from { opacity: 1; transform: translateX(0); }
-}
-
-/* Those words now belong to the flying header; leave their space in the outgoing prose. */
-#editor[data-falling] [data-lifted] { visibility: hidden; }
 
 /* A page arriving is one rise, with its existing layout intact. Fresh links carry no hook.
  * The 60ms beat is a quarter of --travel, so reduced motion removes the wait as well.

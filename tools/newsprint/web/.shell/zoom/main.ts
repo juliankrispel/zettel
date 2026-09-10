@@ -235,6 +235,7 @@ const page = withZoomPage(createEditorMount, {
   onCommit: () => {
     conversation.refresh();
     passagePage.refresh();
+    travel.refresh();
     // The crumb's segments can go stale under a live edit too (a peer's insert shifting the
     // sentence boundary, say) -- `refresh()` just repainted, so re-reading `trail()` keeps the
     // crumb agreeing with it, the same as the initial `show()` above. Each page is a no-op while
@@ -268,7 +269,7 @@ const page = withZoomPage(createEditorMount, {
    * commit chain -- `commitLocal` included -- has run. `refresh()` before `scrollToLast()`,
    * because there is nothing new to scroll to until the repaint has put it in the DOM.
    *
-   * THE EDITOR IS HIDDEN AT LEVEL 2, so the composer and suggestion decisions are sources of LOCAL commits
+   * THE EDITOR IS INERT AT LEVEL 2, so the composer and suggestion decisions are sources of LOCAL commits
    * while a conversation is open. Decisions likewise refresh after dispatch returns, in mount.ts.
    */
   /*
@@ -330,8 +331,7 @@ const showPassage = (handle: string): void => {
 };
 
 const paint = (level: Level): void => {
-  // Only Level 0 shows the editor. It is not destroyed on the way down -- it is the same
-  // document either way, and remounting it would lose the caret and cost a full render.
+  // Paint the level first; travel then exposes the real editor through its aperture at L1/L2.
   const atDocument = level.kind === "document";
   editorHost.hidden = !atDocument;
   footHost.hidden = !atDocument;
@@ -369,19 +369,8 @@ const paint = (level: Level): void => {
   page.setTrail([]);
 };
 
-/*
- * THE PASSAGE TRAVELS ACROSS THE PAINT (spec §11, board `2DQ-0`).
- *
- * `travel` WRAPS `paint` rather than replacing it, and the wrapping is the whole design: it has to
- * measure the mark BEFORE the paint (the paint is what destroys the thing being measured) and the
- * header AFTER it. Nothing about `paint` changes, and every level it cannot travel between calls
- * straight through -- including the very first render, which `createLevelRouter` runs
- * synchronously from inside its own constructor before there is any previous level to have come
- * from.
- *
- * The durations are READ FROM THE CASCADE, not restated here, so `--travel` and `--ease` cannot
- * drift from the tokens that already collapse to 0ms under `prefers-reduced-motion`.
- */
+// Travel owns the editor's aperture across this synchronous paint. Its next-frame measurement
+// runs after the router restores scroll, so the reverse needs no deferred paint.
 const msOf = (name: string, fallback: number): number => {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const value = raw.endsWith("ms") ? Number.parseFloat(raw)
@@ -397,7 +386,7 @@ const travel = mountPassageTravel({
   // of the page rather than a descendant of the conversation. Hooking the arrival one level up is
   // what lets the crumb take its place in the same sequence instead of needing a second mechanism.
   arrivalHost: document.getElementById("zoom-frame")!,
-  headerOf: () => pageHost.querySelector<HTMLElement>(".zoom-convo-passage"),
+  headerOf: () => passageHost.hidden ? null : passageHost.querySelector<HTMLElement>(".zoom-convo-head"),
   duration: () => msOf("--travel", 240),
   // `--ease-travel`, NOT `--ease`. The passage MOVES; everything else in this vocabulary fades.
   // `--ease` spends 77% of its distance in the first quarter, which is right for a fade and makes
@@ -502,7 +491,7 @@ void bootShell(page.mount, {
     // on a null client (see there); re-painting the current level now that one exists is what
     // shows it without requiring the reader to navigate again.
     const level = router.current();
-    if (level.kind !== "document") paint(level);
+    if (level.kind !== "document") travel.render(level, paint);
     /*
      * NOW THERE IS SOMETHING TO SCROLL. The router remembers where each level of each record was
      * left (levels.ts), and a record swap in this shell is a page load -- so coming back to a
@@ -518,6 +507,7 @@ void bootShell(page.mount, {
 window.addEventListener("pagehide", () => {
   document.removeEventListener("keydown", onEscape);
   router.destroy();
+  travel.destroy();
   conversation.destroy();
   passagePage.destroy();
   passageHeader.destroy();
