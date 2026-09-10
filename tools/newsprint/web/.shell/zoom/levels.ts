@@ -17,9 +17,14 @@ export interface TurnLevel { readonly kind: "turn"; readonly handle: string }
 
 export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel;
 
-/** Depth in the tree, and so the number of crumb segments after the record. */
-export const depthOf = (level: Level): number =>
-  level.kind === "document" ? 0 : level.kind === "passage" ? 1 : level.kind === "conversation" ? 2 : 3;
+/*
+ * `depthOf` USED TO STAND HERE, and it is gone rather than kept. It existed for exactly one
+ * caller -- the scroll-offset map below, which keyed on it -- and that key was the defect (see
+ * the store's own comment). Nothing else in the shell ever asked a level how deep it was: the
+ * crumb counts the trail it was handed, and every other reader switches on `kind`. An exported
+ * pure function with a passing test and no caller is the shape this repo has been bitten by
+ * before, so it left with its reason.
+ */
 
 const PREFIX = { passage: "p", conversation: "c", turn: "t" } as const;
 
@@ -80,6 +85,15 @@ export interface LevelRouter {
    * before it.
    */
   up(): boolean;
+  /**
+   * Re-apply the offset this level was last left at, if there is one.
+   *
+   * SEPARATE FROM CONSTRUCTION, AND THAT IS THE WHOLE POINT. A record arrives asynchronously --
+   * `bootShell` fetches it, mounts an editor, and only then calls back -- so at the moment this
+   * router is built the page is one empty column and `scrollTo(2400)` clamps to 0. The caller
+   * says when the content that scrolls exists; nothing here can know.
+   */
+  restore(): void;
   destroy(): void;
 }
 
@@ -92,12 +106,59 @@ export interface LevelRouterOptions {
   readonly scrollTo: (top: number) => void;
 }
 
+/*
+ * WHERE EACH LEVEL WAS LEFT, KEYED BY WHAT IT IS RATHER THAN HOW DEEP IT IS.
+ *
+ * This was `Map<number, number>` keyed on `depthOf(level)`, and the comment above it argued that
+ * "one page per depth is live at a time". One page is live, but a session VISITS many: every
+ * conversation on a record is depth 2 and every branch is depth 3, so all of them shared two
+ * slots between them. Read conversation A down to its 40th turn, climb out, open B, climb out,
+ * and B's offset is what A restores -- a page you have never scrolled, restored to a position
+ * you left somewhere else. Depth cannot tell two siblings apart, and siblings are the ordinary
+ * case at every level below the document.
+ *
+ * AND THE RECORD IS PART OF THE IDENTITY, not a separate register. A record swap in this shell is
+ * a document navigation (`zoom/mount.ts`'s `openRecord` assigns a new URL), so it is not a level
+ * change at all and never reached the map -- which is why coming back to a record you were
+ * reading landed you at the top of it. Keying on `pathname + hash` gives each record its own
+ * entry, and `sessionStorage` is what carries those entries across the load. A tab is the right
+ * lifetime: this is where you were reading in THIS session, not a preference.
+ *
+ * FALLS BACK TO MEMORY, SILENTLY, AND ONLY HERE. Storage throws in a private window and in some
+ * embedded contexts; a scroll offset is a convenience, so the fallback keeps the session working
+ * exactly as it did before storage existed. Nothing else in this module is allowed to substitute
+ * for an absent thing (AGENTS.md's absence law) -- this one does, and says so.
+ */
+const PREFIX_OFFSET = "zoom:offset:";
+
+interface OffsetStore {
+  get(key: string): number | undefined;
+  set(key: string, top: number): void;
+}
+
+const createOffsetStore = (win: Window): OffsetStore => {
+  const memory = new Map<string, number>();
+  return {
+    get: (key) => {
+      try {
+        const stored = win.sessionStorage.getItem(PREFIX_OFFSET + key);
+        if (stored !== null) return Number(stored);
+      } catch { /* storage refused; the memory map below is the whole answer */ }
+      return memory.get(key);
+    },
+    set: (key, top) => {
+      memory.set(key, top);
+      try { win.sessionStorage.setItem(PREFIX_OFFSET + key, String(top)); } catch { /* as above */ }
+    },
+  };
+};
+
 export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   const { win } = opts;
-  // Keyed by depth, not by handle: what a reader wants back is the position of the PAGE they
-  // left, and one page per depth is live at a time. Keying by handle would also leak, slowly,
-  // for the whole life of the session.
-  const offsets = new Map<number, number>();
+  const offsets = createOffsetStore(win);
+  // The record AND the level. `hashFor` alone would leave every record's document level sharing
+  // the bare `#`, which is the half of the defect that survives a page load.
+  const keyOf = (of: Level): string => `${win.location.pathname} ${hashFor(of)}`;
   let level = levelFromHash(win.location.hash);
 
   const paint = (next: Level): void => {
@@ -105,12 +166,15 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     opts.render(next);
   };
 
-  const onPopState = (): void => {
-    const next = levelFromHash(win.location.hash);
-    paint(next);
-    // Restore AFTER painting: the offset means nothing until the content that scrolls is there.
-    const remembered = offsets.get(depthOf(next));
+  const restore = (): void => {
+    const remembered = offsets.get(keyOf(level));
     if (remembered !== undefined) opts.scrollTo(remembered);
+  };
+
+  const onPopState = (): void => {
+    paint(levelFromHash(win.location.hash));
+    // Restore AFTER painting: the offset means nothing until the content that scrolls is there.
+    restore();
   };
 
   win.addEventListener("popstate", onPopState);
@@ -120,19 +184,20 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     current: () => level,
     go: (next) => {
       if (hashFor(next) === hashFor(level)) return;
-      offsets.set(depthOf(level), opts.scrollTop());
+      offsets.set(keyOf(level), opts.scrollTop());
       win.history.pushState(null, "", hashFor(next));
       paint(next);
       opts.scrollTo(0);
     },
     up: () => {
       if (level.kind === "document") return false;
-      offsets.set(depthOf(level), opts.scrollTop());
+      offsets.set(keyOf(level), opts.scrollTop());
       win.history.back();
       // The paint and the scroll restore happen in `onPopState`; `back()` is asynchronous, so
       // doing either here would be undone by the popstate that follows.
       return true;
     },
+    restore,
     destroy: () => win.removeEventListener("popstate", onPopState),
   };
 };

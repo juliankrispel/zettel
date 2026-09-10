@@ -20,7 +20,7 @@ import type { Doc } from "@zettel/model";
 import { readThreads, type Reply, type Thread } from "@zettel/marginalia";
 import { contextOf } from "../passage.ts";
 import type { PassageHeader } from "../passage-header.ts";
-import { conversationTree, replyCountLabel } from "./branch.ts";
+import { conversationTree, replyCountLabel, type ConversationTree } from "./branch.ts";
 import type { ComposerTarget } from "./composer.ts";
 import { crumbLabelOf } from "./context.ts";
 import { createTimeLookup, dayLabelOf, shortTime } from "./times.ts";
@@ -56,6 +56,16 @@ export interface ConversationPage {
    */
   composerTarget(): ComposerTarget | null;
   /**
+   * Stop answering a particular turn; go back to whatever this level answers by default.
+   *
+   * CALLED WHEN A REPLY LANDS, and that is a ruling rather than a reading of the board. `Reply` on
+   * a turn is one act -- "answer this person" -- and it is finished when the reply is sent. Leaving
+   * the composer pointed at that turn afterwards would file every LATER message into the same
+   * branch without the reader choosing it again; the branch is one click away through its own
+   * "N replies ›" door, which is the door that exists for exactly that.
+   */
+  clearAnswering(): void;
+  /**
    * After a reply lands, bring the newest turn into view. A no-op with nothing rendered yet.
    *
    * The page does not scroll for a sent reply on its own: `renderConversation`'s repaint replaces
@@ -79,6 +89,15 @@ export interface ConversationPageOptions {
   readonly self: string;
   /** A reply-count row is a door down: zoom to that turn (`#t/<handle>`). */
   readonly open: (turn: string) => void;
+  /**
+   * The reader activated `Reply` on a turn, so `composerTarget()` has changed under this page
+   * without a level change or a commit to announce it.
+   *
+   * A NOTIFICATION, NOT A TARGET. What changed is already readable through `composerTarget()`, so
+   * this hands nothing over -- `../main.ts` re-reads and pushes it to the page exactly as it does
+   * after a paint. One derivation of the target, one place it comes from.
+   */
+  readonly answered: () => void;
 }
 
 const GONE = "This conversation is gone.";
@@ -91,6 +110,17 @@ const threadOfTurn = (threads: readonly Thread[], handle: string): Thread | null
 export const mountConversationPage = (opts: ConversationPageOptions): ConversationPage => {
   const times = createTimeLookup();
   let node: Node | null = null;
+  /*
+   * WHICH TURN THE READER CHOSE TO ANSWER, AND WHY IT IS STATE.
+   *
+   * `paint()` runs on every commit -- a peer's reply repaints this page -- and it recomputes
+   * `currentTarget` from scratch each time. A target set by a click would therefore last exactly
+   * until the next thing anybody wrote. So the CHOICE is remembered here and re-applied on every
+   * paint, rather than the target being written once; the turn is checked live each time, so a
+   * turn that is retracted while it is being answered drops the reader back to the level's own
+   * default instead of leaving a composer pointed at a tombstone.
+   */
+  let answering: string | null = null;
   // Kept in step with whatever `paint()` last actually rendered, not recomputed independently, so
   // neither the crumb nor the composer can disagree with what is on screen.
   let currentTrail: readonly string[] = [];
@@ -113,6 +143,18 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     renderGone(sentence);
   };
 
+  /**
+   * The level's own target, with the reader's `Reply` choice laid over it if there is one and the
+   * turn it named is still live. One function so Level 2 and Level 3 cannot disagree about what an
+   * answered turn means.
+   */
+  const targetFor = (thread: Thread, tree: ConversationTree, fallback: ComposerTarget): ComposerTarget => {
+    if (answering === null) return fallback;
+    const turn = tree.turnOf(answering);
+    if (turn === null || turn.deleted) { answering = null; return fallback; }
+    return { thread: thread.handle, replyTo: turn.handle, answering: displayFormOf(turn.author) };
+  };
+
   /** Level 2: the passage is the head, and the turns are the ones nobody is answering. */
   const paintThread = (thread: Thread, doc: Doc): void => {
     const tree = conversationTree(thread);
@@ -125,13 +167,14 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     // `zettel comment <block-handle>` thread is a whole paragraph; a crumb names the place, it
     // doesn't quote it.
     currentTrail = [crumbLabelOf(context.passage)];
-    currentTarget = { thread: thread.handle, replyTo: null, answering: null };
+    currentTarget = targetFor(thread, tree, { thread: thread.handle, replyTo: null, answering: null });
     opts.header.render(context);
     renderConversation(opts.host, {
       turns: turnsOf(tree.heads, times.of),
       self: opts.self,
       replies: tree.countOf,
       open: opts.open,
+      answer: answerTurn,
       head: null,
     });
   };
@@ -151,11 +194,11 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       crumbLabelOf(contextOf(thread, doc).passage),
       when === null ? displayFormOf(head.author) : `${displayFormOf(head.author)}, ${when}`,
     ];
-    currentTarget = {
+    currentTarget = targetFor(thread, tree, {
       thread: thread.handle,
       replyTo: head.handle,
       answering: displayFormOf(head.author),
-    };
+    });
     // "One rule, then replies. The rule carries the count and the first day" (board 22W-0). The
     // first day is the first REPLY's day, not the head's: the rule sits between them and announces
     // what comes after it. A branch nobody has answered yet gets no rule -- there is nothing for it
@@ -175,8 +218,20 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       self: opts.self,
       replies: tree.countOf,
       open: opts.open,
+      answer: answerTurn,
       head: branchHead,
     });
+  };
+
+  /*
+   * `Reply` ON A TURN. Repaints before announcing: `opts.answered` is a signal to go and read
+   * `composerTarget()`, and that reading has to be of the state the paint produced, not of the
+   * one it is about to replace.
+   */
+  const answerTurn = (handle: string): void => {
+    answering = handle;
+    paint();
+    opts.answered();
   };
 
   const paint = (): void => {
@@ -205,6 +260,9 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
 
   const enter = (next: Node): void => {
     node = next;
+    // A NEW LEVEL ANSWERS ITSELF. Carrying a turn choice across a zoom would point the composer at
+    // a turn that may not even be on the page any more.
+    answering = null;
     opts.host.hidden = false;
     paint();
   };
@@ -214,6 +272,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     showTurn: (next) => enter({ kind: "turn", handle: next }),
     hide: () => {
       opts.host.hidden = true;
+      answering = null;
       // Clears `node` too, not just the host's visibility (C1, final review): `paint()`'s only
       // guard is `node === null`, so leaving it set here meant every later `refresh()` -- wired
       // to `onCommit`, which fires on every commit for the life of the page -- re-read the doc,
@@ -226,8 +285,14 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       opts.header.render(null);
     },
     refresh: () => paint(),
+    clearAnswering: () => {
+      if (answering === null) return;
+      answering = null;
+      paint();
+    },
     destroy: () => {
       node = null;
+      answering = null;
       currentTrail = [];
       currentTarget = null;
       opts.header.render(null);

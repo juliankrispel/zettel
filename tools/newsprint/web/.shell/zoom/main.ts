@@ -76,15 +76,24 @@ conversationHost.hidden = true;
  * FIRST CHILD, so it sits above the turns in document order and `position: sticky` has the whole
  * of `#zoom-conversation` to stick through.
  */
+/*
+ * THE GUTTER'S WAY BACK (board 2B8-0), FIRST CHILD AND OUTSIDE THE MEASURE.
+ *
+ * `#zoom-conversation` is the wrapper every level below the document renders inside, which is
+ * exactly the set of levels that HAVE a parent -- so a control that lives in here is present when
+ * `router.up()` can do something and absent at Level 0, where it returns false, without anything
+ * having to decide that twice. `zoom.css` lifts it out of the reading column and into the empty
+ * gutter beside it; nothing else claims that space since spec §3 retired the margin lane.
+ */
+const backHost = conversationHost.appendChild(document.createElement("div"));
+backHost.id = "zoom-back";
+
 const passageHost = conversationHost.appendChild(document.createElement("div"));
 passageHost.id = "zoom-passage";
 const passageHeader = mountPassageHeader(passageHost);
 
 const convoBodyHost = conversationHost.appendChild(document.createElement("div"));
 convoBodyHost.id = "zoom-convo-body";
-const composerHost = conversationHost.appendChild(document.createElement("div"));
-composerHost.id = "zoom-composer";
-composerHost.hidden = true;
 
 /*
  * LEVEL 1's OWN BODY. A sibling of `#zoom-convo-body`, not a replacement for it: both live under
@@ -95,6 +104,31 @@ composerHost.hidden = true;
 const passageListHost = conversationHost.appendChild(document.createElement("div"));
 passageListHost.id = "zoom-passage-list";
 passageListHost.hidden = true;
+
+/*
+ * THE FOOT PINS (board 2B8-0), AND IT IS ONE ELEMENT HOLDING TWO.
+ *
+ * Same argument as the passage header directly above the turns: on a long thread the two things
+ * that must never leave the screen are what is being discussed and the way to answer it. The
+ * header holds the first; this holds the second -- the composer, and beneath it the row that says
+ * what is owed and offers Resolve.
+ *
+ * LAST CHILD, so `position: sticky; bottom: 0` has the whole of `#zoom-conversation` above it to
+ * stick through, exactly mirroring `#zoom-passage` being the first.
+ *
+ * TWO HOSTS INSIDE IT, NOT ONE. `conversation/composer.ts` and `conversation/foot.ts` each replace
+ * their own host's children; sharing one element would make each capable of destroying the other's
+ * -- and an unsent draft is what would be destroyed.
+ */
+const levelFootHost = conversationHost.appendChild(document.createElement("div"));
+levelFootHost.id = "zoom-level-foot";
+levelFootHost.hidden = true;
+const composerHost = levelFootHost.appendChild(document.createElement("div"));
+composerHost.id = "zoom-composer";
+composerHost.hidden = true;
+const footRowHost = levelFootHost.appendChild(document.createElement("div"));
+footRowHost.id = "zoom-foot-row";
+footRowHost.hidden = true;
 
 /**
  * SET ONLY ONCE `onRecordMounted` FIRES. `client.doc`/`client.files()` are how the conversation
@@ -122,6 +156,17 @@ const conversation = mountConversationPage({
   // at a different node -- `#t/<handle>` -- so it goes through the router like every other zoom-in
   // call rather than reaching into the conversation page a second way.
   open: (turn) => router.go({ kind: "turn", handle: turn }),
+  /*
+   * `Reply` ON A TURN CHANGED THE COMPOSER'S TARGET, and nothing else on this page knows yet.
+   *
+   * The same two statements `paint()` makes after a level change -- read the page's target, hand
+   * it to the chrome -- because it is the same fact arriving by a different route. Then the caret,
+   * which is what makes it one gesture rather than two.
+   */
+  answered: () => {
+    page.setComposerTarget(conversation.composerTarget());
+    page.focusComposer();
+  },
 });
 
 /*
@@ -155,7 +200,12 @@ const page = withZoomPage(createEditorMount, {
   footHost,
   seat,
   composerHost,
+  backHost,
+  footRowHost,
   go: (level) => router.go(level),
+  // ONE ACT, ONE CALL. The gutter's way back and Escape are the same thing (board 2B8-0), so the
+  // control is handed the router's own method rather than a second derivation of the parent level.
+  up: () => { router.up(); },
   /*
    * WHERE A CRUMB SEGMENT GOES, decided HERE rather than in the bar, from the level the address bar
    * already names. At Level 3 the trail is `[passage, turn]`, so index 0 is the conversation this
@@ -221,7 +271,18 @@ const page = withZoomPage(createEditorMount, {
    * patch over one caller. If a later level ever commits from somewhere else, it needs the same
    * treatment, and this comment is the reason why.
    */
-  onReplySent: () => { conversation.refresh(); conversation.scrollToLast(); },
+  /*
+   * A SENT REPLY FINISHES THE ACT IT ANSWERED. `clearAnswering` puts the composer back on whatever
+   * this level answers by default, so the NEXT thing typed is not filed into a branch the reader
+   * chose once, five minutes ago (see `conversation/mount.ts`'s own note). The target then has to
+   * be pushed, because a page-level target change is not a commit and nothing else announces it.
+   */
+  onReplySent: () => {
+    conversation.clearAnswering();
+    conversation.refresh();
+    page.setComposerTarget(conversation.composerTarget());
+    conversation.scrollToLast();
+  },
 });
 
 /*
@@ -237,6 +298,7 @@ const page = withZoomPage(createEditorMount, {
  */
 const hideLevels = (): void => {
   conversationHost.hidden = true;
+  levelFootHost.hidden = true;
   conversation.hide();
   passagePage.hide();
   page.setComposerTarget(null);
@@ -250,6 +312,7 @@ const hideLevels = (): void => {
  */
 const showNode = (enter: () => void): void => {
   conversationHost.hidden = false;
+  levelFootHost.hidden = false;
   passagePage.hide();
   enter();
   page.setComposerTarget(conversation.composerTarget());
@@ -260,6 +323,7 @@ const showNode = (enter: () => void): void => {
 // difference between this level and the one below it.
 const showPassage = (handle: string): void => {
   conversationHost.hidden = false;
+  levelFootHost.hidden = true;
   conversation.hide();
   passagePage.show(handle);
   page.setComposerTarget(null);
@@ -392,6 +456,14 @@ void bootShell(page.mount, {
     // shows it without requiring the reader to navigate again.
     const level = router.current();
     if (level.kind !== "document") paint(level);
+    /*
+     * NOW THERE IS SOMETHING TO SCROLL. The router remembers where each level of each record was
+     * left (levels.ts), and a record swap in this shell is a page load -- so coming back to a
+     * record means a brand-new router whose first paint happens against an empty column, where
+     * `scrollTo` clamps to zero. This is the moment the document exists, which is the earliest
+     * moment the remembered offset means anything.
+     */
+    router.restore();
   },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
 }).then((mounted) => { if (mounted === null) bootDidNotMount(); });

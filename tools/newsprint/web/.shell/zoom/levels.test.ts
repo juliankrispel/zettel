@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import {
-  createLevelRouter, depthOf, hashFor, levelForPassage, levelFromHash, type Level,
+  createLevelRouter, hashFor, levelForPassage, levelFromHash, type Level,
 } from "./levels.ts";
 
 const routers: { destroy(): void }[] = [];
 afterEach(() => {
   routers.splice(0).forEach((router) => router.destroy());
   history.replaceState(null, "", "/r/?as=cc%2Fzoom");
+  // Offsets outlive a router now -- they are in sessionStorage, keyed by record and level, so a
+  // later test would inherit an earlier one's position on the same address.
+  sessionStorage.clear();
 });
 
 /**
@@ -29,6 +32,12 @@ const harness = () => {
     addEventListener: window.addEventListener.bind(window),
     removeEventListener: window.removeEventListener.bind(window),
     dispatchEvent: window.dispatchEvent.bind(window),
+    // THE REAL ONE, not a stub. Offsets are stored per record and per level so that leaving a
+    // record and coming back restores where you were reading, and a record swap in this shell is
+    // a page load -- so the store has to be something that survives one. Handing the fake window
+    // the document's own sessionStorage is what lets a test build a SECOND router and read what
+    // the first one left, which is exactly the shape of that journey.
+    sessionStorage: window.sessionStorage,
   } as unknown as Window;
   const painted: Level[] = [];
   let top = 0;
@@ -52,8 +61,6 @@ test("a level round-trips through its hash, and an unreadable hash is the docume
   for (const level of levels) expect(levelFromHash(hashFor(level))).toEqual(level);
 
   expect(hashFor({ kind: "document" })).toBe("#");
-  expect(depthOf(levels[0]!)).toBe(0);
-  expect(depthOf(levels[3]!)).toBe(3);
 
   // Everything unrecognised reads as the document rather than throwing: a reader who lands on a
   // stale or hand-edited fragment must still be shown their text.
@@ -90,6 +97,83 @@ test("going down pushes history and coming back restores that level's scroll off
   expect(router.current()).toEqual({ kind: "document" });
   expect(scroll.get()).toBe(820);
   expect(painted.at(-1)).toEqual({ kind: "document" });
+});
+
+/*
+ * THE DISTINGUISHING CASE, AND IT IS THE ONLY ONE WORTH GATING.
+ *
+ * A fixture that opens ONE conversation and climbs back out is green under the old depth key and
+ * under the new identity key alike -- with a single sibling there is nothing for a shared slot to
+ * collide with, so it proves the map exists and nothing more. This one visits TWO conversations,
+ * which are both depth 2, and asserts they do not share a slot: A is left at 800 and B at 120,
+ * and climbing back into A must find 800. Under `Map<number, number>` keyed on depth, B's 120
+ * overwrote A's 800 and this reads 120.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting only "an offset was restored" passes under the
+ * defect (120 is an offset); asserting only that the second level starts at 0 passes too (`go`
+ * scrolls to 0 unconditionally). The assertion has to name WHICH offset came back, on the level
+ * that did NOT write the most recent one.
+ */
+test("two conversations are two levels, and neither restores the other's offset", () => {
+  const { router, scroll } = harness();
+
+  scroll.set(500);
+  router.go({ kind: "conversation", handle: "A.YWdlbnQ" });
+  expect(scroll.get()).toBe(0);
+  // Read A a long way down.
+  scroll.set(800);
+
+  router.go({ kind: "conversation", handle: "B.YWdlbnQ" });
+  expect(scroll.get()).toBe(0);
+  // ...and B only a little way.
+  scroll.set(120);
+
+  // Back into A. Its own offset, not the one B was left at.
+  expect(router.up()).toBe(true);
+  expect(router.current()).toEqual({ kind: "conversation", handle: "A.YWdlbnQ" });
+  expect(scroll.get(), "A must come back to where A was read to").toBe(800);
+
+  // ...and out to the document, which was never confused with either of them.
+  expect(router.up()).toBe(true);
+  expect(router.current()).toEqual({ kind: "document" });
+  expect(scroll.get()).toBe(500);
+});
+
+/*
+ * THE RECORD IS PART OF THE LEVEL'S IDENTITY, AND THE JOURNEY THAT PROVES IT SPANS A PAGE LOAD.
+ *
+ * Swapping records in this shell assigns a new URL, so the router that read record A is gone by
+ * the time the reader comes back to it -- which is why an in-memory map could never answer
+ * Julian's ask ("navigating back to a record ... the scroll position should be same as it was").
+ * Two routers, one storage, two pathnames: the second router on `/a/` sees what the first left,
+ * and the router on `/b/` at the SAME hash sees nothing at all.
+ *
+ * A WEAKER VERSION WOULD NOT CATCH IT. Asserting only that `/a/`'s second router restores 640
+ * passes with the pathname left out of the key entirely -- `/b/` would then restore 640 too, and
+ * a reader opening a record they have never scrolled would be thrown into the middle of it. The
+ * negative half is the half that pins the record into the key.
+ */
+test("each record keeps its own place, across the load a record swap really is", () => {
+  history.replaceState(null, "", "/a/?as=cc%2Fzoom");
+  const first = harness();
+  first.scroll.set(640);
+  // Leaving the level is what writes the offset; `go` is the ordinary way to leave one.
+  first.router.go({ kind: "conversation", handle: "42.YWdlbnQ" });
+  first.router.destroy();
+
+  // The reader comes back to record A -- a fresh document, a fresh router, the same address.
+  history.replaceState(null, "", "/a/?as=cc%2Fzoom");
+  const back = harness();
+  expect(back.scroll.get(), "nothing is restored until the content that scrolls exists").toBe(0);
+  back.router.restore();
+  expect(back.scroll.get(), "record A remembers where it was read to").toBe(640);
+  back.router.destroy();
+
+  // ...and record B, at the very same level address, has never been read at all.
+  history.replaceState(null, "", "/b/?as=cc%2Fzoom");
+  const other = harness();
+  other.router.restore();
+  expect(other.scroll.get(), "record B has its own entry, and it is empty").toBe(0);
 });
 
 // THE RULING'S MERGE GATE. W9: "Escape dismisses exactly one layer, innermost first, and does not

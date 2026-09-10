@@ -14,7 +14,9 @@ import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contr
 import type { EditorMountSession } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import type { Level } from "./levels.ts";
+import { backLabel, mountBack } from "./back.ts";
 import { mountComposer, type Composer, type ComposerTarget } from "./conversation/composer.ts";
+import { mountConversationFoot, type ConversationFoot } from "./conversation/foot.ts";
 import { createTimeLookup } from "./conversation/times.ts";
 import { paintConversations, paintOwedAnchors } from "./marks.ts";
 import { mountPassageDoor, type PassageDoor } from "./door.ts";
@@ -36,6 +38,14 @@ export interface ZoomPageOptions {
    * routing path invented just for the crumb.
    */
   readonly go: (level: Level) => void;
+  /**
+   * Climb one level -- `main.ts`'s `router.up()`, handed in rather than re-derived.
+   *
+   * The gutter's way back (board 2B8-0) is THE SAME ACT as Escape, so it must be the same call.
+   * A second route that computed the parent level itself would be a second idea of where "up" is,
+   * free to disagree with the one the keyboard uses.
+   */
+  readonly up: () => void;
   readonly title: () => string;
   /**
    * The reader activated crumb segment `index` of the trail last handed to `setTrail`. `main.ts`
@@ -65,6 +75,19 @@ export interface ZoomPageOptions {
    * `#zoom-convo-body` (the turns) and `#zoom-composer` (this), and only the body is ever replaced.
    */
   readonly composerHost: HTMLElement;
+  /**
+   * WHERE THE WAY BACK LIVES: the empty gutter left of the reading column, which is the space
+   * spec §3 retired the margin lane out of. Its own element, built by `main.ts` inside
+   * `#zoom-conversation` so that it is present at exactly the levels that have a parent, and a
+   * permanent sibling of the turns for the same reason the composer is one.
+   */
+  readonly backHost: HTMLElement;
+  /**
+   * The foot's second row -- what is owed, and Resolve (board 2B8-0). A sibling of
+   * `composerHost`, not a child: `conversation/foot.ts` and `conversation/composer.ts` own one
+   * element each and neither may replace the other's children.
+   */
+  readonly footRowHost: HTMLElement;
   /**
    * The composer sent a reply; `main.ts` wires this to `() => conversation.scrollToLast()`. A
    * conversation long enough to scroll would otherwise put the reply this seat just sent below
@@ -105,6 +128,11 @@ export interface ZoomPage {
    * composer is built one file away, inside the editor-mount closure where `session.alloc` lives.
    */
   setComposerTarget(target: ComposerTarget | null): void;
+  /**
+   * Put the caret in the composer. `main.ts` calls this when the reader activates `Reply` on a
+   * turn -- targeting a field the reader then has to click into is half a gesture.
+   */
+  focusComposer(): void;
   destroy(): void;
 }
 
@@ -162,6 +190,10 @@ export const withZoomPage = (
 
   const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
 
+  // NO EDITOR NEEDED, so it is built here with the rest of the page chrome rather than inside the
+  // mount closure: it navigates and never writes, exactly like the passage door.
+  const back = mountBack({ host: opts.backHost, up: opts.up });
+
   // `body[data-nav="open"]` IS THE CSS HOOK zoom.css reads to push `#zoom-frame` over (Task 5
   // Step 4). Driven by a MutationObserver on the sidebar's own `hidden` attribute -- the source
   // of truth sidebar.ts's `applyOpen()` already sets -- rather than by predicting the toggle from
@@ -193,6 +225,9 @@ export const withZoomPage = (
   // branch's composer could answer a TURN rather than a thread. The wider contract wins; the door
   // never read that field.
   let door: PassageDoor | null = null;
+  // Same shape and same reason as `composer` above: built inside `mount` because it writes (a
+  // resolve is a transaction, so it needs the session's allocator), read from `repaint`.
+  let convoFoot: ConversationFoot | null = null;
   // KEPT BY `opened(name, client)`, WHICH USED TO DISCARD IT (`(record, _client) => …`, I8 in the
   // conversation plan's ledger). The owed label's reason names WHEN this seat was named, and a
   // claimed time lives only in the transaction envelopes `client.files()` exposes.
@@ -231,7 +266,13 @@ export const withZoomPage = (
     // of `main.ts`'s paint() reaches a chrome setter and every chrome setter repaints.
     door?.refresh();
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
-    composer?.setThread(composerTarget, doc, composerTimes.of);
+    composer?.setThread(composerTarget);
+    // AFTER the composer, and reading the SAME doc and the same time lookup: the two halves of the
+    // foot are one row on screen and must never be one commit apart.
+    convoFoot?.render(composerTarget, doc, composerTimes.of);
+    // The way back names the crumb's parent segment, so it is derived from exactly what the bar
+    // was just handed -- one crumb, read twice, never computed twice.
+    back.render(backLabel(name, trail));
   };
 
   /*
@@ -300,6 +341,15 @@ export const withZoomPage = (
         onSent: () => opts.onReplySent?.(),
       });
       composer = composerInstance;
+      // THE SAME GUARD AGAIN, AND FOR THE SAME REASON: Resolve is a write.
+      const footInstance = session.alloc === undefined ? null : mountConversationFoot({
+        host: opts.footRowHost,
+        editor: () => editor,
+        alloc: session.alloc,
+        self: opts.seat,
+        onRefusal: callbacks.onRefusal,
+      });
+      convoFoot = footInstance;
 
       // The record changes under the reader as peers write; the chrome derives from the doc, so
       // it must repaint on every commit, not only on mount. The MOUNT repaint is a repaint and
@@ -318,11 +368,13 @@ export const withZoomPage = (
           passageDoor.destroy();
           float?.destroy();
           composerInstance?.destroy();
+          footInstance?.destroy();
         } finally {
           if (editor === made) {
             editor = null;
             host = null;
             composer = null;
+            convoFoot = null;
             door = null;
             sidebar.setEditor(null);
           }
@@ -337,9 +389,10 @@ export const withZoomPage = (
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
-    closed: () => { editor = null; host = null; composer = null; sidebar.setRecord(null); },
+    closed: () => { editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next) => { trail = next; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; repaint(); },
+    focusComposer: () => composer?.focus(),
     destroy: () => {
       navObserver.disconnect();
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click
@@ -348,6 +401,7 @@ export const withZoomPage = (
       // done against that node before topbar clears it out from under it; reversing this pairs a
       // node topbar has already discarded with a destroy that still expects to find it.
       sidebar.destroy();
+      back.destroy();
       foot.destroy();
       topbar.destroy();
     },

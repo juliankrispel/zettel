@@ -45,6 +45,19 @@ export interface ConversationModel {
   readonly replies: (handle: string) => number;
   /** Zoom into a turn. Called with the handle the door names. */
   readonly open: (handle: string) => void;
+  /**
+   * ANSWER THIS TURN -- the gesture that MAKES a branch (board 2B8-0).
+   *
+   * The record has held branch replies since 0.93.0 and `branch.ts` has read them since; the page
+   * could go DOWN into one ("N replies ›") and could not make one. This is the missing half: it
+   * points the composer at that turn, so the next thing sent is a member of its branch rather than
+   * another top-level turn.
+   *
+   * `null` at the HEAD of a branch, and only there: the composer is already answering that turn,
+   * so a control offering to do what the field beneath it is already doing would be a second name
+   * for the same state. Same reasoning as the head's missing "N replies ›" door.
+   */
+  readonly answer: ((handle: string) => void) | null;
   /** Level 3's head, or null at Level 2 where the passage header is the head instead. */
   readonly head: BranchHead | null;
 }
@@ -98,6 +111,27 @@ const buildRepliesDoor = (
   node.dataset["turn"] = handle;
   node.textContent = `${replyCountLabel(count)} ›`;
   node.addEventListener("click", () => open(handle));
+  return node;
+};
+
+/**
+ * "Reply" -- the act that makes a branch, beside the door that opens one.
+ *
+ * TWO VERBS ON ONE ROW, AND THEY MUST NOT READ AS ONE. "N replies ›" goes DOWN into a branch that
+ * exists; this MAKES one. Board 2B8-0 puts them side by side and keeps them apart the way this
+ * page keeps everything apart -- by hue, not by a container: the door is `--ink-muted` (it counts
+ * something), the act is `--identity` (it is a thing you do to a person's turn). The chevron is
+ * the door's own second tell.
+ */
+const buildReplyAction = (
+  doc: Document, handle: string, answer: (handle: string) => void,
+): HTMLElement => {
+  const node = doc.createElement("button");
+  node.type = "button";
+  node.className = "zoom-turn-reply";
+  node.dataset["turn"] = handle;
+  node.textContent = "Reply";
+  node.addEventListener("click", () => answer(handle));
   return node;
 };
 
@@ -165,11 +199,32 @@ const buildTurn = (
     article.append(time);
   }
 
+  /*
+   * THE ACTIONS ROW: the act first, then the door.
+   *
+   * ONE ELEMENT HOLDING BOTH, WHERE THE DOOR USED TO SIT DIRECTLY IN THE TURN'S GRID. Two grid
+   * items cannot share a row and stay flush-left without a third thing deciding the gap between
+   * them, and the gap IS the design here (14px, board 2B8-0) -- it is what keeps two verbs from
+   * reading as one control.
+   *
+   * A RETRACTED TURN GETS NEITHER. "retracted" is what the body says; answering a tombstone would
+   * be refused whole-write by `buildReplyRich` (comments.ts's reply-boundary check accepts one, in
+   * fact) but there is nothing there to answer, and the door has never been drawn onto nothing.
+   */
+  const replies = model.replies(reply.handle);
+  const answer = model.answer;
+  const actions: HTMLElement[] = [];
+  if (answer !== null && !reply.deleted) actions.push(buildReplyAction(doc, reply.handle, answer));
   // THE DOOR DOWN, AND ONLY WHEN THERE IS SOMETHING BEHIND IT. A turn nobody has answered gets no
   // row at all -- spec §3's three contracted forms are each "a door down", so a row that opened
   // onto nothing would be a fourth thing that merely looks like one.
-  const replies = model.replies(reply.handle);
-  if (replies > 0) article.append(buildRepliesDoor(doc, reply.handle, replies, model.open));
+  if (replies > 0) actions.push(buildRepliesDoor(doc, reply.handle, replies, model.open));
+  if (actions.length > 0) {
+    const row = doc.createElement("div");
+    row.className = "zoom-turn-actions";
+    row.append(...actions);
+    article.append(row);
+  }
 
   return article;
 };
@@ -186,7 +241,9 @@ const buildHead = (doc: Document, model: ConversationModel, head: BranchHead): H
   // identical hash, so it was a dead control saying the same thing as the rule 20px beneath it,
   // which already reads "2 replies · Today". A level shows its children; the head's children ARE
   // the page, so from here they are not behind a door at all.
-  const article = buildTurn(doc, head.turn, { ...model, replies: () => 0 }, head.date);
+  // NO DOOR AND NO REPLY ON THE HEAD. The door would open onto the page the reader is standing
+  // on; the Reply would target the composer at the turn the composer is already targeting.
+  const article = buildTurn(doc, head.turn, { ...model, replies: () => 0, answer: null }, head.date);
   article.dataset["head"] = "";
   return article;
 };

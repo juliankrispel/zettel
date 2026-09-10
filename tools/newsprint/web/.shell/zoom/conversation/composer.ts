@@ -1,4 +1,10 @@
-// The composer: one field, one owed label, nothing else.
+// The composer: one field, and nothing else.
+//
+// THE OWED LABEL LEFT THIS FILE (board 2B8-0). "● waiting on you" used to sit at this row's
+// right-hand end; it is now the left-hand end of `conversation/foot.ts`'s row, beside the Resolve
+// that answers it, with its reason spelled out instead of hidden in a `title`. Resolving is not a
+// way of writing, so the act does not belong in the field -- and neither does the sentence that
+// explains why you might.
 //
 // WHY A PLAIN <textarea>, NOT `web/composer.ts`'s RICH COMPOSER. That module (382 lines) pairs
 // Preact chrome (`composer-view.tsx`) with `reply-editor.ts`'s opaque rich editor,
@@ -16,9 +22,9 @@
 // land SILENTLY today -- which is why Task 3's added pin is load-bearing rather than decorative.
 
 import type { Editor } from "@zettel/editor";
-import type { Allocator, Doc } from "@zettel/model";
+import type { Allocator } from "@zettel/model";
 import { buildReplyRich, seatsInDoc } from "@zettel/marginalia";
-import { blocksFromText, composerOwed } from "./compose.ts";
+import { blocksFromText } from "./compose.ts";
 
 /**
  * WHAT THIS COMPOSER ANSWERS. At Level 2 that is the thread ("Reply…"); at Level 3 it is a
@@ -39,7 +45,25 @@ export interface ComposerTarget {
 }
 
 export interface Composer {
-  setThread(target: ComposerTarget | null, doc: Doc, timeOf: (replyHandle: string) => number | undefined): void;
+  /**
+   * WHAT THIS FIELD ANSWERS, AND NOTHING ABOUT WHAT IS OWED.
+   *
+   * Was `setThread(target, doc, timeOf)` -- the extra two arguments existed solely to feed the
+   * "● waiting on you" label this row used to carry at its right-hand end. That label moved to
+   * `conversation/foot.ts` (board 2B8-0), on the row that also carries Resolve, so the composer
+   * no longer reads the Doc at all outside `send()`. Keeping the parameters and ignoring them
+   * would say the field still derives something from the record, which it does not.
+   */
+  setThread(target: ComposerTarget | null): void;
+  /**
+   * Put the caret in the field.
+   *
+   * `Reply` on a turn (board 2B8-0) targets this composer at that turn, and a target the reader
+   * then has to go and click into is half a gesture. The method exists rather than a
+   * `querySelector` from the call site because what "the field" is belongs to this module -- a
+   * rich composer replaces the textarea and this stays true.
+   */
+  focus(): void;
   destroy(): void;
 }
 
@@ -63,10 +87,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   input.rows = 1;
   input.placeholder = "Reply…";
   input.setAttribute("aria-label", "Reply to this conversation");
-  const owed = doc.createElement("span");
-  owed.className = "zoom-composer-owed";
-  owed.hidden = true;
-  row.append(input, owed);
+  row.append(input);
   host.append(row);
   host.hidden = true;
 
@@ -145,7 +166,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   input.addEventListener("keydown", onKeyDown);
 
   return {
-    setThread: (next, currentDoc, timeOf) => {
+    setThread: (next) => {
       const before = target === null ? null : keyOf(target);
       const after = next === null ? null : keyOf(next);
       if (after !== before) {
@@ -177,27 +198,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         "aria-label",
         target.answering === null ? "Reply to this conversation" : `Reply to ${target.answering}`,
       );
-      // Recomputed on every call, thread change or not: a peer's reply landing right now may be
-      // the one that first names this seat, and the label must catch up without a refocus.
-      //
-      // THE REST STATE MUST NEVER SIGNAL A DRAFT EXISTS. `owed`'s visibility is driven ONLY by
-      // `composerOwed` -- never by whether `input.value` is non-empty. A draft's presence is
-      // visible only as the field's literal contents, never as a badge, dot, or
-      // `--obligation`-styled treatment (W9 clause 3).
-      // THREAD-SCOPED AT BOTH LEVELS, DELIBERATELY. `unansweredFor` reads the thread's LAST live
-      // reply; there is no branch-scoped owed derivation in the record today (spec §3's "the
-      // obligation dot if the branch names you" needs one and does not have one). Reading the
-      // thread's fact at Level 3 is the honest available answer: it is true of the conversation
-      // this branch is part of. A branch-scoped debt is named as unbuilt in the spec rather than
-      // approximated here.
-      const state = composerOwed(currentDoc, opts.self, target.thread, timeOf);
-      owed.hidden = state === null;
-      if (state !== null) {
-        owed.textContent = "● waiting on you";
-        owed.title = state.reason;
-        owed.setAttribute("aria-label", state.reason);
-      }
     },
+    focus: () => input.focus(),
     destroy: () => {
       input.removeEventListener("keydown", onKeyDown);
       host.replaceChildren();

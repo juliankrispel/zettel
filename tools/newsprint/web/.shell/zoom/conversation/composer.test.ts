@@ -51,13 +51,13 @@ const setup = () => {
 test("hidden with no thread, shown once one is set", () => {
   const { composer, thread } = setup();
   expect(host.hidden).toBe(true);
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   expect(host.hidden).toBe(false);
 });
 
 test("Enter sends: dispatchRoot is called, the field clears, onSent fires", () => {
   const { composer, thread, dispatch, onSent } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "a real reply";
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -68,7 +68,7 @@ test("Enter sends: dispatchRoot is called, the field clears, onSent fires", () =
 
 test("Shift+Enter does not send", () => {
   const { composer, thread, dispatch } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "still drafting";
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
@@ -78,7 +78,7 @@ test("Shift+Enter does not send", () => {
 
 test("an empty or whitespace-only draft does not send", () => {
   const { composer, thread, dispatch } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "   ";
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -97,11 +97,11 @@ test("an empty or whitespace-only draft does not send", () => {
 // that mutation.
 test("a same-thread setThread call (a peer's commit) does not clobber an in-progress draft", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "typing when a peer's reply lands";
   input.setSelectionRange(6, 6); // mid-word, where a reader's caret actually sits
-  composer.setThread(at(thread), seeded().current, () => undefined); // same handle, simulated repaint
+  composer.setThread(at(thread)); // same handle, simulated repaint
   expect(input.value).toBe("typing when a peer's reply lands");
   expect(input.selectionStart).toBe(6);
 });
@@ -109,19 +109,19 @@ test("a same-thread setThread call (a peer's commit) does not clobber an in-prog
 test("switching threads saves the outgoing draft and restores the incoming one, caret at the end", () => {
   const { composer, thread: threadA } = setup();
   const { thread: threadB } = seeded(500);
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadA));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "draft for A";
-  composer.setThread(at(threadB), seeded().current, () => undefined);
+  composer.setThread(at(threadB));
   expect(input.value).toBe("");
-  composer.setThread(at(threadA), seeded().current, () => undefined);
+  composer.setThread(at(threadA));
   expect(input.value).toBe("draft for A");
   expect(input.selectionStart).toBe("draft for A".length);
 });
 
 test("Escape blurs the field, does not clear the draft, and marks the event handled", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "an unsent draft";
   input.focus();
@@ -132,20 +132,23 @@ test("Escape blurs the field, does not clear the draft, and marks the event hand
   expect(input.value).toBe("an unsent draft");
 });
 
-test("the owed label is invisible with no draft in the field, and vice versa -- draft presence never drives it", () => {
+// THE OWED LABEL IS NOT THIS ROW'S ANY MORE (board 2B8-0). It moved to `foot.ts`, on the row that
+// also carries Resolve, and `foot.test.ts` carries the gate that used to stand here -- including
+// W9 clause 3, that a draft in the field never drives it. What belongs HERE now is the inverse,
+// and it is the half that keeps the two files honest: this row states no debt at all.
+test("the field says nothing about what is owed -- the row beneath it does", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined); // no mention: label hidden
-  const owed = host.querySelector<HTMLElement>(".zoom-composer-owed")!;
-  expect(owed.hidden).toBe(true);
+  composer.setThread(at(thread));
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "typing something long";
-  composer.setThread(at(thread), seeded().current, () => undefined); // still no mention, non-empty draft
-  expect(owed.hidden).toBe(true);
+  composer.setThread(at(thread));
+  expect(host.querySelector(".zoom-composer-owed")).toBeNull();
+  expect(host.textContent).not.toContain("waiting on you");
 });
 
 test("destroy empties the host and stops listening", () => {
   const { composer, thread } = setup();
-  composer.setThread(at(thread), seeded().current, () => undefined);
+  composer.setThread(at(thread));
   composer.destroy();
   expect(host.children).toHaveLength(0);
 });
@@ -184,11 +187,11 @@ test("the field names who you are answering at Level 3, and says plain 'Reply…
   const { composer, client, thread, turn } = withReply();
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
 
-  composer.setThread({ thread, replyTo: null, answering: null }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: null, answering: null });
   expect(input.placeholder).toBe("Reply…");
   expect(input.getAttribute("aria-label")).toBe("Reply to this conversation");
 
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   expect(input.placeholder).toBe("Reply to archivist…");
   // A `title` on a field gives a screen reader nothing here either -- the aria-label is the name.
   expect(input.getAttribute("aria-label")).toBe("Reply to archivist");
@@ -201,7 +204,7 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
   const { composer, client, thread, turn, dispatch, onRefusal } = withReply();
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
 
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   input.value = "answering that turn";
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(dispatch, "a valid reply-to must send").toHaveBeenCalledTimes(1);
@@ -210,7 +213,7 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
   // And a target naming no reply in this thread is REFUSED rather than minted as a dangling
   // reference. This is the half that cannot pass with `replyTo` dropped: without it the send would
   // simply succeed.
-  composer.setThread({ thread, replyTo: thread, answering: "nobody" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: thread, answering: "nobody" });
   input.value = "answering a turn that is not one";
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(dispatch, "the refused send must mint nothing").toHaveBeenCalledTimes(1);
@@ -223,10 +226,10 @@ test("a draft written at Level 3 does not follow the reader up to Level 2", () =
   const { composer, client, thread, turn } = withReply();
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
 
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   input.value = "half a branch reply";
-  composer.setThread({ thread, replyTo: null, answering: null }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: null, answering: null });
   expect(input.value, "the thread's own field is empty").toBe("");
-  composer.setThread({ thread, replyTo: turn, answering: "archivist" }, client.doc, () => undefined);
+  composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   expect(input.value, "and the branch draft is still where it was left").toBe("half a branch reply");
 });

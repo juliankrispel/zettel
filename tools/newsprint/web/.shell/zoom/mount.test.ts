@@ -54,7 +54,7 @@ const neverCalled: Parameters<typeof withZoomPage>[0] =
  * resolve against -- every test that needs real rows overrides it.
  */
 const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = {}) => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   Object.defineProperty(window, "innerWidth", { value: opts.width ?? 800, configurable: true });
   // `fetchDocuments` (documents.ts) expects the raw JSON body to be a plain ARRAY of
   // `ShelfDocument` -- the butler's own `GET /` shape -- not `{docs: [...]}`; `fetchShelfState`
@@ -71,7 +71,10 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = 
     footHost: document.getElementById("foot")!,
     seat: "julian",
     composerHost: document.getElementById("composer")!,
+    backHost: document.getElementById("back")!,
+    footRowHost: document.getElementById("footrow")!,
     go: () => {},
+    up: () => {},
     openTrail: () => {},
     title: () => "Test",
   });
@@ -175,7 +178,7 @@ test("openRecord(name) navigates to /<name>/zoom/ on this origin, encoding a seg
 // `subscribe` callback is the SAME one `mount.ts`'s wrapper registers internally, so invoking it
 // is exactly what a real remote commit does (`applyExternal` -> the mount's own subscribers).
 test("a reply that arrives after the conversation is open shows up without re-navigating", () => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
@@ -202,6 +205,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
     files: () => client.files(),
     self: "julian",
     open: () => {},
+    answered: () => {},
   });
   conversation.show(thread);
   expect(convoHost.textContent).not.toContain("added later");
@@ -277,7 +281,7 @@ const owedFixture = () => {
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
 const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void }) => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
@@ -301,7 +305,10 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
     footHost: document.getElementById("foot")!,
     seat: "julian",
     composerHost,
+    backHost: document.getElementById("back")!,
+    footRowHost: document.getElementById("footrow")!,
     go: () => {},
+    up: () => {},
     openTrail: () => {},
     title: () => "Test",
     onCommit: opts.onCommit,
@@ -353,11 +360,17 @@ test("opened(name, client) keeps the client: the owed label names a real claimed
   page.opened("notes/insulin", client);
   page.setComposerTarget({ thread, replyTo: null, answering: null });
 
-  const owed = composerHost.querySelector<HTMLElement>(".zoom-composer-owed")!;
+  // THE LABEL MOVED TO THE FOOT ROW (board 2B8-0), and it PRINTS its reason rather than hiding it
+  // in a `title`. The assertion is still the reason rather than the label's visibility, for the
+  // reason the comment above gives: with the client discarded the label still appears, reading
+  // "nik named you time unclaimed".
+  const footRow = document.getElementById("footrow")!;
+  const owed = footRow.querySelector<HTMLElement>(".zoom-foot-owed")!;
   expect(owed.hidden, "the last turn names this seat").toBe(false);
-  expect(owed.textContent).toBe("● waiting on you");
-  expect(owed.title).toBe("nik named you 2026-07-25");
-  expect(owed.title).not.toMatch(/time unclaimed/i);
+  expect(owed.textContent).toBe("waiting on you");
+  const reason = footRow.querySelector<HTMLElement>(".zoom-foot-reason")!;
+  expect(reason.textContent).toBe("· nik named you 2026-07-25");
+  expect(reason.textContent).not.toMatch(/time unclaimed/i);
 });
 
 test("a session with no allocator builds no composer at all, and setComposerTarget still cannot throw", () => {
