@@ -104,41 +104,124 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   const record = el("button", "zoom-crumb-record");
   record.type = "button";
   record.hidden = true;
-  const here = el("span", "zoom-crumb-here");
-  here.setAttribute("aria-current", "page");
-  crumb.append(navToggle, library, sep, record, here);
-  // EVERYTHING AFTER `record` IS REBUILT PER RENDER, and everything before it is not. The crumb's
-  // depth is now data (`model.trail`), so the separators and the intermediate segments cannot be
-  // static elements toggled by `hidden` -- but `#zoom-nav-toggle` sits at the head of this same
-  // element and belongs to `sidebar.ts`, which binds a listener to that exact node at mount. So
-  // the rebuild starts strictly after `record`, and the four fixed children keep their identity
-  // for the life of the bar.
-  const rebuildTail = (title: string, trail: readonly string[]): void => {
-    while (record.nextSibling !== null) crumb.removeChild(record.nextSibling);
-    // AT LEVEL 0 THE RECORD *IS* "HERE", so it is the `here` span that names it and the hidden
-    // `record` button that says nothing -- and the one fixed separator already between `library`
-    // and `record` is the only one the crumb needs. Every deeper level adds a separator PER
-    // SEGMENT, which is what "grows by one segment per level" costs in punctuation.
-    if (trail.length === 0) {
-      here.textContent = title;
-      crumb.append(here);
-      return;
+  // AT LEVEL 0 THE RECORD *IS* "HERE". This span names it there and nowhere else; below the
+  // document the record is the `record` door and "here" is the last trail segment's own node.
+  const titleHere = el("span", "zoom-crumb-here");
+  titleHere.setAttribute("aria-current", "page");
+  crumb.append(navToggle, library, sep, record, titleHere);
+
+  // EACH TRAIL SEGMENT IS ONE NODE FOR AS LONG AS IT IS ON THE CRUMB (0.104.0).
+  //
+  // This used to be `rebuildTail`: delete everything after `record`, rebuild from `trail`, on every
+  // render. That made per-segment motion impossible in both directions -- a segment leaving was
+  // already gone before anything could animate it, and a naive "entering" animation would fire on
+  // every segment every time, because every segment was always new. It is the passage aperture's
+  // lesson at the scale of a breadcrumb: a transition on a rebuilt copy has nothing to track.
+  //
+  // So segments are RECONCILED by position. One that persists keeps its node -- it does not
+  // re-enter -- and only changes role in place (a door when something sits below it, "here" when
+  // it is last). A new one at the end enters. One that is gone becomes a REMNANT: its original
+  // node, reclassed out of the crumb's vocabulary, inert and aria-hidden, left to animate out and
+  // then removed. Logically the crumb is correct the instant `render` returns -- clicks,
+  // `aria-current`, and every structural gate see the new trail at once -- and visually the
+  // departing segment still gets to leave.
+  interface Segment { readonly label: string; readonly wrap: HTMLElement; node: HTMLElement }
+  let segments: Segment[] = [];
+  let rendered = false;
+
+  const nodeFor = (label: string, index: number, last: boolean): HTMLElement => {
+    if (last) {
+      const here = el("span", "zoom-crumb-here");
+      here.setAttribute("aria-current", "page");
+      here.textContent = label;
+      return here;
     }
-    trail.forEach((label, index) => {
-      crumb.append(separator());
-      if (index === trail.length - 1) {
-        here.textContent = label;
-        crumb.append(here);
-        return;
+    // A PARENT SEGMENT IS A DOOR, and a door a keyboard can reach -- the same argument
+    // `passage-page.ts`'s row makes, and the reason this is a <button> and not a styled span.
+    const step = el("button", "zoom-crumb-step");
+    step.type = "button";
+    step.textContent = label;
+    step.addEventListener("click", () => opts.openTrail(index));
+    return step;
+  };
+
+  const retire = (segment: Segment): void => {
+    const { wrap } = segment;
+    // OUT OF FLOW, PINNED WHERE IT STOOD. A remnant left in the row still counts toward the row's
+    // height -- and a departing step is a <button>, 27.55px against the 24px the row settles at, so
+    // for the whole of its exit the top bar stood 3.55px taller. The bar is what the sticky passage
+    // slot hangs from, so every aperture moved with it: two e2e scenes caught the pinned document
+    // 4px off. A segment leaving must not move anything that is staying.
+    const at = wrap.getBoundingClientRect();
+    const row = crumb.getBoundingClientRect();
+    wrap.style.position = "absolute";
+    wrap.style.left = `${at.left - row.left}px`;
+    wrap.style.top = `${at.top - row.top}px`;
+    // OUT OF THE CRUMB'S VOCABULARY, SO NOTHING MISTAKES IT FOR A SEGMENT: not a separator a
+    // count would include, not a step a click could reach, not a "here" a reader would be told
+    // they are standing on.
+    for (const child of [...wrap.querySelectorAll<HTMLElement>("*"), wrap]) {
+      child.classList.remove("zoom-crumb-sep", "zoom-crumb-step", "zoom-crumb-here", "zoom-crumb-seg");
+      child.removeAttribute("aria-current");
+    }
+    wrap.classList.add("zoom-crumb-leaving");
+    wrap.setAttribute("aria-hidden", "true");
+    wrap.inert = true;
+    // `finished` resolves at the end and rejects on cancel, so a remnant is removed either way. A
+    // 0ms run (reduced motion) and an environment with no Web Animations both have nothing to
+    // wait for, and are removed at once rather than left standing.
+    const running = typeof wrap.getAnimations === "function" ? wrap.getAnimations() : [];
+    if (running.length === 0) { wrap.remove(); return; }
+    void Promise.allSettled(running.map((a) => a.finished)).then(() => wrap.remove());
+  };
+
+  const rebuildTail = (title: string, trail: readonly string[]): void => {
+    titleHere.textContent = title;
+    // HIDING IT IS NOT ENOUGH. Below the document the title lives in the `record` door, and a
+    // hidden span that still says `zoom-crumb-here` and `aria-current="page"` is a second claim to
+    // be the current page -- the first one in document order, so every `.zoom-crumb-here` query
+    // found the record's title instead of the segment the reader is actually on.
+    const atDocument = trail.length === 0;
+    titleHere.hidden = !atDocument;
+    titleHere.classList.toggle("zoom-crumb-here", atDocument);
+    if (atDocument) titleHere.setAttribute("aria-current", "page");
+    else titleHere.removeAttribute("aria-current");
+    const next: Segment[] = [];
+    const count = Math.max(segments.length, trail.length);
+    for (let index = 0; index < count; index += 1) {
+      const was = segments[index];
+      const label = trail[index];
+      const last = index === trail.length - 1;
+      if (label === undefined) { if (was !== undefined) retire(was); continue; }
+      if (was !== undefined && was.label === label) {
+        // SAME SEGMENT, POSSIBLY A NEW ROLE. The wrapper and its separator keep their identity, so
+        // nothing about this segment animates; only its inner node is swapped when it moves
+        // between being a door and being "here".
+        const wantsHere = last;
+        const isHere = was.node.classList.contains("zoom-crumb-here");
+        if (wantsHere !== isHere) {
+          const node = nodeFor(label, index, last);
+          was.node.replaceWith(node);
+          was.node = node;
+        }
+        next.push(was);
+        continue;
       }
-      // A PARENT SEGMENT IS A DOOR, and a door a keyboard can reach -- the same argument
-      // `passage-page.ts`'s row makes, and the reason this is a <button> and not a styled span.
-      const step = el("button", "zoom-crumb-step");
-      step.type = "button";
-      step.textContent = label;
-      step.addEventListener("click", () => opts.openTrail(index));
-      crumb.append(step);
-    });
+      if (was !== undefined) retire(was);
+      const wrap = el("span", "zoom-crumb-seg");
+      const node = nodeFor(label, index, last);
+      wrap.append(separator(), node);
+      // THE FIRST RENDER NEVER ANIMATES. A page opened straight onto `#t/...` has a three-segment
+      // crumb from the start, and fanning all three in would be a cascade announcing a journey
+      // the reader never took -- the same exclusion a conversation's turns have on first paint.
+      if (rendered) wrap.dataset["entering"] = "";
+      // In position order, ahead of any remnant still leaving at the tail.
+      const anchor = next[next.length - 1]?.wrap ?? titleHere;
+      anchor.after(wrap);
+      next.push({ label, wrap, node });
+    }
+    segments = next;
+    rendered = true;
   };
 
   const right = el("div", "zoom-bar-right");

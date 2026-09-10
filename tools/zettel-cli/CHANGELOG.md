@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.104.0
+
+- **Each breadcrumb segment enters or leaves on its own.** Zooming in adds one segment to the end of
+  the crumb, which comes in from the right after the level beneath it has arrived; climbing out
+  sends the last segment back out to the right before the page moves. Segments that did not change
+  stay exactly where they are. The crumb used to fade in as a whole block, re-announcing places the
+  reader had already been.
+- A segment on its way out no longer nudges the top bar. It is taken out of the row while it
+  leaves, so nothing that is staying moves.
+
 ## 0.103.0
 
 - **The passage's context is whole lines of its own paragraph.** The window used to be the passage's

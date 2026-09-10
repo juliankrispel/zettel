@@ -261,3 +261,53 @@ test("the top bar leaves nothing behind when destroyed", () => {
   bar.destroy();
   expect(host.childElementCount).toBe(0);
 });
+
+// ---- Per-segment motion (0.104.0) ----
+//
+// The crumb used to delete and rebuild every segment on every render. That made per-segment motion
+// impossible in both directions -- nothing could animate leaving because it was already gone, and
+// an arrival animation would have fired on every segment every time because every segment was new.
+// These pin the two identities that motion depends on. jsdom runs no animations, so what is gated
+// here is WHICH NODE is where; the motion itself is gated in motion.test.ts against a real browser.
+
+test("a segment that persists across a render keeps its node, so it cannot re-enter", () => {
+  const { host, bar } = setup();
+  bar.render(model({ trail: ["a discussed passage"] }));
+  const passage = host.querySelector(".zoom-crumb-seg")!;
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+  expect(host.querySelector(".zoom-crumb-seg"), "the same node, not a rebuilt twin").toBe(passage);
+  expect(passage.hasAttribute("data-entering"), "a segment that was already there does not enter").toBe(false);
+  const added = host.querySelectorAll(".zoom-crumb-seg")[1]!;
+  expect(added.hasAttribute("data-entering"), "only the new one enters").toBe(true);
+});
+
+test("a departing segment leaves as its ORIGINAL node, and is no longer part of the crumb", () => {
+  const { host, bar } = setup();
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+  const leaving = host.querySelectorAll(".zoom-crumb-seg")[1]!;
+  bar.render(model({ trail: ["a discussed passage"] }));
+  // jsdom has no Web Animations, so `retire` removes it at once -- which is exactly the reduced-motion
+  // path. What matters is that it is gone from the crumb's vocabulary the instant render returns.
+  expect(host.querySelectorAll(".zoom-crumb-step"), "no door survives the climb").toHaveLength(0);
+  expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("a discussed passage");
+  expect(leaving.classList.contains("zoom-crumb-seg"), "reclassed out of the crumb").toBe(false);
+  expect(leaving.getAttribute("aria-hidden"), "and hidden from assistive tech").toBe("true");
+});
+
+test("the first render never animates, so a deep link does not cascade its whole trail in", () => {
+  const { host, bar } = setup();
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+  expect(host.querySelectorAll(".zoom-crumb-seg[data-entering]")).toHaveLength(0);
+});
+
+test("a segment changing role between door and here keeps its wrapper and separator", () => {
+  const { host, bar } = setup();
+  bar.render(model({ trail: ["a discussed passage", "archivist, 3h ago"] }));
+  const wrap = host.querySelector(".zoom-crumb-seg")!;
+  const sep = wrap.querySelector(".zoom-crumb-sep")!;
+  expect(wrap.querySelector(".zoom-crumb-step"), "a door while something sits below it").not.toBeNull();
+  bar.render(model({ trail: ["a discussed passage"] }));
+  expect(host.querySelector(".zoom-crumb-seg"), "the same wrapper").toBe(wrap);
+  expect(wrap.querySelector(".zoom-crumb-sep"), "and the same separator").toBe(sep);
+  expect(wrap.querySelector(".zoom-crumb-here"), "now the page the reader is on").not.toBeNull();
+});
