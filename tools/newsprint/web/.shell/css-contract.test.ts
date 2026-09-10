@@ -827,8 +827,14 @@ test("the reading page's mark is a ground, and the underline it replaces is gone
   expect(rule("#editor .zthread[data-conversation][data-margin-owed]", zoomCss))
     .toMatch(/background:\s*color-mix\(in srgb, var\(--obligation\) calc\(12% \* \(1 - var\(--aperture-focus\)\)\), transparent\)/);
 
-  // THE FULL HUE WHILE THE DOOR IS UP OVER IT.
+  // THE FULL HUE WHILE THE DOOR IS UP OVER IT -- ON THE READING PAGE. Codex's 0.101.0 draft
+  // rewrote this to expect the window's colour-mix rule on THIS selector, which was the defect
+  // itself: the window's fade replaced Level 0's deepening instead of sitting beside it. The two
+  // are separate facts and are asserted separately.
   expect(rule("#editor .zthread[data-conversation][data-door-open]", zoomCss))
+    .toMatch(/background:\s*var\(--highlight\)/);
+  // AND ONLY INSIDE THE WINDOW does the raised passage's ground fade toward transparent.
+  expect(rule("#editor[data-aperture] .zthread[data-conversation][data-door-open]", zoomCss))
     .toMatch(/background:\s*color-mix\(in srgb, var\(--highlight\) calc\(100% \* \(1 - var\(--aperture-focus\)\)\), transparent\)/);
 });
 

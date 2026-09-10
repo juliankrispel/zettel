@@ -570,14 +570,14 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  */
 /* SCOPED TO THE WINDOW. The first version of this rule applied at Level 0 as well, where
  * `--aperture-focus` is 0 and the colour came out identical -- but serialized as
- * `color(srgb ...)` instead of the `rgba(...)` every other ground rule produces, because
+ * the srgb colour-function form instead of the legacy form every other ground rule produces, because
  * `color-mix` re-expresses its result. A gate comparing the reading-page ground caught it. The fade
  * to transparent is a fact about the zoomed state; Level 0's ground is not this rule's business. */
 #editor .zthread[data-conversation][data-door-open] { background: var(--highlight); }
 /* SCOPED TO THE WINDOW, AND ADDED BESIDE THE RULE ABOVE RATHER THAN IN PLACE OF IT. The first
  * version of this line REPLACED the Level 0 rule, which is two defects at once: at Level 0 it
- * re-expressed the ground through `color-mix` (same colour, serialized as `color(srgb ...)` rather
- * than `rgba(...)`), and scoping that version to the window then deleted Level 0's deepening
+ * re-expressed the ground through `color-mix` (same colour, but serialized in the srgb
+ * colour-function form rather than the legacy one every other ground uses), and scoping that version to the window then deleted Level 0's deepening
  * entirely -- the raised passage fell back to the resting 46.7% ground. Two gates caught the two
  * halves. The deepening belongs to the reading page; the fade to transparent belongs to the
  * window; they are separate rules because they are separate facts. */
