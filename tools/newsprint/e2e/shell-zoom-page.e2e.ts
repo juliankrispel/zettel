@@ -2403,3 +2403,136 @@ for (const [trigger, selector] of [["- ", "ul li"], ["1. ", "ol li"], ["> ", "bl
     } finally { await session.stop(); }
   });
 }
+
+for (const branch of ["thread", "open", "closed"] as const) {
+  test(`external reply reconciles connected turns in ${branch} conversation`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-reconcile-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      const prose = "A passage whose conversation stays put.";
+      append(session, prose);
+      const thread = comment(session, handleFor(session, prose), "Opening question.");
+      const root = replyHandleFor(session, "Opening question.");
+      replyToTurn(session, "nik", root, "Existing branch answer.");
+      replyAs(session, "nik", thread, "Existing top-level answer.");
+      await zoomReady(page, session);
+      await clickDoor(page);
+      if (branch === "open") await page.locator(".zoom-turn-replies").click();
+      await settled(page);
+      const field = page.locator(".zoom-composer-input");
+      await field.click();
+      await page.keyboard.type("Draft stays here");
+      const probe = await page.evaluateHandle(() => {
+        const host = document.getElementById("zoom-convo-body")!;
+        const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+        const ink = turns.map((turn) => turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild!);
+        const selection = window.getSelection()!;
+        selection.setBaseAndExtent(ink[0]!, 0, ink[0]!, 7);
+        const removed: Node[] = [];
+        const observer = new MutationObserver((records) => {
+          for (const record of records) removed.push(...record.removedNodes);
+        });
+        observer.observe(host, { childList: true, subtree: true });
+        return { host, turns, ink, removed, observer, y: scrollY };
+      });
+      if (branch === "thread") replyAs(session, "archivist", thread, "External arrival.");
+      else replyToTurn(session, "archivist", root, "External arrival.");
+      if (branch === "closed") await expect(page.locator(".zoom-turn-replies")).toHaveText("2 replies ›");
+      else await expect(page.locator("#zoom-convo-body")).toContainText("External arrival.");
+      const result = await probe.evaluate((p) => ({
+        same: p.turns.every((turn, i) => turn.isConnected && turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild === p.ink[i]),
+        detached: p.turns.some((turn) => p.removed.includes(turn)) || p.ink.some((ink) => p.removed.some((node) => node.contains(ink))),
+        selection: window.getSelection()!.toString(),
+        arrived: [...p.host.querySelectorAll("[data-arrived]")].map((turn) => turn.textContent),
+        scroll: scrollY - p.y,
+      }));
+      expect(result.same).toBe(true);
+      expect(result.detached, "reusing an object after disconnecting it still resets selection and motion").toBe(false);
+      expect(result.selection).toBe("Opening");
+      expect(result.arrived).toHaveLength(branch === "closed" ? 0 : 1);
+      if (branch !== "closed") expect(result.arrived[0]).toContain("External arrival.");
+      expect(result.scroll).toBe(0);
+      await expect(field).toHaveText("Draft stays here");
+      if (branch === "open") await expect(page).toHaveURL(/#t\//);
+      await probe.evaluate((p) => p.observer.disconnect());
+      await probe.dispose();
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}
+
+test("reply placeholder disappears for empty list items and returns for one empty paragraph", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-placeholder-", seat: "agent" });
+  try {
+    const prose = "A passage for the placeholder.";
+    append(session, prose);
+    comment(session, handleFor(session, prose), "Question.");
+    await zoomReady(page, session);
+    await clickDoor(page);
+    const field = page.locator(".zoom-composer-input");
+    const placeholder = () => field.evaluate((el) => getComputedStyle(el, "::before").content);
+    await expect.poll(placeholder).toBe('"Reply…"');
+    await field.click();
+    await page.keyboard.type("- ", { delay: 20 });
+    await expect(field.locator("ul li")).toHaveCount(1);
+    await expect.poll(placeholder).toBe("none");
+    await field.press("Enter");
+    await expect(field.locator("ul li")).toHaveCount(0);
+    await expect.poll(placeholder).toBe('"Reply…"');
+  } finally { await session.stop(); }
+});
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`conversation aperture scroll sweep has no overlap or jump (${reducedMotion})`, async ({ page }, info) => {
+    const session = await startSession({ prefix: "zoom-scroll-sweep-", seat: "agent" });
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion });
+      const prose = "Insulin is a peptide hormone produced by the beta cells of the pancreas. ".repeat(5);
+      append(session, prose);
+      const thread = comment(session, handleFor(session, prose.slice(0, 40)), "First turn. " + "A long discussion of this passage. ".repeat(15));
+      replyAs(session, "nik", thread, Array.from({ length: 12 }, (_, i) => `Turn ${i}. ` + "More discussion to fill the conversation. ".repeat(12)).join("\n---\n"));
+      await zoomReady(page, session);
+      await clickDoor(page);
+      await settled(page);
+      const rows = await page.evaluate(async () => {
+        const head = document.querySelector<HTMLElement>(".zoom-convo-head")!;
+        const editor = document.getElementById("editor")!;
+        const first = document.querySelector<HTMLElement>("#zoom-convo-body .zoom-turn")!;
+        const frame = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        const max = document.documentElement.scrollHeight - innerHeight;
+        const positions = [...new Set([0, 30, 60, 90, 120, 160, 220, 300, 450, 650, 900, max / 2, max].map(Math.round))].sort((a, b) => a - b);
+        const rows = [];
+        for (const requested of [...positions, ...positions.toReversed()]) {
+          scrollTo(0, requested);
+          await frame();
+          const y = scrollY;
+          await frame();
+          const box = editor.getBoundingClientRect();
+          const [top, , bottom] = getComputedStyle(editor).clipPath.match(/-?[\d.]+(?=px)/g)!.map(Number);
+          const slot = head.getBoundingClientRect();
+          const turn = first.getBoundingClientRect();
+          const clip = { top: box.top + top!, bottom: box.bottom - bottom! };
+          // Hit testing the aperture's band must see the opaque passage ground, never turn ink.
+          const overlaps = [...document.querySelectorAll<HTMLElement>("#zoom-convo-body .zoom-turn-body")].some((body) => {
+            const b = body.getBoundingClientRect();
+            const lo = Math.max(b.top, clip.top), hi = Math.min(b.bottom, clip.bottom);
+            return hi > lo && body.contains(document.elementFromPoint(b.left + b.width / 2, (lo + hi) / 2));
+          });
+          rows.push({ requested, y, jump: scrollY - y, clip, slot: { top: slot.top, bottom: slot.bottom }, first: { top: turn.top, bottom: turn.bottom }, overlaps, height: document.documentElement.scrollHeight });
+        }
+        return rows;
+      });
+      await info.attach("geometry-sweep.json", { body: JSON.stringify(rows, null, 2), contentType: "application/json" });
+      expect(Math.max(...rows.map((row) => row.y))).toBeGreaterThan(1000);
+      for (const row of rows) {
+        expect.soft(row.y, JSON.stringify(row)).toBeCloseTo(row.requested, 0);
+        expect.soft(row.jump, JSON.stringify(row)).toBe(0);
+        expect.soft(row.clip.top, JSON.stringify(row)).toBeCloseTo(row.slot.top, 0);
+        expect.soft(row.clip.bottom, JSON.stringify(row)).toBeCloseTo(row.slot.bottom, 0);
+        expect.soft(row.overlaps, JSON.stringify(row)).toBe(false);
+      }
+      expect(new Set(rows.map((row) => row.height)).size, "scrolling must not change the layout height").toBe(1);
+    } finally { await session.stop(); }
+  });
+}

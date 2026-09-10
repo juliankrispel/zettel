@@ -553,3 +553,22 @@ test("the second turn renders H1-H3 and an asset figure, and reports missing byt
   expect(second.querySelector<HTMLElement>(".reply-image-error")!.hidden).toBe(false);
   expect(second.textContent).toContain(`Image unavailable: ${asset}`);
 });
+
+test("a refresh never detaches surviving turns or their selected ink", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const first = turn("nik", "Original words");
+  renderConversation(host, model([first]));
+  const article = host.querySelector(".zoom-turn")!;
+  const ink = article.querySelector(".zoom-turn-body")!.firstChild!.firstChild!;
+  window.getSelection()!.setBaseAndExtent(ink, 0, ink, 8);
+  const observer = new MutationObserver(() => {});
+  observer.observe(host, { childList: true, subtree: true });
+  renderConversation(host, model([first, turn("archivist", "New answer")], "julian", { replies: () => 1 }));
+  expect(host.querySelector(".zoom-turn")).toBe(article);
+  expect(observer.takeRecords().flatMap((record) => [...record.removedNodes]).some((node) => node === article || node.contains(ink))).toBe(false);
+  expect(window.getSelection()!.toString()).toBe("Original");
+  expect(article.querySelector(".zoom-turn-replies")!.textContent).toBe("1 reply ›");
+  expect(host.querySelectorAll("[data-arrived]")).toHaveLength(1);
+  observer.disconnect();
+  host.remove();
+});

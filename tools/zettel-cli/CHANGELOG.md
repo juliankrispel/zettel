@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.109.1
+
+- Reading-page conversations now update turns in place when replies arrive, preserving existing
+  text nodes, selections and focused controls, including open and closed branches.
+- The reading-page reply placeholder now appears only for a single empty paragraph, so it no
+  longer overlays empty list items or other structured drafts.
+
 ## 0.109.0
 
 - **Every way into a record now opens the reading page.** The front door's record list, its jump

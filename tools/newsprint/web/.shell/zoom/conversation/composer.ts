@@ -195,7 +195,9 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   // ---- painting -----------------------------------------------------------------------------
 
   const paintEmpty = (): void => {
-    field.dataset["empty"] = String(draftIsEmpty(blocksFromDraft(draft.doc, [])));
+    const blocks = blocksFromDraft(draft.doc, []);
+    field.dataset["empty"] = String(blocks.length === 1 && blocks[0]!.kind === "paragraph"
+      && blocks[0]!.text === "" && draftIsEmpty(blocks));
   };
 
   const afterInput = (): void => {
