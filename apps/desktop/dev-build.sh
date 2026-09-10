@@ -5,6 +5,9 @@ cargo build --locked
 bundle=target/Colophon.app
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp target/debug/colophon-desktop "$bundle/Contents/MacOS/Colophon"
+cp target/debug/node "$bundle/Contents/MacOS/node"
+rm -rf "$bundle/Contents/Resources/zettel-dist"
+cp -R sidecar/dist "$bundle/Contents/Resources/zettel-dist"
 cp icons/icon.png "$bundle/Contents/Resources/icon.png"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -15,7 +18,7 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>app.colophon.desktop</string>
 <key>CFBundleExecutable</key><string>Colophon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

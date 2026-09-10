@@ -335,14 +335,13 @@ dependencies = [
 
 [[package]]
 name = "colophon-desktop"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "plist",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

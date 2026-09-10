@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (development)
+
+- Carry Node and the complete butler distribution inside the app. Attach to a live dev host;
+  otherwise start the bundled pair without Node or zettel on PATH or a launchd recipe. Missing
+  sidecar files refuse with their paths. Owner Quit always confirms before stopping its child.
+
 ## 0.1.2 (development)
 
 - Accept protocol 6 hosts with sealed-record readings, while retaining protocol 5 compatibility.

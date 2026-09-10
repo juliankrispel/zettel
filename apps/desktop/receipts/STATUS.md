@@ -120,3 +120,63 @@ session's temporary environment was not available to reconstruct. The restored s
 original production launchd recipe; it does not claim to resurrect that separate test session.
 
 No merge, signing/notarisation, publication, deployment, credential storage, or live-record edits.
+
+
+# Row 95 — bundled butler, 2026-09-10
+
+**The bundled runtime reaches the front door with a preconfigured library.** The butler exits 1
+with “no folders are configured, so there is nothing to serve” when the profile has no roots, and
+the app never grants a folder on its own: the coordinator ruled (2026-09-10) that the truly fresh
+profile is row 96's receipt — the first-run sheet writes the seat and the folder BEFORE the spawn —
+and that row 95 owns the runtime travelling. The real-bundle gate therefore seeds an empty library
+into its isolated home's `roots.json` the way that sheet will, births one record through the
+BUNDLED CLI, and reads both the front door and that record's served shell bundle from the child.
+
+Prepared against `25ae2f80` on `codex/butler-sidecar`, macOS 26.3 (25D125), aarch64.
+Desktop version 0.2.0. The implementing session could not write the worktree's Git index (it
+lives under the primary checkout's `.git/worktrees/`), so the coordinator committed the prepared
+tree verbatim as `feat(desktop): carry Node and the butler as a bundled sidecar (0.2.0)` and
+then seeded the real-bundle gate as described above.
+
+Node source: `/Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node`, copied after version,
+architecture and system-dylib checks. SHA256:
+`5c899797c4eb8f1db5563eea56538342ddb3e9276ee1b04a5a1f0f1023d2b011`.
+All generated CLI/assets and Node binaries stay ignored. Workspace package realpaths used by
+the CLI build were checked inside this worktree. No tracked CLI or Newsprint files changed.
+
+| Command (desktop cwd unless stated) | Result |
+|---|---|
+| `cargo test --manifest-path apps/desktop/Cargo.toml sidecar -- --nocapture` (root, before implementation) | 0 pass, 1 fail: missing runtime error did not name its path |
+| `cargo test --manifest-path apps/desktop/Cargo.toml spawned_argv_is_the_bundled_pair -- --nocapture` (root, before implementation) | 0 pass, 1 fail: old fixture argv, not bundled pair |
+| `./apps/desktop/sidecar/build.sh` (root) | 1 successful build; complete dist and host runtime copied |
+| `cargo test --manifest-path apps/desktop/Cargo.toml` (root, first migration run) | 11 pass, 1 fail: fake shell added SHLVL |
+| Same command (second migration run) | 11 pass, 1 fail, 1 ignored: unsetting SHLVL still left shell-added value |
+| `cargo test` (final) | **12 pass, 0 fail, 1 ignored**, including all previous ownership gates |
+| `cargo build --locked` | 1 pass, 0 fail |
+| `cargo clippy --all-targets -- -D warnings` | 1 pass, 0 fail; 0 warnings |
+| `cargo fmt --check` | 1 pass, 0 fail |
+| `./apps/desktop/dev-build.sh` (root) | 1 pass, 0 fail; includes `cargo build --locked` |
+| `cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture` (as prepared, empty profile) | **0 pass, 1 fail**: bundled process exits before readiness with no configured roots |
+| Same gate after seeding `roots.json` + one record via the bundled CLI (coordinator, same day) | **1 pass, 0 fail**: child is `Contents/MacOS/node Contents/Resources/zettel-dist/zettel.js serve --no-browser` (ps, pid + ppid); front door HTTP 200; `/probe/dist/bundle.js` HTTP 200; child reaped |
+| `git diff --check` (root) | Pass; no whitespace errors |
+| Cross-check with row 101 (coordinator): `signing/sign.sh --adhoc target/Colophon.app` from `codex/signing`, then the seeded real-bundle gate against the SIGNED app | sign: verified, `node` carries `allow-jit` + `allow-unsigned-executable-memory`; gate **1 pass, 0 fail** — the bundled Node runs under the hardened runtime with those entitlements |
+| `cargo build --locked` with `sidecar/node-*` absent (coordinator probe) | Finishes; tauri-build warns `resource path sidecar/node-aarch64-apple-darwin doesn't exist`. A plain build/test needs no sidecar; the dev `.app` and the ignored gate do |
+
+Raw outputs: `row95/`. The optional test uses the actual dev `.app`'s Node/JS pair, cwd `/`,
+only HOME/PATH/TMPDIR/USER, a temporary home and an isolated port. It does not create a record.
+Its startup log names `Contents/MacOS/node` and `Contents/Resources/zettel-dist/zettel.js`.
+As prepared this proved invocation only; the seeded run proves the front door and the served
+shell bundle from the bundled child, and is not GUI readiness. The child exited and was reaped.
+The fixture-only SHLVL defect was fixed by removing shell-added PWD/SHLVL via `env` before exec.
+
+Live port check found Julian's host PID **37271** on 9388 before and after; it was not stopped.
+No app GUI launch/owned GUI receipt was attempted against that live library. Per the brief,
+spawn verification used the isolated Rust controller instead. `ps` was denied by the implementing
+session's sandbox; the coordinator's seeded run of the real-bundle gate captured the child's `ps`
+line (see the table).
+
+Not run: second-machine fresh-Mac receipt, Tauri CLI v2 packaging, signing/notarisation/DMG,
+new tray screenshots or owner/second-instance GUI Quit receipts. Existing 2026-09-07 receipts
+remain historical; the loaded-launchd owner warning exception is superseded by unconditional
+owner confirmation. The second Mac and GUI checks belong to coordinator/owner follow-up.
+`bundle.active` stays false; only `externalBin` and the dist resource map were added.

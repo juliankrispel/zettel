@@ -1,0 +1,9 @@
+2026-09-10, before implementation and again after verification:
+lsof -nP -iTCP:9388 -sTCP:LISTEN
+node PID 37271, juliankrispel, TCP 127.0.0.1:9388 (LISTEN)
+No signal sent to this host.
+
+ps -p 37271 -o pid=,ppid=,command=
+FAILED: zsh: operation not permitted: ps (exit 127).
+The real-sidecar gate exited before its ps step because no roots were configured.
+No ps evidence is claimed.
