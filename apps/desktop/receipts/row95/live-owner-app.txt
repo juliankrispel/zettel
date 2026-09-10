@@ -1,0 +1,23 @@
+identity latency_ms=0 result=failed
+spawn argv=["/Users/juliankrispel/projects/zettel/apps/desktop/target/Colophon.app/Contents/MacOS/node", "/Users/juliankrispel/projects/zettel/apps/desktop/target/Colophon.app/Contents/Resources/zettel-dist/zettel.js", "serve", "--no-browser"] cwd=/ env_keys=["HOME", "PATH", "TMPDIR", "USER"]
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=70 result=ok
+ownership=owner
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=154 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=485 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=84 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=78 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=82 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=86 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=69 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=71 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=72 result=ok

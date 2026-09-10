@@ -1,0 +1,17 @@
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=102 result=ok
+ownership=attached
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=660 result=ok
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=385 result=ok
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=86 result=ok
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=96 result=ok
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=80 result=ok
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=77 result=ok
+identity pid=37271 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=70 result=ok

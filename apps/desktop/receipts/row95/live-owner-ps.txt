@@ -1,0 +1,29 @@
+# Row 95 live Owner receipt — Thu 10 Sep 2026 11:36:24 BST — main d0c92416 — macOS 26.3 arm64
+## app log
+identity latency_ms=0 result=failed
+spawn argv=["/Users/juliankrispel/projects/zettel/apps/desktop/target/Colophon.app/Contents/MacOS/node", "/Users/juliankrispel/projects/zettel/apps/desktop/target/Colophon.app/Contents/Resources/zettel-dist/zettel.js", "serve", "--no-browser"] cwd=/ env_keys=["HOME", "PATH", "TMPDIR", "USER"]
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=70 result=ok
+ownership=owner
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=154 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=485 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=84 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=78 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=82 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=86 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=69 result=ok
+identity pid=53678 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=71 result=ok
+## ps
+53676     1 apps/desktop/target/Colophon.app/Contents/MacOS/Colophon
+53678 53676 /Users/juliankrispel/projects/zettel/apps/desktop/target/Colophon.app/Contents/MacOS/node /Users/juliankrispel/projects/zettel/apps/desktop/target/Colophon.app/Contents/Resources/zettel-dist/zettel.js serve --no-browser
+## 9388
+node    53678 juliankrispel   12u  IPv4 0xccac84afa20edd3f      0t0  TCP 127.0.0.1:9388 (LISTEN)
+## front door: first hit after spawn timed out at 3s (43-record listing warm-up); retry 200 in 0.106s; record page 200 in 0.0008s
