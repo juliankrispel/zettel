@@ -246,24 +246,44 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
  * =============================================================================================
  */
 
-/** The turns currently on screen, read off the DOM this render is about to replace. */
-const handlesIn = (host: HTMLElement): ReadonlySet<string> =>
-  new Set([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
-    .map((turn) => turn.dataset["handle"] ?? ""));
+/** What a rendered page is, for the one purpose of asking whether the next one is the same page. */
+interface Showing {
+  /** Every turn's handle, the head's included. */
+  readonly handles: ReadonlySet<string>;
+  /** The head's handle at Level 3; `null` at Level 2, where the passage header is the head. */
+  readonly head: string | null;
+}
+
+const showingOf = (turns: readonly HTMLElement[]): Showing => ({
+  handles: new Set(turns.map((turn) => turn.dataset["handle"]).filter((h) => h !== undefined)),
+  head: turns.find((turn) => turn.dataset["head"] !== undefined)?.dataset["handle"] ?? null,
+});
+
+/** The page currently on screen, read off the DOM this render is about to replace. */
+const onScreenIn = (host: HTMLElement): Showing =>
+  showingOf([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]);
 
 /**
  * Stamp `data-arrived` on the turns that are genuinely arriving into a page the reader already
  * has open. Called before insertion, so the CSS animation begins with the element's first frame.
  */
-const markArrivals = (onScreen: ReadonlySet<string>, built: readonly HTMLElement[]): void => {
-  // Exclusion 2 (`size > 0`) and exclusion 3 (`every`) are one clause, because they are one idea:
-  // this render continues what is on screen only if it still contains all of it.
-  const nowShowing = new Set(built.map((el) => el.dataset["handle"]).filter((h) => h !== undefined));
-  const continues = onScreen.size > 0 && [...onScreen].every((handle) => nowShowing.has(handle));
+const markArrivals = (onScreen: Showing, built: readonly HTMLElement[]): void => {
+  const next = showingOf(built);
+  // Exclusions 2 and 3 are one clause, because they are one idea: this render continues what is on
+  // screen only if it is the same page and still contains all of it.
+  //
+  // THE HEAD IS PART OF "THE SAME PAGE", AND THE SUBSET TEST ALONE DOES NOT COVER IT. Zooming from
+  // a conversation with exactly ONE top-level turn into that turn's branch passes the subset test
+  // -- the one turn on screen is still on screen, as the head -- so every reply beneath it would
+  // arrive as if it had just been said. Comparing the head as well is what makes exclusion 3 hold
+  // at every width of conversation instead of only at the wide ones a test happens to use.
+  const continues = onScreen.head === next.head
+    && onScreen.handles.size > 0
+    && [...onScreen.handles].every((handle) => next.handles.has(handle));
   if (!continues) return;
   for (const turn of built) {
     const handle = turn.dataset["handle"];
-    if (handle === undefined || onScreen.has(handle)) continue;
+    if (handle === undefined || onScreen.handles.has(handle)) continue;
     // Exclusion 1, read off the SAME hook the page's own CSS uses for "this one is yours"
     // (`.zoom-turn:has(.zoom-disc-you)`, zoom.css) rather than re-deriving it from a seat string.
     // `discKindFor` is the one rule for that comparison and `buildDisc` has already applied it;
@@ -286,8 +306,8 @@ const markArrivals = (onScreen: ReadonlySet<string>, built: readonly HTMLElement
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
   const doc = host.ownerDocument;
   // READ BEFORE BUILDING. This repaints the whole page on every commit, so the DOM about to be
-  // replaced is the only place the reader's current screen is written down -- see `arrivalsIn`.
-  const onScreen = handlesIn(host);
+  // replaced is the only place the reader's current screen is written down -- see `markArrivals`.
+  const onScreen = onScreenIn(host);
   const turns = model.turns.flatMap((turn) => {
     const built = buildTurn(doc, turn, model);
     return turn.dayLabel === undefined ? [built] : [buildDayRule(doc, turn.dayLabel), built];

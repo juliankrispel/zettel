@@ -1109,7 +1109,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   transition: opacity var(--tint) var(--ease), display var(--tint) allow-discrete;
 }
 
-/* .zoom-door[hidden] { opacity: 0; } */
+.zoom-door[hidden] { opacity: 0; }
 
 @starting-style {
   .zoom-door:not([hidden]) { opacity: 0; }

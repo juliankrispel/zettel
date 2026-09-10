@@ -400,3 +400,32 @@ test("a branch's first reply arrives, and the head it arrives under does not", (
   }));
   expect(arrived(host)).toEqual(["first"]);
 });
+
+// THE NARROW CONVERSATION, WHICH THE SUBSET RULE ALONE GETS WRONG. Exclusion 3 above is tested on a
+// two-turn page, where zooming into a branch swaps BOTH turns out and the subset test does the work
+// by itself. On a conversation with exactly ONE top-level turn it does not: that turn is still on
+// screen after the zoom -- as the head -- so "everything that was here is still here" is satisfied
+// and every reply in the branch would animate in as if it had just been said. The head is part of
+// which page this is, so it is compared as well.
+test("zooming into the only turn of a conversation cascades nothing either", () => {
+  const host = document.createElement("div");
+  const only = at("archivist", "the only turn");
+  renderConversation(host, model([only]));
+  renderConversation(host, model([at("nik", "p"), at("julian", "q")], "julian", {
+    head: { turn: only, date: "Today", rule: "2 replies · Today" },
+  }));
+  expect(arrived(host)).toEqual([]);
+});
+
+// And the way back out. Escape from a branch puts the conversation's OTHER top-level turns back on
+// screen, and every one of them is new to the host -- so without exclusion 3 climbing out of a
+// branch would replay the whole conversation at the reader, one animation per turn.
+test("climbing back out of a branch cascades nothing", () => {
+  const host = document.createElement("div");
+  const answered = at("archivist", "the answered turn");
+  renderConversation(host, model([at("nik", "p")], "julian", {
+    head: { turn: answered, date: "Today", rule: "1 reply · Today" },
+  }));
+  renderConversation(host, model([answered, at("nik", "sibling"), at("archivist", "another")]));
+  expect(arrived(host)).toEqual([]);
+});
