@@ -1191,3 +1191,126 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
 }
+
+/* =============================================================================================
+ * ===== MOTION (spec §11, board 2DQ-0) — ONE BLOCK, ON PURPOSE ================================
+ * =============================================================================================
+ *
+ * Every animated rule this page has lives between this banner and the end of the file, rather than
+ * beside the rule it moves. Two reasons, and the second is the durable one:
+ *
+ *   - §11 rules a CLOSED vocabulary: "Five transitions, three duration tokens and one easing.
+ *     Nothing else in the shell animates … a sixth transition is a spec change, not an
+ *     implementation detail." A vocabulary you can count is one you can keep. Scattered through
+ *     900 lines of dress, a sixth transition is an edit nobody reviews; gathered here, it is a
+ *     line someone has to add to a list that says how long the list is.
+ *   - Nothing here re-states an end state. Every rule below animates toward a value some rule
+ *     ABOVE already declares, which is what makes `prefers-reduced-motion` a one-line collapse in
+ *     tokens.css instead of a second copy of the design.
+ *
+ * WHAT IS NOT HERE: `--travel`, the passage moving between levels. The token is minted (tokens.css)
+ * and the spec describes the move, but the move itself belongs to `zoom/mount.ts` and
+ * `zoom/levels.ts` and is deliberately not attempted here.
+ * ---------------------------------------------------------------------------------------------
+ */
+
+/*
+ * A TURN ARRIVING — `--settle`. "A turn that arrives while you are reading must not move what you
+ * are reading. Every existing turn keeps its exact position; the new one takes space at the foot
+ * by animating its own height from zero, then rises the last 6px and gains its ink."
+ *
+ * TWO ANIMATIONS, NOT ONE, AND THE SPLIT IS THE SENTENCE. `zoom-turn-grow` takes the space
+ * (60% of --settle); `zoom-turn-ink` then rises and inks into it (the remaining 40%, delayed by
+ * the first). One keyframe list with the ink held flat until 60% would say the same thing in a
+ * form that has to be re-derived every time --settle changes.
+ *
+ * NEITHER KEYFRAME LIST HAS A `to`. An implicit final keyframe means "whatever this element's own
+ * rules say" — so the height it grows into is its real content height, the top margin it grows
+ * into is whichever of `[data-run]`'s two values applies, and NOTHING here has an opinion about
+ * any of them. That is what keeps this block from being a second, drifting copy of the dress above.
+ *
+ * `backwards`, NOT `both`, AND THE BROWSER GATE IS WHAT SETTLED IT. `backwards` covers the ink's
+ * delay (without it the turn would ink in at full opacity and only THEN drop back to fade); a
+ * `forwards` half would additionally hold the finished animation's values on the element for the
+ * rest of its life, which leaves an arrived turn computing `transform: matrix(1, 0, 0, 1, 0, 0)`
+ * where an ordinary turn computes `none` — an identity matrix, but a stacking context and a
+ * containing block all the same. §11's requirement is that end states are unchanged; a turn that
+ * arrived must be indistinguishable from one that was always there, and under `both` it was not.
+ * Measured, not reasoned: `motion.test.ts` read `matrix(1, 0, 0, 1, 0, 0)` where it expected `none`.
+ *
+ * `interpolate-size: allow-keywords` is what makes `block-size: 0` -> `auto` a real interpolation
+ * rather than a discrete jump at the halfway point. Scoped to the arriving turn rather than set on
+ * `:root`, because it changes how EVERY keyword size on an element interpolates and this is the
+ * only element on the page that needs it.
+ *
+ * `data-arrived` is written by `conversation/view.ts` before insertion, on a turn that is new to a
+ * page the reader already had open — never on first paint, never on a level change, and never on a
+ * turn you posted yourself. Those three exclusions are logic, not dress; the gates are in
+ * `conversation/view.test.ts`.
+ */
+.zoom-turn[data-arrived] {
+  interpolate-size: allow-keywords;
+  animation:
+    zoom-turn-grow calc(var(--settle) * 0.6) var(--ease) backwards,
+    zoom-turn-ink calc(var(--settle) * 0.4) var(--ease) calc(var(--settle) * 0.6) backwards;
+}
+
+@keyframes zoom-turn-grow {
+  from {
+    block-size: 0;
+    /* The run margin (22px or 10px) is part of the space the turn takes, so it is part of the
+     * space the turn grows into. Left alone it would appear at full size on frame one — a 22px
+     * jolt underneath a box that then grows into it. */
+    margin-block-start: 0;
+  }
+}
+
+@keyframes zoom-turn-ink {
+  from {
+    opacity: 0;
+    /* "then rises the last 6px". Six, from the spec, and the only literal length in this block. */
+    transform: translateY(6px);
+  }
+}
+
+/*
+ * THE DOOR — `--tint`, OPACITY ONLY. "It never slides; a door that moves toward the passage is
+ * competing with the passage for attention." No transform here, and that absence is the rule.
+ *
+ * The door is raised and lowered by `door.ts` setting `box.hidden`, and `[hidden]` is
+ * `display: none` — a discrete property, which normally means nothing can fade. `transition-
+ * behavior: allow-discrete` plus `@starting-style` is what lets the box keep its layout for the
+ * length of the fade and only then leave: on the way in, `display` flips at once and opacity runs
+ * from the starting style; on the way out, `display` holds until the opacity transition ends.
+ *
+ * `door.ts` is untouched by this. `isOpen()` still reads `box.hidden`, which is still the truth
+ * about whether the door is up — the fade is 90ms of paint on either side of that fact, not a
+ * second state for anything to consult.
+ */
+.zoom-door {
+  opacity: 1;
+  transition: opacity var(--tint) var(--ease), display var(--tint) allow-discrete;
+}
+
+.zoom-door[hidden] { opacity: 0; }
+
+@starting-style {
+  .zoom-door:not([hidden]) { opacity: 0; }
+}
+
+/*
+ * THE GROUND — `--tint`. "The ground behind a selected passage lights on the same 90ms."
+ *
+ * `background-color`, not `background`: the shorthand carries `background-image` and friends, and
+ * naming the one property that actually differs between the three ground rules above keeps this
+ * from quietly animating anything else if one of them ever grows a gradient.
+ *
+ * This transitions the DEEPENING, not the first paint. `marks.ts` builds these spans fresh on the
+ * commit that creates a mark, and a brand-new element has no previous value to travel from —
+ * correct, and the same reason a turn's arrival needed logic rather than CSS. What DOES travel is
+ * `data-door-open` and `data-margin-owed` being written to and deleted from a span already
+ * standing there, which is every case a reader can actually watch.
+ */
+#editor .zthread[data-conversation] {
+  transition: background-color var(--tint) var(--ease);
+}

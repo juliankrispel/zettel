@@ -10,6 +10,23 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.94.0
+
+- **The reading page moves now, and a turn arriving is the reason.** A reply that lands while you
+  are reading a conversation no longer appears whole between two frames: it takes its space at the
+  foot by growing into it, then rises the last 6px and inks in, over 160ms. Nothing already on
+  screen shifts. Two turns do not animate, deliberately — one you posted yourself (it was on screen
+  as your draft already, and animating it would read as a second event) and every turn on a page
+  you have just opened (opening a conversation must not cascade its whole history at you).
+- **The passage door fades rather than appearing, and the ground under a discussed passage lights
+  rather than snapping** — both over 90ms, opacity and colour only. The door never slides: a door
+  travelling toward the passage competes with the passage for attention.
+- **Motion is now a vocabulary of three durations and one easing** (`--travel` 240ms, `--settle`
+  160ms, `--tint` 90ms), minted once in `tokens.css`. Under `prefers-reduced-motion: reduce` all
+  three collapse to 0ms and every end state is exactly what it was — asserted by measuring both
+  preferences in a browser and comparing, not by reading the variable back.
+- `--travel` is minted but unspent: the passage travelling between levels is not implemented here.
+
 ## 0.93.0
 
 - **A branch is a level of the reading page.** Zoom into a turn's "3 replies ›" and that turn
