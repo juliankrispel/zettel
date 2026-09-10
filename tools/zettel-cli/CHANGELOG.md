@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.102.0
+
+- **The passage's context is whole lines of its own paragraph.** The window used to be the passage's
+  width plus 32px, so a short phrase got a column about 225px wide and every line of context was
+  sliced mid-word at both edges; and "one line above" reached across the paragraph's edge into the
+  heading, leaving half a word of it in the frame. The window now spans the paragraph's full column
+  and stops at the paragraph's own top and bottom.
+- **The text in the window no longer moves sideways**, and the way back sits clear of it. The
+  passage stays in the document's own column and only rises into place.
+- **The landed passage is no longer magnified.** Full-width context is wider than the conversation's
+  column, so enlarging it would push it into the way back, and fitting it to the column would shrink
+  the text as you zoom in. It now lands at exactly the size it has in the document.
+
 ## 0.101.0
 
 - Zoom passage apertures retain a bounded context band. Context dims to 38% ink while the

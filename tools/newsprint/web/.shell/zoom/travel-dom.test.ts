@@ -8,7 +8,13 @@ const conversation: Level = { kind: "conversation", handle: "1.YQ" };
 const passage: Level = { kind: "passage", handle: "1.YQ" };
 
 const scene = (reduced = false) => {
-  document.body.innerHTML = '<div id="editor"><mark class="zthread-1.YQ">Passage</mark><p>Everything else.</p></div>'
+  // THE MARK LIVES IN A PARAGRAPH, WITH A HEADING DIRECTLY ABOVE IT -- which is the real shape, and
+  // the one the 0.102.0 crop is about. The previous fixture put the mark straight inside #editor
+  // with no block around it, so a rule that bounds context by the passage's own block had nothing
+  // to find. The heading is here to prove the context band cannot reach across into it.
+  document.body.innerHTML = '<div id="editor"><h2 id="heading">Overview</h2>'
+    + '<p id="block">Before <mark class="zthread-1.YQ">Passage</mark> after, on three lines.</p>'
+    + '<p>Everything else.</p></div>'
     + '<div id="zoom-conversation"><div class="zoom-convo-head"></div><hr class="zoom-convo-rule"></div>';
   const editorHost = document.querySelector<HTMLElement>("#editor")!;
   editorHost.style.setProperty("--aperture-scale", "1.1");
@@ -17,6 +23,10 @@ const scene = (reduced = false) => {
   const header = arrivalHost.querySelector<HTMLElement>(".zoom-convo-head")!;
   vi.spyOn(editorHost, "getBoundingClientRect").mockReturnValue({ left: 100, top: 80, width: 600, height: 900 } as DOMRect);
   vi.spyOn(editorHost.querySelector("mark")!, "getBoundingClientRect").mockReturnValue({ left: 140, top: 300, width: 400, height: 24 } as DOMRect);
+  // The paragraph: the editor's full 600px column, three 24px lines, the passage on the middle one.
+  vi.spyOn(editorHost.querySelector("#block")!, "getBoundingClientRect").mockReturnValue({ left: 100, top: 276, width: 600, height: 72 } as DOMRect);
+  // The heading sits immediately above the paragraph -- one line-height is all it would take to leak.
+  vi.spyOn(editorHost.querySelector("#heading")!, "getBoundingClientRect").mockReturnValue({ left: 100, top: 228, width: 600, height: 48 } as DOMRect);
   vi.spyOn(header, "getBoundingClientRect").mockReturnValue({ left: 156, top: 134, width: 600, height: 27 } as DOMRect);
   const animations: (Animation & { cancel: ReturnType<typeof vi.fn> })[] = [];
   editorHost.animate = vi.fn(() => {
@@ -50,9 +60,11 @@ test.each([conversation, passage])("$kind keeps the original document and mark r
   expect(s.editorHost.firstChild).toBe(mark);
   expect(s.editorHost.querySelector("[data-lifted]")).toBeNull();
   expect(s.header.textContent).toBe("");
-  expect(s.editorHost.style.clipPath).toBe("inset(196px 128px 632px 8px)");
-  expect(s.editorHost.style.transform).toBe("translate(47.2px, -161.60000000000002px) scale(1.1)");
-  expect(s.header.style.height).toBe("79.2px");
+  // The paragraph's full column (0 either side), one line above and below the passage, and at
+  // scale 1 -- a full-width crop is never magnified past the document, and never shrunk below it.
+  expect(s.editorHost.style.clipPath).toBe("inset(196px 0px 632px 0px)");
+  expect(s.editorHost.style.transform).toBe("translate(0px, -142px) scale(1)");
+  expect(s.header.style.height, "a 72px crop at scale 1 (the old 79.2 was 72 x 1.1)").toBe("72px");
   expect(s.editorHost.animate).toHaveBeenCalledOnce();
   s.animations[0]!.dispatchEvent(new Event("finish"));
   expect(s.editorHost.hidden).toBe(false);
@@ -85,7 +97,10 @@ test("the climb opens the same document in 200ms, after synchronous paint and sc
   const s = scene();
   s.travel.render(conversation, s.paint);
   s.frame();
-  vi.mocked(s.editorHost.getBoundingClientRect).mockReturnValue({ left: 112, top: -108, width: 660, height: 990 } as DOMRect);
+  // THE LANDED BOX AT SCALE 1. This mock was 660 x 990 -- the old 1.1 scale baked into the numbers
+  // (600 x 1.1, 900 x 1.1) -- which under the new rule describes a frame the page can no longer
+  // produce. A full-column crop lands at scale 1, with no sideways offset.
+  vi.mocked(s.editorHost.getBoundingClientRect).mockReturnValue({ left: 100, top: -108, width: 600, height: 900 } as DOMRect);
   s.travel.render(documentLevel, s.paint);
   expect(s.editorHost.hidden).toBe(false);
   // The router restores scroll immediately after render; measure that destination on the next frame.
@@ -93,7 +108,7 @@ test("the climb opens the same document in 200ms, after synchronous paint and sc
   vi.mocked(s.editorHost.querySelector("mark")!.getBoundingClientRect).mockReturnValue({ left: 140, top: -180, width: 400, height: 24 } as DOMRect);
   s.frame();
   expect(s.editorHost.animate).toHaveBeenLastCalledWith([
-    { clipPath: "inset(196px 128px 632px 8px)", "--aperture-focus": "1", transform: "translate(12px, 292px) scale(1.1)" },
+    { clipPath: "inset(196px 0px 632px 0px)", "--aperture-focus": "1", transform: "translate(0px, 292px) scale(1)" },
     { clipPath: "inset(0px 0px 0px 0px)", transform: "none", "--aperture-focus": "0" },
   ], { duration: 200, easing: "linear" });
   s.animations.at(-1)!.dispatchEvent(new Event("finish"));
@@ -109,7 +124,9 @@ test("scroll follows the sticky slot; refresh, branches and destroy release the 
   s.frame();
   vi.mocked(s.header.getBoundingClientRect).mockReturnValue({ left: 156, top: 65, width: 600, height: 27 } as DOMRect);
   window.dispatchEvent(new Event("scroll"));
-  expect(s.editorHost.style.transform).toContain("-230.6");
+  // -211: the slot sits 15px above the box here, and the crop starts 196px down at scale 1. The
+  // old -230.6 was the same arithmetic at scale 1.1 (-15 - 196 x 1.1).
+  expect(s.editorHost.style.transform).toContain("-211");
   s.travel.render(passage, s.paint);
   s.frame();
   expect(s.editorHost.hidden).toBe(false);
@@ -141,9 +158,17 @@ test("a vanished passage releases its window on refresh; a live edit remeasures 
   s.frame();
   const mark = s.editorHost.querySelector("mark")!;
   vi.mocked(mark.getBoundingClientRect).mockReturnValue({ left: 140, top: 350, width: 400, height: 48 } as DOMRect);
+  // AN EDIT MOVES THE PARAGRAPH TOO. The first version of this test moved only the mark's mocked
+  // rect, which under a block-bounded crop clamped the band to a paragraph that had not grown -- a
+  // 22px window that did not even contain the passage. In the page a live edit reflows the whole
+  // block; the mock has to say so, or the test measures its own staleness.
+  vi.mocked(s.editorHost.querySelector("#block")!.getBoundingClientRect)
+    .mockReturnValue({ left: 100, top: 276, width: 600, height: 144 } as DOMRect);
   s.travel.refresh();
-  expect(s.editorHost.style.clipPath).toBe("inset(246px 128px 558px 8px)");
-  expect(Number.parseFloat(s.header.style.height)).toBeCloseTo(105.6);
+  // Remeasured: the passage now spans two lines from 270, so one line above is 246 and the band's
+  // foot is the paragraph's own foot at 340 (the unclamped 342 would overrun it).
+  expect(s.editorHost.style.clipPath).toBe("inset(246px 0px 560px 0px)");
+  expect(Number.parseFloat(s.header.style.height)).toBeCloseTo(94);
   mark.remove();
   s.travel.refresh();
   expect(s.editorHost.hidden).toBe(true);
@@ -169,16 +194,25 @@ test("fixing the editor cannot jump a first block's collapsed margin on the open
 });
 
 // The frame owns context; the mark stays the subject, including every overlapping fragment.
-test("the closing window includes context and focuses the original fragments over travel", () => {
+test("the context is whole lines of the passage's own paragraph, and never reaches the heading above it", () => {
   const s = scene();
+  // THE PASSAGE ON ITS PARAGRAPH'S FIRST LINE, with the heading immediately above. This placement
+  // is what makes the clamp testable: on the paragraph's second line, "one line above" lands
+  // exactly on the paragraph's top, the clamp never bites, and a crop that ignored block
+  // boundaries entirely would pass. Here the unclamped band would start at 172 -- 24px into the
+  // heading, which is the "half of Overview in the frame" the owner saw on a real record.
+  vi.mocked(s.editorHost.querySelector("mark")!.getBoundingClientRect)
+    .mockReturnValue({ left: 140, top: 276, width: 400, height: 24 } as DOMRect);
   s.travel.render(documentLevel, s.paint);
   s.travel.render(conversation, s.paint);
   s.frame();
   const [top, right, bottom, left] = s.editorHost.style.clipPath.match(/[\d.]+/g)!.map(Number);
-  expect(top).toBe(196); // one 24px line above the mark
-  expect(bottom).toBe(632);
-  expect(left).toBe(8); // 32px of the surrounding sentence
-  expect(right).toBe(128);
+  expect(top, "clamped to the paragraph's top, not a line into the heading").toBe(196);
+  expect(bottom, "one line below the passage").toBe(900 - (196 + 48));
+  // WHOLE LINES. The first crop was the passage's width plus 32px, so a short phrase got a window
+  // about 225px wide and every context line was sliced mid-word at both edges.
+  expect(left, "from the paragraph's own left edge").toBe(0);
+  expect(right, "to the paragraph's own right edge").toBe(0);
   expect(s.editorHost.querySelector("mark")!.hasAttribute("data-aperture-subject")).toBe(true);
   expect(s.editorHost.style.getPropertyValue("--aperture-focus")).toBe("1");
   const keys = vi.mocked(s.editorHost.animate).mock.calls[0]![0] as Keyframe[];
@@ -235,7 +269,10 @@ test.each([false, true])("the original turn travels into its branch and back aft
   expect(turn.hasAttribute("data-branch-subject")).toBe(false);
 });
 
-test("a wide context band fits the slot and every live fragment retains subject ink", () => {
+// RENAMED FROM "a wide context band fits the slot". It no longer does, and deliberately: fitting a
+// full-column crop into the narrower slot meant scaling the text DOWN (to 0.83 on the real record),
+// so zooming in made the words smaller. The cap is now the document's own column.
+test("text is never shrunk to fit a narrow slot, and every live fragment retains subject ink", () => {
   const s = scene(true);
   const second = s.editorHost.appendChild(document.createElement("span"));
   second.className = "zthread-1.YQ";
@@ -244,9 +281,10 @@ test("a wide context band fits the slot and every live fragment retains subject 
   vi.mocked(s.header.getBoundingClientRect).mockReturnValue({ left: 156, top: 134, width: 300, height: 27 } as DOMRect);
   s.travel.render(passage, s.paint);
   s.frame();
-  expect(s.editorHost.style.clipPath).toBe("inset(196px 68px 608px 0px)");
+  expect(s.editorHost.style.clipPath).toBe("inset(196px 0px 632px 0px)");
   const scale = Number(s.editorHost.style.transform.match(/scale\(([^)]+)\)/)![1]);
-  expect(532 * scale).toBeCloseTo(300);
+  // The slot here is only 300px wide and the crop 600px. The old rule answered 0.5.
+  expect(scale, "never below the document's own size").toBeGreaterThanOrEqual(1);
   expect(s.editorHost.querySelectorAll("[data-aperture-subject]")).toHaveLength(2);
   second.className = ""; // a live re-decoration no longer makes it part of this passage
   s.travel.refresh();

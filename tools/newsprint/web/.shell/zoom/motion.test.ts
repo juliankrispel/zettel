@@ -528,7 +528,16 @@ for (const kind of ["conversation", "passage"] as const) {
     expect(crop, "at halfway, more than 15% of the crop is still to come").toBeLessThan(0.85);
     expect(run.middle.mark.y).toBeGreaterThan(0);
     expect(run.middle.mark.y).toBeLessThan(800);
-    expect(run.end.mark.width / run.before.mark.width).toBeCloseTo(1.1, 2);
+    // NO LONGER MAGNIFIED -- a deliberate trade, stated here so it is not mistaken for a regression.
+    // The aperture used to land the passage at 1.1x. Its context is now the paragraph's full column,
+    // which is 112px wider than the conversation's slot, so reaching 1.1 would mean overhanging the
+    // slot and colliding with the way back; fitting the slot instead would mean SHRINKING the text
+    // as the reader zooms in. Neither is acceptable for text that exists to be read, so a full-width
+    // crop lands at exactly document size. What is gated is the invariant, not a magic number:
+    // never smaller than the document, and never past the --aperture-scale cap.
+    const magnification = run.end.mark.width / run.before.mark.width;
+    expect(magnification, "the landed passage is never smaller than it was in the document").toBeGreaterThanOrEqual(0.999);
+    expect(magnification, "and never past the --aperture-scale cap").toBeLessThanOrEqual(1.1001);
     expect(run.end.inert).toBe(true);
     expect(run.end.windowBox.right - run.end.windowBox.left).toBeGreaterThan(run.end.mark.width + 30);
     expect(run.end.windowBox.bottom - run.end.windowBox.top).toBeGreaterThan(run.end.mark.height + 30);
