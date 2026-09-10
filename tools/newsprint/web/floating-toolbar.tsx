@@ -1,4 +1,6 @@
 /** @jsxImportSource preact */
+import type { Allocator } from "@zettel/model";
+import { orderedList } from "./input-rules-wiring.ts";
 import { type Editor } from "@zettel/editor";
 import {
   Bold as BoldIcon,
@@ -12,6 +14,7 @@ import {
   Link2Off,
   List,
   ListCollapse,
+  ListOrdered,
   MessageSquarePlus,
   Pencil,
   Pilcrow,
@@ -30,6 +33,7 @@ import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 export interface FloatingToolbarOpts {
   readonly host: HTMLElement;
+  readonly alloc: Allocator;
   /** What this surface may do — decides which buttons exist at all (surfaces.ts). */
   readonly features: SurfaceFeatures;
   // Stamped on the shell so `surfaceAt` can attribute focus that has legitimately left the
@@ -177,6 +181,7 @@ interface ToolbarProps extends ToolbarState {
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
   onTodoList(): void;
   onList(): void;
+  onOrderedList(): void;
   onDetails(): void;
   onBold(): void;
   onItalic(): void;
@@ -249,6 +254,9 @@ const FloatingToolbar = (props: ToolbarProps) => {
           ) : null}
           {props.features.blocks.has("list") ? (
             <IconButton label="Bulleted list" pressed={props.active.blockType === "list-item"} hint="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("ordered-list") ? (
+            <IconButton label="Numbered list" hint="1. + Space" onClick={props.onOrderedList}><ListOrdered {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("todo-list") ? (
             <IconButton label="Todo list" pressed={props.active.blockType === "task-list-item"} hint="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
@@ -410,6 +418,9 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         }}
         onList={() => {
           runEditorCommand((editor) => editor.toggleList());
+        }}
+        onOrderedList={() => {
+          runEditorCommand((editor) => orderedList(editor, opts.alloc));
         }}
         onDetails={() => {
           runEditorCommand((editor) => editor.details());

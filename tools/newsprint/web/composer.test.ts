@@ -213,12 +213,12 @@ test("the floating toolbar's link form runs the editor link command against the 
   }]);
 });
 
-test("Enter stays with the editor and Cmd/Ctrl+Enter sends", () => {
+test.each(["metaKey", "ctrlKey"] as const)("Enter stays with the editor and %s+Enter sends", (modifier) => {
   const { c, sent, input } = mounted();
   c.insertText("one");
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(sent).toEqual([]);
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", [modifier]: true, bubbles: true, cancelable: true }));
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "one" }]);
 });
 
@@ -508,4 +508,14 @@ test("destroy tears down the toolbar and the registration together", () => {
   c.destroy();
   expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(0);
   expect(registeredSurfaceCount()).toBe(0);
+});
+
+
+test("IME confirmation never sends the classic draft", () => {
+  const { c, input, sent } = mounted();
+  c.insertText("still composing");
+  input.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Enter", metaKey: true, isComposing: true, bubbles: true, cancelable: true,
+  }));
+  expect(sent).toEqual([]);
 });

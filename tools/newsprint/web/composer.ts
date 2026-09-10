@@ -2,7 +2,7 @@
 // opaque reply editor, selection/caret geometry, per-thread Docs, and surface registrations.
 import type { Editor } from "@zettel/editor";
 import type { ReplyInputBlock } from "@zettel/marginalia";
-import type { Doc } from "@zettel/model";
+import { createAllocator, type Allocator, type Doc } from "@zettel/model";
 import { h, render } from "preact";
 import {
   ComposerView,
@@ -39,9 +39,9 @@ interface DraftState {
   destroy: () => void;
 }
 
-const createDraft = (host: HTMLElement, onChange: () => void, doc?: Doc): DraftState => {
+const createDraft = (host: HTMLElement, onChange: () => void, alloc: Allocator, doc?: Doc): DraftState => {
   host.replaceChildren();
-  const editor = createReplyEditor(host, doc);
+  const editor = createReplyEditor(host, doc, alloc);
   const refreshSoon = (): void => { queueMicrotask(onChange); };
   host.addEventListener("beforeinput", refreshSoon);
   host.addEventListener("keydown", refreshSoon);
@@ -187,6 +187,7 @@ export const createComposer = (opts: {
   const editorHost = el.querySelector<HTMLElement>(".composer-input");
   if (editorHost === null) throw new Error("composer editor host did not mount");
   const composerLayout = attachComposerLayout(el, editorHost);
+  const alloc = createAllocator(crypto.randomUUID(), 1);
   const drafts = new Map<string, Doc>();
   let current: string | null = null;
   let draft: DraftState;
@@ -207,7 +208,7 @@ export const createComposer = (opts: {
     paintChrome();
   };
 
-  draft = createDraft(editorHost, refreshMentions);
+  draft = createDraft(editorHost, refreshMentions, alloc);
 
   const pickMention = (seat: string): void => {
     const query = activeEditorQuery(editorHost);
@@ -296,7 +297,7 @@ export const createComposer = (opts: {
   const replaceDraft = (doc?: Doc): void => {
     closeMenu();
     draft.destroy();
-    draft = createDraft(editorHost, refreshMentions, doc);
+    draft = createDraft(editorHost, refreshMentions, alloc, doc);
     refreshMentions();
   };
 
@@ -321,6 +322,7 @@ export const createComposer = (opts: {
     features: REPLY_FEATURES,
   });
   const detachToolbar = attachFloatingToolbar({
+    alloc,
     host: editorHost,
     features: REPLY_FEATURES,
     surfaceId: surfaceHandle.id,
@@ -331,7 +333,7 @@ export const createComposer = (opts: {
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (handleMenuKey(event)) return;
-    if (!matchShortcut("send", event)) return;
+    if (event.isComposing || draft.editor.isComposing() || !matchShortcut("send", event)) return;
     event.preventDefault();
     doSend();
   };

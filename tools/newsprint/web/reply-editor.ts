@@ -20,7 +20,7 @@
 // with which host, and for how long is still each surface's own business (the composer registers
 // once for the page's life; the in-turn editor churns per edit).
 import { createEditor, type Editor } from "@zettel/editor";
-import type { Doc } from "@zettel/model";
+import type { Allocator, Doc } from "@zettel/model";
 import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
 
 /**
@@ -30,10 +30,12 @@ import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
  * thread switch); omitted, the editor starts on its own empty paragraph.
  *
  * The draft doc is LOCAL-ONLY on both surfaces. Its ids are temporary source ids; the durable
- * builder clone-and-remints every run, so `createEditor`'s fresh opaque id is exactly right.
+ * builder clone-and-remints every run. A caller supplying structural commands shares a fresh
+ * local allocator with the editor and keeps it alive across draft restores.
  */
-export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor =>
+export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocator): Editor =>
   createEditor({
+    ...(alloc === undefined ? {} : { agent: alloc.agent, alloc }),
     ...(doc === undefined ? {} : { doc }),
     // Neither reply surface renders islands: a reply's content is inline prose, and the
     // built-in table/figure types would only add registrations nothing can reach.

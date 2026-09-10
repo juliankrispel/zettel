@@ -20,7 +20,7 @@ import {
 } from "lucide-preact";
 import { render, type ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
+import { orderedList } from "./input-rules-wiring.ts";
 import type { InsertedTable, Writer } from "./writes.ts";
 import type { QuestionStructureCommands } from "./question-commands.ts";
 
@@ -185,18 +185,6 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       if (cell !== null) savedRange = placeCaret(cell, false);
     });
   };
-  const orderedList = (editor: Editor): void => {
-    const selection = editor.activeSelection();
-    if (selection === null) return;
-    const activeDoc = docAtPath(editor.doc, selection.path);
-    const built = inputRuleOps(activeDoc, opts.alloc, {
-      kind: "block",
-      blockType: "ordered-list-item",
-      consume: 0,
-      start: 1,
-    }, selection.from);
-    if (built !== null) editor.dispatch(built.ops, { select: built.select });
-  };
   const detailsBlock = (editor: Editor): void => {
     const selection = editor.activeSelection();
     if (selection === null) return;
@@ -230,7 +218,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       { id: "heading-2", label: "Heading 2", keywords: "h2 subtitle", icon: <Heading2 {...iconProps} />, run: () => run((e) => e.setBlockType("heading-2")) },
       { id: "heading-3", label: "Heading 3", keywords: "h3", icon: <Heading3 {...iconProps} />, run: () => run((e) => e.setBlockType("heading-3")) },
       { id: "list", label: "Bulleted list", keywords: "unordered bullet", icon: <List {...iconProps} />, run: () => run((e) => e.toggleList()) },
-      { id: "ordered-list", label: "Numbered list", keywords: "ordered number", icon: <ListOrdered {...iconProps} />, run: () => run(orderedList) },
+      { id: "ordered-list", label: "Numbered list", keywords: "ordered number", icon: <ListOrdered {...iconProps} />, run: () => run((editor) => orderedList(editor, opts.alloc)) },
       { id: "todo-list", label: "Todo list", keywords: "task checkbox", icon: <CheckSquare {...iconProps} />, run: () => run((e) => e.todoList()) },
       { id: "blockquote", label: "Blockquote", keywords: "quote", icon: <Quote {...iconProps} />, run: () => run((e) => e.setBlockType("blockquote")) },
       { id: "code", label: "Code block", keywords: "fence pre", icon: <SquareCode {...iconProps} />, run: () => run((e) => e.setBlockType("code")) },

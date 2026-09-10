@@ -29,6 +29,7 @@ export const withShellToolbar = (
     };
     host.addEventListener("keydown", onKeyDown);
     const detach = attachFloatingToolbar({
+      alloc,
       host,
       surfaceId: surface.id,
       features,

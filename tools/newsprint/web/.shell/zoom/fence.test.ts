@@ -217,15 +217,12 @@ const FORBIDDEN = [
   // forbidding it, so a hand-rolled `createEditor` inside `.shell/zoom/` fails loudly.
   // ---------------------------------------------------------------------------------------------
   //
-  // NOT `floating-toolbar.tsx`: `placeToolbar` is a pure geometry function (a rect, a viewport,
-  // and an above/below flip) and reusing it is the instruction -- copying it would fork the one
-  // piece of placement arithmetic the surfaces share. The cost is measured, not assumed: in the
-  // built bundle the classic toolbar tree-shakes away completely (`attachFloatingToolbar`,
-  // `IconButton` and `LAYOUT_CHANGE_EVENT` all absent) and Preact arrives through bootShell's own
-  // view modules regardless. The narrow gate below is what keeps that true.
+  // 2026-09-10: the owner overruled board 2B8-0's static reply bar. The composer now
+  // uses attachFloatingToolbar with REPLY_FEATURES; select.ts still reuses only its geometry.
+  // Pin those two incoming edges below, while keeping the classic margin chrome forbidden.
 ];
 
-test("the zoom entry reaches no margin, minimap, changes or toolbar module", () => {
+test("the zoom entry reaches no margin, minimap, changes or static document toolbar module", () => {
   const reached = graph();
   const offences: string[] = [];
   for (const [file, vias] of reached) {
@@ -268,44 +265,18 @@ test("no zoom module smuggles a module in through a dynamic import", () => {
   }
 });
 
-// PERMITTED, BUT ONLY THIS FAR. The one edge into the classic selection toolbar exists for a
-// geometry helper; the moment it grows a second name it is a component dependency, and the page
-// is wearing furniture it was built to do without. Comments are stripped first -- a source-text
-// gate is otherwise fooled by a commented-out example of the thing it forbids.
-test("the only thing zoom takes from the classic toolbar is placeToolbar", () => {
+// The owner's 2026-09-10 ruling replaces the placeToolbar-only fence with two explicit doors.
+// This is permission for reply selection tools, not for the classic composer or margin layout.
+test("zoom takes toolbar geometry in select.ts and the shared reply toolbar in composer.ts", () => {
   const source = stripped(resolve(HERE, "select.ts"));
   const edges = [...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["'][^"']*floating-toolbar[^"']*["']/g)];
-  expect(edges, "select.ts should import from floating-toolbar exactly once").toHaveLength(1);
-  const named = edges[0]![1]!.split(",").map((name) => name.trim()).filter(Boolean);
-  expect(named).toEqual(["placeToolbar"]);
-
-  // And no other module in the walked graph reaches for it at all.
-  //
-  // COMMENTS STRIPPED HERE TOO (task 3, composer plan). This was the one loop in the file that
-  // read RAW source while every other source-text gate around it stripped first -- and the moment
-  // `conversation/composer.ts` joined the walked graph it failed on its own header comment, which
-  // names `floating-toolbar.tsx` to explain why it does not use it. A gate fooled by prose about
-  // its own subject reports an offence that does not exist, and the repair a reader reaches for
-  // is deleting the explanation.
-  //
-  // WIDENED to the whole graph (task 4, composer plan). Was filtered to `f.includes("/.shell/zoom/")`,
-  // which meant this loop only ever read zoom's OWN modules -- so an edge from a non-zoom file
-  // already in the graph (`web/composer.ts:13` is exactly that shape) was invisible to the one
-  // rule written to forbid it. `select.ts` stays the single exemption, pinned by name above.
-  //
-  // AND NARROWED, IN THE SAME BREATH, FROM `/floating-toolbar/` TO AN IMPORT SPECIFIER. Widening
-  // alone turns this red on code that is already correct: `web/keyboard-navigation.ts` (reached
-  // through boot.ts, and pre-dating this whole slice) queries `.floating-toolbar.is-open` as a CSS
-  // CLASS, twice. That is a DOM selector, not an edge -- it imports nothing, calls nothing, and
-  // bundles nothing. A gate cannot tell a reader "you must not import this" and then fail on a
-  // string that is not an import; the fix is to match what the sentence actually says. The
-  // pattern below matches a module specifier in all three forms a file can write one -- `from
-  // "…"`, a bare `import "…"`, and a dynamic `import("…")` -- and nothing else.
-  const IMPORTS_TOOLBAR = /(?:from|import)\s*\(?\s*["'][^"']*floating-toolbar[^"']*["']/;
-  for (const file of [...graph().keys()].filter((f) => !f.endsWith("select.ts"))) {
-    expect(stripped(file), `${relative(WEB, file)} must not import the classic toolbar`)
-      .not.toMatch(IMPORTS_TOOLBAR);
-  }
+  expect(edges).toHaveLength(1);
+  expect(edges[0]![1]!.trim()).toBe("placeToolbar");
+  const composer = stripped(resolve(HERE, "conversation/composer.ts"));
+  expect(composer).toMatch(/import\s*\{\s*attachFloatingToolbar\s*\}\s*from\s*["'][^"']*floating-toolbar/);
+  expect(parentsOf(graph(), "floating-toolbar.tsx")).toEqual([
+    ".shell/zoom/conversation/composer.ts", ".shell/zoom/select.ts",
+  ]);
 });
 
 // PINNED, NOT FORBIDDEN OUTRIGHT -- see the FORBIDDEN comment above. `table-of-contents.ts` is a
@@ -474,4 +445,10 @@ test("Suggest and decisions use marginalia builders and editor dispatch, never C
   for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/"))) {
     expect(stripped(file), `${relative(WEB, file)} must not call Client.suggest`).not.toMatch(/\.suggest\s*\(/);
   }
+});
+
+
+test("the zoom page loads the shared selection toolbar stylesheet", () => {
+  const html = readFileSync(resolve(HERE, "index.html"), "utf8");
+  expect(html).toContain('<link rel="stylesheet" href="../toolbar.css">');
 });

@@ -5,6 +5,7 @@ import { apply, createAllocator, doc, marker, pid, serialize, text, tx, type Op 
 import { Client } from "@zettel/collaboration";
 import { buildRecordThread, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { BLOCK_FEATURE_TO_REPLY_KIND, REPLY_FEATURES, registeredSurfaceCount, resetSurfaceRegistry, surfaceAt } from "../../../surfaces.ts";
 import { mountComposer, type ComposerTarget } from "./composer.ts";
 
 registerCommentIsland();
@@ -33,7 +34,13 @@ const fakeEditor = (getDoc: () => ReturnType<typeof seeded>["current"], dispatch
   ({ get doc() { return getDoc(); }, agent: "julian", dispatchRoot: dispatch }) as unknown as Editor;
 
 let host: HTMLElement;
-afterEach(() => { host?.remove(); });
+const composers: ReturnType<typeof mountComposer>[] = [];
+afterEach(() => {
+  composers.splice(0).forEach((c) => c.destroy());
+  host?.remove();
+  resetSurfaceRegistry();
+  vi.restoreAllMocks();
+});
 
 /** The editable field, which is a MOUNTED EDITOR since board 2B8-0, not a textarea. */
 const fieldIn = (): HTMLElement => host.querySelector<HTMLElement>(".zoom-composer-input")!;
@@ -50,6 +57,7 @@ const setup = () => {
   const composer = mountComposer({
     host, editor: () => fakeEditor(() => doc, dispatch), alloc, self: "julian", onRefusal, onSent,
   });
+  composers.push(composer);
   return { composer, thread, dispatch, onRefusal, onSent, getDoc: () => doc, setDoc: (d: typeof doc) => { doc = d; } };
 };
 
@@ -67,11 +75,11 @@ test("hidden with no thread, shown once one is set", () => {
   expect(host.hidden).toBe(false);
 });
 
-test("Enter sends: dispatchRoot is called, the field clears, onSent fires", () => {
+test.each(["metaKey", "ctrlKey"] as const)("%s+Enter sends: dispatchRoot is called, the field clears, onSent fires", (modifier) => {
   const { composer, thread, dispatch, onSent } = setup();
   composer.setThread(at(thread));
   composer.insertText("a real reply");
-  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", [modifier]: true, bubbles: true, cancelable: true }));
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(shownText()).toBe("");
   expect(onSent).toHaveBeenCalledTimes(1);
@@ -92,7 +100,7 @@ test("an empty or whitespace-only draft does not send", () => {
   const { composer, thread, dispatch } = setup();
   composer.setThread(at(thread));
   composer.insertText("   ");
-  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
   expect(dispatch).not.toHaveBeenCalled();
 });
 
@@ -189,39 +197,90 @@ test("destroy empties the host and stops listening", () => {
   expect(host.children).toHaveLength(0);
 });
 
-// ---- The bar (board 2B8-0) ----
+// Expected membership comes from the format-backed feature table, not a second allow-list.
+const blockLabels = {
+  heading: "Heading 1", "heading-2": "Heading 2", "heading-3": "Heading 3",
+  list: "Bulleted list", "ordered-list": "Numbered list", "todo-list": "Todo list",
+  blockquote: "Blockquote", "code-block": "Code block", details: "Collapse selection",
+};
+const markLabels = {
+  bold: "Bold", italic: "Italic", underline: "Underline", strikethrough: "Strikethrough",
+  code: "Inline code", link: "Edit link",
+};
+const toolbar = (): HTMLElement => document.querySelector(".floating-toolbar")!;
+const tool = (label: string): HTMLButtonElement => toolbar().querySelector(`[aria-label="${label}"]`)!;
 
-test("the bar draws B, I, link and @, and says Enter to send", () => {
+test("the floating toolbar offers every REPLY_FEATURES entry and nothing else", () => {
   const { composer, thread } = setup();
   composer.setThread(at(thread));
-  const bar = host.querySelector<HTMLElement>(".zoom-composer-bar")!;
-  expect([...bar.querySelectorAll(".zoom-composer-mark")].map((el) => el.textContent))
-    .toEqual(["B", "I", "link", "@"]);
-  expect(host.querySelector(".zoom-composer-hint")!.textContent).toBe("Enter to send");
+  const expected = [
+    ...(REPLY_FEATURES.blocks.size ? ["Paragraph"] : []),
+    ...[...REPLY_FEATURES.blocks].map((kind) => blockLabels[kind]),
+    ...[...REPLY_FEATURES.marks].map((kind) => markLabels[kind]),
+  ];
+  expect([...document.querySelectorAll(".floating-toolbar-btn")].map((b) => b.getAttribute("aria-label")).sort())
+    .toEqual(expected.sort());
+  expect(host.querySelector(".zoom-composer-bar")).toBeNull();
+  expect(host.querySelector(".zoom-composer-hint")!.textContent).toBe("⌘Enter to send");
 });
 
-// A BUTTON THAT TAKES FOCUS IS A BUTTON THAT UNBOLDS NOTHING. `<button>` focuses on mousedown,
-// which collapses the selection inside the field -- so `bold()` would run against a caret rather
-// than the selected words, and the reply would come out unbolded with no error anywhere. Every
-// control in the bar must preventDefault on mousedown; asserting it on the WHOLE SET rather than on
-// the bold button is what makes the fifth control someone adds arrive with the same guard.
-test("every bar control refuses the focus that would collapse the selection", () => {
+test("a selection opens the toolbar; every button preserves it", () => {
   const { composer, thread } = setup();
   composer.setThread(at(thread));
-  for (const el of host.querySelectorAll<HTMLElement>(".zoom-composer-mark")) {
+  composer.insertText("select me");
+  selectInField(0, 9);
+  expect(toolbar().classList.contains("is-open")).toBe(true);
+  const buttons = toolbar().querySelectorAll("button");
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const button of buttons) {
     const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    el.dispatchEvent(event);
-    expect(event.defaultPrevented, `${el.textContent} must not steal the selection`).toBe(true);
+    button.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
   }
 });
 
-test("the link button refuses a collapsed caret rather than asking for a URL nothing can wrap", () => {
-  const { composer, thread, onRefusal } = setup();
+test("one registered surface follows draft replacements and cleans up with its toolbar", () => {
+  const { composer, thread } = setup();
   composer.setThread(at(thread));
-  composer.insertText("nothing selected here");
-  host.querySelector<HTMLButtonElement>('[data-mark="link"]')!.click();
-  expect(host.querySelector<HTMLElement>(".zoom-composer-url")!.hidden).toBe(true);
-  expect(onRefusal).toHaveBeenLastCalledWith(expect.stringContaining("Select the words"));
+  const surface = surfaceAt(fieldIn());
+  expect(surface).not.toBeNull();
+  expect(surface!.features).toBe(REPLY_FEATURES);
+  const first = surface!.editor();
+  for (let i = 0; i < 8; i++) composer.setThread(at(`thread-${i}`));
+  expect(surface!.editor()).not.toBe(first);
+  expect(registeredSurfaceCount()).toBe(1);
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(1);
+  composer.destroy();
+  composers.pop();
+  expect(registeredSurfaceCount()).toBe(0);
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(0);
+});
+
+test.each([{}, { shiftKey: true }, { metaKey: true, shiftKey: true }, { ctrlKey: true, altKey: true },
+  { metaKey: true, isComposing: true }])("Enter with %j stays in the draft", (modifiers) => {
+  const { composer, thread, dispatch } = setup();
+  composer.setThread(at(thread));
+  composer.insertText("still drafting");
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Enter", bubbles: true, cancelable: true, ...modifiers,
+  }));
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(shownText()).toBe("still drafting");
+});
+
+test.each([
+  ["-", " ", "list-item"], ["1.", " ", "ordered-list-item"],
+  [">", " ", "blockquote"], ["[ ]", " ", "task-list-item"], ["```", "Enter", "code"],
+])("Markdown %s converts before sending", (prefix, key, kind) => {
+  const { composer, client, thread, dispatch } = withReply();
+  composer.setThread(at(thread));
+  composer.insertText(prefix);
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  fieldIn().dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  composer.insertText("item");
+  const reply = sendAndReadBack(composer, client, thread, dispatch);
+  expect(reply.blocks.map((b) => ({ kind: b.kind, text: b.text }))).toEqual([{ kind, text: "item" }]);
 });
 
 // ---- Level 3: the composer names who it answers, and answers them (board 22W-0) ----
@@ -251,6 +310,7 @@ const withReply = () => {
     // would fail for a reason that has nothing to do with the branch being tested.
     alloc: createAllocator("julian", 9000), self: "julian", onRefusal,
   });
+  composers.push(composer);
   return { composer, client, thread, turn, dispatch, onRefusal };
 };
 
@@ -277,7 +337,7 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
 
   composer.setThread({ thread, replyTo: turn, answering: "archivist" });
   composer.insertText("answering that turn");
-  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
   expect(dispatch, "a valid reply-to must send").toHaveBeenCalledTimes(1);
   expect(onRefusal).toHaveBeenLastCalledWith();
 
@@ -286,7 +346,7 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
   // simply succeed.
   composer.setThread({ thread, replyTo: thread, answering: "nobody" });
   composer.insertText("answering a turn that is not one");
-  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
   expect(dispatch, "the refused send must mint nothing").toHaveBeenCalledTimes(1);
   expect(onRefusal).toHaveBeenLastCalledWith(expect.stringContaining("names no reply in this thread"));
 });
@@ -321,7 +381,7 @@ const sendAndReadBack = (
   thread: string,
   dispatch: ReturnType<typeof vi.fn>,
 ) => {
-  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
   const ops = dispatch.mock.calls.at(-1)?.[0] as Op[] | undefined;
   expect(ops, "nothing was dispatched").toBeDefined();
   // The composer hands `txn.ops` to `dispatchRoot`, which is what a real mount takes; re-wrapping
@@ -339,6 +399,8 @@ const selectInField = (from: number, to: number): void => {
   const selection = window.getSelection()!;
   selection.removeAllRanges();
   selection.addRange(range);
+  Object.defineProperty(range, "getBoundingClientRect", { value: () => new DOMRect(100, 100, 90, 20) });
+  fieldIn().dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 };
 
 // THE SLICE'S CENTRAL CLAIM. Bold is a `ReplyMarkSpan` on the reply the record holds -- not
@@ -348,7 +410,7 @@ test("a bolded word sends as a bold MARK on the reply, with the text left alone"
   composer.setThread(at(thread));
   composer.insertText("make this strong");
   selectInField(10, 16); // "strong"
-  host.querySelector<HTMLButtonElement>('[data-mark="bold"]')!.click();
+  tool("Bold").click();
 
   const reply = sendAndReadBack(composer, client, thread, dispatch);
   expect(reply.text, "no asterisks anywhere").toBe("make this strong");
@@ -362,11 +424,14 @@ test("a link sends as a link mark carrying its address", () => {
   composer.setThread(at(thread));
   composer.insertText("read the spec");
   selectInField(9, 13); // "spec"
-  host.querySelector<HTMLButtonElement>('[data-mark="link"]')!.click();
-  const url = host.querySelector<HTMLInputElement>(".zoom-composer-url")!;
-  expect(url.hidden, "a real selection opens the URL field").toBe(false);
+  tool("Edit link").click();
+  const url = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  expect(url).not.toBeNull();
+  url.focus();
+  expect(surfaceAt(url)).toBe(surfaceAt(fieldIn()));
   url.value = "https://example.test/spec";
-  url.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  url.dispatchEvent(new Event("input", { bubbles: true }));
+  url.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
   const reply = sendAndReadBack(composer, client, thread, dispatch);
   expect(reply.text).toBe("read the spec");
@@ -391,19 +456,53 @@ test("a typed @seat sends as a mention object, and the token leaves the text", (
   expect(reply.blocks[0]!.text, "the token itself is gone from the prose").toBe("over to  now");
 });
 
-// THE ESCAPE HANDSHAKE GAINS A CLAUSE, NOT A PARTY. The URL field is a child of the composer and
-// its Escape is consumed there, so the composer's own listener never sees it and neither does the
-// level router -- the innermost open thing is what an Escape closes, and the draft is untouched.
+// The shared toolbar owns dismissal of its URL field.
 test("Escape inside the URL field closes only the URL field", () => {
   const { composer, client, thread } = withReply();
   composer.setThread(at(thread));
   composer.insertText("read the spec");
   selectInField(9, 13);
-  host.querySelector<HTMLButtonElement>('[data-mark="link"]')!.click();
-  const url = host.querySelector<HTMLInputElement>(".zoom-composer-url")!;
-  expect(url.hidden).toBe(false);
+  tool("Edit link").click();
+  const url = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  expect(url).not.toBeNull();
 
   url.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-  expect(url.hidden, "the URL field is dismissed").toBe(true);
+  expect(document.querySelector(".floating-link-input")).toBeNull();
   expect(shownText(), "and the draft is exactly where it was").toBe("read the spec");
+});
+
+test.each([...REPLY_FEATURES.blocks])("the %s toolbar command sends a representable block", (feature) => {
+  const { composer, client, thread, dispatch } = withReply();
+  composer.setThread(at(thread));
+  composer.insertText("formatted reply");
+  selectInField(0, 15);
+  tool(blockLabels[feature]).click();
+  const reply = sendAndReadBack(composer, client, thread, dispatch);
+  expect(reply.blocks).toHaveLength(1);
+  expect(reply.blocks[0]!.kind).toBe(BLOCK_FEATURE_TO_REPLY_KIND[feature as keyof typeof BLOCK_FEATURE_TO_REPLY_KIND]);
+  expect(reply.blocks[0]!.text).toBe("formatted reply");
+});
+
+test.each([...REPLY_FEATURES.marks].filter((mark) => mark !== "link"))(
+  "the %s toolbar command sends a representable mark", (mark) => {
+    const { composer, client, thread, dispatch } = withReply();
+    composer.setThread(at(thread));
+    composer.insertText("marked reply");
+    selectInField(0, 6);
+    tool(markLabels[mark]).click();
+    const reply = sendAndReadBack(composer, client, thread, dispatch);
+    expect(reply.blocks[0]!.marks).toContainEqual(expect.objectContaining({ type: mark, from: 0, to: 6 }));
+  },
+);
+
+test("Enter picks an open mention before either send gesture", () => {
+  const { composer, thread, dispatch } = setup();
+  composer.setThread(at(thread));
+  composer.setPresent(["nik"], []);
+  composer.insertText("@n");
+  // jsdom lacks Selection.modify; the browser scene checks the completed text too.
+  const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  fieldIn().dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(dispatch).not.toHaveBeenCalled();
 });

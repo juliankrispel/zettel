@@ -3302,6 +3302,7 @@ const load = async (): Promise<void> => {
   };
 
   attachFloatingToolbar({
+    alloc,
     host: $("editor"),
     features: DOCUMENT_FEATURES,
     // The document surface's id, so a chord issued while the link form holds focus still
