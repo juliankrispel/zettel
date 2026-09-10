@@ -1529,7 +1529,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * Everything else is the new level, and the new level waits. A future child of this host is
  * covered by construction rather than by somebody remembering to add it.
  */
-[data-zoom-arrival] > :not(#zoom-passage) {
+[data-zoom-arrival] #zoom-conversation > :not(#zoom-passage) {
   animation: zoom-level-arrive var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
 }
 
@@ -1543,10 +1543,28 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
  * It still takes the opacity half, which is the whole point of the fix: the reason it is in this
  * rule at all is that it used to paint at full ink over a document still fading out.
  */
-[data-zoom-arrival] > #zoom-level-foot { animation-name: zoom-level-hold; }
+[data-zoom-arrival] #zoom-conversation > #zoom-level-foot { animation-name: zoom-level-hold; }
 
 @keyframes zoom-level-hold {
   from { opacity: 0; }
+}
+
+/*
+ * THE CRUMB ARRIVES LAST, and it is the only part of this sequence that is not on the page.
+ *
+ * ORDER IS THE ARGUMENT. The passage travels (it is the constant, so it moves first and alone),
+ * the level arrives behind it, and the crumb -- which says WHERE THE READER NOW IS -- settles
+ * after both. A crumb that updated first would be announcing a destination before the reader had
+ * arrived at it; a crumb that updated with the level would be one more thing moving in an already
+ * busy frame. Last, it reads as the sentence that closes the move.
+ *
+ * `--settle * 0.5` beyond the level: long enough to be its own beat, short enough that the reader
+ * is not waiting on chrome. It fades and rises only -- no drift. The crumb is a fixed address at
+ * the top of the window, not part of the page that moved.
+ */
+[data-zoom-arrival] #zoom-topbar .zoom-crumb {
+  animation: zoom-level-hold var(--settle) var(--ease)
+    calc(var(--travel) * 1.25 + var(--settle) * 0.5) backwards;
 }
 
 @keyframes zoom-level-arrive {
@@ -1558,7 +1576,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   from { opacity: 0; transform: translate(var(--drift), 6px); }
 }
 
-[data-zoom-arrival] .zoom-convo-rule {
+[data-zoom-arrival] #zoom-conversation .zoom-convo-rule {
   transform-origin: left;
   animation: zoom-rule-draw var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
 }

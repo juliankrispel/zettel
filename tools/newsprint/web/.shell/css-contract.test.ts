@@ -83,6 +83,7 @@ const CONTRACT = {
   "--settle": "160ms",
   "--tint": "90ms",
   "--ease": "cubic-bezier(.2, .8, .2, 1)",
+  "--ease-travel": "cubic-bezier(.4, 0, .2, 1)",
   "--drift": "24px",
 } as const;
 

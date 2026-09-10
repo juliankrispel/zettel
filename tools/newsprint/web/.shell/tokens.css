@@ -134,6 +134,25 @@
   --tint: 90ms;
   --ease: cubic-bezier(.2, .8, .2, 1);
   /*
+   * --ease-travel  THE CURVE FOR THINGS THAT MOVE, as opposed to things that fade.
+   *
+   * A SECOND EASING IS A VOCABULARY CHANGE, and it is here because one curve could not do both
+   * jobs. `--ease` is 77% travelled at a QUARTER of its duration -- excellent for a fade, where
+   * arriving fast and settling is exactly right, and wrong for a movement, where the eye needs the
+   * distance spread across the time to read it as travel at all.
+   *
+   * Measured, not guessed: the passage flight on a real record ran
+   *   t=0    scale(1.184) translate(-56px, -4.9px)
+   *   t=120  scale(1.010) translate(-3.0px, -0.27px)
+   * -- 95% of the distance gone by the halfway point, so the visible movement was over in about
+   * 40ms while the document faded for the full 240. Three separate reports of "the passage doesn't
+   * transition" were all this curve, not the distance.
+   *
+   * This one is 24% at a quarter and 78% at half: the passage is still visibly moving when the
+   * document has gone.
+   */
+  --ease-travel: cubic-bezier(.4, 0, .2, 1);
+  /*
    * --drift  HOW FAR A LEVEL MOVES SIDEWAYS, and the only distance in this vocabulary.
    *
    * A DISTANCE, NOT A DURATION, and small on purpose. Going one level deeper is a move through

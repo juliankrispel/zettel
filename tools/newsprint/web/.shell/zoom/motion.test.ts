@@ -271,10 +271,12 @@ const descent = async (preference: "reduce" | "no-preference") => {
   try {
     await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
       <div id="editor" hidden data-falling style="--fall-left: 20px; --fall-top: 129px; --fall-width: 600px">Everything else in the document.</div>
-      <div id="zoom-conversation" data-zoom-arrival><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
+      <div id="zoom-frame" data-zoom-arrival>
+      <header id="zoom-topbar"><div class="zoom-crumb"><span>Insulin</span></div></header>
+      <div id="zoom-conversation"><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
         <div id="zoom-convo-body"><article class="zoom-turn">First historical turn</article><article class="zoom-turn">Second historical turn</article></div>
         <div id="zoom-level-foot">Resolve</div><div id="zoom-composer">Reply…</div>
-        <div id="zoom-back">back</div><div id="zoom-passage-list">Level 1's list</div></div>`);
+        <div id="zoom-back">back</div><div id="zoom-passage-list">Level 1's list</div></div></div>`);
     return await page.evaluate(() => {
       const outgoing = document.querySelector<HTMLElement>("#editor")!;
       const body = document.querySelector<HTMLElement>("#zoom-convo-body")!;
@@ -285,6 +287,7 @@ const descent = async (preference: "reduce" | "no-preference") => {
       // ink over a document that was still fading. Read what the reader sees, not one element of it.
       const chrome = ["#zoom-level-foot", "#zoom-composer", "#zoom-back", "#zoom-passage-list"]
         .map((sel) => document.querySelector<HTMLElement>(sel)!);
+      const crumb = document.querySelector<HTMLElement>(".zoom-crumb")!;
       const frame = (el: HTMLElement) => {
         const s = getComputedStyle(el);
         return { opacity: s.opacity, transform: s.transform, display: s.display, height: s.height };
@@ -295,6 +298,7 @@ const descent = async (preference: "reduce" | "no-preference") => {
         return {
           outgoing: frame(outgoing), body: frame(body), rule: frame(rule),
           chrome: chrome.map(frame),
+          crumb: frame(crumb),
           top: outgoing.getBoundingClientRect().top,
         };
       };
@@ -392,4 +396,18 @@ test("the arriving level comes in from the right, a full --drift across", async 
     expect(part.transform, `carried chrome ${i} waits one --drift to the right, and 6px down`)
       .toBe("matrix(1, 0, 0, 1, 24, 6)");
   }
+});
+
+// THE CRUMB IS LAST, and the ORDER is the claim -- not merely that it animates. A gate asserting
+// "the crumb has an animation" passes with it running first, which would announce where the reader
+// has arrived before they have arrived there.
+test("the crumb settles after the level, not with it", async () => {
+  const run = await descent("no-preference");
+  expect(Number(run.first.crumb.opacity), "nothing while the document fades").toBe(0);
+  expect(Number(run.waiting.crumb.opacity), "still nothing as the level arrives").toBe(0);
+  // The level is on its way in by 340ms; the crumb has not started.
+  expect(Number(run.rising.body.opacity), "the level is arriving here").toBeGreaterThan(0);
+  expect(Number(run.rising.crumb.opacity), "and the crumb is still holding").toBe(0);
+  expect(Number(run.end.crumb.opacity), "but it does arrive").toBe(1);
+  expect(run.end.crumb.transform, "and leaves no transform behind").toBe("none");
 });
