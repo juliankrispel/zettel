@@ -18,6 +18,7 @@
 
 import type { Doc } from "@zettel/model";
 import { readProposalVersions, readThreads, type Reply, type Thread } from "@zettel/marginalia";
+import { mountDepartures } from "./departures.ts";
 import { renderDecision } from "./decision.ts";
 import { contextOf } from "../passage.ts";
 import type { PassageHeader } from "../passage-header.ts";
@@ -111,6 +112,7 @@ const threadOfTurn = (threads: readonly Thread[], handle: string): Thread | null
 
 export const mountConversationPage = (opts: ConversationPageOptions): ConversationPage => {
   const times = createTimeLookup();
+  const departures = mountDepartures(opts.host);
   let node: Node | null = null;
   /*
    * WHICH TURN THE READER CHOSE TO ANSWER, AND WHY IT IS STATE.
@@ -141,8 +143,10 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     currentTarget = null;
     // A conversation that is gone has no passage to pin either -- leaving the header standing
     // over the gone line would quote a sentence about a thread the page just said is not there.
-    opts.header.render(null);
-    renderGone(sentence);
+    departures.paint([], () => {
+      opts.header.render(null);
+      renderGone(sentence);
+    });
   };
 
   /**
@@ -179,17 +183,19 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     currentTrail = [crumbLabelOf(context.passage)];
     currentTarget = targetFor(thread, tree, { thread: thread.handle, replyTo: null, answering: null });
     opts.header.render(context);
-    renderConversation(opts.host, {
-      turns: turnsOf(tree.heads, times.of),
-      self: opts.self,
-      replies: tree.countOf,
-      open: opts.open,
-      answer: answerTurn,
-      head: null,
+    departures.paint(tree.heads.map((turn) => turn.handle), () => {
+      renderConversation(opts.host, {
+        turns: turnsOf(tree.heads, times.of),
+        self: opts.self,
+        replies: tree.countOf,
+        open: opts.open,
+        answer: answerTurn,
+        head: null,
+      });
+      if (thread.proposal !== undefined) {
+        opts.host.prepend(renderDecision(opts.host.ownerDocument, thread, versions!, opts.decide));
+      }
     });
-    if (thread.proposal !== undefined) {
-      opts.host.prepend(renderDecision(opts.host.ownerDocument, thread, versions!, opts.decide));
-    }
   };
 
   /** Level 3: the turn is the head, and the turns are the ones answering it. */
@@ -226,14 +232,14 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       date: headTime === undefined ? shortTime(headTime) : dayLabelOf(headTime),
       rule: children.length === 0 ? "" : parts.join(" · "),
     };
-    renderConversation(opts.host, {
+    departures.paint([head.handle, ...children.map((turn) => turn.handle)], () => renderConversation(opts.host, {
       turns,
       self: opts.self,
       replies: tree.countOf,
       open: opts.open,
       answer: answerTurn,
       head: branchHead,
-    });
+    }));
   };
 
   /*
@@ -272,6 +278,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
   };
 
   const enter = (next: Node): void => {
+    departures.reset();
     node = next;
     // A NEW LEVEL ANSWERS ITSELF. Carrying a turn choice across a zoom would point the composer at
     // a turn that may not even be on the page any more.
@@ -284,6 +291,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     show: (next) => enter({ kind: "thread", handle: next }),
     showTurn: (next) => enter({ kind: "turn", handle: next }),
     hide: () => {
+      departures.reset();
       opts.host.hidden = true;
       answering = null;
       // Clears `node` too, not just the host's visibility (C1, final review): `paint()`'s only
@@ -304,6 +312,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       paint();
     },
     destroy: () => {
+      departures.reset();
       node = null;
       answering = null;
       currentTrail = [];
@@ -316,9 +325,9 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     // `block: "nearest"` rather than `"end"`: a turn already fully in view must not be dragged to
     // the bottom of the viewport just because a reply landed, which is what a reader on a short
     // conversation would otherwise see on every send.
-    scrollToLast: () => {
+    scrollToLast: () => departures.afterPaint(() => {
       const turns = opts.host.querySelectorAll<HTMLElement>(".zoom-turn");
       turns[turns.length - 1]?.scrollIntoView({ block: "nearest" });
-    },
+    }),
   };
 };

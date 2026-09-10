@@ -771,3 +771,119 @@ test("the compact back control discloses its parent on hover and keyboard focus 
     }
   } finally { await page.close(); }
 });
+
+// A live departure, through the same seam the mounted record page uses. No copied probe:
+// every frame samples the article and text nodes that were on screen before the commit.
+const departureBundle = buildSync({
+  entryPoints: [resolve(shellDir, "zoom/conversation/departures.ts")], bundle: true, write: false,
+  format: "iife", globalName: "departureModule",
+}).outputFiles[0]!.text;
+declare global {
+  interface Window { departureModule: typeof import("./conversation/departures.ts"); }
+}
+
+const departureRun = async (reducedMotion: "reduce" | "no-preference", multiple: boolean) => {
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 }, reducedMotion });
+  try {
+    await page.setContent(`<style>${tokens}\n${zoomCss}</style>
+      <div id="zoom-convo-body" style="width:560px; margin:40px auto"></div><div style="height:1200px"></div>`);
+    await page.addScriptTag({ content: conversationBundle + departureBundle });
+    return await page.evaluate(async (multiple) => {
+      type Turn = import("./conversation/turns.ts").Turn;
+      const turn = (handle: string, text: string, dayLabel?: string): Turn => ({
+        reply: { author: "julian" as Turn["reply"]["author"], handle, text,
+          blocks: [{ text, marks: [], kind: "paragraph" }], reactions: [], deleted: false },
+        showName: true, startsRun: true, time: undefined, dayLabel,
+      });
+      const first = turn("88.anVsaWFu", "The turn above stays exactly where the reader left it.");
+      const removed = turn("89.anVsaWFu", "These original words leave the page before their space closes. A second sentence gives this turn a real body to follow.");
+      const another = turn("90.anVsaWFu", "Another departing turn, with a day rule.", "Today");
+      const last = turn("91.anVsaWFu", "The turn below waits, then follows the closing space.");
+      const host = document.querySelector<HTMLElement>("#zoom-convo-body")!;
+      const departure = window.departureModule.mountDepartures(host);
+      const paint = (turns: Turn[]) => departure.paint(turns.map((t) => t.reply.handle), () => {
+        window.conversationModule.renderConversation(host, {
+          turns, self: "julian", replies: () => 0, open: () => {}, answer: () => {}, head: null,
+        });
+      });
+      paint(multiple ? [first, removed, another, last] : [first, removed, last]);
+      const original = host.querySelector<HTMLElement>('[data-handle="89.anVsaWFu"]')!;
+      const above = host.firstElementChild!;
+      const below = host.lastElementChild!;
+      const body = original.querySelector<HTMLElement>(".zoom-turn-body")!;
+      const text = body.firstChild!.firstChild;
+      const sample = () => {
+        const css = getComputedStyle(original);
+        let opacity = 1;
+        for (let el: HTMLElement | null = body; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+        return {
+          same: host.contains(original) && original.querySelector(".zoom-turn-body") === body && body.firstChild!.firstChild === text,
+          visible: body.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
+          ink: getComputedStyle(body).color, opacity, height: original.getBoundingClientRect().height,
+          above: above.getBoundingClientRect().top, below: below.getBoundingClientRect().top,
+          y: original.getBoundingClientRect().top, margin: Number.parseFloat(css.marginTop),
+        };
+      };
+      const before = sample();
+      paint([first, last]);
+      const animations = host.getAnimations({ subtree: true });
+      const settle = Number.parseFloat(getComputedStyle(host).getPropertyValue("--settle"));
+      const at = (fraction: number) => {
+        for (const animation of animations) { animation.pause(); animation.currentTime = settle * fraction; }
+        return sample();
+      };
+      const start = at(0);
+      const riseHalf = at(0.2); // halfway through the movement, still full ink
+      const inkGone = at(0.4); // the space must not have closed yet
+      const spaceHalf = at(0.7);
+      for (const animation of animations) animation.finish();
+      await Promise.all(animations.map((animation) => animation.finished));
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+      const end = {
+        html: host.innerHTML, height: host.getBoundingClientRect().height,
+        above: above.getBoundingClientRect().top, below: below.getBoundingClientRect().top,
+        connected: original.isConnected, residue: host.querySelectorAll("[data-leaving], [inert]").length,
+      };
+      departure.reset();
+      return { before, start, riseHalf, inkGone, spaceHalf, end, count: animations.length };
+    }, multiple);
+  } finally { await page.close(); }
+};
+
+for (const multiple of [false, true]) {
+  test(`departure (${multiple ? "multiple + day rule" : "single"}) keeps visible original ink and closes space only afterwards`, async () => {
+    const run = await departureRun("no-preference", multiple);
+    expect(run.count).toBe(multiple ? 9 : 3);
+    expect(run.start.same).toBe(true);
+    expect(run.riseHalf.same).toBe(true);
+    expect(run.riseHalf.visible).toBe(true);
+    expect(run.riseHalf.opacity).toBe(1);
+    expect(run.riseHalf.ink).not.toMatch(/rgba\([^)]*, 0\)|transparent/);
+    const travelled = run.before.y - run.riseHalf.y;
+    expect(travelled).toBeGreaterThan(0);
+    expect((6 - travelled) / 6, "more than 15% of the visible rise remains at halfway").toBeGreaterThan(0.15);
+    for (const frame of [run.start, run.riseHalf, run.inkGone]) {
+      expect(frame.height).toBeCloseTo(run.before.height, 2);
+      expect(frame.below).toBeCloseTo(run.before.below, 2);
+      expect(frame.above).toBeCloseTo(run.before.above, 2);
+    }
+    expect(run.inkGone.opacity).toBe(0);
+    expect(run.spaceHalf.opacity).toBe(0);
+    expect(run.spaceHalf.height / run.before.height, "closure is still substantially incomplete halfway").toBeGreaterThan(0.15);
+    expect(run.spaceHalf.height).toBeLessThan(run.before.height);
+    expect(run.spaceHalf.below).toBeLessThan(run.before.below);
+    expect(run.spaceHalf.above).toBeCloseTo(run.before.above, 2);
+    expect(run.end.connected).toBe(false);
+    expect(run.end.residue).toBe(0);
+    expect(run.end.above).toBeCloseTo(run.before.above, 2);
+    expect(run.end.below).toBeLessThan(run.before.below);
+  });
+
+  test(`departure (${multiple ? "multiple + day rule" : "single"}) reduced motion reaches the identical final reading immediately`, async () => {
+    const moving = await departureRun("no-preference", multiple);
+    const reduced = await departureRun("reduce", multiple);
+    expect(reduced.start.same, "already removed on the first synchronous frame").toBe(false);
+    expect(reduced.count).toBe(0);
+    expect(reduced.end).toEqual(moving.end);
+  });
+}

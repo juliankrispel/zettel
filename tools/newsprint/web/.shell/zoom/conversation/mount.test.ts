@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { Client } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -472,4 +472,81 @@ test("a turn retracted underneath the reader drops the composer back to the thre
   client.retractReply(a, turn.handle, "julian", T0 + 10);
   page.refresh();
   expect(page.composerTarget()).toEqual({ thread: a, replyTo: null, answering: null });
+});
+
+// Real record writes establish what actually leaves; jsdom only supplies controllable clocks.
+test("live retraction holds the original ink until departure finishes, then paints the latest commit", async () => {
+  const { client, page, host, a } = setup();
+  pages.push(page);
+  document.body.append(host);
+  page.show(a);
+  const original = host.querySelector<HTMLElement>(".zoom-turn")!;
+  const body = original.querySelector(".zoom-turn-body")!;
+  const ink = body.firstChild;
+  let finish!: () => void;
+  const animation = { finished: new Promise<void>((done) => { finish = done; }), cancel: () => {} };
+  Object.defineProperty(original, "getAnimations", { value: () => [animation] });
+  client.retractReply(a, original.dataset["handle"]!, "julian", T0 + 4);
+  page.refresh();
+  expect(host.querySelector(".zoom-turn"), "departure must keep the original article").toBe(original);
+  expect(original.querySelector(".zoom-turn-body")).toBe(body);
+  expect(body.firstChild).toBe(ink);
+  expect(original.dataset["leaving"]).toBe("");
+  client.replyMarkdown(a, "landed during departure", "julian", T0 + 5);
+  page.refresh();
+  expect(host.querySelector(".zoom-turn")).toBe(original);
+  finish();
+  await vi.waitFor(() => expect(original.isConnected).toBe(false));
+  expect(host.textContent).toContain("landed during departure");
+  expect(host.textContent).not.toContain("about the first thread");
+});
+
+test.each(["thread", "head", "child"])("retracting an open %s holds its original turns, but disables the stale composer target immediately", async (kind) => {
+  const { client, page, host, a } = setup();
+  pages.push(page);
+  document.body.append(host);
+  const root = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!.handle;
+  client.replyMarkdown(a, "branch child", "julian", T0 + 4, [], root);
+  const child = readThreads(client.doc).find((t) => t.handle === a)!.replies[1]!.handle;
+  if (kind === "thread") page.show(a); else page.showTurn(root);
+  const original = host.querySelector<HTMLElement>(`[data-handle="${kind === "child" ? child : root}"]`)!;
+  let finish!: () => void;
+  Object.defineProperty(original, "getAnimations", { value: () => [{
+    finished: new Promise<void>((done) => { finish = done; }), cancel: () => {},
+  }] });
+  if (kind === "thread") client.retractThread(a, "julian", T0 + 5);
+  else client.retractReply(a, kind === "child" ? child : root, "julian", T0 + 5);
+  page.refresh();
+  expect(original.isConnected).toBe(true);
+  expect(original.dataset["leaving"]).toBe("");
+  if (kind !== "child") expect(page.composerTarget()).toBeNull();
+  finish();
+  await vi.waitFor(() => expect(original.isConnected).toBe(false));
+  if (kind === "child") expect(host.textContent).toContain("about the first thread");
+  else expect(host.textContent).toContain(kind === "thread" ? "This conversation is gone." : "This turn is gone.");
+});
+
+test("restoring a retracted parent moves its surfaced child back behind the door, keeping the original for departure", async () => {
+  const { client, page, host, a } = setup();
+  pages.push(page);
+  document.body.append(host);
+  const root = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!.handle;
+  client.replyMarkdown(a, "surfaced child", "julian", T0 + 4, [], root);
+  client.retractReply(a, root, "julian", T0 + 5);
+  page.show(a);
+  expect(host.textContent).toContain("surfaced child");
+  expect(host.textContent).not.toContain("about the first thread");
+  const original = host.querySelector<HTMLElement>(".zoom-turn")!;
+  let finish!: () => void;
+  Object.defineProperty(original, "getAnimations", { value: () => [{
+    finished: new Promise<void>((done) => { finish = done; }), cancel: () => {},
+  }] });
+  client.undo("julian", T0 + 6);
+  page.refresh();
+  expect(original.isConnected).toBe(true);
+  expect(original.dataset["leaving"]).toBe("");
+  finish();
+  await vi.waitFor(() => expect(original.isConnected).toBe(false));
+  expect(host.textContent).not.toContain("surfaced child");
+  expect(host.querySelector(".zoom-turn-replies")!.textContent).toBe("1 reply ›");
 });

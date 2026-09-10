@@ -425,6 +425,42 @@ the turn. The gate requires node identity, visible full ink and more than 15% of
 remaining halfway through, in both directions. Reduced motion keeps the same nodes and end states.
 
 
+**Live departure refinement, 2026-09-10.** A turn leaving an already-open page keeps its
+original article, body and text nodes on screen. Over `--settle`, it rises 6px during the first
+40% on `--ease-travel`, retaining full ink through the first half of that rise, then fading on
+`--ease`. Only after the ink is gone does its height and run margin close, during the remaining
+60% on `--ease-travel`. A departing turn's preceding day rule leaves with it. Turns above hold
+still; turns below wait until the space closes. No copy, overlay or deferred router is involved.
+The conversation body holds its current reading during these beats, then paints the latest
+queued commit. Departing controls are inert immediately; the composer target follows the live
+record immediately. Undo can cancel a departure. Navigation, hide and destruction cancel it and
+its queued paint; level travel retains its synchronous seam. Reduced motion paints the identical
+final reading immediately. No new duration or distance token is needed.
+
+**What actually leaves.** Both Level 2 and Level 3+ use default `readThreads`, which hides
+retracted replies and threads. The view's `retracted` tombstone is only rendered when a caller
+explicitly supplies a deleted row; that is a change in place, not the live page's retraction path.
+Retracting a child removes that article. Retracting the open branch head or its thread replaces
+the page with its gone line, after its original turns leave. Logical removal and undo that make
+rows absent use the same seam, although transaction files remain append-only. A turn also leaves
+when branch membership changes: for example, restoring a retracted parent sends its surfaced
+children back behind its door. Changed parent claims, recovered missing parents and changes to
+the fold's cycle quarantine can change membership too. Merely answering a turn never moves
+existing replies: the new answer starts inside its branch. Edits, reactions, run/day regrouping,
+resolution and proposal decisions update the existing page; resolution does not remove a turn.
+Navigation changes the displayed set through level/record travel, outside this live-departure seam.
+Level 1's contracted conversation rows are a different surface, not turn articles.
+
+**Departure gates.** Real-record tests cover retraction at both levels, head/thread gone lines,
+a restored parent reclaiming its children, and commits arriving mid-departure. Lifecycle gates
+cover undo, queued departures and cancellation. Browser scenes pause the original nodes halfway
+through the rise: visible full ink, identical body/text nodes, more than 15% of movement remaining,
+and unchanged positions above and below. At the ink boundary no space has closed; halfway through
+closure more than 15% remains. Single and multiple departures (including a day rule) compare their
+final DOM and geometry against reduced motion. Remote-retraction e2e scenes exercise the live
+commit path under both preferences. Browser scenes and e2e require a controller run where Chromium
+and the local server are permitted; geometry-only unit checks are not evidence of perceptibility.
+
 The turn, door, ground and arrival rules below remain. Reduced motion reaches the identical clip,
 transform and rendered text immediately; neither distance nor scale is zeroed. Perceptibility
 requires full visible ink **and** a crop still more than 15% incomplete at halfway. Geometry alone
@@ -561,8 +597,8 @@ until the next frame measures home, and cancel queued work on destruction. Its d
 change with its role; its body is never replaced merely to travel. No second window or copied turn
 is needed. Browser perceptibility checks remain a required pre-merge gate.
 
-No generic deferred-paint router was introduced. Message departure and record navigation remain
-separate, unimplemented work; this change makes no ruling on their seams.
+No generic deferred-paint router was introduced. Live message departure now holds the original
+conversation body locally (§11); record navigation remains separate work.
 
 Historical blocker analysis:
 

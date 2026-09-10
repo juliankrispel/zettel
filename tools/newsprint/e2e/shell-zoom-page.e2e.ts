@@ -2200,3 +2200,81 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`a remote retraction leaves on its original node (${reducedMotion})`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-leaving-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const prose = "A passage whose conversation changes while someone reads it.";
+      append(session, prose);
+      const thread = comment(session, handleFor(session, prose), "The turn above must hold still.");
+      replyAs(session, "archivist", thread, "These are the original words that will leave.");
+      replyAs(session, "nik", thread, "This later turn waits for the space to close.");
+      const handle = replyHandleFor(session, "These are the original words that will leave.");
+      await zoomReady(page, session);
+      await clickDoor(page);
+      await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+      const body = page.locator("#zoom-convo-body");
+      await expect(body.locator(".zoom-turn")).toHaveCount(3);
+      await page.locator("#zoom-frame").evaluate(async (el) => {
+        // SETTLED, NOT ALL-SUCCEEDED. `Animation.finished` REJECTS with an AbortError when a run is
+        // cancelled, and a run being superseded -- a travel replaced by a later render -- is normal
+        // on this page. `Promise.all` turned that into "The user aborted a request" and failed the
+        // scene under ordinary motion, while the reduced-motion twin (no runs to cancel) passed.
+        await Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished));
+      });
+      const probe = await body.locator(`[data-handle="${handle}"]`).evaluateHandle((element) => {
+        const body = element.querySelector(".zoom-turn-body")!;
+        const above = element.previousElementSibling!;
+        const below = element.nextElementSibling!;
+        const state = { element, body, text: body.firstChild!.firstChild, above, below,
+          aboveY: above.getBoundingClientRect().top, belowY: below.getBoundingClientRect().top,
+          y: element.getBoundingClientRect().top, animations: [] as Animation[], observer: null as MutationObserver | null };
+        state.observer = new MutationObserver(() => {
+          if (!element.hasAttribute("data-leaving")) return;
+          const settle = Number.parseFloat(getComputedStyle(element).getPropertyValue("--settle"));
+          state.animations = element.getAnimations();
+          for (const animation of state.animations) { animation.pause(); animation.currentTime = settle * 0.2; }
+          state.observer!.disconnect();
+        });
+        state.observer.observe(element, { attributes: true, attributeFilter: ["data-leaving"] });
+        return state;
+      });
+      const retracted = zettel(["--agent", "archivist", "retract", session.rec, `reply=${handle}`], session.home);
+      expect(retracted.status, retracted.stderr || retracted.stdout).toBe(0);
+      if (reducedMotion === "no-preference") {
+        await expect.poll(() => probe.evaluate((p) => p.animations.length)).toBe(3);
+        const mid = await probe.evaluate((p) => {
+          let opacity = 1;
+          for (let el: Element | null = p.body; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+          return {
+            same: p.element.isConnected && p.element.querySelector(".zoom-turn-body") === p.body && p.body.firstChild!.firstChild === p.text,
+            visible: p.body.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }), opacity,
+            remaining: (6 - (p.y - p.element.getBoundingClientRect().top)) / 6,
+            above: p.above.getBoundingClientRect().top - p.aboveY,
+            below: p.below.getBoundingClientRect().top - p.belowY,
+          };
+        });
+        expect(mid.same).toBe(true);
+        expect(mid.visible).toBe(true);
+        expect(mid.opacity).toBe(1);
+        expect(mid.remaining).toBeGreaterThan(0.15);
+        expect(mid.remaining).toBeLessThan(1);
+        expect(mid.above).toBeCloseTo(0, 2);
+        expect(mid.below).toBeCloseTo(0, 2);
+        await probe.evaluate((p) => { for (const animation of p.animations) animation.finish(); });
+      }
+      await expect(body.locator(".zoom-turn")).toHaveCount(2);
+      expect(await probe.evaluate((p) => p.element.isConnected)).toBe(false);
+      await expect(body.locator("[data-leaving], [inert]")).toHaveCount(0);
+      await expect(body).toContainText("The turn above must hold still.");
+      await expect(body).toContainText("This later turn waits for the space to close.");
+      await probe.evaluate((p) => p.observer!.disconnect());
+      await probe.dispose();
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}

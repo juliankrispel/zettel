@@ -10,7 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.105.0
+
+- **Live turns leave before their space closes.** Retractions and branch membership changes keep
+  the original turn visible for its departure, then close its space and paint the latest reading.
+  An open branch or conversation becoming gone uses the same departure. Navigation cancels queued
+  work, and reduced motion reaches the same final reading immediately.
+
 ## 0.104.0
+
 
 - **Each breadcrumb segment enters or leaves on its own.** Zooming in adds one segment to the end of
   the crumb, which comes in from the right after the level beneath it has arrived; climbing out
@@ -19,7 +27,6 @@ now does what its help already said — visible bug fixes included. When in doub
   reader had already been.
 - A segment on its way out no longer nudges the top bar. It is taken out of the row while it
   leaves, so nothing that is staying moves.
-
 ## 0.103.0
 
 - **The passage's context is whole lines of its own paragraph.** The window used to be the passage's
