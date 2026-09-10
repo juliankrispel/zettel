@@ -22,10 +22,10 @@
 // containing block -- an end state that changed, dressed up as one that had not.
 //
 // ONLY THE WAY IN TRAVELS SO FAR. §11 asks for the climb to be "the same run backwards", and this
-// module does not do that yet -- see `directionOf`, which names the edge, and the note on the
-// climb in `render`. What ships here is the descent.
+// module does not do that yet -- see the note on the climb in `render`. What ships here is the
+// descent, from the document to either page that pins the passage.
 
-import { type ConversationLevel, type Level } from "./levels.ts";
+import { type ConversationLevel, type Level, type PassageLevel } from "./levels.ts";
 import { selectorFor } from "../../thread-class.ts";
 
 /** The direction a level change travels in, or null when it is not a travel at all. */
@@ -34,15 +34,29 @@ export type Direction = "in" | "out";
 /**
  * Which way the passage travels between two levels, or null if it does not.
  *
- * ONLY THE DOCUMENT <-> CONVERSATION EDGE TRAVELS, and that is the spec's claim rather than a
- * simplification of it: §11 names the two ends by name ("a phrase in a paragraph at Level 0, the
- * header at Level 2"), because they are the two places the SAME WORDS are on screen. Level 1 is a
- * list of conversations and Level 3's head is a turn, not a passage -- there is no shared element
- * to carry across either edge, so animating one would be inventing a continuity that isn't there.
+ * THE EDGE THAT TRAVELS IS "THE DOCUMENT TO A PAGE THAT PINS THE PASSAGE", which is Level 1 and
+ * Level 2 both. An earlier version of this function excluded Level 1 on the stated grounds that it
+ * "is a list of conversations ... there is no shared element to carry across". That was false about
+ * this codebase, and a passing test locked it in: `mountPassageHeader` builds ONE
+ * `.zoom-convo-passage`, and `main.ts` hands that same instance to `mountConversationPage` AND
+ * `mountPassagePage`. The passage is pinned at Level 1 exactly as it is at Level 2.
+ *
+ * It cost a real defect. A passage carrying TWO conversations routes to Level 1 (`levelForPassage`),
+ * so on the record this was first demonstrated on, the paragraph-level marks cut while the
+ * phrase-level marks travelled -- the same gesture animating or not depending on a count the reader
+ * cannot see.
+ *
+ * STILL EXCLUDED, now for reasons that are true:
+ *   - Level 1 <-> Level 2. The header is the SAME ELEMENT, carrying the same words, and it does not
+ *     move between those levels. There is nothing to travel; it stays, which is already right.
+ *   - Level 3. A branch's head is a TURN -- a person and their words -- not the passage. The
+ *     passage header is not what changes across that edge.
  */
 export const directionOf = (from: Level, to: Level): Direction | null => {
-  if (from.kind === "document" && to.kind === "conversation") return "in";
-  if (from.kind === "conversation" && to.kind === "document") return "out";
+  const pinsPassage = (level: Level): boolean =>
+    level.kind === "conversation" || level.kind === "passage";
+  if (from.kind === "document" && pinsPassage(to)) return "in";
+  if (pinsPassage(from) && to.kind === "document") return "out";
   return null;
 };
 
@@ -102,10 +116,17 @@ export const unionOf = (boxes: readonly Box[]): Box | null => {
   return { left, top, width: right - left, height: bottom - top };
 };
 
-/** The mark fragments for one conversation, measured and unioned. */
+/**
+ * The mark fragments the level names, measured and unioned.
+ *
+ * ONE SELECTOR SERVES BOTH LEVELS. A conversation level's handle is a thread's and a passage
+ * level's is a passage's, but `selectorFor` is the same mechanism for either -- `passage.ts`'s
+ * `conversationsOnPassage` already resolves a passage handle through it, which is what makes this
+ * widening a type change rather than a second lookup.
+ */
 export const sourceBox = (
   editorHost: HTMLElement,
-  level: ConversationLevel,
+  level: ConversationLevel | PassageLevel,
 ): Box | null => {
   const fragments = [...editorHost.querySelectorAll<HTMLElement>(selectorFor(level.handle))];
   return unionOf(fragments.map((el) => el.getBoundingClientRect()));
@@ -177,7 +198,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
       if (direction === "out") { paint(next); return; }
 
       // MEASURE BEFORE THE PAINT, because the paint is what destroys the thing being measured.
-      const before = sourceBox(opts.editorHost, next as ConversationLevel);
+      const before = sourceBox(opts.editorHost, next as ConversationLevel | PassageLevel);
       paint(next);
       if (before === null) return;
 

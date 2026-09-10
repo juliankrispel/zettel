@@ -2106,3 +2106,49 @@ test("reduced motion opens the conversation with no flight at all", async ({ pag
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+// THE REGRESSION THIS SCENE EXISTS FOR, in the owner's own words: "the passage travel isn't
+// happening." It was happening -- on phrase-level marks. A passage carrying TWO conversations
+// routes to Level 1 (`levelForPassage`), and `directionOf` used to return null for the document ->
+// passage edge, so paragraph marks cut while phrase marks flew. The reader sees one gesture
+// behaving two ways, on a count nothing on screen shows them.
+//
+// TWO CONVERSATIONS ON ONE PASSAGE IS THE WHOLE FIXTURE. A scene with one thread lands at Level 2
+// and passes against the defect -- which is exactly why the original travel gate, which used one,
+// stayed green through the release that shipped it.
+test("a passage with two conversations travels too, though it opens Level 1", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-travel-l1-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing at length.";
+    const filler = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} which nobody discussed.`);
+    expect(append(session, filler.join("\n\n") + "\n\n" + PROSE)).toBe(7);
+    const block = handleFor(session, PROSE);
+    comment(session, block, "What does this mean?");
+    comment(session, block, "And a second question about the same words.");
+    await spyOnFlights(page);
+    await zoomReady(page, session);
+
+    const markBox = (await page.locator("#editor .zthread").first().boundingBox())!;
+    await clickDoor(page);
+
+    // LEVEL 1, WHICH IS THE POINT. Asserting only that a flight happened would pass at Level 2 and
+    // tell us nothing about the edge that was broken.
+    await expect(page.locator("#zoom-passage-list")).toBeVisible();
+    expect(page.url()).toContain("#p/");
+
+    const flights = await flightsOf(page);
+    expect(flights.length, "the passage travelled into Level 1's header").toBe(1);
+    const [, dx, dy] = flights[0]!.from.match(
+      /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)$/,
+    )!;
+    const headerBox = (await page.locator(".zoom-convo-passage").boundingBox())!;
+    expect(Math.abs(Number(dy)), "and it covered the real distance").toBeGreaterThan(100);
+    expect(headerBox.y + Number(dy)).toBeCloseTo(markBox.y, 0);
+    expect(headerBox.x + Number(dx)).toBeCloseTo(markBox.x, 0);
+
+    await page.screenshot({ path: info.outputPath("zoom-travel-level-1.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
