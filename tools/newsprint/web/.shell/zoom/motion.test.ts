@@ -263,3 +263,62 @@ test("nothing in zoom.css spends time it did not get from a token", () => {
     }
   }
 });
+
+// Page arrival is one rise of the permanent body, not a cascade of historical turns.
+// Wind the CSS clocks: a top-of-document flight can be just five pixels and still read as zoom.
+const descent = async (preference: "reduce" | "no-preference") => {
+  const page = await browser.newPage({ reducedMotion: preference });
+  try {
+    await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
+      <div id="editor" hidden data-falling style="--fall-left: 20px; --fall-top: 129px; --fall-width: 600px">Everything else in the document.</div>
+      <div id="zoom-conversation" data-zoom-arrival><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
+        <div id="zoom-convo-body"><article class="zoom-turn">First historical turn</article><article class="zoom-turn">Second historical turn</article></div></div>`);
+    return await page.evaluate(() => {
+      const outgoing = document.querySelector<HTMLElement>("#editor")!;
+      const body = document.querySelector<HTMLElement>("#zoom-convo-body")!;
+      const rule = document.querySelector<HTMLElement>("hr")!;
+      const frame = (el: HTMLElement) => {
+        const s = getComputedStyle(el);
+        return { opacity: s.opacity, transform: s.transform, display: s.display, height: s.height };
+      };
+      const animations = document.getAnimations();
+      const at = (time: number) => {
+        for (const a of animations) { a.pause(); a.currentTime = time; }
+        return { outgoing: frame(outgoing), body: frame(body), rule: frame(rule), top: outgoing.getBoundingClientRect().top };
+      };
+      return { first: at(0), middle: at(120), landing: at(240), waiting: at(299), rising: at(340), end: at(600) };
+    });
+  } finally { await page.close(); }
+};
+
+test("the outgoing document dims in place even when the passage barely travels", async () => {
+  const run = await descent("no-preference");
+  expect(run.first.outgoing.display).not.toBe("none");
+  expect(run.first.outgoing.opacity).toBe("1");
+  expect(Number(run.middle.outgoing.opacity)).toBeGreaterThan(0);
+  expect(Number(run.middle.outgoing.opacity)).toBeLessThan(1);
+  expect(run.middle.top).toBe(129);
+  expect(run.middle.outgoing.transform).toBe("none");
+  expect(run.landing.outgoing.opacity).toBe("0");
+});
+
+test("zoomed history and the rule wait until 60ms after landing, then rise and draw together", async () => {
+  const run = await descent("no-preference");
+  expect(run.first.body.opacity).toBe("0");
+  expect(run.first.body.height).toBe(run.end.body.height);
+  expect(run.waiting.body.opacity).toBe("0");
+  expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 0, 6)");
+  expect(run.waiting.rule.transform).toBe("matrix(0, 0, 0, 1, 0, 0)");
+  expect(Number(run.rising.body.opacity)).toBeGreaterThan(0);
+  expect(Number(run.rising.body.opacity)).toBeLessThan(1);
+  expect(run.rising.rule.transform).not.toBe(run.waiting.rule.transform);
+  expect(run.end.body.opacity).toBe("1");
+  expect(run.end.body.transform).toBe("none");
+  expect(run.end.rule.transform).toBe("none");
+});
+
+test("reduced descent reaches the moving end state on its first frame", async () => {
+  const moving = await descent("no-preference");
+  const still = await descent("reduce");
+  expect(still.first).toEqual(moving.end);
+});

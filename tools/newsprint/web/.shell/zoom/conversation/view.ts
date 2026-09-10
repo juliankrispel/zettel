@@ -289,7 +289,10 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
  *
  *   1. A turn you posted yourself does not animate -- it was on screen as your draft already, so
  *      animating it reads as a second event (spec §11, in those words).
- *   2. First paint does not animate: opening a conversation must not cascade every turn in it.
+ *   2. First paint does not animate individual turns: opening a conversation must not cascade
+ *      its history. A descent from the document instead rises the permanent #zoom-convo-body
+ *      as one page, under travel.ts's data-zoom-arrival hook, after the passage lands. That
+ *      hook survives replaceChildren, so a refresh cannot restart the history's arrival.
  *   3. NEITHER DOES A PAGE SWAP. Zooming from a thread into one of its turns replaces the whole
  *      list with a different set, and "mark whatever was not here before" marks every one of them
  *      -- a cascade on a level change, which is exclusion 2 wearing a different face. So an
