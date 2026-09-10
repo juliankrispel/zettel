@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Tauri uses system WKWebView; the Rust host does not embed Node/V8.
+https://v2.tauri.app/reference/webview-versions/
+No hardened-runtime exceptions or App Sandbox for this host. Executable
+entitlements belong to the process, not to its separately launched sidecar:
+https://developer.apple.com/documentation/security/hardened-runtime
+-->
+<plist version="1.0"><dict/></plist>

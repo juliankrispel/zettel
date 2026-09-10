@@ -1,0 +1,647 @@
+Row 101: local AD-HOC structural checks, NOT a release/Gatekeeper receipt
+UTC: 2026-09-10T09:57:59.540693+00:00
+Base commit: 25ae2f8092ae205c1486103e0ce5606fcb937aef
+Source: codex/signing working tree; implementation commit is named in REPORT.md.
+
+$ sw_vers
+ProductName:		macOS
+ProductVersion:		26.3
+BuildVersion:		25D125
+exit: 0
+
+$ uname -m
+arm64
+exit: 0
+
+$ ./apps/desktop/dev-build.sh
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
+   Compiling libc v0.2.189
+   Compiling serde_core v1.0.229
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling find-msvc-tools v0.1.12
+   Compiling shlex v2.0.1
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling utf8_iter v1.0.4
+   Compiling cfg-if v1.0.4
+   Compiling siphasher v1.0.3
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling phf_shared v0.13.1
+   Compiling fastrand v2.5.0
+   Compiling cc v1.4.5
+   Compiling zmij v1.0.23
+   Compiling stable_deref_trait v1.2.1
+   Compiling smallvec v1.16.0
+   Compiling serde v1.0.229
+   Compiling bytes v1.12.1
+   Compiling objc2 v0.6.4
+   Compiling objc2-encode v4.1.0
+   Compiling phf_generator v0.13.1
+   Compiling num-conv v0.2.2
+   Compiling winnow v1.0.4
+   Compiling time-core v0.1.9
+   Compiling phf_codegen v0.13.1
+   Compiling log v0.4.34
+   Compiling http v1.5.0
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling powerfmt v0.2.0
+   Compiling typeid v1.0.3
+   Compiling serde_json v1.0.151
+   Compiling ident_case v1.0.1
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling autocfg v1.5.1
+   Compiling strsim v0.11.1
+   Compiling deranged v0.5.8
+   Compiling thiserror v2.0.20
+   Compiling parking_lot_core v0.9.12
+   Compiling objc2-exception-helper v0.1.1
+   Compiling byteorder v1.5.0
+   Compiling erased-serde v0.4.10
+   Compiling aho-corasick v1.1.5
+   Compiling thiserror v1.0.69
+   Compiling scopeguard v1.2.0
+   Compiling unic-char-range v0.9.0
+   Compiling regex-syntax v0.8.11
+   Compiling new_debug_unreachable v1.0.6
+   Compiling fnv v1.0.7
+   Compiling unic-common v0.9.0
+   Compiling version_check v0.9.5
+   Compiling unic-ucd-version v0.9.0
+   Compiling unic-char-property v0.9.0
+   Compiling lock_api v0.4.14
+   Compiling hashbrown v0.17.1
+   Compiling equivalent v1.0.2
+   Compiling getrandom v0.4.3
+   Compiling precomputed-hash v0.1.1
+   Compiling alloc-no-stdlib v2.0.4
+   Compiling regex-automata v0.4.18
+   Compiling alloc-stdlib v0.2.4
+   Compiling indexmap v2.14.2
+   Compiling unic-ucd-ident v0.9.0
+   Compiling quick-xml v0.42.0
+   Compiling syn v3.0.5
+   Compiling syn v2.0.119
+   Compiling bitflags v2.13.1
+   Compiling string_cache_codegen v0.6.1
+   Compiling base64 v0.23.1
+   Compiling web_atoms v0.2.6
+   Compiling regex v1.13.1
+   Compiling anyhow v1.0.104
+   Compiling brotli-decompressor v5.0.3
+   Compiling ctor-proc-macro v0.0.7
+   Compiling same-file v1.0.6
+   Compiling dunce v1.0.5
+   Compiling simd-adler32 v0.3.10
+   Compiling percent-encoding v2.3.2
+   Compiling dtoa v1.0.11
+   Compiling form_urlencoded v1.2.2
+   Compiling ctor v0.8.0
+   Compiling dtoa-short v0.3.5
+   Compiling serde_spanned v1.1.1
+   Compiling semver v1.0.28
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling brotli v8.0.4
+   Compiling walkdir v2.5.0
+   Compiling tendril v0.5.1
+   Compiling indexmap v1.9.3
+   Compiling selectors v0.36.1
+   Compiling crc32fast v1.5.1
+   Compiling glob v0.3.4
+   Compiling camino v1.2.5
+   Compiling adler2 v2.0.1
+   Compiling synstructure v0.13.2
+   Compiling darling_core v0.23.0
+   Compiling serde_derive_internals v0.29.1
+   Compiling parking_lot v0.12.5
+   Compiling string_cache v0.9.0
+   Compiling toml v1.1.5+spec-1.1.0
+   Compiling servo_arc v0.4.3
+   Compiling serde_derive v1.0.229
+   Compiling zerovec-derive v0.11.6
+   Compiling displaydoc v0.2.7
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling phf_macros v0.13.1
+   Compiling thiserror-impl v2.0.20
+   Compiling thiserror-impl v1.0.69
+   Compiling darling_macro v0.23.0
+   Compiling zerofrom v0.1.8
+   Compiling darling v0.23.0
+   Compiling phf v0.13.1
+   Compiling uuid v1.26.0
+   Compiling cssparser-macros v0.6.1
+   Compiling derive_more-impl v2.1.1
+   Compiling schemars v0.8.22
+   Compiling hashbrown v0.12.3
+   Compiling rustc-hash v2.1.3
+   Compiling pin-project-lite v0.2.17
+   Compiling bit-vec v0.8.0
+   Compiling cfb v0.7.3
+   Compiling schemars_derive v0.8.22
+   Compiling bit-set v0.8.0
+   Compiling derive_more v2.1.1
+   Compiling miniz_oxide v0.9.1
+   Compiling time v0.3.55
+   Compiling once_cell v1.21.4
+   Compiling dyn-clone v1.0.20
+   Compiling option-ext v0.2.0
+   Compiling base64 v0.21.7
+   Compiling futures-core v0.3.34
+   Compiling foldhash v0.2.0
+   Compiling dirs-sys v0.5.0
+   Compiling serde-untagged v0.1.9
+   Compiling flate2 v1.1.10
+   Compiling infer v0.19.0
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling generic-array v0.14.7
+   Compiling dirs v6.0.0
+   Compiling tokio-macros v2.7.2
+   Compiling rustc_version v0.4.1
+   Compiling toml_datetime v0.7.5+spec-1.1.0
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.3
+   Compiling time-macros v0.2.32
+   Compiling objc2-core-foundation v0.3.2
+   Compiling yoke v0.8.3
+   Compiling block2 v0.6.2
+   Compiling winnow v0.7.15
+   Compiling crossbeam-utils v0.8.23
+   Compiling typenum v1.20.1
+   Compiling serde_with_macros v3.22.0
+   Compiling objc2-foundation v0.3.2
+   Compiling cssparser v0.36.0
+   Compiling objc2-core-graphics v0.3.2
+   Compiling markup5ever v0.38.0
+   Compiling objc2-core-text v0.3.2
+   Compiling objc2-core-video v0.3.2
+   Compiling html5ever v0.38.0
+   Compiling serde_with v3.22.0
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling tokio v1.53.1
+   Compiling embed-resource v3.0.11
+   Compiling heck v0.5.0
+   Compiling tauri-winres v0.3.6
+   Compiling cookie v0.18.2
+   Compiling raw-window-handle v0.6.2
+   Compiling core-foundation-sys v0.8.7
+   Compiling futures-macro v0.3.34
+   Compiling core-foundation v0.10.1
+   Compiling foreign-types-macros v0.2.4
+   Compiling swift-rs v1.0.8
+   Compiling jsonptr v0.6.3
+   Compiling cargo-platform v0.1.9
+   Compiling plist v1.10.1
+   Compiling cargo_metadata v0.19.2
+   Compiling json-patch v3.0.1
+   Compiling dpi v0.1.2
+   Compiling cargo_toml v0.22.3
+   Compiling num-traits v0.2.19
+   Compiling http-body v1.1.0
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling zerovec v0.11.8
+   Compiling zerotrie v0.2.5
+   Compiling bitflags v1.3.2
+   Compiling futures-task v0.3.34
+   Compiling foreign-types-shared v0.3.1
+   Compiling base64 v0.22.1
+   Compiling httparse v1.10.1
+   Compiling slab v0.4.12
+   Compiling futures-util v0.3.34
+   Compiling foreign-types v0.5.0
+   Compiling dom_query v0.27.0
+   Compiling crossbeam-channel v0.5.17
+   Compiling png v0.17.16
+   Compiling digest v0.10.7
+   Compiling core-graphics-types v0.2.0
+   Compiling png v0.18.1
+   Compiling cpufeatures v0.2.17
+   Compiling unicode-segmentation v1.13.3
+   Compiling wry v0.55.1
+   Compiling tauri-runtime v2.11.3
+   Compiling tower-service v0.3.3
+   Compiling try-lock v0.2.5
+   Compiling tinystr v0.8.4
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.3.0
+   Compiling icu_locale_core v2.3.0
+   Compiling want v0.3.1
+   Compiling keyboard-types v0.7.0
+   Compiling sha2 v0.10.9
+   Compiling ico v0.5.0
+   Compiling dispatch2 v0.3.1
+   Compiling sync_wrapper v1.0.2
+   Compiling futures-channel v0.3.34
+   Compiling tracing-core v0.1.36
+   Compiling tower-layer v0.3.3
+   Compiling atomic-waker v1.1.2
+   Compiling tauri-runtime-wry v2.11.4
+   Compiling getrandom v0.3.4
+   Compiling icu_provider v2.3.1
+   Compiling pxfm v0.1.30
+   Compiling icu_properties v2.3.0
+   Compiling icu_normalizer v2.3.0
+   Compiling hyper v1.11.1
+   Compiling core-graphics v0.25.0
+   Compiling tracing v0.1.44
+   Compiling tower v0.5.3
+   Compiling serialize-to-javascript-impl v0.1.2
+   Compiling byteorder-lite v0.1.0
+   Compiling futures-sink v0.3.34
+   Compiling ryu v1.0.23
+   Compiling ipnet v2.12.2
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling bytemuck v1.25.2
+   Compiling serde_urlencoded v0.7.1
+   Compiling serialize-to-javascript v0.1.2
+   Compiling url v2.5.8
+   Compiling objc2-quartz-core v0.3.2
+   Compiling objc2-cloud-kit v0.3.2
+   Compiling objc2-core-data v0.3.2
+   Compiling objc2-core-image v0.3.2
+   Compiling hyper-util v0.1.20
+   Compiling tokio-util v0.7.19
+   Compiling http-body-util v0.1.5
+   Compiling serde_repr v0.1.21
+   Compiling objc2-app-kit v0.3.2
+   Compiling mime v0.3.17
+   Compiling embed_plist v1.2.2
+   Compiling urlpattern v0.3.0
+   Compiling tower-http v0.6.11
+   Compiling moxcms v0.8.1
+   Compiling reqwest v0.12.28
+   Compiling tauri-utils v2.9.3
+   Compiling image v0.25.10
+   Compiling tauri-build v2.6.3
+   Compiling tauri-codegen v2.6.3
+   Compiling tauri v2.11.5
+   Compiling tauri-macros v2.6.3
+   Compiling colophon-desktop v0.1.1 (/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop)
+   Compiling objc2-web-kit v0.3.2
+   Compiling tao v0.35.3
+   Compiling muda v0.19.3
+   Compiling window-vibrancy v0.6.0
+   Compiling tray-icon v0.24.2
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 44.25s
+Dev app: /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app
+exit: 0 (original build, cargo build --locked; no fallback fixture needed)
+
+$ apps/desktop/signing/sign.sh --adhoc apps/desktop/target/Colophon.app
+[AD-HOC] Local dry run only; no Developer ID credentials, secure timestamp, or distribution trust.
+[AD-HOC] Signing /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app/Contents/MacOS/Colophon with entitlements.plist
+[AD-HOC] /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app/Contents/MacOS/Colophon: replacing existing signature
+[AD-HOC] Signing /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app with entitlements.plist
+[AD-HOC] /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app: replacing existing signature
+[AD-HOC] /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app: valid on disk
+[AD-HOC] /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app: satisfies its Designated Requirement
+[AD-HOC] Signature verified: /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app
+[AD-HOC] /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app: internal error in Code Signing subsystem
+[AD-HOC] Gatekeeper did not accept this AD-HOC dry run (exit 1); this is not a release receipt.
+[AD-HOC] Signing complete: /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app
+exit: 0
+
+$ codesign --verify --deep --strict --verbose=2 apps/desktop/target/Colophon.app
+apps/desktop/target/Colophon.app: valid on disk
+apps/desktop/target/Colophon.app: satisfies its Designated Requirement
+exit: 0
+
+$ codesign -d --entitlements :- apps/desktop/target/Colophon.app
+Executable=/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app/Contents/MacOS/Colophon
+warning: Specifying ':' in the path is deprecated and will not work in a future release
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict></dict></plist>
+exit: 0
+
+$ codesign -d --verbose=4 apps/desktop/target/Colophon.app
+Executable=/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app/Contents/MacOS/Colophon
+Identifier=app.colophon.desktop
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=67125 flags=0x10002(adhoc,runtime) hashes=2087+7 location=embedded
+VersionPlatform=1
+VersionMin=720896
+VersionSDK=1705216
+Hash type=sha256 size=32
+CandidateCDHash sha256=41e789739fb5f6f0c06498df7763ffabcb89f3a2
+CandidateCDHashFull sha256=41e789739fb5f6f0c06498df7763ffabcb89f3a2d6c44bbe93e4cbe469d17de7
+Hash choices=sha256
+CMSDigest=41e789739fb5f6f0c06498df7763ffabcb89f3a2d6c44bbe93e4cbe469d17de7
+CMSDigestType=2
+Executable Segment base=0
+Executable Segment limit=20234240
+Executable Segment flags=0x1
+Page size=16384
+CDHash=41e789739fb5f6f0c06498df7763ffabcb89f3a2
+Signature=adhoc
+Info.plist entries=9
+TeamIdentifier=not set
+Runtime Version=26.5.0
+Sealed Resources version=2 rules=13 files=1
+Internal requirements count=0 size=12
+exit: 0
+
+$ spctl --assess --type execute --verbose=2 apps/desktop/target/Colophon.app
+apps/desktop/target/Colophon.app: internal error in Code Signing subsystem
+exit: 1
+
+$ env -u COLOPHON_SIGNING_IDENTITY apps/desktop/signing/sign.sh apps/desktop/target/Colophon.app
+[Developer ID] ERROR: Missing Developer ID Application identity. Install the certificate and private key in the login keychain; COLOPHON_SIGNING_IDENTITY must name that identity (or use explicit --adhoc for a local dry run).
+exit: 1
+
+$ env COLOPHON_NOTARY_PROFILE=not-used-dryrun apps/desktop/signing/notarize.sh apps/desktop/target/Colophon.app
+anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists: No such file or directory
+invalid requirement specification
+exit: 1
+
+The preceding notarization attempt used a dummy profile only to test signature refusal; it exited before any notarytool call/upload.
+
+SUPPLEMENTAL NODE COPY AND OPTIONAL DMG ATTEMPT
+$ ditto /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app'
+exit: 0
+
+Copied local Node from /Users/juliankrispel/.volta/tools/image/node/22.20.0/bin/node; supplemental fixture, NOT row 95 bundled artifact.
+$ /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/sign.sh --adhoc --sidecar Contents/MacOS/colophon-node '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app'
+[AD-HOC] Local dry run only; no Developer ID credentials, secure timestamp, or distribution trust.
+[AD-HOC] Signing /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node with entitlements.sidecar.plist
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node: replacing existing signature
+[AD-HOC] Signing /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/Colophon with entitlements.plist
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/Colophon: replacing existing signature
+[AD-HOC] Signing /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app with entitlements.plist
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: replacing existing signature
+[AD-HOC] --prepared:/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+[AD-HOC] --validated:/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: valid on disk
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: satisfies its Designated Requirement
+[AD-HOC] Signature verified: /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: internal error in Code Signing subsystem
+[AD-HOC] Gatekeeper did not accept this AD-HOC dry run (exit 1); this is not a release receipt.
+[AD-HOC] Signing complete: /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app
+exit: 0
+
+$ codesign --verify --deep --strict --verbose=2 '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app'
+--prepared:/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+--validated:/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: valid on disk
+/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: satisfies its Designated Requirement
+exit: 0
+
+$ codesign -d --entitlements :- '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node'
+Executable=/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+warning: Specifying ':' in the path is deprecated and will not work in a future release
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/></dict></plist>
+exit: 0
+
+$ codesign -d --verbose=4 '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node'
+Executable=/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+Identifier=colophon-node-555549441cfaf6cd277a359b9518ff0263a762f9
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=216119 flags=0x10002(adhoc,runtime) hashes=6742+7 location=embedded
+VersionPlatform=1
+VersionMin=720896
+VersionSDK=983040
+Hash type=sha256 size=32
+CandidateCDHash sha256=31d0a817d69c7921ba510f0890acc4211683f162
+CandidateCDHashFull sha256=31d0a817d69c7921ba510f0890acc4211683f162dd0c30c66edb97e91f94f5ce
+Hash choices=sha256
+CMSDigest=31d0a817d69c7921ba510f0890acc4211683f162dd0c30c66edb97e91f94f5ce
+CMSDigestType=2
+Executable Segment base=0
+Executable Segment limit=83607552
+Executable Segment flags=0x1
+Page size=16384
+CDHash=31d0a817d69c7921ba510f0890acc4211683f162
+Signature=adhoc
+Info.plist=not bound
+TeamIdentifier=not set
+Runtime Version=15.0.0
+Sealed Resources=none
+Internal requirements count=0 size=12
+exit: 0
+
+$ '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node' --version
+v22.20.0
+exit: 0
+
+$ '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node' -e 'let n=0; for(let i=0;i<1000000;i++) n+=i; if(n!==499999500000) throw Error(n); new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0)); console.log("Node JS loop and WebAssembly: PASS")'
+Node JS loop and WebAssembly: PASS
+exit: 0
+
+$ /Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/sign.sh --adhoc '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app' /var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon.dmg
+[AD-HOC] Local dry run only; no Developer ID credentials, secure timestamp, or distribution trust.
+[AD-HOC] Signing /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node with entitlements.plist
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node: replacing existing signature
+[AD-HOC] Signing /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/Colophon with entitlements.plist
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/Colophon: replacing existing signature
+[AD-HOC] Signing /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app with entitlements.plist
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: replacing existing signature
+[AD-HOC] --prepared:/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+[AD-HOC] --validated:/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app/Contents/MacOS/colophon-node
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: valid on disk
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: satisfies its Designated Requirement
+[AD-HOC] Signature verified: /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app
+[AD-HOC] /private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-node-dryrun-uagl0i2s/Colophon with Node.app: internal error in Code Signing subsystem
+[AD-HOC] Gatekeeper did not accept this AD-HOC dry run (exit 1); this is not a release receipt.
+[AD-HOC] hdiutil: create failed - Device not configured
+exit: 1
+
+Optional DMG creation result is recorded separately from app-signature proof.
+Note: the optional DMG attempt omitted --sidecar when re-signing the renamed Node copy, so that second invocation gave it the empty plist; it is NOT Node runtime proof. The preceding explicit --sidecar invocation and Node execution are the runtime proof. hdiutil subsequently failed; no DMG success is claimed. Both temporary copies were removed.
+
+$ python3 apps/desktop/signing/test_signing.py
+test_adhoc_inside_out_and_entitlement_separation (__main__.SigningTests.test_adhoc_inside_out_and_entitlement_separation) ... ok
+test_ci_refuses_both_scripts (__main__.SigningTests.test_ci_refuses_both_scripts) ... ok
+test_developer_id_uses_timestamp_and_reports_pending_notarization (__main__.SigningTests.test_developer_id_uses_timestamp_and_reports_pending_notarization) ... ok
+test_dmg_is_built_from_signed_app_and_never_overwritten (__main__.SigningTests.test_dmg_is_built_from_signed_app_and_never_overwritten) ... ok
+test_explicit_identity_cannot_be_adhoc_or_development (__main__.SigningTests.test_explicit_identity_cannot_be_adhoc_or_development) ... ok
+test_no_developer_id_refuses_before_signing (__main__.SigningTests.test_no_developer_id_refuses_before_signing) ... ok
+test_notary_accepted_staples_validates_and_assesses (__main__.SigningTests.test_notary_accepted_staples_validates_and_assesses) ... ok
+test_notary_bad_signature_refuses_before_upload (__main__.SigningTests.test_notary_bad_signature_refuses_before_upload) ... ok
+test_notary_missing_profile_refuses_without_upload (__main__.SigningTests.test_notary_missing_profile_refuses_without_upload) ... ok
+test_notary_requires_acceptance_before_stapling (__main__.SigningTests.test_notary_requires_acceptance_before_stapling) ... ok
+test_renamed_node_gets_sidecar_entitlements (__main__.SigningTests.test_renamed_node_gets_sidecar_entitlements) ... ok
+test_sign_failure_stops_before_assessment (__main__.SigningTests.test_sign_failure_stops_before_assessment) ... ok
+test_unexpected_developer_id_assessment_failure_is_fatal (__main__.SigningTests.test_unexpected_developer_id_assessment_failure_is_fatal) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 6.503s
+
+OK
+exit: 0
+
+$ bash -n apps/desktop/signing/sign.sh apps/desktop/signing/notarize.sh
+exit: 0
+
+$ shellcheck apps/desktop/signing/sign.sh apps/desktop/signing/notarize.sh
+exit: 0
+
+$ plutil -lint apps/desktop/signing/entitlements.plist apps/desktop/signing/entitlements.sidecar.plist
+apps/desktop/signing/entitlements.plist: OK
+apps/desktop/signing/entitlements.sidecar.plist: OK
+exit: 0
+
+TEST-FIRST HISTORY
+Initial 9-test run before implementation: 8 failures, 1 pass. The pass was a too-weak failure-path assertion; it was strengthened to require codesign to have run.
+First implementation run: 7 passed, 1 failed, 1 error (test fixture expected /var paths while the script canonicalized to /private/var). Fixed fixture with Path.resolve(); next run: 9 passed. Four further boundary checks added; 13 passed.
+Initial shellcheck: 2 SC1112 warnings for curly apostrophes in quoted messages; corrected to ordinary quotes. Final lint above passes.
+
+Mutation discovery: first attempt caught the order and Node-entitlement mutations, but the signing-failure mutation passed because the later signature verification still failed. Strengthened that assertion to require exactly one codesign call (stop immediately). First harness exited 1; remaining two mutants were not run then. Corrected harness results follow.
+
+$ python3 /private/tmp/colophon-signing-mutations.py
+
+MUTATION: inside-out order removed
+test_adhoc_inside_out_and_entitlement_separation (signing_checks.SigningTests.test_adhoc_inside_out_and_entitlement_separation) ... FAIL
+
+======================================================================
+FAIL: test_adhoc_inside_out_and_entitlement_separation (signing_checks.SigningTests.test_adhoc_inside_out_and_entitlement_separation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/test_signing.py", line 89, in test_adhoc_inside_out_and_entitlement_separation
+    self.assertLess(paths.index(str(self.library)), paths.index(str(self.framework)))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 not less than 1
+
+----------------------------------------------------------------------
+Ran 1 test in 0.802s
+
+FAILED (failures=1)
+
+MUTATION: Node permissions removed
+test_adhoc_inside_out_and_entitlement_separation (signing_checks.SigningTests.test_adhoc_inside_out_and_entitlement_separation) ... FAIL
+
+======================================================================
+FAIL: test_adhoc_inside_out_and_entitlement_separation (signing_checks.SigningTests.test_adhoc_inside_out_and_entitlement_separation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/test_signing.py", line 100, in test_adhoc_inside_out_and_entitlement_separation
+    self.assertEqual(Path(entitlement).name, expected)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'entitlements.plist' != 'entitlements.sidecar.plist'
+- entitlements.plist
++ entitlements.sidecar.plist
+?              ++++++++
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.817s
+
+FAILED (failures=1)
+
+MUTATION: signing failure swallowed
+test_sign_failure_stops_before_assessment (signing_checks.SigningTests.test_sign_failure_stops_before_assessment) ... FAIL
+
+======================================================================
+FAIL: test_sign_failure_stops_before_assessment (signing_checks.SigningTests.test_sign_failure_stops_before_assessment)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/test_signing.py", line 121, in test_sign_failure_stops_before_assessment
+    self.assertEqual(len(self.commands("codesign")), 1, "Stop at the first failed signature, before signing anything else")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 6 != 1 : Stop at the first failed signature, before signing anything else
+
+----------------------------------------------------------------------
+Ran 1 test in 0.738s
+
+FAILED (failures=1)
+
+MUTATION: secure timestamp removed
+test_developer_id_uses_timestamp_and_reports_pending_notarization (signing_checks.SigningTests.test_developer_id_uses_timestamp_and_reports_pending_notarization) ... FAIL
+
+======================================================================
+FAIL: test_developer_id_uses_timestamp_and_reports_pending_notarization (signing_checks.SigningTests.test_developer_id_uses_timestamp_and_reports_pending_notarization)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/test_signing.py", line 115, in test_developer_id_uses_timestamp_and_reports_pending_notarization
+    self.assertIn("--timestamp", call)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '--timestamp' not found in ['--force', '--sign', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', '--options', 'runtime', '--timestamp=none', '--entitlements', '/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon-signing-mutation-rzaolxmk/entitlements.sidecar.plist', '/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon signing 4rhjzhkn/Colophon.app/Contents/MacOS/node']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.855s
+
+FAILED (failures=1)
+
+MUTATION: notary status ignored
+test_notary_requires_acceptance_before_stapling (signing_checks.SigningTests.test_notary_requires_acceptance_before_stapling) ... FAIL
+
+======================================================================
+FAIL: test_notary_requires_acceptance_before_stapling (signing_checks.SigningTests.test_notary_requires_acceptance_before_stapling)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/test_signing.py", line 174, in test_notary_requires_acceptance_before_stapling
+    self.assertFalse(any(c[0] == "stapler" for c in self.commands("xcrun")))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True is not false
+
+----------------------------------------------------------------------
+Ran 1 test in 0.558s
+
+FAILED (failures=1)
+
+Mutation checks: 5/5 rejected by assertion failures; repository scripts were never mutated.
+
+exit: 0 (5/5 deliberately broken copies caught)
+
+LIMITS: No Developer ID Application identity available; Apple Development identity was not used. No Developer ID signature, secure timestamp, live notary submission, staple, or second-Mac download test. spctl returned an internal subsystem error; hdiutil returned Device not configured. Node proof uses a local arm64 Node 22.20.0 copy, NOT row 95 release payload and NOT Intel verification. No real app UI/host was launched.
+
+NATIVE NOTARY REQUIREMENT CORRECTION
+The first native attempt above rejected for invalid requirement syntax, not for the intended Developer ID check. This exposed the missing = after -R. A focused assertion was added before the fix:
+
+$ python3 apps/desktop/signing/test_signing.py SigningTests.test_notary_bad_signature_refuses_before_upload
+test_notary_bad_signature_refuses_before_upload (__main__.SigningTests.test_notary_bad_signature_refuses_before_upload) ... FAIL
+
+======================================================================
+FAIL: test_notary_bad_signature_refuses_before_upload (__main__.SigningTests.test_notary_bad_signature_refuses_before_upload)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/signing/test_signing.py", line 153, in test_notary_bad_signature_refuses_before_upload
+    self.assertIn('-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', self.commands("codesign")[0])
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' not found in ['--verify', '--deep', '--strict', '--verbose=2', '-R', 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', '/private/var/folders/r2/81ghn2kn4dl5f1cvlpdnrr6c0000gn/T/colophon signing o4bvkbyn/Colophon.app']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.267s
+
+FAILED (failures=1)
+
+exit: 1 (expected red)
+
+After fixing -R=, the real ad-hoc artifact is rejected by the actual certificate requirement:
+$ env COLOPHON_NOTARY_PROFILE=not-used-dryrun apps/desktop/signing/notarize.sh apps/desktop/target/Colophon.app
+/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app: valid on disk
+/Users/juliankrispel/projects/zettel/.worktrees/signing/apps/desktop/target/Colophon.app: satisfies its Designated Requirement
+test-requirement: code failed to satisfy specified code requirement(s)
+
+exit: 3 (expected certificate refusal, no upload)
+
+$ python3 apps/desktop/signing/test_signing.py
+test_adhoc_inside_out_and_entitlement_separation (__main__.SigningTests.test_adhoc_inside_out_and_entitlement_separation) ... ok
+test_ci_refuses_both_scripts (__main__.SigningTests.test_ci_refuses_both_scripts) ... ok
+test_developer_id_uses_timestamp_and_reports_pending_notarization (__main__.SigningTests.test_developer_id_uses_timestamp_and_reports_pending_notarization) ... ok
+test_dmg_is_built_from_signed_app_and_never_overwritten (__main__.SigningTests.test_dmg_is_built_from_signed_app_and_never_overwritten) ... ok
+test_explicit_identity_cannot_be_adhoc_or_development (__main__.SigningTests.test_explicit_identity_cannot_be_adhoc_or_development) ... ok
+test_no_developer_id_refuses_before_signing (__main__.SigningTests.test_no_developer_id_refuses_before_signing) ... ok
+test_notary_accepted_staples_validates_and_assesses (__main__.SigningTests.test_notary_accepted_staples_validates_and_assesses) ... ok
+test_notary_bad_signature_refuses_before_upload (__main__.SigningTests.test_notary_bad_signature_refuses_before_upload) ... ok
+test_notary_missing_profile_refuses_without_upload (__main__.SigningTests.test_notary_missing_profile_refuses_without_upload) ... ok
+test_notary_requires_acceptance_before_stapling (__main__.SigningTests.test_notary_requires_acceptance_before_stapling) ... ok
+test_renamed_node_gets_sidecar_entitlements (__main__.SigningTests.test_renamed_node_gets_sidecar_entitlements) ... ok
+test_sign_failure_stops_before_assessment (__main__.SigningTests.test_sign_failure_stops_before_assessment) ... ok
+test_unexpected_developer_id_assessment_failure_is_fatal (__main__.SigningTests.test_unexpected_developer_id_assessment_failure_is_fatal) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 6.793s
+
+OK
+
+exit: 0
+
+$ shellcheck apps/desktop/signing/sign.sh apps/desktop/signing/notarize.sh
+exit: 0
+$ bash -n apps/desktop/signing/sign.sh apps/desktop/signing/notarize.sh
+exit: 0
+$ git diff --check
+exit: 0
