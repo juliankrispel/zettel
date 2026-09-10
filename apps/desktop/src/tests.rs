@@ -364,10 +364,19 @@ async fn spawned_argv_is_the_bundled_pair() {
 }
 
 // Optional real-runtime receipt: isolated HOME/port, no records, no access to the live host.
+//
+// THE LIBRARY IS PRECONFIGURED, ON PURPOSE. `zettel serve` refuses with zero roots ("no folders
+// are configured, so there is nothing to serve"), and the app must never grant a folder on its
+// own -- naming the seat and the folder is row 96's native sheet, which runs BEFORE the spawn.
+// So this gate proves what row 95 owns: the bundled Node and the bundled CLI reach the front
+// door with no Node and no zettel on PATH. The fixture writes an empty library into the isolated
+// home's roots.json the way that sheet will; a truly fresh profile is row 96's receipt.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "run sidecar/build.sh and dev-build.sh first"]
 async fn bundled_sidecar_reaches_front_door() {
     let (tmp, fixture) = cfg();
+    let library = tmp.path().join("library");
+    fs::create_dir_all(&library).unwrap();
     let contents = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/Colophon.app/Contents");
     let sidecar = Sidecar::resolve(
         &contents.join("MacOS/Colophon"),
@@ -383,7 +392,29 @@ async fn bundled_sidecar_reaches_front_door() {
         serde_json::json!({"port":fixture.port}).to_string(),
     )
     .unwrap();
+    fs::write(
+        tmp.path().join(".config/zettel/roots.json"),
+        serde_json::json!([library]).to_string(),
+    )
+    .unwrap();
     let cfg = Config::load(tmp.path(), env, sidecar).unwrap();
+    // One record, born through the BUNDLED CLI under the same baseline the child gets, so the
+    // served page below proves the static shell travelled inside the app and not from PATH.
+    let born = std::process::Command::new(&cfg.sidecar.node)
+        .arg(&cfg.sidecar.entry)
+        .args(["--agent", "fixture/sidecar", "init"])
+        .arg(library.join("probe.zettel"))
+        .current_dir("/")
+        .env_clear()
+        .envs(&cfg.baseline)
+        .output()
+        .unwrap();
+    assert!(
+        born.status.success(),
+        "bundled init: {}{}",
+        String::from_utf8_lossy(&born.stdout),
+        String::from_utf8_lossy(&born.stderr)
+    );
     let http = client();
     let mut owner = launch(&http, &cfg).await;
     if let Ownership::None(reason) = &owner {
@@ -408,7 +439,7 @@ async fn bundled_sidecar_reaches_front_door() {
     // Keep all assertions after stop, so a failed HTTP receipt still cleans up the child.
     let front = http.get(host.origin.clone()).send().await;
     let shell = http
-        .get(host.origin.join("/.shell/dist/bundle.js").unwrap())
+        .get(host.origin.join("/probe/dist/bundle.js").unwrap())
         .send()
         .await;
     let cwd = std::process::Command::new("/usr/sbin/lsof")

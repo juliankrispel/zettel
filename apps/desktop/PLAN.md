@@ -1,8 +1,9 @@
 # Colophon.app — attach, own, and stay in the menu bar
 
-Status: desktop 0.2.0 carries the butler (row 95); fresh-profile readiness is blocked by the
-butler refusing an empty roots configuration. The 2026-09-07 receipts remain historical;
-see receipts/STATUS.md for the sidecar checks and outstanding fresh-Mac receipt.
+Status: desktop 0.2.0 carries the butler (row 95). A profile with no roots is refused by the
+butler and is row 96's receipt (the first-run sheet runs before the spawn); with a library
+configured the bundled pair reaches the front door. The 2026-09-07 receipts remain historical;
+see receipts/STATUS.md for the sidecar checks and the outstanding second-Mac receipt.
 Date: 2026-09-10. No merge, publishing, signing, notarisation, deployment, or credentials.
 
 ## Design source

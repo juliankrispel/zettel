@@ -98,3 +98,13 @@ names the bundle's Node and JS; the exited child was reaped. No test records wer
 - No task-board edits, record directories, primary/other-worktree changes, merges or pushes.
 - Commit the uncommitted implementation and report from a session allowed to write the worktree's
   Git metadata. Generated Node/dist and target/Colophon.app must remain untracked/ignored.
+
+## Coordinator resolution (2026-09-10, cc/dispatch-95)
+
+Option 3, refined: row 95's receipt is the runtime travelling; the truly fresh profile is
+row 96's receipt, because that row's native sheet writes the seat and the folder BEFORE the
+spawn, and the app must never grant a folder by itself. The ignored real-bundle gate now seeds
+an empty library into its isolated home's `roots.json`, births one record through the bundled
+CLI under the child's own baseline, and asserts the front door AND that record's served shell
+bundle. It went red for the wrong URL first (`/.shell/dist/bundle.js` is not a route; a record's
+page loads `./dist/bundle.js`), then green: ps line, front door 200, bundle 200, child reaped.

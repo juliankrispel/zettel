@@ -124,14 +124,19 @@ No merge, signing/notarisation, publication, deployment, credential storage, or 
 
 # Row 95 — bundled butler, 2026-09-10
 
-**Incomplete: the packaged runtime launches, but a fresh profile cannot reach the front door.**
-The existing butler exits 1 with “no folders are configured, so there is nothing to serve.”
-No root was silently created or configured to conceal this failure. The coordinator/owner must
-choose initial-library behavior; see the worktree root `REPORT.md` for the question/recommendation.
+**The bundled runtime reaches the front door with a preconfigured library.** The butler exits 1
+with “no folders are configured, so there is nothing to serve” when the profile has no roots, and
+the app never grants a folder on its own: the coordinator ruled (2026-09-10) that the truly fresh
+profile is row 96's receipt — the first-run sheet writes the seat and the folder BEFORE the spawn —
+and that row 95 owns the runtime travelling. The real-bundle gate therefore seeds an empty library
+into its isolated home's `roots.json` the way that sheet will, births one record through the
+BUNDLED CLI, and reads both the front door and that record's served shell bundle from the child.
 
 Prepared against `25ae2f80` on `codex/butler-sidecar`, macOS 26.3 (25D125), aarch64.
-Desktop version 0.2.0. **No new commit:** the managed filesystem denied creating the worktree
-Git index lock in the primary checkout's `.git/worktrees/butler-sidecar/`. Changes are uncommitted.
+Desktop version 0.2.0. The implementing session could not write the worktree's Git index (it
+lives under the primary checkout's `.git/worktrees/`), so the coordinator committed the prepared
+tree verbatim as `feat(desktop): carry Node and the butler as a bundled sidecar (0.2.0)` and
+then seeded the real-bundle gate as described above.
 
 Node source: `/Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node`, copied after version,
 architecture and system-dylib checks. SHA256:
@@ -151,19 +156,22 @@ the CLI build were checked inside this worktree. No tracked CLI or Newsprint fil
 | `cargo clippy --all-targets -- -D warnings` | 1 pass, 0 fail; 0 warnings |
 | `cargo fmt --check` | 1 pass, 0 fail |
 | `./apps/desktop/dev-build.sh` (root) | 1 pass, 0 fail; includes `cargo build --locked` |
-| `cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture` | **0 pass, 1 fail**: bundled process exits before readiness with no configured roots |
+| `cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture` (as prepared, empty profile) | **0 pass, 1 fail**: bundled process exits before readiness with no configured roots |
+| Same gate after seeding `roots.json` + one record via the bundled CLI (coordinator, same day) | **1 pass, 0 fail**: child is `Contents/MacOS/node Contents/Resources/zettel-dist/zettel.js serve --no-browser` (ps, pid + ppid); front door HTTP 200; `/probe/dist/bundle.js` HTTP 200; child reaped |
 | `git diff --check` (root) | Pass; no whitespace errors |
 
 Raw outputs: `row95/`. The optional test uses the actual dev `.app`'s Node/JS pair, cwd `/`,
 only HOME/PATH/TMPDIR/USER, a temporary home and an isolated port. It does not create a record.
 Its startup log names `Contents/MacOS/node` and `Contents/Resources/zettel-dist/zettel.js`.
-This proves invocation, not a live front door or GUI readiness. The child exited and was reaped.
+As prepared this proved invocation only; the seeded run proves the front door and the served
+shell bundle from the bundled child, and is not GUI readiness. The child exited and was reaped.
 The fixture-only SHLVL defect was fixed by removing shell-added PWD/SHLVL via `env` before exec.
 
 Live port check found Julian's host PID **37271** on 9388 before and after; it was not stopped.
 No app GUI launch/owned GUI receipt was attempted against that live library. Per the brief,
-spawn verification used the isolated Rust controller instead. `ps` was denied by the sandbox,
-so there is no ps child evidence. The real integration test failed before its own ps step.
+spawn verification used the isolated Rust controller instead. `ps` was denied by the implementing
+session's sandbox; the coordinator's seeded run of the real-bundle gate captured the child's `ps`
+line (see the table).
 
 Not run: second-machine fresh-Mac receipt, Tauri CLI v2 packaging, signing/notarisation/DMG,
 new tray screenshots or owner/second-instance GUI Quit receipts. Existing 2026-09-07 receipts

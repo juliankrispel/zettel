@@ -6,9 +6,11 @@ it starts exactly `<bundled Node> <bundled zettel.js> serve --no-browser`. No No
 installation is needed to run the app. No seat prompt: the butler's global seat is authoritative,
 and Library opens `/` bare.
 
-**Fresh-profile blocker:** the current butler refuses when no folders are configured. The bundled
-runtime launches, but the no-config front-door receipt fails. See `receipts/STATUS.md` and the
-worktree `REPORT.md`; initial-library behavior needs a coordinator/owner decision.
+**A fresh profile is row 96's receipt, not this one's.** `zettel serve` refuses with zero roots
+("no folders are configured, so there is nothing to serve"), and the app never grants a folder on
+its own — naming the seat and the folder is the first-run sheet (task-board row 96), which runs
+before the spawn. What this slice proves is that the runtime travels: with a library configured,
+no Node and no zettel on PATH, the bundled pair reaches the front door (`receipts/STATUS.md`).
 
 Build from this checkout with Rust 1.92+, Xcode and an official standalone Node **22.22.2**:
 
