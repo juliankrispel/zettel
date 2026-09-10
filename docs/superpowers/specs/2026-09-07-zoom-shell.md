@@ -428,6 +428,42 @@ duration above is zero and every end state is unchanged. The end states are the 
 motion is only how you reach them. This is a hard requirement, not a courtesy — a gate asserts
 it.
 
+## 11A. A sense of space — the drift (amended 2026-09-10)
+
+§11 said "the document dims and **holds still**". It no longer does, and this amends that clause
+on the owner's ruling after seeing the descent run.
+
+Holding still is legible only if something else tells the reader which way they went. With the
+passage travelling and everything else merely fading, a descent and a climb are the same picture:
+the reader is told something changed, never which direction. Going a level deeper is a move
+through space, and the motion should say so.
+
+**A short lateral drift, not a push.** The document leaving drifts one `--drift` to the LEFT as it
+fades; the level arriving comes in from the RIGHT, the same distance, alongside the 6px rise it
+already had. `--drift` is 24px — the only distance in this vocabulary, and small on purpose.
+
+**Why not a full push.** A level sliding off one edge while the next slides in from the other says
+it far more loudly, and it is the wrong instrument here: it would carry the passage along with the
+page it sits in, and the passage is the one thing that must travel its *own* path between levels.
+It would then have to counter-animate against the slide — two animations fighting to look like
+none. 24px implies the space without contesting the constant.
+
+**What still holds still.** The document moves sideways and only sideways: no vertical movement, no
+reflow, no width change. A reader's eye is on that prose at the moment they click, and a line that
+jumps or rewraps under them is what the original clause was really protecting. That half is gated.
+
+**Two exceptions, both structural.**
+- **The passage drifts neither way.** It is the constant; it has its own flight.
+- **The foot does not move.** `#zoom-level-foot` is `position: sticky; bottom: 0`, pinned to the
+  window rather than carried by the page, and a transform on a sticky element displaces it from
+  where sticky put it — measured at 6px off the bottom of the screen, for the life of the page. It
+  takes the opacity half only.
+
+**`--drift` is NOT collapsed under `prefers-reduced-motion`.** The durations do that work: at 0ms
+an animation never paints its `from`, so there is no jump to prevent. Zeroing the distance instead
+*creates* a divergence, because the document's end state includes the drift — it would land at
+x:0 under reduced motion and x:-24 without, which is exactly what the end-state gate forbids.
+
 ## 12. The climb reverses (queued 2026-09-10)
 
 §11 says the climb is "the same run backwards" and does not say how, because when it was

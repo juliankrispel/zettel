@@ -1498,11 +1498,16 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   margin: 0;
   pointer-events: none;
   opacity: 0;
+  /* THE END STATE CARRIES THE DRIFT, and the keyframe only says where it started. Putting the
+   * destination on the rule rather than in a `to` is what lets `backwards` hold the opening frame
+   * before the delay, and it is why `--drift: 0px` under reduced motion lands the document in
+   * exactly the place it lands without it. */
+  transform: translateX(calc(var(--drift) * -1));
   animation: zoom-document-away var(--travel) var(--ease) backwards;
 }
 
 @keyframes zoom-document-away {
-  from { opacity: 1; }
+  from { opacity: 1; transform: translateX(0); }
 }
 
 /* Those words now belong to the flying header; leave their space in the outgoing prose. */
@@ -1511,8 +1516,46 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 /* A page arriving is one rise, with its existing layout intact. Fresh links carry no hook.
  * The 60ms beat is a quarter of --travel, so reduced motion removes the wait as well.
  * The rule draws on that same beat; neither animation leaves a transform behind. */
-[data-zoom-arrival] > #zoom-convo-body {
-  animation: zoom-turn-ink var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+/*
+ * EVERYTHING EXCEPT THE PASSAGE ARRIVES, and the selector says exactly that.
+ *
+ * This was four narrower rules and it was wrong in a way a reader saw before a test did: only the
+ * turns and the rule waited for the document to clear, so the composer, the foot band, the way
+ * back -- and at Level 1 the whole conversation list -- painted at full ink on TOP of a document
+ * still fading out. The level crossfaded against the record for the whole 240ms and read as mud.
+ *
+ * `> :not(#zoom-passage)` is the honest statement of the rule: the passage is the constant between
+ * the two levels, so it is the one child that does not arrive -- it is already here, travelling.
+ * Everything else is the new level, and the new level waits. A future child of this host is
+ * covered by construction rather than by somebody remembering to add it.
+ */
+[data-zoom-arrival] > :not(#zoom-passage) {
+  animation: zoom-level-arrive var(--settle) var(--ease) calc(var(--travel) * 1.25) backwards;
+}
+
+/*
+ * THE FOOT WAITS BUT DOES NOT MOVE, because it is pinned to the WINDOW rather than carried by the
+ * page. `#zoom-level-foot` is `position: sticky; bottom: 0`, and a transform on a sticky element
+ * displaces it from exactly where sticky put it -- the e2e that measures the band against the
+ * window's foot caught it at 6px out, which is this keyframe's rise, landing the band six pixels
+ * above the bottom of the screen for the life of the page.
+ *
+ * It still takes the opacity half, which is the whole point of the fix: the reason it is in this
+ * rule at all is that it used to paint at full ink over a document still fading out.
+ */
+[data-zoom-arrival] > #zoom-level-foot { animation-name: zoom-level-hold; }
+
+@keyframes zoom-level-hold {
+  from { opacity: 0; }
+}
+
+@keyframes zoom-level-arrive {
+  /* THE 6px RISE IS THE SAME ONE A TURN ARRIVING GETS (`zoom-turn-ink`), and it is here rather
+   * than inherited because this keyframe replaced that one on the level's children. Dropping it
+   * was a real regression the browser gate caught: the level came in sideways with no rise at all,
+   * which reads as a slide rather than as arriving. The drift is the new half; the rise is the
+   * half that was already right. */
+  from { opacity: 0; transform: translate(var(--drift), 6px); }
 }
 
 [data-zoom-arrival] .zoom-convo-rule {

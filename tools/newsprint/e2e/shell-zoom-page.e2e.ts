@@ -2209,12 +2209,26 @@ for (const destination of ["conversation", "passage"] as const) {
           expect(run.first.editor.opacity).toBe("1");
           expect(Number(run.middle.editor.opacity)).toBeGreaterThan(0);
           expect(Number(run.middle.editor.opacity)).toBeLessThan(1);
-          expect(run.during).toEqual(run.before);
+          // THE DOCUMENT MOVES SIDEWAYS AND ONLY SIDEWAYS. This assertion used to be
+          // `toEqual(run.before)` -- "it holds still", per §11 as first written. §11 §A amends
+          // that: the document drifts one `--drift` to the left as it goes, so the reader can tell
+          // a descent from a climb. What must NOT change is everything else, and that is the half
+          // worth keeping: no vertical movement, no reflow, no width change. A reader's eye is on
+          // this prose at the moment they click, and a line that jumps up or rewraps under them is
+          // the thing the original assertion was really protecting against.
+          expect(run.during.y, "no vertical movement under the reader").toBe(run.before.y);
+          expect(run.during.width, "no reflow").toBe(run.before.width);
+          expect(run.during.height, "no reflow").toBe(run.before.height);
+          expect(run.before.x - run.during.x, "it has drifted left, part-way to --drift")
+            .toBeGreaterThan(0);
+          expect(run.before.x - run.during.x).toBeLessThan(24);
           expect(run.inert).toBe(true);
           expect(run.waiting.rule.transform).toBe("matrix(0, 0, 0, 1, 0, 0)");
           if (destination === "conversation") {
             expect(run.waiting.body.opacity).toBe("0");
-            expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 0, 6)");
+            // 24 across as well as 6 down, since §11 §A: the arriving level comes in from the
+            // right. The 6px rise is unchanged; the lateral offset is what says which direction.
+            expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 24, 6)");
             expect(Number(run.rising.body.opacity)).toBeGreaterThan(0);
             expect(Number(run.rising.body.opacity)).toBeLessThan(1);
           }
