@@ -55,7 +55,7 @@ out of CI; CI builds unsigned artifacts.
 ## Verification
 
 Full outputs, exact temporary fixture paths and commands, OS/architecture and
-failure history: [signing-dryrun.txt](apps/desktop/receipts/signing-dryrun.txt).
+failure history: [signing-dryrun.txt](../signing-dryrun.txt).
 Real tests ran on macOS 26.3 (25D125), arm64. The dev build succeeded, so no substitute
 Mach-O was needed for the requested app receipt.
 
