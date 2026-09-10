@@ -1,0 +1,221 @@
+// The composer's live `@` menu: which seats are offerable, which token the caret is standing in,
+// and the dropdown that lists them.
+//
+// WHAT IS REUSED AND WHAT IS BUILT. The DERIVATION is entirely `web/mention-menu.ts`'s and is
+// imported, not copied -- `mentionableFrom` composes the butler roster, seats holding a live
+// working claim and seats that have written in the record, and `matchingMentionSeats` ranks them
+// against a query. That module is pure (no DOM, no Preact) and is already legitimately in this
+// page's graph: `topbar.ts:8` and `sidebar.ts:25` both import `initialOf` from it. Reusing it is
+// what keeps "a seat is never mentionable-but-undiscoverable" one sentence in one place rather
+// than two implementations that agree until they don't.
+//
+// What is built here is the LIST ITSELF -- eleven elements of plain DOM. The classic surface's
+// dropdown is a Preact component inside `composer-view.tsx` and arrives only with the whole
+// composer view; this page renders no Preact of its own, and a menu is not a reason to start.
+
+import {
+  initialOf, matchingMentionSeats, menuPlacement, type MentionableSeat,
+} from "../../../mention-menu.ts";
+
+/** The `@token` the caret is standing in the middle of. */
+export interface MentionQuery {
+  /** Offset of the `@` itself, in the same space as `head`. */
+  readonly at: number;
+  /** What has been typed after it, possibly empty. */
+  readonly query: string;
+}
+
+/**
+ * The active mention token in `head` -- everything before the caret -- or null.
+ *
+ * PURE, AND SEPARATE FROM THE CARET READ ON PURPOSE. The DOM half below is three lines of Range
+ * arithmetic that jsdom is unreliable about; this is the half with the rules in it, and a rule
+ * with a decision table deserves a test that does not have to stand up a selection to run.
+ *
+ * THE BOUNDARY RULE IS `mentions.ts`'s, RESTATED IN THE SAME WORDS. `@` only opens a menu at a
+ * word boundary -- start of text, or after a non-alphanumeric -- which is what keeps
+ * `julian@example.com` an email address rather than a summons, exactly as `parseMentions` will
+ * decide again at send time. If these two disagreed, the menu would offer a completion the
+ * tokenizer then refuses to mint, and the reply would go out with a literal `@nik` in it.
+ */
+export const mentionQueryIn = (head: string): MentionQuery | null => {
+  const at = head.lastIndexOf("@");
+  if (at < 0) return null;
+  const previous = at === 0 ? undefined : head[at - 1];
+  if (previous !== undefined && /[\p{L}\p{N}]/u.test(previous)) return null;
+  const query = head.slice(at + 1);
+  // A space ends the token. Without this the menu would stay open across a whole sentence after
+  // any stray `@`, matching seats against prose.
+  if (/\s/.test(query)) return null;
+  return { at, query };
+};
+
+/** Everything typed before the caret inside `host`, as one string, or null with no caret here. */
+export const headBeforeCaret = (host: HTMLElement): string | null => {
+  const selection = host.ownerDocument.defaultView?.getSelection();
+  if (selection === undefined || selection === null || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!host.contains(range.startContainer)) return null;
+  const before = range.cloneRange();
+  before.selectNodeContents(host);
+  before.setEnd(range.startContainer, range.startOffset);
+  return before.toString();
+};
+
+export interface MentionMenu {
+  /** Recompute from the live caret. Returns whether the menu is open afterwards. */
+  refresh(): boolean;
+  /** Open at the caret with an empty query -- what the bar's `@` button does after typing `@`. */
+  isOpen(): boolean;
+  /** Arrow keys and Enter/Tab while open. Returns true when the key was consumed. */
+  handleKey(event: KeyboardEvent): boolean;
+  close(): void;
+  destroy(): void;
+}
+
+export interface MentionMenuOptions {
+  /** Where the list is appended -- the composer's own box, so it positions against it. */
+  readonly anchor: HTMLElement;
+  /** The editable field the caret lives in. */
+  readonly field: HTMLElement;
+  readonly seats: () => readonly MentionableSeat[];
+  /**
+   * Replace `[at, caret)` with `@seat ` in the field. The composer owns this because only it holds
+   * the editor whose `type()` produces an undoable edit; a menu that spliced DOM directly would
+   * write text the model never saw.
+   */
+  readonly pick: (at: number, seat: string) => void;
+}
+
+export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
+  const doc = opts.anchor.ownerDocument;
+  const list = doc.createElement("div");
+  list.className = "zoom-mention-menu";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Mention a seat");
+  list.hidden = true;
+  opts.anchor.append(list);
+
+  let matches: readonly MentionableSeat[] = [];
+  let active = 0;
+  let at = -1;
+
+  const close = (): void => {
+    if (list.hidden) return;
+    list.hidden = true;
+    list.replaceChildren();
+    matches = [];
+    active = 0;
+    at = -1;
+  };
+
+  const choose = (index: number): void => {
+    const seat = matches[index]?.seat;
+    const from = at;
+    // CLOSE BEFORE PICKING, NOT AFTER. `pick` types into the editor, which fires the input
+    // listener that calls `refresh()` -- and refresh would reopen the menu on the token it has
+    // just completed if the menu were still holding its query.
+    close();
+    if (seat !== undefined && from >= 0) opts.pick(from, seat);
+  };
+
+  const paint = (): void => {
+    list.replaceChildren(...matches.map((entry, index) => {
+      const row = doc.createElement("button");
+      row.type = "button";
+      row.className = "zoom-mention-row";
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(index === active));
+      if (index === active) row.dataset["active"] = "";
+      const disc = row.appendChild(doc.createElement("span"));
+      disc.className = "zoom-mention-disc";
+      disc.textContent = initialOf(entry.seat);
+      // PRESENT IS A FACT, NOT A STYLE. `mentionableFrom` sorts connected seats first and reports
+      // which they are; saying so is what makes "this one is here right now" readable rather than
+      // an ordering the reader has to infer.
+      if (entry.present) disc.dataset["present"] = "";
+      const name = row.appendChild(doc.createElement("span"));
+      name.className = "zoom-mention-name";
+      name.textContent = entry.seat;
+      // `mousedown`, NOT `click`. A click fires after the field has already lost focus to this
+      // button, and the caret -- which `pick` needs to splice against -- is gone by then.
+      row.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        choose(index);
+      });
+      return row;
+    }));
+    list.hidden = false;
+    // Above or below, decided by `menuPlacement` -- the same arithmetic the classic menu uses, so
+    // the two surfaces cannot disagree about which way a menu opens near a viewport edge.
+    const fieldBox = opts.field.getBoundingClientRect();
+    const view = doc.defaultView;
+    const place = menuPlacement(
+      fieldBox.top, fieldBox.bottom, list.getBoundingClientRect().height, view?.innerHeight ?? 0,
+    );
+    list.dataset["place"] = place;
+  };
+
+  const refresh = (): boolean => {
+    const head = headBeforeCaret(opts.field);
+    const query = head === null ? null : mentionQueryIn(head);
+    if (query === null) {
+      close();
+      return false;
+    }
+    const next = matchingMentionSeats(opts.seats(), query.query);
+    if (next.length === 0) {
+      close();
+      return false;
+    }
+    // The active row survives a keystroke that narrows the list, unless it narrowed past it.
+    const keep = matches[active]?.seat;
+    matches = next;
+    at = query.at;
+    const kept = keep === undefined ? -1 : next.findIndex((entry) => entry.seat === keep);
+    active = kept < 0 ? 0 : kept;
+    paint();
+    return true;
+  };
+
+  const handleKey = (event: KeyboardEvent): boolean => {
+    if (list.hidden || matches.length === 0) return false;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      active = (active + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+      paint();
+      return true;
+    }
+    // ENTER PICKS RATHER THAN SENDS WHILE THE MENU IS OPEN, and this is the only place on the page
+    // where Enter means something other than send. It is not an exception to the send rule so much
+    // as the rule about what the caret is doing: a reader who has typed `@ni` and is looking at a
+    // list is choosing from it, and sending there would post a half-typed seat name.
+    if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault();
+      choose(active);
+      return true;
+    }
+    if (event.key === "Escape") {
+      // CONSUMED, AND THIS IS THE FIFTH ESCAPE PARTY'S ONE NEW CLAUSE -- not a sixth party. The
+      // menu is a child of the composer and Escape reaches it through the composer's own single
+      // listener (composer.ts's `onKeyDown`), which asks this first. An open menu is the innermost
+      // dismissible thing on the page, so it dies first and the field keeps both its focus and its
+      // draft; a second Escape then blurs, exactly as before this menu existed.
+      event.preventDefault();
+      close();
+      return true;
+    }
+    return false;
+  };
+
+  return {
+    refresh,
+    isOpen: () => !list.hidden,
+    handleKey,
+    close,
+    destroy: () => {
+      close();
+      list.remove();
+    },
+  };
+};

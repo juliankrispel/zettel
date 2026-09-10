@@ -162,6 +162,35 @@ const clickDoor = async (page: Page, selector = "#editor .zthread"): Promise<voi
   await (await raiseDoor(page, selector)).click();
 };
 
+/**
+ * Put `text` in the composer, replacing whatever is there.
+ *
+ * NOT `locator.fill()`, WHICH IS WHAT THIS REPLACED WHEN THE FIELD BECAME A MOUNTED EDITOR (board
+ * 2B8-0). `fill` on a contenteditable sets the element's content and fires one `input` event; a
+ * Zettel editor's model is not built from its DOM, so the words would appear on screen and the
+ * reply would send WITHOUT THEM. Real keystrokes go through `beforeinput` and reach the model,
+ * which is the whole path this scene exists to exercise.
+ */
+const typeInComposer = async (page: Page, text: string): Promise<void> => {
+  const field = page.locator("#zoom-composer .zoom-composer-input");
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type(text);
+};
+
+/** Where the caret sits inside the composer's field, as an offset into its own text. */
+const composerCaret = (page: Page): Promise<number | null> => page.evaluate(() => {
+  const selection = window.getSelection();
+  const field = document.querySelector("#zoom-composer .zoom-composer-input");
+  if (selection === null || selection.rangeCount === 0 || field === null) return null;
+  if (!field.contains(selection.focusNode)) return null;
+  const before = selection.getRangeAt(0).cloneRange();
+  before.selectNodeContents(field);
+  before.setEnd(selection.focusNode!, selection.focusOffset);
+  return before.toString().length;
+});
+
 /** The middle of a mark's own TEXT. Since §2 that places a caret and navigates nowhere. */
 const clickMarkText = async (page: Page, selector = "#editor .zthread"): Promise<void> => {
   const box = (await page.locator(selector).boundingBox())!;
@@ -562,12 +591,12 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     // SEND. Enter, no button, no Shift+Enter newline -- the field is one row.
     const before = txnNames(session.rec);
     const REPLY = "It reads well enough to me.";
-    await field.fill(REPLY);
+    await typeInComposer(page, REPLY);
     await field.press("Enter");
 
     await expect(body.locator(".zoom-turn")).toHaveCount(3);
     await expect(body.locator(".zoom-turn").nth(2)).toContainText(REPLY);
-    await expect(field).toHaveValue("");
+    await expect(field).toHaveText("");
     // The reply reached the RECORD, not only the DOM. A turn painted locally with no transaction
     // behind it is exactly what a broken `dispatchRoot` would look like from this side of the wire.
     await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
@@ -578,7 +607,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
 
     // THE ESCAPE HANDSHAKE. A draft in the field, focused.
     const DRAFT = "An unsent draft that Escape must not discard.";
-    await field.fill(DRAFT);
+    await typeInComposer(page, DRAFT);
     await expect(field).toBeFocused();
 
     // FIRST ESCAPE: the field lets go, and the level does not move.
@@ -606,11 +635,14 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     // THE DRAFT COMES BACK, CARET AND ALL -- from page memory, never the record.
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
-    await expect(field).toHaveValue(DRAFT);
-    expect(
-      await field.evaluate((el) => (el as HTMLTextAreaElement).selectionStart),
-      "the returning draft's caret sits at the end",
-    ).toBe(DRAFT.length);
+    await expect(field).toHaveText(DRAFT);
+    // THE CARET IS KEPT AS AN INTENT AND SPENT ON THE NEXT FOCUS (W9 clause 3). Placing it at
+    // restore time would move a Selection into a contenteditable, which takes focus with it -- so
+    // the composer would grab the caret out of whatever the reader was doing on arriving at the
+    // page. Focusing here is what a reader does before typing, and the promise is kept then.
+    await field.focus();
+    expect(await composerCaret(page), "the returning draft's caret sits at the end")
+      .toBe(DRAFT.length);
     // Nothing was written by leaving and returning: the only transaction this scene minted is the
     // one reply above. An unsent draft that touched the record would show up right here.
     expect(txnNames(session.rec).length).toBe(before.length + 1);
@@ -1321,14 +1353,14 @@ test("Escape still climbs a level with a caret left in marked text, and the comp
 
     const field = page.locator("#zoom-composer .zoom-composer-input");
     const DRAFT = "an unsent draft";
-    await field.fill(DRAFT);
+    await typeInComposer(page, DRAFT);
     await field.focus();
     await page.keyboard.press("Escape");
     await expect(field).not.toBeFocused();
     // Settled, THEN read un-retried: a level climb that was going to happen has had its chance.
     await page.waitForTimeout(300);
     expect(new URL(page.url()).hash, "the first Escape must not change level").toBe(`#c/${thread}`);
-    await expect(field).toHaveValue(DRAFT);
+    await expect(field).toHaveText(DRAFT);
 
     await page.keyboard.press("Escape");
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
@@ -1440,8 +1472,10 @@ test("a branch: the reply count opens the turn, the head is that turn, and Escap
     await expect(crumb.locator(".zoom-crumb-here")).toContainText("archivist");
 
     // THE COMPOSER NAMES WHO YOU ARE ANSWERING.
+    // A contenteditable has no `placeholder`; the resting sentence is CSS content over this
+    // attribute, which composer.ts maintains.
     await expect(page.locator("#zoom-composer .zoom-composer-input"))
-      .toHaveAttribute("placeholder", "Reply to archivist…");
+      .toHaveAttribute("data-placeholder", "Reply to archivist…");
     await page.screenshot({ path: info.outputPath("zoom-level-3-branch.png") });
 
     // AND A REPLY SENT HERE ANSWERS THAT TURN, not the thread at large -- read back from the

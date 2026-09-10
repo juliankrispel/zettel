@@ -231,6 +231,18 @@ export const withZoomPage = (
     // of `main.ts`'s paint() reaches a chrome setter and every chrome setter repaints.
     door?.refresh();
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
+    // THE `@` MENU'S TWO EPHEMERAL HALVES, HANDED OVER ON EVERY REPAINT. `mentionableFrom` takes
+    // the roster and the working claims separately because they mean different things: a ROSTER
+    // seat is connected right now, a WORKING seat has a durable claim on a thread and may have gone
+    // home. `presenceWithWorking` (record-tools.tsx) has already merged them into this one array
+    // and marked which is which -- `connected: false` is exactly "represented by a work claim but
+    // not in the live roster" -- so splitting them again here reads the merge rather than
+    // re-deriving it. The third half, seats that have WRITTEN here, is a fact about the record and
+    // the composer reads it from the doc itself at the moment a menu opens.
+    composer?.setPresent(
+      present.filter((seat) => seat.connected !== false).map((seat) => seat.agent),
+      present.filter((seat) => seat.workingThread !== undefined).map((seat) => seat.agent),
+    );
     composer?.setThread(composerTarget, doc, composerTimes.of);
   };
 
