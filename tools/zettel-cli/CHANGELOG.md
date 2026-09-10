@@ -25,7 +25,15 @@ now does what its help already said — visible bug fixes included. When in doub
   160ms, `--tint` 90ms), minted once in `tokens.css`. Under `prefers-reduced-motion: reduce` all
   three collapse to 0ms and every end state is exactly what it was — asserted by measuring both
   preferences in a browser and comparing, not by reading the variable back.
-- `--travel` is minted but unspent: the passage travelling between levels is not implemented here.
+- **The passage travels between levels now, and `--travel` is spent.** Opening a conversation no
+  longer cuts from the document to the conversation: the passage lifts out of the paragraph and
+  flies to the header slot over 240ms, growing into it, and the turns arrive after it lands. It is
+  the destination header that moves, under a transform with no fill mode, so nothing is left
+  standing behind the flight. A passage anchored to a whole block travels in position only, since
+  its mark is already exactly as wide as the header it becomes.
+- The climb back out is still a cut: reversing the run needs the paint deferred until the header
+  has travelled back down, which collides with the router restoring scroll immediately after a
+  `popstate` render. Named in `travel.ts` as the next step rather than left to be rediscovered.
 - **The composer answers in rich text, and can name people.** A reply is written with bold, italic
   and links rather than as flat text, and typing `@` opens a menu of the seats on the record —
   connected ones first, and said so rather than left for you to infer. Enter picks from an open

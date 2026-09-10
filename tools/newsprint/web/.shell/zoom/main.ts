@@ -17,6 +17,7 @@ import { mountPassageHeader } from "./passage-header.ts";
 import { mountPassagePage } from "./passage-page.ts";
 import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, type Level } from "./levels.ts";
+import { mountPassageTravel } from "./travel.ts";
 
 // READ BEFORE ANY THREAD IS READ. `readThreads` decodes comment-thread islands through a type
 // registry that is empty until this runs, and an unregistered read does not fail -- every thread
@@ -305,9 +306,39 @@ const paint = (level: Level): void => {
   page.setTrail([]);
 };
 
+/*
+ * THE PASSAGE TRAVELS ACROSS THE PAINT (spec §11, board `2DQ-0`).
+ *
+ * `travel` WRAPS `paint` rather than replacing it, and the wrapping is the whole design: it has to
+ * measure the mark BEFORE the paint (the paint is what destroys the thing being measured) and the
+ * header AFTER it. Nothing about `paint` changes, and every level it cannot travel between calls
+ * straight through -- including the very first render, which `createLevelRouter` runs
+ * synchronously from inside its own constructor before there is any previous level to have come
+ * from.
+ *
+ * The durations are READ FROM THE CASCADE, not restated here, so `--travel` and `--ease` cannot
+ * drift from the tokens that already collapse to 0ms under `prefers-reduced-motion`.
+ */
+const msOf = (name: string, fallback: number): number => {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const value = raw.endsWith("ms") ? Number.parseFloat(raw)
+    : raw.endsWith("s") ? Number.parseFloat(raw) * 1000
+    : Number.NaN;
+  return Number.isFinite(value) ? value : fallback;
+};
+
+const travel = mountPassageTravel({
+  win: window,
+  editorHost,
+  headerOf: () => pageHost.querySelector<HTMLElement>(".zoom-convo-passage"),
+  duration: () => msOf("--travel", 240),
+  easing: () => getComputedStyle(document.documentElement).getPropertyValue("--ease").trim()
+    || "cubic-bezier(.2, .8, .2, 1)",
+});
+
 const router = createLevelRouter({
   win: window,
-  render: paint,
+  render: (level) => travel.render(level, paint),
   scrollTop: () => window.scrollY,
   scrollTo: (top) => window.scrollTo(0, top),
 });
