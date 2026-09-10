@@ -9,7 +9,7 @@
 
 import { describe, expect, test } from "vitest";
 import {
-  directionOf, flightBetween, openingFrame, unionOf,
+  directionOf, unionOf,
   type Box,
 } from "./travel.ts";
 import type { Level } from "./levels.ts";
@@ -60,47 +60,6 @@ describe("which edges travel", () => {
   test("a level to itself does not travel", () => {
     expect(directionOf(doc, doc)).toBeNull();
     expect(directionOf(convo, convo)).toBeNull();
-  });
-});
-
-describe("the flight arithmetic", () => {
-  const to: Box = { left: 100, top: 200, width: 400, height: 30 };
-
-  test("the transform lands the destination exactly on the source", () => {
-    const from: Box = { left: 40, top: 600, width: 200, height: 22 };
-    const flight = flightBetween(from, to)!;
-    expect(flight.dx).toBe(-60);
-    expect(flight.dy).toBe(400);
-    expect(flight.scale).toBe(0.5);
-  });
-
-  test("the opening frame names the transform in the order the browser applies it", () => {
-    // TRANSLATE BEFORE SCALE, and the order is load-bearing rather than cosmetic: `scale` first
-    // would scale the translation too, so the header would open from a point that is neither the
-    // mark nor the header, drifting further the further down the page the passage sits.
-    expect(openingFrame({ dx: -60, dy: 400, scale: 0.5 }))
-      .toBe("translate(-60px, 400px) scale(0.5)");
-  });
-
-  // AN EMPTY BOX IS THE COMMON CASE, NOT AN EXOTIC ONE: a mark scrolled out of view, a header
-  // measured before layout, and -- the one that actually bites -- every measurement taken in
-  // jsdom, where `getBoundingClientRect()` returns zeroes. Without this clause the module would
-  // compute `scale: NaN` and hand it to `animate()`.
-  test("no flight from or to a box with no area", () => {
-    const empty: Box = { left: 0, top: 0, width: 0, height: 0 };
-    const flat: Box = { left: 10, top: 10, width: 200, height: 0 };
-    expect(flightBetween(empty, to)).toBeNull();
-    expect(flightBetween(flat, to)).toBeNull();
-    expect(flightBetween(to, empty)).toBeNull();
-    expect(flightBetween(to, flat)).toBeNull();
-  });
-
-  test("scale reads width, never height, so wrapping does not distort it", () => {
-    // The same words: two 200px lines mid-paragraph, one 400px line as a header. The type is
-    // getting BIGGER (0.5 -> 1), and a height-derived scale would report the opposite.
-    const wrapped: Box = { left: 0, top: 0, width: 200, height: 44 };
-    const header: Box = { left: 0, top: 0, width: 400, height: 22 };
-    expect(flightBetween(wrapped, header)!.scale).toBe(0.5);
   });
 });
 

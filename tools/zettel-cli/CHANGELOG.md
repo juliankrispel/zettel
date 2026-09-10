@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.100.0
+
+- Zoom Levels 1 and 2 now show the real document through a pinned passage aperture, closing,
+  translating and scaling together at full ink. The climb reverses in 200ms; reduced motion
+  reaches the same clip and transform immediately. Retires the copied header and document fade.
+
 ## 0.99.0
 
 - **Suggest from the float.** Select a passage and choose the fifth item, Suggest, to edit its

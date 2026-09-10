@@ -80,6 +80,7 @@ const CONTRACT = {
   // enforceable if there is nowhere else to write a duration. Adding a fifth entry here is that
   // spec change; adding a literal `180ms` to a rule in zoom.css is how the vocabulary rots.
   "--travel": "240ms",
+  "--aperture-scale": "1.1",
   "--settle": "160ms",
   "--tint": "90ms",
   "--ease": "cubic-bezier(.2, .8, .2, 1)",

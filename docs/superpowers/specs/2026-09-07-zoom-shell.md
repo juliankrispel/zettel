@@ -388,6 +388,22 @@ where it lived. **The row is still retired. The act is not.**
 
 ## 11. Motion (2DQ-0)
 
+**Superseded 2026-09-10 by the aperture ruling.** The copy/flight/dimming model below is
+historical. The real `#editor`, its text nodes and its mark remain rendered at Levels 1 and 2,
+inert and seen through a rectangular aperture. Over `--travel` (240ms), `--ease-travel` closes
+`clip-path` from the full document to the union of the passage rectangles while translating it
+to the shared sticky slot and scaling it by `--aperture-scale` (1.1). Nothing outside that window
+remains painted. The frame, not a new type size or a copy of the sentence, identifies the subject.
+The slot reserves the scaled passage height and supplies its accessible name; the words keep
+the document's face and size. Live changes remeasure the real mark.
+
+The turn, door, ground and arrival rules below remain. Reduced motion reaches the identical clip,
+transform and rendered text immediately; neither distance nor scale is zeroed. Perceptibility
+requires full visible ink **and** a crop still more than 15% incomplete at halfway. Geometry alone
+is supporting evidence, never proof that a reader can see the transition.
+
+Historical text:
+
 Added 2026-09-09. Boards `2DQ-0` (two motion studies) and `2B8-0` (the way back).
 
 Zoom is the metaphor of the whole shell and the one thing it never animated. A level change
@@ -430,6 +446,11 @@ it.
 
 ## 11A. A sense of space — the drift (amended 2026-09-10)
 
+**Partly superseded by the aperture ruling (§11).** The document's independent fade, lateral
+drift, hidden source mark and separate passage flight are retired. The arriving level retains
+its existing drift/rise, and the pinned foot retains its opacity-only arrival. The former account
+below is historical wherever it describes the document or a separately travelling passage.
+
 §11 said "the document dims and **holds still**". It no longer does, and this amends that clause
 on the owner's ruling after seeing the descent run.
 
@@ -466,6 +487,11 @@ x:0 under reduced motion and x:-24 without, which is exactly what the end-state 
 
 ## 11B. Two curves, and the crumb last (amended 2026-09-10)
 
+**Amended by the aperture ruling (§11).** Both curves and the crumb-last ordering remain.
+`--ease-travel` now governs the real editor's clip, translation and scale together. The copied
+header flight discussed below is retired. Its halfway geometry gate alone did not catch a fading,
+invisible source; the aperture gate also requires the real passage to remain fully inked.
+
 **A movement and a fade want different curves, and §11's single easing was wrong.** `--ease`
 (`cubic-bezier(.2, .8, .2, 1)`) is 77% travelled at a QUARTER of its duration. For a fade that is
 right. For a movement it is fatal: the passage flight measured
@@ -490,7 +516,19 @@ at the top of the window, not part of the page that moved.
 This raises the arrival hook from `#zoom-conversation` to `#zoom-frame`, since the crumb is a
 sibling of the page rather than a descendant of the conversation.
 
-## 12. The climb reverses (queued 2026-09-10)
+## 12. The climb reverses (implemented by the aperture, 2026-09-10)
+
+**The deferred-paint blocker below is superseded for the climb.** The document was never
+removed, so the same clip opens and the same document translates/scales home in 200ms (5/6 of
+`--travel`, on `--ease-travel`). Painting stays synchronous. The next animation frame measures
+the destination after the router's synchronous scroll restoration; the animation then runs against
+that real destination, leaving no clip, transform or inert state at Level 0. An interrupted flight
+is cancelled before the next one and a queued frame is cancelled on destruction.
+
+No generic deferred-paint router was introduced. Message departure and record navigation remain
+separate, unimplemented work; this change makes no ruling on their seams.
+
+Historical blocker analysis:
 
 §11 says the climb is "the same run backwards" and does not say how, because when it was
 written the descent was not built either. Building the descent found the asymmetry, and it is

@@ -210,7 +210,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       insideEditor: live !== null && inside(editorHost, live.commonAncestorContainer),
       editable: editorHost.isContentEditable,
       composing,
-      measurable: !editorHost.hidden && rect !== undefined && (rect.width > 0 || rect.height > 0),
+      measurable: !editorHost.hidden && !editorHost.inert && rect !== undefined && (rect.width > 0 || rect.height > 0),
     })) {
       hide();
       return;

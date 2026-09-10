@@ -21,17 +21,13 @@ const CONTEXT = {
   after: " in the blood.",
 };
 
-test("the head shows the passage washed, and its context dimmed around it", () => {
+test("the head is an empty aperture slot, with an accessible passage name", () => {
   const header = setup();
   header.render(CONTEXT);
   expect(host.hidden).toBe(false);
-  const head = host.querySelector(".zoom-convo-head")!;
-  expect(head.textContent).toBe(
-    "Glucose production by the liver is strongly inhibited in the blood.",
-  );
-  const passage = head.querySelector(".zoom-convo-passage")!;
-  expect(passage.tagName).toBe("MARK");
-  expect(passage.textContent).toBe("strongly inhibited");
+  expect(host.querySelector(".zoom-convo-head")!.textContent).toBe("");
+  expect(host.querySelector(".zoom-convo-passage")).toBeNull();
+  expect(host.getAttribute("aria-label")).toBe(CONTEXT.passage);
 });
 
 test("the hairline rule is part of the header, so it pins with the passage", () => {
@@ -50,10 +46,10 @@ test("render(null) hides the header and empties it", () => {
   expect(host.children).toHaveLength(0);
 });
 
-test("a passage with no sentence around it renders the passage alone", () => {
+test("a passage without context still leaves a visual slot", () => {
   const header = setup();
   header.render({ before: "", passage: "the whole record", after: "" });
-  expect(host.querySelector(".zoom-convo-head")!.textContent).toBe("the whole record");
+  expect(host.querySelector(".zoom-convo-head")!.getAttribute("aria-hidden")).toBe("true");
 });
 
 test("re-rendering replaces the head rather than appending a second one", () => {
@@ -61,7 +57,7 @@ test("re-rendering replaces the head rather than appending a second one", () => 
   header.render(CONTEXT);
   header.render({ before: "", passage: "something else", after: "" });
   expect(host.querySelectorAll(".zoom-convo-head")).toHaveLength(1);
-  expect(host.querySelector(".zoom-convo-passage")!.textContent).toBe("something else");
+  expect(host.getAttribute("aria-label")).toBe("something else");
 });
 
 test("destroy empties the host", () => {

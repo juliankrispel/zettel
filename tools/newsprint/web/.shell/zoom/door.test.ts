@@ -327,6 +327,21 @@ test("refresh lowers the door once the editor is hidden under it", () => {
   expect(door.isOpen()).toBe(false);
 });
 
+test("refresh lowers the door once the editor is inert inside the aperture", () => {
+  const { current, first } = seeded();
+  const { host, node } = editorWith(current, [first]);
+  const go = vi.fn();
+  const door = mountPassageDoor({ editorHost: host, doc: () => current, self: SEAT, go });
+  mounted.push(door);
+
+  caretIn(node);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(door.isOpen()).toBe(true);
+  host.inert = true;
+  door.refresh();
+  expect(door.isOpen()).toBe(false);
+});
+
 // ESCAPE IS NOT THIS DOOR'S KEY, AND THE ABSENCE IS THE DECISION (see door.ts's own note). W9
 // dismisses one LAYER per press, innermost first -- and a layer is something a reader is acting
 // INSIDE. This holds no state and no pending act; it leaves when the caret or the pointer leaves.

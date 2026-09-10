@@ -65,7 +65,7 @@ const setup = () => {
 test("show paints the passage in the shared header and one row per conversation", () => {
   const { page, headerHost, listHost, a, b } = setup();
   page.show(a);
-  expect(headerHost.querySelector(".zoom-convo-passage")!.textContent).toBe("peptide hormone");
+  expect(headerHost.getAttribute("aria-label")).toBe("peptide hormone");
   const rows = listHost.querySelectorAll<HTMLButtonElement>(".zoom-passage-row");
   expect(rows).toHaveLength(2);
   expect(rows[0]!.dataset["thread"]).toBe(a);

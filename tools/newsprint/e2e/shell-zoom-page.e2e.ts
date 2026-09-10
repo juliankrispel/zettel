@@ -352,10 +352,10 @@ test("a mark opens its conversation, and Escape returns to the offset it was rea
     // on the mark's own letters now places a caret and goes nowhere. Only the ring after it opens.
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
-    await expect(page.locator("#editor")).toBeHidden();
+    await expect(page.locator("#editor")).toHaveAttribute("inert", "");
     await expect(page.locator("#zoom-conversation")).toBeVisible();
-    await expect(page.locator("#zoom-conversation .zoom-convo-passage"))
-      .toHaveText("Paragraph 25 of the long reading.");
+    await expect(page.locator("#zoom-passage"))
+      .toHaveAttribute("aria-label", "Paragraph 25 of the long reading.");
     await expect(page.locator("#zoom-conversation .zoom-turn-body"))
       .toContainText("What does this passage mean?");
     await page.screenshot({ path: info.outputPath("zoom-conversation-level.png") });
@@ -436,10 +436,10 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
 
     await page.locator(".zoom-float-ask").click();
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#c\/.+/);
-    await expect(page.locator("#editor")).toBeHidden();
+    await expect(page.locator("#editor")).toHaveAttribute("inert", "");
     await expect(page.locator("#zoom-conversation")).toBeVisible();
-    await expect(page.locator("#zoom-conversation .zoom-convo-passage"))
-      .toHaveText("a phrase worth asking about");
+    await expect(page.locator("#zoom-passage"))
+      .toHaveAttribute("aria-label", "a phrase worth asking about");
     // Ask mints the thread with no reply yet -- the composer that would add one is a later level.
     await expect(page.locator("#zoom-conversation .zoom-turn")).toHaveCount(0);
     await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
@@ -486,7 +486,7 @@ test("a conversation with turns from two seats renders both, every turn names it
 
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
-    await expect(page.locator("#editor")).toBeHidden();
+    await expect(page.locator("#editor")).toHaveAttribute("inert", "");
 
     const conversation = page.locator("#zoom-conversation");
     await expect(conversation).toBeVisible();
@@ -644,13 +644,13 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     // it claims did not occur.
     await page.waitForTimeout(300);
     expect(new URL(page.url()).hash, "the first Escape must not climb a level").toBe(`#c/${thread}`);
-    expect(await page.locator("#editor").evaluate((el) => (el as HTMLElement).hidden)).toBe(true);
+    expect(await page.locator("#editor").evaluate((el) => (el as HTMLElement).inert)).toBe(true);
     expect(await page.locator("#zoom-conversation").evaluate((el) => (el as HTMLElement).hidden))
       .toBe(false);
     // `#zoom-passage`, not `body` (= `#zoom-convo-body`): the passage moved into a permanent
     // sibling of the turns with the passage-door slice's Task 4, because `renderConversation`
     // replaces the turns host's children on every commit and a pinned header cannot survive that.
-    await expect(page.locator("#zoom-passage .zoom-convo-passage")).toHaveText(PROSE);
+    await expect(page.locator("#zoom-passage")).toHaveAttribute("aria-label", PROSE);
 
     // SECOND ESCAPE: the composer is no longer focused, so the router gets it and the level climbs.
     await page.keyboard.press("Escape");
@@ -940,7 +940,7 @@ test("a caret in a mark raises the door, and the door -- not the text -- opens t
     await sheet.click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
     await expect(page.locator("#zoom-conversation")).toBeVisible();
-    await expect(page.locator("#editor")).toBeHidden();
+    await expect(page.locator("#editor")).toHaveAttribute("inert", "");
     // AND THE DOOR DOES NOT OUTLIVE THE LEVEL IT OPENED. The caret stays exactly where the reader
     // left it, in an `#editor` that is now hidden -- so a door watching only the Selection would
     // hang in the viewport over the conversation it just opened.
@@ -1297,8 +1297,8 @@ test("a passage with two conversations opens Level 1, and the passage stays pinn
     const passageHash = new URL(page.url()).hash;
 
     await expect(page.locator("#zoom-pending")).toHaveCount(0);
-    await expect(page.locator("#zoom-passage .zoom-convo-passage")).toBeVisible();
-    await expect(page.locator("#zoom-passage .zoom-convo-passage")).toHaveText(BLOCK);
+    await expect(page.locator("#zoom-passage")).toBeVisible();
+    await expect(page.locator("#zoom-passage")).toHaveAttribute("aria-label", BLOCK);
     await expect(page.locator("#zoom-passage-list .zoom-passage-row")).toHaveCount(2);
     // NO COMPOSER AT LEVEL 1 (§5), read off the element ITSELF. `#zoom-composer` is a child of
     // `#zoom-conversation`, which is visible at this level, so a matcher satisfied by a hidden
@@ -2001,294 +2001,128 @@ test("on a long thread the foot pins to the window while the passage holds the t
   } finally { await session.stop(); }
 });
 
-// THE PASSAGE TRAVELS BETWEEN LEVELS (spec §11, board `2DQ-0`) -- and this is the ONLY place it
-// can be proven. `travel.test.ts` gates every decision the module makes before it reaches a
-// browser (which edges travel, the FLIP arithmetic, the union of a multi-fragment mark), but jsdom
-// implements neither layout nor the Web Animations API, so `getBoundingClientRect()` is all zeroes
-// and `Element.prototype.animate` does not exist there. The flight itself is a browser fact.
-//
-// WHY A SPY AND NOT `document.getAnimations()`. Reading the live animation list races the flight:
-// at 240ms a slow CI box can finish it before the assertion runs, and the scene would go green for
-// the wrong reason on a fast one and red for the wrong reason on a slow one. Wrapping `animate`
-// records what was ASKED FOR, which is the claim under test and is not time-dependent.
-const spyOnFlights = async (page: Page): Promise<void> => {
-  await page.addInitScript(() => {
-    const flights: { target: string; from: string }[] = [];
-    (window as unknown as { __flights: typeof flights }).__flights = flights;
-    const original = Element.prototype.animate;
-    Element.prototype.animate = function (this: Element, keyframes, options) {
-      const frames = Array.isArray(keyframes) ? keyframes : [];
-      const first = frames[0] as { transform?: string } | undefined;
-      if (typeof first?.transform === "string") {
-        flights.push({ target: this.className, from: first.transform });
-      }
-      return original.call(this, keyframes as Keyframe[], options);
-    };
-  });
-};
-
-const flightsOf = (page: Page) => page.evaluate(() =>
-  (window as unknown as { __flights: { target: string; from: string }[] }).__flights
-    .filter((f) => f.target.includes("zoom-convo-passage")));
-
-test("the passage travels from the mark into the header when a conversation opens", async ({ page }, info) => {
-  const session = await startSession({ prefix: "zoom-travel-", seat: "agent" });
-  const quiet = quietPage(page);
-  try {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    // PADDING ABOVE THE PASSAGE IS LOAD-BEARING. The travel's whole subject is the distance the
-    // passage covers; a mark in the first paragraph starts near where the header lands, and a
-    // flight of a few pixels would pass an assertion that the transform merely exists while
-    // telling us nothing. Six paragraphs put real distance between the two.
-    const PROSE = "Insulin is a peptide hormone worth discussing.";
-    const filler = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} which nobody discussed.`);
-    expect(append(session, filler.join("\n\n") + "\n\n" + PROSE)).toBe(7);
-    comment(session, handleFor(session, PROSE), "What does this mean?");
-    await spyOnFlights(page);
-    await zoomReady(page, session);
-    await expect(page.locator("#editor .zthread")).toHaveCount(1);
-
-    expect(await flightsOf(page), "nothing travels on the first paint").toEqual([]);
-
-    const markBox = (await page.locator("#editor .zthread").boundingBox())!;
-    await clickDoor(page);
-    await expect(page.locator("#zoom-conversation")).toBeVisible();
-
-    const flights = await flightsOf(page);
-    expect(flights.length, "the header travelled exactly once").toBe(1);
-
-    // THE TRANSFORM CARRIES THE HEADER BACK TO THE MARK, and both halves are read. A gate that
-    // only asserted "a transform was requested" would pass against `translate(0px, 0px) scale(1)`
-    // -- an animation that runs, costs a frame budget, and moves nothing.
-    const from = flights[0]!.from;
-    const [, dx, dy, scale] = from.match(
-      /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)$/,
-    )!;
-    const headerBox = (await page.locator(".zoom-convo-passage").boundingBox())!;
-    expect(Math.abs(Number(dy)), "the flight covers the real distance down the page").toBeGreaterThan(100);
-
-    // SCALE IS THE MEASURED WIDTH RATIO, and asserting the ratio rather than a DIRECTION is the
-    // point. The first draft of this scene asserted `scale < 1` -- "the passage grows into the
-    // header" -- and went red against correct code, because a thread minted through the CLI is
-    // anchored to a BLOCK: its mark spans the whole text column, which is exactly as wide as the
-    // header, so the honest scale is 1. §11's "a phrase in a paragraph" is the selection-anchored
-    // case; a block-anchored passage travels in position only, and that is right, not a shortfall.
-    expect(Number(scale)).toBeCloseTo(markBox.width / headerBox.width, 2);
-
-    // The opening frame must land ON the mark: header position plus the offset is where the mark was.
-    expect(headerBox.y + Number(dy)).toBeCloseTo(markBox.y, 0);
-    expect(headerBox.x + Number(dx)).toBeCloseTo(markBox.x, 0);
-
-    // THE FLIGHT IS STILL VISIBLY IN FLIGHT AT ITS HALFWAY POINT, and this gate exists because its
-    // absence let the defect ship three times. Every earlier assertion here was about the flight's
-    // GEOMETRY -- that a transform was requested, that it lands on the mark, that the scale is the
-    // width ratio -- and all of them passed while the reader saw nothing at all, because the curve
-    // spent 95% of the distance in the first half. Measured on a real record before the fix:
-    //   t=0    scale(1.184) translate(-56px, -4.9px)
-    //   t=120  scale(1.010) translate(-3.0px, -0.27px)
-    // Geometry is not perceptibility. This reads the curve where the eye actually is.
-    const midway = await page.evaluate(() => {
-      const el = document.querySelector<HTMLElement>(".zoom-convo-passage")!;
-      const [flight] = el.getAnimations();
-      if (flight === undefined) return null;
-      const timing = flight.effect!.getTiming();
-      flight.pause();
-      flight.currentTime = (timing.duration as number) / 2;
-      const half = getComputedStyle(el).transform;
-      flight.finish();
-      const m = half.match(/matrix\(([-\d.]+), 0, 0, [-\d.]+, ([-\d.]+), ([-\d.]+)\)/);
-      return m === null ? null : { scale: Number(m[1]), x: Number(m[2]) };
-    });
-    expect(midway, "the flight is a real animation with a duration").not.toBeNull();
-    // At the halfway point it must still be MEANINGFULLY short of home. Against the fade curve
-    // this read 0.055 of the opening offset -- 94.5% arrived, which is what "no transition" was.
-    const openingX = Math.abs(Number(dx));
-    expect(Math.abs(midway!.x) / openingX, "still visibly travelling at the halfway point")
-      .toBeGreaterThan(0.15);
-
-    await page.screenshot({ path: info.outputPath("zoom-travel-landed.png") });
-    quiet.assertQuiet();
-  } finally { await session.stop(); }
-});
-
-test("reduced motion opens the conversation with no flight at all", async ({ page }) => {
-  const session = await startSession({ prefix: "zoom-travel-still-", seat: "agent" });
-  const quiet = quietPage(page);
-  try {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const PROSE = "Insulin is a peptide hormone worth discussing.";
-    const filler = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} which nobody discussed.`);
-    expect(append(session, filler.join("\n\n") + "\n\n" + PROSE)).toBe(7);
-    comment(session, handleFor(session, PROSE), "What does this mean?");
-    await spyOnFlights(page);
-    await zoomReady(page, session);
-    await clickDoor(page);
-
-    // THE END STATE IS UNCHANGED, WHICH IS THE ACTUAL REQUIREMENT (§11). Asserting only "no
-    // flight" would pass against a build where reduced motion broke the level change outright.
-    await expect(page.locator("#zoom-conversation")).toBeVisible();
-    await expect(page.locator(".zoom-convo-passage")).toHaveText(PROSE);
-    expect(await flightsOf(page), "reduced motion asks for no animation at all").toEqual([]);
-    quiet.assertQuiet();
-  } finally { await session.stop(); }
-});
-
-// THE REGRESSION THIS SCENE EXISTS FOR, in the owner's own words: "the passage travel isn't
-// happening." It was happening -- on phrase-level marks. A passage carrying TWO conversations
-// routes to Level 1 (`levelForPassage`), and `directionOf` used to return null for the document ->
-// passage edge, so paragraph marks cut while phrase marks flew. The reader sees one gesture
-// behaving two ways, on a count nothing on screen shows them.
-//
-// TWO CONVERSATIONS ON ONE PASSAGE IS THE WHOLE FIXTURE. A scene with one thread lands at Level 2
-// and passes against the defect -- which is exactly why the original travel gate, which used one,
-// stayed green through the release that shipped it.
-test("a passage with two conversations travels too, though it opens Level 1", async ({ page }, info) => {
-  const session = await startSession({ prefix: "zoom-travel-l1-", seat: "agent" });
-  const quiet = quietPage(page);
-  try {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const PROSE = "Insulin is a peptide hormone worth discussing at length.";
-    const filler = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} which nobody discussed.`);
-    expect(append(session, filler.join("\n\n") + "\n\n" + PROSE)).toBe(7);
-    const block = handleFor(session, PROSE);
-    comment(session, block, "What does this mean?");
-    comment(session, block, "And a second question about the same words.");
-    await spyOnFlights(page);
-    await zoomReady(page, session);
-
-    const markBox = (await page.locator("#editor .zthread").first().boundingBox())!;
-    await clickDoor(page);
-
-    // LEVEL 1, WHICH IS THE POINT. Asserting only that a flight happened would pass at Level 2 and
-    // tell us nothing about the edge that was broken.
-    await expect(page.locator("#zoom-passage-list")).toBeVisible();
-    expect(page.url()).toContain("#p/");
-
-    const flights = await flightsOf(page);
-    expect(flights.length, "the passage travelled into Level 1's header").toBe(1);
-    const [, dx, dy] = flights[0]!.from.match(
-      /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)$/,
-    )!;
-    const headerBox = (await page.locator(".zoom-convo-passage").boundingBox())!;
-    expect(Math.abs(Number(dy)), "and it covered the real distance").toBeGreaterThan(100);
-    expect(headerBox.y + Number(dy)).toBeCloseTo(markBox.y, 0);
-    expect(headerBox.x + Number(dx)).toBeCloseTo(markBox.x, 0);
-
-    await page.screenshot({ path: info.outputPath("zoom-travel-level-1.png") });
-    quiet.assertQuiet();
-  } finally { await session.stop(); }
-});
-
-// No padding ABOVE the passage. The outgoing prose, rather than distance travelled, must make
-// this read as a descent. Click and wind the real animations in one browser task so no wall-clock
-// race can let a 240ms effect finish before we inspect it.
+// The animation is paused at creation so the perceptibility readings cannot miss its 240ms
+// window on a busy machine. We inspect the real editor and real record, never a rendered copy.
 for (const destination of ["conversation", "passage"] as const) {
-  for (const reducedMotion of ["no-preference", "reduce"] as const) {
-    test(`top-of-document descent to ${destination}: ${reducedMotion}`, async ({ page }, info) => {
-      const session = await startSession({ prefix: "zoom-falls-away-", seat: "agent" });
+  for (const position of ["top", "scrolled-wrapped"] as const) {
+    test(`aperture ${destination}, ${position}: visible crop, pinned identity, reverse and reduced end state`, async ({ page }, info) => {
+      const session = await startSession({ prefix: "zoom-aperture-", seat: "agent" });
       const quiet = quietPage(page);
       try {
-        await page.emulateMedia({ reducedMotion });
         await page.setViewportSize({ width: 1440, height: 900 });
-        const PROSE = "Insulin is a peptide hormone worth discussing.";
-        append(session, `${PROSE}\n\nThe rest of the document stays where it was.\n\nAnd this paragraph falls away with it.`);
+        const PROSE = position === "top" ? "Insulin is a peptide hormone worth discussing."
+          : "A passage wrapping across several lines must keep every original word and its original line breaks. ".repeat(4).trim();
+        const filler = position === "top" ? "" : Array.from({ length: 35 }, (_, i) => `Undiscussed paragraph ${i}.`).join("\n\n") + "\n\n";
+        append(session, `${filler}${PROSE}\n\nEverything beyond this passage leaves the window.`);
         const block = handleFor(session, PROSE);
         const thread = comment(session, block, "What does this mean?");
-        replyAs(session, "nik", thread, "A historical reply, already here before the zoom.");
-        if (destination === "passage") comment(session, block, "A second conversation here.");
-        await zoomReady(page, session);
-        await raiseDoor(page);
-        const run = await page.evaluate(() => {
-          const editor = document.querySelector<HTMLElement>("#editor")!;
-          const prose = editor.querySelectorAll("p")[1]!;
-          const before = prose.getBoundingClientRect().toJSON();
-          document.querySelector<HTMLButtonElement>(".zoom-door-sheet")!.click();
-          const body = document.querySelector<HTMLElement>("#zoom-convo-body")!;
-          const rule = document.querySelector<HTMLElement>(".zoom-convo-rule")!;
-          const header = document.querySelector<HTMLElement>(".zoom-convo-passage")!;
-          const flight = header.getAnimations()[0];
-          const opening = (flight?.effect as KeyframeEffect | undefined)?.getKeyframes()[0]?.transform ?? null;
-          const animations = [editor, body, rule, header].flatMap((el) => el.getAnimations());
-          const frame = (el: HTMLElement) => {
-            const s = getComputedStyle(el);
-            return { opacity: s.opacity, transform: s.transform, display: s.display };
+        for (let i = 0; i < 18; i++) replyAs(session, "nik", thread, `Reply ${i}: enough discussion to scroll well past the pinned passage.`);
+        if (destination === "passage") {
+          // Enough list rows to exercise the same sticky window at Level 1.
+          for (let i = 0; i < 20; i++) comment(session, block, `Another conversation ${i}.`);
+        }
+        await page.addInitScript(() => {
+          const flights: Animation[] = [];
+          (window as unknown as { apertureFlights: Animation[] }).apertureFlights = flights;
+          const original = Element.prototype.animate;
+          Element.prototype.animate = function (frames, options) {
+            const animation = original.call(this, frames, options);
+            if (this.id === "editor") { animation.pause(); animation.currentTime = 0; flights.push(animation); }
+            return animation;
           };
-          const at = (time: number) => {
-            for (const a of animations) { a.pause(); a.currentTime = time; }
-            return { editor: frame(editor), body: frame(body), rule: frame(rule) };
-          };
-          const first = at(0);
-          const middle = at(120);
-          const during = prose.getBoundingClientRect().toJSON();
-          const inert = editor.inert;
-          const waiting = at(299);
-          const rising = at(340);
-          const end = at(600);
-          for (const a of animations) a.finish();
-          return { opening, before, during, inert, first, middle, waiting, rising, end };
         });
+        await zoomReady(page, session);
+        const offset = await page.evaluate(() => {
+          const editor = document.querySelector<HTMLElement>("#editor")!;
+          const mark = editor.querySelector<HTMLElement>(".zthread")!;
+          (window as unknown as { apertureOriginal: Node | null }).apertureOriginal = mark.firstChild;
+          if (mark.getBoundingClientRect().top > 700) window.scrollTo(0, mark.getBoundingClientRect().top + window.scrollY - 300);
+          return window.scrollY;
+        });
+        if (position === "scrolled-wrapped") expect(offset).toBeGreaterThan(500);
+        await clickDoor(page);
+        await expect.poll(() => page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.length)).toBe(1);
         expect(page.url()).toContain(destination === "conversation" ? "#c/" : "#p/");
-        if (reducedMotion === "no-preference") {
-          const dy = run.opening!.match(/^translate\([^,]+, (-?[\d.]+)px\)/)![1]!;
-          expect(Math.abs(Number(dy)), "the short flight this fixture exists to exercise").toBeLessThan(20);
-          expect(run.first.editor.display).not.toBe("none");
-          expect(run.first.editor.opacity).toBe("1");
-          expect(Number(run.middle.editor.opacity)).toBeGreaterThan(0);
-          expect(Number(run.middle.editor.opacity)).toBeLessThan(1);
-          // THE DOCUMENT MOVES SIDEWAYS AND ONLY SIDEWAYS. This assertion used to be
-          // `toEqual(run.before)` -- "it holds still", per §11 as first written. §11 §A amends
-          // that: the document drifts one `--drift` to the left as it goes, so the reader can tell
-          // a descent from a climb. What must NOT change is everything else, and that is the half
-          // worth keeping: no vertical movement, no reflow, no width change. A reader's eye is on
-          // this prose at the moment they click, and a line that jumps up or rewraps under them is
-          // the thing the original assertion was really protecting against.
-          expect(run.during.y, "no vertical movement under the reader").toBe(run.before.y);
-          expect(run.during.width, "no reflow").toBe(run.before.width);
-          expect(run.during.height, "no reflow").toBe(run.before.height);
-          expect(run.before.x - run.during.x, "it has drifted left, part-way to --drift")
-            .toBeGreaterThan(0);
-          expect(run.before.x - run.during.x).toBeLessThan(24);
-          expect(run.inert).toBe(true);
-          expect(run.waiting.rule.transform).toBe("matrix(0, 0, 0, 1, 0, 0)");
-          if (destination === "conversation") {
-            expect(run.waiting.body.opacity).toBe("0");
-            // 24 across as well as 6 down, since §11 §A: the arriving level comes in from the
-            // right. The 6px rise is unchanged; the lateral offset is what says which direction.
-            expect(run.waiting.body.transform).toBe("matrix(1, 0, 0, 1, 24, 6)");
-            expect(Number(run.rising.body.opacity)).toBeGreaterThan(0);
-            expect(Number(run.rising.body.opacity)).toBeLessThan(1);
-          }
-        } else {
-          expect(run.opening).toBeNull();
-          expect(run.first.editor.display).toBe("none");
-          expect(run.first.body.opacity).toBe("1");
-          expect(run.first.body.transform).toBe("none");
-          expect(run.first.rule.transform).toBe("none");
+        const read = async (time: number) => page.evaluate((time) => {
+          const editor = document.querySelector<HTMLElement>("#editor")!;
+          const flight = (window as unknown as { apertureFlights: Animation[] }).apertureFlights.at(-1)!;
+          flight.currentTime = time;
+          const s = getComputedStyle(editor);
+          const mark = editor.querySelector<HTMLElement>(".zthread")!;
+          const rect = mark.getBoundingClientRect();
+          let opacity = 1;
+          for (let el: HTMLElement | null = mark; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+          return { clip: s.clipPath, transform: s.transform, opacity,
+            visible: mark.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+            y: rect.y, inert: editor.inert, same: mark.firstChild === (window as unknown as { apertureOriginal: Node }).apertureOriginal };
+        }, time);
+        const first = await read(0);
+        const middle = await read(120);
+        await page.screenshot({ path: info.outputPath("aperture-halfway.png") });
+        const end = await read(240);
+        for (const frame of [first, middle, end]) {
+          expect(frame.opacity).toBe(1);
+          expect(frame.visible).toBe(true);
+          expect(frame.inert).toBe(true);
+          expect(frame.same).toBe(true);
+          expect(frame.y).toBeGreaterThan(0);
+          expect(frame.y).toBeLessThan(900);
         }
-        await expect(page.locator("#editor")).not.toHaveAttribute("data-falling");
-        await expect(page.locator("#editor")).toBeHidden();
-        await expect(page.locator("#zoom-conversation")).not.toHaveAttribute("data-zoom-arrival");
-        await expect(page.locator(".zoom-convo-passage")).toHaveText(PROSE);
-        await expect(page.locator(".zoom-convo-rule")).toHaveCSS("transform", "none");
-        if (destination === "conversation") {
-          await expect(page.locator("#zoom-convo-body")).toHaveCSS("opacity", "1");
-          await expect(page.locator("#zoom-convo-body")).toHaveCSS("transform", "none");
-          await expect(page.locator("#zoom-convo-body")).toContainText("A historical reply");
-        }
-        await page.screenshot({ path: info.outputPath(`top-${destination}-${reducedMotion}.png`) });
+        // Pick the largest inset, so a top-of-document passage (top inset zero) is still gated.
+        const insets = (clip: string) => clip.match(/[-\d.]+(?=px)/g)!.map(Number);
+        const finalInsets = insets(end.clip);
+        const index = finalInsets.indexOf(Math.max(...finalInsets));
+        const progress = insets(middle.clip)[index]! / finalInsets[index]!;
+        expect(progress).toBeGreaterThan(0.1);
+        expect(progress, "the crop must remain substantially incomplete halfway through").toBeLessThan(0.85);
+        await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.at(-1)!.finish());
+        await expect(page.locator("#editor")).toBeVisible();
+        await expect(page.locator(".zoom-convo-passage")).toHaveCount(0);
+        await page.evaluate(() => window.scrollTo(0, 900));
+        await expect.poll(() => page.evaluate(() => {
+          const mark = document.querySelector("#editor .zthread")!.getBoundingClientRect();
+          const slot = document.querySelector(".zoom-convo-head")!.getBoundingClientRect();
+          return Math.abs(mark.top - slot.top);
+        })).toBeLessThan(1);
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+        await page.screenshot({ path: info.outputPath("aperture-pinned.png") });
+        await page.keyboard.press("Escape");
+        await expect.poll(() => page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.length)).toBe(2);
+        const climb = await read(100);
+        expect(climb.opacity).toBe(1);
+        expect(climb.visible).toBe(true);
+        expect(climb.same).toBe(true);
+        expect(await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.at(-1)!.effect!.getTiming().duration)).toBe(200);
+        await page.screenshot({ path: info.outputPath("aperture-climb-halfway.png") });
+        await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.at(-1)!.finish());
+        await expect(page.locator("#editor")).toHaveCSS("clip-path", "none");
+        await expect(page.locator("#editor")).toHaveCSS("transform", "none");
+        expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(offset, 0);
+        // POLLED, not read once: `release()` runs from the animation's own `finish` listener, so
+        // the editor becomes editable again a task after `finish()` returns rather than within it.
+        // Reading it synchronously catches the document mid-release and reports it as permanently
+        // inert -- which is a far more alarming failure than the truth.
+        await expect.poll(() => page.locator("#editor").evaluate((el) => (el as HTMLElement).inert))
+          .toBe(false);
 
-        // A fresh link to the SAME content is already there on first paint: no delayed history.
+        // Same departure, same viewport, different preference: compare the actual destination.
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await clickDoor(page);
+        await expect(page.locator("#editor")).toHaveCSS("clip-path", end.clip);
+        await expect(page.locator("#editor")).toHaveCSS("transform", end.transform);
+        expect(await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.length)).toBe(2);
+        const url = page.url();
         await page.reload();
-        await expect(page.locator(".zoom-convo-passage")).toHaveText(PROSE);
-        expect(await page.locator("#zoom-conversation").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
-        await expect(page.locator("#zoom-conversation")).not.toHaveAttribute("data-zoom-arrival");
+        await expect(page.locator("#zoom-passage")).toHaveAttribute("aria-label", PROSE);
+        await expect(page.locator("#editor")).toBeVisible();
+        expect(page.url()).toBe(url);
+        expect(await page.evaluate(() => (window as unknown as { apertureFlights: Animation[] }).apertureFlights.length)).toBe(0);
+        await expect(page.locator("#editor")).not.toHaveCSS("clip-path", "none");
         quiet.assertQuiet();
       } finally { await session.stop(); }
     });
   }
 }
-
 
 test("Suggest from the float refuses unchanged wording, cancels, then files and accepts a decision", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-suggest-", seat: "agent" });

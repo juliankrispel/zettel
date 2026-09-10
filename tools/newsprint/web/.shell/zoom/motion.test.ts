@@ -1,3 +1,4 @@
+import { buildSync } from "esbuild";
 // MOTION, MEASURED IN A REAL BROWSER (spec §11, board 2DQ-0).
 //
 // Everything §11 rules is a fact about time, and time is the one thing jsdom does not have: it
@@ -26,7 +27,7 @@ const zoomCss = readFileSync(resolve(shellDir, "zoom.css"), "utf8");
 // real modules -- what is under test is the stylesheet, and a mount would drag a Doc, a record and
 // the whole bundle in to prove a fact about 160ms.
 const scene = `<style>${tokens}</style><style>${zoomCss}</style>
-<div id="editor"><p>Prose around <span class="zthread zthread-t1" data-conversation>a discussed passage</span> in a line.</p></div>
+<div id="editor"><p>Prose around <span class="zthread zthread-87.anVsaWFu" data-conversation>a discussed passage</span> in a line.</p></div>
 <div id="convo"></div>
 <div class="zoom-door" id="door" hidden><button type="button" class="zoom-door-sheet"><span class="zoom-door-label">archivist</span></button></div>`;
 
@@ -270,7 +271,7 @@ const descent = async (preference: "reduce" | "no-preference") => {
   const page = await browser.newPage({ reducedMotion: preference });
   try {
     await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
-      <div id="editor" hidden data-falling style="--fall-left: 20px; --fall-top: 129px; --fall-width: 600px">Everything else in the document.</div>
+      <div id="editor" data-aperture inert style="--aperture-left: 20px; --aperture-top: 129px; --aperture-width: 600px; clip-path: inset(0px); transform: scale(1.1)">The real passage.</div>
       <div id="zoom-frame" data-zoom-arrival>
       <header id="zoom-topbar"><div class="zoom-crumb"><span>Insulin</span></div></header>
       <div id="zoom-conversation"><div id="zoom-passage"><hr class="zoom-convo-rule"></div>
@@ -307,31 +308,6 @@ const descent = async (preference: "reduce" | "no-preference") => {
   } finally { await page.close(); }
 };
 
-// RENAMED FROM "dims in place". It no longer does, deliberately: the document drifts LEFT by
-// `--drift` as it fades, and the arriving level comes in from the right, so a reader can tell
-// which direction they moved. Without it the descent and the climb look identical. What has NOT
-// changed is the clause that matters -- it holds its VERTICAL position, so the prose the reader is
-// looking at does not slide up or down under them while it goes.
-test("the outgoing document drifts left and holds its line, even when the passage barely travels", async () => {
-  const run = await descent("no-preference");
-  expect(run.first.outgoing.display).not.toBe("none");
-  expect(run.first.outgoing.opacity).toBe("1");
-  expect(Number(run.middle.outgoing.opacity)).toBeGreaterThan(0);
-  expect(Number(run.middle.outgoing.opacity)).toBeLessThan(1);
-  expect(run.middle.top, "it holds its line: no vertical movement at all").toBe(129);
-
-  // DRIFTING LEFT, AND PART-WAY THERE. Reading `matrix(...)` rather than a class or a variable is
-  // what makes this a fact about the pixels: a `translateX` that never applied, or one applied at
-  // full distance instantly, both fail here. The x is negative (leftward) and short of the full
-  // --drift, because this frame is mid-flight.
-  const midX = Number(run.middle.outgoing.transform.match(/matrix\(1, 0, 0, 1, (-?[\d.]+), 0\)/)![1]);
-  expect(midX, "the document is on its way out to the left").toBeLessThan(0);
-  expect(midX, "and has not arrived yet").toBeGreaterThan(-24);
-  expect(run.landing.outgoing.opacity).toBe("0");
-  expect(run.landing.outgoing.transform, "it lands a full --drift to the left")
-    .toBe("matrix(1, 0, 0, 1, -24, 0)");
-});
-
 test("zoomed history and the rule wait until 60ms after landing, then rise and draw together", async () => {
   const run = await descent("no-preference");
   expect(run.first.body.opacity).toBe("0");
@@ -364,7 +340,7 @@ test("reduced descent reaches the moving end state on its first frame", async ()
 // A WEAKER GATE WOULD NOT CATCH IT, and the weaker gate is the one that already existed: "the
 // history waits until 60ms after landing" passes against this bug, because the history was never
 // the part that failed to wait.
-test("nothing of the arriving level is on screen while the document is still fading", async () => {
+test("nothing of the arriving level is on screen while the aperture is closing", async () => {
   const run = await descent("no-preference");
   for (const [i, part] of run.first.chrome.entries()) {
     expect(Number(part.opacity), `chrome ${i} is invisible at t=0`).toBe(0);
@@ -411,3 +387,148 @@ test("the crumb settles after the level, not with it", async () => {
   expect(Number(run.end.crumb.opacity), "but it does arrive").toBe(1);
   expect(run.end.crumb.transform, "and leaves no transform behind").toBe("none");
 });
+
+// Real travel module + real cascade. Unlike the old flight spy, these readings must still
+// fail if the geometry is correct but the passage is invisible or the crop has already snapped.
+const travelBundle = buildSync({
+  entryPoints: [resolve(shellDir, "zoom/travel.ts")], bundle: true, write: false,
+  format: "iife", globalName: "apertureModule",
+}).outputFiles[0]!.text;
+
+declare global {
+  interface Window {
+    apertureModule: typeof import("./travel.ts");
+  }
+}
+
+const apertureRun = async (preference: "reduce" | "no-preference", kind: "passage" | "conversation") => {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 }, reducedMotion: preference });
+  try {
+    const documentCss = readFileSync(resolve(shellDir, "document.css"), "utf8");
+    await page.setContent(`<style>${tokens}\n${documentCss}\n${zoomCss}</style>
+      <div id="zoom-frame"><header id="zoom-topbar">Record</header><main id="zoom-page">
+      <div id="editor"><p>Everything outside the window must leave.</p>
+      <p>Before <span class="zthread zthread-87.anVsaWFu" data-conversation>the actual passage</span> after.</p>
+      <p>${"The rest of this long document. ".repeat(100)}</p></div>
+      <div id="zoom-conversation" hidden><div id="zoom-passage"><div class="zoom-convo-head"></div><hr class="zoom-convo-rule"></div>
+      <div id="zoom-convo-body" style="height:1800px">A long conversation</div></div></main></div>`);
+    await page.addScriptTag({ content: travelBundle });
+    return await page.evaluate(async (kind) => {
+      const editor = document.querySelector<HTMLElement>("#editor")!;
+      const originalMark = editor.querySelector<HTMLElement>(".zthread")!;
+      const originalText = originalMark.firstChild;
+      const conversation = document.querySelector<HTMLElement>("#zoom-conversation")!;
+      const slot = document.querySelector<HTMLElement>(".zoom-convo-head")!;
+      const root = getComputedStyle(document.documentElement);
+      const travel = window.apertureModule.mountPassageTravel({
+        win: window, editorHost: editor, arrivalHost: document.querySelector("#zoom-frame")!,
+        headerOf: () => conversation.hidden ? null : slot,
+        duration: () => Number.parseFloat(root.getPropertyValue("--travel")),
+        easing: () => root.getPropertyValue("--ease-travel").trim(),
+      });
+      const paint = (level: import("./levels.ts").Level) => {
+        editor.hidden = level.kind !== "document";
+        conversation.hidden = level.kind === "document";
+      };
+      const tick = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+      const frame = () => {
+        const s = getComputedStyle(editor);
+        const markStyle = getComputedStyle(originalMark);
+        const rect = originalMark.getBoundingClientRect();
+        const box = editor.getBoundingClientRect();
+        const scale = s.transform === "none" ? 1 : new DOMMatrix(s.transform).a;
+        const [t = 0, r = t, b = t, l = r] = s.clipPath.match(/-?[\d.]+(?=px)/g)?.map(Number) ?? [];
+        const windowBox = { left: box.left + l * scale, top: box.top + t * scale,
+          right: box.right - r * scale, bottom: box.bottom - b * scale };
+        const containsInk = rect.left >= windowBox.left - 1 && rect.top >= windowBox.top - 1
+          && rect.right <= windowBox.right + 1 && rect.bottom <= windowBox.bottom + 1;
+        let opacity = 1;
+        for (let el: HTMLElement | null = originalMark; el !== null; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+        return {
+          clip: s.clipPath, transform: s.transform, opacity, containsInk, windowBox,
+          visible: originalMark.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }),
+          ink: markStyle.color, font: markStyle.fontFamily, size: markStyle.fontSize,
+          mark: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          inert: editor.inert, hidden: editor.hidden,
+        };
+      };
+      travel.render({ kind: "document" }, paint);
+      const before = frame();
+      travel.render({ kind, handle: "87.anVsaWFu" }, paint);
+      window.scrollTo(0, 0);
+      await tick();
+      const flight = editor.getAnimations()[0];
+      const at = (time: number) => {
+        if (flight) { flight.pause(); flight.currentTime = time; }
+        return frame();
+      };
+      const first = at(0), quarter = at(60), middle = at(120), end = at(240);
+      flight?.finish();
+      await tick();
+      const landed = frame();
+      window.scrollTo(0, 900);
+      await tick();
+      const pinned = frame();
+      const slotTop = slot.getBoundingClientRect().top;
+      const scroll = window.scrollY;
+      // A commit updates the live document. The frame must follow that new location too.
+      editor.querySelector("p")!.textContent = "Changed remotely. ".repeat(30);
+      travel.refresh();
+      const refreshed = frame();
+      travel.render({ kind: "document" }, paint);
+      window.scrollTo(0, 0); // the router's synchronous restore, before the animation's frame
+      await tick();
+      const climb = editor.getAnimations()[0];
+      const climbDuration = climb?.effect?.getTiming().duration ?? 0;
+      if (climb) { climb.pause(); climb.currentTime = 100; }
+      const halfwayOut = frame();
+      climb?.finish();
+      await tick();
+      const home = frame();
+      const sameNodes = editor.querySelector(".zthread") === originalMark && originalMark.firstChild === originalText;
+      travel.destroy();
+      return { before, first, quarter, middle, end, landed, pinned, slotTop, scroll, refreshed, climbDuration, halfwayOut, home, sameNodes };
+    }, kind);
+  } finally { await page.close(); }
+};
+
+for (const kind of ["conversation", "passage"] as const) {
+  test(`${kind} aperture keeps real ink visible throughout a perceptible crop and reverses in 200ms`, async () => {
+    const run = await apertureRun("no-preference", kind);
+    for (const frame of [run.first, run.quarter, run.middle, run.end, run.pinned, run.halfwayOut]) {
+      expect(frame.opacity, "the passage must never fade out while it moves").toBe(1);
+      expect(frame.visible, "neither the real mark nor an ancestor may be hidden").toBe(true);
+      expect(frame.hidden).toBe(false);
+      expect(frame.containsInk, "the real ink must remain inside the painted clip").toBe(true);
+      expect(frame.font).toBe(run.before.font);
+      expect(frame.size).toBe(run.before.size);
+    }
+    const topInset = (clip: string) => Number.parseFloat(clip.slice("inset(".length));
+    const crop = topInset(run.middle.clip) / topInset(run.end.clip);
+    expect(crop, "the aperture has visibly started closing").toBeGreaterThan(0.1);
+    expect(crop, "at halfway, more than 15% of the crop is still to come").toBeLessThan(0.85);
+    expect(run.middle.mark.y).toBeGreaterThan(0);
+    expect(run.middle.mark.y).toBeLessThan(800);
+    expect(run.end.mark.width / run.before.mark.width).toBeCloseTo(1.1, 2);
+    expect(run.end.inert).toBe(true);
+    expect(run.end.windowBox.right - run.end.windowBox.left).toBeCloseTo(run.end.mark.width, 0);
+    expect(run.end.windowBox.bottom - run.end.windowBox.top).toBeCloseTo(run.end.mark.height, 0);
+    expect(run.sameNodes).toBe(true);
+    expect(run.scroll).toBeGreaterThan(500);
+    expect(run.pinned.mark.y).toBeCloseTo(run.slotTop, 0);
+    expect(run.refreshed.mark.y).toBeCloseTo(run.slotTop, 0);
+    expect(run.climbDuration).toBe(200);
+    expect(run.halfwayOut.clip).not.toBe(run.home.clip);
+    expect(run.home.clip).toBe("none");
+    expect(run.home.transform).toBe("none");
+    expect(run.home.inert).toBe(false);
+  });
+
+  test(`${kind} reduced motion has the same clip, transform and visible text at both ends`, async () => {
+    const moving = await apertureRun("no-preference", kind);
+    const reduced = await apertureRun("reduce", kind);
+    expect(reduced.first).toEqual(moving.end);
+    expect(reduced.home).toEqual(moving.home);
+    expect(reduced.climbDuration).toBe(0);
+  });
+}

@@ -24,7 +24,7 @@ const setup = () => {
   editor.selectAll();
   document.dispatchEvent(new Event("selectionchange"));
   const bar = document.querySelector<HTMLElement>(".zoom-float")!;
-  return { editor, dispatch, transactions, bar, float, openConversation, onRefusal };
+  return { host, editor, dispatch, transactions, bar, float, openConversation, onRefusal };
 };
 const key = (node: Element, value: string) => node.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
 
@@ -78,4 +78,13 @@ test("Escape cancels wording first, then the float, consuming each before the ro
   expect(float.isOpen()).toBe(false);
   expect(routed).not.toHaveBeenCalled();
   expect(dispatch).toHaveBeenCalledTimes(0);
+});
+
+
+test("a selection in the inert aperture cannot reopen the editing float", () => {
+  const { host, float } = setup();
+  expect(float.isOpen()).toBe(true);
+  host.inert = true;
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(float.isOpen()).toBe(false);
 });
