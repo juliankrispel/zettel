@@ -1432,6 +1432,19 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   border-top: 1px solid var(--hairline);
 }
 
+/*
+ * NO RULE ABOVE THE COMPOSER WHEN THERE IS NOTHING TO RULE OFF. This rule separates the turns from
+ * the composer; the rule under the passage separates the passage from the turns. A conversation with
+ * no turns -- a passage marked and never written about -- has both with nothing between them: two
+ * hairlines 19px apart, at two different widths (660 here, 548 under the passage). The passage's rule
+ * stays; this one goes.
+ *
+ * TRANSPARENT, NOT REMOVED. Dropping the border would make the foot 1px shorter, and this band is
+ * sticky beside a sticky passage slot whose position the aperture measures -- a 3.55px change in the
+ * top bar moved every aperture on 2026-09-10. Colour only; the geometry does not change.
+ */
+#zoom-conversation:has(> #zoom-convo-body:empty) > #zoom-level-foot { border-top-color: transparent; }
+
 #zoom-level-foot[hidden] { display: none; }
 
 #zoom-composer[hidden],
