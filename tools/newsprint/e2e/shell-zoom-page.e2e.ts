@@ -430,8 +430,8 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
     await selectPhrase(page, "a phrase worth asking about");
     const float = page.locator(".zoom-float");
     await expect(float).toBeVisible();
-    await expect(float.locator(".zoom-float-bold, .zoom-float-italic, .zoom-float-link, .zoom-float-ask"))
-      .toHaveCount(4);
+    await expect(float.locator("button"))
+      .toHaveCount(5);
     await page.screenshot({ path: info.outputPath("zoom-selection-float.png") });
 
     await page.locator(".zoom-float-ask").click();
@@ -2288,3 +2288,53 @@ for (const destination of ["conversation", "passage"] as const) {
     });
   }
 }
+
+
+test("Suggest from the float refuses unchanged wording, cancels, then files and accepts a decision", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-suggest-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    expect(append(session, "A sentence with old wording in it.")).toBe(1);
+    await zoomReady(page, session);
+    await selectPhrase(page, "old wording");
+    const float = page.locator(".zoom-float");
+    await expect(float.locator("button")).toHaveCount(5);
+    await page.getByRole("button", { name: "Suggest a wording", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Replacement wording" });
+    await expect(field).toHaveValue("old wording");
+    const before = txnNames(session.rec).length;
+    await field.press("Enter");
+    await expect(float.getByRole("alert")).toContainText("nothing to propose");
+    expect(txnNames(session.rec)).toHaveLength(before);
+    await field.press("Escape");
+    await expect(field).toBeHidden();
+    await expect(float).toBeVisible();
+    await page.getByRole("button", { name: "Suggest a wording", exact: true }).click();
+    await expect(field).toHaveValue("old wording");
+    await field.fill("new wording");
+    await field.press("Enter");
+    await expect(page).toHaveURL(/#c\//);
+    const url = page.url();
+    const decision = page.locator(".zoom-decision");
+    await expect(decision.locator("del")).toHaveText("old wording");
+    await expect(decision.locator("ins")).toHaveText("new wording");
+    await expect.poll(() => txnNames(session.rec).length).toBe(before + 1);
+    await expect(float).toBeHidden();
+    await settled(page);
+    await page.screenshot({ path: info.outputPath("zoom-suggestion-pending.png") });
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#editor del.zsuggest")).toHaveText("old");
+    await expect(page.locator("#editor ins.zsuggest")).toHaveText("new");
+    await expect(page.locator("#editor ins.zsuggest")).toHaveCSS("text-decoration-color", "rgb(46, 97, 82)");
+    await page.goto(url);
+    await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await decision.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(decision).toHaveText(`suggested wording · accepted by ${session.seat}`);
+    await expect.poll(() => txnNames(session.rec).length).toBe(before + 2);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");
+    await expect(page.locator("#editor .zsuggest")).toHaveCount(0);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

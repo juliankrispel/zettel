@@ -1,0 +1,54 @@
+// Suggestions use the editor's commit door, with the same whole-write guard as other deletes.
+import type { Editor } from "@zettel/editor";
+import type { Allocator } from "@zettel/model";
+import { buildAccept, buildReject, type Thread } from "@zettel/marginalia";
+import { blockedDeleteRefusal, blockedDeletes } from "@zettel/collaboration";
+
+export const decideSuggestion = (editor: Editor, alloc: Allocator, handle: string, verb: "accept" | "reject"): void => {
+  const txn = (verb === "accept" ? buildAccept : buildReject)(editor.doc, editor.agent, alloc, handle);
+  const blocked = blockedDeletes(editor.doc, txn);
+  if (blocked.length > 0) throw new Error(blockedDeleteRefusal(blocked, verb));
+  editor.dispatchRoot(txn.ops);
+};
+
+export const renderDecision = (
+  doc: Document, thread: Thread, versions: { original: string; proposed: string },
+  decide?: (handle: string, verb: "accept" | "reject") => void,
+): HTMLElement => {
+  const proposal = thread.proposal!;
+  const section = doc.createElement("section");
+  section.className = "zoom-decision";
+  section.setAttribute("aria-label", "Suggested wording");
+  section.dataset["status"] = proposal.status;
+  if (proposal.status !== "open") {
+    section.textContent = `suggested wording · ${proposal.status} by ${proposal.decidedBy ?? "?"}`;
+    return section;
+  }
+  const quote = doc.createElement("blockquote");
+  const old = doc.createElement("del"), replacement = doc.createElement("ins");
+  old.textContent = versions.original;
+  replacement.textContent = versions.proposed;
+  quote.append(old, " ", replacement);
+  section.append(quote);
+  const refusal = doc.createElement("p");
+  refusal.className = "zoom-suggestion-refusal";
+  refusal.setAttribute("role", "alert");
+  refusal.hidden = true;
+  for (const verb of ["accept", "reject"] as const) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = `zoom-decision-${verb}`;
+    button.textContent = verb === "accept" ? "Accept" : "Reject";
+    button.disabled = decide === undefined;
+    button.addEventListener("click", () => {
+      try { decide?.(thread.handle, verb); }
+      catch (error) {
+        refusal.textContent = error instanceof Error ? error.message : String(error);
+        refusal.hidden = false;
+      }
+    });
+    section.append(button);
+  }
+  section.append(refusal);
+  return section;
+};

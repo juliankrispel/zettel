@@ -17,7 +17,8 @@
 // exists precisely so a caller can say "the files changed" without rebuilding this whole page.
 
 import type { Doc } from "@zettel/model";
-import { readThreads, type Reply, type Thread } from "@zettel/marginalia";
+import { readProposalVersions, readThreads, type Reply, type Thread } from "@zettel/marginalia";
+import { renderDecision } from "./decision.ts";
 import { contextOf } from "../passage.ts";
 import type { PassageHeader } from "../passage-header.ts";
 import { conversationTree, replyCountLabel, type ConversationTree } from "./branch.ts";
@@ -98,6 +99,7 @@ export interface ConversationPageOptions {
    * after a paint. One derivation of the target, one place it comes from.
    */
   readonly answered: () => void;
+  readonly decide?: (handle: string, verb: "accept" | "reject") => void;
 }
 
 const GONE = "This conversation is gone.";
@@ -161,12 +163,15 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
   };
 
   /** Level 2: the passage is the head, and the turns are the ones nobody is answering. */
-  const paintThread = (thread: Thread, doc: Doc): void => {
+  const paintThread = (thread: Thread, doc: Doc, threads: readonly Thread[]): void => {
     const tree = conversationTree(thread);
     // Spec §4 / board 1PH-0: the passage with the rest of its sentence dimmed around it.
     // `contextOf` is this derivation MOVED to ../passage.ts, unchanged, so Level 1 and Level 2
     // cannot drift on what "the passage" means.
-    const context = contextOf(thread, doc);
+    const versions = thread.proposal === undefined ? undefined : readProposalVersions(doc, threads).get(thread.handle)!;
+    const around = contextOf(thread, doc);
+    // Pending insertions share the sequence with the old text; the header quotes its clean reading.
+    const context = thread.proposal?.status === "open" ? { ...around, passage: versions!.original } : around;
     // The HEADER gets the full passage (`context.passage`) -- only the CRUMB's own segment is
     // capped. A block-anchored thread's passage is a whole sentence, which for a
     // `zettel comment <block-handle>` thread is a whole paragraph; a crumb names the place, it
@@ -182,6 +187,9 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       answer: answerTurn,
       head: null,
     });
+    if (thread.proposal !== undefined) {
+      opts.host.prepend(renderDecision(opts.host.ownerDocument, thread, versions!, opts.decide));
+    }
   };
 
   /** Level 3: the turn is the head, and the turns are the ones answering it. */
@@ -260,7 +268,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     }
     const thread = threads.find((t) => t.handle === at.handle);
     if (thread === undefined || thread.deleted) { clear(GONE); return; }
-    paintThread(thread, doc);
+    paintThread(thread, doc, threads);
   };
 
   const enter = (next: Node): void => {

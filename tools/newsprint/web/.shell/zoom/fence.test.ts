@@ -458,3 +458,20 @@ test("zoom.css dresses the reply-count door, and the view builds it", () => {
   expect(stripped(resolve(HERE, "conversation/view.ts")), "and something must build it")
     .toContain(SUMMARY_CLASS.slice(1));
 });
+
+// Row 98 adds three builders through the package door, never the retired margin module.
+test("Suggest and decisions use marginalia builders and editor dispatch, never Client.suggest", () => {
+  for (const [name, builders] of [
+    ["select.ts", ["buildSuggestion"]],
+    ["conversation/decision.ts", ["buildAccept", "buildReject"]],
+  ] as const) {
+    const source = stripped(resolve(HERE, name));
+    for (const builder of builders) {
+      expect(source).toMatch(new RegExp(`import\\s*\\{[^}]*\\b${builder}\\b[^}]*\\}\\s*from\\s*["']@zettel/marginalia["']`));
+    }
+    expect(source).toContain("editor.dispatchRoot(");
+  }
+  for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/"))) {
+    expect(stripped(file), `${relative(WEB, file)} must not call Client.suggest`).not.toMatch(/\.suggest\s*\(/);
+  }
+});
