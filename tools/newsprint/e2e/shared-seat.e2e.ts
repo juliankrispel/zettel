@@ -20,8 +20,7 @@ const reading = (session: Session): string => {
 
 test("two tabs share a seat live; a fallen-behind tab is frozen without saving its stale burst", async ({ browser }) => {
   const session = await startSession({ prefix: "shared-seat-", seat: "agent" });
-  // Separate contexts let us sever ONLY page one's existing SSE socket. Routing alone
-  // cannot interrupt a response whose headers already arrived.
+  // Separate contexts keep page one's routes and its severed stream from touching page two.
   const firstContext = await browser.newContext();
   const secondContext = await browser.newContext();
   const first = await firstContext.newPage();
@@ -51,8 +50,15 @@ test("two tabs share a seat live; a fallen-behind tab is frozen without saving i
       await route.continue().catch(() => {});
     });
     await first.route("**/r/txns", (route) => route.abort());
-    await firstContext.setOffline(true);
+    // THE OUTAGE IS A BUTLER RESTART, the one a loopback tab can actually meet. Chromium's offline
+    // emulation (context.setOffline, CDP emulateNetworkConditions) leaves an already-open
+    // EventSource streaming (probed 2026-09-10: 12 s each, still "connected"), and window.stop()
+    // closes it for good with no reconnect -- neither is the shape the shell handles. A restart
+    // drops both streams; page two reconnects on its own, page one parks on the held route.
+    await session.restart();
     await expect(first.locator("#refusal")).toContainText("Live updates interrupted");
+    // Page two holds input until its catch-up has landed after the reconnect; wait for that.
+    await expect.poll(() => second.locator("#editor").evaluate((el) => (el as HTMLElement).isContentEditable)).toBe(true);
     const winner = " The other tab gets there first.";
     await type(second, winner);
     await expect.poll(() => reading(session)).toContain(winner);
@@ -62,7 +68,6 @@ test("two tabs share a seat live; a fallen-behind tab is frozen without saving i
     // POST answers to make that race deterministic: after open, the separate catch-up gate
     // must prevent typing entirely, so it would be wrong to expect a stale POST then.
     await first.unroute("**/r/txns");
-    await firstContext.setOffline(false);
     const refusal = first.waitForResponse((res) => res.url().includes("/txn?") && res.status() === 412);
     const loser = " UNSAVED STALE BURST WITH A DISTINCT COUNTER RANGE.";
     await type(first, loser);

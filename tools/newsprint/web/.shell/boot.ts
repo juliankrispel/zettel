@@ -458,9 +458,12 @@ export const bootShell = async (
     const blockInput = (event: Event): void => {
       if ((!held && !stale) || !(event.target instanceof win.Element)) return;
       if (!event.target.closest(`#editor, ${writingControls}`)) return;
-      if (event instanceof win.KeyboardEvent &&
-        (["Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)
-          || ((event.metaKey || event.ctrlKey) && ["a", "c"].includes(event.key.toLowerCase())))) return;
+      if (event instanceof win.KeyboardEvent) {
+        if (["Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) return;
+        // A modifier chord is the browser's unless it is one of the editor's own writing
+        // shortcuts -- Cmd+R (the reload this tab asks for), Cmd+F, Cmd+L, Cmd+W must all keep working.
+        if ((event.metaKey || event.ctrlKey) && !["b", "i", "u", "k", "z", "y", "v", "x", "enter", "backspace", "delete"].includes(event.key.toLowerCase())) return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -530,7 +533,7 @@ export const bootShell = async (
         if (mine !== generation) return;
         opts.onWorking?.([]);
         refuse(
-          "Reconnecting automatically. If this persists, check that the record server is reachable.",
+          "Reconnecting automatically. If this persists, check that the record server is reachable, and that no non-browser session (an agent, a watcher) is holding this seat.",
           "Live updates interrupted",
         );
       });
