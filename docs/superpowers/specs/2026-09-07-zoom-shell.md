@@ -427,3 +427,41 @@ an implementation detail.
 duration above is zero and every end state is unchanged. The end states are the truth; the
 motion is only how you reach them. This is a hard requirement, not a courtesy — a gate asserts
 it.
+
+## 12. The climb reverses (queued 2026-09-10)
+
+§11 says the climb is "the same run backwards" and does not say how, because when it was
+written the descent was not built either. Building the descent found the asymmetry, and it is
+structural rather than a matter of effort.
+
+**Going in, the thing that moves is the destination.** The header exists after the paint, so it
+can be animated from where the mark was into where it now stands. Nothing has to be held open.
+
+**Coming out, the thing that should move is the header — and the paint has already destroyed
+it.** The destination on the way out is a `.zthread` span inside a paragraph, which cannot carry
+a transform without shearing the line it sits in. So the animation has to run *before* the
+repaint, which is the one thing the current seam cannot do.
+
+**The blocker is the router, not the animation.** `createLevelRouter`'s `onPopState` restores
+the scroll offset immediately after `render` returns. Defer the paint and that restore fires
+against the page being left, landing the reader at the wrong offset on the page they are
+returning to.
+
+**The change:** let `render` report when it has finished, and move the scroll restore behind
+that. `levels.ts` is 138 lines and nothing else is in it now that Level 2's chrome has landed.
+The climb then runs the three beats backwards at 200ms — turns leave, the header travels back
+into its line, the document comes up — against a scroll offset restored at the right moment.
+
+**This is a prerequisite, not just a feature.** Three things wait on a paint that can be
+deferred, and this is the only one that needs no new vocabulary:
+
+1. The climb itself.
+2. **A message leaving a thread.** Only arrival is built. A departure has to animate before the
+   turn is removed from the DOM, which is the same problem — and the record is append-only, so
+   "leaving" means retracted, or moved into a branch, never deleted.
+3. **Record to record, forwards and back.** A different seam again (`bootShell`'s record
+   navigator, not the level router) and with no shared element between two records to carry
+   across — so it wants the outgoing record leaving and the incoming one arriving, rather than
+   one thing travelling. It still needs the deferred paint.
+
+Build the deferred paint once. Do not bolt three half-versions onto a seam that cannot hold them.
