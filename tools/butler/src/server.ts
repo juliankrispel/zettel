@@ -133,6 +133,24 @@ const handlePostTxn = async (
   if (!isValidTxnName(name, txnsDir)) return sendError(res, 400, `invalid txn filename ${JSON.stringify(name)}`);
   const target = join(txnsDir, name);
   const body = await readBody(req);
+  // Check after the asynchronous body read; the scan and wx write below do not yield to
+  // another POST. An exact retry remains delivered (409), even when its range is now old.
+  if (existsSync(target))
+    return sendError(res, 409, `txn ${JSON.stringify(name)} already exists (append-only, never overwritten)`);
+  const [, seat, from] = /^(.*)\.(\d+)(?:-\d+)?\.json$/.exec(name)!;
+  let hi = -1n;
+  // ponytail: scan filenames per write so direct CLI writes count; index only with a
+  // cross-process invalidation protocol if large records make this too expensive.
+  for (const existing of listTxnFiles(txnsDir)) {
+    if (!isMintableTxnName(existing)) continue;
+    const [, holder, start, end] = /^(.*)\.(\d+)(?:-(\d+))?\.json$/.exec(existing)!;
+    if (holder === seat) {
+      const through = BigInt(end ?? start!);
+      if (through > hi) hi = through;
+    }
+  }
+  if (BigInt(from!) <= hi)
+    return sendError(res, 412, `txn ${name} is stale: seat ${seat} has already written through counter ${hi}; this tab fell behind — reload to keep writing`);
   // Buffer, not decoded-then-reencoded, when no door is injected -- so the verbatim path is
   // ACTUALLY verbatim (identical bytes in, identical bytes out), not merely round-trip-typical.
   let toWrite: Buffer | string = body;
@@ -462,6 +480,7 @@ const handleEvents = (
   req: IncomingMessage,
   res: ServerResponse,
   as: string | null,
+  shared: boolean,
   sinceSeq: number | null,
   graceParam: string | null,
   leaseParam: string | null,
@@ -511,8 +530,8 @@ const handleEvents = (
     : 0;
 
   // A park has NO live connection, so today's rule -- "already claimed by a live connection" --
-  // admits this claim unchanged. Only a live duplicate is refused.
-  if (claimsSeat && [...book.seats.values()].includes(as)) {
+  // admits this claim unchanged. Live duplicates require BOTH connections to opt in.
+  if (claimsSeat && [...book.seats].some(([holder, seat]) => seat === as && (!shared || !book.shared.has(holder)))) {
     return sendError(res, 423, `seat ${JSON.stringify(as)} is already claimed by a live connection`);
   }
   req.socket.setTimeout(0);
@@ -587,12 +606,13 @@ const handleEvents = (
             try {
               res.write(eventFrame({ event: "lease-expired", seq, file, seat: expiredSeat }));
             } catch { /* the membership change below still has to be visible to everyone else */ }
-            clearSelectionForSeat(expiredSeat);
+            if (![...book.seats.values()].includes(expiredSeat)) clearSelectionForSeat(expiredSeat);
             broadcastPresence();
             res.end();
           },
         }
       : null,
+    shared,
   );
   if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
   // `heartbeat` is declared here and assigned below, AFTER `req.on("close", ...)` is attached --
@@ -623,7 +643,7 @@ const handleEvents = (
         broadcastPresence();
       },
     });
-    if (seat !== undefined) clearSelectionForSeat(seat);
+    if (seat !== undefined && ![...book.seats.values()].includes(seat)) clearSelectionForSeat(seat);
     broadcastPresence();
   });
   // Guarded like every other client write in this file (`publish`, the presence broadcasts, the
@@ -1185,6 +1205,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
         req,
         res,
         url.searchParams.get("as"),
+        url.searchParams.get("shared") === "1",
         sinceSeq,
         url.searchParams.get("grace"),
         url.searchParams.get("lease"),

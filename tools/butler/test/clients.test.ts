@@ -219,3 +219,32 @@ test("idle counts reasons to exist: clients plus parks, on every change", () => 
   endConnection(book, res(1), idle, { graceMs: 50_000, watermark: 1, onExpire: () => {} }); // 0 clients, 1 park
   assert.deepEqual(calls, [1, 1], "a parked seat is still a reason to exist");
 });
+
+test("only the last shared connection parks the seat and preserves its age", () => {
+  const book = createSeatBook();
+  const { idle, calls } = recordingIdleWatch();
+  registerClient(book, res(301), "julian", idle);
+  registerClient(book, res(302), "julian", idle);
+  book.since.set("julian", 123);
+  const terms = { graceMs: 50_000, watermark: 8, onExpire: () => {} };
+  endConnection(book, res(301), idle, terms);
+  assert.equal(book.parks.size, 0, "another tab still holds the seat");
+  assert.equal(book.since.get("julian"), 123);
+  assert.deepEqual(rosterSeats(book), ["julian"]);
+  endConnection(book, res(302), idle, terms);
+  assert.equal(book.parks.size, 1);
+  assert.deepEqual(calls, [1, 2, 1, 1]);
+  adoptPark(book, "julian");
+});
+
+test("closing one shared connection without grace keeps the surviving seat's age", () => {
+  const book = createSeatBook();
+  registerClient(book, res(401), "julian", OFF);
+  registerClient(book, res(402), "julian", OFF);
+  book.since.set("julian", 123);
+  endConnection(book, res(401), OFF, NO_GRACE);
+  assert.equal(book.since.get("julian"), 123);
+  assert.deepEqual(rosterSeats(book), ["julian"]);
+  endConnection(book, res(402), OFF, NO_GRACE);
+  assert.deepEqual(rosterSeats(book), []);
+});

@@ -163,6 +163,8 @@ export interface Session {
   /** Whatever the server said on its way up. Named in failures, so a refusal is readable. */
   readonly output: () => string;
   stop(): Promise<void>;
+  /** Kill the server and bring it back on the same port: the butler-restart outage. */
+  restart(): Promise<void>;
 }
 
 /**
@@ -337,7 +339,9 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
   expect(added.status, `roots add: ${added.stderr || added.stdout}`).toBe(0);
 
   let output = "";
-  const server = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, "serve", "--port", "0"], {
+  // One launcher for birth and for `restart()`: the same argv, cwd and environment, so a restarted
+  // server is the same server on the same port and not a second shape the tests never meant.
+  const launch = (portArg: string): ChildProcess => spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, "serve", "--port", portArg], {
     cwd: home,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
@@ -353,8 +357,12 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
     },
   });
   const collect = (chunk: Buffer): void => { output += chunk.toString(); };
-  server.stdout?.on("data", collect);
-  server.stderr?.on("data", collect);
+  const attach = (child: ChildProcess): ChildProcess => {
+    child.stdout?.on("data", collect);
+    child.stderr?.on("data", collect);
+    return child;
+  };
+  let server = attach(launch("0"));
   const say = (): string => output;
 
   let origin: string;
@@ -377,7 +385,18 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
   expect(say(), "an automated session must not open the developer's browser").toContain("not opened");
 
   return {
-    rec, home, seat, origin, port, server, output: say,
+    rec, home, seat, origin, port, output: say,
+    get server() { return server; },
+    // THE BUTLER RESTARTED. The one outage a tab can meet on loopback: every open event stream
+    // dies at once and reconnects on its own, and the record is served again on the SAME port.
+    // SIGKILL and reap first, as `stop()` does, so a restart never leaves two servers behind.
+    restart: async () => {
+      server.kill("SIGKILL");
+      if (!(await reap(server))) throw new Error(`the session's server (pid ${server.pid}) survived SIGKILL before restart:\n${output}`);
+      server = attach(launch(String(port)));
+      const again = await untilServing(home, server, say);
+      expect(again.port, "a restarted session must come back on its own port").toBe(port);
+    },
     butlerUrl: `${origin}/${DOC_NAME}`,
     url: `${origin}/${DOC_NAME}/legacy/?as=${encodeURIComponent(seat)}`,
     stop: async () => {

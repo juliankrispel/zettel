@@ -66,9 +66,9 @@ const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
 // A background-draining SSE connection, same shape as one-record.ts's `openEvents`: registration
 // happens the moment the handler runs, not on the first frame arriving, so a blocking read here
 // would hang the runner rather than let the seat show up.
-const openEvents = async (as: string): Promise<{ close: () => void }> => {
+const openEvents = async (as: string, shared = false): Promise<{ close: () => void }> => {
   const ctrl = new AbortController();
-  const res = await fetch(`${base}/events?as=${encodeURIComponent(as)}`, { signal: ctrl.signal });
+  const res = await fetch(`${base}/events?as=${encodeURIComponent(as)}${shared ? "&shared=1" : ""}`, { signal: ctrl.signal });
   const reader = res.body!.getReader();
   void (async () => {
     try {
@@ -111,4 +111,21 @@ test("seatsHere reflects two live seats, and drops one when its connection close
   }
   assert.deepEqual(record.seatsHere(), ["cc/probe"]);
   b.close();
+});
+
+
+test("seatsHere lists a shared seat once until its last tab closes", async (t) => {
+  t.after(cleanup);
+  await start();
+  const first = await openEvents("julian", true);
+  const second = await openEvents("julian", true);
+  try {
+    assert.deepEqual(record.seatsHere(), ["julian"]);
+    first.close();
+    await settle();
+    assert.deepEqual(record.seatsHere(), ["julian"]);
+    second.close();
+    for (let i = 0; i < 50 && record.seatsHere().length > 0; i++) await settle();
+    assert.deepEqual(record.seatsHere(), []);
+  } finally { first.close(); second.close(); }
 });

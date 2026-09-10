@@ -31,6 +31,8 @@ import type { IdleWatch } from "./idle.ts";
 export interface SeatBook {
   readonly clients: Set<ServerResponse>;
   readonly seats: Map<ServerResponse, string>;
+  /** Only connections that explicitly opted in may share a live seat. */
+  readonly shared: Set<ServerResponse>;
   /** When a seat was first seen, so a roster entry keeps its age. Keyed by seat, not connection. */
   readonly since: Map<string, number>;
   /** Seats holding a grace-period place on the roster after their connection ended. Keyed by
@@ -47,6 +49,7 @@ export interface SeatBook {
 export const createSeatBook = (): SeatBook => ({
   clients: new Set(),
   seats: new Map(),
+  shared: new Set(),
   since: new Map(),
   parks: new Map(),
   leaving: new Map(),
@@ -78,10 +81,12 @@ export const registerClient = (
   seat: string | null,
   idle: IdleWatch,
   lease: AttentionLeaseTerms | null = null,
+  shared = false,
 ): void => {
   // Membership FIRST: this ordering is what makes the subset invariant structural.
   book.clients.add(res);
   if (seat !== null) book.seats.set(res, seat);
+  if (seat !== null && shared) book.shared.add(res);
   // A fresh claim is never born leaving -- `res` is a brand-new connection object, so any
   // `leaving` entry under it would have to be a stale one from a PRIOR connection that reused
   // the same object identity, which node never does. Deleting anyway costs nothing and removes
@@ -209,6 +214,11 @@ export const endConnection = (
   book.leaving.delete(res);
   book.clients.delete(res);
   book.seats.delete(res);
+  book.shared.delete(res);
+  if (seat !== undefined && [...book.seats.values()].includes(seat)) {
+    idle.reasonsChanged(reasonsToExist(book));
+    return seat;
+  }
   if (seat !== undefined && !leaving && terms.graceMs > 0) {
     const timer = setTimeout(() => {
       book.parks.delete(seat);

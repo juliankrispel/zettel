@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.102.0
+
+- Browser tabs can share a human seat by requesting `shared=1`; agent and CLI claims remain exclusive.
+- A stale write is refused with HTTP 412 and named: the tab freezes writing, keeps reading, and asks for a reload. Reconnects and visible tabs hold edits until catch-up finishes.
+
 ## 0.101.0
 
 - Zoom passage apertures retain a bounded context band. Context dims to 38% ink while the

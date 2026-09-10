@@ -49,6 +49,8 @@ Read off that table:
 
 ## What the software does about it
 
+- **Shared browser seat:** tabs opt into a shared claim with `shared=1`; the butler refuses a stale counter range with HTTP **412**, and the tab freezes writing and asks for a reload. This protects counter identity; it does not change the liveness ordering below.
+
 - **CLI (`revise`, `remove`, every write door):** refuses whole-write before minting anything,
   naming the holder and the remedy. You cannot create this damage from the CLI.
 - **Browser editor:** does **not** refuse — a throw on the keystroke path would abort a keypress and
