@@ -159,6 +159,8 @@ the CLI build were checked inside this worktree. No tracked CLI or Newsprint fil
 | `cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture` (as prepared, empty profile) | **0 pass, 1 fail**: bundled process exits before readiness with no configured roots |
 | Same gate after seeding `roots.json` + one record via the bundled CLI (coordinator, same day) | **1 pass, 0 fail**: child is `Contents/MacOS/node Contents/Resources/zettel-dist/zettel.js serve --no-browser` (ps, pid + ppid); front door HTTP 200; `/probe/dist/bundle.js` HTTP 200; child reaped |
 | `git diff --check` (root) | Pass; no whitespace errors |
+| Cross-check with row 101 (coordinator): `signing/sign.sh --adhoc target/Colophon.app` from `codex/signing`, then the seeded real-bundle gate against the SIGNED app | sign: verified, `node` carries `allow-jit` + `allow-unsigned-executable-memory`; gate **1 pass, 0 fail** — the bundled Node runs under the hardened runtime with those entitlements |
+| `cargo build --locked` with `sidecar/node-*` absent (coordinator probe) | Finishes; tauri-build warns `resource path sidecar/node-aarch64-apple-darwin doesn't exist`. A plain build/test needs no sidecar; the dev `.app` and the ignored gate do |
 
 Raw outputs: `row95/`. The optional test uses the actual dev `.app`'s Node/JS pair, cwd `/`,
 only HOME/PATH/TMPDIR/USER, a temporary home and an isolated port. It does not create a record.
