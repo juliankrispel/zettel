@@ -171,3 +171,12 @@ Register the domain (~$50, seen available). The failure catalogue, in the homepa
   Next to Built when it lands.)
 - `docs/devx-api-brief.md` and `site/index.html` remain untracked advisor files awaiting
   operator adoption as docs-only commits.
+
+## Desktop signing and notarisation (Julian's machine only)
+
+CI builds unsigned artifacts and never possesses signing or notarisation credentials.
+The Developer ID Application private key and notarytool profile stay on Julian's Mac;
+no secrets enter the repository or CI. Follow [the desktop signing instructions](../apps/desktop/signing/README.md)
+for local keychain setup, inside-out signing, notarisation and stapling. Release
+acceptance requires a second Mac opening the downloaded app without a Gatekeeper
+override; an ad-hoc dry run does not satisfy that receipt.

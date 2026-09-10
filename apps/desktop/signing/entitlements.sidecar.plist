@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Node/V8 JIT permissions, also used by Node's upstream macOS entitlement set:
+https://github.com/nodejs/node/blob/v22.x/tools/osx-entitlements.plist
+https://github.com/nodejs/node/blob/v22.x/deps/v8/src/base/platform/platform-posix.cc
+V8 uses MAP_JIT and retains a fallback allocation without it. Keep both memory
+permissions for Node builds across Intel and Apple silicon:
+https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit
+https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-unsigned-executable-memory
+Do NOT copy upstream debugging, DYLD, or page-protection exceptions wholesale.
+Library validation remains enabled: all bundled native modules/libraries are
+re-signed with the host identity. Loading unsigned/external native addons is
+not part of this distribution; revisit only if that requirement appears.
+https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key><true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+</dict>
+</plist>
