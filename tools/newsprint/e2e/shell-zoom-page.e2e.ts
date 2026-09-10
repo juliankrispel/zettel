@@ -2098,7 +2098,12 @@ for (const destination of ["conversation", "passage"] as const) {
         await expect(page.locator("#editor")).toHaveCSS("clip-path", "none");
         await expect(page.locator("#editor")).toHaveCSS("transform", "none");
         expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(offset, 0);
-        expect(await page.locator("#editor").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+        // POLLED, not read once: `release()` runs from the animation's own `finish` listener, so
+        // the editor becomes editable again a task after `finish()` returns rather than within it.
+        // Reading it synchronously catches the document mid-release and reports it as permanently
+        // inert -- which is a far more alarming failure than the truth.
+        await expect.poll(() => page.locator("#editor").evaluate((el) => (el as HTMLElement).inert))
+          .toBe(false);
 
         // Same departure, same viewport, different preference: compare the actual destination.
         await page.emulateMedia({ reducedMotion: "reduce" });

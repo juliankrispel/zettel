@@ -27,7 +27,7 @@ const zoomCss = readFileSync(resolve(shellDir, "zoom.css"), "utf8");
 // real modules -- what is under test is the stylesheet, and a mount would drag a Doc, a record and
 // the whole bundle in to prove a fact about 160ms.
 const scene = `<style>${tokens}</style><style>${zoomCss}</style>
-<div id="editor"><p>Prose around <span class="zthread zthread-t1" data-conversation>a discussed passage</span> in a line.</p></div>
+<div id="editor"><p>Prose around <span class="zthread zthread-87.anVsaWFu" data-conversation>a discussed passage</span> in a line.</p></div>
 <div id="convo"></div>
 <div class="zoom-door" id="door" hidden><button type="button" class="zoom-door-sheet"><span class="zoom-door-label">archivist</span></button></div>`;
 
@@ -408,7 +408,7 @@ const apertureRun = async (preference: "reduce" | "no-preference", kind: "passag
     await page.setContent(`<style>${tokens}\n${documentCss}\n${zoomCss}</style>
       <div id="zoom-frame"><header id="zoom-topbar">Record</header><main id="zoom-page">
       <div id="editor"><p>Everything outside the window must leave.</p>
-      <p>Before <span class="zthread zthread-t1" data-conversation>the actual passage</span> after.</p>
+      <p>Before <span class="zthread zthread-87.anVsaWFu" data-conversation>the actual passage</span> after.</p>
       <p>${"The rest of this long document. ".repeat(100)}</p></div>
       <div id="zoom-conversation" hidden><div id="zoom-passage"><div class="zoom-convo-head"></div><hr class="zoom-convo-rule"></div>
       <div id="zoom-convo-body" style="height:1800px">A long conversation</div></div></main></div>`);
@@ -454,7 +454,7 @@ const apertureRun = async (preference: "reduce" | "no-preference", kind: "passag
       };
       travel.render({ kind: "document" }, paint);
       const before = frame();
-      travel.render({ kind, handle: "t1" }, paint);
+      travel.render({ kind, handle: "87.anVsaWFu" }, paint);
       window.scrollTo(0, 0);
       await tick();
       const flight = editor.getAnimations()[0];
