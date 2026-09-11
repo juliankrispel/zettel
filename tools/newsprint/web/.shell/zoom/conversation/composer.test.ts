@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import type { Editor } from "@zettel/editor";
-import { apply, createAllocator, doc, marker, pid, serialize, text, tx, type Op } from "@zettel/model";
+import { apply, createAllocator, doc, marker, pid, serialize, spliceAt, positionCount, text, tx, type Op } from "@zettel/model";
 import { Client } from "@zettel/collaboration";
 import { buildRecordThread, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -506,3 +506,21 @@ test("Enter picks an open mention before either send gesture", () => {
   expect(event.defaultPrevented).toBe(true);
   expect(dispatch).not.toHaveBeenCalled();
 });
+
+test.each(["list-item", "ordered-list-item", "blockquote", "heading", "code", "paragraphs", "whitespace"])(
+  "placeholder is absent for an empty %s draft", (kind) => {
+    const { composer, thread } = setup();
+    composer.setThread(at(thread));
+    expect(fieldIn().dataset["empty"]).toBe("true");
+    const editor = surfaceAt(fieldIn())!.editor()!;
+    // Seed the same model shape produced by the input rules, then run the input notification.
+    const blocks = kind === "paragraphs"
+      ? [marker(pid("placeholder", 1), "paragraph"), marker(pid("placeholder", 2), "paragraph")]
+      : kind === "whitespace"
+        ? [marker(pid("placeholder", 1), "paragraph"), text(pid("placeholder", 2), " ")]
+        : [marker(pid("placeholder", 1), kind)];
+    editor.dispatchRoot(spliceAt(editor.doc, 0, positionCount(editor.doc), blocks, undefined, undefined, pid(editor.agent, 1_000_000)));
+    fieldIn().dispatchEvent(new Event("input", { bubbles: true }));
+    expect(fieldIn().dataset["empty"]).toBe("false");
+  },
+);

@@ -2403,3 +2403,214 @@ for (const [trigger, selector] of [["- ", "ul li"], ["1. ", "ol li"], ["> ", "bl
     } finally { await session.stop(); }
   });
 }
+
+for (const branch of ["thread", "open", "closed"] as const) {
+  test(`external reply reconciles connected turns in ${branch} conversation`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-reconcile-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      const prose = "A passage whose conversation stays put.";
+      append(session, prose);
+      const thread = comment(session, handleFor(session, prose), "Opening question.");
+      const root = replyHandleFor(session, "Opening question.");
+      replyToTurn(session, "nik", root, "Existing branch answer.");
+      replyAs(session, "nik", thread, "Existing top-level answer.");
+      await zoomReady(page, session);
+      await clickDoor(page);
+      if (branch === "open") await page.locator(".zoom-turn-replies").click();
+      await settled(page);
+      const field = page.locator(".zoom-composer-input");
+      await field.click();
+      await page.keyboard.type("Draft stays here");
+      const probe = await page.evaluateHandle(() => {
+        const host = document.getElementById("zoom-convo-body")!;
+        const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+        const ink = turns.map((turn) => turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild!);
+        const selection = window.getSelection()!;
+        selection.setBaseAndExtent(ink[0]!, 0, ink[0]!, 7);
+        const removed: Node[] = [];
+        // Every turn that RECEIVED the arrival stamp in the window -- inserted with it, or given it.
+        // Read at the end instead, this raced the 160ms animation that now clears the stamp.
+        const arrived: string[] = [];
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            removed.push(...record.removedNodes);
+            for (const node of record.addedNodes) {
+              if (node instanceof HTMLElement && node.matches(".zoom-turn[data-arrived]")) arrived.push(node.textContent ?? "");
+            }
+            if (record.type === "attributes" && (record.target as HTMLElement).hasAttribute("data-arrived")) {
+              arrived.push((record.target as HTMLElement).textContent ?? "");
+            }
+          }
+        });
+        observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-arrived"] });
+        // ...and every arrival whose ink animation RAN TO ITS END: a stamp stripped by the next
+        // render mid-animation cancels it, and the turn pops in instead of arriving.
+        const inked: string[] = [];
+        host.addEventListener("animationend", (event) => {
+          const turn = event.target as HTMLElement;
+          if (event.animationName === "zoom-turn-ink" && turn.matches(".zoom-turn")) inked.push(turn.textContent ?? "");
+        });
+        return { host, turns, ink, removed, arrived, inked, observer, y: scrollY };
+      });
+      if (branch === "thread") replyAs(session, "archivist", thread, "External arrival.");
+      else replyToTurn(session, "archivist", root, "External arrival.");
+      if (branch === "closed") await expect(page.locator(".zoom-turn-replies")).toHaveText("2 replies ›");
+      else await expect(page.locator("#zoom-convo-body")).toContainText("External arrival.");
+      const result = await probe.evaluate((p) => ({
+        same: p.turns.every((turn, i) => turn.isConnected && turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild === p.ink[i]),
+        detached: p.turns.some((turn) => p.removed.includes(turn)) || p.ink.some((ink) => p.removed.some((node) => node.contains(ink))),
+        selection: window.getSelection()!.toString(),
+        arrived: p.arrived,
+        inked: p.inked,
+        scroll: scrollY - p.y,
+      }));
+      expect(result.same).toBe(true);
+      expect(result.detached, "reusing an object after disconnecting it still resets selection and motion").toBe(false);
+      expect(result.selection).toBe("Opening");
+      expect(result.arrived).toHaveLength(branch === "closed" ? 0 : 1);
+      if (branch !== "closed") expect(result.arrived[0]).toContain("External arrival.");
+      if (branch !== "closed") {
+        await expect.poll(() => probe.evaluate((p) => p.inked.length), { message: "the arrival's ink animation completes" }).toBe(1);
+      }
+      expect(result.scroll).toBe(0);
+      await expect(field).toHaveText("Draft stays here");
+      if (branch === "open") await expect(page).toHaveURL(/#t\//);
+      await probe.evaluate((p) => p.observer.disconnect());
+      await probe.dispose();
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}
+
+test("reply placeholder disappears for empty list items and returns for one empty paragraph", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-placeholder-", seat: "agent" });
+  try {
+    const prose = "A passage for the placeholder.";
+    append(session, prose);
+    comment(session, handleFor(session, prose), "Question.");
+    await zoomReady(page, session);
+    await clickDoor(page);
+    const field = page.locator(".zoom-composer-input");
+    const placeholder = () => field.evaluate((el) => getComputedStyle(el, "::before").content);
+    await expect.poll(placeholder).toBe('"Reply…"');
+    await field.click();
+    await page.keyboard.type("- ", { delay: 20 });
+    await expect(field.locator("ul li")).toHaveCount(1);
+    await expect.poll(placeholder).toBe("none");
+    await field.press("Enter");
+    await expect(field.locator("ul li")).toHaveCount(0);
+    await expect.poll(placeholder).toBe('"Reply…"');
+  } finally { await session.stop(); }
+});
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`conversation aperture scroll sweep has no overlap or jump (${reducedMotion})`, async ({ page }, info) => {
+    const session = await startSession({ prefix: "zoom-scroll-sweep-", seat: "agent" });
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion });
+      const prose = "Insulin is a peptide hormone produced by the beta cells of the pancreas. ".repeat(5);
+      append(session, prose);
+      const thread = comment(session, handleFor(session, prose.slice(0, 40)), "First turn. " + "A long discussion of this passage. ".repeat(15));
+      replyAs(session, "nik", thread, Array.from({ length: 12 }, (_, i) => `Turn ${i}. ` + "More discussion to fill the conversation. ".repeat(12)).join("\n---\n"));
+      await zoomReady(page, session);
+      await clickDoor(page);
+      await settled(page);
+      const rows = await page.evaluate(async () => {
+        const head = document.querySelector<HTMLElement>(".zoom-convo-head")!;
+        const editor = document.getElementById("editor")!;
+        const first = document.querySelector<HTMLElement>("#zoom-convo-body .zoom-turn")!;
+        const frame = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        const max = document.documentElement.scrollHeight - innerHeight;
+        const positions = [...new Set([0, 30, 60, 90, 120, 160, 220, 300, 450, 650, 900, max / 2, max].map(Math.round))].sort((a, b) => a - b);
+        const rows = [];
+        for (const requested of [...positions, ...positions.toReversed()]) {
+          scrollTo(0, requested);
+          await frame();
+          const y = scrollY;
+          await frame();
+          const box = editor.getBoundingClientRect();
+          const [top, , bottom] = getComputedStyle(editor).clipPath.match(/-?[\d.]+(?=px)/g)!.map(Number);
+          const slot = head.getBoundingClientRect();
+          const turn = first.getBoundingClientRect();
+          const clip = { top: box.top + top!, bottom: box.bottom - bottom! };
+          // Hit testing the aperture's band must see the opaque passage ground, never turn ink.
+          const overlaps = [...document.querySelectorAll<HTMLElement>("#zoom-convo-body .zoom-turn-body")].some((body) => {
+            const b = body.getBoundingClientRect();
+            const lo = Math.max(b.top, clip.top), hi = Math.min(b.bottom, clip.bottom);
+            return hi > lo && body.contains(document.elementFromPoint(b.left + b.width / 2, (lo + hi) / 2));
+          });
+          rows.push({ requested, y, jump: scrollY - y, clip, slot: { top: slot.top, bottom: slot.bottom }, first: { top: turn.top, bottom: turn.bottom }, overlaps, height: document.documentElement.scrollHeight });
+        }
+        return rows;
+      });
+      await info.attach("geometry-sweep.json", { body: JSON.stringify(rows, null, 2), contentType: "application/json" });
+      expect(Math.max(...rows.map((row) => row.y))).toBeGreaterThan(1000);
+      for (const row of rows) {
+        expect.soft(row.y, JSON.stringify(row)).toBeCloseTo(row.requested, 0);
+        expect.soft(row.jump, JSON.stringify(row)).toBe(0);
+        expect.soft(row.clip.top, JSON.stringify(row)).toBeCloseTo(row.slot.top, 0);
+        expect.soft(row.clip.bottom, JSON.stringify(row)).toBeCloseTo(row.slot.bottom, 0);
+        expect.soft(row.overlaps, JSON.stringify(row)).toBe(false);
+      }
+      expect(new Set(rows.map((row) => row.height)).size, "scrolling must not change the layout height").toBe(1);
+    } finally { await session.stop(); }
+  });
+}
+
+// THE BRANCH ARRIVAL ENDS, AND THE TURN IT LIFTED COMES BACK DOWN. The owner saw a turn's text
+// painted OVER the pinned passage after scrolling (2026-09-10). Cause: a branch trip lifts the
+// travelling turn (`data-branch-subject`, z-index 22, above the passage's 20) and only ever
+// cleared it when the crumb's hold animation ended -- an animation the per-segment crumb (0.104.0)
+// removed. Nothing ended the arrival after that; the lift lived as long as the page. This scene
+// makes both trips (into the branch and back), then puts the returning turn under the passage.
+test("a branch trip leaves no lifted turn: the returning turn scrolls under the pinned passage", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-branch-lift-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const PROSE = "Insulin lowers blood sugar after a meal, and it does so within minutes.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "Can we say it more plainly?");
+    replyAs(session, "archivist", thread, "The subject turn, which is answered in a branch.");
+    const turn = replyHandleFor(session, "The subject turn, which is answered in a branch.");
+    replyToTurn(session, "nik", turn, "A reply inside the branch.");
+    const LONG = "A long answer that takes several lines to say, so the level can scroll. ".repeat(10).trim();
+    for (let i = 0; i < 4; i++) replyAs(session, "archivist", thread, `${LONG} (${i})`);
+
+    await zoomReady(page, session);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    const settled = async (where: string): Promise<void> => {
+      await expect(page.locator("[data-branch-subject]"), `${where}: the lift is cleared`).toHaveCount(0);
+      await expect(page.locator("#zoom-frame[data-zoom-branch-arrival]"), `${where}: the arrival ended`).toHaveCount(0);
+    };
+
+    await page.locator("#zoom-conversation .zoom-turn-replies").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+    await settled("into the branch");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await settled("back from the branch");
+
+    // Put the returning turn exactly under the pinned passage: the passage must be what is there.
+    const covered = await page.evaluate(() => {
+      const subject = [...document.querySelectorAll<HTMLElement>("#zoom-convo-body .zoom-turn")]
+        .find((t) => t.textContent?.includes("The subject turn"))!;
+      const passage = document.getElementById("zoom-passage")!;
+      // In steps: the passage only sticks once the page scrolls, so its resting top is no target.
+      for (let y = scrollY; y < scrollY + 3000; y += 8) {
+        scrollTo(0, y);
+        const box = passage.getBoundingClientRect();
+        if (subject.getBoundingClientRect().top < box.top + 16) break;
+      }
+      const box = passage.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 24);
+      return { underPassage: subject.getBoundingClientRect().top < box.bottom, hitSubject: subject.contains(hit) };
+    });
+    expect(covered.underPassage, "the scroll really put the turn under the passage").toBe(true);
+    expect(covered.hitSubject, "the passage, not the turn, is on top").toBe(false);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

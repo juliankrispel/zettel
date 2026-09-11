@@ -314,7 +314,7 @@ const branchedSetup = () => {
     answered: () => {},
   });
   pages.push(page);
-  return { client, page, host, headerHost, thread, root, opened };
+  return { base, client, page, host, headerHost, thread, root, opened };
 };
 
 test("Level 2 renders one turn per branch root, and a member moves one level down", () => {
@@ -549,4 +549,39 @@ test("restoring a retracted parent moves its surfaced child back behind the door
   await vi.waitFor(() => expect(original.isConnected).toBe(false));
   expect(host.textContent).not.toContain("surfaced child");
   expect(host.querySelector(".zoom-turn-replies")!.textContent).toBe("1 reply ›");
+});
+
+// The live refresh path, with a file from another seat's replica, at both depths.
+test.each(["thread", "open branch", "closed branch"])("a peer reply preserves connected turns in %s", (where) => {
+  const { base, client, page, host, thread, root } = branchedSetup();
+  document.body.append(host);
+  if (where === "open branch") page.showTurn(root);
+  else page.show(thread);
+  const turns = [...host.querySelectorAll(".zoom-turn")];
+  const ink = turns.map((turn) => turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild!);
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(ink[0]!, 0, ink[0]!, 3);
+  const observer = new MutationObserver(() => {});
+  observer.observe(host, { subtree: true, childList: true });
+  const peer = new Client("nik", base, client.files());
+  const written = peer.replyMarkdown(thread, "a peer's new reply", "nik", T0 + 10, [], where === "thread" ? undefined : root);
+  client.integrate([written]);
+  page.refresh();
+  const removals = observer.takeRecords().flatMap((record) => [...record.removedNodes]);
+  observer.disconnect();
+  expect(turns.every((turn, i) => turn.isConnected && turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild === ink[i])).toBe(true);
+  expect(removals.some((removed) => turns.includes(removed as Element) || ink.some((text) => removed.contains(text)))).toBe(false);
+  expect(selection.toString()).toBe("the");
+  if (where === "closed branch") {
+    expect(host.querySelector(".zoom-turn-replies")!.textContent).toBe("2 replies ›");
+    expect(host.textContent).not.toContain("a peer's new reply");
+    expect(host.querySelectorAll("[data-arrived]")).toHaveLength(0);
+  } else {
+    expect(host.querySelectorAll("[data-arrived]")).toHaveLength(1);
+    expect(host.querySelector("[data-arrived]")!.textContent).toContain("a peer's new reply");
+  }
+  if (where === "open branch") {
+    expect(page.composerTarget()!.replyTo).toBe(root);
+    expect(host.querySelector(".zoom-branch-rule")!.textContent).toContain("2 replies");
+  }
 });
