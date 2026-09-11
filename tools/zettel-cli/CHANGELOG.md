@@ -10,10 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.114.1
+## 0.114.2
 
 - In the desktop app, the reading page reserves its top band for native traffic lights and
   window dragging. Browser layout is unchanged; the app supplies the desktop mark.
+
+## 0.114.1
 
 - Typing in a record with many conversations is quick again. A document's conversations are now
   read once per version instead of once per asking module: on `docs/margin.zettel` (464
