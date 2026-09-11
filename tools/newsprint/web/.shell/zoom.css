@@ -1715,6 +1715,10 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   font: 11px/150% var(--font-talk);
   color: var(--ink-muted);
 }
+/* THE ANSWER THE PROPOSAL HANGS ON (row 121). The same muted voice as the attribution above it --
+   it is the card's reason, not a second heading -- with air beneath so the sentence and the
+   wording it argues for do not read as one run-on line. */
+.zoom-decision .zoom-suggestion-reason { margin: 0 0 10px; }
 .zoom-decision blockquote {
   margin: 0 0 10px;
   padding-left: 14px;

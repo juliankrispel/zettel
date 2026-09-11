@@ -475,7 +475,14 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     const heavyAfter = insulinOverview.proposed;
     expect(zettel(["append", "--agent", session.seat, session.rec, `${before}\n\n${heavyBefore}`], session.home).status).toBe(0);
     const small = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, before), after);
-    const heavy = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, heavyBefore), heavyAfter);
+    // A REWRITE NOW HAS TO SAY WHY (row 121): the MCP door refuses one that hangs on no answer,
+    // so the heavy case is seeded the way an agent must write it — a thread, and a note that
+    // becomes the answer in it. The small fix above still needs none; that is the line, exercised.
+    const heavyBlock = blockHandleFor(session.rec, session.home, heavyBefore);
+    const heavyThread = /thread (\S+)/.exec(
+      zettel(["--agent", session.seat, "comment", session.rec, heavyBlock, "Is this plainer?"], session.home).stdout)![1]!;
+    const heavy = seedSuggestion(session.rec, session.home, "cc/proposer", heavyBlock, heavyAfter,
+      "Plainer wording for a reader who is not a biologist.", heavyThread);
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
     await waitUntilReady(page);
     const marks = page.getByRole("button", { name: "Suggested edit", exact: true });
@@ -497,6 +504,10 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     await expect(card.locator(".zoom-suggestion-after")).toHaveText(`After${heavyAfter}`);
     await expect(card.locator("del, ins")).toHaveCount(0);
     await expect(card).toContainText("suggested by cc/proposer");
+    // The answer it hangs on, printed ON the card (row 121): a rewrite that only shows Before and
+    // After asks the reader to accept a rewording with no reason in sight.
+    await expect(card.locator(".zoom-suggestion-reason"))
+      .toHaveText("Plainer wording for a reader who is not a biologist.");
     await card.getByRole("button", { name: "Reject", exact: true }).click();
     await expect(card).toContainText(`suggested by cc/proposer · rejected by ${session.seat}`);
   } finally { await session.stop(); }
