@@ -41,11 +41,16 @@ export interface AgentWorkView {
   readonly branch: string | null;
 }
 
+/** A top-level wake roots at itself; only a different root puts the answer in a branch. */
+export const replyPlacement = (claim: AgentWorkClaim): string | null =>
+  claim.branch != null && claim.branch !== claim.reply ? claim.branch : null;
+
 /** A response landing is distinct from the runner finishing its notebook or other cleanup. */
 export const replyIsPending = (thread: Thread, claim: AgentWorkClaim): boolean => {
   const at = thread.replies.findIndex((reply) => reply.handle === claim.reply);
   // Older hosts cannot identify the exact wake: do not mistake an earlier answer for this one.
-  return at < 0 || !thread.replies.slice(at + 1).some((reply) => !reply.deleted && reply.author === claim.seat);
+  return at < 0 || !thread.replies.slice(at + 1).some((reply) => !reply.deleted && reply.author === claim.seat
+    && (reply.inReplyTo?.value ?? null) === replyPlacement(claim));
 };
 
 const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)];

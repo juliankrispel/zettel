@@ -75,3 +75,26 @@ for (const decision of ["accept", "reject"] as const) {
     expect(materialize(replayed.doc).slice(1)).toBe(decision === "accept" ? proposed : original);
   });
 }
+
+test("two attached suggestions share one answer; a later marked reply appends after it", () => {
+  const bot = new Client("cc/bot", base());
+  const thread = bot.comment(1, 20, "test").handle;
+  bot.replyMarkdown(thread, "One answer", "test");
+  const answer = readThreads(bot.doc)[0]!.replies[0]!.handle;
+  const first = bot.suggest(1, 20, "the slow brown fox", undefined, "suggest/mcp", undefined, { thread, attach: answer });
+  const second = bot.suggest(1, materialize(bot.doc).length, "the quick brown pug", undefined, "suggest/mcp", undefined, { thread, attach: answer });
+  bot.replyMarkdown(thread, "Later **marked** reply", "test");
+  const replayed = new Client("reader", base(), bot.files());
+  const rows = readThreads(replayed.doc);
+  expect(rows.find((t) => t.handle === thread)!.replies.map((r) => r.text)).toEqual(["One answer", "Later marked reply"]);
+  expect(rows.find((t) => t.handle === thread)!.replies[1]!.blocks[0]!.marks).toContainEqual({ from: 6, to: 12, type: "bold" });
+  for (const handle of [first.handle, second.handle]) {
+    const proposal = rows.find((t) => t.handle === handle)!;
+    expect(proposal.proposal?.conversation).toEqual({ thread, reply: answer });
+    expect(proposal.replies).toHaveLength(0);
+  }
+  const snapshot = bot.doc, files = bot.files();
+  expect(() => bot.suggest(1, 20, "different", "note", "test", undefined, { thread, attach: answer })).toThrow(/cannot be combined/);
+  expect(bot.doc).toBe(snapshot);
+  expect(bot.files()).toEqual(files);
+});

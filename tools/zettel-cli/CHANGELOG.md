@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.112.0 — 2026-09-11
+
+- `zettel_reply` accepts `replyTo` for branch placement and returns the new `reply` handle.
+- Suggestions can attach to their author's existing live reply with `thread` + `attach`; `note` and `replyTo` are refused with `attach`.
+- Summoned staff answer once where asked, then attach their edits to that answer. The reading page groups those edits with Accept/Reject and shows working seats where their replies will land.
+
 ## 0.111.0
 
 - **Reading navigation stays together.** The sidebar slides open and closed with the reading

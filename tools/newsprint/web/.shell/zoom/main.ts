@@ -1,3 +1,4 @@
+import type { AgentWorkClaim } from "../../agent-work.ts";
 // The zoom shell's entry. A level shows its children and nothing else; this slice renders
 // Level 0 -- the page -- and routes the rest so the levels above it are reachable and testable
 // before they exist.
@@ -151,12 +152,14 @@ footRowHost.hidden = true;
  * just `paint()`'s.
  */
 let client: Client | null = null;
+let working: readonly AgentWorkClaim[] = [];
 const conversation = mountConversationPage({
   host: convoBodyHost,
   header: passageHeader,
   doc: () => client!.doc,
   files: () => client!.files(),
   self: seat,
+  working: () => working,
   decide: (handle, verb) => page.decide(handle, verb),
   // "N replies ›" under a turn is a door down (board 22W-0). The page it opens is this same page
   // at a different node -- `#t/<handle>` -- so it goes through the router like every other zoom-in
@@ -504,6 +507,7 @@ void bootShell(page.mount, {
   // `activeAnchor` doc for the full reasoning; the classic page keeps the default (`true`).
   activeAnchor: false,
   onPresence: page.setPresence,
+  onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
     router.destroy();
     travel.destroy();

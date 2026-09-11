@@ -349,3 +349,24 @@ test("working claims follow actual runs, branches, timeout and shutdown, never q
   sp.calls[3]!.child.close();
   assert.equal(snapshots.length, count);
 });
+
+for (const [label, reply, branch, placement] of [
+  ["top-level", "ask", "ask", /top-level: omit replyTo/],
+  ["branch", "ask", "root", /set replyTo root, the branch root/],
+  ["older top-level", "ask", undefined, /top-level: omit replyTo/],
+] as const) {
+  test(`staff briefing: ${label} answers once at its placement, then attaches edits`, () => {
+    const sp = recorder();
+    const supervisor = createAgentSupervisor({ stateDir: mkdtempSync(join(tmpdir(), "staff-brief-")), spawn: sp.spawn });
+    supervisor.summon(runner(), wake({ reply, ...(branch === undefined ? {} : { branch }) }));
+    const brief = sp.calls[0]!.args.at(-1)!;
+    assert.match(brief, /answer in ONE reply with zettel_reply/);
+    assert.match(brief, placement);
+    assert.match(brief, /exact turn asking is ask/);
+    assert.match(brief, /After writing your answer.*attach on every zettel_suggest/);
+    assert.match(brief, /Do not pass note or replyTo/);
+    assert.doesNotMatch(brief, /separate the beats|reply per beat|optional replyTo/);
+    supervisor.stop();
+    sp.calls[0]!.child.close();
+  });
+}

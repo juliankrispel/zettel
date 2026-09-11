@@ -52,3 +52,30 @@ export const renderDecision = (
   section.append(refusal);
   return section;
 };
+
+export interface AttachedSuggestion {
+  readonly thread: Thread;
+  readonly versions: { original: string; proposed: string };
+}
+
+export const renderSuggestionGroup = (
+  doc: Document, suggestions: readonly AttachedSuggestion[],
+  decide?: (handle: string, verb: "accept" | "reject") => void,
+): HTMLElement => {
+  const group = doc.createElement("section");
+  group.className = "zoom-suggestions";
+  const title = doc.createElement("h3");
+  title.textContent = `${suggestions.length} suggested ${suggestions.length === 1 ? "edit" : "edits"}`;
+  group.setAttribute("aria-label", title.textContent);
+  group.append(title);
+  for (const { thread, versions } of suggestions) {
+    const row = renderDecision(doc, thread, versions, decide);
+    row.dataset["proposal"] = thread.handle;
+    const label = doc.createElement("h4");
+    const words = (versions.original || versions.proposed).trim().replace(/\s+/g, " ");
+    label.textContent = `${words.slice(0, 60)}${words.length > 60 ? "…" : ""} · ${thread.proposal!.status}`;
+    row.prepend(label);
+    group.append(row);
+  }
+  return group;
+};

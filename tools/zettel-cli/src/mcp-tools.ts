@@ -586,10 +586,10 @@ export const zettelTools = (
   },
   {
     name: "zettel_reply",
-    description: "Reply on an existing thread (by thread handle). Markdown; @mentions of seats present in the doc are linked.",
+    description: "Answer once on an existing thread. Omit replyTo for its main list; pass replyTo with the branch root to answer inside that branch. Returns reply, the new handle to use as attach on suggestions. Markdown; @mentions of seats present in the doc are linked.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" } },
+      properties: { record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" }, replyTo: { type: "string", description: "reply handle in this thread; use the branch root for a staff answer" } },
       required: ["record", "handle", "markdown", "seat"],
     },
     call: async (args, ctx) => {
@@ -605,9 +605,13 @@ export const zettelTools = (
         // vocabulary instead of a sentence naming this door and where a real handle is printed.
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reply", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
+        const explicit = args["replyTo"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "replyTo"), { accept: ["reply"], door: "reply", surface: "mcp" }).handle;
+        if (target.kind === "reply" && explicit !== undefined && explicit !== target.handle) throw new Error("reply: handle and replyTo name different replies. Nothing was written.");
+        const replyTo = explicit ?? (target.kind === "reply" ? target.handle : undefined);
         requireReplyAssets(dir, markdown);
-        write(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, c);
-        return receipt({ replied: thread }, unverified);
+        write(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc), replyTo), seat, c);
+        const reply = readThreads(c.doc).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
+        return receipt({ replied: thread, reply }, unverified);
       });
     },
   },
@@ -696,13 +700,15 @@ export const zettelTools = (
       "Propose a change to a block's text (by handle from zettel_read) without deleting anything: the " +
       "proposed words land marked, the words to remove stay marked, and a human accepts or rejects " +
       "the proposal in one tap. Use it when the block is someone else's prose, or when zettel_revise " +
-      "was refused. Pass text only, without a list, task, heading, or quote marker -- inline formatting is not part of a proposal.",
+      "was refused. Answer once first, then attach each suggestion to that reply with thread + attach. " +
+      "Only the reply author may attach; attach refuses note and replyTo. Pass text only, without a list, task, heading, or quote marker -- inline formatting is not part of a proposal.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" }, handle: { type: "string" },
         text: { type: "string", description: "the block's desired new text only, without Markdown block markers" },
-        thread: { type: "string", description: "existing conversation handle; attaches the suggestion to a new reply there" },
+        thread: { type: "string", description: "existing conversation handle; use attach to group edits under your answer, or omit attach to mint a legacy note reply" },
+        attach: { type: "string", description: "your existing live reply in thread; mints no reply. Requires thread; excludes note and replyTo" },
         replyTo: { type: "string", description: "reply being answered within thread" },
         note: { type: "string", description: "optional: why the change is proposed (a reply in the conversation when thread is supplied)" },
         seat: { type: "string" },
@@ -731,7 +737,10 @@ export const zettelTools = (
         const thread = args["thread"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "thread"), { accept: ["thread"], door: "suggest", surface: "mcp" }).handle;
         const replyTo = args["replyTo"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "replyTo"), { accept: ["reply"], door: "suggest", surface: "mcp" }).handle;
         if (replyTo !== undefined && thread === undefined) throw new Error("suggest: replyTo requires thread. Nothing was written.");
-        const conversation = thread === undefined ? undefined : { thread, ...(replyTo === undefined ? {} : { replyTo }) };
+        if (args["attach"] !== undefined && args["note"] !== undefined) throw new Error("suggest: attach cannot be combined with note. Nothing was written.");
+        const attach = args["attach"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "attach"), { accept: ["reply"], door: "suggest", surface: "mcp" }).handle;
+        if (attach !== undefined && thread === undefined) throw new Error("suggest: attach requires thread. Nothing was written.");
+        const conversation = thread === undefined ? undefined : { thread, ...(replyTo === undefined ? {} : { replyTo }), ...(attach === undefined ? {} : { attach }) };
         const r = c.suggest(range.from, range.to, newText, note, "suggest/mcp", Date.now(), conversation);
         write(dir, r.file, seat, c);
         const linked = readThreads(c.doc).find((t) => t.handle === r.handle)?.proposal?.conversation;

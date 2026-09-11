@@ -3012,3 +3012,74 @@ test("zettel_revise refuses a pasted list marker as incompatible structure, with
     /list cannot contain list/);
   assert.equal(readDir(dir).txns.length, stored.txns.length);
 });
+
+for (const signed of [false, true]) {
+  test(`staff answer and attach contract through MCP (${signed ? "signed" : "unsigned"})`, async () => {
+    const held = tmp("staff-attach-");
+    const record = "staff";
+    const setup = signed ? signedRecord(held, tmp("staff-attach-keys-"), record, "julian") : null;
+    const tools = setup?.tools ?? zettelTools(custodyHandlers(held));
+    const ctx = setup?.ctx ?? ctxOver(held);
+    if (!signed) await toolNamed(tools, "zettel_create_record").call({ name: record, seat: "julian" }, ctx);
+    else await toolNamed(tools, "zettel_grant").call({ record, seat: "julian", grantee: "cc/bot" }, ctx);
+    const dir = join(held, `${record}.zettel`);
+    await toolNamed(tools, "zettel_append").call({ record, seat: "julian", markdown: "the quick brown fox" }, ctx);
+    const snapshot = () => readDir(dir);
+    const rows = () => { const s = snapshot(); return readThreads(loadDoc(s.baseJson, s.txns), { showDeleted: true }); };
+    const before = snapshot();
+    const block = bodyReadings(loadDoc(before.baseJson, before.txns)).find((row) => row.text === "the quick brown fox")!.handle;
+    const { thread } = JSON.parse(await toolNamed(tools, "zettel_comment").call({ record, seat: "julian", handle: block, text: "Please review" }, ctx)) as { thread: string };
+    const root = rows().find((row) => row.handle === thread)!.replies[0]!.handle;
+    const answer = JSON.parse(await toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", handle: thread, markdown: "One answer" }, ctx)) as { reply: string };
+    assert.ok(answer.reply, "reply receipt names the answer for attach");
+    assert.equal(rows().find((row) => row.handle === thread)!.replies.at(-1)!.inReplyTo, undefined);
+    const args = { record, seat: "cc/bot", handle: block, text: "the slow brown fox", thread: `thread=${thread}`, attach: `reply=${answer.reply}` };
+    const first = JSON.parse(await toolNamed(tools, "zettel_suggest").call(args, ctx)) as { thread: string; reply: string };
+    const second = JSON.parse(await toolNamed(tools, "zettel_suggest").call({ ...args, text: "the quick brown pug" }, ctx)) as { thread: string; reply: string };
+    for (const suggestion of [first, second]) {
+      assert.equal(suggestion.reply, answer.reply);
+      assert.deepEqual(rows().find((row) => row.handle === suggestion.thread)!.proposal!.conversation, { thread, reply: answer.reply });
+    }
+    assert.deepEqual(rows().find((row) => row.handle === thread)!.replies.map((r) => r.text), ["Please review", "One answer"]);
+    const branch = JSON.parse(await toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", handle: thread, replyTo: `reply=${root}`, markdown: "Later **marked** reply" }, ctx)) as { reply: string };
+    const later = rows().find((row) => row.handle === thread)!.replies.at(-1)!;
+    assert.equal(later.handle, branch.reply);
+    assert.equal(later.inReplyTo?.value, root);
+    assert.deepEqual(later.blocks[0]!.marks, [{ type: "bold", from: 6, to: 12, value: undefined }]);
+    const other = JSON.parse((await toolNamed(tools, "zettel_comment").call({ record, seat: "julian", handle: block, text: "Other thread" }, ctx)).split("\n")[0]!) as { thread: string };
+    for (const [extra, error] of [
+      [{ attach: "reply=99999.Y2MvYm90" }, /not found|no reply|live reply/i],
+      [{ thread: other.thread }, /live reply/],
+      [{ seat: "julian" }, /only the reply's author/],
+      [{ note: "" }, /cannot be combined/],
+      [{ note: "reason" }, /cannot be combined/],
+      [{ replyTo: root }, /cannot be combined/],
+      [{ thread: undefined }, /attach requires thread/],
+    ] as const) {
+      const unchanged = snapshot().txns;
+      await assert.rejects(toolNamed(tools, "zettel_suggest").call({ ...args, ...extra, text: "different words" }, ctx), error);
+      assert.deepEqual(snapshot().txns, unchanged);
+    }
+    const foreignReply = rows().find((row) => row.handle === other.thread)!.replies[0]!.handle;
+    for (const target of [{ handle: thread, replyTo: foreignReply }, { handle: `reply=${root}`, replyTo: answer.reply }]) {
+      const unchanged = snapshot().txns;
+      await assert.rejects(toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", markdown: "Wrong place", ...target }, ctx), /names no reply|different replies/);
+      assert.deepEqual(snapshot().txns, unchanged);
+    }
+    await toolNamed(tools, "zettel_retract").call({ record, seat: "cc/bot", handle: thread, reply: answer.reply }, ctx);
+    const unchanged = snapshot().txns;
+    await assert.rejects(toolNamed(tools, "zettel_suggest").call({ ...args, text: "different words" }, ctx), /live reply|retracted|not found|no reply/i);
+    assert.deepEqual(snapshot().txns, unchanged);
+    if (!signed) {
+      const { execFileSync } = await import("node:child_process");
+      const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), new URL("../src/index.ts", import.meta.url).pathname,
+        "read", dir, "--comments", "--show-deleted", "--json"], { encoding: "utf8", env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: held, XDG_STATE_HOME: held, XDG_DATA_HOME: held } });
+      const jsonRows = output.trim().split("\n").map((line) => JSON.parse(line));
+      assert.deepEqual(jsonRows.filter((row) => [first.thread, second.thread].includes(row.handle)).map((row) => row.proposal.conversation),
+        [{ thread, reply: answer.reply }, { thread, reply: answer.reply }]);
+      assert.deepEqual(jsonRows.find((row) => row.handle === thread).replies.map((r: { handle: string }) => r.handle), [root, answer.reply, branch.reply]);
+    }
+    await toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", handle: `reply=${root}`, markdown: "Addressed by reply handle" }, ctx);
+    assert.equal(rows().find((row) => row.handle === thread)!.replies.at(-1)!.inReplyTo?.value, root);
+  });
+}

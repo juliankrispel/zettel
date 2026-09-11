@@ -1,17 +1,4 @@
-// A reply is a TURN, and a turn is one point.
-//
-// The margin is a conversation surface, so the model already decided this unit: every reply
-// carries its own handle precisely so it can be answered at its address. A deep answer arriving
-// as one slab is the CLI-shaped anomaly -- not because the depth is unwanted, but because four
-// points under one handle cannot be answered one at a time.
-//
-// The record has always permitted several replies to one thread; agents did not write them
-// because four beats cost four process invocations and `reply <dir> <thread> <markdown>` implies
-// one blob. This module makes one invocation yield several turns, so the house grain is the path
-// of least resistance rather than a discipline asked for in prose.
-//
-// AN AFFORDANCE, NOT A MANDATE: markdown with no separator is one beat, byte-identical to what
-// the door accepted before. Nothing is ever split that did not ask to be.
+// Explicit CLI batch syntax: --- separates independent turns. Ordinary answers stay one reply.
 import { BLOCK_START_CONSTRUCTS } from "@zettel/markdown";
 
 /** Exactly three hyphens on their own line. Trailing whitespace is forgiven; leading is not. */
