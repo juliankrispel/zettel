@@ -235,3 +235,20 @@ test("resolving the mounted conversation navigates to the record", () => {
   expect(readThreads(editor.doc)[0]!.resolved).toBe(true);
   expect(go).toHaveBeenCalledWith({ kind: "document" });
 });
+
+for (const legacy of [false, true]) test(`row 121: cards show the attached answer (note=${legacy})`, () => {
+  const { host, page, suggestion } = setup(false, true, legacy);
+  expect([...host.querySelectorAll(".zoom-suggestion-reason")].map(n => n.textContent))
+    .toEqual(legacy ? ["First note", "Second note"] : ["One considered answer", "One considered answer"]);
+  page.show(suggestion.handle);
+  expect(host.querySelector(".zoom-decision .zoom-suggestion-reason")?.textContent)
+    .toBe(legacy ? "First note" : "One considered answer");
+});
+
+test("row 121: no conversation leaves the card unchanged", () => {
+  const { host } = setup();
+  const card = host.querySelector(".zoom-decision")!;
+  expect(card.querySelector(".zoom-suggestion-reason")).toBeNull();
+  expect([...card.children].map(n => n.tagName)).toEqual(["P", "BLOCKQUOTE", "BUTTON", "BUTTON", "P"]);
+  expect(card.textContent).toBe("suggested by julianoldnew wordingAcceptReject");
+});
