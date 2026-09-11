@@ -350,3 +350,14 @@ test("a record hop leaves the real old level untouched and level pushes retain r
   router.destroy();
   expect(window.sessionStorage.getItem("zoom:offset:/r/zoom/ #c/87.anVsaWFu")).toBe("321");
 });
+
+for (const branch of [false, true]) test(`returning directly to the record restores its scroll (branch: ${branch})`, () => {
+  const { router, scroll } = harness();
+  scroll.set(1234);
+  router.go({ kind: "conversation", handle: "thread" });
+  if (branch) router.go({ kind: "turn", handle: "reply" });
+  scroll.set(80);
+  router.go({ kind: "document" });
+  expect(router.current()).toEqual({ kind: "document" });
+  expect(scroll.get()).toBe(1234);
+});

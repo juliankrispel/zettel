@@ -12,6 +12,8 @@ import { replyBlocksText } from "./reply-doc.ts";
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
 beforeEach(() => {
+  // Keyboard-opened tools receive deferred layout events; jsdom supplies no Range geometry.
+  Range.prototype.getBoundingClientRect = () => new DOMRect(100, 100, 80, 20);
   document.body.replaceChildren();
 });
 

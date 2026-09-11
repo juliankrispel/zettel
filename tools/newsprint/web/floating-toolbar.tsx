@@ -28,7 +28,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./ui.tsx";
 import { SURFACE_ATTR, type SurfaceFeatures } from "./surfaces.ts";
-import { shortcutFor, type ShortcutId } from "./shortcuts.ts";
+import { bindToolbarShortcuts, shortcutFor, type ShortcutId } from "./shortcuts.ts";
 import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 export interface FloatingToolbarOpts {
@@ -725,6 +725,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     if (event.key === "Escape") hide();
   };
 
+  const detachShortcuts = bindToolbarShortcuts(host, shell, refresh, () => opts.editor()?.isComposing() === true);
   host.addEventListener("mousedown", onMouseDown);
   host.addEventListener("mouseover", onLinkMouseOver);
   host.addEventListener("mouseout", onLinkMouseOut);
@@ -745,6 +746,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
   return () => {
     disposed = true;
+    detachShortcuts();
     host.removeEventListener("mousedown", onMouseDown);
     host.removeEventListener("mouseover", onLinkMouseOver);
     host.removeEventListener("mouseout", onLinkMouseOut);

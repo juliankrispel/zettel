@@ -194,6 +194,7 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
       win.history.pushState(win.history.state, "", hashFor(next));
       paint(next);
       opts.scrollTo(0);
+      if (next.kind === "document") restore();
     },
     up: () => {
       if (opts.suspended?.()) return false;

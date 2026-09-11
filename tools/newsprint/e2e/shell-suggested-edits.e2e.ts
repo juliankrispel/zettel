@@ -1,3 +1,4 @@
+import { insulinOverview } from "../web/.shell/zoom/conversation/insulin-overview.fixture.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -347,7 +348,7 @@ const caretInOriginal = (page: Page) => page.evaluate(() => {
     hidden: (node instanceof Element ? node : node.parentElement)?.closest(".suggestion-pending-insert") !== null };
 });
 
-test("a pending reading mark opens its word card and remains reachable in the pinned passage", async ({ page }) => {
+test("a pending reading mark opens its word card and retires in the pinned passage", async ({ page }) => {
   const session = await readingSuggestion(page);
   try {
     await expect.poll(() => readingText(page)).toBe("Alpha omega.");
@@ -360,7 +361,10 @@ test("a pending reading mark opens its word card and remains reachable in the pi
     await expect(page.locator(".zoom-decision ins")).toHaveText("secret ");
     await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
+    await expect(mark).toBeHidden();
+    await page.keyboard.press("Escape");
     await expect(mark).toBeVisible();
+    await mark.click();
     await page.getByRole("button", { name: "Reject", exact: true }).click();
     await expect(page.locator(".zoom-suggestion-mark, #editor .zsuggest")).toHaveCount(0);
   } finally { await session.stop(); }
@@ -423,12 +427,15 @@ test("several suggestions on one reading block can each be picked", async ({ pag
     await picker.selectOption(second);
     await expect(page).toHaveURL(new RegExp(`#c/${second}$`));
     await expect(page.locator(".zoom-decision")).toBeVisible();
+    await expect(picker).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeVisible();
     await picker.selectOption(session.handle);
     await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
   } finally { await session.stop(); }
 });
 
-test("Level 1 keeps the original reading and its suggestion mark in the passage window", async ({ page }) => {
+test("Levels 1 and 3 hide suggestion marks; Level 0 restores them", async ({ page }) => {
   const session = await readingSuggestion(page);
   try {
     const snapshot = readDir(session.rec);
@@ -443,9 +450,17 @@ test("Level 1 keeps the original reading and its suggestion mark in the passage 
     await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
     await expect.poll(() => readingText(page)).toBe("Alpha omega.");
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
-    await page.getByRole("button", { name: "Suggested edit", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
-    await expect(page.locator(".zoom-decision")).toBeVisible();
+    await expect(page.locator(".zoom-suggestion-mark:visible")).toHaveCount(0);
+    const reply = human.replyMarkdown(first.handle, "A branch root.", "test/fixture", Date.now());
+    writeTxn(session.rec, reply);
+    const turn = readThreads(human.doc).find(t => t.handle === first.handle)!.replies[0]!.handle;
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#t/${turn}`);
+    await waitUntilReady(page);
+    await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
+    await expect(page.locator(".zoom-suggestion-mark:visible")).toHaveCount(0);
+    await page.locator(".zoom-crumb-record").click();
+    await expect(page.locator("#editor")).not.toHaveAttribute("data-aperture", "");
+    await expect(page.getByRole("button", { name: "Suggested edit", exact: true })).toBeVisible();
   } finally { await session.stop(); }
 });
 
@@ -454,8 +469,8 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
   try {
     const before = "The quick brown fox crosses the quiet yard.";
     const after = "The swift brown fox crosses the wide yard.";
-    const heavyBefore = "The old account describes nothing useful.";
-    const heavyAfter = "Entirely different wording explains everything clearly.";
+    const heavyBefore = insulinOverview.original;
+    const heavyAfter = insulinOverview.proposed;
     expect(zettel(["append", "--agent", session.seat, session.rec, `${before}\n\n${heavyBefore}`], session.home).status).toBe(0);
     const small = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, before), after);
     const heavy = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, heavyBefore), heavyAfter);
@@ -466,6 +481,7 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     await marks.first().click();
     await expect(page).toHaveURL(new RegExp(`#c/${small}$`));
     const card = page.locator(".zoom-decision");
+    await expect(card).toContainText("suggested by cc/proposer");
     await expect(card.locator("blockquote p")).toHaveCount(1);
     await expect(card.locator("del")).toHaveText(["quick", "quiet"]);
     await expect(card.locator("ins")).toHaveText(["swift", "wide"]);
@@ -478,5 +494,8 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     await expect(card.locator(".zoom-suggestion-before")).toHaveText(`Before${heavyBefore}`);
     await expect(card.locator(".zoom-suggestion-after")).toHaveText(`After${heavyAfter}`);
     await expect(card.locator("del, ins")).toHaveCount(0);
+    await expect(card).toContainText("suggested by cc/proposer");
+    await card.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(card).toContainText(`suggested by cc/proposer · rejected by ${session.seat}`);
   } finally { await session.stop(); }
 });
