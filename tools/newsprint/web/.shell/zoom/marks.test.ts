@@ -12,6 +12,7 @@ import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zette
 import { buildComment, buildSuggestion, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { THREAD_CLASS, classFor } from "../../thread-class.ts";
+import { suggestionDecorations } from "./suggestion-marks.ts";
 import { anchorHandles, destinationFor, openConversationsOf, paintConversations } from "./marks.ts";
 
 registerCommentIsland();
@@ -147,7 +148,7 @@ test("paintConversations ignores a fragment whose only thread is gone from the r
 });
 
 
-test("a pending proposal reads in place as struck old and action-underlined new, without a card", () => {
+test("a pending proposal keeps its original reading and hides only the proposed atoms, without a card", () => {
   const alloc = createAllocator("julian", 100);
   const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
   const built = buildSuggestion(base, alloc.agent, alloc, 1, 12, "new wording");
@@ -155,7 +156,7 @@ test("a pending proposal reads in place as struck old and action-underlined new,
   host.id = "editor";
   const style = document.body.appendChild(document.createElement("style"));
   style.textContent = readFileSync("tools/newsprint/web/.shell/zoom.css", "utf8");
-  const editor = createEditor({ doc: apply(base, built.txn), agent: alloc.agent, alloc }).mount(host);
+  const editor = createEditor({ doc: apply(base, built.txn), agent: alloc.agent, alloc, decorations: suggestionDecorations }).mount(host);
   try {
     const old = host.querySelector<HTMLElement>("del.zsuggest")!;
     const replacement = host.querySelector<HTMLElement>("ins.zsuggest")!;
@@ -163,9 +164,11 @@ test("a pending proposal reads in place as struck old and action-underlined new,
     expect(replacement.textContent).toBe("new");
     expect(old.dataset["zSuggestion"]).toBe(built.handle);
     expect(replacement.dataset["zSuggestion"]).toBe(built.handle);
-    expect(getComputedStyle(old).textDecorationLine).toBe("line-through");
-    expect(getComputedStyle(replacement).textDecorationLine).toBe("underline");
-    expect(getComputedStyle(replacement).textDecorationColor).toBe("var(--action)");
+    expect(getComputedStyle(old).textDecoration).toBe("none");
+    expect(getComputedStyle(replacement).textDecoration).toBe("none");
+    const hidden = replacement.closest<HTMLElement>(".suggestion-pending-insert")!;
+    expect(hidden.textContent).toBe("new");
+    expect(getComputedStyle(hidden).display).toBe("none");
     expect(host.querySelector(".suggestion-card")).toBeNull();
   } finally { editor.destroy(); }
 });

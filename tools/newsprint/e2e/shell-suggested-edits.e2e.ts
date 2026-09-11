@@ -301,3 +301,175 @@ test("lagged accept and reject converge in either arrival order on the exact van
     }
   }
 });
+
+const readingSuggestion = async (page: Page) => {
+  const session = await startSession({ prefix: "suggestion-reading-", seat: "agent" });
+  try {
+    expect(zettel(["append", "--agent", session.seat, session.rec, "Alpha omega."], session.home).status).toBe(0);
+    const block = blockHandleFor(session.rec, session.home, "Alpha omega.");
+    const handle = seedSuggestion(session.rec, session.home, "cc/proposer", block, "Alpha secret omega.");
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
+    await waitUntilReady(page);
+    await expect(page.locator("#editor .suggestion-pending-insert")).toHaveText("secret ");
+    return { ...session, handle, block };
+  } catch (error) { await session.stop(); throw error; }
+};
+
+// Name the two DOM boundaries around the hidden atoms, as a browser caret must be able to do.
+const besideInsertion = async (page: Page, side: "before" | "after") => page.evaluate((side) => {
+  const editor = document.getElementById("editor")!;
+  editor.focus();
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  const visible: Text[] = [];
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text;
+    if (!text.parentElement?.closest(".suggestion-pending-insert")) visible.push(text);
+  }
+  const node = visible.find(n => side === "before" ? n.data.endsWith("Alpha ") : n.data.startsWith("omega."));
+  if (!node) throw new Error(`no ${side} boundary around the insertion`);
+  window.getSelection()!.setPosition(node, side === "before" ? node.length : 0);
+}, side);
+
+const caretInOriginal = (page: Page) => page.evaluate(() => {
+  const selection = window.getSelection()!;
+  const node = selection.anchorNode!;
+  const range = document.createRange();
+  range.selectNodeContents(document.getElementById("editor")!);
+  range.setEnd(node, selection.anchorOffset);
+  const fragment = range.cloneContents();
+  fragment.querySelectorAll(".suggestion-pending-insert").forEach(n => n.remove());
+  return { prefix: fragment.textContent,
+    hidden: (node instanceof Element ? node : node.parentElement)?.closest(".suggestion-pending-insert") !== null };
+});
+
+test("a pending reading mark opens its word card and remains reachable in the pinned passage", async ({ page }) => {
+  const session = await readingSuggestion(page);
+  try {
+    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha omega.");
+    await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
+    const mark = page.getByRole("button", { name: "Suggested edit", exact: true });
+    await expect(mark).toHaveCount(1);
+    await mark.click();
+    await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
+    await expect(page.locator(".zoom-decision blockquote p")).toHaveCount(1);
+    await expect(page.locator(".zoom-decision ins")).toHaveText("secret ");
+    await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
+    await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
+    await expect(mark).toBeVisible();
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(page.locator(".zoom-suggestion-mark, #editor .zsuggest")).toHaveCount(0);
+  } finally { await session.stop(); }
+});
+
+test("arrow keys cross a hidden insertion in both directions without entering it", async ({ page }) => {
+  const session = await readingSuggestion(page);
+  try {
+    await besideInsertion(page, "before");
+    await page.keyboard.press("ArrowRight");
+    expect(await caretInOriginal(page)).toEqual({ prefix: "Alpha o", hidden: false });
+    await page.keyboard.press("ArrowLeft");
+    expect(await caretInOriginal(page)).toEqual({ prefix: "Alpha ", hidden: false });
+    await page.keyboard.press("ArrowLeft");
+    expect(await caretInOriginal(page)).toEqual({ prefix: "Alpha", hidden: false });
+  } finally { await session.stop(); }
+});
+
+for (const side of ["before", "after"] as const) test(`typing immediately ${side} hidden atoms stays visible and preserves the proposal`, async ({ page }) => {
+  const session = await readingSuggestion(page);
+  try {
+    await besideInsertion(page, side);
+    await page.keyboard.type("X");
+    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha Xomega.");
+    await expect(page.locator("#editor .suggestion-pending-insert")).toHaveText("secret ");
+    expect((await caretInOriginal(page)).hidden).toBe(false);
+    await expect.poll(() => materialize(currentDoc(session.rec))).toContain("X");
+    await page.reload();
+    await waitUntilReady(page);
+    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha Xomega.");
+  } finally { await session.stop(); }
+});
+
+test("selecting and copying across hidden atoms copies only the original wording", async ({ page, context }) => {
+  const session = await readingSuggestion(page);
+  try {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: session.origin });
+    await besideInsertion(page, "before");
+    await page.keyboard.press("Home");
+    await page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector("#editor [data-z]")!);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges(); selection.addRange(range);
+    });
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe("Alpha omega.");
+    await page.keyboard.press("ControlOrMeta+c");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Alpha omega.");
+  } finally { await session.stop(); }
+});
+
+test("several suggestions on one reading block can each be picked", async ({ page }) => {
+  const session = await readingSuggestion(page);
+  try {
+    const second = seedSuggestion(session.rec, session.home, "cc/alternative", session.block, "Alpha hidden omega.");
+    const picker = page.getByRole("combobox", { name: "2 suggested edits" });
+    await expect(page.locator(".zoom-suggestion-mark")).toHaveCount(1);
+    await picker.selectOption(second);
+    await expect(page).toHaveURL(new RegExp(`#c/${second}$`));
+    await expect(page.locator(".zoom-decision")).toBeVisible();
+    await picker.selectOption(session.handle);
+    await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
+  } finally { await session.stop(); }
+});
+
+test("Level 1 keeps the original reading and its suggestion mark in the passage window", async ({ page }) => {
+  const session = await readingSuggestion(page);
+  try {
+    const snapshot = readDir(session.rec);
+    const human = new Client(session.seat, snapshot.baseJson, snapshot.txns);
+    const block = walkBlocks(human.doc).find(b => b.key === session.block)!;
+    const first = human.comment(block.contentStart, block.contentStart + block.text.length, "test/fixture", Date.now());
+    writeTxn(session.rec, first.file);
+    const second = human.comment(block.contentStart, block.contentStart + block.text.length, "test/fixture", Date.now());
+    writeTxn(session.rec, second.file);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#p/${first.handle}`);
+    await waitUntilReady(page);
+    await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
+    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha omega.");
+    await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
+    await page.getByRole("button", { name: "Suggested edit", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
+    await expect(page.locator(".zoom-decision")).toBeVisible();
+  } finally { await session.stop(); }
+});
+
+test("reading cards show only two changed words, and a heavy rewrite has clean labelled paragraphs", async ({ page }) => {
+  const session = await startSession({ prefix: "suggestion-card-reading-", seat: "agent" });
+  try {
+    const before = "The quick brown fox crosses the quiet yard.";
+    const after = "The swift brown fox crosses the wide yard.";
+    const heavyBefore = "The old account describes nothing useful.";
+    const heavyAfter = "Entirely different wording explains everything clearly.";
+    expect(zettel(["append", "--agent", session.seat, session.rec, `${before}\n\n${heavyBefore}`], session.home).status).toBe(0);
+    const small = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, before), after);
+    const heavy = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, heavyBefore), heavyAfter);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
+    await waitUntilReady(page);
+    const marks = page.getByRole("button", { name: "Suggested edit", exact: true });
+    await expect(marks).toHaveCount(2);
+    await marks.first().click();
+    await expect(page).toHaveURL(new RegExp(`#c/${small}$`));
+    const card = page.locator(".zoom-decision");
+    await expect(card.locator("blockquote p")).toHaveCount(1);
+    await expect(card.locator("del")).toHaveText(["quick", "quiet"]);
+    await expect(card.locator("ins")).toHaveText(["swift", "wide"]);
+    await expect(page.locator("#editor del.zsuggest").first()).toHaveCSS("text-decoration-line", "none");
+    await page.keyboard.press("Escape");
+    await marks.nth(1).click();
+    await expect(page).toHaveURL(new RegExp(`#c/${heavy}$`));
+    await expect(card.locator("blockquote p")).toHaveCount(2);
+    await expect(card.locator(".zoom-suggestion-label")).toHaveText(["Before", "After"]);
+    await expect(card.locator(".zoom-suggestion-before")).toHaveText(`Before${heavyBefore}`);
+    await expect(card.locator(".zoom-suggestion-after")).toHaveText(`After${heavyAfter}`);
+    await expect(card.locator("del, ins")).toHaveCount(0);
+  } finally { await session.stop(); }
+});
