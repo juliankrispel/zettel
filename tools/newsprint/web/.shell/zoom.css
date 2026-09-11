@@ -1827,7 +1827,8 @@ body[data-nav-motion] #zoom-frame { transition: margin-left var(--travel) var(--
   color: var(--ink-muted);
   font: 13px/20px var(--font-talk);
 }
-.zoom-working .zoom-disc { width: 20px; height: 20px; animation: zoom-working-pulse 2s ease-in-out infinite; }
+/* ~2s, derived from --settle so reduced motion (which zeroes the tokens) holds the disc still. */
+.zoom-working .zoom-disc { width: 20px; height: 20px; animation: zoom-working-pulse calc(var(--settle) * 12) ease-in-out infinite; }
 @keyframes zoom-working-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .zoom-working .zoom-disc { animation: none; } }
 .zoom-suggestions { grid-column: 2 / -1; grid-row: 3; margin-block: 10px; font: 12.5px/150% var(--font-talk); }
