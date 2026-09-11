@@ -20,6 +20,12 @@ now does what its help already said — visible bug fixes included. When in doub
   proposals. When more than half the combined word occurrences change, labelled Before/After
   paragraphs replace the inline diff. Accept/Reject and decided summaries retain their behavior.
 
+## 0.112.0 — 2026-09-11
+
+- `zettel_reply` accepts `replyTo` for branch placement and returns the new `reply` handle.
+- Suggestions can attach to their author's existing live reply with `thread` + `attach`; `note` and `replyTo` are refused with `attach`.
+- Summoned staff answer once where asked, then attach their edits to that answer. The reading page groups those edits with Accept/Reject and shows working seats where their replies will land.
+
 ## 0.111.0
 
 - **Reading navigation stays together.** The sidebar slides open and closed with the reading

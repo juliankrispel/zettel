@@ -585,3 +585,42 @@ test.each(["thread", "open branch", "closed branch"])("a peer reply preserves co
     expect(host.querySelector(".zoom-branch-rule")!.textContent).toContain("2 replies");
   }
 });
+
+test("working claims land at the main-list or branch end, name the closed branch, and clear", () => {
+  const { client, a, b } = setup();
+  const root = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!.handle;
+  client.replyMarkdown(a, "Ask in this branch", "test", T0 + 4, [], root);
+  const ask = readThreads(client.doc).find((t) => t.handle === a)!.replies[1]!.handle;
+  let claims = [
+    { seat: "archivist/claude", thread: a, file: "one.json", since: 1, reply: root, branch: root },
+    { seat: "advisor/claude", thread: a, file: "two.json", since: 2, reply: root, branch: root },
+    { seat: "reviewer/claude", thread: a, file: "three.json", since: 3, reply: ask, branch: root },
+    { seat: "elsewhere/claude", thread: b, file: "four.json", since: 4, reply: root, branch: root },
+  ];
+  const host = document.body.appendChild(document.createElement("div"));
+  const { header } = mountHeader();
+  const page = mountConversationPage({ host, header, doc: () => client.doc, files: () => client.files(),
+    self: "julian", open: () => {}, answered: () => {}, working: () => claims });
+  pages.push(page);
+  page.show(a);
+  const original = host.querySelector(".zoom-turn");
+  expect([...host.querySelectorAll(".zoom-working")].map((row) => row.textContent)).toEqual([
+    "Aarchivist is working on a reply…", "Aadvisor is working on a reply…",
+  ]);
+  expect(host.lastElementChild?.className).toBe("zoom-working");
+  expect(host.querySelector('.zoom-working .zoom-disc')?.getAttribute("aria-label")).toBe("archivist/claude");
+  const door = host.querySelector<HTMLButtonElement>(".zoom-turn-replies")!;
+  expect(door.textContent).toBe("1 reply · reviewer is working on a reply… ›");
+  page.refresh();
+  expect(host.querySelector(".zoom-turn")).toBe(original);
+  expect(host.querySelector(".zoom-turn-replies")).toBe(door);
+  page.showTurn(root);
+  expect(host.querySelectorAll(".zoom-working")).toHaveLength(1);
+  expect(host.lastElementChild?.textContent).toBe("Rreviewer is working on a reply…");
+  expect(host.querySelector('[data-head] .zoom-turn-replies')).toBeNull();
+  claims = [];
+  page.refresh();
+  expect(host.querySelector(".zoom-working")).toBeNull();
+  page.show(a);
+  expect(host.querySelector(".zoom-turn-replies")?.textContent).toBe("1 reply ›");
+});

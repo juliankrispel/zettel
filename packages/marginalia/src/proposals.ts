@@ -50,7 +50,8 @@ const positionIds = (doc: Doc, from: number, to: number): PositionId[] => {
   return out;
 };
 
-export interface SuggestionConversation { readonly thread: string; readonly replyTo?: string }
+/** Attach only to the caller's live reply. The reply is the note; attach excludes note/replyTo. */
+export interface SuggestionConversation { readonly thread: string; readonly replyTo?: string; readonly attach?: string }
 
 /** Text doors take prose; Markdown doors parse their own structural prefixes. */
 export const refuseBlockTextMarker = (doc: Doc, from: number, newText: string, verb: "suggest" | "revise"): void => {
@@ -80,11 +81,25 @@ export const buildSuggestion = (
     if (parent === undefined || parent.deleted || parent.proposal !== undefined) {
       throw new ProposalRefusedError("suggest: the conversation must be a live ordinary thread. Nothing was written.");
     }
-    conversationReply = buildReplyRich(doc, agent, alloc, conversation.thread,
-      [{ text: note?.trim() || "Suggested edit.", spans: [] }], conversation.replyTo);
-    const first = conversationReply.ops[0]!;
-    if (first.op !== "splice" || first.insert?.content[0]?.kind !== "marker") throw new Error("reply has no boundary");
-    link = { thread: parentId, reply: first.insert.content[0].id };
+    if (conversation.attach !== undefined) {
+      if (note !== undefined || conversation.replyTo !== undefined) {
+        throw new ProposalRefusedError("suggest: attach cannot be combined with note or replyTo; the existing reply is the note. Nothing was written.");
+      }
+      const target = parent.replies.find((reply) => reply.handle === conversation.attach);
+      if (target === undefined || target.deleted) {
+        throw new ProposalRefusedError("suggest: attach must name a live reply in this thread. Nothing was written.");
+      }
+      if (target.author !== alloc.agent) {
+        throw new ProposalRefusedError("suggest: only the reply's author may attach a suggestion. Nothing was written.");
+      }
+      link = { thread: parentId, reply: parsePositionId(target.handle) };
+    } else {
+      conversationReply = buildReplyRich(doc, agent, alloc, conversation.thread,
+        [{ text: note?.trim() || "Suggested edit.", spans: [] }], conversation.replyTo);
+      const first = conversationReply.ops[0]!;
+      if (first.op !== "splice" || first.insert?.content[0]?.kind !== "marker") throw new Error("reply has no boundary");
+      link = { thread: parentId, reply: first.insert.content[0].id };
+    }
   }
 
   const threadId = alloc.alloc(1)[0]!;

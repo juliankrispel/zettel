@@ -134,3 +134,16 @@ test("a reply ends its pending indicator while a later summons in the same branc
   expect(replyIsPending(readThreads(human.doc)[0]!, { ...claim, seat: "agent/other" })).toBe(true);
   expect(replyIsPending(readThreads(human.doc)[0]!, { ...claim, reply: undefined })).toBe(true);
 });
+
+test("a reply in another placement does not clear a staff claim", () => {
+  const { human, handle, wake } = assigned();
+  const root = readThreads(human.doc)[0]!.replies[0]!.handle;
+  human.replyMarkdown(handle, "Ask within branch", "test", 102, [], root);
+  const ask = readThreads(human.doc)[0]!.replies.at(-1)!.handle;
+  const claim = { seat: "cc/codex", thread: handle, reply: ask, branch: root, file: wake.name, since: 10 };
+  const bot = new Client("cc/codex", base, human.files());
+  bot.replyMarkdown(handle, "An unrelated top-level answer", "test", 103);
+  expect(replyIsPending(readThreads(bot.doc)[0]!, claim)).toBe(true);
+  bot.replyMarkdown(handle, "Answer in the requested branch", "test", 104, [], root);
+  expect(replyIsPending(readThreads(bot.doc)[0]!, claim)).toBe(false);
+});

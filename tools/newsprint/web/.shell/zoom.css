@@ -1848,3 +1848,20 @@ select.zoom-suggestion-mark { width: 36px; }
   padding: 0;
   cursor: pointer;
 }
+
+/* Staff activity sits where the answer will arrive, in the conversation's chrome voice. */
+.zoom-working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 20px;
+  color: var(--ink-muted);
+  font: 13px/20px var(--font-talk);
+}
+.zoom-working .zoom-disc { width: 20px; height: 20px; animation: zoom-working-pulse 2s ease-in-out infinite; }
+@keyframes zoom-working-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .zoom-working .zoom-disc { animation: none; } }
+.zoom-suggestions { grid-column: 2 / -1; grid-row: 3; margin-block: 10px; font: 12.5px/150% var(--font-talk); }
+.zoom-turn:has(.zoom-suggestions) .zoom-turn-actions { grid-row: 4; }
+.zoom-suggestions h3, .zoom-suggestions h4 { font: inherit; color: var(--ink-muted); margin: 0 0 8px; }
+.zoom-suggestions .zoom-decision { margin: 8px 0; }

@@ -2730,3 +2730,127 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } finally { await session.stop(); }
   });
 }
+
+// Staff use the same public MCP door as the summoned runner. Read structure through CLI JSON.
+const staffTool = async (session: Session, name: string, args: Record<string, string>) => {
+  const response = await fetch(`${session.origin}/.well-known/zettel/mcp`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { record: "r", ...args } } }),
+  });
+  const body = await response.json() as { result?: { isError?: boolean; content: { text: string }[] }; error?: { message: string } };
+  expect(response.ok, JSON.stringify(body)).toBe(true);
+  const result = body.result;
+  if (body.error || result?.isError) throw new Error(body.error?.message ?? result?.content[0]?.text);
+  return JSON.parse(result!.content[0]!.text.split("\n")[0]!) as { thread: string; reply: string };
+};
+const staffThreads = (session: Session) => {
+  const result = zettel(["read", session.rec, "--comments", "--show-deleted", "--json"], session.home);
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.trim().split("\n").map((line) => JSON.parse(line)) as import("@zettel/marginalia").Thread[];
+};
+
+for (const inBranch of [false, true]) {
+  test(`staff answer ${inBranch ? "in a branch" : "in the main list"}: activity, one turn, grouped decisions and stable ink`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-staff-turn-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      append(session, "First wording.\n\nSecond wording.");
+      const blocks = [handleFor(session, "First wording."), handleFor(session, "Second wording.")];
+      const thread = comment(session, blocks[0]!, "Please review these words.");
+      const root = staffThreads(session).find((row) => row.handle === thread)!.replies[0]!.handle;
+      const ask = inBranch ? (await staffTool(session, "zettel_reply", {
+        handle: thread, replyTo: root, markdown: "Please review in this branch.", seat: session.seat,
+      })).reply : root;
+      await zoomReady(page, session);
+      await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+      const claims = ["archivist/claude", "advisor/claude"].map((seat) => ({ seat, thread, reply: ask, branch: root, file: `${seat.replaceAll("/", "-")}.wake.json` }));
+      for (const claim of claims) expect((await page.request.post(`${session.butlerUrl}/working`, { data: claim })).ok()).toBe(true);
+      const host = page.locator("#zoom-convo-body");
+      if (inBranch) {
+        await expect(host.locator(".zoom-working")).toHaveCount(0);
+        const door = host.locator(".zoom-turn-replies");
+        await expect(door).toContainText("archivist is working on a reply…");
+        await expect(door).toContainText("advisor is working on a reply…");
+        await door.click();
+      }
+      await expect(host.locator(".zoom-working")).toHaveCount(2);
+      await expect(host.locator(".zoom-working").first()).toContainText("archivist is working on a reply…");
+      expect(await host.evaluate((node) => node.lastElementChild?.className)).toBe("zoom-working");
+      const disc = host.locator(".zoom-working .zoom-disc").first();
+      await expect(disc).toHaveCSS("animation-name", "zoom-working-pulse");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(disc).toHaveCSS("animation-name", "none");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const firstTurn = await host.locator(".zoom-turn").first().elementHandle();
+      await host.evaluate((node) => {
+        const seen: string[] = [];
+        (window as unknown as { staffArrivals: string[] }).staffArrivals = seen;
+        new MutationObserver(() => {
+          for (const turn of node.querySelectorAll<HTMLElement>(".zoom-turn[data-arrived]")) seen.push(turn.dataset["handle"]!);
+        }).observe(node, { childList: true, subtree: true });
+      });
+      const answer = await staffTool(session, "zettel_reply", {
+        handle: thread, markdown: "One considered answer with both edits.", seat: "archivist/claude", ...(inBranch ? { replyTo: root } : {}),
+      });
+      const answerTurn = host.locator(`.zoom-turn[data-handle="${answer.reply}"]`);
+      await expect(answerTurn).toBeVisible();
+      await expect.poll(() => page.evaluate(() => (window as unknown as { staffArrivals: string[] }).staffArrivals)).toContain(answer.reply);
+      await expect(host.locator(".zoom-working")).toHaveCount(1);
+      expect(await firstTurn!.evaluate((node) => node === document.querySelector("#zoom-convo-body .zoom-turn"))).toBe(true);
+      expect((await page.request.post(`${session.butlerUrl}/working/clear`, { data: claims[1] })).ok()).toBe(true);
+      await expect(host.locator(".zoom-working")).toHaveCount(0);
+      const first = await staffTool(session, "zettel_suggest", { handle: blocks[0]!, text: "First improved wording.", seat: "archivist/claude", thread, attach: answer.reply });
+      await expect(answerTurn.locator(".zoom-suggestions")).toHaveCount(1);
+      const group = await answerTurn.locator(".zoom-suggestions").elementHandle();
+      const firstRow = await answerTurn.locator("[data-proposal]").elementHandle();
+      const second = await staffTool(session, "zettel_suggest", { handle: blocks[1]!, text: "Second improved wording.", seat: "archivist/claude", thread, attach: answer.reply });
+      await expect(answerTurn.locator(".zoom-suggestions h3")).toHaveText("2 suggested edits");
+      expect(await group!.evaluate((node) => node.isConnected)).toBe(true);
+      expect(await firstRow!.evaluate((node) => node.isConnected)).toBe(true);
+      await expect(answerTurn.locator(".zoom-suggestions [data-proposal]")).toHaveCount(2);
+      await expect(answerTurn.locator("h4").first()).toHaveText("First wording. · open");
+      const rows = staffThreads(session);
+      for (const suggestion of [first, second]) expect(rows.find((row) => row.handle === suggestion.thread)!.proposal!.conversation).toEqual({ thread, reply: answer.reply });
+      expect(rows.find((row) => row.handle === thread)!.replies.filter((reply) => reply.author === "archivist/claude")).toHaveLength(1);
+      expect(rows.find((row) => row.handle === thread)!.replies.find((reply) => reply.handle === answer.reply)!.inReplyTo?.value).toBe(inBranch ? root : undefined);
+      await answerTurn.locator(`[data-proposal="${first.thread}"] .zoom-decision-accept`).click();
+      await expect(answerTurn.locator(`[data-proposal="${first.thread}"]`)).toHaveAttribute("data-status", "accepted");
+      await answerTurn.locator(`[data-proposal="${second.thread}"] .zoom-decision-reject`).click();
+      await expect(answerTurn.locator(`[data-proposal="${second.thread}"]`)).toHaveAttribute("data-status", "rejected");
+      const later = await staffTool(session, "zettel_reply", { handle: thread, markdown: "Later **marked** reply", seat: "archivist/claude", ...(inBranch ? { replyTo: root } : {}) });
+      await expect(host.locator(`[data-handle="${later.reply}"] strong`)).toHaveText("marked");
+      expect(await group!.evaluate((node) => node.isConnected)).toBe(true);
+      expect(staffThreads(session).find((row) => row.handle === thread)!.replies.at(-1)!.handle).toBe(later.reply);
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}
+
+test("staff legacy note replies each retain their one-edit group; bad attachments write nothing", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-staff-legacy-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "First wording.\n\nSecond wording.");
+    const block = handleFor(session, "First wording.");
+    const thread = comment(session, block, "Review");
+    await staffTool(session, "zettel_suggest", { handle: block, text: "First improved wording.", thread, note: "First note", seat: "archivist/claude" });
+    await staffTool(session, "zettel_suggest", { handle: handleFor(session, "Second wording."), text: "Second improved wording.", thread, note: "Second note", seat: "archivist/claude" });
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+    await expect(page.locator(".zoom-suggestions")).toHaveCount(2);
+    await expect(page.locator(".zoom-suggestions h3")).toHaveText(["1 suggested edit", "1 suggested edit"]);
+    const answer = staffThreads(session).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
+    const other = comment(session, block, "A different conversation");
+    const args = { handle: block, text: "Different wording.", thread, attach: answer, seat: "archivist/claude" };
+    for (const extra of [{ attach: "reply=99999.Y2MvYm90" }, { thread: other }, { seat: session.seat }, { note: "a note" }, { replyTo: answer }]) {
+      const before = txnNames(session.rec);
+      await expect(staffTool(session, "zettel_suggest", { ...args, ...extra })).rejects.toThrow();
+      expect(txnNames(session.rec)).toEqual(before);
+    }
+    await staffTool(session, "zettel_retract", { handle: thread, reply: answer, seat: "archivist/claude" });
+    const before = txnNames(session.rec);
+    await expect(staffTool(session, "zettel_suggest", args)).rejects.toThrow();
+    expect(txnNames(session.rec)).toEqual(before);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

@@ -14,7 +14,7 @@ import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, buildRecordThread, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
   buildSuggestion, buildAccept, buildReject,
-  type Thread, type ReplyInputBlock, type RulingInput, type SuggestionHunk, imageMarkdown } from "@zettel/marginalia";
+  type Thread, type ReplyInputBlock, type RulingInput, type SuggestionHunk, type SuggestionConversation, imageMarkdown } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
 
@@ -1321,7 +1321,7 @@ export class Client {
   // write shape -- the `rule` precedent. `acceptProposal`/`rejectProposal` delete, so both pass
   // through `commit`'s liveness guard and refuse whole-write when the named atoms carry a holder
   // this seat cannot outrank (§3.4). `suggest` never deletes and can never be refused there.
-  suggest(from: number, to: number, newText: string, note: string | undefined, door: string, time?: number, conversation?: { thread: string; replyTo?: string }): { file: TxnFile; handle: string; hunks: SuggestionHunk[] } {
+  suggest(from: number, to: number, newText: string, note: string | undefined, door: string, time?: number, conversation?: SuggestionConversation): { file: TxnFile; handle: string; hunks: SuggestionHunk[] } {
     const { file, extra } = this.commit((doc, alloc) => {
       const r = buildSuggestion(doc, this.agent, alloc, from, to, newText, note, conversation);
       return { txn: r.txn, extra: { handle: r.handle, hunks: r.hunks } };

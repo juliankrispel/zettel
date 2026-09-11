@@ -452,3 +452,9 @@ test("the zoom page loads the shared selection toolbar stylesheet", () => {
   const html = readFileSync(resolve(HERE, "index.html"), "utf8");
   expect(html).toContain('<link rel="stylesheet" href="../toolbar.css">');
 });
+
+test("the zoom entry forwards working snapshots to the conversation and repaints", () => {
+  const main = stripped(resolve(HERE, "main.ts"));
+  expect(main).toMatch(/working: \(\) => working/);
+  expect(main).toMatch(/onWorking: \(claims\) => \{ working = claims; conversation.refresh\(\); \}/);
+});

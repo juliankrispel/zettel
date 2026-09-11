@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createEditor } from "@zettel/editor";
 import { applyOp, createAllocator, doc, marker, materialize, pid, text, spliceAt } from "@zettel/model";
-import { buildSuggestion, readThreads } from "@zettel/marginalia";
+import { buildComment, buildReplyRich, buildSuggestion, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { mountPassageHeader } from "../passage-header.ts";
 import { mountConversationPage } from "./mount.ts";
@@ -14,10 +14,11 @@ import { withZoomPage } from "../mount.ts";
 registerCommentIsland();
 const cleanup: (() => void)[] = [];
 afterEach(() => { cleanup.splice(0).forEach((fn) => fn()); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-const setup = (stamped = false) => {
+const setup = (stamped = false, grouped = false, legacy = false) => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([]))));
   const alloc = createAllocator(stamped ? "cc/decider" : "julian", 100);
-  let base = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "old wording"));
+  let base = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "old wording"),
+    ...(grouped ? [marker(pid("julian", 12), "paragraph"), text(pid("julian", 13), "another block")] : []));
   if (stamped) {
     const ids = Array.from({ length: 11 }, (_, i) => pid("julian", i + 1));
     base = applyOp(applyOp(base, { op: "splice", deleteIds: ids, livenessId: pid("julian", 50) }),
@@ -26,8 +27,19 @@ const setup = (stamped = false) => {
   const editorHost = document.body.appendChild(document.createElement("div"));
   const editor = createEditor({ agent: alloc.agent, alloc, doc: base,
     decorations: doc => [...decorationsFor(doc), ...suggestionDecorations(doc)] }).mount(editorHost);
-  const suggestion = buildSuggestion(editor.doc, editor.agent, alloc, 1, 12, "new wording");
+  let conversation: { thread: string; attach?: string } | undefined;
+  if (grouped) {
+    const thread = buildComment(editor.doc, editor.agent, alloc, 1, 12);
+    editor.dispatchRoot(thread.txn.ops);
+    if (!legacy) editor.dispatchRoot(buildReplyRich(editor.doc, editor.agent, alloc, thread.handle, [{ text: "One considered answer", spans: [] }]).ops);
+    conversation = { thread: thread.handle, ...(legacy ? {} : { attach: readThreads(editor.doc)[0]!.replies[0]!.handle }) };
+  }
+  const suggestion = buildSuggestion(editor.doc, editor.agent, alloc, 1, 12, "new wording", legacy ? "First note" : undefined, conversation);
   editor.dispatchRoot(suggestion.txn.ops);
+  if (grouped) {
+    const at = materialize(editor.doc).indexOf("another block");
+    editor.dispatchRoot(buildSuggestion(editor.doc, editor.agent, alloc, at, at + 13, "another wording", legacy ? "Second note" : undefined, conversation).txn.ops);
+  }
   const dispatch = vi.spyOn(editor, "dispatchRoot");
   const host = document.body.appendChild(document.createElement("div"));
   const header = mountPassageHeader(document.body.appendChild(document.createElement("div")));
@@ -48,8 +60,8 @@ const setup = (stamped = false) => {
     extraDecorations: () => [{ from: 1, to: 2, className: "existing" }] })(editor.doc, editorHost,
     { onCommit: () => {}, onPassageArrival: () => {}, onRefusal });
   cleanup.push(() => { zoom.destroy(); page.destroy(); header.destroy(); editor.destroy(); });
-  page.show(suggestion.handle);
-  return { editor, editorHost, host, dispatch, onRefusal, go, suggestion, alloc, createMount };
+  page.show(conversation?.thread ?? suggestion.handle);
+  return { editor, editorHost, host, dispatch, onRefusal, go, suggestion, alloc, createMount, page, conversation };
 };
 
 test("pending wording has a quoted diff and Accept/Reject; Accept applies it and collapses the decision", () => {
@@ -143,4 +155,58 @@ test("the zoom mount installs owned insertion hiding alongside existing decorati
     { from: 1, to: 2, className: "existing" }, ...suggestionDecorations(editor.doc),
   ]);
   expect(suggestionDecorations(editor.doc)).not.toHaveLength(0);
+});
+
+test("two attached edits render one stable group with block labels and independent Accept/Reject", () => {
+  const { editor, host, dispatch, page, conversation } = setup(false, true);
+  const turn = host.querySelector(".zoom-turn")!;
+  const body = turn.querySelector(".zoom-turn-body")!;
+  const group = turn.querySelector(".zoom-suggestions")!;
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(1);
+  expect(host.querySelectorAll(".zoom-suggestions")).toHaveLength(1);
+  expect(group.querySelector("h3")?.textContent).toBe("2 suggested edits");
+  const rows = [...group.querySelectorAll<HTMLElement>("[data-proposal]")];
+  expect(rows).toHaveLength(2);
+  expect(rows.map((row) => row.querySelector("h4")!.textContent)).toEqual(["old wording · open", "another block · open"]);
+  const reject = rows[1]!.querySelector<HTMLButtonElement>(".zoom-decision-reject")!;
+  reject.focus();
+  page.refresh();
+  expect(host.querySelector(".zoom-turn")).toBe(turn);
+  expect(turn.querySelector(".zoom-turn-body")).toBe(body);
+  expect(turn.querySelector(".zoom-suggestions")).toBe(group);
+  expect(group.querySelectorAll("[data-proposal]")[1]).toBe(rows[1]);
+  expect(document.activeElement).toBe(reject);
+  rows[0]!.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
+  expect(group.querySelectorAll("[data-proposal]")[1]).toBe(rows[1]);
+  expect(document.activeElement).toBe(reject);
+  expect(group.querySelector('[data-status="accepted"]')).not.toBeNull();
+  reject.click();
+  expect(group.querySelector('[data-status="rejected"]')).not.toBeNull();
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  expect(materialize(editor.doc).slice(1)).toBe("new wording another block");
+  const peer = createAllocator("archivist/claude");
+  editor.dispatchRoot(buildReplyRich(editor.doc, peer.agent, peer, conversation!.thread, [{ text: "Landed", spans: [] }]).ops);
+  page.refresh();
+  expect(host.querySelector(".zoom-turn")).toBe(turn);
+  expect(turn.querySelector(".zoom-suggestions")).toBe(group);
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(2);
+  expect(host.querySelector('.zoom-turn[data-arrived]')?.textContent).toContain("Landed");
+});
+
+
+test("legacy suggestion notes each render their own one-row group", () => {
+  const { host } = setup(false, true, true);
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(2);
+  expect([...host.querySelectorAll(".zoom-suggestions h3")].map((title) => title.textContent)).toEqual(["1 suggested edit", "1 suggested edit"]);
+  expect([...host.querySelectorAll(".zoom-suggestions")].map((group) => group.querySelectorAll("[data-proposal]").length)).toEqual([1, 1]);
+});
+
+
+test("an answer's suggestion group also renders on the branch page", () => {
+  const { host, page, conversation } = setup(false, true);
+  page.showTurn(conversation!.attach!);
+  expect(host.querySelectorAll(".zoom-suggestions")).toHaveLength(1);
+  expect(host.querySelectorAll("[data-head] [data-proposal]")).toHaveLength(2);
+  host.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
+  expect(host.querySelector('[data-head] [data-status="accepted"]')).not.toBeNull();
 });
