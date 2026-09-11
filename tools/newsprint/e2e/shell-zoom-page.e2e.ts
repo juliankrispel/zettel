@@ -1,3 +1,4 @@
+import { DOCUMENT_FEATURES } from "../web/surfaces.ts";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { startSession, txnNames, zettel, type Session } from "./harness.ts";
@@ -435,7 +436,7 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
     const float = page.locator(".zoom-float");
     await expect(float).toBeVisible();
     await expect(float.locator("button"))
-      .toHaveCount(5);
+      .toHaveCount(1 + DOCUMENT_FEATURES.blocks.size + DOCUMENT_FEATURES.marks.size + 2);
     await page.screenshot({ path: info.outputPath("zoom-selection-float.png") });
 
     await page.locator(".zoom-float-ask").click();
@@ -2164,7 +2165,7 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await zoomReady(page, session);
     await selectPhrase(page, "old wording");
     const float = page.locator(".zoom-float");
-    await expect(float.locator("button")).toHaveCount(5);
+    await expect(float.locator("button")).toHaveCount(1 + DOCUMENT_FEATURES.blocks.size + DOCUMENT_FEATURES.marks.size + 2);
     await page.getByRole("button", { name: "Suggest a wording", exact: true }).click();
     const field = page.getByRole("textbox", { name: "Replacement wording" });
     await expect(field).toHaveValue("old wording");
@@ -2913,3 +2914,66 @@ test("reading polish: computed book type, spacing, markers and one ground in eve
   await dot.focus();
   await expect(dot).toHaveCSS("outline-style", "solid");
 });
+
+
+const documentBlockLabels = {
+  heading: "Heading 1", "heading-2": "Heading 2", "heading-3": "Heading 3",
+  list: "Bulleted list", "ordered-list": "Numbered list", "todo-list": "Todo list",
+  blockquote: "Blockquote", "code-block": "Code block", details: "Collapse selection",
+};
+const documentMarkLabels = {
+  bold: "Bold", italic: "Italic", underline: "Underline", strikethrough: "Strikethrough",
+  code: "Inline code", link: "Edit link",
+};
+
+test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Suggest", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-document-toolbar-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "A passage with every document tool.");
+    await zoomReady(page, session);
+    await selectPhrase(page, "every document tool");
+    const float = page.locator(".zoom-float");
+    await expect(float).toHaveCount(1);
+    await expect(page.getByRole("toolbar", { name: "Selection tools" })).toHaveCount(1);
+    await expect(float.locator(".floating-toolbar.is-open")).toHaveCount(1);
+    const expected = ["Paragraph", ...[...DOCUMENT_FEATURES.blocks].map(k => documentBlockLabels[k]),
+      ...[...DOCUMENT_FEATURES.marks].map(k => documentMarkLabels[k]), "Ask about this passage", "Suggest a wording"];
+    expect(await float.locator("button").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")).sort()))
+      .toEqual(expected.sort());
+    await float.getByRole("button", { name: "Underline", exact: true }).click();
+    await expect(page.locator("#editor u")).toHaveText("every document tool");
+    await page.keyboard.press("Escape");
+    await expect(float).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+for (const [trigger, selector] of [
+  ["- ", "ul li"], ["1. ", "ol li"], ["> ", "blockquote"],
+  ["# ", "h1"], ["## ", "h2"], ["### ", "h3"], ["```", "pre"],
+  ["[ ] ", 'li:has(input[type="checkbox"])'],
+] as const) {
+  test(`document Markdown ${JSON.stringify(trigger)} transforms and survives reload`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-document-markdown-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      append(session, "A paragraph before the new block.");
+      await zoomReady(page, session);
+      const host = page.locator("#editor");
+      await selectPhrase(page, "A paragraph before the new block.");
+      await host.press("ArrowRight");
+      await host.press("Enter");
+      await page.keyboard.type(trigger, { delay: 20 });
+      if (trigger === "```") await host.press("Enter");
+      await page.keyboard.type("kept document wording");
+      await expect(host.locator(selector).last()).toContainText("kept document wording");
+      // Poll the durable record for the LAST typing burst, not merely the rule's earlier txn.
+      await expect.poll(() => zettel(["read", session.rec], session.home).stdout)
+        .toContain("kept document wording");
+      await page.reload();
+      await expect(host.locator(selector).last()).toContainText("kept document wording");
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}
