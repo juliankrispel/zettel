@@ -25,6 +25,8 @@ import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
 import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
+import { mountQuickFind } from "./find.ts";
+import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
 import { mountDesktopTitlebar } from "../desktop-host.ts";
 
@@ -182,6 +184,40 @@ export const withZoomPage = (
     origin: win.location.origin,
     win,
     openRecord: (name) => opts.openRecord?.(name),
+  });
+
+  // ⌘P. Mounted here with the rest of the page's chrome because everything it offers is already
+  // held here: the sidebar's rows, the open record's client, and the editor host this closure
+  // rebinds on every record swap. It fetches nothing of its own.
+  const quickFind = mountQuickFind({
+    host: pageDoc.getElementById("zoom-find")!,
+    win,
+    candidates: () => findCandidates({
+      documents: sidebar.rows(),
+      record: name,
+      title: sidebar.rows().find((row) => row.current)?.title ?? name,
+      doc: currentClient?.doc ?? null,
+      editor: pageDoc.getElementById("editor"),
+      self: opts.seat,
+    }),
+    go: (row) => {
+      if (row.kind === "record") { opts.openRecord?.(row.key); return; }
+      if (row.kind === "conversation") { opts.go({ kind: "conversation", handle: row.key }); return; }
+      if (row.kind === "staff") {
+        win.location.href = `/.staff/staff.html?${new URLSearchParams({
+          as: opts.seat, view: "zoom", ...(name === null ? {} : { record: name }),
+        })}`;
+        return;
+      }
+      // A PASSAGE GOES TO THE PROSE, NOT TO LEVEL 1. Level 1 exists to choose among the
+      // conversations ON a passage (`levelForPassage`), and most passages have none -- landing a
+      // reader on an empty chooser is not what "where was that paragraph" asked for. So this
+      // returns to the document and brings the paragraph to the middle of the screen, which is
+      // the thing they were looking at when they lost it.
+      opts.go({ kind: "document" });
+      const block = pageDoc.querySelector<HTMLElement>(`#editor [data-z="${CSS.escape(row.key)}"]`);
+      block?.scrollIntoView({ block: "center" });
+    },
   });
 
   const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
@@ -464,6 +500,7 @@ export const withZoomPage = (
       // tears its whole host down with `host.replaceChildren()`. Sidebar must get its own teardown
       // done against that node before topbar clears it out from under it; reversing this pairs a
       // node topbar has already discarded with a destroy that still expects to find it.
+      quickFind.destroy();
       sidebar.destroy();
       back.destroy();
       foot.destroy();

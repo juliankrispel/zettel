@@ -18,6 +18,14 @@ import { initialOf } from "../../mention-menu.ts";
 export interface Sidebar {
   /** Refresh the current record’s outline from the live editor. */
   render(): void;
+  /**
+   * The record rows this pane last drew, in activity order.
+   *
+   * READ, NEVER RE-FETCHED. The quick finder needs exactly this list and nothing more; asking the
+   * server again would put two answers to "what is on this host" on screen at once, one of them a
+   * few hundred milliseconds staler than the pane behind the sheet.
+   */
+  rows(): readonly DocumentRow[];
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
@@ -160,6 +168,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   void paintDocuments();
 
   return {
+    rows: () => rows,
     render: () => { if (!destroyed) paintOutline(); },
     setRecord: (name) => {
       record = name;
