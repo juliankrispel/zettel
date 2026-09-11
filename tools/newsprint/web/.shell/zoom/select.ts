@@ -104,6 +104,22 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     for (const item of [rule, ask, suggest]) item.hidden = false;
   };
 
+  // A CARET CAN SIT WHERE THE MODEL HAS NO BLOCK. `activeMarks` maps the DOM selection through
+  // view-dom, which throws "no block for DOM node" for a node outside the map -- a task list's
+  // checkbox (`contenteditable="false"`) is one, and typing "[ ] " in the document threw on every
+  // selectionchange: 97 console errors in one scene. An unreadable selection carries no marks.
+  const marksNow = (): Record<string, unknown> => {
+    try { return opts.editor()?.activeMarks() ?? {}; } catch { return {}; }
+  };
+
+  // WHAT ESCAPE DISMISSED STAYS DISMISSED until the selection itself changes. `hide()` alone was
+  // undone by the next `selectionchange`, which still saw the same live selection and re-showed
+  // the float -- Escape looked like it did nothing (W9 §dismissible).
+  let dismissed: { startContainer: Node; startOffset: number; endContainer: Node; endOffset: number } | null = null;
+  const sameAsDismissed = (live: Range): boolean => dismissed !== null
+    && dismissed.startContainer === live.startContainer && dismissed.startOffset === live.startOffset
+    && dismissed.endContainer === live.endContainer && dismissed.endOffset === live.endOffset;
+
   const hide = (): boolean => {
     if (bar.hidden) return false;
     bar.hidden = true;
@@ -145,7 +161,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     render(h(FloatingToolbar, {
       open: true, linkOpen, linkValue, linkPreview: false, linkHref: null,
       placement: { left: 0, top: 0, side: "above" },
-      features: DOCUMENT_FEATURES, active: opts.editor()?.activeMarks() ?? {},
+      features: DOCUMENT_FEATURES, active: marksNow(),
       actionsOnly: proposalRange !== null,
       onFormat: (type) => format(editor => editor.setBlockType(type))(),
       onTodoList: format(editor => editor.todoList()),
@@ -159,7 +175,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       onInlineCode: format(editor => editor.code()),
       onComment: () => ask.click(),
       onOpenLink: () => {
-        linkValue = String(opts.editor()?.activeMarks().link ?? "");
+        linkValue = String(marksNow().link ?? "");
         linkOpen = true;
         place();
       },
@@ -244,6 +260,8 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     // float (a peer's edit arriving, a resize) and a stale rect points at where the passage used
     // to be. A range with no box is also the signal that the text is gone or hidden -- the same
     // test `floating-toolbar.tsx`'s `liveAnchor` makes before it hides.
+    if (live !== null && sameAsDismissed(live)) return;   // Escape dismissed exactly this selection
+    if (live === null || !sameAsDismissed(live)) dismissed = null;
     const rect = live?.getBoundingClientRect();
     if (!floatShouldShow({
       collapsed: proposalRange === null && !linkOpen && collapsed,
@@ -300,7 +318,14 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       return;
     }
     if (linkOpen) { closeLink(); event.preventDefault(); return; }
-    if (hide()) event.preventDefault();
+    const live = range ?? (win.getSelection()?.rangeCount ? win.getSelection()!.getRangeAt(0) : null);
+    if (hide()) {
+      dismissed = live === null ? null : {
+        startContainer: live.startContainer, startOffset: live.startOffset,
+        endContainer: live.endContainer, endOffset: live.endOffset,
+      };
+      event.preventDefault();
+    }
   };
 
   const onSelectionChange = (): void => {

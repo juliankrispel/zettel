@@ -1355,6 +1355,12 @@ export const mount = (
         Array.from(anchor.children).some(
           (child) => child.tagName === "INPUT" && child.getAttribute("data-z-task-checkbox") === "true",
         )
+        // ...AND THE MAP KNOWS THIS ITEM. `domPointToOffset` throws for a node the map has not
+        // got (a list item this render has just created, before the map is rebuilt), and this
+        // runs inside a document-level selectionchange listener: typing "[ ] " in the reading
+        // page's document threw on every keystroke (87 console errors in one scene) with nothing
+        // to catch it. An unmappable caret simply is not a task boundary to normalise.
+        && map.blocks.has(anchor)
       ) {
         const offset = domPointToOffset(ctx.getDoc(), map, anchor, 0);
         normalizingTaskBoundary = true;

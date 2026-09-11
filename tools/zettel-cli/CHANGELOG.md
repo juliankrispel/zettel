@@ -16,6 +16,10 @@ now does what its help already said — visible bug fixes included. When in doub
   mark and block control, alongside Ask and Suggest in the same float.
 - Document Markdown shortcuts now transform lists, tasks, quotes, headings and code blocks
   through the shared input rules. The reply composer and classic page retain their existing tools.
+- Typing a task item (`[ ] `) in a document no longer throws on every keystroke: the caret
+  normalisation for a task checkbox now skips a list item the render has not mapped yet.
+- Escape dismisses the document's selection tools and they stay dismissed until the selection
+  changes.
 
 ## 0.114.2
 
