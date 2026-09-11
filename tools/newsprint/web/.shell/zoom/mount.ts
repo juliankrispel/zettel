@@ -155,7 +155,6 @@ export const withZoomPage = (
   const topbar = mountTopBar({
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
-    followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
     // FIX 4b: the SAME route every other zoom-in call already takes (`opts.go`, `main.ts`'s
     // `router.go`), not a second path invented for the crumb -- `up()` would also reach Level 0
     // from here today, but only because nothing between here and the document is real yet; `go`
@@ -200,6 +199,15 @@ export const withZoomPage = (
   syncNav();
   const navObserver = new MutationObserver(syncNav);
   navObserver.observe(sidebarHost, { attributes: true, attributeFilter: ["hidden"] });
+  // THE SIDEBAR SLIDES WHEN THE READER TOGGLES IT, NOT WHEN THE PAGE LOADS. The slide's transitions
+  // live under `body[data-nav-motion]`, set only after the initial state has painted: without it
+  // every load animated the frame's margin from 0 to 260px -- the whole page slid in from the left,
+  // and anything measured in the first quarter second (the passage window, above all) measured a
+  // page in motion.
+  const motionWindow = pageDoc.defaultView;
+  let motionFrame = motionWindow?.requestAnimationFrame(() => {
+    motionFrame = motionWindow.requestAnimationFrame(() => { pageDoc.body.dataset["navMotion"] = ""; });
+  });
 
   let present: readonly PresenceSeat[] = [];
   let name = "";
@@ -238,7 +246,6 @@ export const withZoomPage = (
     const doc: Doc = editor.doc;
     topbar.render({
       title: name,
-      libraryHref: "/",
       present,
       self: opts.seat,
       owed: owedState(doc, opts.seat),
@@ -306,6 +313,7 @@ export const withZoomPage = (
    * conversation page reads the same doc/files this repaint derived its own state from.
    */
   const committed = (): void => {
+    sidebar.render();
     repaint();
     opts.onCommit?.();
   };
@@ -418,6 +426,8 @@ export const withZoomPage = (
     decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
       navObserver.disconnect();
+      if (motionFrame !== undefined) motionWindow?.cancelAnimationFrame(motionFrame);
+      delete pageDoc.body.dataset["navMotion"];
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click
       // listener from `#zoom-nav-toggle` -- a node topbar created and owns -- and `topbar.destroy()`
       // tears its whole host down with `host.replaceChildren()`. Sidebar must get its own teardown

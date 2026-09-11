@@ -160,3 +160,37 @@ test("an inline record link resolves on the zoom page, and takes the same forwar
     await expect(page.locator("#editor")).toContainText("Different incoming ink");
   } finally { await session.stop(); }
 });
+
+test("nested outline: live headings, levels, navigation and record expansion", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-nested-outline-", seat: "agent" });
+  try {
+    const other = join(session.home, "other.zettel");
+    for (const args of [
+      ["init", other, "--agent", session.seat],
+      ["append", "--agent", session.seat, other, "# Other record\n\n## Other section"],
+      ["append", "--agent", session.seat, session.rec, "# First record\n\n## Second level\n\n### Third level"],
+    ]) { const run = zettel(args, session.home); expect(run.status, run.stderr || run.stdout).toBe(0); }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("newsprint:sidebar-tab", "outline"));
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
+    await expect(page.locator("#editor")).toContainText("Third level");
+    await expect(page.locator('#zoom-sidebar [role="tab"], #zoom-sidebar [role="tablist"], #zoom-sidebar [role="tabpanel"]')).toHaveCount(0);
+    const current = page.locator('.zoom-doc-entry:has(.zoom-doc-row[aria-current="page"])');
+    await expect(current.locator(".zoom-outline-row")).toHaveText(["§01 First record", "Second level", "Third level"]);
+    expect(await current.locator(".zoom-outline-row").evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset["level"]))).toEqual(["1", "2", "3"]);
+    const indents = await current.locator(".zoom-outline-row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().x + parseFloat(getComputedStyle(r).paddingLeft)));
+    expect(indents[1]!).toBeGreaterThan(indents[0]!);
+    expect(indents[2]!).toBeGreaterThan(indents[1]!);
+    await expect(page.locator('.zoom-doc-entry:not(:has([aria-current="page"])) .zoom-outline-row')).toHaveCount(0);
+    const added = zettel(["--agent", session.seat, "append", session.rec, "## Live section"], session.home);
+    expect(added.status, added.stderr || added.stdout).toBe(0);
+    await expect(current.locator(".zoom-outline-row")).toHaveText(["§01 First record", "Second level", "Third level", "Live section"]);
+    await current.locator(".zoom-outline-row", { hasText: "Live section" }).click();
+    await expect(page.locator("#editor h2", { hasText: "Live section" })).toBeInViewport();
+    await page.locator(".zoom-doc-row", { hasText: "Other record" }).click();
+    await expect(current.locator(".zoom-doc-row")).toHaveText("Other record");
+    await expect(current.locator(".zoom-outline-row")).toHaveText(["§01 Other record", "Other section"]);
+    await expect(page.locator('.zoom-doc-entry:not(:has([aria-current="page"])) .zoom-outline-row')).toHaveCount(0);
+  } finally { await session.stop(); }
+});

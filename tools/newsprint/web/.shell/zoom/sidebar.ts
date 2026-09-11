@@ -1,4 +1,4 @@
-// The sidebar shell: the toggle, the two tabs, the two views, and the settings foot.
+// The sidebar: records, the current record’s nested outline, and the settings foot.
 //
 // FURNITURE, NOT A LEVEL. The page already runs a two-party Escape handshake -- a selection
 // float listens in the capture phase and calls preventDefault(), and a level router listens in
@@ -6,18 +6,9 @@
 // here would break that silently, the same way a listener-order bug did in Z1. Collapse is
 // reached by clicking the toggle button, full stop -- THIS MODULE BINDS NO KEYDOWN LISTENER.
 //
-// ONE BODY, ONE ACTIVE VIEW. The prose spec calls for a single `.zoom-sidebar-body` holding
-// "the active view", not two containers toggled by visibility -- so switching tabs repaints the
-// body in place, synchronously for the outline (contentsEntries is a DOM walk, not a fetch) and
-// asynchronously for documents (which waits on the network, and must still never render an error
-// sentence -- both fetches carry an `error` field rather than throwing, and this module never
-// reads it).
-
-import { documentRows, renderDocuments } from "./documents-view.ts";
+import { documentRows, renderDocuments, type DocumentRow } from "./documents-view.ts";
 import { renderOutline } from "./outline-view.ts";
-import {
-  readSidebarOpen, readSidebarTab, type SidebarTab, writeSidebarOpen, writeSidebarTab,
-} from "./sidebar-state.ts";
+import { readSidebarOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
 import { fetchDocuments } from "../../documents.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
@@ -25,12 +16,7 @@ import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
 
 export interface Sidebar {
-  /**
-   * Repaint the ACTIVE view from current data -- not both. The inactive view has nothing that
-   * can go stale: the outline is derived synchronously from the live editor at paint time
-   * (never cached), and the documents list is re-fetched on its own next activation, so there is
-   * no snapshot sitting in an inactive tab for this call to refresh.
-   */
+  /** Refresh the current record’s outline from the live editor. */
   render(): void;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
@@ -55,7 +41,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   const doc = host.ownerDocument;
 
   let open = readSidebarOpen(win.localStorage, win.innerWidth);
-  let tab: SidebarTab = readSidebarTab(win.localStorage);
+  let rows: readonly DocumentRow[] = [];
   let record: string | null = null;
   // THE APP'S OWN CONVENTION, NOT A GUESS. index.html and main.ts both dereference `#editor` by
   // this fixed id (main.ts:29); it is the one editor host this page ever mounts. `setEditor`
@@ -70,37 +56,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     return node;
   };
 
-  // -- Tabs --------------------------------------------------------------------------------
-
-  const tablist = el("div", "zoom-sidebar-tabs");
-  tablist.setAttribute("role", "tablist");
-
-  // ONE BODY, ONE PANEL. Both tabs `aria-controls` the same `.zoom-sidebar-body` -- the module
-  // comment above explains why there is exactly one body element rather than two panels toggled
-  // by visibility, and that is exactly what a screen reader needs told: `role="tab"` with no
-  // `aria-controls` names a control that controls nothing a reader can find.
   const body = el("div", "zoom-sidebar-body");
   body.id = "zoom-sidebar-body";
-  body.setAttribute("role", "tabpanel");
-
-  const docsTab = el("button", "zoom-sidebar-tab");
-  docsTab.type = "button";
-  docsTab.setAttribute("role", "tab");
-  docsTab.setAttribute("aria-controls", body.id);
-  docsTab.textContent = "Documents";
-
-  const outlineTab = el("button", "zoom-sidebar-tab");
-  outlineTab.type = "button";
-  outlineTab.setAttribute("role", "tab");
-  outlineTab.setAttribute("aria-controls", body.id);
-  outlineTab.textContent = "Outline";
-
-  tablist.append(docsTab, outlineTab);
-
-  const applyTabSelection = (): void => {
-    docsTab.setAttribute("aria-selected", tab === "documents" ? "true" : "false");
-    outlineTab.setAttribute("aria-selected", tab === "outline" ? "true" : "false");
-  };
 
   // -- Foot: theme control, seat, Staff -----------------------------------------------------
 
@@ -146,12 +103,15 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   foot.append(themeHost, seatEl, staff);
 
-  host.replaceChildren(tablist, body, foot);
+  host.replaceChildren(body, foot);
 
   // -- Toggle --------------------------------------------------------------------------------
 
   const applyOpen = (): void => {
+    if (!open && host.contains(doc.activeElement)) toggleButton.focus();
     host.hidden = !open;
+    host.inert = !open;
+    host.setAttribute("aria-hidden", String(!open));
     toggleButton.setAttribute("aria-expanded", open ? "true" : "false");
   };
 
@@ -169,13 +129,20 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   // -- Views -----------------------------------------------------------------------------------
 
-  const paintOutline = (): void => {
-    // SPEC §8: re-derived on every call, never snapshotted -- `contentsEntries` walks the live
-    // editor DOM each time, so a heading typed between two `render()` calls is picked up here.
-    const entries = editorHost === null ? [] : contentsEntries(editorHost);
-    renderOutline(body, entries, null, (key) => {
+  const outline = () => ({
+    entries: editorHost === null ? [] : contentsEntries(editorHost),
+    onOpen: (key: string) => {
       editorHost?.querySelector<HTMLElement>(`[data-z="${key}"]`)?.scrollIntoView({ block: "start" });
-    });
+    },
+  });
+  const paintOutline = (): void => {
+    const nested = body.querySelector<HTMLElement>(".zoom-doc-outline");
+    if (nested === null) return;
+    const { entries, onOpen } = outline();
+    renderOutline(nested, entries, null, onOpen);
+  };
+  const paintRows = (): void => {
+    renderDocuments(body, rows.map((row) => ({ ...row, current: row.name === record })), openRecord, outline());
   };
 
   const paintDocuments = async (): Promise<void> => {
@@ -186,48 +153,28 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       fetchDocuments(origin, doFetch),
       fetchShelfState(origin, seat, doFetch),
     ]);
-    if (destroyed || tab !== "documents") return;
-    const rows = documentRows(docsAnswer.docs, statesAnswer.states, record);
-    renderDocuments(body, rows, openRecord);
+    if (destroyed) return;
+    rows = documentRows(docsAnswer.docs, statesAnswer.states, record);
+    paintRows();
   };
 
-  const paintActive = (): void => {
-    if (tab === "documents") void paintDocuments();
-    else paintOutline();
-  };
-
-  const selectTab = (next: SidebarTab): void => {
-    if (tab === next) return;
-    tab = next;
-    writeSidebarTab(win.localStorage, tab);
-    applyTabSelection();
-    paintActive();
-  };
-  const onDocsTab = (): void => selectTab("documents");
-  const onOutlineTab = (): void => selectTab("outline");
-  docsTab.addEventListener("click", onDocsTab);
-  outlineTab.addEventListener("click", onOutlineTab);
-
-  applyTabSelection();
-  paintActive();
+  void paintDocuments();
 
   return {
-    render: () => { if (!destroyed) paintActive(); },
+    render: () => { if (!destroyed) paintOutline(); },
     setRecord: (name) => {
       record = name;
-      if (!destroyed) paintActive();
+      if (!destroyed) { paintRows(); void paintDocuments(); }
     },
     setEditor: (nextHost) => {
       editorHost = nextHost;
-      if (!destroyed) paintActive();
+      if (!destroyed) paintOutline();
     },
     isOpen: () => open,
     toggle: () => setOpen(!open),
     destroy: () => {
       destroyed = true;
       toggleButton.removeEventListener("click", onToggle);
-      docsTab.removeEventListener("click", onDocsTab);
-      outlineTab.removeEventListener("click", onOutlineTab);
       // NO theme?.destroy() HERE. This module never installs a controller of its own (see the
       // ADOPTED comment above) -- boot's is the only one, and boot owns its lifecycle, not a
       // sidebar that merely borrowed its node for layout.

@@ -10,12 +10,15 @@ test("a row per heading, at its nesting, with the ordinal when there is one", ()
   renderOutline(host, [
     entry({ key: "a", level: 1, title: "The Margin", ordinal: 1 }),
     entry({ key: "b", level: 2, title: "The one house rule" }),
+    entry({ key: "c", level: 3, title: "The detail" }),
   ], null, () => {});
 
   const rows = [...host.querySelectorAll<HTMLElement>(".zoom-outline-row")];
-  expect(rows).toHaveLength(2);
+  expect(rows).toHaveLength(3);
   expect(rows[0]!.dataset["level"]).toBe("1");
   expect(rows[1]!.dataset["level"]).toBe("2");
+  expect(rows[2]!.dataset["level"]).toBe("3");
+  expect(rows[2]!.textContent).toBe("The detail");
   expect(rows[0]!.textContent).toBe("§01 The Margin");
   expect(rows[1]!.textContent).toBe("The one house rule");
 });

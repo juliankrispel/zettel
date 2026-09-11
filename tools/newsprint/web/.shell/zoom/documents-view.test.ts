@@ -77,3 +77,27 @@ test("the dot is the only thing that says owed — no counts", () => {
   renderDocuments(host, [{ name: "margin", title: "margin", owed: true, current: false }], () => {});
   expect(host.textContent).toBe("margin");
 });
+
+test("only the current record contains an outline; moving it preserves record dots and heading actions", () => {
+  const host = document.createElement("div");
+  const headings: string[] = [];
+  const records: string[] = [];
+  const outline = {
+    entries: [{ key: "heading", level: 1 as const, title: "Heading", threads: 0, waiting: false }],
+    onOpen: (key: string) => headings.push(key),
+  };
+  for (const current of ["margin", "insulin"]) {
+    const rows = documentRows([doc("margin"), doc("insulin")], [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "nik", others: 0 } }], current);
+    renderDocuments(host, rows, (name) => records.push(name), outline);
+    const entries = [...host.querySelectorAll(".zoom-doc-entry")];
+    expect(entries).toHaveLength(2);
+    const expanded = host.querySelector('.zoom-doc-row[aria-current="page"]')!.parentElement!;
+    expect(expanded.querySelector("nav")?.getAttribute("aria-label")).toBe(`Outline for ${current}`);
+    expect(expanded.querySelectorAll(".zoom-outline-row")).toHaveLength(1);
+    expect(entries.filter((entry) => entry !== expanded).every((entry) => !entry.querySelector(".zoom-outline-row"))).toBe(true);
+    expect(host.querySelectorAll(".zoom-doc-dot")).toHaveLength(1);
+    expanded.querySelector<HTMLButtonElement>(".zoom-outline-row")!.click();
+  }
+  expect(headings).toEqual(["heading", "heading"]);
+  expect(records).toEqual([]);
+});
