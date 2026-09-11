@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -230,3 +230,46 @@ test("replaceBlockText emits separate hunks so unchanged middle spans keep autho
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("revise refuses a pasted list marker as incompatible structure, without writing", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-pasted-marker-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "- It rises after meals."]);
+    const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "- It rises after meals.");
+    const before = txnCount(dir);
+    assert.throws(() => zettel(root, ["revise", dir, handle, "  - Insulin release increases after meals."]), /list cannot contain list/);
+    assert.equal(txnCount(dir), before);
+    assert.equal(handleBeside(zettel(root, ["read", dir, "--handles"]), "- It rises after meals."), handle);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+for (const batch of [false, true]) {
+  test(`revise ${batch ? "batch" : "flags"} refuses a pasted list marker without writing`, () => {
+    const root = mkdtempSync(join(tmpdir(), "zettel-revise-text-marker-"));
+    const dir = join(root, "record.zettel");
+    try {
+      zettel(root, ["init", dir]);
+      zettel(root, ["append", dir, "- It rises after meals."]);
+      const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "- It rises after meals.");
+      const reading = JSON.parse(zettel(root, ["read", dir, "--handles", "--json"]).split("\n")[0]!).reading as string;
+      const before = txnCount(dir);
+      const proposed = "  - Insulin release increases after meals.";
+      const batchFile = join(root, "batch.json");
+      if (batch) writeFileSync(batchFile, JSON.stringify([{ block: handle, old: "It rises after meals.", new: proposed }]));
+      const args = batch
+        ? ["revise", "--reading", reading, "--batch", batchFile, dir]
+        : ["revise", "--reading", reading, "--old", "It rises after meals.", "--new", proposed, dir, handle];
+      try {
+        assert.throws(() => zettel(root, args), /list-item.*Pass the text only/);
+      } finally {
+        assert.equal(txnCount(dir), before);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

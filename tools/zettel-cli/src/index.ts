@@ -14,7 +14,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client, classifyRecord, noKeyToReadSentence, emptyMarkdownRefusal } from "@zettel/collaboration";
 import { type TxnFile } from "@zettel/collaboration";
-import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
+import { readThreads, seatsInDoc, mentionedSeats, refuseBlockTextMarker } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import { readSessions } from "./sessions-state.ts";
@@ -681,6 +681,7 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
         return quotedTarget(reading, block, opts.oldText);
       })();
 
+  refuseBlockTextMarker(target.reading.doc, target.from, opts.newText, "revise");
   const client = new Client(seat, baseJson, txns);
   if (opts.requireFresh) {
     const agents = touchingAgents(txns, target, client.doc);
@@ -785,6 +786,7 @@ const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
       // Unchanged (old === new) or "the exact same diff already landed in a later transaction"
       // (alreadyApplied's txn-history check -- e.g. an identical batch re-run): both are real
       // evidence that nothing is left to write, so the entry is dropped rather than refused.
+      refuseBlockTextMarker(target.reading.doc, target.from, entry.new, "revise");
       if (target.oldText === entry.new || alreadyApplied(txns, target, entry.new)) {
         dropped.push(n);
         return;

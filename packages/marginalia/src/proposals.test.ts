@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import {
-  apply, arrayStore, createAllocator, marker, text, tx, spliceAt, materialize, isDeleted, authorOf, deleterOf,
+  addMark, apply, arrayStore, createAllocator, marker, text, tx, spliceAt, materialize, isDeleted, authorOf, deleterOf,
   positionIdAt, attributesAt, type Doc, type PositionId, type Allocator,
 } from "@zettel/model";
 import { registerCommentIsland, type CommentProps } from "@zettel/island-comment";
@@ -247,4 +247,16 @@ test("clean versions isolate overlapping proposals and preserve human text insid
     expect(versions.proposed).toContain("HUMAN");
     expect(proposalInsertions(current, threads).some((s) => s.from <= at && s.to > at)).toBe(false);
   }
+});
+
+test("suggest refuses a rendered marker before allocating, using the effective block kind", () => {
+  const { doc, alloc, from, to } = seed();
+  const converted = apply(doc, tx({ agent: "julian", origin: "test" }, addMark(doc, 0, 1, "blockType", alloc.alloc(1)[0]!, "list-item")));
+  const neverAllocate: Allocator = { ...allocFor("cc/bot"), alloc: () => { throw new Error("must not mint"); } };
+  expect(() => buildSuggestion(converted, "cc/bot", neverAllocate, from, to, "  - new words"))
+    .toThrow(/list-item.*Pass the text only/);
+  expect(() => suggest(converted, from, to, "new words")).not.toThrow();
+  // Punctuation in plain prose, and a negative number in a list, are not rendered markers.
+  expect(() => suggest(doc, from, to, "- literal prose")).not.toThrow();
+  expect(() => suggest(converted, from, to, "-5 degrees")).not.toThrow();
 });

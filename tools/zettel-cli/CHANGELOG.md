@@ -20,6 +20,13 @@ now does what its help already said — visible bug fixes included. When in doub
 - The pinned passage in a conversation now follows the page when the sidebar opens or closes.
   Before, it stayed where it was and ended up 130px away from its conversation.
 
+## 0.110.0
+
+- Suggestions now mark whole words, leaving unchanged words unmarked, in MCP and the browser.
+- Suggestions refuse pasted list, ordered-list, task, heading, and quote markers before writing;
+  pass the block's text only, without the Markdown marker shown by `read`. The raw-text
+  `revise --new` and `revise --batch` doors enforce the same refusal.
+
 ## 0.109.1
 
 - Reading-page conversations now update turns in place when replies arrive, preserving existing

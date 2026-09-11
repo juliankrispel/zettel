@@ -56,3 +56,22 @@ test("reject refuses when the agent's own atoms were stamped by julian (spec §3
   julian2.rejectProposal(s.handle, "reject/mcp");
   expect(materialize(julian2.doc).slice(1)).toBe("the quick brown fox");
 });
+
+for (const decision of ["accept", "reject"] as const) {
+  test(`word-aligned rewrite round trips through a record and ${decision}`, () => {
+    const original = "Insulin is a hormone built from amino acids.";
+    const proposed = "Insulin is a molecule made from amino chains!";
+    const b = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), original)));
+    const bot = new Client("cc/bot", b);
+    const s = bot.suggest(1, 1 + original.length, proposed, undefined, "suggest/mcp");
+    expect(s.hunks).toEqual([
+      { deleted: "hormone", inserted: "molecule" },
+      { deleted: "built", inserted: "made" },
+      { deleted: "acids.", inserted: "chains!" },
+    ]);
+    const julian = new Client("julian", b, [s.file]);
+    const decided = decision === "accept" ? julian.acceptProposal(s.handle, "accept/mcp") : julian.rejectProposal(s.handle, "reject/mcp");
+    const replayed = new Client("reader", b, [s.file, decided]);
+    expect(materialize(replayed.doc).slice(1)).toBe(decision === "accept" ? proposed : original);
+  });
+}

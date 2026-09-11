@@ -1,10 +1,7 @@
-// @zettel/text-diff -- ONE algorithm, shared by three layers.
+// @zettel/text-diff -- ONE algorithm, shared across editing and proposals.
 //
-// Character-level LCS diff after trimming common edges, emitting minimal hunks. It lives in
-// its own package because three consumers across three layers need it: the collaboration
-// client's `replaceBlockText` (@zettel/collaboration), the CLI's `revise` verb
-// (tools/zettel-cli/src/structured-writes.ts), and the editor's composition inverter
-// (packages/view-dom/src/invert.ts).
+// LCS diff after trimming common token edges, emitting minimal hunks. Direct edits and
+// composition retain character granularity; proposals opt into whole words for readable marks.
 //
 // WHAT DOES NOT BELONG HERE: this is NOT a home for string utilities in general. It holds
 // this diff and its result type. A second unrelated helper landing here is how a small
@@ -27,21 +24,27 @@ export interface TextHunk {
 // Character-level LCS diff, after trimming common edges. This is deliberately local and
 // dependency-free: `replaceBlockText` is a core write primitive, so the CLI can get stable block
 // revisions without teaching every caller how to build safe splices.
-export const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
+// Suggestions opt into word/whitespace/punctuation tokens; ordinary edits keep character
+// granularity for authorship. Both modes return UTF-16 offsets into the original strings.
+export const textDiffHunks = (oldText: string, newText: string, granularity: "character" | "word" = "character"): TextHunk[] => {
   if (oldText === newText) return [];
 
+  const tokens = (value: string): string | string[] => granularity === "word"
+    ? value.match(/[\p{L}\p{M}\p{N}_]+|\s+|[^\p{L}\p{M}\p{N}_\s]/gu) ?? []
+    : value;
+  const oldTokens = tokens(oldText), newTokens = tokens(newText);
   let prefix = 0;
-  while (prefix < oldText.length && prefix < newText.length && oldText[prefix] === newText[prefix]) prefix++;
+  while (prefix < oldTokens.length && prefix < newTokens.length && oldTokens[prefix] === newTokens[prefix]) prefix++;
 
   let suffix = 0;
   while (
-    suffix < oldText.length - prefix &&
-    suffix < newText.length - prefix &&
-    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+    suffix < oldTokens.length - prefix &&
+    suffix < newTokens.length - prefix &&
+    oldTokens[oldTokens.length - 1 - suffix] === newTokens[newTokens.length - 1 - suffix]
   ) suffix++;
 
-  const oldMid = oldText.slice(prefix, oldText.length - suffix);
-  const newMid = newText.slice(prefix, newText.length - suffix);
+  const oldMid = oldTokens.slice(prefix, oldTokens.length - suffix);
+  const newMid = newTokens.slice(prefix, newTokens.length - suffix);
   const n = oldMid.length;
   const m = newMid.length;
   const w = m + 1;
@@ -55,6 +58,7 @@ export const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
     }
   }
 
+  let offset = typeof oldTokens === "string" ? prefix : oldTokens.slice(0, prefix).reduce((n, token) => n + token.length, 0);
   const hunks: TextHunk[] = [];
   let i = 0;
   let j = 0;
@@ -62,10 +66,10 @@ export const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
   let deleteCount = 0;
   let insertText = "";
 
-  const open = () => { if (start === null) start = i; };
+  const open = () => { if (start === null) start = offset; };
   const flush = () => {
     if (start === null) return;
-    hunks.push({ oldStart: prefix + start, deleteCount, insertText });
+    hunks.push({ oldStart: start, deleteCount, insertText });
     start = null;
     deleteCount = 0;
     insertText = "";
@@ -74,6 +78,7 @@ export const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
   while (i < n || j < m) {
     if (i < n && j < m && oldMid[i] === newMid[j]) {
       flush();
+      offset += oldMid[i]!.length;
       i++;
       j++;
     } else if (j < m && (i === n || lcs[i * w + j + 1]! >= lcs[(i + 1) * w + j]!)) {
@@ -82,7 +87,8 @@ export const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
       j++;
     } else {
       open();
-      deleteCount++;
+      deleteCount += oldMid[i]!.length;
+      offset += oldMid[i]!.length;
       i++;
     }
   }
