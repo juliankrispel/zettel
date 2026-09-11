@@ -163,15 +163,18 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 #zoom-sidebar {
   transform: translateX(0);
   visibility: visible;
-  transition: transform var(--travel) var(--ease-travel);
 }
 #zoom-sidebar[hidden] {
   display: flex;
   transform: translateX(-100%);
   visibility: hidden;
+}
+/* Motion only once the page has painted its initial state (mount.ts sets `data-nav-motion`). */
+body[data-nav-motion] #zoom-sidebar { transition: transform var(--travel) var(--ease-travel); }
+body[data-nav-motion] #zoom-sidebar[hidden] {
   transition: transform var(--travel) var(--ease-travel), visibility var(--travel) step-end;
 }
-#zoom-frame { transition: margin-left var(--travel) var(--ease-travel); }
+body[data-nav-motion] #zoom-frame { transition: margin-left var(--travel) var(--ease-travel); }
 .zoom-doc-outline { padding-left: 12px; }
 .zoom-outline-row[data-level="2"] { padding-left: 28px; }
 .zoom-outline-row[data-level="3"] { padding-left: 40px; }

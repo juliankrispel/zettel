@@ -19,6 +19,7 @@ now does what its help already said — visible bug fixes included. When in doub
   are retired. The breadcrumb starts at the record name, preserving deeper segments' motion.
 - The pinned passage in a conversation now follows the page when the sidebar opens or closes.
   Before, it stayed where it was and ended up 130px away from its conversation.
+- The sidebar slides only when you open or close it, never on page load.
 
 ## 0.110.0
 
