@@ -1233,6 +1233,14 @@ export interface Thread {
 // sorted or spliced it in place would otherwise poison every later reader of the same version.
 const threadReadings = new WeakMap<Doc, Map<boolean, Thread[]>>();
 
+// A DIAGNOSTIC, NOT A FEATURE: how many whole-record folds have actually run since this module
+// loaded. Gates count folds instead of timing them (a millisecond budget says nothing on a
+// loaded laptop, and a 3-conversation fixture is fast however wasteful the code is), so a new
+// reader that asks the same question a second time per render reds a test rather than reaching
+// the one person with a long record. See `read-budget.test.ts`.
+let threadFolds = 0;
+export const threadFoldCount = (): number => threadFolds;
+
 export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[] => {
   const showDeleted = opts?.showDeleted === true;
   const cached = threadReadings.get(doc)?.get(showDeleted);
@@ -1245,6 +1253,7 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
 };
 
 const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
+  threadFolds += 1;
   // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
   // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
   // ONE fold gets both the membership test AND the pidCompare-max retirer for display
