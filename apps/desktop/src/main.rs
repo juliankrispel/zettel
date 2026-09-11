@@ -348,19 +348,15 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
         } else if let Some(host) = ownership.host() {
             butler::identity(&http, host.origin.clone()).await
         } else {
-            match &config {
-                Ok(cfg) => butler::discover(&http, cfg)
-                    .await
-                    .and_then(|h| h.ok_or("no host".into())),
-                Err(e) => Err(e.clone()),
-            }
+            Err("no owned host".into())
         };
-        let host = fresh.as_ref().ok().cloned();
-        if let Some(h) = &host {
-            if let Err(e) = ownership.update(h.clone()) {
-                eprintln!("identity: {e}");
-            }
-        }
+        let host = fresh
+            .and_then(|host| {
+                ownership.update(host.clone())?;
+                Ok(host)
+            })
+            .map_err(|e| eprintln!("identity: {e}"))
+            .ok();
         if initial {
             if let Some(host) = &host {
                 let h = app.clone();

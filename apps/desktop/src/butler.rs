@@ -234,20 +234,18 @@ impl Config {
 }
 
 pub enum Ownership {
-    Attached(Host),
     Owner { child: Child, host: Host },
     None(String),
 }
 impl Ownership {
     pub fn host(&self) -> Option<&Host> {
         match self {
-            Self::Attached(h) | Self::Owner { host: h, .. } => Some(h),
+            Self::Owner { host: h, .. } => Some(h),
             Self::None(_) => None,
         }
     }
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Attached(_) => "attached",
             Self::Owner { .. } => "owner",
             Self::None(_) => "none",
         }
@@ -276,8 +274,9 @@ impl Ownership {
                 return Err("host identity changed while owned child remains alive".into());
             }
         }
-        *self = Self::Attached(fresh);
-        Ok(())
+        *self =
+            Self::None("owned butler exited; relaunch Colophon to start its bundled host".into());
+        Err("the responding host is not Colophon’s running child".into())
     }
     pub async fn stop(&mut self) -> Result<()> {
         if let Self::Owner { child, .. } = self {
@@ -348,6 +347,51 @@ pub async fn discover(http: &Client, cfg: &Config) -> Result<Option<Host>> {
     }
     Ok(None)
 }
+// The stop door asks the verified host to stop itself. Its PID is never a signal target.
+async fn take_over(http: &Client, host: &Host) -> Result<()> {
+    let result = async {
+        #[derive(Deserialize)]
+        struct Stopped {
+            stopping: bool,
+            pid: u32,
+            epoch: String,
+        }
+        let response = http
+            .post(host.origin.join("/.well-known/zettel/stop").map_err(|e| e.to_string())?)
+            .timeout(ATTACH_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("the stop request failed: {e}"))?;
+        if response.status() != 200 {
+            return Err(format!("the stop request returned HTTP {}", response.status()));
+        }
+        let stopped: Stopped = response.json().await.map_err(|e| format!("invalid stop reply: {e}"))?;
+        if !stopped.stopping || stopped.pid != host.identity.pid || stopped.epoch != host.identity.epoch {
+            return Err("the stop reply did not confirm the identified host".into());
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let addr = ([127, 0, 0, 1], host.origin.port_or_known_default().ok_or("host has no port")?).into();
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("the port is still held after waiting 10 seconds".into());
+            }
+            // As in discover, only ConnectionRefused proves absence, not an HTTP failure.
+            if matches!(std::net::TcpStream::connect_timeout(&addr, remaining.min(Duration::from_secs(1))),
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused)
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }.await;
+    result.map_err(|reason: String| format!(
+        "Colophon could not take over the zettel host at {} (pid {}, version {}): {reason}. \
+         Its bundled host was not started. Colophon will stay in the menu bar; stop the holder and relaunch Colophon.",
+        host.origin, host.identity.pid, host.identity.version.as_deref().unwrap_or("unknown")
+    ))
+}
+
 pub async fn launch(
     http: &Client,
     cfg: &Config,
@@ -367,15 +411,21 @@ pub async fn launch(
     })
     .await
     .map_err(|e| e.to_string())??;
-    if let Some(host) = discover(http, cfg).await? {
-        return Ok(Some(Ownership::Attached(host)));
+    let mut existing = discover(http, cfg).await?;
+    // First-run setup comes before any takeover/spawn. A live host already has its profile;
+    // only confirmed absence needs the settings decision and possibly the native sheet.
+    if existing.is_none() {
+        if !prepare().await? {
+            return Ok(None);
+        }
+        // A CLI host may have appeared while the person filled out the sheet.
+        existing = discover(http, cfg).await?;
     }
-    if !prepare().await? {
-        return Ok(None);
-    }
-    // A CLI host may have appeared while the person filled out the sheet.
-    if let Some(host) = discover(http, cfg).await? {
-        return Ok(Some(Ownership::Attached(host)));
+    if let Some(host) = existing {
+        // Refuse missing bundle files before disrupting a working host.
+        cfg.sidecar
+            .command(&cfg.baseline, &["serve", "--no-browser"])?;
+        take_over(http, &host).await?;
     }
     let mut child = cfg.sidecar.spawn(&cfg.baseline, &cfg.log)?;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -391,7 +441,11 @@ pub async fn launch(
                     return Ok(Some(Ownership::Owner { child, host }));
                 }
                 if exited.is_some() {
-                    return Ok(Some(Ownership::Attached(host)));
+                    return Err(format!(
+                        "The bundled host exited and another zettel host holds {} (pid {}, version {}). \
+                         Colophon will stay in the menu bar; relaunch to take over.",
+                        host.origin, host.identity.pid, host.identity.version.as_deref().unwrap_or("unknown")
+                    ));
                 }
             }
         }

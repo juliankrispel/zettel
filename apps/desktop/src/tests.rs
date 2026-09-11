@@ -136,7 +136,44 @@ fn fake_process() {
     fs::write(root.join("server.json"),serde_json::json!({"port":port.parse::<u16>().unwrap(),"pid":std::process::id(),"epoch":format!("epoch-{}",std::process::id())}).to_string()).unwrap();
     for mut stream in socket.incoming().flatten() {
         let mut request = [0u8; 4096];
-        let _ = stream.read(&mut request);
+        let count = stream.read(&mut request).unwrap_or(0);
+        if count == 0 {
+            continue;
+        }
+        let request = String::from_utf8_lossy(&request[..count]);
+        if request.starts_with("POST /.well-known/zettel/stop ") {
+            let mut receipt = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(root.join(format!("stop-{}", std::process::id())))
+                .unwrap();
+            writeln!(receipt, "{}", request.lines().next().unwrap()).unwrap();
+            let mode = std::env::var("COLOPHON_TEST_STOP").unwrap_or_default();
+            if mode == "hang" {
+                std::thread::sleep(Duration::from_secs(20));
+                continue;
+            }
+            let mut body = serde_json::json!({"stopping":true,"pid":std::process::id(),"epoch":format!("epoch-{}",std::process::id())});
+            if mode == "mismatch" {
+                body["epoch"] = "another-host".into();
+            }
+            let body = body.to_string();
+            let status = if mode == "refuse" {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
+            write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            drop(stream);
+            if !mode.is_empty() && mode != "delay" {
+                continue;
+            }
+            // Keep the listener open after acknowledging to prove launch waits for release.
+            if mode == "delay" {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            return;
+        }
         if std::env::var("COLOPHON_TEST_HANG").is_ok() {
             std::thread::sleep(Duration::from_secs(20));
             continue;
@@ -174,20 +211,71 @@ fn spawn_count(tmp: &TempDir) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn attached_quit_never_stops_preexisting_child() {
+async fn takeover_posts_once_waits_for_release_then_owns_bundled_child() {
     let (tmp, mut cfg) = cfg();
     let http = client();
+    cfg.baseline
+        .insert("COLOPHON_TEST_STOP".into(), "delay".into());
     let mut fake = cfg.sidecar.spawn(&cfg.baseline, &cfg.log).unwrap();
     ready(&http, &cfg).await;
-    cfg.sidecar.node = tmp.path().join("absent-node");
-    let mut attached = launch(&http, &cfg).await;
-    assert_eq!(attached.label(), "attached");
-    attached.stop().await.unwrap();
-    assert!(alive(fake.id()));
-    assert_eq!(spawn_count(&tmp), 1);
-    fake.kill().unwrap();
-    fake.wait().unwrap();
+    // The live handshake, not a discovery PID, authorizes the stop door.
+    fs::remove_file(&cfg.note).unwrap();
+    cfg.baseline.remove("COLOPHON_TEST_STOP");
+    let start = Instant::now();
+    let mut owner = launch(&http, &cfg).await;
+    let elapsed = start.elapsed();
+    assert_eq!(owner.label(), "owner");
+    assert_ne!(owner.host().unwrap().identity.pid, fake.id());
+    owner.stop().await.unwrap();
+    assert!(
+        fake.wait().unwrap().success(),
+        "host must stop itself, not receive a signal"
+    );
+    assert!(elapsed >= Duration::from_millis(300));
+    assert_eq!(
+        fs::read_to_string(tmp.path().join(format!("stop-{}", fake.id()))).unwrap(),
+        "POST /.well-known/zettel/stop HTTP/1.1\n"
+    );
+    assert_eq!(spawn_count(&tmp), 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_takeover_names_holder_and_never_competes_or_signals() {
+    for mode in ["ignore", "refuse", "mismatch", "hang"] {
+        let (tmp, mut cfg) = cfg();
+        cfg.baseline
+            .insert("COLOPHON_TEST_STOP".into(), mode.into());
+        let http = client();
+        let mut fake = cfg.sidecar.spawn(&cfg.baseline, &cfg.log).unwrap();
+        ready(&http, &cfg).await;
+        let start = Instant::now();
+        let result = launch(&http, &cfg).await;
+        let elapsed = start.elapsed();
+        let running = fake.try_wait().unwrap().is_none();
+        fake.kill().unwrap();
+        fake.wait().unwrap();
+        let Ownership::None(reason) = result else {
+            panic!("failed stop must refuse")
+        };
+        assert!(reason.contains(&format!("pid {}", fake.id())), "{reason}");
+        assert!(reason.contains("version 0.98.0"), "{reason}");
+        assert!(reason.contains("stay in the menu bar"), "{reason}");
+        if mode == "ignore" {
+            assert!(reason.contains("port is still held"), "{reason}");
+        }
+        if mode == "ignore" || mode == "hang" {
+            assert!(elapsed >= Duration::from_secs(10));
+            assert!(elapsed < Duration::from_secs(13));
+        }
+        assert!(running, "must not signal the discovered PID");
+        assert_eq!(spawn_count(&tmp), 1);
+        assert_eq!(
+            fs::read_to_string(tmp.path().join(format!("stop-{}", fake.id()))).unwrap(),
+            "POST /.well-known/zettel/stop HTTP/1.1\n"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn owner_uses_baseline_and_stops_only_its_child() {
     let (tmp, cfg) = cfg();
@@ -221,24 +309,34 @@ async fn owner_uses_baseline_and_stops_only_its_child() {
     assert_eq!(spawn_count(&tmp), 1);
 }
 #[tokio::test(flavor = "multi_thread")]
-async fn simultaneous_instances_share_one_spawn_and_replacement_is_never_owned() {
+async fn simultaneous_instances_serialize_takeover_and_never_attach_to_replacement() {
     let (tmp, cfg) = cfg();
     let http = client();
     let (mut a, mut b) = tokio::join!(launch(&http, &cfg), launch(&http, &cfg));
-    assert_eq!(spawn_count(&tmp), 1);
-    assert_ne!(a.label(), b.label());
-    if a.label() != "owner" {
+    assert_eq!(spawn_count(&tmp), 2);
+    assert_eq!(a.label(), "owner");
+    assert_eq!(b.label(), "owner");
+    if a.owns_running_child().unwrap() {
         std::mem::swap(&mut a, &mut b);
     }
-    let pid = a.host().unwrap().identity.pid;
-    b.stop().await.unwrap();
-    assert!(alive(pid));
+    assert!(!a.owns_running_child().unwrap());
+    assert!(b.owns_running_child().unwrap());
+    let pid = b.host().unwrap().identity.pid;
+    assert!(a.update(b.host().unwrap().clone()).is_err());
+    assert!(a.host().is_none());
     a.stop().await.unwrap();
+    assert!(alive(pid));
+    // An unexpected identity must never be published, even while our child remains alive.
+    let mut wrong = b.host().unwrap().clone();
+    wrong.identity.epoch = "unexpected".into();
+    assert!(b.update(wrong).is_err());
+    assert!(b.owns_running_child().unwrap());
+    b.stop().await.unwrap();
     let mut successor = cfg.sidecar.spawn(&cfg.baseline, &cfg.log).unwrap();
     let fresh = ready(&http, &cfg).await;
-    a.update(fresh).unwrap();
-    assert_eq!(a.label(), "attached");
-    a.stop().await.unwrap();
+    assert!(b.update(fresh).is_err());
+    assert_eq!(b.label(), "none");
+    b.stop().await.unwrap();
     assert!(alive(successor.id()));
     successor.kill().unwrap();
     successor.wait().unwrap();
@@ -258,6 +356,7 @@ async fn none_refuses_foreign_live_pid_and_startup_exit() {
     none.stop().await.unwrap();
     assert!(alive(fake.id()));
     assert_eq!(spawn_count(&tmp), 1);
+    assert!(!tmp.path().join(format!("stop-{}", fake.id())).exists());
     fake.kill().unwrap();
     fake.wait().unwrap();
     cfg.baseline.remove("COLOPHON_TEST_FOREIGN");
@@ -339,15 +438,18 @@ async fn an_adopting_launcher_does_not_confer_ownership() {
     let (_tmp, mut cfg) = cfg();
     cfg.baseline
         .insert("COLOPHON_TEST_ADOPT".into(), "1".into());
-    let mut attached = launch(&client(), &cfg).await;
-    assert_eq!(attached.label(), "attached");
-    let pid = attached.host().unwrap().identity.pid;
-    attached.stop().await.unwrap();
-    assert!(alive(pid));
-    // This fake was spawned transitively by our test launcher, never discovered on the real host.
-    unsafe {
-        libc::kill(pid as i32, libc::SIGTERM);
-    }
+    let http = client();
+    let mut refused = launch(&http, &cfg).await;
+    assert_eq!(refused.label(), "none");
+    assert!(refused.host().is_none());
+    let host = ready(&http, &cfg).await;
+    refused.stop().await.unwrap();
+    assert!(alive(host.identity.pid));
+    // Ask the fixture to stop itself too; no signal based on a discovery PID, even in tests.
+    http.post(host.origin.join("/.well-known/zettel/stop").unwrap())
+        .send()
+        .await
+        .unwrap();
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn protocol_mismatch_refuses_without_spawning() {
@@ -574,13 +676,33 @@ async fn live_host_bypasses_first_run_and_cancel_never_spawns_or_saves() {
     assert!(!tmp.path().join(".local").exists());
     let mut fake = cfg.sidecar.spawn(&cfg.baseline, &cfg.log).unwrap();
     ready(&http, &cfg).await;
-    let attached = butler::launch(&http, &cfg, async || {
+    let owner = butler::launch(&http, &cfg, async || {
         panic!("a live host must bypass settings and the sheet")
     })
     .await;
-    fake.kill().unwrap();
-    fake.wait().unwrap();
-    assert_eq!(attached.unwrap().unwrap().label(), "attached");
+    assert!(fake.wait().unwrap().success());
+    let mut owner = owner.unwrap().unwrap();
+    assert_eq!(owner.label(), "owner");
+    owner.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn host_appearing_during_first_run_is_taken_over_after_preparation() {
+    let (tmp, cfg) = cfg();
+    let http = client();
+    let mut fake = None;
+    let owner = butler::launch(&http, &cfg, async || {
+        assert_eq!(spawn_count(&tmp), 0);
+        fake = Some(cfg.sidecar.spawn(&cfg.baseline, &cfg.log).unwrap());
+        ready(&http, &cfg).await;
+        Ok(true)
+    })
+    .await;
+    let mut owner = owner.unwrap().unwrap();
+    assert_eq!(owner.label(), "owner");
+    owner.stop().await.unwrap();
+    assert!(fake.as_mut().unwrap().wait().unwrap().success());
+    assert_eq!(spawn_count(&tmp), 2);
 }
 
 #[test]

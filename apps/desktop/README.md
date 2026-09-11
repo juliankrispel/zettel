@@ -1,13 +1,25 @@
 # Colophon desktop (macOS development only)
 
 A native Tauri v2 window and menu-bar presence carrying its own Node runtime and butler.
-It probes loopback (default 9388) first and attaches to a live dev host. On confirmed absence,
-it starts exactly `<bundled Node> <bundled zettel.js> serve --no-browser`. No Node or zettel
-installation is needed to run the app. Library opens `/` bare.
+It starts exactly `<bundled Node> <bundled zettel.js> serve --no-browser`; no Node or zettel
+installation is needed. Library opens `/` bare.
+
+Colophon always serves its bundled runtime. Under the startup lock it validates the existing
+zettel identity; confirmed absence first runs the settings decision and, when needed, the native
+first-run form, then probes again. A live host bypasses that form. Before spawning, Colophon asks
+any verified existing host to stop with one `POST /.well-known/zettel/stop`, checks its PID/epoch
+acknowledgement, and waits up to ten seconds for a refused connection on that port. A failed stop
+or unreleased port shows a native explanation naming the holder’s PID and version and leaves
+Colophon in the tray without attaching or retrying; a non-zettel listener is refused untouched.
+Only a ready, retained child earns `Owner`; `Attached` is removed, including after a startup race
+or later replacement. Another app instance serializes the same takeover, so the previous owner
+loses its child and becomes unavailable on refresh. Closing the window keeps the tray resident;
+Quit confirms while its child is running, then signals and reaps only that child, never a PID from
+discovery. The launchd five-minute heartbeat adopts the app’s host and exits successfully; its
+crash-only KeepAlive does not fight the app. After app Quit, a later heartbeat can start a CLI host.
 
 After confirmed host absence, first run means a missing global seat or an empty roots list.
-An existing live host attaches without a prompt or settings reads. Under the startup lock,
-one native AppKit form asks for a name and a folder, with `NSOpenPanel` for folder selection.
+Under the startup lock, one native AppKit form asks for a name and a folder, with `NSOpenPanel` for folder selection.
 It preserves an existing seat/root; otherwise the folder defaults to
 `~/.local/share/zettel/held`, matching the butler's `defaultHeldRoot`. Choosing another folder
 adds it to the library; new app-created records still live in the app-held root.
@@ -33,7 +45,7 @@ For a controller's isolated GUI receipt, build the dev app, then run its debug e
 ```sh
 first_run_home=$(mktemp -d)
 mkdir -p "$first_run_home/.config/zettel"
-# Avoid attaching to the owner's live default-port host; ask serve for a free port.
+# Isolate the receipt from the owner's default-port host; ask serve for a free port.
 printf '{"port":0}\n' > "$first_run_home/.config/zettel/serve.json"
 COLOPHON_HOME="$first_run_home" apps/desktop/target/Colophon.app/Contents/MacOS/Colophon
 ```
@@ -82,7 +94,7 @@ The dev bundle uses the same paths as packaging: `Contents/MacOS/node` and
 `Contents/Resources/zettel-dist/zettel.js`. For a bare debug executable, set
 `COLOPHON_SIDECAR_DIR` to this checkout's absolute `apps/desktop/sidecar` directory.
 Release builds ignore that override. There is no PATH fallback; a missing runtime or entry
-refuses startup and names its path. A healthy pre-existing host can still attach without them.
+refuses startup and names its path, before asking any pre-existing host to stop.
 
 Spawn cwd is `/`; child environment is only PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), HOME, USER,
 TMPDIR. Account/temp values come from macOS APIs, with the debug-only HOME override described above.
@@ -92,9 +104,8 @@ The startup lock is in `~/Library/Application Support/app.colophon.desktop/start
 That file stores no seat or ownership; an OS lock serializes concurrent starts.
 Butler output appends to `~/Library/Logs/Colophon/butler.log`.
 
-Closing the window leaves the tray running. Library reopens it. Owner Quit always confirms,
-then signals and reaps only its still-unreaped child. An attached host is left alone.
-A native applicationShouldTerminate callback routes Cmd-Q and Dock Quit into that same path;
+Library reopens the window. A native applicationShouldTerminate callback routes Cmd-Q and
+Dock Quit into the same owner-confirmation path;
 Tauri ExitRequested alone does not cover them (https://github.com/tauri-apps/tauri/issues/13778).
 Cancel changes nothing. The app neither reads a launchd recipe nor inspects its loaded state.
 
@@ -117,9 +128,10 @@ cargo clippy --manifest-path apps/desktop/Cargo.toml --all-targets -- -D warning
 cargo fmt --manifest-path apps/desktop/Cargo.toml --check
 ```
 
-Tests run fake butler processes using temporary directories and ports, including two simultaneous
-controllers, an adopting launcher, foreign/mismatched listeners, live-PID refusal, and the full
-10-second health timeout. They do not stop a real butler or alter a live record. The fake executable
+Tests run fake butler processes using temporary directories and ports, including serialized
+takeover by two controllers, delayed release after one POST, ignored/refused/hung stop requests, an adopting
+launcher, foreign/mismatched listeners, live-PID refusal, and the full 10-second health timeout.
+They do not stop a real butler or alter a live record. The fake executable
 links AppKit, which itself adds `__CF_USER_TEXT_ENCODING` before the fixture runs; the test excludes
 that OS-added key while asserting every environment entry passed to the child. The fake Node
 wrapper records argv then execs the Rust fixture, removing its own shell-added PWD/SHLVL.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (development)
+
+- Take over a verified existing zettel host through its HTTP stop door, wait up to ten seconds
+  for its port to close, then start the bundled runtime. Failed stop/release shows a native
+  explanation with the holder’s PID and version and leaves Colophon in the tray without attaching.
+- Remove attached ownership, including after child exit or a startup race. First-run setup
+  still precedes spawn; Owner Quit confirms and stops/reaps only the app’s own child.
+
 ## 0.4.0 (development)
 
 - Before starting its butler, collect a missing global seat or records folder in one native

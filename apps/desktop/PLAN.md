@@ -1,9 +1,9 @@
-# Colophon.app — attach, own, and stay in the menu bar
+# Colophon.app — own the bundled host and stay in the menu bar
 
-Status: desktop 0.4.0 adds the native first-run form (row 96) before the bundled butler spawn.
-A live host still attaches directly. See README for the settings paths, exact bundled CLI calls,
-and isolated debug HOME recipe. GUI receipts remain controller-owned; no GUI was launched here.
-The older receipts below remain historical. No merge, publishing, signing, or deployment.
+Status: desktop 0.5.0 completes row 95’s takeover ruling, building on row 96’s first-run form.
+See README for settings paths, bundled CLI calls and the isolated debug HOME recipe.
+GUI receipts remain controller-owned; no GUI was launched here. Existing receipt files are
+historical. No merge, publishing, signing, or deployment.
 
 ## Design source
 
@@ -44,54 +44,25 @@ Staff is omitted pending Z4. Menu: Library; conditional waiting row; disabled
 `zettel <version> · serving` status; Quit. Three rows at rest, four with debt. Paper Staff rows
 are struck as requested. No server route is added beyond the two additive fence grants.
 
-Attach timeout is 10 seconds; receipt records measured latency and flags routine >2s responses.
+Identity and stop-request timeouts are 10 seconds; receipt records measured latency and flags
+routine >2s responses.
 The observed 3-second timeout is retained as a finding, not discarded.
 
 ## Ownership state machine
 
-Three durable runtime cases, never inferred from a persisted "owner" flag:
-
-| Case | Evidence | Launch/window | Quit |
-|---|---|---|---|
-| `Attached { origin, pid, epoch }` | Successful identity request to a pre-existing host | Open the one webview; zero spawns | Exit app; zero stop requests or signals; no confirm |
-| `Owner { child, origin, pid, epoch }` | This instance spawned a still-unreaped Child; handshake PID equals Child ID and discovery epoch matches | Open the one webview after ready | One confirm; cancel leaves both alive; confirm SIGTERM to that Child, await/reap it, then exit |
-| `None { reason }` | No verified usable host; includes initial/probing and failed startup | Spawn only after absence is established; otherwise native error + tray with no owed claim | Exit; no server stop and no confirm |
-
-Transitions:
-
-1. Serialize desktop discovery/startup using an OS advisory lock in the standard app-data dir.
-   Hold it only through discovery/startup; a second instance waits, then repeats discovery.
-   Do not use Tauri's single-instance plugin: the requirement explicitly permits two instances.
-2. Under the lock probe the configured loopback port first (`serve.json`, default 9388), then
-   any different port in the discovery note, with HTTP redirects disabled and strict payload
-   validation. This also finds a noteless dev host.
-   A valid live response wins over stale PID/epoch hints and yields Attached.
-3. Timeout with a live recorded PID, an occupied foreign port, protocol mismatch, permission
-   denial, or an unreadable config yields None with its specific reason; never kill or spawn
-   over uncertainty. A recorded PID alone is insufficient to attach or signal.
-4. Confirmed absence reads global identity and roots; a missing seat or empty roots opens the
-   native first-run form. Cancel exits; successful CLI writes continue. Probe once more after
-   the form in case an external CLI host appeared while it was open.
-   Configured absence permits exactly one launch of the bundled Node and zettel entry. Keep the Child handle and
-   poll identity/discovery with a bounded startup deadline. Matching Child PID and epoch yields
-   Owner. A child that exits after adopting a host which won an external CLI race yields Attached
-   after a fresh identity request. Never infer ownership merely because spawn returned.
-5. Startup failure cleans up only the child this instance created and yields None. Keep no
-   ownership claim across an app restart. A surviving orphan is Attached on the next launch.
-6. Child exit or a verified replacement epoch clears ownership. A transient health failure
-   makes displayed availability unknown but does not grant new ownership or trigger a spawn.
-   While attached, loss of contact enters None and discovery retries read-only. A new user
-   launch can perform the guarded absence/start sequence; no automatic respawn loop.
-7. Every normal exit path (tray Quit, app-menu Quit, Cmd-Q) converges on one guarded handler.
-   Window close hides the window and leaves the tray resident. Never call global `serve --stop`
-   or the unconditioned HTTP stop door: either could stop a replacement/attached host.
-   Before signalling, check the retained Child is still live/unreaped; wait for graceful exit.
-   If shutdown fails, retain the app and report the failure rather than claim staff stopped.
-
-Two Colophon instances therefore produce two windows, one Owner at most, and one serving
-butler. No transfer of ownership: quitting the owner may disconnect the attached instance.
-The startup lock coordinates desktop instances; the existing serve bind/adoption path handles
-external CLI races. Do not claim that those external processes share the desktop lock.
+Colophon always serves its bundled runtime. Under the startup lock it validates the existing
+zettel identity; confirmed absence first runs the settings decision and, when needed, the native
+first-run form, then probes again. A live host bypasses that form. Before spawning, Colophon asks
+any verified existing host to stop with one `POST /.well-known/zettel/stop`, checks its PID/epoch
+acknowledgement, and waits up to ten seconds for a refused connection on that port. A failed stop
+or unreleased port shows a native explanation naming the holder’s PID and version and leaves
+Colophon in the tray without attaching or retrying; a non-zettel listener is refused untouched.
+Only a ready, retained child earns `Owner`; `Attached` is removed, including after a startup race
+or later replacement. Another app instance serializes the same takeover, so the previous owner
+loses its child and becomes unavailable on refresh. Closing the window keeps the tray resident;
+Quit confirms while its child is running, then signals and reaps only that child, never a PID from
+discovery. The launchd five-minute heartbeat adopts the app’s host and exits successfully; its
+crash-only KeepAlive does not fight the app. After app Quit, a later heartbeat can start a CLI host.
 
 ## Launch environment and runner boundary
 
@@ -110,7 +81,7 @@ unchanged: runner cwd is `job.wake.dir`. No desktop read of launchd configuratio
 
 Owner Quit always confirms with “Staff will stop answering until Colophon runs again.”
 Cancel preserves both processes; confirmation SIGTERMs and reaps only the retained Child.
-Attached is still valid for a pre-existing dev butler; a fresh Mac establishes absence and spawns.
+A fresh Mac establishes absence, completes first-run setup and spawns.
 
 ## Implementation
 
@@ -137,11 +108,12 @@ server with `std::net`, leaving no production fake-host switch. No tests touch J
 
 | Gate | Required assertion |
 |---|---|
-| Attached | Prestart fake; launch controller; zero spawn calls; Quit leaves fake health/PID alive |
+| Takeover | Prestart fake; POST stop exactly once; wait for port release; spawn bundled child; old host exits without a signal |
+| Failed takeover | Refused, mismatched or unanswered stop, or port held for ten seconds: name holder PID/version, no spawn or signal |
 | Owner | No fake; controller launches one; exact bundled-pair argv and baseline env/cwd receipt; ready PID matches Child; cancel survives; confirmed Quit terminates/reaps it |
 | None | Missing sidecar, startup exit, malformed reply, timeout with live PID, foreign listener and protocol mismatch report reasons; no foreign signal, duplicate or false Owner |
-| Two instances | Barrier-start two controllers sharing app-data; total one spawn; second attaches; attached Quit preserves owner |
-| External race / replacement | Child adopts an external winner or exits and is replaced; replacement remains attached and never gets an owner stop |
+| Two instances | Start two controllers sharing app-data; second takes over after the lock; only its child remains; first never adopts or stops it |
+| External race / replacement | Child adopts an external winner or exits and is replaced; refuse ownership/display, never stop the replacement on Quit |
 | Tray | Wire fixture includes here/owed/unknown; count, first target, zero-row removal, stale failures and anonymous SSE are checked |
 | Seat/navigation | Host-derived seat/null; escaped seat/name URLs; same-origin and external/new-window policy; no privileged commands exposed to served content |
 
@@ -155,7 +127,9 @@ Live receipts for this slice:
    If occupied, use isolated Rust startup gates and explicitly defer the owned GUI receipt.
 2. Build the sidecar then the dev app (README). With no host, launch the app and record `ps`:
    one child using `Contents/MacOS/node` and `Contents/Resources/zettel-dist/zettel.js`.
-   Verify front door, owner confirmation/cancellation, SIGTERM/reaping, and attached second Quit.
+   Verify front door, owner confirmation/cancellation, SIGTERM/reaping, and second-instance takeover.
+   In an isolated profile also prestart a host and verify takeover serves the bundled build; an
+   uncooperative holder must produce the native PID/version explanation and leave an unavailable tray.
 3. On a second Mac with no Node or zettel on PATH, open the prepared app and reach the front door.
    The coordinator/owner runs this receipt; a local isolated HOME is not a fresh-Mac receipt.
 4. Keep the pending tray rest/owed, anonymous-SSE and second-instance UI checks from 2026-09-07.
