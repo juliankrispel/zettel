@@ -1,4 +1,5 @@
 mod butler;
+mod first_run;
 #[cfg(test)]
 mod tests;
 mod tray;
@@ -18,7 +19,7 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     webview::NewWindowResponse,
-    Manager, WebviewUrl, WebviewWindowBuilder,
+    LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindowBuilder,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
@@ -28,6 +29,7 @@ struct State {
     reading: Mutex<tray::Reading>,
     refresh: Arc<Notify>,
     quitting: AtomicBool,
+    setting_up: AtomicBool,
     exit_allowed: AtomicBool,
 }
 static NATIVE_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -109,6 +111,8 @@ fn baseline() -> butler::Result<(PathBuf, BTreeMap<String, String>)> {
         .to_str()
         .map_err(|e| e.to_string())?
         .to_owned();
+    let home = first_run::home(PathBuf::from(home))?;
+    let home = home.to_str().ok_or("home is not UTF-8")?.to_owned();
     let user = unsafe { CStr::from_ptr(pw.pw_name) }
         .to_str()
         .map_err(|e| e.to_string())?
@@ -208,6 +212,10 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
     let handle = app.clone();
     let win = WebviewWindowBuilder::new(app, "library", WebviewUrl::External(target))
         .title("Colophon")
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(LogicalPosition::new(14.0, 22.0))
+        .initialization_script(include_str!("desktop-init.js"))
         .inner_size(1100.0, 800.0)
         .on_navigation(move |url| match tray::navigation(&origin, url) {
             tray::Navigation::Internal => true,
@@ -241,6 +249,12 @@ fn request_quit(app: &tauri::AppHandle) {
     let state = app.state::<Arc<State>>().inner().clone();
     if state.quitting.swap(true, Ordering::SeqCst) {
         return;
+    }
+    if state.setting_up.load(Ordering::SeqCst) {
+        let _ = app.run_on_main_thread(|| {
+            let mtm = objc2::MainThreadMarker::new().expect("native dialog on main thread");
+            objc2_app_kit::NSApplication::sharedApplication(mtm).abortModal();
+        });
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -287,9 +301,41 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
     let http = butler::client();
     let mut startup = state.ownership.lock().await;
     let ownership = match &config {
-        Ok(cfg) => butler::launch(&http, cfg).await,
+        Ok(cfg) => match butler::launch(&http, cfg, async || {
+            let settings = first_run::Settings::read(cfg)?;
+            if !settings.needed() {
+                return Ok(true);
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let cfg = cfg.clone();
+            let form_state = state.clone();
+            state.setting_up.store(true, Ordering::SeqCst);
+            let dispatched = app.run_on_main_thread(move || {
+                let _ = tx.send(first_run::sheet(&cfg, settings, &form_state.quitting));
+            });
+            let answer = match dispatched {
+                Ok(()) => rx.await.map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            state.setting_up.store(false, Ordering::SeqCst);
+            answer?
+        })
+        .await
+        {
+            Ok(Some(ownership)) => ownership,
+            Ok(None) => {
+                state.exit_allowed.store(true, Ordering::SeqCst);
+                app.exit(0);
+                return;
+            }
+            Err(e) => Ownership::None(e),
+        },
         Err(e) => Ownership::None(e.clone()),
     };
+    eprintln!("ownership={}", ownership.label());
+    if let Ownership::None(reason) = &ownership {
+        eprintln!("startup: {reason}");
+    }
     *startup = ownership;
     drop(startup);
     let mut initial = true;
@@ -302,19 +348,15 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
         } else if let Some(host) = ownership.host() {
             butler::identity(&http, host.origin.clone()).await
         } else {
-            match &config {
-                Ok(cfg) => butler::discover(&http, cfg)
-                    .await
-                    .and_then(|h| h.ok_or("no host".into())),
-                Err(e) => Err(e.clone()),
-            }
+            Err("no owned host".into())
         };
-        let host = fresh.as_ref().ok().cloned();
-        if let Some(h) = &host {
-            if let Err(e) = ownership.update(h.clone()) {
-                eprintln!("identity: {e}");
-            }
-        }
+        let host = fresh
+            .and_then(|host| {
+                ownership.update(host.clone())?;
+                Ok(host)
+            })
+            .map_err(|e| eprintln!("identity: {e}"))
+            .ok();
         if initial {
             if let Some(host) = &host {
                 let h = app.clone();
@@ -437,6 +479,7 @@ fn main() {
         reading: Mutex::new(tray::Reading::failed(None)),
         refresh: Arc::new(Notify::new()),
         quitting: AtomicBool::new(false),
+        setting_up: AtomicBool::new(false),
         exit_allowed: AtomicBool::new(false),
     });
     tauri::Builder::default()
@@ -447,11 +490,10 @@ fn main() {
                 let executable = std::env::current_exe().map_err(|e| e.to_string())?;
                 let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
                 // Checkout override is debug-only and never enters the child's environment.
-                let dev: Option<PathBuf> = if cfg!(debug_assertions) {
-                    std::env::var_os("COLOPHON_SIDECAR_DIR").map(PathBuf::from)
-                } else {
-                    None
-                };
+                #[cfg(debug_assertions)]
+                let dev = std::env::var_os("COLOPHON_SIDECAR_DIR").map(PathBuf::from);
+                #[cfg(not(debug_assertions))]
+                let dev: Option<PathBuf> = None;
                 let sidecar = butler::Sidecar::resolve(&executable, &resources, dev.as_deref())?;
                 Config::load(&home, env, sidecar)
             });

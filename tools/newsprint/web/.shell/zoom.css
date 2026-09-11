@@ -182,6 +182,17 @@ body[data-nav-motion] #zoom-frame { transition: margin-left var(--travel) var(--
 
 /* ---- The top bar (1JE-0) ---- */
 
+/* ---- DESKTOP TITLE BAR — only the native app supplies this mark ---- */
+html[data-host="desktop"] .zoom-sidebar-titlebar {
+  box-sizing: border-box;
+  flex: 0 0 53px;
+  padding-left: 78px;
+}
+html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
+  padding-left: 78px;
+}
+/* ---- END DESKTOP TITLE BAR ---- */
+
 /*
  * STICKY (FIX 4a, owner findings 2026-09-08): on a long conversation the reader used to scroll the
  * bar itself away, leaving no way back to the document but an invisible Escape. `top: 0` pins it
