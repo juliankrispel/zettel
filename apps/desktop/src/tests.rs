@@ -416,14 +416,9 @@ async fn spawned_argv_is_the_bundled_pair() {
     );
 }
 
-// Optional real-runtime receipt: isolated HOME/port, no records, no access to the live host.
-//
-// THE LIBRARY IS PRECONFIGURED, ON PURPOSE. `zettel serve` refuses with zero roots ("no folders
-// are configured, so there is nothing to serve"), and the app must never grant a folder on its
-// own -- naming the seat and the folder is row 96's native sheet, which runs BEFORE the spawn.
-// So this gate proves what row 95 owns: the bundled Node and the bundled CLI reach the front
-// door with no Node and no zettel on PATH. The fixture writes an empty library into the isolated
-// home's roots.json the way that sheet will; a truly fresh profile is row 96's receipt.
+// Optional real-runtime receipt: isolated HOME/port and a fixture record, no live user host.
+// Save the sheet's answers through the bundled CLI, then prove its host carries the global
+// seat and reaches the front door and shell. Native interaction stays a controller GUI gate.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "run sidecar/build.sh and dev-build.sh first"]
 async fn bundled_sidecar_reaches_front_door() {
@@ -445,12 +440,10 @@ async fn bundled_sidecar_reaches_front_door() {
         serde_json::json!({"port":fixture.port}).to_string(),
     )
     .unwrap();
-    fs::write(
-        tmp.path().join(".config/zettel/roots.json"),
-        serde_json::json!([library]).to_string(),
-    )
-    .unwrap();
     let cfg = Config::load(tmp.path(), env, sidecar).unwrap();
+    assert!(first_run::Settings::read(&cfg).unwrap().needed());
+    first_run::save(&cfg, Some(("first-run-human", &library))).unwrap();
+    assert!(!first_run::Settings::read(&cfg).unwrap().needed());
     // One record, born through the BUNDLED CLI under the same baseline the child gets, so the
     // served page below proves the static shell travelled inside the app and not from PATH.
     let born = std::process::Command::new(&cfg.sidecar.node)
@@ -485,12 +478,23 @@ async fn bundled_sidecar_reaches_front_door() {
             "-o",
             "pid=,ppid=,command=",
         ])
-        .output()
-        .unwrap();
-    let command = String::from_utf8(ps.stdout).unwrap();
-    eprintln!("bundled child: {command}");
+        .output();
+    let command = match ps {
+        Ok(output) if output.status.success() => {
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        }
+        result => {
+            eprintln!("process inspection unavailable: {result:?}");
+            None
+        }
+    };
+    eprintln!("bundled child: {command:?}");
     // Keep all assertions after stop, so a failed HTTP receipt still cleans up the child.
-    let front = http.get(host.origin.clone()).send().await;
+    let front = http
+        .get(host.origin.clone())
+        .header("Accept", "text/html")
+        .send()
+        .await;
     let shell = http
         .get(host.origin.join("/probe/dist/bundle.js").unwrap())
         .send()
@@ -504,20 +508,187 @@ async fn bundled_sidecar_reaches_front_door() {
             "cwd",
             "-Fn",
         ])
-        .output()
-        .unwrap();
-    eprintln!("bundled cwd: {}", String::from_utf8_lossy(&cwd.stdout));
+        .output();
+    eprintln!("bundled cwd inspection: {cwd:?}");
     owner.stop().await.unwrap();
-    assert!(command.contains(&format!(
-        "{} {} serve --no-browser",
-        cfg.sidecar.node.display(),
-        cfg.sidecar.entry.display()
-    )));
+    assert_eq!(host.identity.seat.as_deref(), Some("first-run-human"));
+    if let Some(command) = command {
+        assert!(command.contains(&format!(
+            "{} {} serve --no-browser",
+            cfg.sidecar.node.display(),
+            cfg.sidecar.entry.display()
+        )));
+    }
     let front = front.unwrap();
     eprintln!("front door HTTP {}", front.status());
     assert!(front.status().is_success() || front.status().is_redirection());
+    let body = front.text().await.unwrap();
+    assert!(!body.contains("choose a seat first"));
     let shell = shell.unwrap();
     eprintln!("shell bundle HTTP {}", shell.status());
     assert!(shell.status().is_success());
     assert!(!alive(host.identity.pid));
+}
+
+// Existing ownership fixtures deliberately bypass the first-run form.
+async fn launch(http: &reqwest::Client, cfg: &Config) -> Ownership {
+    match butler::launch(http, cfg, async || Ok(true)).await {
+        Ok(Some(owner)) => owner,
+        Ok(None) => panic!("unexpected cancellation"),
+        Err(e) => Ownership::None(e),
+    }
+}
+
+#[test]
+fn first_run_reads_global_identity_and_roots_never_record_seats() {
+    let (tmp, cfg) = cfg();
+    let dir = tmp.path().join(".config/zettel");
+    fs::create_dir_all(&dir).unwrap();
+    assert!(first_run::Settings::read(&cfg).unwrap().needed());
+    fs::write(dir.join("seats.json"), r#"{"/record":{"seat":"someone"}}"#).unwrap();
+    assert!(first_run::Settings::read(&cfg).unwrap().seat.is_none());
+    fs::write(dir.join("roots.json"), r#"["/library",null,""]"#).unwrap();
+    assert!(first_run::Settings::read(&cfg).unwrap().needed()); // seat missing
+    fs::write(dir.join("identity.json"), r#"{"seat":"human"}"#).unwrap();
+    assert!(!first_run::Settings::read(&cfg).unwrap().needed());
+    fs::write(dir.join("roots.json"), "[]").unwrap();
+    let settings = first_run::Settings::read(&cfg).unwrap();
+    assert!(settings.needed()); // roots missing
+    assert_eq!(settings.folder, tmp.path().join(".local/share/zettel/held"));
+    fs::write(dir.join("roots.json"), "broken").unwrap();
+    assert!(first_run::Settings::read(&cfg).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_host_bypasses_first_run_and_cancel_never_spawns_or_saves() {
+    let (tmp, cfg) = cfg();
+    let http = client();
+    assert!(
+        butler::launch(&http, &cfg, async || first_run::save(&cfg, None))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(spawn_count(&tmp), 0);
+    assert!(!tmp.path().join(".config").exists());
+    assert!(!tmp.path().join(".local").exists());
+    let mut fake = cfg.sidecar.spawn(&cfg.baseline, &cfg.log).unwrap();
+    ready(&http, &cfg).await;
+    let attached = butler::launch(&http, &cfg, async || {
+        panic!("a live host must bypass settings and the sheet")
+    })
+    .await;
+    fake.kill().unwrap();
+    fake.wait().unwrap();
+    assert_eq!(attached.unwrap().unwrap().label(), "attached");
+}
+
+#[test]
+fn setup_cli_commands_use_absolute_bundled_paths_baseline_and_root_cwd() {
+    let (_tmp, cfg) = cfg();
+    for args in [
+        vec!["seat", "--global", "--", "human"],
+        vec!["roots", "add", "--", "/records with spaces"],
+    ] {
+        let command = cfg.sidecar.command(&cfg.baseline, &args).unwrap();
+        assert_eq!(command.get_program(), cfg.sidecar.node.as_os_str());
+        let argv: Vec<_> = command.get_args().collect();
+        assert_eq!(argv[0], cfg.sidecar.entry.as_os_str());
+        assert_eq!(
+            argv[1..],
+            args.iter().map(std::ffi::OsStr::new).collect::<Vec<_>>()
+        );
+        assert_eq!(command.get_current_dir(), Some(std::path::Path::new("/")));
+        assert_eq!(
+            command
+                .get_envs()
+                .map(|(k, v)| (
+                    k.to_str().unwrap().to_owned(),
+                    v.unwrap().to_str().unwrap().to_owned()
+                ))
+                .collect::<BTreeMap<_, _>>(),
+            cfg.baseline
+        );
+    }
+    let relative = Sidecar {
+        node: "node".into(),
+        entry: cfg.sidecar.entry.clone(),
+    };
+    assert!(relative
+        .command(&cfg.baseline, &["seat", "--global"])
+        .is_err());
+}
+
+#[test]
+fn bundled_cli_setup_roundtrip_refusal_verbatim_and_cancel_after_failure() {
+    let (tmp, mut cfg) = cfg();
+    cfg.baseline.retain(|k, _| !k.starts_with("COLOPHON_TEST_"));
+    cfg.sidecar = Sidecar::resolve(
+        &PathBuf::from("/unused/Colophon"),
+        &PathBuf::from("/unused/resources"),
+        Some(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sidecar")),
+    )
+    .unwrap();
+    let folder = tmp.path().join(".local/share/zettel/held");
+    for name in ["Not A Seat", "agent/session", "--help", ""] {
+        let expected = cfg
+            .sidecar
+            .command(&cfg.baseline, &["seat", "--global", "--", name])
+            .unwrap()
+            .output()
+            .unwrap();
+        assert!(!expected.status.success());
+        let error = first_run::save(&cfg, Some((name, &folder))).unwrap_err();
+        assert_eq!(error, String::from_utf8(expected.stderr).unwrap());
+        assert!(!folder.exists());
+        assert!(!tmp.path().join(".config/zettel/identity.json").exists());
+    }
+    assert!(!first_run::save(&cfg, None).unwrap());
+    assert!(first_run::save(&cfg, Some(("first-run-human", &folder))).unwrap());
+    assert!(!first_run::Settings::read(&cfg).unwrap().needed());
+    let original = fs::read(tmp.path().join(".config/zettel/identity.json")).unwrap();
+    let error =
+        first_run::save(&cfg, Some(("changed-human", &folder.join("overlap")))).unwrap_err();
+    assert!(error.contains("already inside"));
+    assert!(!first_run::save(&cfg, None).unwrap());
+    assert_eq!(
+        fs::read(tmp.path().join(".config/zettel/identity.json")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn home_override_is_debug_only_and_keeps_child_environment_clean() {
+    let source = include_str!("first_run.rs");
+    assert!(source.contains(
+        "#[cfg(debug_assertions)]\n    if let Some(value) = std::env::var_os(\"COLOPHON_HOME\")"
+    ));
+    // Run in a subprocess, avoiding process-global environment mutation in parallel tests.
+    if std::env::var_os("COLOPHON_HOME_TEST").is_some() {
+        let (home, env) = baseline().unwrap();
+        #[cfg(debug_assertions)]
+        assert_eq!(home, PathBuf::from("/tmp/colophon-first-run-test"));
+        #[cfg(not(debug_assertions))]
+        assert_ne!(home, PathBuf::from("/tmp/colophon-first-run-test"));
+        assert_eq!(env["HOME"], home.to_str().unwrap());
+        assert_eq!(
+            env.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["HOME", "PATH", "TMPDIR", "USER"]
+        );
+        return;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::home_override_is_debug_only_and_keeps_child_environment_clean",
+        ])
+        .env("COLOPHON_HOME_TEST", "1")
+        .env("COLOPHON_HOME", "/tmp/colophon-first-run-test")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
 }

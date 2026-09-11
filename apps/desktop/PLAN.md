@@ -1,10 +1,9 @@
 # Colophon.app — attach, own, and stay in the menu bar
 
-Status: desktop 0.2.0 carries the butler (row 95). A profile with no roots is refused by the
-butler and is row 96's receipt (the first-run sheet runs before the spawn); with a library
-configured the bundled pair reaches the front door. The 2026-09-07 receipts remain historical;
-see receipts/STATUS.md for the sidecar checks and the outstanding second-Mac receipt.
-Date: 2026-09-10. No merge, publishing, signing, notarisation, deployment, or credentials.
+Status: desktop 0.4.0 adds the native first-run form (row 96) before the bundled butler spawn.
+A live host still attaches directly. See README for the settings paths, exact bundled CLI calls,
+and isolated debug HOME recipe. GUI receipts remain controller-owned; no GUI was launched here.
+The older receipts below remain historical. No merge, publishing, signing, or deployment.
 
 ## Design source
 
@@ -29,7 +28,8 @@ runner-safe-cwd plan, and `docs/two-browser-liveness-risk.md`.
 ## Approved pins — supersede the initial stop conditions
 
 The identity door adds the running `version` and stored global `seat` (null when unset).
-Protocol stays 5. No desktop seat config, first-launch prompt, or prompt lock. Open `/` bare;
+Protocol accepts 5 and 6. No separate desktop seat config. Row 96 supersedes the original
+no-prompt pin: after absence, the first-run form shares the existing startup lock. Open `/` bare;
 the butler's front door owns redirection. Null seat: no tray count, “No seat chosen”.
 
 Shelf state adds `owed: { count, counterpart } | null` from the same conversation reading,
@@ -69,7 +69,10 @@ Transitions:
 3. Timeout with a live recorded PID, an occupied foreign port, protocol mismatch, permission
    denial, or an unreadable config yields None with its specific reason; never kill or spawn
    over uncertainty. A recorded PID alone is insufficient to attach or signal.
-4. Confirmed absence permits exactly one launch of the bundled Node and zettel entry. Keep the Child handle and
+4. Confirmed absence reads global identity and roots; a missing seat or empty roots opens the
+   native first-run form. Cancel exits; successful CLI writes continue. Probe once more after
+   the form in case an external CLI host appeared while it was open.
+   Configured absence permits exactly one launch of the bundled Node and zettel entry. Keep the Child handle and
    poll identity/discovery with a bounded startup deadline. Matching Child PID and epoch yields
    Owner. A child that exits after adopting a host which won an external CLI race yields Attached
    after a fresh identity request. Never infer ownership merely because spawn returned.
@@ -100,7 +103,8 @@ Debug builds alone accept an absolute `COLOPHON_SIDECAR_DIR` pointing to a prepa
 `sidecar/`; this override is not passed to the child. Tests inject explicit sidecar paths.
 
 Environment is exactly baseline PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), HOME, USER, TMPDIR;
-obtain user/home/tmp from macOS account/platform APIs, never the app's inherited environment.
+obtain user/home/tmp from macOS account/platform APIs. Debug builds alone allow COLOPHON_HOME
+to replace home consistently across the app and children; release builds compile out its lookup.
 Log env keys only. Logs append to `~/Library/Logs/Colophon/butler.log`. Supervisor remains
 unchanged: runner cwd is `job.wake.dir`. No desktop read of launchd configuration or job state.
 

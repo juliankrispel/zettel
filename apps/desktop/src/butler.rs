@@ -140,7 +140,7 @@ impl Sidecar {
             entry: resources.join("zettel-dist/zettel.js"),
         })
     }
-    pub fn spawn(&self, env: &BTreeMap<String, String>, log: &Path) -> Result<Child> {
+    pub fn command(&self, env: &BTreeMap<String, String>, args: &[&str]) -> Result<Command> {
         for path in [&self.node, &self.entry] {
             if !path.is_absolute() || !path.is_file() {
                 return Err(format!(
@@ -149,6 +149,30 @@ impl Sidecar {
                 ));
             }
         }
+        let mut command = Command::new(&self.node);
+        command
+            .arg(&self.entry)
+            .args(args)
+            .current_dir("/")
+            .env_clear()
+            .envs(env)
+            .stdin(Stdio::null());
+        Ok(command)
+    }
+    pub fn run(&self, env: &BTreeMap<String, String>, args: &[&str]) -> Result<()> {
+        let output = self
+            .command(env, args)?
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            // Keep the CLI's refusal intact, including its punctuation and newline.
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    }
+    pub fn spawn(&self, env: &BTreeMap<String, String>, log: &Path) -> Result<Child> {
+        let mut command = self.command(env, &["serve", "--no-browser"])?;
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
@@ -167,13 +191,7 @@ impl Sidecar {
             ],
             env.keys().collect::<Vec<_>>()
         );
-        Command::new(&self.node)
-            .arg(&self.entry)
-            .args(["serve", "--no-browser"])
-            .current_dir("/")
-            .env_clear()
-            .envs(env)
-            .stdin(Stdio::null())
+        command
             .stderr(output.try_clone().map_err(|e| e.to_string())?)
             .stdout(output)
             .spawn()
@@ -181,6 +199,7 @@ impl Sidecar {
     }
 }
 
+#[derive(Clone)]
 pub struct Config {
     pub sidecar: Sidecar,
     pub baseline: BTreeMap<String, String>,
@@ -329,19 +348,11 @@ pub async fn discover(http: &Client, cfg: &Config) -> Result<Option<Host>> {
     }
     Ok(None)
 }
-pub async fn launch(http: &Client, cfg: &Config) -> Ownership {
-    match launch_checked(http, cfg).await {
-        Ok(s) => {
-            eprintln!("ownership={}", s.label());
-            s
-        }
-        Err(e) => {
-            eprintln!("ownership=none reason={e}");
-            Ownership::None(e)
-        }
-    }
-}
-async fn launch_checked(http: &Client, cfg: &Config) -> Result<Ownership> {
+pub async fn launch(
+    http: &Client,
+    cfg: &Config,
+    prepare: impl AsyncFnOnce() -> Result<bool>,
+) -> Result<Option<Ownership>> {
     let path = cfg.lock.clone();
     let _lock = tokio::task::spawn_blocking(move || -> Result<File> {
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -357,7 +368,14 @@ async fn launch_checked(http: &Client, cfg: &Config) -> Result<Ownership> {
     .await
     .map_err(|e| e.to_string())??;
     if let Some(host) = discover(http, cfg).await? {
-        return Ok(Ownership::Attached(host));
+        return Ok(Some(Ownership::Attached(host)));
+    }
+    if !prepare().await? {
+        return Ok(None);
+    }
+    // A CLI host may have appeared while the person filled out the sheet.
+    if let Some(host) = discover(http, cfg).await? {
+        return Ok(Some(Ownership::Attached(host)));
     }
     let mut child = cfg.sidecar.spawn(&cfg.baseline, &cfg.log)?;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -370,10 +388,10 @@ async fn launch_checked(http: &Client, cfg: &Config) -> Result<Ownership> {
                     && n.pid == child.id()
                     && n.epoch.as_deref() == Some(host.identity.epoch.as_str())
                 {
-                    return Ok(Ownership::Owner { child, host });
+                    return Ok(Some(Ownership::Owner { child, host }));
                 }
                 if exited.is_some() {
-                    return Ok(Ownership::Attached(host));
+                    return Ok(Some(Ownership::Attached(host)));
                 }
             }
         }

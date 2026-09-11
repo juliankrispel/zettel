@@ -3,14 +3,46 @@
 A native Tauri v2 window and menu-bar presence carrying its own Node runtime and butler.
 It probes loopback (default 9388) first and attaches to a live dev host. On confirmed absence,
 it starts exactly `<bundled Node> <bundled zettel.js> serve --no-browser`. No Node or zettel
-installation is needed to run the app. No seat prompt: the butler's global seat is authoritative,
-and Library opens `/` bare.
+installation is needed to run the app. Library opens `/` bare.
 
-**A fresh profile is row 96's receipt, not this one's.** `zettel serve` refuses with zero roots
-("no folders are configured, so there is nothing to serve"), and the app never grants a folder on
-its own — naming the seat and the folder is the first-run sheet (task-board row 96), which runs
-before the spawn. What this slice proves is that the runtime travels: with a library configured,
-no Node and no zettel on PATH, the bundled pair reaches the front door (`receipts/STATUS.md`).
+After confirmed host absence, first run means a missing global seat or an empty roots list.
+An existing live host attaches without a prompt or settings reads. Under the startup lock,
+one native AppKit form asks for a name and a folder, with `NSOpenPanel` for folder selection.
+It preserves an existing seat/root; otherwise the folder defaults to
+`~/.local/share/zettel/held`, matching the butler's `defaultHeldRoot`. Choosing another folder
+adds it to the library; new app-created records still live in the app-held root.
+
+There is no JSON settings-status CLI verb. The app reads `~/.config/zettel/identity.json`
+(the global seat, **not** record overrides in `seats.json`) and `roots.json`, matching
+`readGlobalSeat` and `readRootsChecked`. Corrupt roots refuse startup. On Continue it runs:
+
+```text
+<bundled node> <bundled zettel.js> seat --global -- <name>
+<bundled node> <bundled zettel.js> roots add -- <absolute folder>
+<bundled node> <bundled zettel.js> serve --no-browser
+```
+
+The `--` keeps a typed name from being interpreted as a flag. All three use absolute executable
+and entry paths, cleared environment, and cwd `/`. The CLI owns validation and settings writes.
+The form displays CLI refusals verbatim and keeps the answers for correction. If the second
+write fails, previous config bytes are restored so a later Cancel leaves no changed settings.
+Cancel (including native Quit during the form) exits before spawn. No new crates or web IPC.
+
+For a controller's isolated GUI receipt, build the dev app, then run its debug executable:
+
+```sh
+first_run_home=$(mktemp -d)
+mkdir -p "$first_run_home/.config/zettel"
+# Avoid attaching to the owner's live default-port host; ask serve for a free port.
+printf '{"port":0}\n' > "$first_run_home/.config/zettel/serve.json"
+COLOPHON_HOME="$first_run_home" apps/desktop/target/Colophon.app/Contents/MacOS/Colophon
+```
+
+`COLOPHON_HOME` must be absolute. Its lookup is compiled only with `#[cfg(debug_assertions)]`;
+release builds use the macOS account home. It changes config, discovery, logs, startup lock,
+app-held default and child HOME together, and is never passed through as a child environment key.
+The GUI receipt must check layout, keyboard/folder selection, refusal/correction, Cancel/Quit,
+front-door arrival, and a second launch without prompting. Automated tests do not prove those.
 
 Build from this checkout with Rust 1.92+, Xcode and an official standalone Node **22.22.2**:
 
@@ -53,7 +85,7 @@ Release builds ignore that override. There is no PATH fallback; a missing runtim
 refuses startup and names its path. A healthy pre-existing host can still attach without them.
 
 Spawn cwd is `/`; child environment is only PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), HOME, USER,
-TMPDIR. Account/temp values come from macOS APIs, not the app's inherited environment.
+TMPDIR. Account/temp values come from macOS APIs, with the debug-only HOME override described above.
 Configuration/discovery use the corresponding home defaults (`.config/zettel/serve.json` and
 `.local/state/zettel/server.json`). An uncertain/unhealthy live process refuses startup.
 The startup lock is in `~/Library/Application Support/app.colophon.desktop/startup.lock`.

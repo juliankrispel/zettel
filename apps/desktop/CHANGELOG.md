@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (development)
+
+- Before starting its butler, collect a missing global seat or records folder in one native
+  first-run form, with the macOS folder picker. Save through the bundled CLI; cancellation
+  quits and CLI refusals remain in the form. Attach to an existing host without prompting.
+- Debug builds accept an absolute COLOPHON_HOME for isolated first-run receipts.
+
 ## 0.3.0 (development)
 
 - Use one overlay title bar, with traffic lights in the reading sidebar's top band and space
