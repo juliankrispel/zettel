@@ -157,17 +157,19 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 
 /* ---- Sidebar slide and nested outline — owner ruling 2026-09-10 ---- */
 /* Keep the fixed panel painted during departure; hidden still drives mount's frame offset.
- * Inert/aria-hidden take effect immediately. Visibility closes after travel, instantly at 0ms. */
+ * Inert/aria-hidden take effect immediately. Opening shows it at once (visibility is not
+ * transitioned); closing keeps it visible for the slide and hides it at the end (`step-end` over
+ * --travel) -- no literal durations, so reduced motion makes both instant. */
 #zoom-sidebar {
   transform: translateX(0);
   visibility: visible;
-  transition: transform var(--travel) var(--ease-travel), visibility 0s;
+  transition: transform var(--travel) var(--ease-travel);
 }
 #zoom-sidebar[hidden] {
   display: flex;
   transform: translateX(-100%);
   visibility: hidden;
-  transition: transform var(--travel) var(--ease-travel), visibility 0s var(--travel);
+  transition: transform var(--travel) var(--ease-travel), visibility var(--travel) step-end;
 }
 #zoom-frame { transition: margin-left var(--travel) var(--ease-travel); }
 .zoom-doc-outline { padding-left: 12px; }

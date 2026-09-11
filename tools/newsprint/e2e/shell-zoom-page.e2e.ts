@@ -2681,3 +2681,47 @@ test("a branch trip leaves no lifted turn: the returning turn scrolls under the 
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+// THE PINNED PASSAGE FOLLOWS THE SIDEBAR. The window onto the document is `position: fixed`, so the
+// frame's push (margin-left, animated) moved the conversation and left the passage behind -- 130px
+// adrift, measured live on 0.109.0 after one toggle. Sampled every frame through the slide, the gap
+// between the crop's left edge and the conversation head's may not move.
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`the pinned passage follows a sidebar toggle at Level 2 (${reducedMotion})`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-aperture-follow-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const PROSE = "Insulin lowers blood sugar after a meal, and it does so within minutes of eating.";
+      expect(append(session, PROSE)).toBe(1);
+      comment(session, handleFor(session, PROSE), "Is that fast enough?");
+      await zoomReady(page, session);
+      await clickDoor(page);
+      await settled(page);
+      const drift = await page.evaluate(async () => {
+        const editor = document.getElementById("editor")!;
+        const head = document.querySelector<HTMLElement>(".zoom-convo-head")!;
+        const gap = (): number => {
+          const inset = getComputedStyle(editor).clipPath.match(/-?[\d.]+px/g)?.map(Number.parseFloat) ?? [0, 0, 0, 0];
+          return editor.getBoundingClientRect().left + (inset[3] ?? 0) - head.getBoundingClientRect().left;
+        };
+        const rest = gap();
+        const samples: number[] = [];
+        document.getElementById("zoom-nav-toggle")!.click();
+        const until = performance.now() + 900;
+        // Sampled AFTER each frame (a task queued from the frame callback), i.e. what was painted. A
+        // sample taken INSIDE requestAnimationFrame runs before that frame's own re-pin (the follow
+        // loop's callback, or the resize observer after layout) and reads a state never on screen.
+        while (performance.now() < until) {
+          await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+          samples.push(gap() - rest);
+        }
+        return { rest, worst: Math.max(...samples.map(Math.abs)), last: samples[samples.length - 1] };
+      });
+      expect(drift.worst, `the crop stays on the head through the slide (rest gap ${drift.rest}px)`).toBeLessThan(2);
+      expect(Math.abs(drift.last)).toBeLessThan(1);
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}

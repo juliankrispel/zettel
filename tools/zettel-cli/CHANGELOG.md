@@ -17,6 +17,8 @@ now does what its help already said — visible bug fixes included. When in doub
   choice and hiding closed controls from keyboard and assistive technology. The current record's
   live H1–H3 outline is nested beneath it in Documents; separate tabs and their stored preference
   are retired. The breadcrumb starts at the record name, preserving deeper segments' motion.
+- The pinned passage in a conversation now follows the page when the sidebar opens or closes.
+  Before, it stayed where it was and ended up 130px away from its conversation.
 
 ## 0.109.1
 
