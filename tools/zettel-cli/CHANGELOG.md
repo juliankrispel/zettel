@@ -15,6 +15,11 @@ now does what its help already said — visible bug fixes included. When in doub
 - In the desktop app, the reading page reserves its top band for native traffic lights and
   window dragging. Browser layout is unchanged; the app supplies the desktop mark.
 
+- Typing in a record with many conversations is quick again. A document's conversations are now
+  read once per version instead of once per asking module: on `docs/margin.zettel` (464
+  transactions, 31 conversations) each read costs 56ms, and 0.113.0 had added two more per
+  keystroke.
+
 ## 0.114.0
 
 - The reading library orders records by observed activity, clips titles with full tooltips,
