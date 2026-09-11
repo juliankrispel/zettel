@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import {
-  NARROW, readSidebarOpen, readSidebarTab, SIDEBAR_KEY, SIDEBAR_TAB_KEY,
-  writeSidebarOpen, writeSidebarTab,
+  NARROW, readSidebarOpen, SIDEBAR_KEY,
+  writeSidebarOpen,
 } from "./sidebar-state.ts";
 
 /** A Storage that throws on every access, as a private window or blocked site data does. */
@@ -38,13 +38,12 @@ test("a stored choice beats the narrow-window default, in both directions", () =
   expect(readSidebarOpen(store, 1600)).toBe(false);
 });
 
-test("the tab round-trips, defaults to documents, and rejects nonsense", () => {
+test("a retired tab preference has no effect on collapse state", () => {
   const store = fresh();
-  expect(readSidebarTab(store)).toBe("documents");
-  writeSidebarTab(store, "outline");
-  expect(readSidebarTab(store)).toBe("outline");
-  store.setItem(SIDEBAR_TAB_KEY, "margin");
-  expect(readSidebarTab(store)).toBe("documents");
+  store.setItem("newsprint:sidebar-tab", "outline");
+  expect(readSidebarOpen(store, 1440)).toBe(true);
+  writeSidebarOpen(store, false);
+  expect(readSidebarOpen(store, 1440)).toBe(false);
 });
 
 // Storage that THROWS, not storage that is empty: a private window, cleared site data, or a
@@ -53,18 +52,14 @@ test("a throwing storage yields the defaults and swallows writes", () => {
   const store = hostile();
   expect(readSidebarOpen(store, 1440)).toBe(true);
   expect(readSidebarOpen(store, 700)).toBe(false);
-  expect(readSidebarTab(store)).toBe("documents");
   expect(() => writeSidebarOpen(store, false)).not.toThrow();
-  expect(() => writeSidebarTab(store, "outline")).not.toThrow();
 });
 
 test("a null storage behaves as an absent one", () => {
   expect(readSidebarOpen(null, 1440)).toBe(true);
-  expect(readSidebarTab(null)).toBe("documents");
   expect(() => writeSidebarOpen(null, true)).not.toThrow();
 });
 
-test("the keys sit beside the theme's, in the same namespace", () => {
+test("the collapse key sits beside the theme's, in the same namespace", () => {
   expect(SIDEBAR_KEY).toBe("newsprint:sidebar");
-  expect(SIDEBAR_TAB_KEY).toBe("newsprint:sidebar-tab");
 });

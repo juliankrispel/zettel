@@ -238,3 +238,23 @@ Every gate proven red before green, as in Z1.
 Resize by drag, a hover-reveal rail when collapsed, folders or arrangement groups, search, New
 document (§3 — the control is fenced out of the new shell), the Library **page host** (Z4; this
 slice builds the component it will use), and any conversation content in the sidebar.
+
+## Amendment — owner Julian, 2026-09-10
+
+These rulings supersede the tab, state and breadcrumb details above; the original design remains
+as the record of the earlier decision.
+
+- Keep the sidebar. Opening and closing slide it while the reading frame shifts with it, using
+  `--travel` and `--ease-travel`. Reduced motion reaches the same end state instantly. Collapse
+  remains persistent; the closed sidebar is hidden from assistive technology and the tab order.
+- Replace `Documents | Outline` with one Documents list. Expand the record being read in place,
+  with its H1–H3 headings beneath it in document order and indented by level. Other records stay
+  collapsed. Heading navigation and live updates remain; obligation dots belong only to records.
+  Retire `newsprint:sidebar-tab`; a stale stored value has no effect. Keep the settings foot.
+- Remove the top bar's Library crumb. Start at the record name and preserve the existing
+  per-segment enter/leave motion for deeper levels. The sidebar supplies record navigation.
+
+The gates in §8 now cover collapse persistence, simultaneous sidebar/frame travel and its reduced
+motion end state, absence of tabs, the nested live outline moving with record selection, and the
+record-first breadcrumb. The former tab-selection persistence gate is replaced by a stale-key
+compatibility gate; Escape, measure, theme, record dots and heading navigation remain guarded.

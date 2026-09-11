@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.111.0
+
+- **Reading navigation stays together.** The sidebar slides open and closed with the reading
+  frame on the page's travel motion (instant with reduced motion), retaining the saved collapse
+  choice and hiding closed controls from keyboard and assistive technology. The current record's
+  live H1–H3 outline is nested beneath it in Documents; separate tabs and their stored preference
+  are retired. The breadcrumb starts at the record name, preserving deeper segments' motion.
+
 ## 0.109.0
 
 - **Every way into a record now opens the reading page.** The front door's record list, its jump

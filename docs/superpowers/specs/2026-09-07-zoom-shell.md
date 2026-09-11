@@ -671,3 +671,12 @@ deferred, and this is the only one that needs no new vocabulary:
    one thing travelling. It still needs the deferred paint.
 
 Build the deferred paint once. Do not bolt three half-versions onto a seam that cannot hold them.
+
+## Amendment — owner Julian, 2026-09-10: record-first breadcrumb
+
+The Library segment described in §3 and the earlier board examples is retired. The top bar starts
+at the record name; deeper segments retain their per-segment enter/leave motion and parent
+navigation. The sidebar supplies record navigation, with the current record's live H1–H3 outline
+nested beneath it instead of separate Documents and Outline tabs. See the dated owner amendment
+in `2026-09-07-reading-sidebar-design.md`, which also rules the sidebar's travel transition and
+reduced motion behavior. The earlier text above remains as the history of the previous ruling.

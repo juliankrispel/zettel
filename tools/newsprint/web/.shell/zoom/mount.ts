@@ -155,7 +155,6 @@ export const withZoomPage = (
   const topbar = mountTopBar({
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
-    followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
     // FIX 4b: the SAME route every other zoom-in call already takes (`opts.go`, `main.ts`'s
     // `router.go`), not a second path invented for the crumb -- `up()` would also reach Level 0
     // from here today, but only because nothing between here and the document is real yet; `go`
@@ -238,7 +237,6 @@ export const withZoomPage = (
     const doc: Doc = editor.doc;
     topbar.render({
       title: name,
-      libraryHref: "/",
       present,
       self: opts.seat,
       owed: owedState(doc, opts.seat),
@@ -306,6 +304,7 @@ export const withZoomPage = (
    * conversation page reads the same doc/files this repaint derived its own state from.
    */
   const committed = (): void => {
+    sidebar.render();
     repaint();
     opts.onCommit?.();
   };

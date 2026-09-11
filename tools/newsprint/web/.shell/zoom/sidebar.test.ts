@@ -57,26 +57,26 @@ test("clicking the toggle is the same act", () => {
   expect(bar.isOpen()).toBe(!before);
 });
 
-test("both tabs exist, Documents is selected first, and switching is remembered", () => {
-  const { host } = setup();
-  const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
-  expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Outline"]);
-  expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-  tabs[1]!.click();
-  expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
-  expect(localStorage.getItem("newsprint:sidebar-tab")).toBe("outline");
+test("the stale Outline preference cannot hide the record list or revive tabs", async () => {
+  localStorage.setItem("newsprint:sidebar-tab", "outline");
+  const { bar, host } = setup();
+  bar.setRecord("margin");
+  await flush();
+  expect(host.querySelectorAll('[role="tab"], [role="tablist"], [role="tabpanel"]')).toHaveLength(0);
+  expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(1);
+  expect(host.querySelector('.zoom-doc-row[aria-current="page"]')?.parentElement?.querySelectorAll(".zoom-outline-row")).toHaveLength(1);
 });
 
-// MINOR (final review). `role="tab"` with no `aria-controls` names a control a screen reader
-// cannot find the target of. There is exactly one panel (the module comment explains why: one
-// `.zoom-sidebar-body`, repainted, not two toggled by visibility), so both tabs point at it.
-test("both tabs control the one tabpanel", () => {
-  const { host } = setup();
-  const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
-  const panel = host.querySelector(".zoom-sidebar-body")!;
-  expect(panel.getAttribute("role")).toBe("tabpanel");
-  expect(panel.id).not.toBe("");
-  for (const tab of tabs) expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+test("collapse makes the sidebar inert and hides it from assistive technology", () => {
+  const { bar, host, toggle } = setup();
+  host.querySelector<HTMLAnchorElement>(".zoom-staff")!.focus();
+  bar.toggle();
+  expect(document.activeElement).toBe(toggle);
+  expect(host.inert).toBe(true);
+  expect(host.getAttribute("aria-hidden")).toBe("true");
+  bar.toggle();
+  expect(host.inert).toBe(false);
+  expect(host.getAttribute("aria-hidden")).toBe("false");
 });
 
 // THE MERGE GATE. The sidebar is furniture: it binds no Escape handler and must not join the
@@ -99,9 +99,10 @@ test("Escape does not close the sidebar, and the sidebar consumes no Escape", ()
 // assigns an ordinal to every level-1 heading unconditionally (table-of-contents.ts:58-61), so a
 // real `<h1>` reachable by the real `renderOutline` (outline-view.ts) can never render as bare
 // "The Margin" -- only as "§01 The Margin". Verified empirically (see task-4-report.md).
-test("the outline re-derives from the editor rather than snapshotting it", () => {
+test("the outline re-derives from the editor rather than snapshotting it", async () => {
   const { bar, host } = setup();
-  (host.querySelectorAll<HTMLElement>('[role="tab"]')[1]!).click();
+  bar.setRecord("margin");
+  await flush();
   expect([...host.querySelectorAll(".zoom-outline-row")].map((r) => r.textContent))
     .toEqual(["§01 The Margin"]);
 
@@ -112,6 +113,7 @@ test("the outline re-derives from the editor rather than snapshotting it", () =>
   h2.textContent = "Regulation";
   editor.append(h2);
   bar.render();
+  await flush();
 
   expect([...host.querySelectorAll(".zoom-outline-row")].map((r) => r.textContent))
     .toEqual(["§01 The Margin", "Regulation"]);
@@ -203,9 +205,10 @@ test("adopts the page's existing theme-control-host rather than creating a secon
 // through `openRecord` would be wrong, but an untested fork like that is one an unrelated change
 // can silently flip. jsdom ships no `scrollIntoView` at all (`typeof el.scrollIntoView ===
 // "undefined"`), so it is stubbed here rather than merely spied on.
-test("activating an outline row scrolls its heading into view, and opens no document", () => {
-  const { host, opened } = setup();
-  (host.querySelectorAll<HTMLElement>('[role="tab"]')[1]!).click();
+test("activating an outline row scrolls its heading into view, and opens no document", async () => {
+  const { bar, host, opened } = setup();
+  bar.setRecord("margin");
+  await flush();
   const heading = document.getElementById("h1")!;
   const scrollIntoView = vi.fn();
   heading.scrollIntoView = scrollIntoView;

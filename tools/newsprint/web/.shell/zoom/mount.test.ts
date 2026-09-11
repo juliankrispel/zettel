@@ -275,7 +275,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
+    if (url.endsWith("/")) return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch);
 
@@ -306,7 +306,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
   });
   pages.push(page);
 
-  const mount = (): void => {
+  const mount = (): HTMLElement => {
     const editorHost = document.body.appendChild(document.createElement("div"));
     // `session.alloc` is the ONLY thing that decides whether a composer exists at all, exactly as
     // it decides whether the selection float does (mount.ts's own `alloc === undefined ? null`).
@@ -316,6 +316,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
       onPassageArrival: () => {},
       onRefusal: () => {},
     } as never);
+    return editorHost;
   };
   return { page, client, thread, composerHost, mount, commit: () => commit };
 };
@@ -409,4 +410,20 @@ test("a chrome setter never announces a commit, so main.ts's own onCommit cannot
   // does not produce a second.
   scene.commit()!();
   expect(commits, "the editor's own commit signal announces exactly one").toBe(1);
+});
+
+
+test("editor commits refresh the nested outline without refetching the record list", async () => {
+  const { page, client, mount, commit } = composerPage({ alloc: false });
+  const editorHost = mount();
+  editorHost.innerHTML = '<h1 data-z="first">First heading</h1>';
+  page.opened("r", client);
+  await flush();
+  const outline = document.querySelector(".zoom-doc-outline")!;
+  expect(outline.textContent).toBe("§01 First heading");
+  const requests = vi.mocked(fetch).mock.calls.length;
+  editorHost.insertAdjacentHTML("beforeend", '<h2 data-z="second">New heading</h2>');
+  commit()!();
+  expect(outline.textContent).toBe("§01 First headingNew heading");
+  expect(vi.mocked(fetch).mock.calls).toHaveLength(requests);
 });

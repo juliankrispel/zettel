@@ -51,8 +51,6 @@ body {
   border-right: 1px solid var(--hairline);
 }
 
-#zoom-sidebar[hidden] { display: none; }
-
 /*
  * `body[data-nav="open"]` is set by mount.ts from the sidebar's own `hidden` attribute (a
  * MutationObserver, not a click prediction -- see mount.ts), so this stays correct regardless of
@@ -83,28 +81,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   outline-offset: 2px;
 }
 
-.zoom-sidebar-tabs {
-  display: flex;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.zoom-sidebar-tab {
-  flex: 1;
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 10px 0;
-  color: var(--ink-soft);
-  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
-  cursor: pointer;
-}
-
-.zoom-sidebar-tab[aria-selected="true"] {
-  color: var(--ink);
-  border-bottom-color: var(--action);
-}
-
 .zoom-sidebar-body {
   flex: 1;
   overflow-y: auto;
@@ -126,9 +102,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   text-align: left;
   cursor: pointer;
 }
-
-.zoom-outline-row[data-level="2"] { padding-left: 28px; }
-.zoom-outline-row[data-level="3"] { padding-left: 40px; }
 
 /* Spec §3: the current record and the current section are marked by WEIGHT, not a second hue --
    `color` alone here was the same ink every other row already carries at rest, so nothing marked
@@ -182,6 +155,26 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 
 .zoom-staff:hover { text-decoration: underline; }
 
+/* ---- Sidebar slide and nested outline — owner ruling 2026-09-10 ---- */
+/* Keep the fixed panel painted during departure; hidden still drives mount's frame offset.
+ * Inert/aria-hidden take effect immediately. Visibility closes after travel, instantly at 0ms. */
+#zoom-sidebar {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--travel) var(--ease-travel), visibility 0s;
+}
+#zoom-sidebar[hidden] {
+  display: flex;
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform var(--travel) var(--ease-travel), visibility 0s var(--travel);
+}
+#zoom-frame { transition: margin-left var(--travel) var(--ease-travel); }
+.zoom-doc-outline { padding-left: 12px; }
+.zoom-outline-row[data-level="2"] { padding-left: 28px; }
+.zoom-outline-row[data-level="3"] { padding-left: 40px; }
+/* ---- End sidebar slide and nested outline ---- */
+
 /* ---- The top bar (1JE-0) ---- */
 
 /*
@@ -217,15 +210,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   flex: 1 1 auto;
 }
 
-.zoom-crumb-library {
-  flex-shrink: 0;
-  color: var(--ink-muted);
-  font: 13px/16px var(--font-talk);
-  text-decoration: none;
-}
-
-.zoom-crumb-library:hover { text-decoration: underline; }
-
 .zoom-crumb-sep {
   color: var(--ink-muted);
   font: 11px/14px var(--font-talk);
@@ -233,7 +217,7 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 /* The record segment (FIX 4b): a door back to the document once a conversation is open -- the
- * same dress as `.zoom-crumb-library` just above (an inert-looking trail segment, not a button),
+ * an understated trail segment,
  * shrinking rather than the passage segment beside it, since a record name is short and the
  * passage is the one that needs the room. */
 .zoom-crumb-record {
@@ -1452,7 +1436,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 .zoom-foot-resolve:hover { color: var(--ink); }
-
 
 /* =============================================================================================
  * ===== MOTION (spec §11, board 2DQ-0) — ONE BLOCK, ON PURPOSE ================================

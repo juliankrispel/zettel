@@ -304,7 +304,8 @@ test("?view=zoom lands on the reading page: crumb, marks, and no chrome around t
     expect(landed.searchParams.get("as")).toBe(session.seat);
     expect(landed.searchParams.get("view")).toBeNull();
 
-    await expect(page.locator(".zoom-crumb-library")).toHaveText("Library");
+    await expect(page.locator(".zoom-crumb-library")).toHaveCount(0);
+    await expect(page.locator(".zoom-crumb-here")).toHaveText("r");
     await expect(page.locator("#editor")).toContainText("First paragraph about the sea.");
     await expect(page.locator("#editor .zthread")).toHaveCount(2);
 
@@ -679,7 +680,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
   } finally { await session.stop(); }
 });
 
-test("at 1440, the sidebar sits open: Documents selected, the record marked, and the frame holds its measure", async ({ page }, info) => {
+test("at 1440, the sidebar sits open: no tabs, the record marked, and the frame holds its measure", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-sidebar-wide-", seat: "agent" });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -687,8 +688,7 @@ test("at 1440, the sidebar sits open: Documents selected, the record marked, and
     await zoomReady(page, session);
 
     await expect(page.locator("#zoom-sidebar")).toBeVisible();
-    await expect(page.locator(".zoom-sidebar-tab", { hasText: "Documents" }))
-      .toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('#zoom-sidebar [role="tab"], #zoom-sidebar [role="tabpanel"]')).toHaveCount(0);
     // The open record is marked in its own list -- by weight, not a second row.
     await expect(page.locator('.zoom-doc-row[aria-current="page"]')).toHaveCount(1);
 
@@ -2402,4 +2402,71 @@ for (const [trigger, selector] of [["- ", "ul li"], ["1. ", "ol li"], ["> ", "bl
       quiet.assertQuiet();
     } finally { await session.stop(); }
   });
+}
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  for (const opening of [false, true]) {
+    test(`sidebar travel: ${opening ? "opening" : "closing"} (${reducedMotion})`, async ({ page }) => {
+      const session = await startSession({ prefix: "zoom-sidebar-slide-", seat: "agent" });
+      try {
+        await page.emulateMedia({ reducedMotion });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.addInitScript((opening) => {
+          if (sessionStorage.getItem("sidebar-seeded")) return;
+          localStorage.setItem("newsprint:sidebar", opening ? "closed" : "open");
+          sessionStorage.setItem("sidebar-seeded", "yes");
+        }, opening);
+        await zoomReady(page, session);
+        // Flush the resting style, toggle, then capture the real transitions before a frame passes.
+        const motion = await page.evaluate(async () => {
+          const side = document.getElementById("zoom-sidebar")!;
+          const frame = document.getElementById("zoom-frame")!;
+          const start = { x: side.getBoundingClientRect().x, margin: parseFloat(getComputedStyle(frame).marginLeft) };
+          document.getElementById("zoom-nav-toggle")!.click();
+          await Promise.resolve(); // mount's nav observer moves the frame in this same turn
+          const animations = [side, frame].map((el) => el.getAnimations().filter((a) => Number(a.effect?.getTiming().duration) > 0));
+          for (const runs of animations) for (const animation of runs) {
+            animation.pause();
+            animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+          }
+          return {
+            start,
+            halfway: { x: side.getBoundingClientRect().x, margin: parseFloat(getComputedStyle(frame).marginLeft) },
+            duration: parseFloat(getComputedStyle(side).getPropertyValue("--travel")),
+            animations: animations.map((runs) => runs.map((a) => a.effect!.getTiming())),
+          };
+        });
+        expect(motion.start).toEqual({ x: opening ? -260 : 0, margin: opening ? 0 : 260 });
+        if (reducedMotion === "reduce") {
+          expect(motion.duration).toBe(0);
+          expect(motion.animations).toEqual([[], []]);
+        } else {
+          expect(motion.duration).toBeGreaterThan(0);
+          for (const runs of motion.animations) {
+            expect(runs.length, "sidebar and frame both travel").toBeGreaterThan(0);
+            expect(runs[0]!.duration).toBe(motion.duration);
+          }
+          expect(motion.halfway.x).toBeGreaterThan(-260);
+          expect(motion.halfway.x).toBeLessThan(0);
+          expect(motion.halfway.margin).toBeGreaterThan(0);
+          expect(motion.halfway.margin).toBeLessThan(260);
+          expect(motion.halfway.x + 260).toBeCloseTo(motion.halfway.margin, 0);
+          await page.evaluate(() => {
+            for (const id of ["zoom-sidebar", "zoom-frame"]) {
+              for (const animation of document.getElementById(id)!.getAnimations()) animation.finish();
+            }
+          });
+        }
+        const sidebar = page.locator("#zoom-sidebar");
+        if (opening) await expect(sidebar).toBeVisible();
+        else await expect(sidebar).toBeHidden();
+        expect(await sidebar.evaluate((el) => (el as HTMLElement).inert)).toBe(!opening);
+        await expect(sidebar).toHaveAttribute("aria-hidden", String(!opening));
+        expect(await page.evaluate(() => localStorage.getItem("newsprint:sidebar"))).toBe(opening ? "open" : "closed");
+        await page.reload();
+        await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r");
+        await expect(page.locator("#zoom-nav-toggle")).toHaveAttribute("aria-expanded", String(opening));
+      } finally { await session.stop(); }
+    });
+  }
 }

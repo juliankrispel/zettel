@@ -11,7 +11,6 @@ afterEach(() => {
 
 const model = (over: Partial<TopBarModel> = {}): TopBarModel => ({
   title: "Insulin",
-  libraryHref: "/",
   present: [],
   self: "julian",
   owed: { count: 0, first: null },
@@ -29,7 +28,6 @@ const setup = () => {
   const bar = mountTopBar({
     host,
     openOwed: (thread) => opened.push(thread),
-    followLibrary: () => {},
     openDocument: () => { backs.push(backs.length); },
     openTrail: (index) => { steps.push(index); },
   });
@@ -37,12 +35,13 @@ const setup = () => {
   return { host, bar, opened, backs, steps };
 };
 
-test("the crumb is Library › Title", () => {
+test("the crumb starts at the record, with no Library link", () => {
   const { host, bar } = setup();
   bar.render(model());
-  expect(host.querySelector(".zoom-crumb-library")!.textContent).toBe("Library");
+  expect(host.querySelector(".zoom-crumb-library")).toBeNull();
   expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("Insulin");
-  expect(host.querySelector<HTMLAnchorElement>(".zoom-crumb-library")!.getAttribute("href")).toBe("/");
+  expect([...host.querySelector(".zoom-crumb")!.children]
+    .filter((el) => el.id !== "zoom-nav-toggle" && !(el as HTMLElement).hidden)[0]?.textContent).toBe("Insulin");
 });
 
 // FIX 4b (owner findings, 2026-09-08): board 1PH-0's Level 2 crumb -- `Library › <record> ›
@@ -101,8 +100,8 @@ test("a two-level trail prints both segments, the parent one activatable and the
   expect(here.tagName, "the current node is not a control").toBe("SPAN");
   expect(here.getAttribute("aria-current")).toBe("page");
 
-  // One separator per segment after the record, plus the fixed one before it.
-  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(3);
+  // One separator per segment after the record.
+  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(2);
 });
 
 // And the crumb shrinks back. A tail rebuilt by appending would leave Level 3's segments standing
@@ -116,12 +115,12 @@ test("climbing back to Level 2 and Level 0 leaves no orphaned segment behind", (
   bar.render(model({ trail: ["a discussed passage"] }));
   expect(host.querySelectorAll(".zoom-crumb-step"), "no step survives the climb").toHaveLength(0);
   expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("a discussed passage");
-  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(2);
+  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(1);
 
   bar.render(model());
   expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("Insulin");
   expect(host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!.hidden).toBe(true);
-  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(1);
+  expect(host.querySelectorAll(".zoom-crumb-sep")).toHaveLength(0);
 });
 
 // The nav toggle lives in the same element the tail rebuild clears out of, and `sidebar.ts` binds

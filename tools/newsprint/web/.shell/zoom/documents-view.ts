@@ -5,6 +5,8 @@
 // its `stateSentence` is never called.
 
 import type { ShelfState } from "../../shelf-state.ts";
+import type { ContentsEntry } from "../../table-of-contents.ts";
+import { renderOutline } from "./outline-view.ts";
 
 export interface DocumentRow {
   readonly name: string;
@@ -40,6 +42,7 @@ export const renderDocuments = (
   host: HTMLElement,
   rows: readonly DocumentRow[],
   onOpen: (name: string) => void,
+  outline?: { readonly entries: readonly ContentsEntry[]; readonly onOpen: (key: string) => void },
 ): void => {
   const page = host.ownerDocument;
   host.replaceChildren(...rows.map((row) => {
@@ -56,6 +59,16 @@ export const renderDocuments = (
       button.append(dot);
     }
     button.addEventListener("click", () => onOpen(row.name));
-    return button;
+    const entry = page.createElement("div");
+    entry.className = "zoom-doc-entry";
+    entry.append(button);
+    if (row.current && outline !== undefined) {
+      const nested = page.createElement("nav");
+      nested.className = "zoom-doc-outline";
+      nested.setAttribute("aria-label", `Outline for ${row.title}`);
+      renderOutline(nested, outline.entries, null, outline.onOpen);
+      entry.append(nested);
+    }
+    return entry;
   }));
 };
