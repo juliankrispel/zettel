@@ -74,3 +74,20 @@ test("staff without a reader is unavailable, never an empty roster", async () =>
     assert.match(JSON.stringify(await response.json()), /staff reader/i);
   } finally { await server.stop(); }
 });
+
+
+test("Staff chrome is host-wide, including assets, without any record in the shelf", async () => {
+  const server = await serving(bootRoot(), { staticDir: join(import.meta.dirname, "../../newsprint/web") });
+  try {
+    const response = await fetch(`${server.base}/.staff/staff.html?as=julian&view=zoom&record=notes`);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, /id="staff-back"/);
+    for (const asset of ["staff.js", "staff.css", "tokens.css"]) {
+      const got = await fetch(`${server.base}/.staff/${asset}`);
+      assert.equal(got.status, 200, asset);
+    }
+    assert.equal((await fetch(`${server.base}/.staff/staff.html`, { method: "HEAD" })).status, 200);
+    assert.equal((await fetch(`${server.base}/.staff/staff.html`, { method: "POST" })).status, 405);
+  } finally { await server.stop(); }
+});

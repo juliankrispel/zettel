@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.114.0
+
+- The reading library orders records by observed activity, clips titles with full tooltips,
+  disambiguates shared titles by record name, and omits the title's repeated H1 outline row.
+- Reading-page document type follows the board's book scale and spacing. Pending suggestions
+  reduce conversation washes in their blocks to dotted underlines; the conversation doors stay.
+- Document list markers use ink; the attention dot names its destination and lights on hover.
+  Staff opens at the host-wide `/.staff/staff.html` and carries the originating reading page back.
+  The theme control retains its current-mode and next-action accessible name and tooltip.
+
 ## 0.113.0
 
 - Pending suggestions keep the current wording readable on the reading page and in pinned

@@ -235,7 +235,14 @@ export const mountStaff = ({
   // classic margin: the zoom page has no margin to summon into, so that is a design question rather
   // than a link to repoint.)
   const fromZoom = new URL(location.href).searchParams.get("view") === "zoom";
-  if (back) back.href = `./${fromZoom ? "zoom/" : ""}?as=${encodeURIComponent(viewer)}`;
+  const address = new URL(location.href);
+  const record = address.searchParams.get("record");
+  const segments = record?.split("/");
+  const validRecord = segments?.every(part => part !== "" && part !== "." && part !== ".." && !part.includes("\\"));
+  const base = address.pathname.startsWith("/.staff/")
+    ? (validRecord ? `/${segments.map(encodeURIComponent).join("/")}/` : "/")
+    : "./";
+  if (back) back.href = `${base}${fromZoom && (base !== "/") ? "zoom/" : ""}?as=${encodeURIComponent(viewer)}`;
   if (viewer === "") {
     count.textContent = "Staff unavailable";
     refusal.textContent = "This page needs a seat in ?as= before it can read the staff.";

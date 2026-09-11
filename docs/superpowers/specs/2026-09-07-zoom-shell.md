@@ -680,3 +680,13 @@ navigation. The sidebar supplies record navigation, with the current record's li
 nested beneath it instead of separate Documents and Outline tabs. See the dated owner amendment
 in `2026-09-07-reading-sidebar-design.md`, which also rules the sidebar's travel transition and
 reduced motion behavior. The earlier text above remains as the history of the previous ruling.
+
+
+## Amendment — 2026-09-11, owner ruling: one ground per passage
+
+A passage that carries a pending suggestion shows the suggestion's dress, and its conversation
+mark reduces to the dotted underline — one ground per passage. Since 0.113.0 the suggestion's
+dress is the quiet margin mark: proposed insertions are hidden and removed wording stays plain.
+Inside any block with an open suggestion, conversation washes (including owed and open-door
+states) reduce to a dotted underline. The conversation door still opens it. Once no open
+suggestion remains in that block, its normal conversation ground returns.

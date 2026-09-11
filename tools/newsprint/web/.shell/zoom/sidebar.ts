@@ -89,16 +89,11 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   seatEl.append(disc, seatName);
 
   const staff = el("a", "zoom-staff");
-  // ONE LEVEL UP, NOT SIBLING. This page is served at `/<record>/zoom/`, so a bare `./staff.html`
-  // resolves to `/<record>/zoom/staff.html` -- a 404, confirmed against the live server (200 at
-  // `/<record>/staff.html`, 404 at `/<record>/zoom/staff.html`). `../staff.html` is what actually
-  // reaches the door this page's own record serves.
-  //
-  // AND IT CARRIES THE SEAT. The bare `../staff.html` dropped `?as=`, and the staff page reads the
-  // staff AS a seat: every click on Staff from this page landed on "Staff unavailable -- This page
-  // needs a seat in ?as= before it can read the staff." `view=zoom` tells that page which surface
-  // its way back returns to; without it, its "Colophon" link dropped a zoom reader onto the classic page.
-  staff.setAttribute("href", `../staff.html?${new URLSearchParams({ as: seat, view: "zoom" })}`);
+  // Host-wide Staff; carry the current record explicitly for the return journey.
+  const staffAddress = () => staff.setAttribute("href", `/.staff/staff.html?${new URLSearchParams({
+    as: seat, view: "zoom", ...(record === null ? {} : { record }),
+  })}`);
+  staffAddress();
   staff.textContent = "Staff";
 
   foot.append(themeHost, seatEl, staff);
@@ -130,7 +125,11 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   // -- Views -----------------------------------------------------------------------------------
 
   const outline = () => ({
-    entries: editorHost === null ? [] : contentsEntries(editorHost),
+    entries: editorHost === null ? [] : contentsEntries(editorHost).filter(entry => {
+      const normalize = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+      const title = rows.find(row => row.name === record)?.title ?? record ?? "";
+      return entry.level !== 1 || normalize(entry.title) !== normalize(title);
+    }),
     onOpen: (key: string) => {
       editorHost?.querySelector<HTMLElement>(`[data-z="${key}"]`)?.scrollIntoView({ block: "start" });
     },
@@ -164,6 +163,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     render: () => { if (!destroyed) paintOutline(); },
     setRecord: (name) => {
       record = name;
+      staffAddress();
       if (!destroyed) { paintRows(); void paintDocuments(); }
     },
     setEditor: (nextHost) => {
