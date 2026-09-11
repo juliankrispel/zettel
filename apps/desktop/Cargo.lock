@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "colophon-desktop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "libc",

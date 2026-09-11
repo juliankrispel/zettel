@@ -8,6 +8,59 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[test]
+fn desktop_titlebar_is_attached_and_grants_only_loopback_window_controls() {
+    let source = include_str!("main.rs");
+    for call in [
+        ".title(\"Colophon\")",
+        ".title_bar_style(TitleBarStyle::Overlay)",
+        ".hidden_title(true)",
+        ".traffic_light_position(LogicalPosition::new(14.0, 22.0))",
+        ".initialization_script(include_str!(\"desktop-init.js\"))",
+    ] {
+        assert!(
+            source.contains(call),
+            "missing window configuration: {call}"
+        );
+    }
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(
+        config["app"]["security"]["capabilities"],
+        serde_json::json!(["desktop-titlebar"])
+    );
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/desktop-titlebar.json")).unwrap();
+    assert_eq!(capability["identifier"], "desktop-titlebar");
+    assert_eq!(capability["local"], false);
+    assert_eq!(capability["windows"], serde_json::json!(["library"]));
+    assert_eq!(
+        capability["remote"]["urls"],
+        serde_json::json!(["http://127.0.0.1:*/*"])
+    );
+    let pattern = capability["remote"]["urls"][0]
+        .as_str()
+        .unwrap()
+        .parse::<tauri::utils::acl::RemoteUrlPattern>()
+        .unwrap();
+    for (url, allowed) in [
+        ("http://127.0.0.1:9388/", true),
+        ("http://127.0.0.1:49152/record/zoom/?as=julian#thread", true),
+        ("https://example.com/record/zoom/", false),
+        ("http://127.0.0.1.example.com:9388/", false),
+        ("http://192.168.1.1:9388/", false),
+    ] {
+        assert_eq!(pattern.test(&url.parse().unwrap()), allowed, "{url}");
+    }
+    assert_eq!(
+        capability["permissions"],
+        serde_json::json!([
+            "core:window:allow-start-dragging",
+            "core:window:allow-internal-toggle-maximize"
+        ])
+    );
+}
+
 fn cfg() -> (TempDir, Config) {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();

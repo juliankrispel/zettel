@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (development)
+
+- Use one overlay title bar, with traffic lights in the reading sidebar's top band and space
+  for them when the sidebar closes. Drag either top band to move the window; double-click to
+  maximize or restore. The native window title remains Colophon.
+
 ## 0.2.1 (development)
 
 - The tray's "waiting on you" item opens the record's reading page (`/<record>/zoom/`), the same

@@ -18,7 +18,7 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     webview::NewWindowResponse,
-    Manager, WebviewUrl, WebviewWindowBuilder,
+    LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindowBuilder,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
@@ -208,6 +208,10 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
     let handle = app.clone();
     let win = WebviewWindowBuilder::new(app, "library", WebviewUrl::External(target))
         .title("Colophon")
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(LogicalPosition::new(14.0, 22.0))
+        .initialization_script(include_str!("desktop-init.js"))
         .inner_size(1100.0, 800.0)
         .on_navigation(move |url| match tray::navigation(&origin, url) {
             tray::Navigation::Internal => true,
