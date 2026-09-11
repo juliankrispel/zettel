@@ -1,3 +1,6 @@
+import { shortcutFor } from "../web/shortcuts.ts";
+import { DOCUMENT_FEATURES } from "../web/surfaces.ts";
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { startSession, txnNames, zettel, type Session } from "./harness.ts";
 
@@ -434,7 +437,7 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
     const float = page.locator(".zoom-float");
     await expect(float).toBeVisible();
     await expect(float.locator("button"))
-      .toHaveCount(5);
+      .toHaveCount(1 + DOCUMENT_FEATURES.blocks.size + DOCUMENT_FEATURES.marks.size + 2);
     await page.screenshot({ path: info.outputPath("zoom-selection-float.png") });
 
     await page.locator(".zoom-float-ask").click();
@@ -1925,11 +1928,17 @@ test("Resolve sits beside the debt in the foot, and finishes the conversation", 
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const PROSE = "A paragraph whose conversation is about to be finished.";
+    append(session, Array.from({ length: 25 }, (_, i) => `Paragraph ${i} makes room to preserve the reading position.`).join("\n\n"));
     expect(append(session, PROSE)).toBe(1);
     const thread = comment(session, handleFor(session, PROSE), "Is this settled?");
     replyAs(session, "nik", thread, `@${session.seat} I think so.`);
 
     await zoomReady(page, session);
+    const offset = await page.locator("#editor .zthread").first().evaluate(el => {
+      window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 300);
+      return Math.round(window.scrollY);
+    });
+    expect(offset).toBeGreaterThan(0);
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
 
@@ -1954,9 +1963,10 @@ test("Resolve sits beside the debt in the foot, and finishes the conversation", 
       () => zettel(["read", session.rec, "--comments"], session.home).stdout,
       { timeout: 10_000 },
     ).toContain("[resolved]");
-    // The act disappearing is the only feedback a resolve gets, and it must follow the record
-    // rather than the click.
     await expect(resolve).toBeHidden();
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).not.toHaveAttribute("data-aperture", "");
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(offset);
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
@@ -2163,7 +2173,7 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await zoomReady(page, session);
     await selectPhrase(page, "old wording");
     const float = page.locator(".zoom-float");
-    await expect(float.locator("button")).toHaveCount(5);
+    await expect(float.locator("button")).toHaveCount(1 + DOCUMENT_FEATURES.blocks.size + DOCUMENT_FEATURES.marks.size + 2);
     await page.getByRole("button", { name: "Suggest a wording", exact: true }).click();
     const field = page.getByRole("textbox", { name: "Replacement wording" });
     await expect(field).toHaveValue("old wording");
@@ -2198,7 +2208,8 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await page.goto(url);
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await decision.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(decision).toHaveText(`suggested wording · accepted by ${session.seat}`);
+    // A decided suggestion names its author as well as its decider (0.116.0, row 105).
+    await expect(decision).toHaveText(`suggested by ${session.seat} · accepted by ${session.seat}`);
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 2);
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");
@@ -2299,7 +2310,8 @@ test("Staff opens from the reading page with the reader's seat, and its way back
     await zoomReady(page, session);
     if (!await page.locator("#zoom-sidebar").isVisible()) await page.locator("#zoom-nav-toggle").click();
     await page.locator(".zoom-staff").click();
-    await expect(page).toHaveURL(/\/staff\.html\?/);
+    await expect(page).toHaveURL(/\/\.staff\/staff\.html\?/);
+    expect(new URL(page.url()).searchParams.get("record")).toBe("r");
     await expect(page.locator("body"), "the page reads the staff rather than refusing").not.toContainText("Staff unavailable");
     // Mixed case in the DOM; the capitals are CSS (`text-transform`), which toContainText does not see.
     await expect(page.locator("body")).toContainText("The people behind the records");
@@ -2851,6 +2863,179 @@ test("staff legacy note replies each retain their one-edit group; bad attachment
     const before = txnNames(session.rec);
     await expect(staffTool(session, "zettel_suggest", args)).rejects.toThrow();
     expect(txnNames(session.rec)).toEqual(before);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+
+test("reading polish: computed book type, spacing, markers and one ground in every door state", async ({ page }) => {
+  const styles = ["tokens.css", "document.css", "zoom.css"].map(file =>
+    readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.setContent(`<style>${styles}</style><main id="zoom-page"><div id="editor">
+    <h1>Insulin</h1><p>Body</p><h2>Regulation</h2><h3>Detail</h3><p>Next block</p>
+    <ul><li>Bullet</li></ul><ol><li>Number</li></ol>
+    <p data-open-suggestion><span class="zthread" data-conversation>Discussed old wording</span></p>
+    <p><span class="zthread" data-conversation>Ordinary conversation</span></p>
+    </div><div id="zoom-conversation">Conversation</div></main>
+    <button class="zoom-state-dot" aria-label="Waiting"></button>`);
+  const editor = page.locator("#editor");
+  for (const [tag, size, leading, weight] of [
+    ["h1", "26px", "32px", "600"], ["h2", "19px", "26px", "600"],
+    ["h3", "17px", "26px", "600"], ["p", "17px", "27.54px", "400"],
+  ]) {
+    const el = editor.locator(tag!).first();
+    await expect(el).toHaveCSS("font-size", size!);
+    await expect(el).toHaveCSS("line-height", leading!);
+    await expect(el).toHaveCSS("font-weight", weight!);
+    await expect(el).toHaveCSS("font-family", /Literata/);
+    await expect(el).toHaveCSS("color", "rgb(26, 23, 18)");
+  }
+  await expect(editor.locator("p").first()).toHaveCSS("margin-top", "18px");
+  await expect(editor.locator("h2")).toHaveCSS("margin-top", "24px");
+  await expect(page.locator("#zoom-page")).toHaveCSS("padding-top", "36px");
+  await expect(page.locator("#zoom-page")).toHaveCSS("padding-bottom", "44px");
+  expect(await editor.locator("li").evaluateAll(items => items.map(el =>
+    getComputedStyle(el, "::marker").color === getComputedStyle(el).color))).toEqual([true, true]);
+  // The FIRST conversation span, the one inside the suggestion's block -- by position, not by the
+  // block's attribute, because the last step removes that attribute and must still find the span.
+  const span = editor.locator("[data-conversation]").first();
+  for (const state of ["rest", "owed", "door", "aperture"]) {
+    await span.evaluate((el, state) => {
+      el.toggleAttribute("data-margin-owed", state === "owed");
+      el.toggleAttribute("data-door-open", state === "door" || state === "aperture");
+      document.getElementById("editor")!.toggleAttribute("data-aperture", state === "aperture");
+    }, state);
+    await expect(span).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(span).toHaveCSS("text-decoration-line", "underline");
+    await expect(span).toHaveCSS("text-decoration-style", "dotted");
+  }
+  await span.evaluate(el => {
+    document.getElementById("editor")!.removeAttribute("data-aperture");
+    el.parentElement!.removeAttribute("data-open-suggestion");
+  });
+  await expect(span).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const dot = page.locator(".zoom-state-dot");
+  await expect(dot).toHaveCSS("cursor", "pointer");
+  await dot.hover();
+  await expect(dot).toHaveCSS("outline-style", "solid");
+  await page.mouse.move(500, 500);
+  await dot.focus();
+  await expect(dot).toHaveCSS("outline-style", "solid");
+});
+
+
+const documentBlockLabels = {
+  heading: "Heading 1", "heading-2": "Heading 2", "heading-3": "Heading 3",
+  list: "Bulleted list", "ordered-list": "Numbered list", "todo-list": "Todo list",
+  blockquote: "Blockquote", "code-block": "Code block", details: "Collapse selection",
+};
+const documentMarkLabels = {
+  bold: "Bold", italic: "Italic", underline: "Underline", strikethrough: "Strikethrough",
+  code: "Inline code", link: "Edit link",
+};
+
+test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Suggest", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-document-toolbar-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "A passage with every document tool.");
+    await zoomReady(page, session);
+    await selectPhrase(page, "every document tool");
+    const float = page.locator(".zoom-float");
+    await expect(float).toHaveCount(1);
+    await expect(page.getByRole("toolbar", { name: "Selection tools" })).toHaveCount(1);
+    await expect(float.locator(".floating-toolbar.is-open")).toHaveCount(1);
+    const expected = ["Paragraph", ...[...DOCUMENT_FEATURES.blocks].map(k => documentBlockLabels[k]),
+      ...[...DOCUMENT_FEATURES.marks].map(k => documentMarkLabels[k]), "Ask about this passage", "Suggest a wording"];
+    expect(await float.locator("button").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")).sort()))
+      .toEqual(expected.sort());
+    await float.getByRole("button", { name: "Underline", exact: true }).click();
+    await expect(page.locator("#editor u")).toHaveText("every document tool");
+    await page.keyboard.press("Escape");
+    await expect(float).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+for (const [trigger, selector] of [
+  ["- ", "ul li"], ["1. ", "ol li"], ["> ", "blockquote"],
+  ["# ", "h1"], ["## ", "h2"], ["### ", "h3"], ["```", "pre"],
+  ["[ ] ", 'li:has(input[type="checkbox"])'],
+] as const) {
+  test(`document Markdown ${JSON.stringify(trigger)} transforms and survives reload`, async ({ page }) => {
+    const session = await startSession({ prefix: "zoom-document-markdown-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      append(session, "A paragraph before the new block.");
+      await zoomReady(page, session);
+      const host = page.locator("#editor");
+      await selectPhrase(page, "A paragraph before the new block.");
+      await host.press("ArrowRight");
+      await host.press("Enter");
+      await page.keyboard.type(trigger, { delay: 20 });
+      if (trigger === "```") await host.press("Enter");
+      await page.keyboard.type("kept document wording");
+      await expect(host.locator(selector).last()).toContainText("kept document wording");
+      // Poll the durable record for the LAST typing burst, not merely the rule's earlier txn.
+      await expect.poll(() => zettel(["read", session.rec], session.home).stdout)
+        .toContain("kept document wording");
+      await page.reload();
+      await expect(host.locator(selector).last()).toContainText("kept document wording");
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
+}
+
+for (const surface of ["document", "reply"] as const) test(`every advertised formatting shortcut acts in the reading ${surface}`, async ({ page }) => {
+  const session = await startSession({ prefix: `zoom-shortcuts-${surface}-`, seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "Select these words for formatting.");
+    const thread = comment(session, handleFor(session, "Select these words"), "Discuss formatting.");
+    await zoomReady(page, session);
+    if (surface === "reply") await clickDoor(page);
+    const field = page.locator(surface === "reply" ? ".zoom-composer-input" : "#editor");
+    if (surface === "reply") { await field.click(); await page.keyboard.type("Select these words for formatting."); }
+    const select = async () => {
+      await field.evaluate(el => {
+        (el as HTMLElement).focus();
+        const block = [...el.querySelectorAll("[data-z]")].find(n => n.textContent?.includes("Select these words"))!;
+        const range = document.createRange(); range.selectNodeContents(block);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+    };
+    const selectors = { bold: "strong", italic: "em", underline: "u", strikethrough: "s", "inline-code": "code",
+      link: 'a[href="https://example.test/shortcut"]', "heading-1": "h1", "heading-2": "h2", "heading-3": "h3", paragraph: "p" };
+    for (const id of ["bold", "italic", "underline", "strikethrough", "inline-code", "link", "heading-1", "heading-2", "heading-3", "paragraph"] as const) {
+      await select();
+      const toolbar = page.getByRole("toolbar", { name: "Selection tools" });
+      await expect(toolbar).toBeVisible();
+      const shortcut = shortcutFor(id);
+      await expect(toolbar.locator(`[data-shortcut-home="${id}"]`)).toHaveAttribute("aria-keyshortcuts", shortcut.ariaKeyShortcuts);
+      const before = txnNames(session.rec).length;
+      const keys = ["ControlOrMeta", ...(shortcut.combo.alt ? ["Alt"] : []), ...(shortcut.combo.shift ? ["Shift"] : []), shortcut.combo.key].join("+");
+      await page.keyboard.press(keys);
+      if (id === "link") {
+        const url = page.getByRole("textbox", { name: "Link URL" });
+        await expect(url).toBeFocused();
+        await url.fill("https://example.test/shortcut");
+        await url.press("Enter");
+      }
+      await expect(field.locator(selectors[id]).filter({ hasText: "Select these words" }).first()).toBeVisible();
+      if (surface === "document") await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(before);
+    }
+    await select();
+    await page.keyboard.press("Alt+F10");
+    await expect.poll(() => page.getByRole("toolbar", { name: "Selection tools" }).evaluate(el => el.contains(document.activeElement))).toBe(true);
+    await select();
+    if (surface === "reply") {
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect.poll(() => zettel(["read", session.rec, "--comments"], session.home).stdout).toContain("example.test/shortcut");
+    } else {
+      await page.keyboard.press("ControlOrMeta+Shift+M");
+      await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
+    }
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

@@ -83,7 +83,7 @@ export interface Shortcut {
   readonly home: string;
   readonly combo: KeyCombo;
   /**
-   * True when the keystroke is read by library code rather than by newsprint.
+   * True when library code also supports the keystroke outside a selection toolbar.
    *
    * Not a licence -- a marker for the gate, which verifies these by dispatch instead of by
    * `matchShortcut`. See the header.
@@ -287,4 +287,30 @@ export const matchShortcut = (id: ShortcutId, event: KeyboardEvent): boolean => 
 export const shortcutTooltip = (id: ShortcutId, label?: string): string => {
   const shortcut = shortcutFor(id);
   return `${label ?? shortcut.action}\n${shortcut.keys}`;
+};
+
+/** Match the registry and activate the advertised control; capture precedes native link prompts. */
+export const bindToolbarShortcuts = (
+  host: HTMLElement, toolbar: HTMLElement, refresh: () => void, composing: () => boolean,
+): (() => void) => {
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || event.isComposing || composing() || host.closest("[inert], [hidden]")) return;
+    const selection = host.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || !host.contains(selection.anchorNode) || !host.contains(selection.focusNode)) return;
+    const shortcut = SHORTCUTS.find(s =>
+      (s.matchedByLibrary || s.id === "comment" || s.id === "selection-tools") && matchShortcut(s.id, event));
+    if (!shortcut) return;
+    refresh();
+    const button = shortcut.id === "selection-tools"
+      ? toolbar.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      : toolbar.querySelector<HTMLButtonElement>(`button[data-shortcut-home="${shortcut.id}"]:not(:disabled)`);
+    if (!button || button.closest("[hidden]")) return;
+    event.preventDefault();
+    // view-dom does not test defaultPrevented: stop this selection action firing twice.
+    event.stopImmediatePropagation();
+    if (shortcut.id === "selection-tools") button.focus();
+    else button.click();
+  };
+  host.addEventListener("keydown", onKeyDown, true);
+  return () => host.removeEventListener("keydown", onKeyDown, true);
 };

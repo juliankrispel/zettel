@@ -16,10 +16,8 @@ export const mountSuggestionMarks = (editor: HTMLElement, record: () => Doc, go:
   let marks: { block: HTMLElement; control: HTMLElement }[] = [];
   const position = () => {
     for (const { block, control } of marks) {
-      const subject = block.querySelector<HTMLElement>("[data-aperture-subject]");
-      const aperture = editor.hasAttribute("data-aperture");
-      const rect = (aperture && subject ? subject : block).getBoundingClientRect();
-      control.hidden = editor.hidden || (aperture && subject === null) || rect.height === 0;
+      const rect = block.getBoundingClientRect();
+      control.hidden = editor.hidden || editor.hasAttribute("data-aperture") || rect.height === 0;
       control.style.left = `${Math.max(0, block.getBoundingClientRect().left - (control.tagName === "SELECT" ? 40 : 28))}px`;
       control.style.top = `${rect.top}px`;
     }
@@ -39,7 +37,9 @@ export const mountSuggestionMarks = (editor: HTMLElement, record: () => Doc, go:
         blocks.get(block)!.add(thread);
       }
     }
+    for (const { block } of marks) block.removeAttribute("data-open-suggestion");
     marks = [...blocks].map(([block, set]) => {
+      block.setAttribute("data-open-suggestion", "");
       const rows = [...set];
       let control: HTMLButtonElement | HTMLSelectElement;
       if (rows.length === 1) {
@@ -86,6 +86,7 @@ export const mountSuggestionMarks = (editor: HTMLElement, record: () => Doc, go:
     observer.disconnect(); resize?.disconnect();
     win.removeEventListener("scroll", position, true);
     win.removeEventListener("resize", position);
+    for (const { block } of marks) block.removeAttribute("data-open-suggestion");
     layer.remove();
   } };
 };

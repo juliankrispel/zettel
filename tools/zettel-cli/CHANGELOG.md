@@ -10,10 +10,49 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.114.1
+## 0.116.0
+
+- Reading suggestions switch to Before/After above one third of combined word occurrences changed,
+  and name the proposing seat in both comparison shapes and after a decision.
+- Suggestion margin controls appear only at the document level, never in a conversation aperture.
+- Bind advertised selection shortcuts to the document and reply toolbars, including the link editor;
+  restore reply heading/code chords and focus selection tools with Alt+F10.
+- Resolving a conversation returns to the record and restores its reading position.
+- A short block keeps its inline word diff however much of it changed: Before/After exists for a
+  rewritten paragraph, and a block under twelve words cannot be that wall.
+
+## 0.115.0
+
+- The reading-page document selection uses the shared formatting toolbar with every document
+  mark and block control, alongside Ask and Suggest in the same float.
+- Document Markdown shortcuts now transform lists, tasks, quotes, headings and code blocks
+  through the shared input rules. The reply composer and classic page retain their existing tools.
+- Typing a task item (`[ ] `) in a document no longer throws on every keystroke: the caret
+  normalisation for a task checkbox now skips a list item the render has not mapped yet.
+- Escape dismisses the document's selection tools and they stay dismissed until the selection
+  changes.
+
+## 0.114.2
 
 - In the desktop app, the reading page reserves its top band for native traffic lights and
   window dragging. Browser layout is unchanged; the app supplies the desktop mark.
+
+## 0.114.1
+
+- Typing in a record with many conversations is quick again. A document's conversations are now
+  read once per version instead of once per asking module: on `docs/margin.zettel` (464
+  transactions, 31 conversations) each read costs 56ms, and 0.113.0 had added two more per
+  keystroke.
+
+## 0.114.0
+
+- The reading library orders records by observed activity, clips titles with full tooltips,
+  disambiguates shared titles by record name, and omits the title's repeated H1 outline row.
+- Reading-page document type follows the board's book scale and spacing. Pending suggestions
+  reduce conversation washes in their blocks to dotted underlines; the conversation doors stay.
+- Document list markers use ink; the attention dot names its destination and lights on hover.
+  Staff opens at the host-wide `/.staff/staff.html` and carries the originating reading page back.
+  The theme control retains its current-mode and next-action accessible name and tooltip.
 
 ## 0.113.0
 

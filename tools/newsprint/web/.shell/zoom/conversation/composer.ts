@@ -260,11 +260,9 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       send();
       return;
     }
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-      if (handleMarkdownKeydown(event, {
-        editor: () => draft, alloc: draftAlloc, composing: () => draft.isComposing(), features: REPLY_FEATURES,
-      })) return;
-    }
+    if (!event.defaultPrevented && handleMarkdownKeydown(event, {
+      editor: () => draft, alloc: draftAlloc, composing: () => draft.isComposing(), features: REPLY_FEATURES,
+    })) return;
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
       event.preventDefault();
       field.blur();

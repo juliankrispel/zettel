@@ -28,7 +28,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./ui.tsx";
 import { SURFACE_ATTR, type SurfaceFeatures } from "./surfaces.ts";
-import { shortcutFor, type ShortcutId } from "./shortcuts.ts";
+import { bindToolbarShortcuts, shortcutFor, type ShortcutId } from "./shortcuts.ts";
 import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 export interface FloatingToolbarOpts {
@@ -176,6 +176,9 @@ const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconB
 };
 
 interface ToolbarProps extends ToolbarState {
+  /** A page may supply its own record actions and pending-action field. */
+  readonly children?: ComponentChildren;
+  readonly actionsOnly?: boolean;
   readonly features: SurfaceFeatures;
   readonly active: ReturnType<Editor["activeMarks"]>;
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
@@ -198,7 +201,7 @@ interface ToolbarProps extends ToolbarState {
 
 const iconProps = { size: 16, strokeWidth: 1.6, "aria-hidden": "true" } as const;
 
-const FloatingToolbar = (props: ToolbarProps) => {
+export const FloatingToolbar = (props: ToolbarProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -234,7 +237,7 @@ const FloatingToolbar = (props: ToolbarProps) => {
           <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
         </div>
       ) : (
-        <div className="floating-toolbar-buttons">
+        <div className="floating-toolbar-buttons" hidden={props.actionsOnly}>
           {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
               block gets turned BACK into prose. Offered wherever ANY block feature is. */}
           {props.features.blocks.size > 0 ? (
@@ -293,7 +296,7 @@ const FloatingToolbar = (props: ToolbarProps) => {
           {props.features.marks.has("link") ? (
             <IconButton label="Edit link" pressed={typeof props.active.link === "string"} shortcut="link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
           ) : null}
-          {props.features.comment ? (
+          {props.features.comment && props.children === undefined ? (
             <IconButton
               label="Comment on selection"
               shortcut="comment"
@@ -302,7 +305,8 @@ const FloatingToolbar = (props: ToolbarProps) => {
           ) : null}
         </div>
       )}
-      {!props.linkPreview && props.linkOpen ? (
+      {props.children}
+      {!props.actionsOnly && !props.linkPreview && props.linkOpen ? (
         <form
           className="floating-link-form"
           aria-label="Edit link"
@@ -721,6 +725,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     if (event.key === "Escape") hide();
   };
 
+  const detachShortcuts = bindToolbarShortcuts(host, shell, refresh, () => opts.editor()?.isComposing() === true);
   host.addEventListener("mousedown", onMouseDown);
   host.addEventListener("mouseover", onLinkMouseOver);
   host.addEventListener("mouseout", onLinkMouseOut);
@@ -741,6 +746,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
   return () => {
     disposed = true;
+    detachShortcuts();
     host.removeEventListener("mousedown", onMouseDown);
     host.removeEventListener("mouseover", onLinkMouseOver);
     host.removeEventListener("mouseout", onLinkMouseOut);

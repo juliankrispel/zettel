@@ -210,3 +210,23 @@ describe("shape refusals mint nothing", () => {
     expect(thread.replies).toHaveLength(0);
   });
 });
+
+// ONE READING PER DOC VERSION. Every keystroke makes a new doc, and the reading page asks several
+// modules the same question about it; on `docs/margin.zettel` (464 transactions, 31 conversations)
+// each ask cost 56ms, and 0.113.0 added two more per render. Identity is the gate: a second read of
+// the SAME doc hands back the same Thread objects, which only a cache can do. A new version must
+// not reuse them, and the array handed out is a copy, so a caller sorting it cannot poison it.
+test("threads are read once per doc version, and a new version is read again", () => {
+  const seeded = seedThread();
+  const first = readThreads(seeded.doc);
+  const second = readThreads(seeded.doc);
+  expect(first.length).toBe(1);
+  expect(second[0]).toBe(first[0]);
+  expect(second).not.toBe(first);
+  expect(readThreads(seeded.doc, { showDeleted: true })[0]).not.toBe(first[0]);
+  const alloc = createAllocator("later");
+  const later = apply(seeded.doc, buildComment(seeded.doc, "later", alloc, 1, 3).txn);
+  const afterwards = readThreads(later);
+  expect(afterwards.length).toBe(2);
+  expect(afterwards.some((thread) => thread === first[0])).toBe(false);
+});

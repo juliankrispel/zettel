@@ -1,10 +1,25 @@
 # Changelog
 
-## 0.4.1 (development)
+## 0.5.1 (development)
 
 - Package the native app, Node runtime and complete butler distribution in a DMG. Build with
   `dist-build.sh`: Developer ID signing when available, a loudly labelled ad-hoc dry run otherwise,
   and notarisation when a local notary profile is configured. No updater; fixes are new downloads.
+
+## 0.5.0 (development)
+
+- Take over a verified existing zettel host through its HTTP stop door, wait up to ten seconds
+  for its port to close, then start the bundled runtime. Failed stop/release shows a native
+  explanation with the holder’s PID and version and leaves Colophon in the tray without attaching.
+- Remove attached ownership, including after child exit or a startup race. First-run setup
+  still precedes spawn; Owner Quit confirms and stops/reaps only the app’s own child.
+
+## 0.4.0 (development)
+
+- Before starting its butler, collect a missing global seat or records folder in one native
+  first-run form, with the macOS folder picker. Save through the bundled CLI; cancellation
+  quits and CLI refusals remain in the form. Attach to an existing host without prompting.
+- Debug builds accept an absolute COLOPHON_HOME for isolated first-run receipts.
 
 ## 0.3.0 (development)
 

@@ -1222,8 +1222,38 @@ export interface Thread {
 // mark. Resolved threads are included (the caller filters); the record keeps them forever.
 // Default reading hides deleted threads/replies (byte-for-byte the pre-deletion behavior);
 // `showDeleted: true` reveals them, each carrying the deleter agent from its livenessId.
+// ONE READING PER DOC VERSION. A `Doc` is immutable, so its threads cannot change under it; every
+// keystroke makes a NEW doc and the page then asks several modules the same question about it
+// (decorations, the suggestion marks, the passage, the foot, the conversation). Measured on
+// `docs/margin.zettel` (464 transactions, 31 conversations): 56ms per call, and 0.113.0 added two
+// more calls per render -- which is what made typing in that record crawl. Keyed by the doc itself
+// in a WeakMap, so a superseded version is collected with its reading.
+//
+// A SHALLOW COPY IS RETURNED, never the cached array: 26 call sites take this array, and one that
+// sorted or spliced it in place would otherwise poison every later reader of the same version.
+const threadReadings = new WeakMap<Doc, Map<boolean, Thread[]>>();
+
+// A DIAGNOSTIC, NOT A FEATURE: how many whole-record folds have actually run since this module
+// loaded. Gates count folds instead of timing them (a millisecond budget says nothing on a
+// loaded laptop, and a 3-conversation fixture is fast however wasteful the code is), so a new
+// reader that asks the same question a second time per render reds a test rather than reaching
+// the one person with a long record. See `read-budget.test.ts`.
+let threadFolds = 0;
+export const threadFoldCount = (): number => threadFolds;
+
 export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[] => {
   const showDeleted = opts?.showDeleted === true;
+  const cached = threadReadings.get(doc)?.get(showDeleted);
+  if (cached !== undefined) return [...cached];
+  const reading = readThreadsUncached(doc, showDeleted);
+  const perDoc = threadReadings.get(doc) ?? new Map<boolean, Thread[]>();
+  perDoc.set(showDeleted, reading);
+  threadReadings.set(doc, perDoc);
+  return [...reading];
+};
+
+const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
+  threadFolds += 1;
   // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
   // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
   // ONE fold gets both the membership test AND the pidCompare-max retirer for display

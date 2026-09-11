@@ -444,58 +444,21 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 .zoom-float {
   position: fixed;
   z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  box-sizing: border-box;
-  padding: 6px 10px;
-  background: var(--paper-raised);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sheet);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 8%, transparent);
+  max-width: calc(100vw - 1rem);
 }
-
-.zoom-float[hidden] { display: none; }
-
-.zoom-float button {
+.zoom-float[hidden],
+.zoom-float .floating-toolbar-buttons[hidden] { display: none; }
+.zoom-float-actions { display: flex; align-items: center; gap: 10px; }
+.zoom-float-actions:has(.zoom-float-wording:not([hidden])) { flex-direction: column; align-items: stretch; }
+.zoom-float-actions button {
   background: none;
   border: 0;
-  padding: 0;
+  padding: 4px;
   cursor: pointer;
-  color: var(--ink);
   font: 12.5px/16px var(--font-talk);
 }
-
-.zoom-float button:focus-visible {
-  outline: 2px solid var(--action);
-  outline-offset: 2px;
-}
-
-/*
- * SCOPED WITH THE PARENT, and that is not decoration: `.zoom-float button` is (0,1,1) and a bare
- * `.zoom-float-bold` is (0,1,0), so the base rule's `font:` shorthand -- which resets weight and
- * style -- would win and B would render regular, I upright, Ask in ink. Caught by measuring the
- * running page, not by a unit test: jsdom resolves no cascade.
- */
-.zoom-float .zoom-float-bold { font-weight: 700; }
-
-.zoom-float .zoom-float-italic {
-  font-family: var(--font-document);
-  font-style: italic;
-}
-
-.zoom-float .zoom-float-link {
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-position: from-font;
-}
-
-.zoom-float-rule {
-  width: 1px;
-  height: 14px;
-  flex-shrink: 0;
-  background: var(--hairline);
-}
+.zoom-float-actions button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.zoom-float-rule { width: 1px; height: 14px; flex-shrink: 0; background: var(--hairline); }
 
 /* Ask names an act on the record, and wears identity for it. */
 .zoom-float .zoom-float-ask { color: var(--identity); }
@@ -1810,10 +1773,6 @@ select.zoom-suggestion-mark { width: 36px; }
   text-underline-offset: 0.2em;
 }
 
-.zoom-float:has(.zoom-float-wording:not([hidden])) {
-  flex-direction: column;
-  align-items: stretch;
-}
 .zoom-suggestion-refusal {
   max-width: 320px;
   margin: 6px 0 0;
@@ -1877,3 +1836,76 @@ select.zoom-suggestion-mark { width: 36px; }
 .zoom-turn:has(.zoom-suggestions) .zoom-turn-actions { grid-row: 4; }
 .zoom-suggestions h3, .zoom-suggestions h4 { font: inherit; color: var(--ink-muted); margin: 0 0 8px; }
 .zoom-suggestions .zoom-decision { margin: 8px 0; }
+
+
+/* ---- Reading polish: library rows (owner, 2026-09-11) ---- */
+.zoom-doc-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zoom-doc-source {
+  min-width: 0;
+  max-width: 45%;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  font-size: var(--size-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Reading polish: the board's document type; conversation tokens stay inherited ---- */
+#zoom-page #editor {
+  --size-title: 26px;
+  --size-h2: 19px;
+  --size-body: 17px;
+  --leading-body: 162%;
+  font-family: var(--font-document);
+  font-weight: 400;
+  color: var(--ink);
+}
+#zoom-page #editor h1 {
+  font-size: var(--size-title);
+  line-height: 32px;
+  font-weight: 600;
+}
+#zoom-page #editor h2 {
+  font-size: var(--size-h2);
+  line-height: 26px;
+  font-weight: 600;
+}
+#zoom-page #editor h3 {
+  font-size: var(--size-body);
+  line-height: 26px;
+  font-weight: 600;
+}
+#zoom-page #editor > * { margin-top: 0; margin-bottom: 0; }
+#zoom-page #editor > * + * { margin-top: 18px; }
+#zoom-page #editor > * + h2 { margin-top: 24px; }
+#zoom-page #editor li::marker { color: var(--ink); }
+
+/* ---- Reading polish: one ground per passage; every door state keeps the dotted line ---- */
+#editor [data-open-suggestion] .zthread[data-conversation] {
+  background: transparent;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--ink-muted);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+/* Specificity also beats the reading page's general suppression and aperture ground. */
+#editor [data-open-suggestion] .zthread[data-conversation]:not(.record-link):not(.record-link-dangling):not(.record-link-ambiguous) {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+}
+#editor[data-aperture] [data-open-suggestion] .zthread[data-conversation][data-door-open],
+#editor [data-open-suggestion] .zthread[data-conversation][data-margin-owed],
+#editor [data-open-suggestion] .zthread[data-conversation][data-door-open] { background: transparent; }
+
+/* ---- Reading polish: attention is a door ---- */
+.zoom-state-dot:hover {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}

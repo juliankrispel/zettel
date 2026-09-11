@@ -40,6 +40,7 @@ export interface ConversationFootOptions {
   readonly alloc: Allocator;
   readonly self: string;
   readonly onRefusal: (reason?: string) => void;
+  readonly onResolved?: () => void;
 }
 
 /**
@@ -48,9 +49,7 @@ export interface ConversationFootOptions {
  * A WHOLE-DOCUMENT READ PER REPAINT, KNOWINGLY. `readThreads` is the only reader of a thread's
  * `resolved` flag there is, and `conversation/mount.ts` already calls it once per repaint from
  * the same commit -- so this is a second pass over the same work, not a new order of it. What it
- * buys is that the act disappears the moment it has been done, which is the only feedback a
- * resolve gets: a "Resolve" standing over a resolved conversation would be a control that says
- * something untrue and writes the value the record already holds.
+ * buys is that revisiting a resolved conversation never offers to resolve it again.
  */
 const isResolved = (doc: Doc, handle: string): boolean =>
   readThreads(doc).some((thread) => thread.handle === handle && thread.resolved);
@@ -105,6 +104,7 @@ export const mountConversationFoot = (opts: ConversationFootOptions): Conversati
       // branch finishes the conversation, which is the only thing "resolved" can mean here.
       ed.dispatchRoot(buildResolve(ed.doc, ed.agent, opts.alloc, target.thread).ops);
       opts.onRefusal();
+      opts.onResolved?.();
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
     }

@@ -218,7 +218,8 @@ const FORBIDDEN = [
   // ---------------------------------------------------------------------------------------------
   //
   // 2026-09-10: the owner overruled board 2B8-0's static reply bar. The composer now
-  // uses attachFloatingToolbar with REPLY_FEATURES; select.ts still reuses only its geometry.
+  // uses attachFloatingToolbar with REPLY_FEATURES. On 2026-09-11 the document gains the shared
+  // FloatingToolbar view with DOCUMENT_FEATURES, retaining its own Ask/Suggest lifecycle.
   // Pin those two incoming edges below, while keeping the classic margin chrome forbidden.
 ];
 
@@ -266,12 +267,12 @@ test("no zoom module smuggles a module in through a dynamic import", () => {
 });
 
 // The owner's 2026-09-10 ruling replaces the placeToolbar-only fence with two explicit doors.
-// This is permission for reply selection tools, not for the classic composer or margin layout.
-test("zoom takes toolbar geometry in select.ts and the shared reply toolbar in composer.ts", () => {
+// Both surfaces share formatting controls; the classic composer and margin layout stay out.
+test("zoom takes the shared toolbar view in select.ts and the reply toolbar in composer.ts", () => {
   const source = stripped(resolve(HERE, "select.ts"));
   const edges = [...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["'][^"']*floating-toolbar[^"']*["']/g)];
   expect(edges).toHaveLength(1);
-  expect(edges[0]![1]!.trim()).toBe("placeToolbar");
+  expect(edges[0]![1]!.trim()).toBe("FloatingToolbar, placeToolbar");
   const composer = stripped(resolve(HERE, "conversation/composer.ts"));
   expect(composer).toMatch(/import\s*\{\s*attachFloatingToolbar\s*\}\s*from\s*["'][^"']*floating-toolbar/);
   expect(parentsOf(graph(), "floating-toolbar.tsx")).toEqual([

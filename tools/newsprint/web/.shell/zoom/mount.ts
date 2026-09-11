@@ -399,6 +399,7 @@ export const withZoomPage = (
       composer = composerInstance;
       // THE SAME GUARD AGAIN, AND FOR THE SAME REASON: Resolve is a write.
       const footInstance = session.alloc === undefined ? null : mountConversationFoot({
+        onResolved: () => opts.go({ kind: "document" }),
         host: opts.footRowHost,
         editor: () => editor,
         alloc: session.alloc,

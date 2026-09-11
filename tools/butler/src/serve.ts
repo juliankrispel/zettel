@@ -1119,6 +1119,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return void sendFile(res, resolvePath(join(staticRoot, "app")), pathname.slice(APP_CHROME.length));
     }
 
+    // Host-wide Staff and its assets. A dot-prefixed path cannot collide with a record name.
+    if (pathname.startsWith("/.staff/")) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return sendJson(res, 405, JSON.stringify({ error: "Staff is a GET or HEAD" }));
+      }
+      if (staticRoot === null) return sendJson(res, 404, JSON.stringify({ error: "this server carries no browser surface" }));
+      return void sendFile(res, resolvePath(join(staticRoot, ".shell")), pathname.slice("/.staff".length));
+    }
+
     // THE ARRANGEMENT (shelf-as-a-record, Task 2): its own route, not part of `/` -- the shelf
     // list is on the render path and must stay immediate, and this is a second phase the pane
     // fills in later. Matched before the shelf split for the same reason WELL_KNOWN and

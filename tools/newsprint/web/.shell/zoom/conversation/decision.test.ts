@@ -61,20 +61,22 @@ const setup = (stamped = false, grouped = false, legacy = false) => {
     { onCommit: () => {}, onPassageArrival: () => {}, onRefusal });
   cleanup.push(() => { zoom.destroy(); page.destroy(); header.destroy(); editor.destroy(); });
   page.show(conversation?.thread ?? suggestion.handle);
-  return { editor, editorHost, host, dispatch, onRefusal, go, suggestion, alloc, createMount, page, conversation };
+  return { editor, editorHost, host, dispatch, onRefusal, go, suggestion, alloc, createMount, page, conversation, zoom };
 };
 
 test("pending wording has a quoted diff and Accept/Reject; Accept applies it and collapses the decision", () => {
   const { editor, host, dispatch } = setup();
   expect(document.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("old wording");
+  // Two words is under the wall floor (suggestion-diff.ts), so this reads as an inline word diff.
   expect(host.querySelector("blockquote del")?.textContent).toBe("old");
   expect(host.querySelector("blockquote ins")?.textContent).toBe("new");
+  expect(host.querySelector(".zoom-suggestion-before")).toBeNull();
   expect([...host.querySelectorAll(".zoom-decision button")].map((b) => b.textContent)).toEqual(["Accept", "Reject"]);
   host.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(materialize(editor.doc).slice(1)).toBe("new wording");
   expect(readThreads(editor.doc)[0]!.proposal?.status).toBe("accepted");
-  expect(host.querySelector(".zoom-decision")?.textContent).toBe("suggested wording · accepted by julian");
+  expect(host.querySelector(".zoom-decision")?.textContent).toBe("suggested by julian · accepted by julian");
   expect(host.querySelector(".zoom-decision button")).toBeNull();
   expect(host.querySelector(".zoom-decision blockquote")).toBeNull();
 });
@@ -85,7 +87,7 @@ test("Reject keeps the original and collapses to the deciding seat's faint line"
   host.querySelector<HTMLButtonElement>(".zoom-decision-reject")!.click();
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(materialize(editor.doc).slice(1)).toBe("old wording");
-  expect(host.querySelector(".zoom-decision")?.textContent).toBe("suggested wording · rejected by julian");
+  expect(host.querySelector(".zoom-decision")?.textContent).toBe("suggested by julian · rejected by julian");
   expect(host.querySelector(".zoom-decision button")).toBeNull();
 });
 
@@ -209,4 +211,27 @@ test("an answer's suggestion group also renders on the branch page", () => {
   expect(host.querySelectorAll("[data-head] [data-proposal]")).toHaveLength(2);
   host.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
   expect(host.querySelector('[data-head] [data-status="accepted"]')).not.toBeNull();
+});
+
+test("suggestion marks disappear in every aperture and return at Level 0", async () => {
+  const { editorHost } = setup();
+  const mark = document.querySelector<HTMLElement>(".zoom-suggestion-mark")!;
+  const block = editorHost.querySelector<HTMLElement>("[data-z]")!;
+  vi.spyOn(block, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 300, 30));
+  block.firstElementChild!.setAttribute("data-aperture-subject", "");
+  vi.spyOn(block.firstElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 300, 30));
+  editorHost.setAttribute("data-aperture", "");
+  await Promise.resolve();
+  expect(mark.hidden).toBe(true);
+  editorHost.removeAttribute("data-aperture");
+  await Promise.resolve();
+  expect(mark.hidden).toBe(false);
+});
+
+test("resolving the mounted conversation navigates to the record", () => {
+  const { go, suggestion, zoom, editor } = setup();
+  zoom.setComposerTarget({ thread: suggestion.handle, replyTo: null, answering: null });
+  document.querySelector<HTMLButtonElement>(".zoom-foot-resolve")!.click();
+  expect(readThreads(editor.doc)[0]!.resolved).toBe(true);
+  expect(go).toHaveBeenCalledWith({ kind: "document" });
 });
