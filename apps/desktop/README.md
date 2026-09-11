@@ -1,4 +1,4 @@
-# Colophon desktop (macOS development only)
+# Colophon desktop (macOS)
 
 A native Tauri v2 window and menu-bar presence carrying its own Node runtime and butler.
 It starts exactly `<bundled Node> <bundled zettel.js> serve --no-browser`; no Node or zettel
@@ -85,10 +85,61 @@ already cached the same absence only prints as a warning, which is how a coordin
 the opposite of this sentence; a fresh checkout is the truth.
 `externalBin` names `sidecar/node`; the source file carries the Rust host-triple suffix, and
 Tauri places it beside the app executable without that suffix. Resources map `sidecar/dist/`
-to `zettel-dist/`. `bundle.active` remains false: the Tauri command compiles the release executable;
-use dev-build for the local `.app` until the separate distribution work enables packaging.
-No signing, notarisation, DMG, installation or distribution is performed here.
+to `zettel-dist/`. Packaging is enabled for `app` and `dmg`. For the signed distribution path,
+use the script below; a bare Tauri build does not run row 101's Node entitlement checks.
 [Tauri sidecar reference](https://v2.tauri.app/develop/sidecar/).
+
+## Build a DMG
+
+With the same build prerequisites and the checkout's JavaScript dependencies already available:
+
+```sh
+./apps/desktop/dist-build.sh
+```
+
+This runs `sidecar/build.sh`, then `npx @tauri-apps/cli@2 build --bundles app --no-sign -- --locked`,
+then row 101's `signing/sign.sh --sidecar Contents/MacOS/node APP NEW.dmg`. The final DMG is created
+only after signing the app, so it carries that exact signed bundle. No global Tauri v1 or package
+installation via pnpm is involved. This builds the native host architecture, not a universal app.
+The bundle uses `icons/512x512.png`, generated from the existing 1028px `icons/icon.png` with
+`sips -z 512 512 icons/icon.png --out icons/512x512.png` from this directory. The original fails
+Tauri's ICNS conversion (`No matching IconType`); 512px is a supported non-retina size
+([Tauri's conversion](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/macos/icon.rs)).
+No other icon assets were generated; the tray icons remain separate.
+
+The script selects Developer ID Application when available. If none exists, it announces
+**AD-HOC ONLY / NOT a trusted release** and passes `--adhoc`; Apple Development is never selected.
+An explicit `COLOPHON_SIGNING_IDENTITY` must be a valid Developer ID identity; bad or ambiguous
+selections refuse. CI must use an unsigned build instead. With Developer ID and
+`COLOPHON_NOTARY_PROFILE` configured, `signing/notarize.sh` submits, staples and verifies the DMG;
+otherwise the script explicitly reports that it is not notarized. See [signing setup](signing/README.md).
+It reads the signed Node entitlements with `codesign -d --entitlements :-` and requires both
+`allow-jit` and `allow-unsigned-executable-memory` to remain true.
+
+Outputs are `target/release/bundle/macos/Colophon.app` and a new directory under
+`target/release/bundle/dmg/Colophon-0.4.1-<architecture>.XXXXXX/` containing `Colophon.dmg`,
+`node-entitlements.plist`, and `Colophon.app.sha256` (per-file app hashes). The script prints absolute
+paths and SHA-256 hashes of the app manifest and final DMG. Rebuilds leave previous DMGs intact;
+the working `.app` is replaced. The image contains `Colophon.app`; copy it into Applications.
+Its Node runtime lives at `Contents/MacOS/node`, and the complete CLI, sweepers and web assets at
+`Contents/Resources/zettel-dist/`, with entry `zettel.js`. No updater is included; a fix is a new download.
+
+Credential-free script checks:
+
+```sh
+python3 apps/desktop/test_dist_build.py
+python3 apps/desktop/signing/test_signing.py
+cd apps/desktop
+cargo test --locked
+```
+
+The second-Mac receipt is still a separate live gate: download the final DMG, record its SHA-256
+and the Mac's OS/architecture, mount it, copy the app to Applications, and launch normally with no
+Gatekeeper override or quarantine removal. With no Node or zettel on PATH, confirm the bundled
+runtime starts, the protocol handshake succeeds, and the front door and a record's shell load.
+Record the actual prompts and logs (`~/Library/Logs/Colophon/butler.log`). A profile with no configured
+library also needs row 96's first-run sheet; an isolated seeded library only proves packaging/runtime.
+Ad-hoc builds can exercise structure and runtime locally, but cannot satisfy the Gatekeeper receipt.
 
 The dev bundle uses the same paths as packaging: `Contents/MacOS/node` and
 `Contents/Resources/zettel-dist/zettel.js`. For a bare debug executable, set
