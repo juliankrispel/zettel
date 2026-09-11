@@ -2536,3 +2536,59 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } finally { await session.stop(); }
   });
 }
+
+// THE BRANCH ARRIVAL ENDS, AND THE TURN IT LIFTED COMES BACK DOWN. The owner saw a turn's text
+// painted OVER the pinned passage after scrolling (2026-09-10). Cause: a branch trip lifts the
+// travelling turn (`data-branch-subject`, z-index 22, above the passage's 20) and only ever
+// cleared it when the crumb's hold animation ended -- an animation the per-segment crumb (0.104.0)
+// removed. Nothing ended the arrival after that; the lift lived as long as the page. This scene
+// makes both trips (into the branch and back), then puts the returning turn under the passage.
+test("a branch trip leaves no lifted turn: the returning turn scrolls under the pinned passage", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-branch-lift-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const PROSE = "Insulin lowers blood sugar after a meal, and it does so within minutes.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "Can we say it more plainly?");
+    replyAs(session, "archivist", thread, "The subject turn, which is answered in a branch.");
+    const turn = replyHandleFor(session, "The subject turn, which is answered in a branch.");
+    replyToTurn(session, "nik", turn, "A reply inside the branch.");
+    const LONG = "A long answer that takes several lines to say, so the level can scroll. ".repeat(10).trim();
+    for (let i = 0; i < 4; i++) replyAs(session, "archivist", thread, `${LONG} (${i})`);
+
+    await zoomReady(page, session);
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    const settled = async (where: string): Promise<void> => {
+      await expect(page.locator("[data-branch-subject]"), `${where}: the lift is cleared`).toHaveCount(0);
+      await expect(page.locator("#zoom-frame[data-zoom-branch-arrival]"), `${where}: the arrival ended`).toHaveCount(0);
+    };
+
+    await page.locator("#zoom-conversation .zoom-turn-replies").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+    await settled("into the branch");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await settled("back from the branch");
+
+    // Put the returning turn exactly under the pinned passage: the passage must be what is there.
+    const covered = await page.evaluate(() => {
+      const subject = [...document.querySelectorAll<HTMLElement>("#zoom-convo-body .zoom-turn")]
+        .find((t) => t.textContent?.includes("The subject turn"))!;
+      const passage = document.getElementById("zoom-passage")!;
+      // In steps: the passage only sticks once the page scrolls, so its resting top is no target.
+      for (let y = scrollY; y < scrollY + 3000; y += 8) {
+        scrollTo(0, y);
+        const box = passage.getBoundingClientRect();
+        if (subject.getBoundingClientRect().top < box.top + 16) break;
+      }
+      const box = passage.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 24);
+      return { underPassage: subject.getBoundingClientRect().top < box.bottom, hitSubject: subject.contains(hit) };
+    });
+    expect(covered.underPassage, "the scroll really put the turn under the passage").toBe(true);
+    expect(covered.hitSubject, "the passage, not the turn, is on top").toBe(false);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
