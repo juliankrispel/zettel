@@ -9,6 +9,16 @@
 // So this counts FOLDS, not milliseconds: one per document version, however many modules ask and
 // however many conversations the record holds. A fifth reader, or a reader that drops the cache,
 // reds here on a small fixture instead of reaching the person with the longest record.
+//
+// ONE IS A RATCHET FLOOR, NOT THE DESTINATION (advisor/claude, 2026-09-11). A keystroke touches ONE
+// BLOCK; nothing about the record's other history moved, so the by-design number of whole-record
+// folds per keystroke is ZERO, and block-scoped work is at most the blocks touched. One fold per
+// version still grows with history -- 56ms on `margin` today, worse on a record twice its size --
+// so this file's `1` holds the line until scoped memoization lands (the row filed beside 106-110:
+// derivations declare their scope, a transaction reports what it touched, and only memos whose
+// scope moved recompute, guarded by equivalence against a fresh fold over a replayed real record).
+// When that lands, the bar here becomes 0 per keystroke, with a record's FIRST paint the one
+// legitimate fold.
 import { expect, test } from "vitest";
 import { apply, createAllocator, doc as makeDoc, marker, text } from "@zettel/model";
 import { buildComment, threadFoldCount, type Thread } from "@zettel/marginalia";
