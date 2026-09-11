@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (development)
+
+- Package the native app, Node runtime and complete butler distribution in a DMG. Build with
+  `dist-build.sh`: Developer ID signing when available, a loudly labelled ad-hoc dry run otherwise,
+  and notarisation when a local notary profile is configured. No updater; fixes are new downloads.
+
 ## 0.3.0 (development)
 
 - Use one overlay title bar, with traffic lights in the reading sidebar's top band and space
