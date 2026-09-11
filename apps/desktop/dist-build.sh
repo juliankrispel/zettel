@@ -11,7 +11,10 @@ export CARGO_TARGET_DIR="$PWD/target"
 unset CARGO_BUILD_TARGET
 # Signing here would overwrite Node's JIT entitlements. Row 101 signs inside-out below.
 # Only build the app now: the DMG must contain the already signed bundle.
-npx @tauri-apps/cli@2 build --bundles app --no-sign -- --locked
+# The PUBLIC registry, explicitly: a machine whose npm default is a private registry (a work
+# CodeArtifact, whose token expires) otherwise fails this build with npm E401 and never reaches
+# Tauri. Nothing here is private, so the public registry is the honest source.
+npx --registry=https://registry.npmjs.org @tauri-apps/cli@2 build --bundles app --no-sign -- --locked
 app="$CARGO_TARGET_DIR/release/bundle/macos/Colophon.app"
 test -x "$app/Contents/MacOS/node"
 for entry in zettel.js links-sweeper-child.js state-sweeper-child.js newsprint-static/index.html newsprint-static/.shell/dist/bundle.js newsprint-static/.shell/zoom/dist/bundle.js; do
