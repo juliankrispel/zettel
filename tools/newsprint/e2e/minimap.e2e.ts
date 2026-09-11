@@ -35,7 +35,7 @@ test("the shell minimap is the proportional scrollbar and keeps its three kinds 
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
 
     const minimap = page.locator("#minimap");
     await expect(minimap).toBeVisible();
@@ -260,7 +260,7 @@ test("the shell minimap is the proportional scrollbar and keeps its three kinds 
     await expect(page.locator("#editor")).toBeFocused();
 
     await page.goto(session.url);
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarWidth)).not.toBe("none");
   } finally {
     await session.stop();

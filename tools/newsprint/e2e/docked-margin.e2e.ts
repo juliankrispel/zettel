@@ -241,7 +241,7 @@ test("the wide Margin docks beside live prose, keeps the reading column clear, a
     expect(sticky.position).toBe("sticky");
     expect(sticky.scrollTop, "fixture: the shortened Margin did not overflow").toBeGreaterThan(0);
     expect(Math.abs(sticky.topDelta), "the Margin header scrolled away from the pane top").toBeLessThanOrEqual(1);
-    await shortPane.evaluate((element) => element.remove());
+    await shortPane.evaluate((element) => (element as HTMLStyleElement).remove());
     await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
 
     // The highlight LEAVES on its own. It enters, lingers long enough to identify the passage a
@@ -266,7 +266,7 @@ test("the wide Margin docks beside live prose, keeps the reading column clear, a
     await test.info().attach("docked-margin-grayscale", {
       body: await page.screenshot(), contentType: "image/png",
     });
-    await grayscale.evaluate((element) => element.remove());
+    await grayscale.evaluate((element) => (element as HTMLStyleElement).remove());
 
     // LEAVING A THREAD IS A POP, NOT A CLOSE, and there is now exactly ONE control that does it.
     // `.pane-close` was the thread's own close, drawn by a header the thread drew for itself

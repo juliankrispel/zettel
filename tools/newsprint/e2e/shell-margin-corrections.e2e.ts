@@ -72,7 +72,7 @@ test("margin mentions, page flow, and anchor states keep the document quiet", as
     await page.setViewportSize({ width: 1440, height: 520 });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
 
     const restAnchor = page.locator(`[class~="zthread-${restingThread}"]`).first();
     const owedAnchor = page.locator(`[class~="zthread-${owedThread}"]`).first();

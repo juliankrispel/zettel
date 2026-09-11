@@ -6,7 +6,7 @@ import { startSession, txnNames, zettel } from "./harness.ts";
 const ready = async (page: Page, url: string) => {
   await page.goto(url);
   await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-  await expect.poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable)).toBe(true);
+  await expect.poll(() => page.locator("#editor").evaluate((el) => el instanceof HTMLElement && el.isContentEditable)).toBe(true);
 };
 const emptyLine = async (page: Page) => {
   await page.locator("#editor").focus();
