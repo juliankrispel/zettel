@@ -1,0 +1,11 @@
+{
+  "identifier": "desktop-titlebar",
+  "description": "Let the loopback reading page drag and double-click the library title bar.",
+  "local": false,
+  "windows": ["library"],
+  "remote": { "urls": ["http://127.0.0.1:*/*"] },
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

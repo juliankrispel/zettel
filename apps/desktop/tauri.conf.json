@@ -1,10 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Colophon",
-  "version": "0.2.1",
+  "version": "0.5.0",
   "identifier": "app.colophon.desktop",
   "build": {},
-  "app": { "windows": [], "security": { "capabilities": [] } },
+  "app": { "windows": [], "security": { "capabilities": ["desktop-titlebar"] } },
   "bundle": {
     "active": false,
     "externalBin": ["sidecar/node"],

@@ -26,6 +26,7 @@ import { mountSelectionFloat } from "./select.ts";
 import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { mountTopBar } from "./topbar.ts";
+import { mountDesktopTitlebar } from "../desktop-host.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 
@@ -194,6 +195,7 @@ export const withZoomPage = (
   // of truth sidebar.ts's `applyOpen()` already sets -- rather than by predicting the toggle from
   // a click, so it stays correct no matter what causes the sidebar to open or close.
   const sidebarHost = pageDoc.getElementById("zoom-sidebar")!;
+  mountDesktopTitlebar(opts.topbarHost, sidebarHost);
   const syncNav = (): void => {
     pageDoc.body.dataset["nav"] = sidebarHost.hidden ? "closed" : "open";
   };
