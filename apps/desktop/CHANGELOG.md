@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (development)
+
+- Package the native app, Node runtime and complete butler distribution in a DMG. Build with
+  `dist-build.sh`: Developer ID signing when available, a loudly labelled ad-hoc dry run otherwise,
+  and notarisation when a local notary profile is configured. No updater; fixes are new downloads.
+- The packaging build asks the public npm registry by name, so a machine whose default registry is
+  a private one (with an expiring token) can still build the app.
+
 ## 0.5.0 (development)
 
 - Take over a verified existing zettel host through its HTTP stop door, wait up to ten seconds
