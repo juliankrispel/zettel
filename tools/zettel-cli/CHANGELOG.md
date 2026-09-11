@@ -18,6 +18,18 @@ now does what its help already said — visible bug fixes included. When in doub
   live H1–H3 outline is nested beneath it in Documents; separate tabs and their stored preference
   are retired. The breadcrumb starts at the record name, preserving deeper segments' motion.
 
+## 0.109.1
+
+- Reading-page conversations now update turns in place when replies arrive, preserving existing
+  text nodes, selections and focused controls, including open and closed branches.
+- The reading-page reply placeholder now appears only for a single empty paragraph, so it no
+  longer overlays empty list items or other structured drafts.
+- A new message's arrival animation now runs to its end; a refresh right after a reply lands
+  used to cut it short, so the message popped in.
+- After visiting a reply branch, the conversation's turns scroll under the pinned passage again.
+  Since 0.104.0 the turn that travelled back from a branch stayed lifted above the passage, so
+  scrolling put its text on top of the passage's.
+
 ## 0.109.0
 
 - **Every way into a record now opens the reading page.** The front door's record list, its jump

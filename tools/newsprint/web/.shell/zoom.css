@@ -1026,9 +1026,8 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 /*
  * A CONTENTEDITABLE HAS NO `::placeholder`, so the resting sentence is content on an attribute
  * `composer.ts` maintains -- and it is keyed on `data-empty`, which is computed from the DRAFT
- * BLOCKS (`draftIsEmpty`), never from `textContent`. That distinction is the whole reason the
- * attribute exists rather than an `:empty` selector: a draft holding one mention and no prose has
- * empty text, and an `:empty` rule would print "Reply…" straight through the reader's own writing.
+ * BLOCKS: only a single empty paragraph gets a placeholder. Empty lists, multiple paragraphs,
+ * whitespace and mention-only drafts already carry the reader's work.
  */
 /*
  * OUT OF FLOW, OR IT TAKES A LINE OF ITS OWN. The draft's content is a `<p>` -- a block -- so a
