@@ -95,13 +95,18 @@ const conversationKey = (wake: AgentWake): string => JSON.stringify([wake.record
 const promptFor = (wake: AgentWake): string =>
   `You are ${wake.seat}, summoned for thread ${wake.thread} of record "${wake.record}" ` +
   `(${wake.dir}) by transaction ${wake.file}. ` +
-  `Read it with zettel_read, do the work it asks for, then answer by replying INTO that same ` +
-  `thread: zettel_reply with handle ${wake.thread}, record "${wake.record}", seat ${wake.seat}. ` +
-  `Keep discussion and progress in that thread. When proposing changes to existing document text, ` +
-  `read its block handles with zettel_read and use zettel_suggest with record, handle, text ` +
-  `(the desired block text), thread ${wake.thread}, optional replyTo for the reply being answered, note, and your seat. File concrete wording changes in the ` +
-  `text for the human to Accept or Reject, rather than only describing or quoting them in a reply. ` +
-  `The suggestion and its note belong in the summoning conversation. Advice without a proposed text change stays a reply. ` +
+  `Read it with zettel_read, do the work it asks for, then answer in ONE reply with zettel_reply: ` +
+  `handle ${wake.thread}, record "${wake.record}", seat ${wake.seat}. ` +
+  (wake.branch !== undefined && wake.branch !== wake.reply
+    ? `The summons came from inside a branch: set replyTo ${wake.branch}, the branch root, so your answer lands at the end of that branch. `
+    : `The summons is top-level: omit replyTo so your answer lands at the end of the thread's main list. `) +
+  (wake.reply === undefined ? "" : `The exact turn asking is ${wake.reply}; read it for context. `) +
+  `Keep each answer together in one reply. After writing your answer, use its returned reply handle ` +
+  `as attach on every zettel_suggest: record, handle (the block from zettel_read), text (the desired ` +
+  `block text), thread ${wake.thread}, attach (your answer's reply handle), and seat ${wake.seat}. ` +
+  `Do not pass note or replyTo to these suggestions: the answer is their shared note. ` +
+  `File concrete wording changes in the text for the human to Accept or Reject. ` +
+  `Advice without a proposed text change stays in your answer. ` +
   (wake.signed
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
       `your only door, and your seat is already granted at it. `

@@ -13,6 +13,8 @@
 // appearance correctly and stay -- it is still true information -- this file just no longer acts
 // on it to hide the name.
 
+import { replyPlacement, type AgentWorkClaim } from "../../../agent-work.ts";
+import { renderSuggestionGroup, type AttachedSuggestion } from "./decision.ts";
 import { replyImageError } from "../../../reply-image.ts";
 import { blocksToHtml } from "@zettel/marginalia";
 import { discKindFor } from "../topbar.ts";
@@ -36,6 +38,9 @@ export interface BranchHead {
 
 export interface ConversationModel {
   readonly turns: readonly Turn[];
+  readonly suggestions?: ReadonlyMap<string, readonly AttachedSuggestion[]>;
+  readonly decide?: (handle: string, verb: "accept" | "reject") => void;
+  readonly working?: readonly AgentWorkClaim[];
   readonly self: string;
   /**
    * How many turns THIS turn's own door opens onto. Required rather than optional at either
@@ -104,13 +109,14 @@ const buildDisc = (doc: Document, author: string, self: string): HTMLElement => 
  * fence is inverted rather than deleted: it pins that the door carries the handle it opens.
  */
 const buildRepliesDoor = (
-  doc: Document, handle: string, count: number, open: (handle: string) => void,
+  doc: Document, handle: string, count: number, open: (handle: string) => void, working: readonly AgentWorkClaim[],
 ): HTMLElement => {
   const node = doc.createElement("button");
   node.type = "button";
   node.className = "zoom-turn-replies";
   node.dataset["turn"] = handle;
-  node.textContent = `${replyCountLabel(count)} ›`;
+  const activity = working.map((claim) => `${displayFormOf(claim.seat)} is working on a reply…`).join(" · ");
+  node.textContent = [replyCountLabel(count), activity].filter(Boolean).join(" · ") + " ›";
   node.onclick = () => open(handle);
   return node;
 };
@@ -219,6 +225,9 @@ const buildTurn = (
    * be refused whole-write by `buildReplyRich` (comments.ts's reply-boundary check accepts one, in
    * fact) but there is nothing there to answer, and the door has never been drawn onto nothing.
    */
+  const suggestions = model.suggestions?.get(reply.handle) ?? [];
+  if (suggestions.length > 0) article.append(renderSuggestionGroup(doc, suggestions, model.decide));
+  const working = (model.working ?? []).filter((claim) => replyPlacement(claim) === reply.handle);
   const replies = model.replies(reply.handle);
   const answer = model.answer;
   const actions: HTMLElement[] = [];
@@ -226,7 +235,7 @@ const buildTurn = (
   // THE DOOR DOWN, AND ONLY WHEN THERE IS SOMETHING BEHIND IT. A turn nobody has answered gets no
   // row at all -- spec §3's three contracted forms are each "a door down", so a row that opened
   // onto nothing would be a fourth thing that merely looks like one.
-  if (replies > 0) actions.push(buildRepliesDoor(doc, reply.handle, replies, model.open));
+  if (replies > 0 || working.length > 0) actions.push(buildRepliesDoor(doc, reply.handle, replies, model.open, working));
   if (actions.length > 0) {
     const row = doc.createElement("div");
     row.className = "zoom-turn-actions";
@@ -235,6 +244,19 @@ const buildTurn = (
   }
 
   return article;
+};
+
+const buildWorking = (doc: Document, claim: AgentWorkClaim, self: string): HTMLElement => {
+  const row = doc.createElement("div");
+  row.className = "zoom-working";
+  row.dataset["seat"] = claim.seat;
+  row.setAttribute("role", "status");
+  row.append(buildDisc(doc, claim.seat, self));
+  const label = doc.createElement("span");
+  label.textContent = `${displayFormOf(claim.seat)} is working on a reply…`;
+  label.title = claim.seat;
+  row.append(label);
+  return row;
 };
 
 /**
@@ -251,7 +273,7 @@ const buildHead = (doc: Document, model: ConversationModel, head: BranchHead): H
   // the page, so from here they are not behind a door at all.
   // NO DOOR AND NO REPLY ON THE HEAD. The door would open onto the page the reader is standing
   // on; the Reply would target the composer at the turn the composer is already targeting.
-  const article = buildTurn(doc, head.turn, { ...model, replies: () => 0, answer: null }, head.date);
+  const article = buildTurn(doc, head.turn, { ...model, replies: () => 0, answer: null, working: [] }, head.date);
   article.dataset["head"] = "";
   return article;
 };
@@ -372,13 +394,30 @@ export const renderConversation = (host: HTMLElement, model: ConversationModel):
   markArrivals(onScreen, [...head, ...turns]);
   const existing = new Map([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
     .map((turn) => [turn.dataset["handle"], turn]));
-  reconcileChildren(host, [...head, ...turns].map((built) => {
+  const working = (model.working ?? []).filter((claim) => replyPlacement(claim) === (model.head?.turn.reply.handle ?? null))
+    .map((claim) => {
+      const built = buildWorking(doc, claim, model.self);
+      const old = [...host.querySelectorAll<HTMLElement>(".zoom-working")].find((row) => row.dataset["seat"] === claim.seat);
+      return old?.isEqualNode(built) ? old : built;
+    });
+  reconcileChildren(host, [...head, ...turns, ...working].map((built) => {
     const original = existing.get(built.dataset["handle"]);
     if (original === undefined) return built;
     existing.delete(built.dataset["handle"]);
     // Keep connected ink and controls. Refresh handlers without replacing focused buttons.
     const children = [...built.children].map((child) => {
       const old = [...original.children].find((node) => node.className === child.className);
+      if (child.className === "zoom-suggestions" && old instanceof HTMLElement) {
+        const rows = [...child.children].map((row) => {
+          const handle = (row as HTMLElement).dataset["proposal"];
+          const previous = [...old.children].find((node) => handle === undefined
+            ? node.tagName === row.tagName : (node as HTMLElement).dataset["proposal"] === handle);
+          return previous?.isEqualNode(row) ? previous : row;
+        });
+        old.setAttribute("aria-label", child.getAttribute("aria-label")!);
+        reconcileChildren(old, rows);
+        return old;
+      }
       if (child.className === "zoom-turn-actions" && old instanceof HTMLElement) {
         const buttons = [...child.children].map((button) => {
           const previous = old.querySelector<HTMLElement>(`.${button.className}`);

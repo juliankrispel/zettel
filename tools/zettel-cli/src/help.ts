@@ -363,11 +363,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "reply canonicalizes to the owning thread before writing. A reply= target now also\n" +
       "records the reference: your turn joins that reply's branch.\n" +
       "\n" +
-      "A reply is a turn, and a turn is one point. A deep answer arrives as several\n" +
-      "turns: separate them with a line of exactly --- and one invocation files one\n" +
-      "reply per beat, each with its own handle, each separately answerable. No\n" +
-      "separator means one reply, exactly as before. A --- inside a fenced code block\n" +
-      "is content, not a separator.\n" +
+      "Keep an answer in one reply. For explicitly separate turns, a line of exactly\n" +
+      "--- files one reply per beat, each with its own handle. Without a separator,\n" +
+      "one invocation writes one reply. A --- inside a fenced code block is content.\n" +
       "\n" +
       "Markdown: bold, italic, underline (`<u>…</u>`), strikethrough (`~~…~~`), links, `code`; a blank line starts a new paragraph.\n" +
       "@seat mentions a seat that has WRITTEN here; add --server to also mint\n" +
@@ -389,11 +387,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "Options come BEFORE the markdown: everything after the target is text,\n" +
       "verbatim.\n" +
       "\n" +
-      "A reply is a turn, and a turn is one point. A deep answer arrives as several\n" +
-      "turns: separate them with a line of exactly --- and one invocation files one\n" +
-      "reply per beat, each with its own handle, each separately answerable. No\n" +
-      "separator means one reply, exactly as before. A --- inside a fenced code block\n" +
-      "is content, not a separator.\n" +
+      "Keep an answer in one reply. For explicitly separate turns, a line of exactly\n" +
+      "--- files one reply per beat, each with its own handle. Without a separator,\n" +
+      "one invocation writes one reply. A --- inside a fenced code block is content.\n" +
       "\n" +
       "Answer acknowledges that a session picked up a wake; it does not end the\n" +
       "collaboration or clear the live working claim. The receipt reports how many\n" +

@@ -16,10 +16,11 @@
 // persist across calls, because attribution requires a walk of the txn files and `refresh()`
 // exists precisely so a caller can say "the files changed" without rebuilding this whole page.
 
+import { replyIsPending, type AgentWorkClaim } from "../../../agent-work.ts";
 import type { Doc } from "@zettel/model";
 import { readProposalVersions, readThreads, type Reply, type Thread } from "@zettel/marginalia";
 import { mountDepartures } from "./departures.ts";
-import { renderDecision } from "./decision.ts";
+import { renderDecision, type AttachedSuggestion } from "./decision.ts";
 import { contextOf } from "../passage.ts";
 import type { PassageHeader } from "../passage-header.ts";
 import { conversationTree, replyCountLabel, type ConversationTree } from "./branch.ts";
@@ -100,6 +101,7 @@ export interface ConversationPageOptions {
    * after a paint. One derivation of the target, one place it comes from.
    */
   readonly answered: () => void;
+  readonly working?: () => readonly AgentWorkClaim[];
   readonly decide?: (handle: string, verb: "accept" | "reject") => void;
 }
 
@@ -166,6 +168,20 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     return { thread: thread.handle, replyTo: turn.handle, answering: displayFormOf(turn.author) };
   };
 
+  const staffFor = (thread: Thread, doc: Doc, threads: readonly Thread[]) => {
+    const suggestions = new Map<string, AttachedSuggestion[]>();
+    const versions = readProposalVersions(doc, threads);
+    for (const proposal of threads) {
+      const link = proposal.proposal?.conversation;
+      if (link?.thread !== thread.handle) continue;
+      const group = suggestions.get(link.reply) ?? [];
+      group.push({ thread: proposal, versions: versions.get(proposal.handle)! });
+      suggestions.set(link.reply, group);
+    }
+    return { suggestions, ...(opts.decide === undefined ? {} : { decide: opts.decide }),
+      working: (opts.working?.() ?? []).filter((claim) => !thread.resolved && claim.thread === thread.handle && replyIsPending(thread, claim)) };
+  };
+
   /** Level 2: the passage is the head, and the turns are the ones nobody is answering. */
   const paintThread = (thread: Thread, doc: Doc, threads: readonly Thread[]): void => {
     const tree = conversationTree(thread);
@@ -185,6 +201,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     opts.header.render(context);
     departures.paint(tree.heads.map((turn) => turn.handle), () => {
       renderConversation(opts.host, {
+        ...staffFor(thread, doc, threads),
         turns: turnsOf(tree.heads, times.of),
         self: opts.self,
         replies: tree.countOf,
@@ -199,7 +216,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
   };
 
   /** Level 3: the turn is the head, and the turns are the ones answering it. */
-  const paintTurn = (thread: Thread, doc: Doc, head: Reply): void => {
+  const paintTurn = (thread: Thread, doc: Doc, head: Reply, threads: readonly Thread[]): void => {
     const tree = conversationTree(thread);
     const children = tree.childrenOf(head.handle);
     const turns = turnsOf(children, times.of);
@@ -233,6 +250,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       rule: children.length === 0 ? "" : parts.join(" · "),
     };
     departures.paint([head.handle, ...children.map((turn) => turn.handle)], () => renderConversation(opts.host, {
+      ...staffFor(thread, doc, threads),
       turns,
       self: opts.self,
       replies: tree.countOf,
@@ -269,7 +287,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       const thread = threadOfTurn(threads, at.handle);
       const head = thread?.replies.find((r) => r.handle === at.handle);
       if (thread === null || head === undefined || head.deleted) { clear(TURN_GONE); return; }
-      paintTurn(thread, doc, head);
+      paintTurn(thread, doc, head, threads);
       return;
     }
     const thread = threads.find((t) => t.handle === at.handle);

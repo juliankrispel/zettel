@@ -260,3 +260,35 @@ test("suggest refuses a rendered marker before allocating, using the effective b
   expect(() => suggest(doc, from, to, "- literal prose")).not.toThrow();
   expect(() => suggest(converted, from, to, "-5 degrees")).not.toThrow();
 });
+
+// Attach uses the existing boundary; allocator identity owns both that boundary and the edit.
+test("attach validates live reply ownership and incompatible options before allocating", async () => {
+  const { buildReplyRich, buildRetractReply } = await import("./comments.js");
+  const { serializePositionId, pid } = await import("@zettel/model");
+  const { doc, alloc, from, to } = seed();
+  const opened = buildComment(doc, "julian", alloc, from, to);
+  let current = apply(doc, opened.txn);
+  current = apply(current, buildReplyRich(current, "metadata-only", allocFor("cc/bot"), opened.handle, [{ text: "One answer", spans: [] }]));
+  const target = readThreads(current)[0]!.replies[0]!;
+  expect(target.author).toBe("cc/bot");
+  const other = buildComment(current, "julian", alloc, from, to);
+  current = apply(current, other.txn);
+  const dead = apply(current, buildRetractReply(current, "cc/bot", allocFor("cc/bot"), opened.handle, target.handle));
+  const attempts = [
+    { name: "missing", doc: current, thread: opened.handle, attach: serializePositionId(pid("cc/bot", 99999)), seat: "cc/bot", error: /live reply/ },
+    { name: "deleted", doc: dead, thread: opened.handle, attach: target.handle, seat: "cc/bot", error: /live reply/ },
+    { name: "other thread", doc: current, thread: other.handle, attach: target.handle, seat: "cc/bot", error: /live reply/ },
+    { name: "not author", doc: current, thread: opened.handle, attach: target.handle, seat: "other", error: /only the reply's author/ },
+    { name: "note", doc: current, thread: opened.handle, attach: target.handle, seat: "cc/bot", note: "", error: /cannot be combined/ },
+    { name: "replyTo", doc: current, thread: opened.handle, attach: target.handle, seat: "cc/bot", replyTo: target.handle, error: /cannot be combined/ },
+  ];
+  for (const attempt of attempts) {
+    const snapshot = JSON.stringify(attempt.doc);
+    const neverAllocate = { ...allocFor(attempt.seat), alloc: () => { throw new Error("must not mint"); } };
+    expect(() => buildSuggestion(attempt.doc, "cc/bot", neverAllocate, from, to, "new words", attempt.note,
+      { thread: attempt.thread, attach: attempt.attach, ...(attempt.replyTo === undefined ? {} : { replyTo: attempt.replyTo }) }), attempt.name).toThrow(attempt.error);
+    expect(JSON.stringify(attempt.doc), attempt.name).toBe(snapshot);
+  }
+  expect(() => buildSuggestion(current, "metadata-only", allocFor("cc/bot"), from, to, "new words", undefined,
+    { thread: opened.handle, attach: target.handle })).not.toThrow();
+});
