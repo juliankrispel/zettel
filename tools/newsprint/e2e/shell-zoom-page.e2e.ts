@@ -2429,11 +2429,29 @@ for (const branch of ["thread", "open", "closed"] as const) {
         const selection = window.getSelection()!;
         selection.setBaseAndExtent(ink[0]!, 0, ink[0]!, 7);
         const removed: Node[] = [];
+        // Every turn that RECEIVED the arrival stamp in the window -- inserted with it, or given it.
+        // Read at the end instead, this raced the 160ms animation that now clears the stamp.
+        const arrived: string[] = [];
         const observer = new MutationObserver((records) => {
-          for (const record of records) removed.push(...record.removedNodes);
+          for (const record of records) {
+            removed.push(...record.removedNodes);
+            for (const node of record.addedNodes) {
+              if (node instanceof HTMLElement && node.matches(".zoom-turn[data-arrived]")) arrived.push(node.textContent ?? "");
+            }
+            if (record.type === "attributes" && (record.target as HTMLElement).hasAttribute("data-arrived")) {
+              arrived.push((record.target as HTMLElement).textContent ?? "");
+            }
+          }
         });
-        observer.observe(host, { childList: true, subtree: true });
-        return { host, turns, ink, removed, observer, y: scrollY };
+        observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-arrived"] });
+        // ...and every arrival whose ink animation RAN TO ITS END: a stamp stripped by the next
+        // render mid-animation cancels it, and the turn pops in instead of arriving.
+        const inked: string[] = [];
+        host.addEventListener("animationend", (event) => {
+          const turn = event.target as HTMLElement;
+          if (event.animationName === "zoom-turn-ink" && turn.matches(".zoom-turn")) inked.push(turn.textContent ?? "");
+        });
+        return { host, turns, ink, removed, arrived, inked, observer, y: scrollY };
       });
       if (branch === "thread") replyAs(session, "archivist", thread, "External arrival.");
       else replyToTurn(session, "archivist", root, "External arrival.");
@@ -2443,7 +2461,8 @@ for (const branch of ["thread", "open", "closed"] as const) {
         same: p.turns.every((turn, i) => turn.isConnected && turn.querySelector(".zoom-turn-body")!.firstChild!.firstChild === p.ink[i]),
         detached: p.turns.some((turn) => p.removed.includes(turn)) || p.ink.some((ink) => p.removed.some((node) => node.contains(ink))),
         selection: window.getSelection()!.toString(),
-        arrived: [...p.host.querySelectorAll("[data-arrived]")].map((turn) => turn.textContent),
+        arrived: p.arrived,
+        inked: p.inked,
         scroll: scrollY - p.y,
       }));
       expect(result.same).toBe(true);
@@ -2451,6 +2470,9 @@ for (const branch of ["thread", "open", "closed"] as const) {
       expect(result.selection).toBe("Opening");
       expect(result.arrived).toHaveLength(branch === "closed" ? 0 : 1);
       if (branch !== "closed") expect(result.arrived[0]).toContain("External arrival.");
+      if (branch !== "closed") {
+        await expect.poll(() => probe.evaluate((p) => p.inked.length), { message: "the arrival's ink animation completes" }).toBe(1);
+      }
       expect(result.scroll).toBe(0);
       await expect(field).toHaveText("Draft stays here");
       if (branch === "open") await expect(page).toHaveURL(/#t\//);

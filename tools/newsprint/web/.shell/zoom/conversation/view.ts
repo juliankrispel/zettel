@@ -324,6 +324,17 @@ const markArrivals = (onScreen: Showing, built: readonly HTMLElement[]): void =>
     // asking `author === self` a second time here is how the two answers get to disagree.
     if (turn.querySelector(".zoom-disc-you") !== null) continue;
     turn.dataset["arrived"] = "";
+    // The ARRIVAL ENDS ITSELF: the turn drops the stamp when its own animation ends, not when the
+    // next render happens to rebuild it. A second refresh right after a reply lands (the record
+    // event, then presence) used to strip the stamp mid-animation and the turn popped in.
+    const settle = (event: AnimationEvent): void => {
+      if (event.target !== turn || (event.type === "animationend" && event.animationName !== "zoom-turn-ink")) return;
+      delete turn.dataset["arrived"];
+      turn.removeEventListener("animationend", settle);
+      turn.removeEventListener("animationcancel", settle);
+    };
+    turn.addEventListener("animationend", settle);
+    turn.addEventListener("animationcancel", settle);
   }
 };
 
@@ -384,7 +395,8 @@ export const renderConversation = (host: HTMLElement, model: ConversationModel):
     reconcileChildren(original, children);
     for (const key of ["run", "head", "arrived"]) {
       const value = built.dataset[key];
-      if (value === undefined) delete original.dataset[key];
+      // `arrived` is only ever ADDED by a render; its removal belongs to the turn's own animation.
+      if (value === undefined) { if (key !== "arrived") delete original.dataset[key]; }
       else original.dataset[key] = value;
     }
     return original;
