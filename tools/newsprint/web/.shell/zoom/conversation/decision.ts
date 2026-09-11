@@ -1,7 +1,7 @@
 import { renderSuggestionDiff } from "./suggestion-diff.ts";
 // Suggestions use the editor's commit door, with the same whole-write guard as other deletes.
 import type { Editor } from "@zettel/editor";
-import type { Allocator } from "@zettel/model";
+import { parsePositionId, type Allocator } from "@zettel/model";
 import { buildAccept, buildReject, type Thread } from "@zettel/marginalia";
 import { blockedDeleteRefusal, blockedDeletes } from "@zettel/collaboration";
 
@@ -21,11 +21,15 @@ export const renderDecision = (
   section.className = "zoom-decision";
   section.setAttribute("aria-label", "Suggested wording");
   section.dataset["status"] = proposal.status;
+  const attribution = `suggested by ${parsePositionId(thread.handle).agent}`;
   if (proposal.status !== "open") {
-    section.textContent = `suggested wording · ${proposal.status} by ${proposal.decidedBy ?? "?"}`;
+    section.textContent = `${attribution} · ${proposal.status} by ${proposal.decidedBy ?? "?"}`;
     return section;
   }
-  section.append(renderSuggestionDiff(doc, versions));
+  const author = doc.createElement("p");
+  author.className = "zoom-suggestion-author";
+  author.textContent = attribution;
+  section.append(author, renderSuggestionDiff(doc, versions));
   const refusal = doc.createElement("p");
   refusal.className = "zoom-suggestion-refusal";
   refusal.setAttribute("role", "alert");

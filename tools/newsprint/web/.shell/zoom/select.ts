@@ -6,6 +6,7 @@ import type { Editor } from "@zettel/editor";
 import { anchorAt, materialize, resolveAnchor, type Allocator, type Anchor } from "@zettel/model";
 import { buildComment, buildSuggestion } from "@zettel/marginalia";
 import { h, render } from "preact";
+import { bindToolbarShortcuts, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
 import { DOCUMENT_FEATURES } from "../../surfaces.ts";
 import { handleMarkdownKeydown, orderedList } from "../../input-rules-wiring.ts";
 import { FloatingToolbar, placeToolbar } from "../../floating-toolbar.tsx";
@@ -78,6 +79,9 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   const rule = page.createElement("span");
   rule.className = "zoom-float-rule";
   const ask = button("zoom-float-ask", "Ask about this passage", "Ask");
+  ask.dataset["shortcutHome"] = "comment";
+  ask.setAttribute("aria-keyshortcuts", shortcutFor("comment").ariaKeyShortcuts);
+  ask.title = shortcutTooltip("comment", "Ask about this passage");
   const suggest = button("zoom-float-suggest", "Suggest a wording", "Suggest");
   const field = page.createElement("textarea");
   field.className = "zoom-float-wording";
@@ -350,6 +354,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       opts.onRefusal(error instanceof Error ? error.message : String(error));
     }
   };
+  const detachShortcuts = bindToolbarShortcuts(editorHost, bar, place, () => opts.editor()?.isComposing() === true);
   editorHost.addEventListener("keydown", onMarkdownKeyDown);
   page.addEventListener("selectionchange", onSelectionChange);
   page.addEventListener("keydown", onKeyDown, true);
@@ -363,6 +368,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     close: hide,
     isOpen: () => !bar.hidden,
     destroy: () => {
+      detachShortcuts();
       page.removeEventListener("selectionchange", onSelectionChange);
       page.removeEventListener("keydown", onKeyDown, true);
       page.removeEventListener("pointerdown", onPointerDown, true);

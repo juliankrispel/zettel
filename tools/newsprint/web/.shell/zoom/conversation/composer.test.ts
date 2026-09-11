@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
+import { shortcutFor } from "../../../shortcuts.ts";
 import type { Editor } from "@zettel/editor";
 import { apply, createAllocator, doc, marker, pid, serialize, spliceAt, positionCount, text, tx, type Op } from "@zettel/model";
 import { Client } from "@zettel/collaboration";
@@ -524,3 +525,49 @@ test.each(["list-item", "ordered-list-item", "blockquote", "heading", "code", "p
     expect(fieldIn().dataset["empty"]).toBe("false");
   },
 );
+
+
+for (const modifier of ["metaKey", "ctrlKey"] as const) {
+  for (const id of ["bold", "italic", "underline", "strikethrough", "inline-code", "link", "heading-1", "heading-2", "heading-3", "paragraph"] as const) {
+    test(`advertised ${modifier} ${id} changes the selected document`, () => {
+      const { composer, thread } = setup();
+  composer.setThread(at(thread));
+  composer.insertText("selected wording");
+  selectInField(0, 16);
+  const host = fieldIn(), editor = surfaceAt(host)!.editor()!, bar = toolbar();
+      if (id === "paragraph") { editor.setBlockType("heading"); editor.selectAll(); }
+      const before = editor.doc;
+      const shortcut = shortcutFor(id);
+      expect(bar.querySelector(`[data-shortcut-home="${id}"]`)?.getAttribute("aria-keyshortcuts")).toBe(shortcut.ariaKeyShortcuts);
+      host.dispatchEvent(new KeyboardEvent("keydown", { key: shortcut.combo.key, [modifier]: true,
+        altKey: shortcut.combo.alt ?? false, shiftKey: shortcut.combo.shift ?? false, bubbles: true, cancelable: true }));
+      if (id === "link") {
+        const url = bar.querySelector<HTMLInputElement>(".floating-link-input");
+        expect(url).not.toBeNull();
+        url!.value = "https://example.test/shortcut";
+        url!.dispatchEvent(new Event("input", { bubbles: true }));
+        url!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      }
+      expect(editor.doc).not.toBe(before);
+      editor.selectAll();
+      if (id !== "paragraph" && id !== "heading-1" && id !== "heading-2" && id !== "heading-3") {
+        const mark = id === "inline-code" ? "code" : id;
+        expect(editor.activeMarks()[mark]).toBe(id === "link" ? "https://example.test/shortcut" : true);
+      } else {
+        expect(editor.activeMarks().blockType).toBe(id === "paragraph" ? undefined : id === "heading-1" ? "heading" : id);
+      }
+    });
+  }
+}
+
+test("Alt+F10 focuses the advertised selection tools", () => {
+  const { composer, thread } = setup();
+  composer.setThread(at(thread));
+  composer.insertText("selected wording");
+  selectInField(0, 16);
+  const host = fieldIn(), editor = surfaceAt(host)!.editor()!, bar = toolbar();
+  host.focus();
+  editor.selectAll();
+  host.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", altKey: true, bubbles: true, cancelable: true }));
+  expect(bar.contains(document.activeElement)).toBe(true);
+});

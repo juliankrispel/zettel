@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.116.0
+
+- Reading suggestions switch to Before/After above one third of combined word occurrences changed,
+  and name the proposing seat in both comparison shapes and after a decision.
+- Suggestion margin controls appear only at the document level, never in a conversation aperture.
+- Bind advertised selection shortcuts to the document and reply toolbars, including the link editor;
+  restore reply heading/code chords and focus selection tools with Alt+F10.
+- Resolving a conversation returns to the record and restores its reading position.
+- A short block keeps its inline word diff however much of it changed: Before/After exists for a
+  rewritten paragraph, and a block under twelve words cannot be that wall.
+
 ## 0.115.0
 
 - The reading-page document selection uses the shared formatting toolbar with every document

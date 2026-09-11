@@ -1,3 +1,4 @@
+import { shortcutFor } from "../web/shortcuts.ts";
 import { DOCUMENT_FEATURES } from "../web/surfaces.ts";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -1927,11 +1928,17 @@ test("Resolve sits beside the debt in the foot, and finishes the conversation", 
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const PROSE = "A paragraph whose conversation is about to be finished.";
+    append(session, Array.from({ length: 25 }, (_, i) => `Paragraph ${i} makes room to preserve the reading position.`).join("\n\n"));
     expect(append(session, PROSE)).toBe(1);
     const thread = comment(session, handleFor(session, PROSE), "Is this settled?");
     replyAs(session, "nik", thread, `@${session.seat} I think so.`);
 
     await zoomReady(page, session);
+    const offset = await page.locator("#editor .zthread").first().evaluate(el => {
+      window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 300);
+      return Math.round(window.scrollY);
+    });
+    expect(offset).toBeGreaterThan(0);
     await clickDoor(page);
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
 
@@ -1956,9 +1963,10 @@ test("Resolve sits beside the debt in the foot, and finishes the conversation", 
       () => zettel(["read", session.rec, "--comments"], session.home).stdout,
       { timeout: 10_000 },
     ).toContain("[resolved]");
-    // The act disappearing is the only feedback a resolve gets, and it must follow the record
-    // rather than the click.
     await expect(resolve).toBeHidden();
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).not.toHaveAttribute("data-aperture", "");
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(offset);
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
@@ -2200,7 +2208,8 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await page.goto(url);
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await decision.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(decision).toHaveText(`suggested wording · accepted by ${session.seat}`);
+    // A decided suggestion names its author as well as its decider (0.116.0, row 105).
+    await expect(decision).toHaveText(`suggested by ${session.seat} · accepted by ${session.seat}`);
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 2);
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");
@@ -2977,3 +2986,56 @@ for (const [trigger, selector] of [
     } finally { await session.stop(); }
   });
 }
+
+for (const surface of ["document", "reply"] as const) test(`every advertised formatting shortcut acts in the reading ${surface}`, async ({ page }) => {
+  const session = await startSession({ prefix: `zoom-shortcuts-${surface}-`, seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "Select these words for formatting.");
+    const thread = comment(session, handleFor(session, "Select these words"), "Discuss formatting.");
+    await zoomReady(page, session);
+    if (surface === "reply") await clickDoor(page);
+    const field = page.locator(surface === "reply" ? ".zoom-composer-input" : "#editor");
+    if (surface === "reply") { await field.click(); await page.keyboard.type("Select these words for formatting."); }
+    const select = async () => {
+      await field.evaluate(el => {
+        (el as HTMLElement).focus();
+        const block = [...el.querySelectorAll("[data-z]")].find(n => n.textContent?.includes("Select these words"))!;
+        const range = document.createRange(); range.selectNodeContents(block);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+    };
+    const selectors = { bold: "strong", italic: "em", underline: "u", strikethrough: "s", "inline-code": "code",
+      link: 'a[href="https://example.test/shortcut"]', "heading-1": "h1", "heading-2": "h2", "heading-3": "h3", paragraph: "p" };
+    for (const id of ["bold", "italic", "underline", "strikethrough", "inline-code", "link", "heading-1", "heading-2", "heading-3", "paragraph"] as const) {
+      await select();
+      const toolbar = page.getByRole("toolbar", { name: "Selection tools" });
+      await expect(toolbar).toBeVisible();
+      const shortcut = shortcutFor(id);
+      await expect(toolbar.locator(`[data-shortcut-home="${id}"]`)).toHaveAttribute("aria-keyshortcuts", shortcut.ariaKeyShortcuts);
+      const before = txnNames(session.rec).length;
+      const keys = ["ControlOrMeta", ...(shortcut.combo.alt ? ["Alt"] : []), ...(shortcut.combo.shift ? ["Shift"] : []), shortcut.combo.key].join("+");
+      await page.keyboard.press(keys);
+      if (id === "link") {
+        const url = page.getByRole("textbox", { name: "Link URL" });
+        await expect(url).toBeFocused();
+        await url.fill("https://example.test/shortcut");
+        await url.press("Enter");
+      }
+      await expect(field.locator(selectors[id]).filter({ hasText: "Select these words" }).first()).toBeVisible();
+      if (surface === "document") await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(before);
+    }
+    await select();
+    await page.keyboard.press("Alt+F10");
+    await expect.poll(() => page.getByRole("toolbar", { name: "Selection tools" }).evaluate(el => el.contains(document.activeElement))).toBe(true);
+    await select();
+    if (surface === "reply") {
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect.poll(() => zettel(["read", session.rec, "--comments"], session.home).stdout).toContain("example.test/shortcut");
+    } else {
+      await page.keyboard.press("ControlOrMeta+Shift+M");
+      await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
+    }
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
