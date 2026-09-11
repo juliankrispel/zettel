@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.110.0
+
+- Suggestions now mark whole words, leaving unchanged words unmarked, in MCP and the browser.
+- Suggestions refuse pasted list, ordered-list, task, heading, and quote markers before writing;
+  pass the block's text only, without the Markdown marker shown by `read`. The raw-text
+  `revise --new` and `revise --batch` doors enforce the same refusal.
+
 ## 0.109.1
 
 - Reading-page conversations now update turns in place when replies arrive, preserving existing

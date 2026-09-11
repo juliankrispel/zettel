@@ -11,7 +11,7 @@
 // `liveMarkClaims` / `anchorAddOp`; liveness through the model's `isDeleted`.
 import {
   addMark, apply, emptyDoc, isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, requireIsland, retireMark,
-  resolveAnchor, serializePositionId, spliceAt, text, tx,
+  readingOf, resolveAnchor, serializePositionId, spliceAt, text, tx,
   type AgentId, type Allocator, type Doc, type MarkOp, type Op, type PositionId, type Transaction,
 } from "@zettel/model";
 import { textDiffHunks } from "@zettel/text-diff";
@@ -52,11 +52,22 @@ const positionIds = (doc: Doc, from: number, to: number): PositionId[] => {
 
 export interface SuggestionConversation { readonly thread: string; readonly replyTo?: string }
 
+/** Text doors take prose; Markdown doors parse their own structural prefixes. */
+export const refuseBlockTextMarker = (doc: Doc, from: number, newText: string, verb: "suggest" | "revise"): void => {
+  const kind = readingOf(doc).blockSpanAt(from)?.effectiveType;
+  const marker = kind === "list-item" ? /^[ \t]*(?:-|\d+\.)[ \t]/u
+    : kind === "blockquote" ? /^[ \t]*>[ \t]/u
+    : kind === "heading" || kind === "heading-2" || kind === "heading-3" ? /^[ \t]*#{1,6}[ \t]/u
+    : undefined;
+  if (marker?.test(newText)) throw new ProposalRefusedError(`${verb}: ${kind} text starts with a Markdown marker. Pass the text only, without the marker. Nothing was written.`);
+};
+
 export const buildSuggestion = (
   doc: Doc, agent: AgentId, alloc: Allocator, from: number, to: number, newText: string, note?: string, conversation?: SuggestionConversation,
 ): { txn: Transaction; handle: string; hunks: SuggestionHunk[] } => {
+  refuseBlockTextMarker(doc, from, newText, "suggest");
   const oldText = materialize(doc).slice(from, to);
-  const hunks = textDiffHunks(oldText, newText);
+  const hunks = textDiffHunks(oldText, newText, "word");
   if (hunks.length === 0) throw new ProposalRefusedError("suggest: the proposed text is the block's text -- nothing to propose, nothing was written.");
   const existingThreads = readThreads(doc, { showDeleted: true });
 

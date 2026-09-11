@@ -2965,3 +2965,50 @@ test("zettel_post on a SIGNED record: a granted seat lands tv:1, an ungranted se
     /zettel_grant/,
   );
 });
+
+for (const [markdown, pasted, kind] of [
+  ["- It rises after meals.", "  - Insulin release increases after meals.", "list-item"],
+  ["1. It rises after meals.", "  1. Insulin release increases after meals.", "list-item"],
+  ["- [ ] It rises after meals.", "  - [ ] Insulin release increases after meals.", "list-item"],
+  ["- [x] It rises after meals.", "  - [x] Insulin release increases after meals.", "list-item"],
+  ["# It rises after meals.", "  # Insulin release increases after meals.", "heading"],
+  ["## It rises after meals.", "  ## Insulin release increases after meals.", "heading-2"],
+  ["### It rises after meals.", "  ### Insulin release increases after meals.", "heading-3"],
+  ["> It rises after meals.", "  > Insulin release increases after meals.", "blockquote"],
+]) {
+  test(`suggest refuses a pasted marker on ${markdown} before writing`, async () => {
+    const held = tmp("tools-suggest-marker-");
+    const tools = zettelTools(custodyHandlers(held));
+    const ctx = ctxOver(held);
+    await toolNamed(tools, "zettel_create_record").call({ name: "Insulin", seat: "julian" }, ctx);
+    const dir = join(held, "Insulin.zettel");
+    await toolNamed(tools, "zettel_append").call({ record: "Insulin", markdown, seat: "julian" }, ctx);
+    const stored = readDir(dir);
+    const row = bodyReadings(loadDoc(stored.baseJson, stored.txns)).find((r) => r.blockType === kind)!;
+    assert.ok(row);
+    const files = readdirSync(dir, { recursive: true });
+    try {
+      await assert.rejects(toolNamed(tools, "zettel_suggest").call(
+        { record: "Insulin", handle: row.handle, text: pasted, seat: "cc/bot" }, ctx),
+        new RegExp(`${kind}.*[Pp]ass.*text only`));
+    } finally {
+      assert.deepEqual(readdirSync(dir, { recursive: true }), files, "refusal writes no files");
+      assert.equal(readDir(dir).txns.length, stored.txns.length, "refusal writes no transactions");
+    }
+  });
+}
+
+test("zettel_revise refuses a pasted list marker as incompatible structure, without writing", async () => {
+  const held = tmp("tools-revise-marker-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "draft", seat: "julian" }, ctx);
+  const dir = join(held, "draft.zettel");
+  await toolNamed(tools, "zettel_append").call({ record: "draft", markdown: "- It rises after meals.", seat: "julian" }, ctx);
+  const stored = readDir(dir);
+  const row = bodyReadings(loadDoc(stored.baseJson, stored.txns)).find((r) => r.blockType === "list-item")!;
+  await assert.rejects(toolNamed(tools, "zettel_revise").call(
+    { record: "draft", handle: row.handle, markdown: "  - Insulin release increases after meals.", seat: "julian" }, ctx),
+    /list cannot contain list/);
+  assert.equal(readDir(dir).txns.length, stored.txns.length);
+});

@@ -696,12 +696,12 @@ export const zettelTools = (
       "Propose a change to a block's text (by handle from zettel_read) without deleting anything: the " +
       "proposed words land marked, the words to remove stay marked, and a human accepts or rejects " +
       "the proposal in one tap. Use it when the block is someone else's prose, or when zettel_revise " +
-      "was refused. Text only -- inline formatting is not part of a proposal.",
+      "was refused. Pass text only, without a list, task, heading, or quote marker -- inline formatting is not part of a proposal.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" }, handle: { type: "string" },
-        text: { type: "string", description: "the block's desired new text" },
+        text: { type: "string", description: "the block's desired new text only, without Markdown block markers" },
         thread: { type: "string", description: "existing conversation handle; attaches the suggestion to a new reply there" },
         replyTo: { type: "string", description: "reply being answered within thread" },
         note: { type: "string", description: "optional: why the change is proposed (a reply in the conversation when thread is supplied)" },
