@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.120.0 — 2026-09-12
+
+- Staff now has a list and a directly addressable page for each runner seat, with display names,
+  recent activity, signed-document grant controls, and machine facts inside Details. Removes
+  Summon and the repeated unsigned-document rows. Both pages use the reading shell's tokens;
+  the staff module is now bundled TypeScript with separately tested snapshot derivations.
+
 ## 0.119.0 — 2026-09-12
 
 - **⌘P on the reading page — one ranked list, four kinds, no tabs.** The reading page had no
