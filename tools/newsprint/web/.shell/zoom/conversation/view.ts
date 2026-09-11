@@ -111,7 +111,7 @@ const buildRepliesDoor = (
   node.className = "zoom-turn-replies";
   node.dataset["turn"] = handle;
   node.textContent = `${replyCountLabel(count)} ›`;
-  node.addEventListener("click", () => open(handle));
+  node.onclick = () => open(handle);
   return node;
 };
 
@@ -132,7 +132,7 @@ const buildReplyAction = (
   node.className = "zoom-turn-reply";
   node.dataset["turn"] = handle;
   node.textContent = "Reply";
-  node.addEventListener("click", () => answer(handle));
+  node.onclick = () => answer(handle);
   return node;
 };
 
@@ -279,35 +279,7 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
   return rule;
 };
 
-/* =============================================================================================
- * A TURN ARRIVING (spec §11, board 2DQ-0) -- WHICH TURN IS NEW, AND WHEN THAT EVEN MEANS ANYTHING.
- *
- * "A turn that arrives while you are reading must not move what you are reading." The motion is
- * CSS (`.zoom-turn[data-arrived]`, zoom.css); everything here is the question CSS cannot answer,
- * because `renderConversation` replaces the host's children wholesale and every turn it builds is
- * a brand-new element whether the record grew or not.
- *
- * THREE EXCLUSIONS, AND THE THIRD IS THE ONE A SIMPLER RULE GETS WRONG.
- *
- *   1. A turn you posted yourself does not animate -- it was on screen as your draft already, so
- *      animating it reads as a second event (spec §11, in those words).
- *   2. First paint does not animate individual turns: opening a conversation must not cascade
- *      its history. A descent from the document instead rises the permanent #zoom-convo-body
- *      as one page, under travel.ts's data-zoom-arrival hook, after the passage lands. That
- *      hook survives replaceChildren, so a refresh cannot restart the history's arrival.
- *   3. NEITHER DOES A PAGE SWAP. Zooming from a thread into one of its turns replaces the whole
- *      list with a different set, and "mark whatever was not here before" marks every one of them
- *      -- a cascade on a level change, which is exclusion 2 wearing a different face. So an
- *      arrival counts only when everything that WAS on screen is STILL on screen. A page whose
- *      turns were swapped out is a different page; a page that only gained turns is the one the
- *      reader is mid-read of, and it is the only one with a reading position worth protecting.
- *
- * State lives in the DOM rather than in a module variable on purpose: the DOM is what the reader
- * is actually looking at, and a cached "last rendered" set can disagree with it (a `hide()`, a
- * `destroy()`, a gone-line, a record swap) in exactly the moments this has to be right.
- * =============================================================================================
- */
-
+// Animate only new peer turns on a continuing page; first paints and level changes stay still.
 /** What a rendered page is, for the one purpose of asking whether the next one is the same page. */
 interface Showing {
   /** Every turn's handle, the head's included. */
@@ -321,7 +293,7 @@ const showingOf = (turns: readonly HTMLElement[]): Showing => ({
   head: turns.find((turn) => turn.dataset["head"] !== undefined)?.dataset["handle"] ?? null,
 });
 
-/** The page currently on screen, read off the DOM this render is about to replace. */
+/** The page currently on screen, keyed by durable reply handle. */
 const onScreenIn = (host: HTMLElement): Showing =>
   showingOf([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]);
 
@@ -352,14 +324,35 @@ const markArrivals = (onScreen: Showing, built: readonly HTMLElement[]): void =>
     // asking `author === self` a second time here is how the two answers get to disagree.
     if (turn.querySelector(".zoom-disc-you") !== null) continue;
     turn.dataset["arrived"] = "";
+    // The ARRIVAL ENDS ITSELF: the turn drops the stamp when its own animation ends, not when the
+    // next render happens to rebuild it. A second refresh right after a reply lands (the record
+    // event, then presence) used to strip the stamp mid-animation and the turn popped in.
+    const settle = (event: AnimationEvent): void => {
+      if (event.target !== turn || (event.type === "animationend" && event.animationName !== "zoom-turn-ink")) return;
+      delete turn.dataset["arrived"];
+      turn.removeEventListener("animationend", settle);
+      turn.removeEventListener("animationcancel", settle);
+    };
+    turn.addEventListener("animationend", settle);
+    turn.addEventListener("animationcancel", settle);
+  }
+};
+
+// Leaving an unchanged child connected preserves native selection, focus and animation state.
+const reconcileChildren = (host: HTMLElement, children: readonly Element[]): void => {
+  const keep = new Set(children);
+  for (const child of [...host.children]) if (!keep.has(child)) child.remove();
+  for (const [index, child] of children.entries()) {
+    const current = host.children[index] ?? null;
+    if (current !== child) host.insertBefore(child, current);
   }
 };
 
 /*
  * ONE PAGE, RENDERED AT A NODE (board 22W-0). At Level 2 the head is the passage, which left this
  * file with `passage-header.ts` (passage-door design §4) -- a permanent sibling of this host,
- * because this function replaces its host's children on every commit and a pinned header cannot
- * survive that. At Level 3 the head is A TURN. Reuse its article and unchanged ink across levels; a new
+ * so live refreshes leave the pinned header alone. At Level 3 the head is A TURN.
+ * Reuse its article and unchanged ink across levels; a new
  * article with the same words cannot give the eye anything continuous to follow.
  *
  * There is no branch component. The difference between the two levels is `model.head` and which
@@ -367,8 +360,7 @@ const markArrivals = (onScreen: Showing, built: readonly HTMLElement[]): void =>
  */
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
   const doc = host.ownerDocument;
-  // READ BEFORE BUILDING. This repaints the whole page on every commit, so the DOM about to be
-  // replaced is the only place the reader's current screen is written down -- see `markArrivals`.
+  // Read before building so only genuinely new turns enter.
   const onScreen = onScreenIn(host);
   const turns = model.turns.flatMap((turn) => {
     const built = buildTurn(doc, turn, model);
@@ -380,20 +372,31 @@ export const renderConversation = (host: HTMLElement, model: ConversationModel):
   markArrivals(onScreen, [...head, ...turns]);
   const existing = new Map([...host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
     .map((turn) => [turn.dataset["handle"], turn]));
-  host.replaceChildren(...[...head, ...turns].map((built) => {
+  reconcileChildren(host, [...head, ...turns].map((built) => {
     const original = existing.get(built.dataset["handle"]);
     if (original === undefined) return built;
     existing.delete(built.dataset["handle"]);
-    // Keep the actual ink, including rich text nodes. Actions get fresh handlers; dates and
-    // retractions get fresh content. No stale model closures survive a commit.
+    // Keep connected ink and controls. Refresh handlers without replacing focused buttons.
     const children = [...built.children].map((child) => {
       const old = [...original.children].find((node) => node.className === child.className);
-      return child.className !== "zoom-turn-actions" && old?.isEqualNode(child) ? old : child;
+      if (child.className === "zoom-turn-actions" && old instanceof HTMLElement) {
+        const buttons = [...child.children].map((button) => {
+          const previous = old.querySelector<HTMLElement>(`.${button.className}`);
+          if (previous === null) return button;
+          previous.onclick = (button as HTMLElement).onclick;
+          if (previous.textContent !== button.textContent) previous.textContent = button.textContent;
+          return previous;
+        });
+        reconcileChildren(old, buttons);
+        return old;
+      }
+      return old?.isEqualNode(child) ? old : child;
     });
-    original.replaceChildren(...children);
+    reconcileChildren(original, children);
     for (const key of ["run", "head", "arrived"]) {
       const value = built.dataset[key];
-      if (value === undefined) delete original.dataset[key];
+      // `arrived` is only ever ADDED by a render; its removal belongs to the turn's own animation.
+      if (value === undefined) { if (key !== "arrived") delete original.dataset[key]; }
       else original.dataset[key] = value;
     }
     return original;

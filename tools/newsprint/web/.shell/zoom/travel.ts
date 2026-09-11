@@ -97,9 +97,29 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     }
   };
   const onArrivalEnd = (event: AnimationEvent): void => {
-    if (opts.arrivalHost.hasAttribute("data-zoom-branch-arrival")) {
-      if (event.animationName === "zoom-level-hold" && (event.target as Element).matches(".zoom-crumb")) clearArrival();
-    } else if (event.animationName === "zoom-rule-draw") clearArrival();
+    // A branch arrival is ended by `settleBranchArrival`, never by one element's animation.
+    if (opts.arrivalHost.hasAttribute("data-zoom-branch-arrival")) return;
+    if (event.animationName === "zoom-rule-draw") clearArrival();
+  };
+  // A BRANCH ARRIVAL ENDS WHEN EVERYTHING IT STARTED HAS FINISHED -- not when one named element's
+  // animation ends. It used to end on the crumb's `zoom-level-hold`; the per-segment crumb (0.104.0)
+  // removed that animation, nothing ended the arrival any more, and the returning turn kept
+  // `data-branch-subject` (z-index 22) for the life of the page: scrolled under the pinned passage
+  // (z-index 20), its text painted OVER the passage. Finite animations only -- an infinite one
+  // would never settle. A newer arrival supersedes the wait of an older one.
+  let branchArrivals = 0;
+  const settleBranchArrival = (): void => {
+    const token = ++branchArrivals;
+    // Two frames: the hold and travel animations this arrival triggers exist only once styles apply.
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+      if (token !== branchArrivals) return;
+      const running = typeof opts.arrivalHost.getAnimations === "function"
+        ? opts.arrivalHost.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        : [];
+      void Promise.allSettled(running.map((a) => a.finished)).then(() => {
+        if (token === branchArrivals && opts.arrivalHost.hasAttribute("data-zoom-branch-arrival")) clearArrival();
+      });
+    }));
   };
   opts.arrivalHost.addEventListener("animationend", onArrivalEnd);
 
@@ -293,6 +313,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
         travellingTurn = turn;
         turn.dataset["branchSubject"] = "";
         opts.arrivalHost.dataset["zoomBranchArrival"] = "";
+        settleBranchArrival();
         const offset = (): string => {
           const target = turn.getBoundingClientRect();
           return `translate(${turnBefore.box.left - target.left}px, ${turnBefore.box.top - target.top}px)`;

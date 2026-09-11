@@ -204,7 +204,8 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // THE NAME IS THE PATH NOW. Every route lives under `/<name>/`, derived through `docName` -- the
   // same call the server names itself through -- because the record directory is randomly named
   // per run and a hard-coded name would be a second rule that could disagree with the server's.
-  assert.equal(url.pathname, `/${docName(rec)}/`, `the document's name is the path: ${url.href}`);
+  // `edit` opens the reading page, `/<name>/zoom/` -- the page the front door opens (0.109.0).
+  assert.equal(url.pathname, `/${docName(rec)}/zoom/`, `the document's reading page is the path: ${url.href}`);
   assert.deepEqual([...url.searchParams.keys()], ["as"], `?as= is the only query parameter: ${url.href}`);
   assert.equal(url.searchParams.get("as"), SEAT);
 
@@ -217,8 +218,11 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // it. Every relative src/href is fetched here, PARSED OUT OF THE HTML rather than listed, so an
   // asset added tomorrow is covered the day it is added -- and resolved against the page's own URL,
   // which is what makes `/<name>/` versus `/<name>` a thing this can still catch.
+  // Resolved against the RECORD'S ROOT, `/<name>/`, where every packed page lives -- not against
+  // the page `edit` opens, which is `/<name>/zoom/` since 0.109.0 and is itself one of these pages.
+  const recordRoot = new URL(`/${docName(rec)}/`, url);
   for (const htmlPath of htmlPaths) {
-    const pageUrl = new URL(htmlPath.endsWith("index.html") ? htmlPath.slice(0, -"index.html".length) : htmlPath, url);
+    const pageUrl = new URL(htmlPath.endsWith("index.html") ? htmlPath.slice(0, -"index.html".length) : htmlPath, recordRoot);
     const index = await fetch(pageUrl);
     assert.equal(index.status, 200, `${pageUrl.href} answered ${index.status}`);
     const html = await index.text();
