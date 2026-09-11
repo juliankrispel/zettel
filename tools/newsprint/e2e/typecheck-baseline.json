@@ -1,0 +1,14 @@
+{
+  "about": [
+    "Ratchet baseline for the e2e typecheck gate (scripts/check-e2e-types.mjs), run from",
+    "`node scripts/typecheck-all.mjs`. Each entry is one specific, already-known tsc error.",
+    "Everything NOT listed here fails, including errors in files with zero entries.",
+    "Matched by (file, line, TS code); file is relative to this e2e directory.",
+    "The message is prose for readers, not part of the match.",
+    "The count may only shrink; check-e2e-types.mjs enforces a ceiling of zero.",
+    "All 24 initial errors were mechanical and fixed. No errors need baselining.",
+    "Every baselined entry must carry a note explaining why it is hard to fix, not merely inconvenient.",
+    "Delete entries once fixed; stale entries are reported for pruning."
+  ],
+  "entries": []
+}

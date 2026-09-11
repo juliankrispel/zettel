@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLI_ENTRY, TSX_LOADER, waitFor, zettel } from "./harness";
+import { CLI_ENTRY, TSX_LOADER, waitFor, zettel } from "./harness.ts";
 
 // GATE 5 (stable-origin spec § 10): reader-local state survives a server restart — the
 // motivating claim of the whole slice. localStorage lives in the browser PER ORIGIN, so this

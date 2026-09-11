@@ -19,6 +19,7 @@
 
 import { spawnSync } from "node:child_process";
 import { runShellTypecheck } from "./check-shell-types.mjs";
+import { runE2eTypecheck } from "./check-e2e-types.mjs";
 
 // One entry per project that owns a tsconfig this repo relies on for the door guarantee (or, for
 // `root`, a `tsc -b` solution file referencing several). Each target's `tsc` invocation matches
@@ -80,22 +81,28 @@ for (const target of TARGETS) {
 // name in tools/newsprint/web/.shell/typecheck-baseline.json, and this step's job is to fail on
 // anything NOT in that baseline rather than on the raw tsc error count. See
 // scripts/check-shell-types.mjs for the matching rules.
-const shellResult = runShellTypecheck();
-if (!shellResult.ok) {
-  anyCommandFailedToRun = true;
-  results.push({ label: ".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", errors: null, note: shellResult.summary });
-  console.log(`\n---- .shell (tools/newsprint/tsconfig.shell.json, ratcheted) — ${shellResult.summary} ----`);
-  if (shellResult.detail !== null) console.log(shellResult.detail);
-} else {
-  results.push({ label: ".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", errors: 0, note: shellResult.summary });
+// e2e is deliberately outside the root package graph and uses the same ratchet discipline.
+for (const [label, run] of [
+  [".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", runShellTypecheck],
+  ["e2e (tools/newsprint/tsconfig.e2e.json, ratcheted)", runE2eTypecheck],
+]) {
+  const result = run();
+  if (!result.ok) {
+    anyCommandFailedToRun = true;
+    results.push({ label, errors: null, note: result.summary });
+    console.log(`\n---- ${label} — ${result.summary} ----`);
+    if (result.detail !== null) console.log(result.detail);
+  } else {
+    results.push({ label, errors: 0, note: result.summary });
+  }
 }
 
 console.log("\n==== typecheck-all summary ====");
 for (const r of results) {
   console.log(r.note !== null ? `  ${r.label}: ${r.note}` : `  ${r.label}: ${r.errors} error${r.errors === 1 ? "" : "s"}`);
 }
-// TOTAL COUNTS ONLY WHAT IS COUNTABLE, AND MUST NEVER READ AS A VERDICT. The ratcheted .shell
-// step reports "N new error(s)" rather than contributing to `totalErrors`, so a run whose ONLY
+// TOTAL COUNTS ONLY WHAT IS COUNTABLE, AND MUST NEVER READ AS A VERDICT. The ratcheted .shell/e2e
+// steps report "N new error(s)" rather than contributing to `totalErrors`, so a run whose ONLY
 // failure is a new .shell error used to print "TOTAL: 0 errors" and then exit 1 -- a summary line
 // flatly contradicting the exit code, which is how a green-looking summary ends up trusted over
 // the status this script actually returns. The verdict line below is the answer; the total is

@@ -424,7 +424,7 @@ export const typeInto = async (page: Page, text: string, delayMs = 30): Promise<
 export const waitUntilReady = async (page: Page): Promise<void> => {
   await expect(page.locator("#booting")).toBeHidden();
   await expect
-    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+    .poll(() => page.locator("#editor").evaluate((el) => el instanceof HTMLElement && el.isContentEditable), { timeout: 15_000 })
     .toBe(true);
 };
 
