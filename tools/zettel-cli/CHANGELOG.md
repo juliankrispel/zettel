@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.114.1
+
+- Typing in a record with many conversations is quick again. A document's conversations are now
+  read once per version instead of once per asking module: on `docs/margin.zettel` (464
+  transactions, 31 conversations) each read costs 56ms, and 0.113.0 had added two more per
+  keystroke.
+
 ## 0.114.0
 
 - The reading library orders records by observed activity, clips titles with full tooltips,
