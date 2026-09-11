@@ -3044,7 +3044,7 @@ for (const surface of ["document", "reply"] as const) test(`every advertised for
 import { seedWalkPassage } from "./walk-passage.fixture.ts";
 
 for (const pair of ["0-1", "0-2", "2-3"] as const) test(`walk 2/11: three scroll readings for ${pair}`, async ({ page }, info) => {
-  const session = await startSession({ prefix: "walk-scroll-", seat: "julian" });
+  const session = await startSession({ prefix: "walk-scroll-", seat: "agent" });
   const quiet = quietPage(page);
   try {
     const fixture = seedWalkPassage(session);
@@ -3084,7 +3084,7 @@ for (const pair of ["0-1", "0-2", "2-3"] as const) test(`walk 2/11: three scroll
 });
 
 test("walk 3: door dismisses on descent, climb, back/forward and record switch", async ({ page }) => {
-  const session = await startSession({ prefix: "walk-door-", seat: "julian" });
+  const session = await startSession({ prefix: "walk-door-", seat: "agent" });
   try {
     const fixture = seedWalkPassage(session);
     const otherPath = `${session.home}/other.zettel`;
@@ -3153,13 +3153,17 @@ test("walk 7/8/16: computed chips, second-level Reply, sidebar breakpoint and ba
   }
 });
 
+// THE ASK MUST NAME THE SEAT THIS PAGE IS SEATED AS. `composerOwed` reads `.mentioned`, which is
+// computed against the last live reply, so a mention of some other spelling of the reader leaves
+// the row correctly silent -- this scene was red for exactly that reason before it ever gated the
+// feature. The session's seat is the prompt's ("julian-krispel"), never a name a test picked.
 for (const decide of ["accept", "reject"] as const) test(`walk 9: ${decide} answers the named ask; later ask renews it`, async ({ page }) => {
-  const session = await startSession({ prefix: "walk-decision-", seat: "julian" });
+  const session = await startSession({ prefix: "walk-decision-", seat: "agent" });
   try {
     append(session, "Old wording for review.");
     const block = handleFor(session, "Old wording for review.");
     const thread = comment(session, block, "Review this passage.");
-    const answer = await staffTool(session, "zettel_reply", { handle: thread, markdown: "@julian Please decide.", seat: "archivist/claude" });
+    const answer = await staffTool(session, "zettel_reply", { handle: thread, markdown: `@${session.seat} Please decide.`, seat: "archivist/claude" });
     await staffTool(session, "zettel_suggest", { handle: block, text: "New wording for review.", thread, attach: answer.reply, seat: "archivist/claude" });
     await zoomReady(page, session);
     await page.evaluate(hash => { location.hash = hash; }, `#c/${thread}`);
@@ -3168,7 +3172,7 @@ for (const decide of ["accept", "reject"] as const) test(`walk 9: ${decide} answ
     await page.locator(`.zoom-decision-${decide}`).click();
     await expect(page.locator(".zoom-foot-owed")).toBeHidden();
     await expect(page.locator(".zoom-foot-resolve")).toBeVisible(); // opener still may finish it
-    await staffTool(session, "zettel_reply", { handle: thread, markdown: "@julian Another question.", seat: "archivist/claude" });
+    await staffTool(session, "zettel_reply", { handle: thread, markdown: `@${session.seat} Another question.`, seat: "archivist/claude" });
     await expect(page.locator(".zoom-foot-owed")).toBeVisible();
     await page.goto(`${session.origin}/r/?view=zoom&as=other#c/${thread}`);
     await expect(page.locator(".zoom-turn")).not.toHaveCount(0);
@@ -3177,7 +3181,7 @@ for (const decide of ["accept", "reject"] as const) test(`walk 9: ${decide} answ
 });
 
 test("walk 11/14: two conversation heads at normal width; sidebar defaults to the window breakpoint", async ({ page }, info) => {
-  const session = await startSession({ prefix: "walk-level1-", seat: "julian" });
+  const session = await startSession({ prefix: "walk-level1-", seat: "agent" });
   try {
     const fixture = seedWalkPassage(session);
     for (const width of [1099, 1100, 1280]) {
@@ -3199,10 +3203,16 @@ test("walk 11/14: two conversation heads at normal width; sidebar defaults to th
 });
 
 import { build } from "esbuild";
+import { resolve } from "node:path";
 test("walk 6: computed clock beside names, day boundaries and run suppression at levels 2 and 3", async ({ page }, info) => {
   const css = ["tokens.css", "zoom.css"].map(file => readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
   await page.setContent(`<style>${css}</style><main id="zoom-page"><div id="zoom-conversation"><div id="level2"></div><div id="level3"></div></div></main>`);
-  const bundle = await build({ bundle: true, write: false, format: "iife", platform: "browser", stdin: {
+  // THE SAME `node:crypto` STUB THE SHIPPING BUNDLES USE (tools/zettel-cli/build.mjs:131, and its
+  // note "same stub, third site"). `view.ts` reaches `@zettel/collaboration` transitively, so a
+  // browser build of it without this alias fails to resolve a node builtin -- which is a build
+  // error, not a page fact, and it reads as this scene's subject failing.
+  const bundle = await build({ bundle: true, write: false, format: "iife", platform: "browser",
+    alias: { "node:crypto": resolve("tools/newsprint/web/crypto-stub.ts") }, stdin: {
     resolveDir: process.cwd(), contents: `
       import { renderConversation } from './tools/newsprint/web/.shell/zoom/conversation/view.ts';
       import { turnsOf } from './tools/newsprint/web/.shell/zoom/conversation/turns.ts';
