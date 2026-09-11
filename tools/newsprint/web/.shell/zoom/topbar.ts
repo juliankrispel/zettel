@@ -42,7 +42,7 @@ export interface TopBarModel {
  * screen reader and a tooltip say about it.
  */
 export const owedSentence = (count: number): string =>
-  `${count} waiting on you`;
+  `${count} waiting on you · Open the first waiting conversation`;
 
 /** Person, staff or you — the three dresses, one hue (spec §5). */
 export const discKindFor = (seat: string, self: string): "you" | "staff" | "person" =>

@@ -11,8 +11,8 @@ test("a row per document, titled, with the current one marked", () => {
     "margin",
   );
   expect(rows).toEqual([
-    { name: "margin", title: "margin", owed: false, current: true },
     { name: "insulin", title: "Insulin", owed: false, current: false },
+    { name: "margin", title: "margin", owed: false, current: true },
   ]);
 });
 
@@ -100,4 +100,35 @@ test("only the current record contains an outline; moving it preserves record do
   }
   expect(headings).toEqual(["heading", "heading"]);
   expect(records).toEqual([]);
+});
+
+
+test("polish: newest activity first, ties and missing times by name", () => {
+  const docs = [
+    { ...doc("z-old"), active: "2026-09-01T00:00:00Z" },
+    doc("z-missing"), { ...doc("b-new"), active: "2026-09-11T00:00:00Z" },
+    { ...doc("a-new"), active: "2026-09-11T00:00:00Z" }, doc("a-missing"),
+  ];
+  expect(documentRows(docs, [], null).map(r => r.name)).toEqual(["a-new", "b-new", "z-old", "a-missing", "z-missing"]);
+  expect(docs[0]!.name).toBe("z-old");
+});
+
+test("polish: titles have a full tooltip and a separate ellipsis target", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, documentRows([{ ...doc("r"), title: "A very long record title" }], [], null), () => {});
+  const title = host.querySelector<HTMLElement>(".zoom-doc-title")!;
+  expect(title).not.toBeNull();
+  expect(title.title).toBe("A very long record title");
+  expect(title.textContent).toBe(title.title);
+});
+
+test("polish: duplicate titles retain both doors and disambiguate later rows by record name", () => {
+  const host = document.createElement("div"), opened: string[] = [];
+  renderDocuments(host, documentRows([{ ...doc("a/demo"), title: "E2EE demo" }, { ...doc("b/demo"), title: "E2EE demo" }], [], null), n => opened.push(n));
+  const rows = [...host.querySelectorAll<HTMLButtonElement>(".zoom-doc-row")];
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.querySelector(".zoom-doc-source")).toBeNull();
+  expect(rows[1]!.querySelector(".zoom-doc-source")?.textContent).toBe("b/demo");
+  rows.forEach(r => r.click());
+  expect(opened).toEqual(["a/demo", "b/demo"]);
 });

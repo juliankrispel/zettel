@@ -9,10 +9,11 @@ import { readFileSync } from "node:fs";
 import { createEditor } from "@zettel/editor";
 import { afterEach, expect, test } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
-import { buildComment, buildSuggestion, readThreads } from "@zettel/marginalia";
+import { buildComment, buildSuggestion, buildReject, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { decorationsFor } from "../../threads.ts";
 import { THREAD_CLASS, classFor } from "../../thread-class.ts";
-import { suggestionDecorations } from "./suggestion-marks.ts";
+import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { anchorHandles, destinationFor, openConversationsOf, paintConversations } from "./marks.ts";
 
 registerCommentIsland();
@@ -171,4 +172,27 @@ test("a pending proposal keeps its original reading and hides only the proposed 
     expect(getComputedStyle(hidden).display).toBe("none");
     expect(host.querySelector(".suggestion-card")).toBeNull();
   } finally { editor.destroy(); }
+});
+
+
+test("polish: open suggestion block hook follows the proposal lifecycle and keeps the conversation door", () => {
+  const alloc = createAllocator("julian", 100);
+  const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
+  const conversation = buildComment(base, alloc.agent, alloc, 1, 12);
+  let current = apply(base, conversation.txn);
+  const suggestion = buildSuggestion(current, alloc.agent, alloc, 1, 12, "new wording");
+  current = apply(current, suggestion.txn);
+  const host = document.body.appendChild(document.createElement("div"));
+  const editor = createEditor({ doc: current, agent: alloc.agent, alloc, decorations: d => [...decorationsFor(d), ...suggestionDecorations(d)] }).mount(host);
+  const marks = mountSuggestionMarks(host, () => current, () => {});
+  try {
+    marks.refresh();
+    expect(host.querySelectorAll("[data-open-suggestion]"), host.innerHTML).toHaveLength(1);
+    paintConversations(host, current);
+    expect(host.querySelector("[data-open-suggestion] [data-conversation]")).not.toBeNull();
+    expect(destinationFor(current, [conversation.handle])).not.toBeNull();
+    current = apply(current, buildReject(current, alloc.agent, alloc, suggestion.handle));
+    marks.refresh();
+    expect(host.querySelector("[data-open-suggestion]")).toBeNull();
+  } finally { marks.destroy(); editor.destroy(); }
 });
