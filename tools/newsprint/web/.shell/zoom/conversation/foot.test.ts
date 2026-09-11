@@ -73,7 +73,7 @@ test("nothing owed prints no debt, and the row is still there for Resolve", () =
   expect(el(".zoom-foot-owed").hidden).toBe(true);
   expect(el(".zoom-foot-owed-dot").hidden).toBe(true);
   expect(el(".zoom-foot-reason").hidden).toBe(true);
-  expect(el(".zoom-foot-resolve").hidden, "the act does not depend on the debt").toBe(false);
+  expect(el(".zoom-foot-resolve").hidden, "an unrelated reader cannot finish the ask").toBe(true);
 });
 
 /*
@@ -108,6 +108,7 @@ test("the last turn naming this seat prints the debt AND its reason", () => {
  */
 test("Resolve dispatches a resolve for the open conversation", () => {
   const { render, client, thread, dispatch, onRefusal } = setup();
+  client.replyMarkdown(thread, "@julian Please finish this.", "test", T0 + 5);
   render(at(thread));
   el(".zoom-foot-resolve").click();
 
@@ -130,6 +131,7 @@ test("Resolve dispatches a resolve for the open conversation", () => {
  */
 test("what the button dispatches is what marks the thread resolved", () => {
   const { render, client, thread, dispatch } = setup();
+  client.replyMarkdown(thread, "@julian Please finish this.", "test", T0 + 5);
   render(at(thread));
   expect(readThreads(client.doc).find((t) => t.handle === thread)!.resolved).toBe(false);
 
@@ -173,4 +175,21 @@ test("destroy empties the host and stops listening", () => {
   expect(host.children).toHaveLength(0);
   button.click();
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+
+test("walk 9a: an unrelated viewer cannot Resolve", () => {
+  const { render, thread } = setup();
+  render(at(thread));
+  expect(el(".zoom-foot-resolve").hidden).toBe(true);
+});
+
+
+test("walk 9a: opener may resolve after somebody else's unaddressed answer", () => {
+  const { client, thread } = seeded();
+  host = document.body.appendChild(document.createElement("div"));
+  const foot = mountConversationFoot({ host, editor: () => null, alloc: createAllocator("nik", 900), self: "nik", onRefusal: () => {} });
+  foot.render(at(thread), client.doc, () => undefined);
+  expect(el(".zoom-foot-resolve").hidden).toBe(false);
+  foot.destroy();
 });

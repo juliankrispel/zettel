@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.117.0 — 2026-09-11
+
+- Keep each zoom route's scroll offset under manual history restoration, and dismiss the
+  passage door when the route changes.
+- Use clock times beside turn names, relative times in titles, and identity mention chips
+  showing the first seat segment in turns, drafts and the mention menu.
+- Offer Resolve only to the conversation opener and seats named by its last turn. Accepting
+  or rejecting an attached suggestion answers that ask for the deciding seat; later asks
+  are owed again, through marginalia's shared `unansweredFor` derivation.
+- Show one reply door per turn and keep the Escape control inside the reading column.
+- Brief staff to answer concisely and suggest the smallest change, one suggestion per problem.
+
 ## 0.116.0
 
 - Reading suggestions switch to Before/After above one third of combined word occurrences changed,

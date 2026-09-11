@@ -571,3 +571,40 @@ test("Alt+F10 focuses the advertised selection tools", () => {
   host.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", altKey: true, bubbles: true, cancelable: true }));
   expect(bar.contains(document.activeElement)).toBe(true);
 });
+
+test("walk 7: completed draft mention is a chip, keeps its full seat through sending", () => {
+  const { composer, thread, dispatch, getDoc } = setup();
+  composer.setThread(at(thread));
+  composer.setPresent(["archivist/claude"], []);
+  composer.insertText("@archivist/claude ");
+  const chip = fieldIn().querySelector<HTMLElement>(".mention")!;
+  expect(chip).not.toBeNull();
+  expect(chip.textContent).toBe("@archivist");
+  expect(chip.title).toBe("archivist/claude");
+  expect(chip.contentEditable).toBe("false");
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const saved = apply(getDoc(), tx({ origin: "test", agent: "julian" }, ...dispatch.mock.calls[0]![0] as Op[]));
+  expect(readThreads(saved).find(t => t.handle === thread)!.replies.at(-1)!.blocks[0]!.objects![0]!.seat).toBe("archivist/claude");
+});
+
+test("walk 7: two chips preserve surrounding text, undo, redo and draft restore", () => {
+  const { composer, thread } = setup();
+  composer.setThread(at(thread));
+  composer.setPresent(["archivist/claude", "nik/phone"], []);
+  composer.insertText("Hello @archivist/claude ");
+  composer.insertText("and @nik/phone ");
+  expect([...fieldIn().querySelectorAll(".mention")].map(el => el.textContent)).toEqual(["@archivist", "@nik"]);
+  const editor = surfaceAt(fieldIn())!.editor()!;
+  editor.undo();
+  fieldIn().dispatchEvent(new KeyboardEvent("keyup", { key: "z", metaKey: true, bubbles: true }));
+  expect(fieldIn().querySelectorAll(".mention")).toHaveLength(1);
+  expect(shownText()).toContain("and @nik/phone ");
+  editor.redo();
+  expect(fieldIn().querySelectorAll(".mention")).toHaveLength(2);
+  composer.setThread(null);
+  composer.setThread(at(thread));
+  expect(shownText()).toBe("Hello @archivist and @nik ");
+  expect([...fieldIn().querySelectorAll<HTMLElement>(".mention")].map(el => el.dataset["seat"]))
+    .toEqual(["archivist/claude", "nik/phone"]);
+});

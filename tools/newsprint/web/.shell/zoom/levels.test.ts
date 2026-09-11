@@ -28,7 +28,10 @@ const harness = () => {
     win.dispatchEvent(new PopStateEvent("popstate"));
   });
   const win = {
-    location, history: { pushState: (_s: unknown, _t: string, url: string) => { stack.push(url); history.replaceState(null, "", url); }, back },
+    location, history: {
+      get scrollRestoration() { return history.scrollRestoration; },
+      set scrollRestoration(value) { history.scrollRestoration = value; },
+      pushState: (_s: unknown, _t: string, url: string) => { stack.push(url); history.replaceState(null, "", url); }, back },
     addEventListener: window.addEventListener.bind(window),
     removeEventListener: window.removeEventListener.bind(window),
     dispatchEvent: window.dispatchEvent.bind(window),
@@ -360,4 +363,26 @@ for (const branch of [false, true]) test(`returning directly to the record resto
   router.go({ kind: "document" });
   expect(router.current()).toEqual({ kind: "document" });
   expect(scroll.get()).toBe(1234);
+});
+
+
+test("walk 2: the router owns restoration; browser history cannot overwrite its offset", () => {
+  const { router } = harness();
+  expect(history.scrollRestoration).toBe("manual");
+  router.destroy();
+});
+for (const [parent, child] of [
+  [{ kind: "document" }, { kind: "passage", handle: "p" }],
+  [{ kind: "document" }, { kind: "conversation", handle: "c" }],
+  [{ kind: "conversation", handle: "c" }, { kind: "turn", handle: "t" }],
+] as const) test(`walk 2: ${parent.kind} ↔ ${child.kind} keeps three distinct readings`, () => {
+  const { router, scroll } = harness();
+  router.go(parent);
+  scroll.set(320);
+  const before = scroll.get();
+  router.go(child);
+  scroll.set(730);
+  const inside = scroll.get();
+  router.up();
+  expect([before, inside, scroll.get()]).toEqual([320, 730, 320]);
 });

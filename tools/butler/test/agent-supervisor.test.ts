@@ -64,6 +64,7 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
   assert.equal(sp.calls[0]!.opts.cwd, "/records/scratch.zettel");
   assert.equal(sp.calls[0]!.args.includes("--resume"), false);
   assert.match(sp.calls[0]!.args.at(-1)!, /zettel_reply/);
+  assert.match(sp.calls[0]!.args.at(-1)!, /suggest the smallest change that fixes the problem, one suggestion per problem, never rewrite a paragraph you were asked a question about/i);
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORDID, "record-id");
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORD, "scratch");
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_SEAT, "cc/foo");

@@ -229,3 +229,10 @@ test("polish: only the title-matching H1 is omitted, including after a live repa
   bar.render();
   expect(host.querySelectorAll(".zoom-outline-row")).toHaveLength(3);
 });
+
+for (const width of [1099, 1100, 1280]) test(`walk 14: first visit at window width ${width}`, () => {
+  Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+  const { bar } = setup();
+  expect(bar.isOpen()).toBe(width >= 1100);
+  expect(localStorage.getItem(SIDEBAR_KEY)).toBeNull();
+});

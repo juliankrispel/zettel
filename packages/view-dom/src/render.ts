@@ -586,7 +586,20 @@ export const captureInline = (
         continue;
       }
     }
-    // inline-object / island: tracer prose-only — render a placeholder text node (islands are M4)
+    if (inl.kind === "inline-object" && inl.objectType === "mention" && typeof inl.props["seat"] === "string") {
+      openAnchor = undefined; openLink = undefined; openSpan = undefined; openClass = undefined;
+      const chip = document.createElement("span");
+      chip.className = "mention";
+      chip.contentEditable = "false";
+      chip.dataset["seat"] = inl.props["seat"];
+      chip.title = inl.props["seat"];
+      chip.textContent = `@${inl.props["seat"].split("/")[0]}`;
+      el.append(chip);
+      inlines.push({ node: chip, len: 1 });
+      anyText = true; lastText = "";
+      continue;
+    }
+    // Other inline objects without a view retain their one-position placeholder.
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[ti] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;

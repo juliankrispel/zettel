@@ -25,11 +25,8 @@ import { shortTime } from "./times.ts";
  * arithmetic that decides what a mark's offsets mean, in a repo where the mark vocabulary is the
  * thing most easily got subtly wrong.
  *
- * `parseMentions` still runs LAST and still does the same job it did for the plain field: a typed
- * `@seat` token becomes a structural mention object, and the spans already sitting over that text
- * are remapped around it (`mentions.ts`'s `mapOffset`). The `@` menu completes a token as TEXT --
- * never as an object -- so this stays the single place a mention is minted, whether it was typed
- * out in full or picked from the menu.
+ * `parseMentions` runs last, retaining existing draft mention objects and recognizing any
+ * typed tokens not yet completed. Both paths keep the full seat in the structural object.
  */
 export const blocksFromDraft = (draft: Doc, seats: readonly string[]): readonly ReplyInputBlock[] =>
   parseMentions(replyBlocksFromDoc(draft), seats);

@@ -1205,15 +1205,16 @@ test("each paint retains one direct thread reading and one unanswered reading; g
   const owed = vi.spyOn(unanswered, "unansweredFor");
   const mounted = scene(seeded.doc);
   try {
-    // unansweredFor owns its existing internal readThreads call. The margin adds exactly one.
+    // The core reader now calls readThreads internally, below this export spy.
+    // This boundary observes exactly the margin's own read and its one owed derivation.
     expect(owed).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(1);
     read.mockClear(); owed.mockClear();
     positionMarginAnchors({ threads: [{ handle: seeded.handle, top: 200 }], blocks: [] });
     expect(read).not.toHaveBeenCalled(); expect(owed).not.toHaveBeenCalled();
     openMarginThreads([seeded.handle]);
     expect(owed).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(1);
     expect(mounted.fake.commits).toHaveLength(0);
   } finally { mounted.mounted.destroy(); read.mockRestore(); owed.mockRestore(); }
 });

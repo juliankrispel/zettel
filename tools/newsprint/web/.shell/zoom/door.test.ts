@@ -373,3 +373,22 @@ test("destroy removes the sheet and stops listening", () => {
   document.dispatchEvent(new Event("selectionchange"));
   expect(document.querySelector(".zoom-door")).toBeNull();
 });
+
+
+test("walk 3: route changes dismiss the door despite an unchanged caret", () => {
+  const { current, first } = seeded();
+  const { host, node } = editorWith(current, [first]);
+  const door = mountPassageDoor({ editorHost: host, doc: () => current, self: SEAT, go: () => {} });
+  mounted.push(door);
+  caretIn(node);
+  door.refresh();
+  expect(door.isOpen()).toBe(true);
+  history.pushState(null, "", "#c/walk");
+  door.refresh();
+  expect(door.isOpen()).toBe(false);
+  door.refresh();
+  expect(door.isOpen()).toBe(false);
+  host.dispatchEvent(new Event("pointermove"));
+  expect(door.isOpen()).toBe(true);
+  history.replaceState(null, "", "#");
+});
