@@ -456,7 +456,9 @@ test("Levels 1 and 3 hide suggestion marks; Level 0 restores them", async ({ pag
     const turn = readThreads(human.doc).find(t => t.handle === first.handle)!.replies[0]!.handle;
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#t/${turn}`);
     await waitUntilReady(page);
-    await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
+    // At Level 3 the passage header stands down entirely (spec §6), so the editor is hidden rather
+    // than an aperture -- either way it is not a surface a Level 0 control belongs on.
+    await expect(page.locator("#editor")).toBeHidden();
     await expect(page.locator(".zoom-suggestion-mark:visible")).toHaveCount(0);
     await page.locator(".zoom-crumb-record").click();
     await expect(page.locator("#editor")).not.toHaveAttribute("data-aperture", "");

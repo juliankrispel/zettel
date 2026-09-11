@@ -67,8 +67,10 @@ const setup = (stamped = false, grouped = false, legacy = false) => {
 test("pending wording has a quoted diff and Accept/Reject; Accept applies it and collapses the decision", () => {
   const { editor, host, dispatch } = setup();
   expect(document.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("old wording");
-  expect(host.querySelector(".zoom-suggestion-before")?.textContent).toBe("Beforeold wording");
-  expect(host.querySelector(".zoom-suggestion-after")?.textContent).toBe("Afternew wording");
+  // Two words is under the wall floor (suggestion-diff.ts), so this reads as an inline word diff.
+  expect(host.querySelector("blockquote del")?.textContent).toBe("old");
+  expect(host.querySelector("blockquote ins")?.textContent).toBe("new");
+  expect(host.querySelector(".zoom-suggestion-before")).toBeNull();
   expect([...host.querySelectorAll(".zoom-decision button")].map((b) => b.textContent)).toEqual(["Accept", "Reject"]);
   host.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
   expect(dispatch).toHaveBeenCalledTimes(1);

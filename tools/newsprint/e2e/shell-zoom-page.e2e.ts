@@ -2208,7 +2208,8 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await page.goto(url);
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await decision.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(decision).toHaveText(`suggested wording · accepted by ${session.seat}`);
+    // A decided suggestion names its author as well as its decider (0.116.0, row 105).
+    await expect(decision).toHaveText(`suggested by ${session.seat} · accepted by ${session.seat}`);
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 2);
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");

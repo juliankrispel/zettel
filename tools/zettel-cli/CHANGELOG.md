@@ -18,6 +18,8 @@ now does what its help already said — visible bug fixes included. When in doub
 - Bind advertised selection shortcuts to the document and reply toolbars, including the link editor;
   restore reply heading/code chords and focus selection tools with Alt+F10.
 - Resolving a conversation returns to the record and restores its reading position.
+- A short block keeps its inline word diff however much of it changed: Before/After exists for a
+  rewritten paragraph, and a block under twelve words cannot be that wall.
 
 ## 0.115.0
 
