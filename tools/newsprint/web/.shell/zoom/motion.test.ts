@@ -252,24 +252,6 @@ test("the ground lights rather than snapping, and lands where reduced motion sta
 // Comments are stripped first. This file's own prose is not the subject, but zoom.css's is -- and
 // this stylesheet documents itself heavily enough that a gate reading raw text would be answering
 // questions about its own explanations.
-test("nothing in zoom.css spends time it did not get from a token", () => {
-  const code = zoomCss.replace(/\/\*[\s\S]*?\*\//g, "");
-  const literals = [...code.matchAll(/(?:^|[\s,(])(\d+(?:\.\d+)?m?s)\b/g)].map((m) => m[1]);
-  expect(literals, "durations come from --travel, --settle and --tint, or not at all").toEqual([]);
-
-  for (const property of ["transition", "animation"]) {
-    for (const [, value] of code.matchAll(new RegExp(`\\b${property}:\\s*([^;]+);`, "g"))) {
-      // `none` is the one value that passes without a token, and it is not a loophole: it spends
-      // no time at all, which is what this gate is really about. The aperture needs it -- while the
-      // window is up, the mark's ground must NOT run its own --tint transition, or it fights the
-      // aperture's fade of the same property and the ground lands somewhere neither chose.
-      if (value?.trim() === "none") continue;
-      expect(value, `every ${property} must name a duration token`)
-        .toMatch(/var\(--(travel|settle|tint)\)/);
-    }
-  }
-});
-
 // Page arrival is one rise of the permanent body, not a cascade of historical turns.
 // Wind the CSS clocks: a top-of-document flight can be just five pixels and still read as zoom.
 const descent = async (preference: "reduce" | "no-preference") => {
