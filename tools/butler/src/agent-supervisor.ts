@@ -107,6 +107,9 @@ const promptFor = (wake: AgentWake): string =>
   `Do not pass note or replyTo to these suggestions: the answer is their shared note. ` +
   `File concrete wording changes in the text for the human to Accept or Reject. ` +
   `Advice without a proposed text change stays in your answer. ` +
+  `Suggest the smallest change that fixes the problem, one suggestion per problem, never rewrite a paragraph you were asked a question about. ` +
+  `Answer understanding questions in three plain sentences, no bullets, no bold, written to the passage; depth on request. ` +
+  `If you need a person to act, mention them — a reply that does not name them is an answer, not an ask. ` +
   (wake.signed
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
       `your only door, and your seat is already granted at it. `

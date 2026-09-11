@@ -155,6 +155,8 @@ const createOffsetStore = (win: Window): OffsetStore => {
 
 export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   const { win } = opts;
+  const restoration = win.history.scrollRestoration;
+  win.history.scrollRestoration = "manual";
   const offsets = createOffsetStore(win);
   const recordPath = win.location.pathname;
   // The record AND the level. `hashFor` alone would leave every record's document level sharing
@@ -177,6 +179,7 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   const onPopState = (): void => {
     // bootShell owns this edge; keep the departing record intact until it closes.
     if (win.location.pathname !== recordPath || opts.suspended?.()) return;
+    offsets.set(keyOf(level), opts.scrollTop());
     paint(levelFromHash(win.location.hash));
     // Restore AFTER painting: the offset means nothing until the content that scrolls is there.
     restore();
@@ -209,6 +212,7 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     destroy: () => {
       offsets.set(keyOf(level), opts.scrollTop());
       win.removeEventListener("popstate", onPopState);
+      win.history.scrollRestoration = restoration;
     },
   };
 };

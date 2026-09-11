@@ -390,8 +390,10 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * one column this page owns.
  */
 #zoom-page {
-  width: min(100% - 2rem, var(--measure-doc));
+  /* Reserve the back control's gutter at every level, so travel keeps the same text measure. */
+  width: min(100% - 92px, var(--measure-doc));
   margin: 0 auto;
+  margin-left: max(76px, calc((100% - var(--measure-doc)) / 2));
   padding: 36px 0 44px;
 }
 
@@ -825,7 +827,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  */
 .zoom-turn {
   display: grid;
-  grid-template-columns: 32px 1fr auto;
+  grid-template-columns: 32px max-content 1fr;
   column-gap: 8px;
   row-gap: 2px;
 }
@@ -897,14 +899,21 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 /* Spec §5: "One hue; the difference is shape, never a palette" -- the same law the discs
  * follow. `chipHtml`'s per-agent inline colour is stripped by view.ts before this ever applies;
  * this rule is what fills the resulting gap. */
-.zoom-turn-body .mention {
+.zoom-turn-body .mention,
+.zoom-composer-input .mention,
+.zoom-mention-name {
   color: var(--identity);
+  background: color-mix(in srgb, var(--identity) 10%, transparent);
+  padding: 3px 5px;
+  border-radius: var(--radius-sheet);
+  font-family: var(--font-talk);
 }
 
 .zoom-turn-time {
   grid-column: 3;
   grid-row: 1;
   align-self: baseline;
+  justify-self: start;
   color: var(--ink-muted);
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
@@ -1081,7 +1090,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   padding: 4px 6px;
   background: none;
   color: var(--ink);
-  font: 12.5px/16px var(--font-talk);
+  font: 14px/22px var(--font-talk);
   text-align: left;
   cursor: pointer;
 }
@@ -1154,30 +1163,14 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   min-height: calc(100dvh - 53px);
 }
 
-/*
- * ---- The way back, in the gutter ----
- *
- * OUT OF THE COLUMN AND INTO THE SPACE THE MARGIN LEFT (spec §3). `right: calc(100% - 56px)` puts
- * this element's right edge on the reading column's own left edge -- 56px is `#zoom-conversation`'s
- * inline padding, so the control lines up with the TEXT rather than with the box around it. The
- * board draws a 300px gutter with a 20px gap; both are here, and `width: min(...)` is what keeps a
- * narrow window from growing a horizontal scrollbar out of a control that has nowhere to go.
- *
- * `pointer-events` IS NOT DECORATION HERE. The wrapper spans the whole height of the level so the
- * button inside it can be sticky; left clickable it would swallow every click in the left half of
- * the page, including the sidebar's own edge.
- */
+/* The reading column supplies the containing block; #zoom-page reserves this gutter.
+ * Its full-height wrapper lets the button remain sticky without catching passage clicks. */
 #zoom-back {
   position: absolute;
   top: 0;
   bottom: 0;
-  /* THE DOCUMENT'S EDGE, NOT THE CONVERSATION'S (0.102.0). `calc(100% - 56px)` lined this up with
-   * the conversation column's text. The passage window now spans the DOCUMENT's full column -- 56px
-   * wider on each side -- so at that offset the arrow sat on top of the first context line.
-   * `100%` puts the right edge on `#zoom-conversation`'s own left edge, which is where the
-   * document column begins; the arrow is compact now (`← esc`), so the gutter still holds it. */
   right: 100%;
-  width: min(300px, 34vw);
+  width: 76px;
   box-sizing: border-box;
   display: flex;
   justify-content: flex-end;
@@ -1200,7 +1193,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
    * first thing is a turn's 16px name. 27px centres the control on the latter; the `:has` below
    * adds the difference back when the header is standing. Measured, not guessed.
    */
-  padding: 27px 20px 0 0;
+  padding: 27px 12px 0 0;
   pointer-events: none;
 }
 
@@ -1292,6 +1285,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * between them: identity names a thing you do to a person's turn, and the count is a count.
  */
 .zoom-turn-reply {
+  opacity: 0;
   padding: 0;
   background: none;
   border: 0;
@@ -1300,6 +1294,9 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   cursor: pointer;
 }
 
+.zoom-turn:hover .zoom-turn-reply,
+.zoom-turn:focus-within .zoom-turn-reply { opacity: 1; }
+@media (hover: none) { .zoom-turn-reply { opacity: 1; } }
 .zoom-turn-reply:hover { text-decoration: underline; }
 
 .zoom-turn-reply:focus-visible {

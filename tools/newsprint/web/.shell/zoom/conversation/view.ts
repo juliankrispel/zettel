@@ -19,7 +19,7 @@ import { replyImageError } from "../../../reply-image.ts";
 import { blocksToHtml } from "@zettel/marginalia";
 import { discKindFor } from "../topbar.ts";
 import { replyCountLabel } from "./branch.ts";
-import { shortTime } from "./times.ts";
+import { clockTime, shortTime } from "./times.ts";
 import type { Turn } from "./turns.ts";
 
 /**
@@ -156,6 +156,7 @@ const buildTurn = (
   // answered. `renderConversation` below reads this one back off the DOM it is about to replace,
   // which is the only surviving record of what the reader already had on screen.
   article.dataset["handle"] = reply.handle;
+  article.title = shortTime(turn.time);
 
   article.append(buildDisc(doc, reply.author, self));
 
@@ -186,7 +187,11 @@ const buildTurn = (
     // than fork `chipHtml` (a shared package function other surfaces still want multi-hue from),
     // this page strips the inline colour it wrote so `.zoom-turn-body .mention`'s own CSS rule
     // (--identity, zoom.css) decides it instead.
-    for (const chip of body.querySelectorAll<HTMLElement>(".mention")) chip.style.removeProperty("color");
+    for (const chip of body.querySelectorAll<HTMLElement>(".mention")) {
+      chip.style.removeProperty("color");
+      chip.title = chip.dataset["seat"] ?? "";
+      chip.textContent = `@${displayFormOf(chip.title)}`;
+    }
   }
   article.append(body);
 
@@ -209,29 +214,19 @@ const buildTurn = (
   if (timeText !== undefined || turn.startsRun || turn.dayLabel !== undefined) {
     const time = doc.createElement("span");
     time.className = "zoom-turn-time";
-    time.textContent = timeText ?? shortTime(turn.time);
+    time.textContent = timeText ?? clockTime(turn.time);
+    time.title = shortTime(turn.time);
     article.append(time);
   }
 
-  /*
-   * THE ACTIONS ROW: the act first, then the door.
-   *
-   * ONE ELEMENT HOLDING BOTH, WHERE THE DOOR USED TO SIT DIRECTLY IN THE TURN'S GRID. Two grid
-   * items cannot share a row and stay flush-left without a third thing deciding the gap between
-   * them, and the gap IS the design here (14px, board 2B8-0) -- it is what keeps two verbs from
-   * reading as one control.
-   *
-   * A RETRACTED TURN GETS NEITHER. "retracted" is what the body says; answering a tombstone would
-   * be refused whole-write by `buildReplyRich` (comments.ts's reply-boundary check accepts one, in
-   * fact) but there is nothing there to answer, and the door has never been drawn onto nothing.
-   */
+  // One door per turn: its branch summary, or Reply disclosed on hover/focus.
   const suggestions = model.suggestions?.get(reply.handle) ?? [];
   if (suggestions.length > 0) article.append(renderSuggestionGroup(doc, suggestions, model.decide));
   const working = (model.working ?? []).filter((claim) => replyPlacement(claim) === reply.handle);
   const replies = model.replies(reply.handle);
   const answer = model.answer;
   const actions: HTMLElement[] = [];
-  if (answer !== null && !reply.deleted) actions.push(buildReplyAction(doc, reply.handle, answer));
+  if (answer !== null && !reply.deleted && replies === 0 && working.length === 0) actions.push(buildReplyAction(doc, reply.handle, answer));
   // THE DOOR DOWN, AND ONLY WHEN THERE IS SOMETHING BEHIND IT. A turn nobody has answered gets no
   // row at all -- spec §3's three contracted forms are each "a door down", so a row that opened
   // onto nothing would be a fourth thing that merely looks like one.

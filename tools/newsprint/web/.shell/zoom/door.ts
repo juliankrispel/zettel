@@ -184,6 +184,9 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
     ground = [];
   };
 
+  let route = win.location.href;
+  let dismissed = false;
+
   const lower = (): void => {
     if (box.hidden && raised.length === 0) return;
     box.hidden = true;
@@ -268,7 +271,12 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
    * quadratic once already.
    */
   const settle = (rebuild: boolean): void => {
-    if (editorHost.hidden || editorHost.inert) { lower(); return; }
+    if (route !== win.location.href) {
+      route = win.location.href;
+      dismissed = true;
+      hovered = [];
+    }
+    if (dismissed || editorHost.hidden || editorHost.inert) { lower(); return; }
     const selection = win.getSelection();
     /*
      * A CARET, NEVER A RANGE (§3A), AND THE RULE BINDS THE HOVER RAISE TOO.
@@ -372,6 +380,14 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
    * that red.
    */
 
+  const interact = (): void => {
+    if (!dismissed) return;
+    dismissed = false;
+    settle(false);
+  };
+  editorHost.addEventListener("pointerdown", interact);
+  editorHost.addEventListener("pointermove", interact);
+  editorHost.addEventListener("keydown", interact);
   page.addEventListener("selectionchange", onSelectionChange);
   page.addEventListener("pointerover", onPointerOver, true);
   win.addEventListener("scroll", onScroll, true);
@@ -381,6 +397,9 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
     refresh: () => settle(true),
     isOpen: () => !box.hidden,
     destroy: () => {
+      editorHost.removeEventListener("pointerdown", interact);
+      editorHost.removeEventListener("pointermove", interact);
+      editorHost.removeEventListener("keydown", interact);
       page.removeEventListener("selectionchange", onSelectionChange);
       page.removeEventListener("pointerover", onPointerOver, true);
       win.removeEventListener("scroll", onScroll, true);

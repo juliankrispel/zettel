@@ -3039,3 +3039,202 @@ for (const surface of ["document", "reply"] as const) test(`every advertised for
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+// Row 112: these are layout receipts, deliberately additional to the deterministic gates.
+import { seedWalkPassage } from "./walk-passage.fixture.ts";
+
+for (const pair of ["0-1", "0-2", "2-3"] as const) test(`walk 2/11: three scroll readings for ${pair}`, async ({ page }, info) => {
+  const session = await startSession({ prefix: "walk-scroll-", seat: "julian" });
+  const quiet = quietPage(page);
+  try {
+    const fixture = seedWalkPassage(session);
+    await page.setViewportSize({ width: 1280, height: pair === "0-1" ? 160 : 500 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await zoomReady(page, session);
+    const route = async (hash: string) => {
+      await page.evaluate(hash => { location.hash = hash; }, hash);
+      await expect.poll(() => new URL(page.url()).hash).toBe(hash);
+      await settled(page);
+    };
+    if (pair === "2-3") await route(`#c/${fixture.first}`);
+    await page.evaluate(() => scrollTo(0, 40));
+    const before = await page.evaluate(() => scrollY);
+    expect(before).toBe(40);
+    await route(pair === "0-1" ? `#p/${fixture.first}` : pair === "0-2" ? `#c/${fixture.first}` : `#t/${fixture.root}`);
+    if (pair === "0-1") {
+      await expect(page.locator(".zoom-passage-row")).toHaveCount(2);
+      await expect(page.locator(".zoom-passage-line")).toHaveText(["First question.", "Second question."]);
+      // Current Level 1 gaps, characterized rather than redesigned in this branch.
+      await expect(page.locator("#zoom-composer")).toBeHidden();
+      await expect(page.locator(".zoom-passage-row time")).toHaveCount(0);
+    }
+    await page.evaluate(() => scrollTo(0, 100));
+    const inside = await page.evaluate(() => scrollY);
+    expect(inside).toBeGreaterThan(before);
+    await page.screenshot({ path: info.outputPath(`${pair}-child.png`) });
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(before);
+    await settled(page);
+    const after = await page.evaluate(() => scrollY);
+    expect([before, inside, after]).toEqual([40, inside, 40]);
+    await info.attach("scroll-readings", { body: JSON.stringify({ before, inside, after }), contentType: "application/json" });
+    await page.screenshot({ path: info.outputPath(`${pair}-restored.png`) });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+test("walk 3: door dismisses on descent, climb, back/forward and record switch", async ({ page }) => {
+  const session = await startSession({ prefix: "walk-door-", seat: "julian" });
+  try {
+    const fixture = seedWalkPassage(session);
+    const otherPath = `${session.home}/other.zettel`;
+    for (const args of [["init", otherPath, "--agent", session.seat],
+      ["--agent", session.seat, "append", otherPath, "# Other record\n\nOther reading."]]) {
+      const run = zettel(args, session.home);
+      expect(run.status, run.stderr).toBe(0);
+    }
+    await zoomReady(page, session);
+    await raiseDoor(page);
+    await page.evaluate(hash => { location.hash = hash; }, `#c/${fixture.first}`);
+    await expect(page.locator(".zoom-door")).toHaveAttribute("hidden", "");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#editor")).not.toHaveAttribute("inert", "");
+    await expect(page.locator(".zoom-door")).toHaveAttribute("hidden", "");
+    await raiseDoor(page);
+    await page.goForward();
+    await expect(page.locator(".zoom-door")).toHaveAttribute("hidden", "");
+    await page.goBack();
+    await expect(page.locator(".zoom-door")).toHaveAttribute("hidden", "");
+    await raiseDoor(page);
+    if (!await page.locator("#zoom-sidebar").isVisible()) await page.locator("#zoom-nav-toggle").click();
+    await page.locator(".zoom-doc-row", { hasText: "Other record" }).click();
+    await expect(page.locator("#editor")).toContainText("Other reading.");
+    await expect(page.locator(".zoom-door:not([hidden])")).toHaveCount(0);
+  } finally { await session.stop(); }
+});
+
+test("walk 7/8/16: computed chips, second-level Reply, sidebar breakpoint and back bounds", async ({ page }) => {
+  const css = ["tokens.css", "document.css", "zoom.css"].map(file => readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
+  await page.setContent(`<style>${css}</style><div id="zoom-frame"><main id="zoom-page"><div id="zoom-conversation">
+    <div id="zoom-back"><button class="zoom-back">← esc</button></div>
+    <article class="zoom-turn"><div class="zoom-turn-body"><span class="mention">@archivist</span></div><button class="zoom-turn-reply">Reply</button></article>
+    <div class="zoom-composer-input"><span class="mention">@archivist</span></div>
+    <div class="zoom-mention-menu"><span class="zoom-mention-name">@archivist</span></div>
+    </div></main></div>`);
+  for (const selector of [".zoom-turn-body .mention", ".zoom-composer-input .mention", ".zoom-mention-name"]) {
+    const chip = page.locator(selector);
+    await expect(chip).toHaveText("@archivist");
+    await expect(chip).toHaveCSS("padding", "3px 5px");
+    await expect(chip).toHaveCSS("border-radius", "3px");
+    const wash = await chip.evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(wash).toMatch(/0\.1\)?$/);
+  }
+  await page.mouse.move(0, 0);
+  await expect(page.locator(".zoom-turn-reply")).toHaveCSS("opacity", "0");
+  await page.locator(".zoom-turn").hover();
+  await expect(page.locator(".zoom-turn-reply")).toHaveCSS("opacity", "1");
+  await page.mouse.move(0, 0);
+  await page.locator(".zoom-turn-reply").focus();
+  await expect(page.locator(".zoom-turn-reply")).toHaveCSS("opacity", "1");
+  for (const width of [430, 1099, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const nav of ["open", "closed"]) {
+      await page.evaluate(nav => { document.body.dataset.nav = nav; }, nav);
+      await settled(page);
+      const bounds = await page.evaluate(() => {
+        const back = document.querySelector(".zoom-back")!.getBoundingClientRect();
+        const column = document.querySelector("#zoom-conversation")!.getBoundingClientRect();
+        return { left: back.left, column: column.left, right: back.right, frame: document.querySelector("#zoom-frame")!.getBoundingClientRect().left };
+      });
+      expect(bounds.left).toBeGreaterThanOrEqual(bounds.frame);
+      expect(bounds.right).toBeLessThanOrEqual(bounds.column);
+      expect(bounds.right).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+for (const decide of ["accept", "reject"] as const) test(`walk 9: ${decide} answers the named ask; later ask renews it`, async ({ page }) => {
+  const session = await startSession({ prefix: "walk-decision-", seat: "julian" });
+  try {
+    append(session, "Old wording for review.");
+    const block = handleFor(session, "Old wording for review.");
+    const thread = comment(session, block, "Review this passage.");
+    const answer = await staffTool(session, "zettel_reply", { handle: thread, markdown: "@julian Please decide.", seat: "archivist/claude" });
+    await staffTool(session, "zettel_suggest", { handle: block, text: "New wording for review.", thread, attach: answer.reply, seat: "archivist/claude" });
+    await zoomReady(page, session);
+    await page.evaluate(hash => { location.hash = hash; }, `#c/${thread}`);
+    await expect(page.locator(".zoom-foot-owed")).toBeVisible();
+    await expect(page.locator(".zoom-foot-resolve")).toBeVisible();
+    await page.locator(`.zoom-decision-${decide}`).click();
+    await expect(page.locator(".zoom-foot-owed")).toBeHidden();
+    await expect(page.locator(".zoom-foot-resolve")).toBeVisible(); // opener still may finish it
+    await staffTool(session, "zettel_reply", { handle: thread, markdown: "@julian Another question.", seat: "archivist/claude" });
+    await expect(page.locator(".zoom-foot-owed")).toBeVisible();
+    await page.goto(`${session.origin}/r/?view=zoom&as=other#c/${thread}`);
+    await expect(page.locator(".zoom-turn")).not.toHaveCount(0);
+    await expect(page.locator(".zoom-foot-resolve")).toBeHidden();
+  } finally { await session.stop(); }
+});
+
+test("walk 11/14: two conversation heads at normal width; sidebar defaults to the window breakpoint", async ({ page }, info) => {
+  const session = await startSession({ prefix: "walk-level1-", seat: "julian" });
+  try {
+    const fixture = seedWalkPassage(session);
+    for (const width of [1099, 1100, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.addInitScript(() => localStorage.removeItem("newsprint:sidebar"));
+      await zoomReady(page, session);
+      await expect(page.locator("#zoom-sidebar")).toHaveAttribute("aria-hidden", String(width < 1100));
+    }
+    await clickDoor(page);
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#p\//);
+    await expect(page.locator(".zoom-passage-row")).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("level-1-two-conversations.png"), fullPage: true });
+    await page.locator(`.zoom-passage-row[data-thread="${fixture.second}"]`).click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${fixture.second}`);
+    await expect(page.locator(".zoom-turn-body")).toHaveText("Second question.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".zoom-passage-row")).toHaveCount(2);
+  } finally { await session.stop(); }
+});
+
+import { build } from "esbuild";
+test("walk 6: computed clock beside names, day boundaries and run suppression at levels 2 and 3", async ({ page }, info) => {
+  const css = ["tokens.css", "zoom.css"].map(file => readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
+  await page.setContent(`<style>${css}</style><main id="zoom-page"><div id="zoom-conversation"><div id="level2"></div><div id="level3"></div></div></main>`);
+  const bundle = await build({ bundle: true, write: false, format: "iife", platform: "browser", stdin: {
+    resolveDir: process.cwd(), contents: `
+      import { renderConversation } from './tools/newsprint/web/.shell/zoom/conversation/view.ts';
+      import { turnsOf } from './tools/newsprint/web/.shell/zoom/conversation/turns.ts';
+      const replies = ['First', 'Same run', 'Tomorrow'].map((text, i) => ({
+        author: 'nik', handle: 'turn-' + i, text, blocks: [{ text, kind: 'paragraph', marks: [] }], reactions: [], deleted: false,
+      }));
+      const times = [Date.parse('2026-09-09T09:07:00Z'), Date.parse('2026-09-09T09:08:00Z'), Date.parse('2026-09-10T10:09:00Z')];
+      const turns = turnsOf(replies, h => times[Number(h.split('-')[1])], Date.parse('2026-09-11T12:00:00Z'));
+      const model = { turns, self: 'julian', replies: () => 0, open: () => {}, answer: () => {}, head: null };
+      renderConversation(document.getElementById('level2'), model);
+      renderConversation(document.getElementById('level3'), { ...model, head: {
+        turn: { ...turns[0], reply: { ...replies[0], handle: 'head' } }, date: 'Wednesday 9 September', rule: '3 replies · Wednesday 9 September',
+      }});
+    `,
+  } });
+  await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
+  for (const level of ["#level2", "#level3"]) {
+    const host = page.locator(level);
+    await expect(host.locator(".zoom-day-rule")).toHaveText("Thursday 10 September");
+    const turns = host.locator(".zoom-turn:not([data-head])");
+    await expect(turns.nth(0).locator(".zoom-turn-time")).toHaveText("09:07");
+    await expect(turns.nth(1).locator(".zoom-turn-time")).toHaveCount(0);
+    await expect(turns.nth(1)).toHaveAttribute("title", /.+/);
+    await expect(turns.nth(2).locator(".zoom-turn-time")).toHaveText("10:09");
+    const rects = await turns.nth(0).evaluate(el => {
+      const name = el.querySelector(".zoom-turn-name")!.getBoundingClientRect();
+      const clock = el.querySelector(".zoom-turn-time")!.getBoundingClientRect();
+      return { gap: clock.left - name.right, baseline: clock.bottom - name.bottom };
+    });
+    expect(rects.gap).toBe(8);
+    expect(Math.abs(rects.baseline)).toBeLessThanOrEqual(3);
+  }
+  await expect(page.locator("#level3 .zoom-branch-rule")).toHaveText("3 replies · Wednesday 9 September");
+  await page.screenshot({ path: info.outputPath("time-rule-levels-2-and-3.png"), fullPage: true });
+});

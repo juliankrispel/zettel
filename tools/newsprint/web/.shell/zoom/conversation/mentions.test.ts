@@ -74,7 +74,7 @@ test("the menu lists the seats the record and the roster know, and says which ar
   const { menu: m, list } = scene("@", ["archivist", "nik"]);
   expect(m.refresh()).toBe(true);
   expect([...list.querySelectorAll(".zoom-mention-name")].map((el) => el.textContent))
-    .toEqual(["archivist", "nik"]);
+    .toEqual(["@archivist", "@nik"]);
   expect(list.querySelectorAll(".zoom-mention-disc[data-present]")).toHaveLength(2);
 });
 
@@ -85,14 +85,14 @@ test("this seat is not in its own menu", () => {
   const { menu: m, list } = scene("@", ["archivist", "julian"]);
   m.refresh();
   expect([...list.querySelectorAll(".zoom-mention-name")].map((el) => el.textContent))
-    .toEqual(["archivist"]);
+    .toEqual(["@archivist"]);
 });
 
 test("typing narrows the list, and a query matching nothing closes the menu", () => {
   const { menu: m, list } = scene("@arch", ["archivist", "nik"]);
   expect(m.refresh()).toBe(true);
   expect([...list.querySelectorAll(".zoom-mention-name")].map((el) => el.textContent))
-    .toEqual(["archivist"]);
+    .toEqual(["@archivist"]);
 
   const { menu: empty } = scene("@zzz", ["archivist", "nik"]);
   expect(empty.refresh(), "nothing matches, so nothing is offered").toBe(false);
@@ -104,11 +104,11 @@ test("ArrowDown moves the selection and wraps", () => {
   m.refresh();
   const activeName = (): string | null =>
     list.querySelector(".zoom-mention-row[data-active] .zoom-mention-name")?.textContent ?? null;
-  expect(activeName()).toBe("archivist");
+  expect(activeName()).toBe("@archivist");
   m.handleKey(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }));
-  expect(activeName()).toBe("nik");
+  expect(activeName()).toBe("@nik");
   m.handleKey(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }));
-  expect(activeName(), "past the end is the top again").toBe("archivist");
+  expect(activeName(), "past the end is the top again").toBe("@archivist");
 });
 
 // ENTER PICKS WHILE THE MENU IS OPEN, AND CONSUMES THE KEY. This is the one place on the page where
@@ -158,4 +158,12 @@ test("clicking a row picks it on mousedown, before the field loses its caret", (
   expect(pick, "a click alone is too late").not.toHaveBeenCalled();
   row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   expect(pick).toHaveBeenCalledWith(0, "nik");
+});
+
+test("walk 7: menu chip uses first segment, title retains the complete seat", () => {
+  scene("@arch", ["archivist/claude"]);
+  menu!.refresh();
+  const name = anchor!.querySelector<HTMLElement>(".zoom-mention-name")!;
+  expect(name.textContent).toBe("@archivist");
+  expect(name.title).toBe("archivist/claude");
 });

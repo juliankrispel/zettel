@@ -1,7 +1,7 @@
 // A reply draft with the shared, format-bounded selection toolbar and a typed @ menu.
 import type { Editor } from "@zettel/editor";
-import { createAllocator, type Allocator, type Doc } from "@zettel/model";
-import { buildReplyRich, seatsInDoc } from "@zettel/marginalia";
+import { createAllocator, inlineObject, spliceAt, type Allocator, type Doc } from "@zettel/model";
+import { buildReplyRich, parseMentions, seatsInDoc } from "@zettel/marginalia";
 import { attachFloatingToolbar } from "../../../floating-toolbar.tsx";
 import { handleMarkdownKeydown } from "../../../input-rules-wiring.ts";
 import { matchShortcut } from "../../../shortcuts.ts";
@@ -160,18 +160,15 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     field,
     seats: seatsFor,
     pick: (at, seat) => {
-      // COMPLETED AS TEXT, NEVER AS AN OBJECT. `parseMentions` mints the structural mention at send
-      // time from the typed token, and it is the only thing that ever does -- so a seat picked from
-      // this list and a seat typed out in full travel the identical path into the record. A menu
-      // that inserted an inline object here would be a second minting mechanism, agreeing with the
-      // tokenizer right up until one of them changed.
+      // Complete through the same parser as a typed token. afterInput turns the finished
+      // token into the draft's one-position mention, preserving the full seat for sending.
       const head = headBeforeCaret(field);
       if (head === null) return;
       // Select back over the partial token, then type the whole one over it: one undo unit, and no
       // splice arithmetic of our own against a document the editor owns.
       if (!selectBack(field, head.length - at)) return;
       draft.type(`@${seat} `);
-      afterInput();
+      afterInput(true);
       field.focus();
     },
   });
@@ -200,7 +197,21 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       && blocks[0]!.text === "" && draftIsEmpty(blocks));
   };
 
-  const afterInput = (): void => {
+  const afterInput = (complete = false): void => {
+    // Commit a completed token to the draft's existing mention representation. The shared
+    // parser still decides what is a mention; the editor keeps it one undoable position.
+    const head = headBeforeCaret(field);
+    const token = head?.match(/(?:^|[^\p{L}\p{N}])(@[\w/-]+)(\s)$/u)?.[1];
+    const selection = draft.selectionOffsets();
+    if (complete && !draft.isComposing() && token !== undefined && selection !== null && selection.from === selection.to) {
+      const seat = parseMentions([{ text: token, spans: [] }], seatsFor().map(row => row.seat))[0]?.objects?.[0]?.seat;
+      if (seat !== undefined) {
+        const from = selection.to - token.length - 1;
+        draft.dispatchRoot(spliceAt(draft.doc, from, token.length,
+          [inlineObject(draftAlloc.alloc(1)[0]!, "mention", { seat })], undefined, undefined, draftAlloc.alloc(1)[0]!),
+          { select: { lo: from + 2, hi: from + 2 } });
+      }
+    }
     paintEmpty();
     menu.refresh();
   };
@@ -212,11 +223,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     if (ed === null || target === null) return;
     let blocks;
     try {
-      // SEATS AT SEND TIME COME FROM THE RECORD ALONE (`seatsInDoc`), NOT FROM `seatsFor()`. The
-      // menu offers connected seats that may never have written here, and offering them is right --
-      // but `parseMentions` decides what MINTS, and a token minted against a roster that has since
-      // gone home would read back as a mention of a seat this record has never seen. The two sets
-      // are deliberately different, and this is the one that touches the record.
+      // Existing draft chips retain their full seat; the record's seats let the shared parser
+      // recognize any remaining typed tokens. The durable builder still owns the write.
       blocks = blocksFromDraft(draft.doc, seatsInDoc(ed.doc));
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
@@ -272,7 +280,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   // Read the draft after the editor has applied the key.
   const onKeyUp = (): void => { afterInput(); };
   field.addEventListener("keyup", onKeyUp);
-  const onInput = (): void => { afterInput(); };
+  const onInput = (): void => { afterInput(true); };
   field.addEventListener("input", onInput);
   const onBlurOut = (event: FocusEvent): void => {
     // The mention menu closes when focus leaves the composer.
@@ -326,7 +334,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     insertText: (typed) => {
       field.focus();
       draft.type(typed);
-      afterInput();
+      afterInput(true);
     },
     destroy: () => {
       field.removeEventListener("keydown", onKeyDown);

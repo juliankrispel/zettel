@@ -624,3 +624,20 @@ test("working claims land at the main-list or branch end, name the closed branch
   page.show(a);
   expect(host.querySelector(".zoom-turn-replies")?.textContent).toBe("1 reply ›");
 });
+
+for (const branch of [false, true]) test(`walk 6: mounted level ${branch ? 3 : 2} uses one day/clock/run rule`, () => {
+  const { client, page, host, thread, root } = branchedSetup();
+  const at = Date.parse("2026-09-10T09:07:00Z");
+  client.replyMarkdown(thread, "A new day.", "julian", at, [], branch ? root : undefined);
+  client.replyMarkdown(thread, "Same run.", "julian", at + 60_000, [], branch ? root : undefined);
+  if (branch) page.showTurn(root); else page.show(thread);
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+  const today = turns.find(t => t.textContent?.includes("A new day."))!;
+  const continuation = turns.find(t => t.textContent?.includes("Same run."))!;
+  expect(today.previousElementSibling?.textContent).toBe("Thursday 10 September");
+  expect(today.querySelector(".zoom-turn-time")?.textContent).toBe("09:07");
+  expect(continuation.querySelector(".zoom-turn-time")).toBeNull();
+  expect(continuation.title).not.toBe("");
+  if (branch) expect(host.querySelector(".zoom-branch-rule")?.textContent).toMatch(/^3 replies · /);
+  else expect(host.querySelector(".zoom-branch-rule")).toBeNull();
+});

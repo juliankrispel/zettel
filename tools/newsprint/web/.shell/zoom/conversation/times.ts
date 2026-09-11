@@ -49,3 +49,9 @@ export const dayLabelOf = (time: number, now: number = Date.now()): string =>
   dayKeyOf(time) === dayKeyOf(now)
     ? "Today"
     : `${DAY_WEEKDAY.format(new Date(time))} ${new Date(time).getUTCDate()} ${DAY_MONTH.format(new Date(time))}`;
+
+/** Clock and day boundaries use the same UTC calendar. */
+export const clockTime = (time: number | undefined): string =>
+  time === undefined ? "" : new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC",
+  }).format(time);

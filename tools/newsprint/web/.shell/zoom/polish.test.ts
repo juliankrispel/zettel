@@ -50,3 +50,20 @@ test("polish: attention dot names its destination and has hover, focus and point
   expect(rule(".zoom-state-dot:hover")).toContain("outline:");
   expect(rule(".zoom-state-dot:focus-visible")).toContain("outline:");
 });
+
+
+test("walk 7: the same chip dress on turns, drafts and menu names", () => {
+  const chip = rule(".zoom-mention-name");
+  expect(chip).toContain("padding: 3px 5px");
+  expect(chip).toContain("border-radius: var(--radius-sheet)");
+  expect(chip).toContain("color-mix(in srgb, var(--identity) 10%, transparent)");
+});
+test("walk 8: Reply is disclosed by hover and keyboard focus", () => {
+  expect(rule(".zoom-turn-reply")).toContain("opacity: 0");
+  expect(css).toContain(".zoom-turn:focus-within .zoom-turn-reply");
+});
+test("walk 16: back control starts at the reading column, within its bounds", () => {
+  expect(rule("#zoom-back")).toContain("right: 100%");
+  expect(rule("#zoom-back")).toContain("width: 76px");
+  expect(rule("#zoom-page")).toContain("margin-left: max(76px,");
+});

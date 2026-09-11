@@ -287,26 +287,15 @@ test("activating the door opens the turn it names, not the turn beside it", () =
  * button lands beside the door, above it, or in the middle of the body -- and a page that put the
  * act somewhere other than beside its door is exactly what the board is ruling against.
  */
-test("every turn carries Reply, beside the door when there is one, in that order", () => {
+test("each turn has the reply summary or Reply", () => {
   const host = document.createElement("div");
   const answered = turn("nik", "the opening question");
   const alone = turn("archivist", "a separate point");
   renderConversation(host, model([answered, alone], "julian", {
-    replies: (handle) => (handle === answered.reply.handle ? 3 : 0),
+    replies: handle => handle === answered.reply.handle ? 3 : 0,
   }));
-  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
-
-  const actions = turns[0]!.querySelector<HTMLElement>(".zoom-turn-actions")!;
-  expect([...actions.children].map((child) => child.className))
-    .toEqual(["zoom-turn-reply", "zoom-turn-replies"]);
-  const reply = actions.querySelector<HTMLButtonElement>(".zoom-turn-reply")!;
-  expect(reply.tagName, "an act must be reachable by a keyboard too").toBe("BUTTON");
-  expect(reply.textContent).toBe("Reply");
-  expect(reply.dataset["turn"]).toBe(answered.reply.handle);
-
-  // A turn nobody has answered still gets the act -- that is how it stops being one.
-  const lonely = turns[1]!.querySelector<HTMLElement>(".zoom-turn-actions")!;
-  expect([...lonely.children].map((child) => child.className)).toEqual(["zoom-turn-reply"]);
+  expect([...host.querySelectorAll(".zoom-turn-actions")].map(row => [...row.children].map(n => n.className)))
+    .toEqual([["zoom-turn-replies"], ["zoom-turn-reply"]]);
 });
 
 // The handle, not the position. A Reply wired to the wrong turn renders identically and files the
@@ -400,7 +389,7 @@ test("the head carries no door of its own, while the replies beneath it still do
     host.querySelector(".zoom-turn[data-head] .zoom-turn-reply"),
     "the composer is already answering the head",
   ).toBeNull();
-  expect(host.querySelector(".zoom-turn:not([data-head]) .zoom-turn-reply")).not.toBeNull();
+  expect(host.querySelector(".zoom-turn:not([data-head]) .zoom-turn-reply")).toBeNull();
   // ...and with nothing to show, the head grows no actions row at all.
   expect(host.querySelector(".zoom-turn[data-head] .zoom-turn-actions")).toBeNull();
 });
@@ -571,4 +560,33 @@ test("a refresh never detaches surviving turns or their selected ink", () => {
   expect(host.querySelectorAll("[data-arrived]")).toHaveLength(1);
   observer.disconnect();
   host.remove();
+});
+
+
+test("walk 6: clock beside the name, relative title, no second clock in a run", () => {
+  const host = document.createElement("div");
+  const first = turn("nik", "first", { time: Date.parse("2026-09-10T09:07:00Z") });
+  const second = turn("nik", "second", { startsRun: false, time: Date.parse("2026-09-10T09:08:00Z") });
+  renderConversation(host, model([first, second]));
+  const rows = host.querySelectorAll<HTMLElement>(".zoom-turn");
+  const clock = rows[0]!.querySelector<HTMLElement>(".zoom-turn-time")!;
+  expect(clock.textContent).toBe("09:07");
+  expect(clock.parentElement).toBe(rows[0]);
+  expect(clock.title).toMatch(/ago|now|yesterday|Thursday/i);
+  expect(rows[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  expect(rows[1]!.title.length).toBeGreaterThan(0);
+});
+test("walk 7: turn mentions show the first segment and preserve the full seat in title", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "");
+  renderConversation(host, model([{ ...t, reply: { ...t.reply, blocks: [{ text: "", marks: [], kind: "paragraph", objects: [{ offset: 0, seat: "archivist/claude" }] }] } }]));
+  const chip = host.querySelector<HTMLElement>(".mention")!;
+  expect(chip.textContent).toBe("@archivist");
+  expect(chip.title).toBe("archivist/claude");
+});
+test("walk 8: a branch has exactly one door", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([turn("nik", "first")], "julian", { replies: () => 4 }));
+  expect(host.querySelectorAll(".zoom-turn-replies")).toHaveLength(1);
+  expect(host.querySelectorAll(".zoom-turn-reply")).toHaveLength(0);
 });

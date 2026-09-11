@@ -16,8 +16,8 @@
 // and it is this one. The composer above it is now only a field.
 
 import type { Editor } from "@zettel/editor";
-import type { Allocator, Doc } from "@zettel/model";
-import { buildResolve, readThreads } from "@zettel/marginalia";
+import { parsePositionId, type Allocator, type Doc } from "@zettel/model";
+import { buildResolve, mentionsIn, readThreads } from "@zettel/marginalia";
 import { composerOwed } from "./compose.ts";
 import type { ComposerTarget } from "./composer.ts";
 
@@ -43,16 +43,13 @@ export interface ConversationFootOptions {
   readonly onResolved?: () => void;
 }
 
-/**
- * Is this thread already finished?
- *
- * A WHOLE-DOCUMENT READ PER REPAINT, KNOWINGLY. `readThreads` is the only reader of a thread's
- * `resolved` flag there is, and `conversation/mount.ts` already calls it once per repaint from
- * the same commit -- so this is a second pass over the same work, not a new order of it. What it
- * buys is that revisiting a resolved conversation never offers to resolve it again.
- */
-const isResolved = (doc: Doc, handle: string): boolean =>
-  readThreads(doc).some((thread) => thread.handle === handle && thread.resolved);
+/** Only the opener and the last turn's named seats can finish an unresolved conversation. */
+const canResolve = (doc: Doc, handle: string, self: string): boolean => {
+  const thread = readThreads(doc).find((thread) => thread.handle === handle);
+  if (thread === undefined || thread.resolved || thread.deleted) return false;
+  const last = thread.replies.filter(reply => !reply.deleted).at(-1);
+  return parsePositionId(thread.handle).agent === self || (last !== undefined && mentionsIn(last, self));
+};
 
 export const mountConversationFoot = (opts: ConversationFootOptions): ConversationFoot => {
   const { host } = opts;
@@ -92,7 +89,7 @@ export const mountConversationFoot = (opts: ConversationFootOptions): Conversati
 
   const onResolve = (): void => {
     const ed = opts.editor();
-    if (ed === null || target === null) return;
+    if (ed === null || target === null || !canResolve(ed.doc, target.thread, opts.self)) return;
     try {
       // A BARE `Transaction`, NOT `{ txn, handle }` -- checked at comments.ts:689 before it was
       // used here. `buildReplyRich` beside it returns the pair, so `.ops` on the wrong one of the
@@ -128,8 +125,7 @@ export const mountConversationFoot = (opts: ConversationFootOptions): Conversati
         owed.setAttribute("aria-label", `waiting on you — ${state.reason}`);
       }
 
-      const done = isResolved(currentDoc, next.thread);
-      resolve.hidden = done;
+      resolve.hidden = !canResolve(currentDoc, next.thread, opts.self);
       resolve.setAttribute("aria-label", "Resolve this conversation");
     },
     destroy: () => {
