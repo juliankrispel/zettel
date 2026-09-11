@@ -94,8 +94,9 @@ export const buildSuggestion = (
       }
       link = { thread: parentId, reply: parsePositionId(target.handle) };
     } else {
+      if (!note?.trim()) throw new ProposalRefusedError("suggest: thread without attach requires a non-empty note. Nothing was written.");
       conversationReply = buildReplyRich(doc, agent, alloc, conversation.thread,
-        [{ text: note?.trim() || "Suggested edit.", spans: [] }], conversation.replyTo);
+        [{ text: note.trim(), spans: [] }], conversation.replyTo);
       const first = conversationReply.ops[0]!;
       if (first.op !== "splice" || first.insert?.content[0]?.kind !== "marker") throw new Error("reply has no boundary");
       link = { thread: parentId, reply: first.insert.content[0].id };

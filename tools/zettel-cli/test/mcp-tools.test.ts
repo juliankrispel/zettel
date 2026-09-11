@@ -9,7 +9,7 @@ import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
   PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
-import { mentionedSeats, questionCardOf, readThreads } from "@zettel/marginalia";
+import { mentionedSeats, questionCardOf, readThreads, unansweredFor } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
@@ -3081,5 +3081,51 @@ for (const signed of [false, true]) {
     }
     await toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", handle: `reply=${root}`, markdown: "Addressed by reply handle" }, ctx);
     assert.equal(rows().find((row) => row.handle === thread)!.replies.at(-1)!.inReplyTo?.value, root);
+  });
+}
+
+// Row 121: the rewrite's reason is a conversation answer, never invented prose.
+for (const signed of [false, true]) for (const mode of ["no thread", "no answer", "blank note", "attach", "note", "word fix"] as const) {
+  test(`row 121: ${mode} (${signed ? "signed" : "unsigned"})`, async () => {
+    const held = tmp("suggest-answer-");
+    const record = "draft";
+    const setup = signed ? signedRecord(held, tmp("suggest-answer-keys-"), record, "julian") : null;
+    const tools = setup?.tools ?? zettelTools(custodyHandlers(held));
+    const ctx = setup?.ctx ?? ctxOver(held);
+    const call = (name: string, args: Record<string, unknown>) => toolNamed(tools, name).call({ record, seat: "cc/bot", ...args }, ctx);
+    if (!signed) await call("zettel_create_record", { name: record, seat: "julian" });
+    else await call("zettel_grant", { grantee: "cc/bot", seat: "julian" });
+    const original = "one two three four five six seven eight nine ten eleven twelve";
+    await call("zettel_append", { markdown: original, seat: "julian" });
+    const dir = join(held, `${record}.zettel`);
+    const current = () => { const s = readDir(dir); return loadDoc(s.baseJson, s.txns); };
+    const handle = bodyReadings(current()).find(r => r.text === original)!.handle;
+    const { thread } = JSON.parse(await call("zettel_comment", { handle, text: "Please review", seat: "julian" }));
+    const { reply } = JSON.parse(await call("zettel_reply", { handle: thread, markdown: "@julian This puts the important point first." }));
+    const text = mode === "word fix" ? original.replace("one", "ONE") : "An entirely different account explains the process clearly for the reader today.";
+    const args = { handle, text, ...(mode === "no thread" || mode === "word fix" ? {} : { thread }),
+      ...(mode === "attach" ? { attach: reply } : mode === "note" ? { note: "Explain the process directly." } : mode === "blank note" ? { note: "  \n " } : {}) };
+    const count = readDir(dir).txns.length;
+    if (["no thread", "no answer", "blank note"].includes(mode)) {
+      try {
+        await assert.rejects(call("zettel_suggest", args), /suggest:.*rewrite.*thread.*attach.*note.*Nothing was written\./i);
+      } finally {
+        assert.equal(readDir(dir).txns.length, count, "refusal writes no transactions");
+      }
+      return;
+    }
+    const result = JSON.parse(await call("zettel_suggest", args));
+    assert.equal(readDir(dir).txns.length, count + 1, "suggestion lands as one transaction");
+    const proposal = readThreads(current()).find(t => t.handle === result.thread)!.proposal!;
+    assert.equal(proposal.status, "open");
+    if (mode === "attach") {
+      assert.deepEqual(proposal.conversation, { thread, reply });
+      assert.equal(unansweredFor(current(), "julian").some(t => t.thread === thread), true);
+      await call("zettel_accept", { handle: result.thread, seat: "julian" });
+      assert.equal(unansweredFor(current(), "julian").some(t => t.thread === thread), false);
+      await call("zettel_reply", { handle: thread, markdown: "@julian Please check again." });
+      assert.equal(unansweredFor(current(), "julian").some(t => t.thread === thread), true);
+    } else if (mode === "word fix") assert.equal(proposal.conversation, undefined);
+    else assert.equal(readThreads(current()).find(t => t.handle === thread)!.replies.at(-1)!.text, "Explain the process directly.");
   });
 }

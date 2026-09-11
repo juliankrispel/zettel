@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text } from "@zettel/model";
-import { buildSuggestion, readProposalVersions, readThreads } from "@zettel/marginalia";
+import { buildSuggestion, readProposalVersions, readThreads } from "../src/index.js";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { insulinOverview } from "./insulin-overview.fixture.ts";
-import { renderDecision } from "./decision.ts";
+import { insulinOverview } from "../../../tools/newsprint/web/.shell/zoom/conversation/insulin-overview.fixture.ts";
+import { renderDecision } from "../../../tools/newsprint/web/.shell/zoom/conversation/decision.ts";
 
 const legacy = vi.hoisted(() => ({ character: false }));
 vi.mock("@zettel/text-diff", async (original) => {

@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.118.0 — 2026-09-11
+
+- Rewrites through `zettel_suggest` now require `thread` and either `attach` to the author's
+  existing live answer or a non-empty `note` that becomes that answer. Word-level fixes may
+  still omit the conversation; the door and reading surface share one rewrite predicate.
+- Supplying `thread` without `attach` requires a non-empty note for every suggestion;
+  the invented "Suggested edit." reply is removed.
+- Show the attached answer beside the attribution on pending suggestion cards.
+
 ## 0.117.0 — 2026-09-11
 
 - Keep each zoom route's scroll offset under manual history restoration, and dismiss the

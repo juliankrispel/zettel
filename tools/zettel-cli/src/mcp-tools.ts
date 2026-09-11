@@ -5,7 +5,7 @@ import {
   Client, classifyRecord, epochsOf, sealedToOthers, emptyMarkdownRefusal, foundingTxnFile, noKeyToReadSentence, parseAnyTxn, recordIdOf,
   txnFromJson, type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
-import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
+import { isRewrite, questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
 import { readDir, writeTxn, withTxnMessage } from "./doc-io.ts";
 import { owedNotice } from "./owed-notice.ts";
@@ -700,17 +700,18 @@ export const zettelTools = (
       "Propose a change to a block's text (by handle from zettel_read) without deleting anything: the " +
       "proposed words land marked, the words to remove stay marked, and a human accepts or rejects " +
       "the proposal in one tap. Use it when the block is someone else's prose, or when zettel_revise " +
-      "was refused. Answer once first, then attach each suggestion to that reply with thread + attach. " +
+      "was refused. A rewrite (too extensive for an inline word diff) requires thread and either attach " +
+      "to your existing live answer or a non-empty note that becomes an answer in that thread. Small fixes may omit them. " +
       "Only the reply author may attach; attach refuses note and replyTo. Pass text only, without a list, task, heading, or quote marker -- inline formatting is not part of a proposal.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" }, handle: { type: "string" },
         text: { type: "string", description: "the block's desired new text only, without Markdown block markers" },
-        thread: { type: "string", description: "existing conversation handle; use attach to group edits under your answer, or omit attach to mint a legacy note reply" },
+        thread: { type: "string", description: "existing conversation handle; required for rewrites. Use attach to group edits under your answer, or supply a non-empty note to create the answer" },
         attach: { type: "string", description: "your existing live reply in thread; mints no reply. Requires thread; excludes note and replyTo" },
         replyTo: { type: "string", description: "reply being answered within thread" },
-        note: { type: "string", description: "optional: why the change is proposed (a reply in the conversation when thread is supplied)" },
+        note: { type: "string", description: "why the change is proposed; required with thread unless attach supplies the existing answer" },
         seat: { type: "string" },
       },
       required: ["record", "handle", "text", "seat"],
@@ -740,6 +741,10 @@ export const zettelTools = (
         if (args["attach"] !== undefined && args["note"] !== undefined) throw new Error("suggest: attach cannot be combined with note. Nothing was written.");
         const attach = args["attach"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "attach"), { accept: ["reply"], door: "suggest", surface: "mcp" }).handle;
         if (attach !== undefined && thread === undefined) throw new Error("suggest: attach requires thread. Nothing was written.");
+        if (isRewrite(materialize(c.doc).slice(range.from, range.to), newText) &&
+          (thread === undefined || (attach === undefined && note === undefined))) {
+          throw new Error("suggest: a rewrite requires thread and an answer: use thread + attach for your existing live reply, or thread + a non-empty note to write the answer. Nothing was written.");
+        }
         const conversation = thread === undefined ? undefined : { thread, ...(replyTo === undefined ? {} : { replyTo }), ...(attach === undefined ? {} : { attach }) };
         const r = c.suggest(range.from, range.to, newText, note, "suggest/mcp", Date.now(), conversation);
         write(dir, r.file, seat, c);

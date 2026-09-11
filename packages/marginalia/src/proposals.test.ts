@@ -214,7 +214,7 @@ test("a linked suggestion creates a real reply in the existing conversation and 
   expect(rows.find((t) => t.handle === built.handle)!.proposal?.conversation).toEqual(link);
   const accepted = decide(proposed, "julian", built.handle, "accept").after;
   expect(readThreads(accepted).find((t) => t.handle === built.handle)!.proposal?.conversation).toEqual(link);
-  expect(() => buildSuggestion(parent, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", undefined,
+  expect(() => buildSuggestion(parent, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", "More precise",
     { thread: opened.handle, replyTo: built.handle })).toThrow(/names no reply/);
   const retracted = apply(parent, buildRetractThread(parent, "julian", alloc, opened.handle));
   expect(() => buildSuggestion(retracted, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", undefined,
@@ -291,4 +291,13 @@ test("attach validates live reply ownership and incompatible options before allo
   }
   expect(() => buildSuggestion(current, "metadata-only", allocFor("cc/bot"), from, to, "new words", undefined,
     { thread: opened.handle, attach: target.handle })).not.toThrow();
+});
+
+for (const note of [undefined, "", "  \n "]) test(`row 121: a conversation without attach refuses empty note ${JSON.stringify(note)} before allocating`, () => {
+  const { doc, alloc, from, to } = seed();
+  const parent = buildComment(doc, "julian", alloc, from, to);
+  const current = apply(doc, parent.txn);
+  const neverAllocate: Allocator = { ...allocFor("cc/bot"), alloc: () => { throw new Error("allocated before refusal"); } };
+  expect(() => buildSuggestion(current, "cc/bot", neverAllocate, from, to, "the slow brown fox", note,
+    { thread: parent.handle })).toThrow(/suggest:.*attach.*non-empty note.*Nothing was written\./);
 });

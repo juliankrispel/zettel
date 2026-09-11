@@ -175,7 +175,8 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       const link = proposal.proposal?.conversation;
       if (link?.thread !== thread.handle) continue;
       const group = suggestions.get(link.reply) ?? [];
-      group.push({ thread: proposal, versions: versions.get(proposal.handle)! });
+      group.push({ thread: proposal, versions: versions.get(proposal.handle)!,
+        reason: thread.replies.find(reply => reply.handle === link.reply)?.text });
       suggestions.set(link.reply, group);
     }
     return { suggestions, ...(opts.decide === undefined ? {} : { decide: opts.decide }),
@@ -210,7 +211,9 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
         head: null,
       });
       if (thread.proposal !== undefined) {
-        opts.host.prepend(renderDecision(opts.host.ownerDocument, thread, versions!, opts.decide));
+        const link = thread.proposal.conversation;
+        const reason = threads.find(parent => parent.handle === link?.thread)?.replies.find(reply => reply.handle === link?.reply)?.text;
+        opts.host.prepend(renderDecision(opts.host.ownerDocument, thread, versions!, opts.decide, reason));
       }
     });
   };
