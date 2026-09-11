@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.119.0 — 2026-09-12
+
+- **⌘P on the reading page — one ranked list, four kinds, no tabs.** The reading page had no
+  finder at all; the classic shell's ⌘P opens its documents pane, and the zoom shell mounted none
+  of it. Now ⌘P opens a sheet over the page: with nothing typed it is the record list the sidebar
+  already shows, and typing reaches the passages, the conversations and the staff of the record
+  being read as well. A row says what it is in its own words, with the matched letters marked;
+  what kind it is sits in one lane on the right, and a conversation waiting on you carries the
+  same obligation dot the top bar wears. ↑↓ moves, Enter goes there — a passage brings the
+  paragraph back to the middle of the reading rather than opening an empty chooser — and Escape
+  returns the caret to the words it left. It reaches every record on the host, and the passages of
+  one; cross-record passage search needs a server door and does not exist yet, which is what the
+  field's "N in M records" line makes legible.
+
 ## 0.118.0 — 2026-09-11
 
 - Rewrites through `zettel_suggest` now require `thread` and either `attach` to the author's

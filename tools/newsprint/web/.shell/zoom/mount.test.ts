@@ -54,7 +54,7 @@ const neverCalled: Parameters<typeof withZoomPage>[0] =
  * resolve against -- every test that needs real rows overrides it.
  */
 const setup = (opts: { readonly net?: typeof fetch; readonly width?: number; readonly openRecord?: (name: string) => void } = {}) => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   Object.defineProperty(window, "innerWidth", { value: opts.width ?? 800, configurable: true });
   // `fetchDocuments` (documents.ts) expects the raw JSON body to be a plain ARRAY of
   // `ShelfDocument` -- the butler's own `GET /` shape -- not `{docs: [...]}`; `fetchShelfState`
@@ -166,7 +166,7 @@ test("the sidebar hands the record to the in-page navigator", async () => {
 // `subscribe` callback is the SAME one `mount.ts`'s wrapper registers internally, so invoking it
 // is exactly what a real remote commit does (`applyExternal` -> the mount's own subscribers).
 test("a reply that arrives after the conversation is open shows up without re-navigating", () => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
@@ -272,7 +272,7 @@ const owedFixture = () => {
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
 const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void }) => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/")) return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }]), { status: 200 });

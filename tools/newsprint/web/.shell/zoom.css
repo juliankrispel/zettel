@@ -1910,3 +1910,122 @@ select.zoom-suggestion-mark { width: 36px; }
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
+
+/* ⌘P — THE QUICK FINDER (board "Quick find — ⌘P, three directions", direction B).
+   Over the page rather than beside it, because it is a place you pass THROUGH: it opens, it is
+   typed into, it closes. No dimming of the reading behind it -- the words you were reading are
+   the context for what you are typing, and a scrim would take them away at exactly the moment
+   they are useful. NO TRANSITIONS: the sheet is present or it is not, and every duration on this
+   page has to come from a token (motion-tokens.test.ts). */
+#zoom-find {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 24px 24px;
+  pointer-events: none;
+}
+#zoom-find[hidden] { display: none; }
+.zoom-find-sheet {
+  /* THE LIFT IS MIXED FROM --ink, NEVER MINTED. A shadow is a colour, and css-contract.test.ts
+     refuses a literal one anywhere in this stylesheet -- the same `color-mix` the mention menu
+     already floats on is how a sheet gets off the page here. */
+  width: min(640px, 100%);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  box-shadow: 0 18px 48px color-mix(in srgb, var(--ink) 14%, transparent);
+  pointer-events: auto;
+  overflow: hidden;
+}
+.zoom-find-field {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--hairline);
+}
+.zoom-find-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 19px/150% var(--font-document);
+}
+.zoom-find-input:focus { outline: none; }
+.zoom-find-count {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
+}
+.zoom-find-list { overflow-y: auto; }
+.zoom-find-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  padding: 11px 20px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.zoom-find-row[data-here] { background: var(--paper-soft); }
+.zoom-find-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+/* One line of it, and the rest elided: a row is a way back to a passage, not the passage. */
+.zoom-find-words {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font: var(--size-body)/140% var(--font-document);
+}
+.zoom-find-hit { background: var(--highlight); color: inherit; }
+.zoom-find-where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
+}
+/* The same 6px --obligation dot the top bar, the door and Level 1 already wear. */
+.zoom-find-owed {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+  flex-shrink: 0;
+}
+/* THE LANE. Fixed width so the kind of every row lines up down one edge, which is what lets the
+   eye ignore the column until it wants it. */
+.zoom-find-kind {
+  width: 88px;
+  flex-shrink: 0;
+  padding-top: 4px;
+  text-align: right;
+  color: var(--ink-muted);
+  font: var(--size-kicker)/var(--leading-ui) var(--font-address);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.zoom-find-foot {
+  display: flex;
+  gap: 18px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-muted);
+  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
+}

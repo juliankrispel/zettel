@@ -45,6 +45,9 @@ const setup = (stamped = false, grouped = false, legacy = false) => {
   const header = mountPassageHeader(document.body.appendChild(document.createElement("div")));
   const element = () => document.body.appendChild(document.createElement("div"));
   element().id = "zoom-sidebar";
+  // The page's chrome hosts, as `zoom/index.html` carries them: withZoomPage dereferences both by
+  // id and refuses rather than inventing one, so a fixture that mounts the page provides both.
+  element().id = "zoom-find";
   const onRefusal = vi.fn();
   const go = vi.fn();
   const createMount = vi.fn((_session: EditorMountSession) => () => editor);
