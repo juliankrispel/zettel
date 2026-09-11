@@ -330,6 +330,11 @@ const besideInsertion = async (page: Page, side: "before" | "after") => page.eva
   window.getSelection()!.setPosition(node, side === "before" ? node.length : 0);
 }, side);
 
+// The record's visible reading, trimmed: the fixture record opens with empty blocks, whose blank
+// lines are not what these scenes are about.
+const readingText = (page: Page): Promise<string> =>
+  page.locator("#editor").evaluate((el) => (el as HTMLElement).innerText.trim());
+
 const caretInOriginal = (page: Page) => page.evaluate(() => {
   const selection = window.getSelection()!;
   const node = selection.anchorNode!;
@@ -345,7 +350,7 @@ const caretInOriginal = (page: Page) => page.evaluate(() => {
 test("a pending reading mark opens its word card and remains reachable in the pinned passage", async ({ page }) => {
   const session = await readingSuggestion(page);
   try {
-    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha omega.");
+    await expect.poll(() => readingText(page)).toBe("Alpha omega.");
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
     const mark = page.getByRole("button", { name: "Suggested edit", exact: true });
     await expect(mark).toHaveCount(1);
@@ -379,13 +384,13 @@ for (const side of ["before", "after"] as const) test(`typing immediately ${side
   try {
     await besideInsertion(page, side);
     await page.keyboard.type("X");
-    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha Xomega.");
+    await expect.poll(() => readingText(page)).toBe("Alpha Xomega.");
     await expect(page.locator("#editor .suggestion-pending-insert")).toHaveText("secret ");
     expect((await caretInOriginal(page)).hidden).toBe(false);
     await expect.poll(() => materialize(currentDoc(session.rec))).toContain("X");
     await page.reload();
     await waitUntilReady(page);
-    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha Xomega.");
+    await expect.poll(() => readingText(page)).toBe("Alpha Xomega.");
   } finally { await session.stop(); }
 });
 
@@ -397,7 +402,9 @@ test("selecting and copying across hidden atoms copies only the original wording
     await page.keyboard.press("Home");
     await page.evaluate(() => {
       const range = document.createRange();
-      range.selectNodeContents(document.querySelector("#editor [data-z]")!);
+      // The passage's own block -- the record also holds empty blocks, and the first is one.
+      const block = [...document.querySelectorAll<HTMLElement>("#editor [data-z]")].find((b) => b.textContent?.includes("Alpha"))!;
+      range.selectNodeContents(block);
       const selection = window.getSelection()!;
       selection.removeAllRanges(); selection.addRange(range);
     });
@@ -434,7 +441,7 @@ test("Level 1 keeps the original reading and its suggestion mark in the passage 
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#p/${first.handle}`);
     await waitUntilReady(page);
     await expect(page.locator("#editor")).toHaveAttribute("data-aperture", "");
-    await expect(page.locator("#editor")).toHaveJSProperty("innerText", "Alpha omega.");
+    await expect.poll(() => readingText(page)).toBe("Alpha omega.");
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
     await page.getByRole("button", { name: "Suggested edit", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));

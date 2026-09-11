@@ -19,6 +19,8 @@ now does what its help already said — visible bug fixes included. When in doub
 - Suggestion cards compare clean wordings at word boundaries, including older character-based
   proposals. When more than half the combined word occurrences change, labelled Before/After
   paragraphs replace the inline diff. Accept/Reject and decided summaries retain their behavior.
+- The page no longer slides in on load: the sidebar's motion now waits for the page's stylesheet
+  and its first styled state, and the pinned passage follows only real sidebar movement.
 
 ## 0.112.0 — 2026-09-11
 

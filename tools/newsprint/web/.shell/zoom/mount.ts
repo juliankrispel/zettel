@@ -206,8 +206,26 @@ export const withZoomPage = (
   // and anything measured in the first quarter second (the passage window, above all) measured a
   // page in motion.
   const motionWindow = pageDoc.defaultView;
-  let motionFrame = motionWindow?.requestAnimationFrame(() => {
-    motionFrame = motionWindow.requestAnimationFrame(() => { pageDoc.body.dataset["navMotion"] = ""; });
+  // ARM ONLY ONCE THE INITIAL STATE IS STYLED. Two conditions, each measured failing on its own:
+  // `zoom.css` is a <link> main.ts appends at startup and it loads asynchronously -- if motion is
+  // armed first, the push lands WITH motion when the sheet arrives and the page slides in from 0;
+  // and two animation frames are not two style passes (measured 1ms apart, no recalculation
+  // between), so the computed margin is read to force one before the frames start.
+  let motionFrame: number | undefined;
+  let motionDisposed = false;
+  const sheetsLoaded = [...pageDoc.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+    .filter((link) => link.sheet === null)
+    .map((link) => new Promise<void>((done) => {
+      link.addEventListener("load", () => done(), { once: true });
+      link.addEventListener("error", () => done(), { once: true });
+    }));
+  void Promise.all(sheetsLoaded).then(() => {
+    if (motionDisposed || motionWindow === null) return;
+    const frameHost = pageDoc.getElementById("zoom-frame");
+    if (frameHost !== null) void motionWindow.getComputedStyle(frameHost).marginLeft;
+    motionFrame = motionWindow.requestAnimationFrame(() => {
+      motionFrame = motionWindow.requestAnimationFrame(() => { pageDoc.body.dataset["navMotion"] = ""; });
+    });
   });
 
   let present: readonly PresenceSeat[] = [];
@@ -435,6 +453,7 @@ export const withZoomPage = (
     decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
       navObserver.disconnect();
+      motionDisposed = true;
       if (motionFrame !== undefined) motionWindow?.cancelAnimationFrame(motionFrame);
       delete pageDoc.body.dataset["navMotion"];
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click
