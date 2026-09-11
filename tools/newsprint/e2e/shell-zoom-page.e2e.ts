@@ -2181,8 +2181,8 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await expect(page).toHaveURL(/#c\//);
     const url = page.url();
     const decision = page.locator(".zoom-decision");
-    await expect(decision.locator("del")).toHaveText("old wording");
-    await expect(decision.locator("ins")).toHaveText("new wording");
+    await expect(decision.locator("del")).toHaveText("old");
+    await expect(decision.locator("ins")).toHaveText("new");
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 1);
     await expect(float).toBeHidden();
     await settled(page);
@@ -2190,7 +2190,11 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor del.zsuggest")).toHaveText("old");
     await expect(page.locator("#editor ins.zsuggest")).toHaveText("new");
-    await expect(page.locator("#editor ins.zsuggest")).toHaveCSS("text-decoration-color", "rgb(46, 97, 82)");
+    await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
+    await expect(page.locator("#editor del.zsuggest")).toHaveCSS("text-decoration-line", "none");
+    await expect(page.locator("button.zoom-suggestion-mark")).toHaveCount(1);
+    await page.locator("button.zoom-suggestion-mark").click();
+    await expect(page).toHaveURL(url);
     await page.goto(url);
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await decision.getByRole("button", { name: "Accept", exact: true }).click();
@@ -2199,6 +2203,7 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");
     await expect(page.locator("#editor .zsuggest")).toHaveCount(0);
+    await expect(page.locator(".zoom-suggestion-mark")).toHaveCount(0);
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

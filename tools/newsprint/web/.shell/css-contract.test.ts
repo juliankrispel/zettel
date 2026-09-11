@@ -972,3 +972,16 @@ test("the branch rule wears the day rule's dress, and the head carries no gap ab
   expect(zoomCss.indexOf('.zoom-turn[data-head]'))
     .toBeGreaterThan(zoomCss.indexOf('.zoom-turn[data-run="start"]'));
 });
+
+// The browser scenes also check computed styles; these stay runnable without Chromium.
+test("pending proposal-owned inserts are hidden on the reading page", () => {
+  expect(rule("#editor .suggestion-pending-insert", zoomCss)).toMatch(/display:\s*none/);
+});
+test("suggestion wrappers read as ordinary current text, including later human insertions", () => {
+  expect(rule("#editor ins.zsuggest, #editor del.zsuggest", zoomCss)).toMatch(/text-decoration:\s*none/);
+  expect(rule("#editor ins.zsuggest, #editor del.zsuggest", zoomCss)).toMatch(/background:\s*transparent/);
+});
+test("the word diff mutes removals and Before, and labels the clean rewrite", () => {
+  expect(rule(".zoom-decision del, .zoom-suggestion-before", zoomCss)).toMatch(/color:\s*var\(--ink-muted\)/);
+  expect(rule(".zoom-suggestion-label", zoomCss)).toMatch(/display:\s*block/);
+});

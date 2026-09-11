@@ -1761,8 +1761,39 @@ body[data-nav-motion] #zoom-frame { transition: margin-left var(--travel) var(--
 }
 .zoom-decision .zoom-decision-accept { background: var(--action); color: var(--action-ink); }
 .zoom-decision .zoom-decision-reject { background: none; color: var(--ink-muted); }
-#editor del.zsuggest, .zoom-decision del { text-decoration-line: line-through; }
-#editor ins.zsuggest, .zoom-decision ins {
+#editor .suggestion-pending-insert { display: none; }
+#editor ins.zsuggest, #editor del.zsuggest {
+  text-decoration: none;
+  background: transparent;
+  color: inherit;
+}
+.zoom-decision del { text-decoration-line: line-through; }
+.zoom-decision del + ins { margin-left: 0.2em; }
+.zoom-decision del, .zoom-suggestion-before { color: var(--ink-muted); }
+.zoom-decision blockquote p { margin: 0 0 10px; }
+.zoom-suggestion-label {
+  display: block;
+  color: var(--ink-muted);
+  font: 11px/150% var(--font-talk);
+}
+.zoom-suggestion-mark {
+  position: fixed;
+  z-index: 23;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink-muted);
+  font: 12px/24px var(--font-talk);
+  cursor: pointer;
+}
+select.zoom-suggestion-mark { width: 36px; }
+.zoom-suggestion-mark[hidden] { display: none; }
+.zoom-suggestion-mark:hover { color: var(--action); }
+.zoom-suggestion-mark:focus-visible { outline: 2px solid var(--action); }
+.zoom-decision ins {
   text-decoration-line: underline;
   text-decoration-color: var(--action);
   text-underline-offset: 0.2em;

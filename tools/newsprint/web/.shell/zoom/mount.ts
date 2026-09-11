@@ -23,6 +23,7 @@ import { paintConversations, paintOwedAnchors } from "./marks.ts";
 import { mountPassageDoor, type PassageDoor } from "./door.ts";
 import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
+import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { mountTopBar } from "./topbar.ts";
 
@@ -205,8 +206,26 @@ export const withZoomPage = (
   // and anything measured in the first quarter second (the passage window, above all) measured a
   // page in motion.
   const motionWindow = pageDoc.defaultView;
-  let motionFrame = motionWindow?.requestAnimationFrame(() => {
-    motionFrame = motionWindow.requestAnimationFrame(() => { pageDoc.body.dataset["navMotion"] = ""; });
+  // ARM ONLY ONCE THE INITIAL STATE IS STYLED. Two conditions, each measured failing on its own:
+  // `zoom.css` is a <link> main.ts appends at startup and it loads asynchronously -- if motion is
+  // armed first, the push lands WITH motion when the sheet arrives and the page slides in from 0;
+  // and two animation frames are not two style passes (measured 1ms apart, no recalculation
+  // between), so the computed margin is read to force one before the frames start.
+  let motionFrame: number | undefined;
+  let motionDisposed = false;
+  const sheetsLoaded = [...pageDoc.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+    .filter((link) => link.sheet === null)
+    .map((link) => new Promise<void>((done) => {
+      link.addEventListener("load", () => done(), { once: true });
+      link.addEventListener("error", () => done(), { once: true });
+    }));
+  void Promise.all(sheetsLoaded).then(() => {
+    if (motionDisposed || motionWindow === null) return;
+    const frameHost = pageDoc.getElementById("zoom-frame");
+    if (frameHost !== null) void motionWindow.getComputedStyle(frameHost).marginLeft;
+    motionFrame = motionWindow.requestAnimationFrame(() => {
+      motionFrame = motionWindow.requestAnimationFrame(() => { pageDoc.body.dataset["navMotion"] = ""; });
+    });
   });
 
   let present: readonly PresenceSeat[] = [];
@@ -228,6 +247,7 @@ export const withZoomPage = (
   // branch's composer could answer a TURN rather than a thread. The wider contract wins; the door
   // never read that field.
   let door: PassageDoor | null = null;
+  let suggestions: ReturnType<typeof mountSuggestionMarks> | null = null;
   // Same shape and same reason as `composer` above: built inside `mount` because it writes (a
   // resolve is a transaction, so it needs the session's allocator), read from `repaint`.
   let convoFoot: ConversationFoot | null = null;
@@ -267,6 +287,7 @@ export const withZoomPage = (
     // and it is also how the door leaves when a level change hides `#editor`, since every branch
     // of `main.ts`'s paint() reaches a chrome setter and every chrome setter repaints.
     door?.refresh();
+    suggestions?.refresh();
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
     // THE `@` MENU'S TWO EPHEMERAL HALVES, HANDED OVER ON EVERY REPAINT. `mentionableFrom` takes
     // the roster and the working claims separately because they mean different things: a ROSTER
@@ -321,7 +342,9 @@ export const withZoomPage = (
   let decide: ((handle: string, verb: "accept" | "reject") => void) | null = null;
 
   const mount: CreateEditorMount = (session) => {
-    const inner = createMount(session);
+    const inner = createMount({ ...session, extraDecorations: (doc) => [
+      ...(session.extraDecorations?.(doc) ?? []), ...suggestionDecorations(doc),
+    ] });
     return (record, element, callbacks: EditorMountCallbacks) => {
       const made = inner(record, element, callbacks);
       editor = made;
@@ -358,6 +381,8 @@ export const withZoomPage = (
         go: opts.go,
       });
       door = passageDoor;
+      const suggestionMarks = mountSuggestionMarks(element, () => made.doc, opts.go);
+      suggestions = suggestionMarks;
       // THE SAME GUARD, AND THE SAME ANSWER, AS THE FLOAT ABOVE. No allocator means no composer at
       // all -- declining to mount rather than carrying an `undefined` allocator onward into code
       // that would only discover the absence at send time (AGENTS.md's absence-refuses law).
@@ -395,6 +420,7 @@ export const withZoomPage = (
         try {
           unsubscribe();
           passageDoor.destroy();
+          suggestionMarks.destroy();
           float?.destroy();
           composerInstance?.destroy();
           footInstance?.destroy();
@@ -406,6 +432,7 @@ export const withZoomPage = (
             composer = null;
             convoFoot = null;
             door = null;
+            suggestions = null;
             sidebar.setEditor(null);
           }
           destroy();
@@ -426,6 +453,7 @@ export const withZoomPage = (
     decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
       navObserver.disconnect();
+      motionDisposed = true;
       if (motionFrame !== undefined) motionWindow?.cancelAnimationFrame(motionFrame);
       delete pageDoc.body.dataset["navMotion"];
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click

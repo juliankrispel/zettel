@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.113.0
+
+- Pending suggestions keep the current wording readable on the reading page and in pinned
+  passages. A quiet margin tick opens the decision; several suggestions share a count picker
+  listing each author's proposed wording. Only proposal-owned inserted atoms are hidden, so
+  later human text remains visible.
+- Suggestion cards compare clean wordings at word boundaries, including older character-based
+  proposals. When more than half the combined word occurrences change, labelled Before/After
+  paragraphs replace the inline diff. Accept/Reject and decided summaries retain their behavior.
+- The page no longer slides in on load: the sidebar's motion now waits for the page's stylesheet
+  and its first styled state, and the pinned passage follows only real sidebar movement.
+
 ## 0.112.0 — 2026-09-11
 
 - `zettel_reply` accepts `replyTo` for branch placement and returns the new `reply` handle.

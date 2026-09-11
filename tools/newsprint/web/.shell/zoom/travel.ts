@@ -84,25 +84,29 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   let running: Animation | null = null;
   let frame = 0;
   let aperture: { document: Box; passage: Box; crop: Box; scale: number } | null = null;
-  // WHERE THE SLOT WAS WHEN THE WINDOW WAS LAST MEASURED. The window is `position: fixed`, so
-  // nothing carries it when the sidebar pushes the frame over (animated since 0.111.0): the
-  // conversation slid and the passage stayed behind (measured live: 130px adrift after a toggle).
-  // The SLOT is the reference, not the frame: the frame moves 260px but the reading column is
-  // centred in it and moves 130px -- tracking the frame overshot by exactly the difference.
-  // `pin` adds the slot's movement since this reading; `close` folds it into the stored left edge.
-  // LAYOUT position (offsetLeft up the chain), not `getBoundingClientRect`: the level's arrival
-  // moves the slot with a transform (its horizontal drift), and a reference read mid-arrival put
-  // the window 317px off. A margin change moves offsetLeft; a transform does not.
-  // And ONLY WHILE THE SLOT IS LAID OUT: on the way in the first measurement can run before the
-  // level shows, when the chain reads 0 -- and folding that "shift" in moved the window 317px. An
-  // unreadable reference is null, and is taken at the first pin that can read one.
-  let frameLeftAtClose: number | null = null;
-  const frameLeft = (): number | null => {
-    const header = opts.headerOf();
-    if (header === null || header.offsetParent === null) return null;
+  // THE WINDOW FOLLOWS THE COLUMN WHEN THE COLUMN MOVES, AND ONLY THEN. The window is
+  // `position: fixed`, so nothing carries it when the sidebar pushes the frame over: the
+  // conversation slid and the passage stayed behind (130px adrift after one toggle, measured live
+  // on 0.109.0). The reference is `#zoom-page` -- the reading column itself -- by its LAYOUT
+  // position (the offsetLeft chain), recorded at each measurement. Layout is immune to the
+  // transforms a flight applies to the editor; every attempt that read the editor's or the slot's
+  // box instead caught a flight or an arrival mid-way and put the window 15-32px off. When the
+  // column has not moved the offset is exactly 0, which is the window's behaviour before this.
+  let columnAtClose: number | null = null;
+  // Set only by the frame's own transition (the sidebar's push) since the last measurement: the
+  // window adds the column's shift ONLY then, so an arrival -- which never moves the frame -- pins
+  // exactly as it did before any of this, whatever transient it measures mid-flight.
+  let frameMoved = false;
+  const columnLeft = (): number | null => {
+    const column = editor.parentElement;
+    if (column === null || column.offsetParent === null) return null;
     let x = 0;
-    for (let el: HTMLElement | null = header; el !== null; el = el.offsetParent as HTMLElement | null) x += el.offsetLeft;
+    for (let el: HTMLElement | null = column; el !== null; el = el.offsetParent as HTMLElement | null) x += el.offsetLeft;
     return x;
+  };
+  const columnShift = (): number => {
+    const now = columnLeft();
+    return now === null || columnAtClose === null ? 0 : now - columnAtClose;
   };
   const wasInert = editor.inert;
   const still = (): boolean => win.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -183,23 +187,18 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     // line 56px sideways. Anchoring the crop at its own document x means the text never moves
     // across the page at all -- the aperture closes around the paragraph's lines, and the block
     // slides straight up into the header. At scale 1 that horizontal term is exactly zero.
-    const now = frameLeft();
-    if (frameLeftAtClose === null) frameLeftAtClose = now;
-    const dx = now === null || frameLeftAtClose === null ? 0 : now - frameLeftAtClose;
+    const dx = frameMoved ? columnShift() : 0;
     editor.style.transform = `translate(${p.left * (1 - scale) + dx}px, ${slot.top - box.top - p.top * scale}px) scale(${scale})`;
   };
   const close = (level: ConversationLevel | PassageLevel): Box | null => {
     const header = opts.headerOf();
     if (header === null) { release(); editor.hidden = true; return null; }
-    // Already pinned: the fixed box sits where the frame WAS. Move it by the frame's shift first,
-    // so the measurement below is of the column as it stands now.
-    const slotNow = frameLeft();
-    if (editor.hasAttribute("data-aperture") && slotNow !== null && frameLeftAtClose !== null) {
-      const shift = slotNow - frameLeftAtClose;
-      const left = Number.parseFloat(editor.style.getPropertyValue("--aperture-left"));
-      if (shift !== 0 && Number.isFinite(left)) editor.style.setProperty("--aperture-left", `${left + shift}px`);
-    }
     // Temporarily remove only the transform to measure live text in document coordinates.
+    // Already pinned and the column has moved since: move the fixed box with it first, so what is
+    // measured below is the column as it stands now.
+    const shift = editor.hasAttribute("data-aperture") ? columnShift() : 0;
+    const pinnedLeft = Number.parseFloat(editor.style.getPropertyValue("--aperture-left"));
+    if (shift !== 0 && Number.isFinite(pinnedLeft)) editor.style.setProperty("--aperture-left", `${pinnedLeft + shift}px`);
     editor.style.transform = "none";
     const box = editor.getBoundingClientRect();
     const source = sourceBox(editor, level);
@@ -240,7 +239,8 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     for (const [name, value] of Object.entries({ left: box.left, top: box.top, width: box.width })) {
       editor.style.setProperty(`--aperture-${name}`, `${value}px`);
     }
-    frameLeftAtClose = frameLeft();
+    columnAtClose = columnLeft();
+    frameMoved = false;
     editor.dataset["aperture"] = "";
     editor.hidden = false;
     editor.inert = true;
@@ -269,7 +269,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   const onFrameTransition = (event: TransitionEvent): void => {
     if (event.target !== opts.arrivalHost) return;
     win.cancelAnimationFrame(following);
-    if (event.type === "transitionrun") following = win.requestAnimationFrame(follow);
+    if (event.type === "transitionrun") { frameMoved = true; following = win.requestAnimationFrame(follow); }
     else refresh();
   };
   for (const type of ["transitionrun", "transitionend", "transitioncancel"] as const) {
