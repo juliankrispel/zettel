@@ -1,11 +1,14 @@
 // The selection float: the entire writing chrome of this page.
 //
-// Five items (1KJ-0): bold, italic, link, a hairline, Ask, Suggest.
+// Shared document formatting, with this page's Ask and Suggest in the same bar.
 
 import type { Editor } from "@zettel/editor";
 import { anchorAt, materialize, resolveAnchor, type Allocator, type Anchor } from "@zettel/model";
 import { buildComment, buildSuggestion } from "@zettel/marginalia";
-import { placeToolbar } from "../../floating-toolbar.tsx";
+import { h, render } from "preact";
+import { DOCUMENT_FEATURES } from "../../surfaces.ts";
+import { handleMarkdownKeydown, orderedList } from "../../input-rules-wiring.ts";
+import { FloatingToolbar, placeToolbar } from "../../floating-toolbar.tsx";
 
 export interface SelectionFloat {
   /** True when the float was open and this call closed it. The Escape handshake reads this. */
@@ -59,8 +62,6 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
 
   const bar = page.createElement("div");
   bar.className = "zoom-float";
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", "Selection tools");
   bar.hidden = true;
 
   const button = (className: string, label: string, text: string): HTMLButtonElement => {
@@ -74,9 +75,6 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     return node;
   };
 
-  const bold = button("zoom-float-bold", "Bold", "B");
-  const italic = button("zoom-float-italic", "Italic", "I");
-  const link = button("zoom-float-link", "Link", "link");
   const rule = page.createElement("span");
   rule.className = "zoom-float-rule";
   const ask = button("zoom-float-ask", "Ask about this passage", "Ask");
@@ -90,16 +88,20 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   refusal.className = "zoom-suggestion-refusal";
   refusal.setAttribute("role", "alert");
   refusal.hidden = true;
-  bar.append(bold, italic, link, rule, ask, suggest, field, refusal);
+  const actions = page.createElement("div");
+  actions.className = "zoom-float-actions";
+  actions.append(rule, ask, suggest, field, refusal);
   page.body.append(bar);
 
+  let linkOpen = false;
+  let linkValue = "";
   let range: Range | null = null;
   let proposalRange: { from: Anchor; to: Anchor } | null = null;
   const plain = (): void => {
     proposalRange = null;
     field.hidden = true;
     refusal.hidden = true;
-    for (const item of [bold, italic, link, rule, ask, suggest]) item.hidden = false;
+    for (const item of [rule, ask, suggest]) item.hidden = false;
   };
 
   const hide = (): boolean => {
@@ -107,6 +109,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     bar.hidden = true;
     plain();
     range = null;
+    linkOpen = false;
     return true;
   };
 
@@ -122,13 +125,50 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     place();
   };
 
-  bold.addEventListener("click", command((editor) => editor.bold()));
-  italic.addEventListener("click", command((editor) => editor.italic()));
-  link.addEventListener("click", command((editor) => {
-    const url = win.prompt("Link to:")?.trim();
-    if (url === undefined) return;
-    editor.link(url === "" ? null : url);
-  }));
+  const restoreSelection = (): void => {
+    const selection = win.getSelection();
+    if (range === null || selection === null) return;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+  const format = (run: (editor: Editor) => void) => command((editor) => {
+    restoreSelection();
+    run(editor);
+  });
+  const closeLink = (): void => { linkOpen = false; restoreSelection(); place(); };
+  // The shared view owns every formatting control. This page retains its anchored proposal
+  // field and Escape handshake; it does not attach a second selection/positioning lifecycle.
+  const actionSlot = h("div", { className: "zoom-float-action-slot", ref: (node: HTMLDivElement | null) => {
+    if (node !== null) node.append(actions);
+  } });
+  const paint = (): void => {
+    render(h(FloatingToolbar, {
+      open: true, linkOpen, linkValue, linkPreview: false, linkHref: null,
+      placement: { left: 0, top: 0, side: "above" },
+      features: DOCUMENT_FEATURES, active: opts.editor()?.activeMarks() ?? {},
+      actionsOnly: proposalRange !== null,
+      onFormat: (type) => format(editor => editor.setBlockType(type))(),
+      onTodoList: format(editor => editor.todoList()),
+      onList: format(editor => editor.toggleList()),
+      onOrderedList: format(editor => orderedList(editor, opts.alloc)),
+      onDetails: format(editor => editor.details()),
+      onBold: format(editor => editor.bold()),
+      onItalic: format(editor => editor.italic()),
+      onUnderline: format(editor => editor.underline()),
+      onStrikethrough: format(editor => editor.strikethrough()),
+      onInlineCode: format(editor => editor.code()),
+      onComment: () => ask.click(),
+      onOpenLink: () => {
+        linkValue = String(opts.editor()?.activeMarks().link ?? "");
+        linkOpen = true;
+        place();
+      },
+      onCloseLink: closeLink,
+      onLinkValue: value => { linkValue = value; },
+      onApplyLink: () => { format(editor => editor.link(linkValue.trim() || null))(); closeLink(); },
+      onRemoveLink: () => { format(editor => editor.link(null))(); closeLink(); },
+    }, actionSlot), bar);
+  };
 
   /*
    * ASK MINTS THE THREAD ITSELF.
@@ -166,7 +206,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     if (!editor || !at || at.from === at.to) return;
     proposalRange = { from: anchorAt(editor.doc, at.from, "before"), to: anchorAt(editor.doc, at.to, "after") };
     field.value = materialize(editor.doc).slice(at.from, at.to);
-    for (const item of [bold, italic, link, rule, ask, suggest]) item.hidden = true;
+    for (const item of [rule, ask, suggest]) item.hidden = true;
     field.hidden = false;
     field.focus();
     field.select();
@@ -199,14 +239,14 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     const selection = win.getSelection();
     const composing = editor?.isComposing() === true;
     const collapsed = selection === null || selection.rangeCount === 0 || selection.isCollapsed;
-    const live = proposalRange !== null ? range : collapsed ? null : selection.getRangeAt(0);
+    const live = proposalRange !== null || linkOpen ? range : collapsed ? null : selection.getRangeAt(0);
     // Measured from the live Range every time rather than cached: the text can reflow under the
     // float (a peer's edit arriving, a resize) and a stale rect points at where the passage used
     // to be. A range with no box is also the signal that the text is gone or hidden -- the same
     // test `floating-toolbar.tsx`'s `liveAnchor` makes before it hides.
     const rect = live?.getBoundingClientRect();
     if (!floatShouldShow({
-      collapsed: proposalRange === null && collapsed,
+      collapsed: proposalRange === null && !linkOpen && collapsed,
       insideEditor: live !== null && inside(editorHost, live.commonAncestorContainer),
       editable: editorHost.isContentEditable,
       composing,
@@ -217,6 +257,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     }
     range = live!.cloneRange();
     bar.hidden = false;
+    paint();
     const placement = placeToolbar(rect!, bar.getBoundingClientRect(), {
       width: win.innerWidth || 1024,
       height: win.innerHeight || 768,
@@ -254,9 +295,11 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
         selection.removeAllRanges();
         selection.addRange(range);
       }
+      place();
       event.preventDefault();
       return;
     }
+    if (linkOpen) { closeLink(); event.preventDefault(); return; }
     if (hide()) event.preventDefault();
   };
 
@@ -269,6 +312,20 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     if (!bar.contains(event.target as Node)) hide();
   };
 
+  const onMarkdownKeyDown = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || !editorHost.isContentEditable || editorHost.inert || editorHost.hidden) return;
+    try {
+      handleMarkdownKeydown(event, {
+        editor: () => opts.editor() ?? undefined,
+        alloc: opts.alloc,
+        composing: () => opts.editor()?.isComposing() === true,
+        features: DOCUMENT_FEATURES,
+      });
+    } catch (error) {
+      opts.onRefusal(error instanceof Error ? error.message : String(error));
+    }
+  };
+  editorHost.addEventListener("keydown", onMarkdownKeyDown);
   page.addEventListener("selectionchange", onSelectionChange);
   page.addEventListener("keydown", onKeyDown, true);
   page.addEventListener("pointerdown", onPointerDown, true);
@@ -288,6 +345,8 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       editorHost.removeEventListener("compositionend", place);
       win.removeEventListener("resize", place);
       win.removeEventListener("scroll", place, true);
+      editorHost.removeEventListener("keydown", onMarkdownKeyDown);
+      render(null, bar);
       bar.remove();
     },
   };

@@ -433,58 +433,21 @@ body[data-nav-motion] #zoom-frame { transition: margin-left var(--travel) var(--
 .zoom-float {
   position: fixed;
   z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  box-sizing: border-box;
-  padding: 6px 10px;
-  background: var(--paper-raised);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sheet);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 8%, transparent);
+  max-width: calc(100vw - 1rem);
 }
-
-.zoom-float[hidden] { display: none; }
-
-.zoom-float button {
+.zoom-float[hidden],
+.zoom-float .floating-toolbar-buttons[hidden] { display: none; }
+.zoom-float-actions { display: flex; align-items: center; gap: 10px; }
+.zoom-float-actions:has(.zoom-float-wording:not([hidden])) { flex-direction: column; align-items: stretch; }
+.zoom-float-actions button {
   background: none;
   border: 0;
-  padding: 0;
+  padding: 4px;
   cursor: pointer;
-  color: var(--ink);
   font: 12.5px/16px var(--font-talk);
 }
-
-.zoom-float button:focus-visible {
-  outline: 2px solid var(--action);
-  outline-offset: 2px;
-}
-
-/*
- * SCOPED WITH THE PARENT, and that is not decoration: `.zoom-float button` is (0,1,1) and a bare
- * `.zoom-float-bold` is (0,1,0), so the base rule's `font:` shorthand -- which resets weight and
- * style -- would win and B would render regular, I upright, Ask in ink. Caught by measuring the
- * running page, not by a unit test: jsdom resolves no cascade.
- */
-.zoom-float .zoom-float-bold { font-weight: 700; }
-
-.zoom-float .zoom-float-italic {
-  font-family: var(--font-document);
-  font-style: italic;
-}
-
-.zoom-float .zoom-float-link {
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-position: from-font;
-}
-
-.zoom-float-rule {
-  width: 1px;
-  height: 14px;
-  flex-shrink: 0;
-  background: var(--hairline);
-}
+.zoom-float-actions button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.zoom-float-rule { width: 1px; height: 14px; flex-shrink: 0; background: var(--hairline); }
 
 /* Ask names an act on the record, and wears identity for it. */
 .zoom-float .zoom-float-ask { color: var(--identity); }
@@ -1799,10 +1762,6 @@ select.zoom-suggestion-mark { width: 36px; }
   text-underline-offset: 0.2em;
 }
 
-.zoom-float:has(.zoom-float-wording:not([hidden])) {
-  flex-direction: column;
-  align-items: stretch;
-}
 .zoom-suggestion-refusal {
   max-width: 320px;
   margin: 6px 0 0;

@@ -282,7 +282,7 @@ test("with the real float mounted, one Escape closes it and does not change leve
   // ...and the float second, when the editor mounts.
   const float = mountSelectionFloat({
     editorHost,
-    editor: () => ({ isComposing: () => false }) as never,
+    editor: () => ({ isComposing: () => false, activeMarks: () => ({}) }) as never,
     alloc: { agent: "cc/zoom", alloc: () => ["1.x"] } as never,
     openConversation: () => {},
     onRefusal: () => {},

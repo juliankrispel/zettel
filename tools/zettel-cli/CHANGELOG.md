@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.115.0
+
+- The reading-page document selection uses the shared formatting toolbar with every document
+  mark and block control, alongside Ask and Suggest in the same float.
+- Document Markdown shortcuts now transform lists, tasks, quotes, headings and code blocks
+  through the shared input rules. The reply composer and classic page retain their existing tools.
+
 ## 0.114.0
 
 - The reading library orders records by observed activity, clips titles with full tooltips,

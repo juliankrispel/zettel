@@ -1,20 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import { createEditor } from "@zettel/editor";
-import { createAllocator, doc, marker, pid, text } from "@zettel/model";
+import { createAllocator, deserialize, serialize, doc, marker, pid, text } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { DOCUMENT_FEATURES } from "../../surfaces.ts";
 import { mountSelectionFloat } from "./select.ts";
 
 registerCommentIsland();
 const cleanups: (() => void)[] = [];
 afterEach(() => { cleanups.splice(0).forEach((fn) => fn()); document.body.replaceChildren(); vi.restoreAllMocks(); });
-const setup = () => {
+const setup = (prose = "old wording") => {
   const host = document.body.appendChild(document.createElement("div"));
   Object.defineProperty(host, "isContentEditable", { value: true });
   Range.prototype.getBoundingClientRect = () => new DOMRect(100, 100, 80, 20);
   const alloc = createAllocator("julian", 100);
-  const editor = createEditor({ doc: doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "old wording")), agent: alloc.agent, alloc }).mount(host);
+  const editor = createEditor({ doc: doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), prose)), agent: alloc.agent, alloc }).mount(host);
   const dispatch = vi.spyOn(editor, "dispatchRoot");
   const transactions = vi.fn();
   editor.onCommit(transactions);
@@ -28,9 +29,8 @@ const setup = () => {
 };
 const key = (node: Element, value: string) => node.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
 
-test("the fifth float item creates one proposal through dispatch and opens its conversation", () => {
+test("Suggest creates one proposal through dispatch and opens its conversation", () => {
   const { editor, dispatch, transactions, bar, float, openConversation } = setup();
-  expect([...bar.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["B", "I", "link", "Ask", "Suggest"]);
   bar.querySelector<HTMLButtonElement>('[aria-label="Suggest a wording"]')!.click();
   const field = bar.querySelector<HTMLTextAreaElement>("textarea")!;
   expect(field.value).toBe("old wording");
@@ -87,4 +87,84 @@ test("a selection in the inert aperture cannot reopen the editing float", () => 
   host.inert = true;
   document.dispatchEvent(new Event("selectionchange"));
   expect(float.isOpen()).toBe(false);
+});
+
+const blockLabels = {
+  heading: "Heading 1", "heading-2": "Heading 2", "heading-3": "Heading 3",
+  list: "Bulleted list", "ordered-list": "Numbered list", "todo-list": "Todo list",
+  blockquote: "Blockquote", "code-block": "Code block", details: "Collapse selection",
+};
+const markLabels = {
+  bold: "Bold", italic: "Italic", underline: "Underline", strikethrough: "Strikethrough",
+  code: "Inline code", link: "Edit link",
+};
+
+test("the document float offers exactly DOCUMENT_FEATURES plus Ask and Suggest", () => {
+  const { bar } = setup();
+  const expected = ["Paragraph", ...[...DOCUMENT_FEATURES.blocks].map(k => blockLabels[k]),
+    ...[...DOCUMENT_FEATURES.marks].map(k => markLabels[k]), "Ask about this passage", "Suggest a wording"];
+  expect([...bar.querySelectorAll("button")].map(b => b.getAttribute("aria-label")).sort()).toEqual(expected.sort());
+});
+
+test("a document selection has exactly one shared float", () => {
+  const { bar } = setup();
+  expect(document.querySelectorAll(".zoom-float")).toHaveLength(1);
+  expect(document.querySelectorAll('[role="toolbar"]')).toHaveLength(1);
+  expect(bar.querySelectorAll(".floating-toolbar")).toHaveLength(1);
+});
+
+test("Ask dispatches once, consumes the selection and opens its thread", () => {
+  const { editor, bar, dispatch, openConversation, float } = setup();
+  bar.querySelector<HTMLButtonElement>('[aria-label="Ask about this passage"]')!.click();
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(openConversation).toHaveBeenCalledWith(readThreads(editor.doc)[0]!.handle);
+  expect(window.getSelection()!.rangeCount).toBe(0);
+  expect(float.isOpen()).toBe(false);
+});
+
+test("Ask reports a refused write without navigation", () => {
+  const { bar, dispatch, onRefusal, openConversation } = setup();
+  dispatch.mockImplementation(() => { throw new Error("write refused"); });
+  bar.querySelector<HTMLButtonElement>('[aria-label="Ask about this passage"]')!.click();
+  expect(onRefusal).toHaveBeenCalledWith("write refused");
+  expect(openConversation).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["-", " ", "ul li"], ["1.", " ", "ol li"], [">", " ", "blockquote"],
+  ["#", " ", "h1"], ["##", " ", "h2"], ["###", " ", "h3"],
+  ["```", "Enter", "pre"], ["[ ]", " ", 'li:has(input[type="checkbox"])'],
+])("document Markdown %s transforms and survives serialization", (trigger, pressed, selector) => {
+  const { host, editor } = setup(trigger);
+  window.getSelection()!.collapseToEnd();
+  const event = new KeyboardEvent("keydown", { key: pressed, bubbles: true, cancelable: true });
+  host.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(host.querySelector(selector)).not.toBeNull();
+  editor.type("kept");
+  const reloadedHost = document.body.appendChild(document.createElement("div"));
+  const reloaded = createEditor({ doc: deserialize(serialize(editor.doc)) }).mount(reloadedHost);
+  cleanups.push(() => reloaded.destroy());
+  expect(reloadedHost.querySelector(selector)?.textContent).toContain("kept");
+});
+
+test("document formatting commands preserve the selected passage and report refusals", () => {
+  const { editor, bar, onRefusal } = setup();
+  bar.querySelector<HTMLButtonElement>('[aria-label="Underline"]')!.click();
+  expect(bar.querySelector('[aria-label="Underline"]')?.getAttribute("aria-pressed")).toBe("true");
+  vi.spyOn(editor, "strikethrough").mockImplementation(() => { throw new Error("format refused"); });
+  bar.querySelector<HTMLButtonElement>('[aria-label="Strikethrough"]')!.click();
+  expect(onRefusal).toHaveBeenCalledWith("format refused");
+});
+
+test("the document link form applies to its saved selection", async () => {
+  const { host, bar } = setup();
+  bar.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!.click();
+  const input = bar.querySelector<HTMLInputElement>("input")!;
+  input.focus();
+  window.getSelection()!.removeAllRanges();
+  input.value = "https://example.test/spec";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  bar.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  expect(host.querySelector('a[href="https://example.test/spec"]')?.textContent).toBe("old wording");
 });
