@@ -2887,7 +2887,9 @@ test("reading polish: computed book type, spacing, markers and one ground in eve
   await expect(page.locator("#zoom-page")).toHaveCSS("padding-bottom", "44px");
   expect(await editor.locator("li").evaluateAll(items => items.map(el =>
     getComputedStyle(el, "::marker").color === getComputedStyle(el).color))).toEqual([true, true]);
-  const span = editor.locator("[data-open-suggestion] [data-conversation]");
+  // The FIRST conversation span, the one inside the suggestion's block -- by position, not by the
+  // block's attribute, because the last step removes that attribute and must still find the span.
+  const span = editor.locator("[data-conversation]").first();
   for (const state of ["rest", "owed", "door", "aperture"]) {
     await span.evaluate((el, state) => {
       el.toggleAttribute("data-margin-owed", state === "owed");
