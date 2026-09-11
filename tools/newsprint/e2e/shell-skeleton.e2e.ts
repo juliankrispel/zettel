@@ -42,7 +42,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
     if (process.env.CI) {
       expect(bootDocReads).toBe(1);
       expect(shelfReads).toBe(1);
@@ -214,7 +214,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
       if (["fetch", "xhr", "eventsource"].includes(request.resourceType())) seatlessTraffic.push(request.url());
     });
     await page.goto(`${session.origin}/r/`);
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page.locator("#record-name")).toHaveText("r");
     await expect(page.locator("#boot-status")).toHaveText(
       "Reading as a seat is how Colophon works. Add ?as=<seat> to this URL.",

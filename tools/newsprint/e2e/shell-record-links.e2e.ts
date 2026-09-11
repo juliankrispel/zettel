@@ -36,7 +36,7 @@ test("the default shell follows, offers, completes, cites, and addresses passage
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
     await expect(page.locator(".record-link", { hasText: "[[other]]" })).toBeVisible();
     await expect(page.locator(".record-link-dangling", { hasText: "[[missing]]" })).toBeVisible();
     await page.screenshot({ path: "/private/tmp/shell-record-links-reading.png", fullPage: true });

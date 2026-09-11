@@ -27,7 +27,7 @@ const ready = async (page: Page, url: string): Promise<void> => {
   await page.goto(url);
   await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
   await expect
-    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+    .poll(() => page.locator("#editor").evaluate((el) => el instanceof HTMLElement && el.isContentEditable), { timeout: 15_000 })
     .toBe(true);
 };
 
@@ -732,7 +732,7 @@ test("at 900, the sidebar starts closed on a first visit, and a stored open choi
     await page.reload();
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect
-      .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+      .poll(() => page.locator("#editor").evaluate((el) => el instanceof HTMLElement && el.isContentEditable), { timeout: 15_000 })
       .toBe(true);
     await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
 
@@ -2737,6 +2737,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         return { rest, worst: Math.max(...samples.map(Math.abs)), last: samples[samples.length - 1] };
       });
       expect(drift.worst, `the crop stays on the head through the slide (rest gap ${drift.rest}px)`).toBeLessThan(2);
+      if (drift.last === undefined) throw new Error("No sidebar motion samples collected");
       expect(Math.abs(drift.last)).toBeLessThan(1);
       quiet.assertQuiet();
     } finally { await session.stop(); }
@@ -2854,7 +2855,8 @@ test("staff legacy note replies each retain their one-edit group; bad attachment
     const answer = staffThreads(session).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
     const other = comment(session, block, "A different conversation");
     const args = { handle: block, text: "Different wording.", thread, attach: answer, seat: "archivist/claude" };
-    for (const extra of [{ attach: "reply=99999.Y2MvYm90" }, { thread: other }, { seat: session.seat }, { note: "a note" }, { replyTo: answer }]) {
+    const badAttachments: Record<string, string>[] = [{ attach: "reply=99999.Y2MvYm90" }, { thread: other }, { seat: session.seat }, { note: "a note" }, { replyTo: answer }];
+    for (const extra of badAttachments) {
       const before = txnNames(session.rec);
       await expect(staffTool(session, "zettel_suggest", { ...args, ...extra })).rejects.toThrow();
       expect(txnNames(session.rec)).toEqual(before);

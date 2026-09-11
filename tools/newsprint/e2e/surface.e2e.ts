@@ -27,7 +27,7 @@ const startSession = (): Promise<Session> => start({ prefix: "newsprint-e2e-", s
 
 /** Counters installed before any page script runs, so nothing the surface does escapes them. */
 interface PostMeter { posts: number; inflight: number; maxInflight: number }
-const meterPosts = (page: Page): Promise<void> =>
+const meterPosts = (page: Page) =>
   page.addInitScript(() => {
     const w = window as unknown as { fetch: typeof fetch; __meter: PostMeter };
     w.__meter = { posts: 0, inflight: 0, maxInflight: 0 };
@@ -246,7 +246,7 @@ test("with the bundle blocked, the surface refuses input instead of pretending",
 
     // The browser's own answer, which is the one that decides whether keystrokes land.
     expect(
-      await editor.evaluate((el) => el.isContentEditable),
+      await editor.evaluate((el) => el instanceof HTMLElement && el.isContentEditable),
       "the editor is editable with no editor behind it — every keystroke is lost on refresh",
     ).toBe(false);
 
@@ -274,7 +274,7 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
     await page.goto(s.url);
     await waitUntilReady(page);
     await expect
-      .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+      .poll(() => page.locator("#editor").evaluate((el) => el instanceof HTMLElement && el.isContentEditable), { timeout: 15_000 })
       .toBe(true);
     await expect(page.locator("#booting")).toBeAttached();
     await expect(page.locator("#booting")).toBeHidden();

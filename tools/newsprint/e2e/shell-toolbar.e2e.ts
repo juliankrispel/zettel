@@ -29,7 +29,7 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
 
     const words = "toolbar target";
     await page.locator("#editor").click();
@@ -146,7 +146,7 @@ test("the shell toolbar keeps Comment absent when no margin is mounted", async (
     });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element instanceof HTMLElement && element.isContentEditable)).toBe(true);
     await page.locator("#editor").click();
     await page.keyboard.type("no margin target");
     await selectText(page, "margin target");

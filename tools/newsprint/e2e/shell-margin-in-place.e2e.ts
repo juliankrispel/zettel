@@ -30,7 +30,7 @@ const styles = (node: Locator, properties: string[], pseudo?: string) => node.ev
 
 const y = (node: Locator): Promise<number> => node.evaluate((node) => node.getBoundingClientRect().top + scrollY);
 
-const watchMotion = (page: Page): Promise<void> => page.addInitScript(() => {
+const watchMotion = (page: Page) => page.addInitScript(() => {
   const animate = Element.prototype.animate;
   const win = window as typeof window & { __marginMotion: { key: string | null; duration: number }[] };
   win.__marginMotion = [];

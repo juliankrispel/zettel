@@ -73,7 +73,7 @@ const newTxn = async (record: string, before: ReadonlySet<string>): Promise<stri
 const doorOf = (record: string, name: string): unknown =>
   (JSON.parse(readFileSync(join(record, "txns", name), "utf8")) as { meta?: { door?: unknown } }).meta?.door;
 
-const watchMotion = (page: Page): Promise<void> => page.addInitScript(() => {
+const watchMotion = (page: Page) => page.addInitScript(() => {
   const animate = Element.prototype.animate;
   const win = window as typeof window & { __suggestionMotion: number[] };
   win.__suggestionMotion = [];
