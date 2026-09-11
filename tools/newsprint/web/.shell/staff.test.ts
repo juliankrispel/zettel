@@ -312,3 +312,19 @@ test("staff sources stay inside the read-only and token fences", () => {
   expect(css.match(/line-height:\s*([^;]+)/g) ?? []).toSatisfy((rows: string[]) => rows.every((row) => row.includes("var(--leading-")));
   expect(css.match(/border-radius:\s*([^;]+)/g) ?? []).toSatisfy((rows: string[]) => rows.every((row) => row.includes("var(--radius-")));
 });
+
+
+test("polish: independent Staff returns to the originating zoom record and seat", () => {
+  const stop = mountStaff({ location: { href: "http://127.0.0.1/.staff/staff.html?as=julian&view=zoom&record=notes%2Fr" },
+    fetcher: vi.fn(async () => new Response(JSON.stringify(snapshot))), every: vi.fn(), cancel: vi.fn() });
+  expect(document.querySelector<HTMLAnchorElement>("#staff-back")!.getAttribute("href")).toBe("/notes/r/zoom/?as=julian");
+  stop();
+});
+
+
+test.each(["//evil.example", "../outside", "notes/../outside", "notes\\outside"])("independent Staff refuses unsafe return record %s", record => {
+  const stop = mountStaff({ location: { href: `http://127.0.0.1/.staff/staff.html?as=julian&view=zoom&record=${encodeURIComponent(record)}` },
+    fetcher: vi.fn(async () => new Response(JSON.stringify(snapshot))), every: vi.fn(), cancel: vi.fn() });
+  expect(document.querySelector<HTMLAnchorElement>("#staff-back")!.getAttribute("href")).toBe("/?as=julian");
+  stop();
+});

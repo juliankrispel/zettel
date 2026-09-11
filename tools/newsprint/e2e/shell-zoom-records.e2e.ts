@@ -177,20 +177,46 @@ test("nested outline: live headings, levels, navigation and record expansion", a
     await expect(page.locator("#editor")).toContainText("Third level");
     await expect(page.locator('#zoom-sidebar [role="tab"], #zoom-sidebar [role="tablist"], #zoom-sidebar [role="tabpanel"]')).toHaveCount(0);
     const current = page.locator('.zoom-doc-entry:has(.zoom-doc-row[aria-current="page"])');
-    await expect(current.locator(".zoom-outline-row")).toHaveText(["§01 First record", "Second level", "Third level"]);
-    expect(await current.locator(".zoom-outline-row").evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset["level"]))).toEqual(["1", "2", "3"]);
+    await expect(current.locator(".zoom-outline-row")).toHaveText(["Second level", "Third level"]);
+    expect(await current.locator(".zoom-outline-row").evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset["level"]))).toEqual(["2", "3"]);
     const indents = await current.locator(".zoom-outline-row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().x + parseFloat(getComputedStyle(r).paddingLeft)));
     expect(indents[1]!).toBeGreaterThan(indents[0]!);
-    expect(indents[2]!).toBeGreaterThan(indents[1]!);
+
     await expect(page.locator('.zoom-doc-entry:not(:has([aria-current="page"])) .zoom-outline-row')).toHaveCount(0);
     const added = zettel(["--agent", session.seat, "append", session.rec, "## Live section"], session.home);
     expect(added.status, added.stderr || added.stdout).toBe(0);
-    await expect(current.locator(".zoom-outline-row")).toHaveText(["§01 First record", "Second level", "Third level", "Live section"]);
+    await expect(current.locator(".zoom-outline-row")).toHaveText(["Second level", "Third level", "Live section"]);
     await current.locator(".zoom-outline-row", { hasText: "Live section" }).click();
     await expect(page.locator("#editor h2", { hasText: "Live section" })).toBeInViewport();
     await page.locator(".zoom-doc-row", { hasText: "Other record" }).click();
     await expect(current.locator(".zoom-doc-row")).toHaveText("Other record");
-    await expect(current.locator(".zoom-outline-row")).toHaveText(["§01 Other record", "Other section"]);
+    await expect(current.locator(".zoom-outline-row")).toHaveText(["Other section"]);
     await expect(page.locator('.zoom-doc-entry:not(:has([aria-current="page"])) .zoom-outline-row')).toHaveCount(0);
+  } finally { await session.stop(); }
+});
+
+
+test("reading polish: activity order, clipped title tooltip and distinct duplicate records", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-library-polish-", seat: "agent" });
+  try {
+    const title = "A title long enough to overflow the library column with room to spare";
+    await page.route(`${session.origin}/`, route => route.fulfill({ json: [
+      { name: "z-old", title: "Older", path: "/r/old.zettel", root: "/r", active: "2026-09-01T00:00:00Z" },
+      { name: "r", title, path: session.rec, root: session.home, active: "2026-09-11T00:00:00Z" },
+      { name: "s-duplicate", title, path: "/r/duplicate.zettel", root: "/r", active: null },
+    ] }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${session.origin}/r/zoom/?as=${session.seat}`);
+    const rows = page.locator(".zoom-doc-row");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.locator(".zoom-doc-title")).toHaveText([title, "Older", title]);
+    const first = rows.first().locator(".zoom-doc-title");
+    await expect(first).toHaveAttribute("title", title);
+    await expect(first).toHaveCSS("white-space", "nowrap");
+    await expect(first).toHaveCSS("text-overflow", "ellipsis");
+    expect(await first.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(rows.last().locator(".zoom-doc-source")).toHaveText("s-duplicate");
+    expect(await rows.last().locator(".zoom-doc-source").evaluate(el => getComputedStyle(el).color))
+      .not.toBe(await rows.last().locator(".zoom-doc-title").evaluate(el => getComputedStyle(el).color));
   } finally { await session.stop(); }
 });

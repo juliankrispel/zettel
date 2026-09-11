@@ -191,3 +191,29 @@ head quote line, the owed exit row from cc/thread-exit, mono seat labels in turn
 - **Glosses** (the retired reader-facing register, first-principles 011) may be where an
   understanding exchange ends up for readers. Parked.
 - **Reactions** as a zero-word acknowledgement. Held until a real case demands it.
+
+## Amendments after this rewrite — owner rulings, 2026-09-10 and 2026-09-11
+
+These post-date the prose above and supersede it where they disagree.
+
+**Record-first breadcrumb (Julian, 2026-09-10, built in 0.111.0).** §3's crumb is not
+"Library › Title": it starts at the record's name. The sidebar is the library, and since 0.109.0
+the front door opens the last record read, so a "Library" segment led back to where the reader
+already was. Record navigation lives in the sidebar, with the current record's live H1–H3 outline
+nested beneath it rather than in a second tab; the sidebar's travel transition and its reduced
+motion behaviour are ruled in the dated amendment to `2026-09-07-reading-sidebar-design.md`.
+
+**A pending suggestion reads as the record's own text (Julian, 2026-09-11, built in 0.113.0).**
+§3's "struck old / underlined new in place" and §5's in-place quoted diff are superseded. In the
+document a pending suggestion shows NOTHING woven into the sentence: proposed insertions are
+hidden, wording proposed for removal reads plain, and the block carries one quiet margin mark
+(a count when several); the mark opens that suggestion's Accept/Reject. On the decision itself the
+change is a WORD diff — only the changed words marked — and, when more than half the words change,
+clean labelled "Before" and "After" paragraphs instead of a wall of strike-through. Suggestions are
+minted word-aligned since 0.110.0, so even older character-level ones read this way.
+
+**One ground per passage (Julian, 2026-09-11, built in 0.114.0).** A passage that carries a
+pending suggestion shows the suggestion's dress, and its conversation mark reduces to the dotted
+underline. Inside any block with an open suggestion, conversation washes (including owed and
+open-door states) reduce to a dotted underline; the door still opens the conversation. Once no
+open suggestion remains in the block, its normal ground returns.

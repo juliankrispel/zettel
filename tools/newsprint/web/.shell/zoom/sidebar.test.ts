@@ -120,16 +120,17 @@ test("the outline re-derives from the editor rather than snapshotting it", async
 });
 
 test("the foot carries the theme control, the seat and Staff", async () => {
-  const { host } = setup();
+  const { host, bar } = setup();
+  bar.setRecord("notes/r");
   await Promise.resolve();
   expect(host.querySelector("#theme-control-host")).not.toBeNull();
   expect(host.querySelector(".zoom-seat")!.textContent).toContain("julian");
   const staff = host.querySelector<HTMLAnchorElement>(".zoom-staff")!;
   // THE RESOLVED URL, NOT THE ATTRIBUTE. This page is served at `/<record>/zoom/`, so the
-  // attribute alone cannot tell a `./staff.html` (which 404s there) from a `../staff.html` (which
-  // reaches the real door) -- only resolving it against the page's own URL can.
+  // the resolved address must live outside the record, while retaining its return address.
   const resolved = new URL(staff.getAttribute("href")!, "https://x.test/r/zoom/?as=julian");
-  expect(resolved.pathname).toBe("/r/staff.html");
+  expect(resolved.pathname).toBe("/.staff/staff.html");
+  expect(resolved.searchParams.get("record")).toBe("notes/r");
   // AND IT CARRIES THE SEAT. This assertion used to be `toBe("../staff.html")` -- which pinned the
   // bug: the staff page reads the staff AS a seat, and without `?as=` every click on Staff from this
   // page landed on "Staff unavailable". The classic shelf always carried it (shelf.test.ts pins
@@ -215,4 +216,16 @@ test("activating an outline row scrolls its heading into view, and opens no docu
   host.querySelector<HTMLButtonElement>(".zoom-outline-row")!.click();
   expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
   expect(opened).toEqual([]);
+});
+
+
+test("polish: only the title-matching H1 is omitted, including after a live repaint", async () => {
+  const { bar, host } = setup();
+  document.getElementById("editor")!.innerHTML = '<h1 data-z="title">  MARGIN </h1><h1 data-z="other">Other</h1><h2 data-z="h2">margin</h2>';
+  bar.setRecord("margin");
+  await flush();
+  expect([...host.querySelectorAll(".zoom-outline-row")].map(r => r.textContent)).toEqual(["§02 Other", "margin"]);
+  document.querySelector('[data-z="title"]')!.textContent = "Different";
+  bar.render();
+  expect(host.querySelectorAll(".zoom-outline-row")).toHaveLength(3);
 });

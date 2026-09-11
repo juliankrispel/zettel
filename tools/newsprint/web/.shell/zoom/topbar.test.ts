@@ -160,9 +160,9 @@ test("the dot's sentence is its accessible name and title, and is never printed"
   bar.render(model({ owed: { count: 1, first: "42.YWdlbnQ" } }));
   const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
 
-  expect(owedSentence(1)).toBe("1 waiting on you");
-  expect(dot.getAttribute("aria-label")).toBe("1 waiting on you");
-  expect(dot.title).toBe("1 waiting on you");
+  expect(owedSentence(1)).toBe("1 waiting on you · Open the first waiting conversation");
+  expect(dot.getAttribute("aria-label")).toBe("1 waiting on you · Open the first waiting conversation");
+  expect(dot.title).toBe("1 waiting on you · Open the first waiting conversation");
   expect(dot.textContent).toBe("");
 });
 

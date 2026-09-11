@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { startSession, txnNames, zettel, type Session } from "./harness.ts";
 
@@ -2299,7 +2300,8 @@ test("Staff opens from the reading page with the reader's seat, and its way back
     await zoomReady(page, session);
     if (!await page.locator("#zoom-sidebar").isVisible()) await page.locator("#zoom-nav-toggle").click();
     await page.locator(".zoom-staff").click();
-    await expect(page).toHaveURL(/\/staff\.html\?/);
+    await expect(page).toHaveURL(/\/\.staff\/staff\.html\?/);
+    expect(new URL(page.url()).searchParams.get("record")).toBe("r");
     await expect(page.locator("body"), "the page reads the staff rather than refusing").not.toContainText("Staff unavailable");
     // Mixed case in the DOM; the capitals are CSS (`text-transform`), which toContainText does not see.
     await expect(page.locator("body")).toContainText("The people behind the records");
@@ -2853,4 +2855,61 @@ test("staff legacy note replies each retain their one-edit group; bad attachment
     expect(txnNames(session.rec)).toEqual(before);
     quiet.assertQuiet();
   } finally { await session.stop(); }
+});
+
+
+test("reading polish: computed book type, spacing, markers and one ground in every door state", async ({ page }) => {
+  const styles = ["tokens.css", "document.css", "zoom.css"].map(file =>
+    readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.setContent(`<style>${styles}</style><main id="zoom-page"><div id="editor">
+    <h1>Insulin</h1><p>Body</p><h2>Regulation</h2><h3>Detail</h3><p>Next block</p>
+    <ul><li>Bullet</li></ul><ol><li>Number</li></ol>
+    <p data-open-suggestion><span class="zthread" data-conversation>Discussed old wording</span></p>
+    <p><span class="zthread" data-conversation>Ordinary conversation</span></p>
+    </div><div id="zoom-conversation">Conversation</div></main>
+    <button class="zoom-state-dot" aria-label="Waiting"></button>`);
+  const editor = page.locator("#editor");
+  for (const [tag, size, leading, weight] of [
+    ["h1", "26px", "32px", "600"], ["h2", "19px", "26px", "600"],
+    ["h3", "17px", "26px", "600"], ["p", "17px", "27.54px", "400"],
+  ]) {
+    const el = editor.locator(tag!).first();
+    await expect(el).toHaveCSS("font-size", size!);
+    await expect(el).toHaveCSS("line-height", leading!);
+    await expect(el).toHaveCSS("font-weight", weight!);
+    await expect(el).toHaveCSS("font-family", /Literata/);
+    await expect(el).toHaveCSS("color", "rgb(26, 23, 18)");
+  }
+  await expect(editor.locator("p").first()).toHaveCSS("margin-top", "18px");
+  await expect(editor.locator("h2")).toHaveCSS("margin-top", "24px");
+  await expect(page.locator("#zoom-page")).toHaveCSS("padding-top", "36px");
+  await expect(page.locator("#zoom-page")).toHaveCSS("padding-bottom", "44px");
+  expect(await editor.locator("li").evaluateAll(items => items.map(el =>
+    getComputedStyle(el, "::marker").color === getComputedStyle(el).color))).toEqual([true, true]);
+  // The FIRST conversation span, the one inside the suggestion's block -- by position, not by the
+  // block's attribute, because the last step removes that attribute and must still find the span.
+  const span = editor.locator("[data-conversation]").first();
+  for (const state of ["rest", "owed", "door", "aperture"]) {
+    await span.evaluate((el, state) => {
+      el.toggleAttribute("data-margin-owed", state === "owed");
+      el.toggleAttribute("data-door-open", state === "door" || state === "aperture");
+      document.getElementById("editor")!.toggleAttribute("data-aperture", state === "aperture");
+    }, state);
+    await expect(span).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(span).toHaveCSS("text-decoration-line", "underline");
+    await expect(span).toHaveCSS("text-decoration-style", "dotted");
+  }
+  await span.evaluate(el => {
+    document.getElementById("editor")!.removeAttribute("data-aperture");
+    el.parentElement!.removeAttribute("data-open-suggestion");
+  });
+  await expect(span).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const dot = page.locator(".zoom-state-dot");
+  await expect(dot).toHaveCSS("cursor", "pointer");
+  await dot.hover();
+  await expect(dot).toHaveCSS("outline-style", "solid");
+  await page.mouse.move(500, 500);
+  await dot.focus();
+  await expect(dot).toHaveCSS("outline-style", "solid");
 });
