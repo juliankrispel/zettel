@@ -107,7 +107,7 @@ test("a losing Accept surfaces the holder's refusal and writes no transaction", 
 });
 
 
-test("the spine's second level opens on focus, hover and tap, then routes from its sentence", () => {
+test("the spine's second level previews on focus and hover, and one press opens the conversation", () => {
   const { editorHost, go, suggestion } = setup();
   const mark = document.querySelector<HTMLElement>(".zoom-suggestion-mark")!;
   const trigger = mark.querySelector<HTMLButtonElement>(".zoom-suggestion-trigger")!;
@@ -125,11 +125,14 @@ test("the spine's second level opens on focus, hover and tap, then routes from i
   expect(sheet.hidden).toBe(false);
   mark.dispatchEvent(new Event("pointerleave"));
   expect(sheet.hidden).toBe(true);
-  trigger.click();
-  expect(sheet.hidden).toBe(false);
-  expect(go).not.toHaveBeenCalled();
+  // ONE PRESS GOES (0.130.1). The sentence is a preview, not a gate: hover and focus reveal it,
+  // and pressing the mark goes where it would have sent you. The sentence stays pressable — it is
+  // the only door when a block carries several proposals and the press cannot choose.
   link.focus();
   expect(document.activeElement).toBe(link);
+  trigger.click();
+  expect(go).toHaveBeenCalledWith({ kind: "conversation", handle: suggestion.handle });
+  go.mockClear();
   link.click();
   expect(go).toHaveBeenCalledWith({ kind: "conversation", handle: suggestion.handle });
 });
