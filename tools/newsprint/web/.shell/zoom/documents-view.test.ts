@@ -91,7 +91,9 @@ test("only the current record contains an outline; moving it preserves record do
     renderDocuments(host, rows, (name) => records.push(name), outline);
     const entries = [...host.querySelectorAll(".zoom-doc-entry")];
     expect(entries).toHaveLength(2);
-    const expanded = host.querySelector('.zoom-doc-row[aria-current="page"]')!.parentElement!;
+    // The row sits in its own line inside the entry, so the outline is the ENTRY's child rather
+    // than the row's sibling — a record's headings belong under the record, not beside its title.
+    const expanded = host.querySelector('.zoom-doc-row[aria-current="page"]')!.closest(".zoom-doc-entry")!;
     expect(expanded.querySelector("nav")?.getAttribute("aria-label")).toBe(`Outline for ${current}`);
     expect(expanded.querySelectorAll(".zoom-outline-row")).toHaveLength(1);
     expect(entries.filter((entry) => entry !== expanded).every((entry) => !entry.querySelector(".zoom-outline-row"))).toBe(true);

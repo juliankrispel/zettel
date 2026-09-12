@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.130.2 — 2026-09-12
+
+- A suggestion's preview sentence hangs in the margin beside the spine instead of opening over the
+  paragraph it is about — you were being asked to decide about words it was covering. Where there
+  is no margin to hang in (a narrow window) it drops below the block instead.
+- It reads as marginalia rather than a dialog: in the margin it wears no card and no border, set
+  small and muted. The card returns only in the below-the-block fallback, where it really is
+  sitting over prose.
+- The preview waits a moment before a hovering pointer opens it, and abandons the wait the moment
+  the pointer leaves — a 2px target is easy to cross on the way somewhere else. Focus never waits.
+- The sidebar's current record lays its outline out under the title again, not beside it. A flex
+  row added for the archive act had been inherited by the outline.
+
 ## 0.130.1 — 2026-09-12
 
 - Pressing a suggestion's mark opens its conversation. The sentence beside it is a preview shown

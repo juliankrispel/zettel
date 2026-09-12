@@ -93,7 +93,14 @@ export const renderDocuments = (
     button.addEventListener("click", () => onOpen(row.name));
     const entry = page.createElement("div");
     entry.className = "zoom-doc-entry";
-    entry.append(button);
+    // THE ROW AND ITS ACT ARE ONE LINE; THE ENTRY IS A COLUMN. The current record's entry also
+    // carries its outline BELOW the row, so making the entry itself a flex row laid the outline
+    // out beside the title -- a record's headings marching sideways down the pane, pushing every
+    // other record off the bottom. Measured in the running app, 2026-09-12.
+    const head = page.createElement("div");
+    head.className = "zoom-doc-head";
+    head.append(button);
+    entry.append(head);
     // THE ACT SITS BESIDE THE ROW, NEVER INSIDE IT. The row is a button; a second button within
     // it would be interactive inside interactive, which no screen reader and no keyboard reads
     // the way it looks. One word, muted at rest, and no confirm: archiving is reversible, this
@@ -105,7 +112,7 @@ export const renderDocuments = (
       act.textContent = "archive";
       act.setAttribute("aria-label", `Archive ${row.title}`);
       act.addEventListener("click", () => archive.onArchive(row.name, true));
-      entry.append(act);
+      head.append(act);
     }
     if (row.current && outline !== undefined) {
       const nested = page.createElement("nav");

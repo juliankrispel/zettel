@@ -29,9 +29,14 @@ export const mountSuggestionMarks = (
       control.hidden = editor.hidden || editor.hasAttribute("data-aperture") || rect.height === 0;
       if (control.hidden) close(control);
       // All block kinds share the reading column's gutter, including indented list items.
-      control.style.left = `${editor.getBoundingClientRect().left - 26}px`;
+      const gutter = editor.getBoundingClientRect().left - 26;
+      control.style.left = `${gutter}px`;
       control.style.top = `${rect.top}px`;
       control.style.height = `${rect.height}px`;
+      // ROOM FOR THE SENTENCE, measured rather than assumed: it hangs left into the gutter, and
+      // a window with no gutter to hang in gets it below the block instead.
+      if (gutter >= 240) control.removeAttribute("data-below");
+      else control.setAttribute("data-below", "");
     }
   };
   const refresh = () => {
@@ -84,7 +89,15 @@ export const mountSuggestionMarks = (
         });
         trigger.setAttribute("aria-label", rows.length === 1 ? links[0]!.textContent! : `${rows.length} suggested edits`);
       };
+      // A 2px TARGET IS EASY TO CROSS BY ACCIDENT, so the pointer waits before the sentence
+      // appears and the wait is abandoned the moment the pointer leaves. Focus never waits: a
+      // keyboard reader arrived here on purpose. Milliseconds live here rather than in the
+      // stylesheet — zoom.css may spend only the ruled duration tokens.
+      const HOVER_WAIT_MS = 160;
+      let waiting: ReturnType<typeof setTimeout> | undefined;
+      const stopWaiting = () => { if (waiting !== undefined) { clearTimeout(waiting); waiting = undefined; } };
       const show = () => {
+        stopWaiting();
         for (const mark of marks) if (mark.control !== control) close(mark.control);
         label();
         sheet.hidden = false;
@@ -104,9 +117,15 @@ export const mountSuggestionMarks = (
         const only = rows[0]!;
         go({ kind: "conversation", handle: only.proposal!.conversation?.thread ?? only.handle });
       };
-      control.addEventListener("pointerenter", show);
+      control.addEventListener("pointerenter", () => {
+        stopWaiting();
+        waiting = setTimeout(show, HOVER_WAIT_MS);
+      });
       control.addEventListener("focusin", show);
-      control.addEventListener("pointerleave", () => { if (!control.contains(page.activeElement)) close(control); });
+      control.addEventListener("pointerleave", () => {
+        stopWaiting();
+        if (!control.contains(page.activeElement)) close(control);
+      });
       control.addEventListener("focusout", event => { if (!control.contains(event.relatedTarget as Node | null)) close(control); });
       control.onkeydown = event => {
         if (event.key === "Escape") { event.stopPropagation(); trigger.focus(); close(control); }

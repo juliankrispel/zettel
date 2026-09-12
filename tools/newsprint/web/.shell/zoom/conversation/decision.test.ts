@@ -121,10 +121,24 @@ test("the spine's second level previews on focus and hover, and one press opens 
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   trigger.blur();
   expect(sheet.hidden).toBe(true);
-  mark.dispatchEvent(new Event("pointerenter"));
-  expect(sheet.hidden).toBe(false);
-  mark.dispatchEvent(new Event("pointerleave"));
-  expect(sheet.hidden).toBe(true);
+  // FOCUS ARRIVES ON PURPOSE AND THE POINTER DOES NOT, so hover waits and focus does not. A 2px
+  // target is easy to cross on the way somewhere else; the wait is what stops the sentence
+  // flickering at a reader who never asked for it.
+  vi.useFakeTimers();
+  try {
+    mark.dispatchEvent(new Event("pointerenter"));
+    expect(sheet.hidden).toBe(true);
+    vi.advanceTimersByTime(200);
+    expect(sheet.hidden).toBe(false);
+    mark.dispatchEvent(new Event("pointerleave"));
+    expect(sheet.hidden).toBe(true);
+    // A POINTER THAT LEAVES BEFORE THE WAIT IS UP LEAVES NOTHING BEHIND — the abandoned wait
+    // must not fire later over a paragraph the reader has moved on from.
+    mark.dispatchEvent(new Event("pointerenter"));
+    mark.dispatchEvent(new Event("pointerleave"));
+    vi.advanceTimersByTime(200);
+    expect(sheet.hidden).toBe(true);
+  } finally { vi.useRealTimers(); }
   // ONE PRESS GOES (0.130.1). The sentence is a preview, not a gate: hover and focus reveal it,
   // and pressing the mark goes where it would have sent you. The sentence stays pressable — it is
   // the only door when a block carries several proposals and the press cannot choose.
