@@ -8,6 +8,7 @@ import {
   Client, classifyRecord, docDigest, loadDoc, parseAnyTxn, parseSealedBase, sealContent,
   sealedHalfOf, signSealedTxnFile, unsealBase, PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
+import { bodyReadings } from "../src/reading.ts";
 import { custodyHandlers, defaultHeldRoot } from "../src/custody.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { keyFor } from "../src/keystore.ts";
@@ -407,4 +408,19 @@ test("a DAMAGED sealed record still exports: the byte proof needs neither a key 
   const plainDest = join(tmp("custody-damaged-plain-dest-"), "thesis.zettel");
   assert.throws(() => custody.exportTo(dir, plainDest, { clear: true }), new RegExp(SEALED_WITHOUT_SALT));
   assert.ok(!existsSync(plainDest), "the refused export planted nothing");
+});
+
+for (const regime of ["unsigned", "clear", "sealed"] as const) test(`a ${regime} held birth carries an empty H1 in its founding transaction`, () => {
+  const home = tmp("custody-headline-");
+  const keysRoot = join(home, "keys");
+  const held = join(home, "held");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("headline", "julian", regime === "unsigned" ? { unsigned: true } : regime === "clear" ? { clear: true } : undefined);
+  const dir = join(held, "headline.zettel");
+  const reading = readRecord(dir, { keysRoot });
+  const blocks = bodyReadings(reading.doc);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0]!.blockType, "heading");
+  assert.equal(blocks[0]!.text, "");
+  assert.equal(readDir(dir).txns.length, 1, "the headline is born, not appended after creation");
 });

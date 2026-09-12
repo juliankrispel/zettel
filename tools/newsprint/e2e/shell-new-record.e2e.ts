@@ -1,6 +1,6 @@
-// MAKING A RECORD FROM THE READING PAGE, end to end: one press, a record on the shelf, and the
-// reading page already in it.
+// The directory is chosen before birth; the headline remains live content after it opens.
 import { expect, test, type Page } from "@playwright/test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { heldRootOf, startSession, zettel, type Session } from "./harness.ts";
 
@@ -10,36 +10,95 @@ const ready = async (page: Page, session: Session): Promise<void> => {
   await expect(page.locator(".zoom-doc-row").first()).toBeVisible({ timeout: 15_000 });
 };
 
-test("the pane makes a record, opens it, and names the next one around it", async ({ page }, info) => {
-  const session = await startSession({ prefix: "new-record-", seat: "agent" });
+const arrived = async (page: Page, name: string): Promise<void> => {
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/${name}/zoom/`);
+  await expect(page.locator("#zoom-page")).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.locator("#editor > h1")).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => {
+    const editor = document.getElementById("editor")!;
+    const selection = document.getSelection();
+    return document.activeElement === editor && selection?.isCollapsed === true
+      && editor.querySelector("h1")!.contains(selection.anchorNode);
+  })).toBe(true);
+};
+
+test("named birth opens its headline and the sidebar follows every keystroke and reload", async ({ page }, info) => {
+  const session = await startSession({ prefix: "new-record-title-", seat: "agent" });
   try {
     await ready(page, session);
-    // ONE PRESS. No dialog: a record's title is its first heading, so there is nothing to ask for.
     await page.locator(".zoom-doc-new").click();
-    await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/untitled\//);
-    await expect(page.locator(".zoom-doc-row", { hasText: "untitled" })).toHaveCount(1);
-    await page.screenshot({ path: info.outputPath("new-record.png") });
+    const field = page.getByRole("textbox", { name: "Record directory name" });
+    await expect(field).toBeFocused();
+    await field.fill("Field notes");
+    await field.press("Enter");
+    await arrived(page, "Field notes");
+    const dir = join(heldRootOf(session.home), "Field notes.zettel");
+    expect(existsSync(dir)).toBe(true);
+    await expect(page.locator("#editor > h1")).toHaveText("");
 
-    // A REAL HELD RECORD ON DISK, read by PATH: `read` takes a directory and never consults the
-    // shelf, so the name the pane opened is checked where custody actually put it.
-    await expect.poll(() => zettel(["read", join(heldRootOf(session.home), "untitled.zettel")], session.home).status).toBe(0);
+    // No locator polling after typing: the row must agree when the keystroke returns, before
+    // a commit flush or a shelf refetch could make an eventual assertion accidentally pass.
+    let title = "";
+    for (const character of "A living headline") {
+      await page.keyboard.type(character);
+      title += character;
+      expect(await page.locator('.zoom-doc-row[aria-current="page"] .zoom-doc-title').textContent()).toBe(title.trim());
+    }
+    expect(decodeURIComponent(new URL(page.url()).pathname)).toBe("/Field notes/zoom/");
+    await expect.poll(() => zettel(["read", dir], session.home).stdout).toContain("A living headline");
+    await page.reload();
+    await expect(page.locator("#editor > h1")).toHaveText("A living headline");
+    await expect(page.locator('.zoom-doc-row[aria-current="page"] .zoom-doc-title')).toHaveText("A living headline");
+    await page.screenshot({ path: info.outputPath("named-record-headline.png") });
 
-    // AND IT IS WRITABLE THE MOMENT IT OPENS — the point of the door.
-    await expect
-      .poll(() => page.locator("#editor").evaluate((el) => el instanceof HTMLElement && el.isContentEditable), { timeout: 15_000 })
-      .toBe(true);
+    await page.locator("#editor > h1").click();
+    await page.locator("#editor > h1").evaluate(heading => {
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      const selection = document.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.keyboard.press("Backspace");
+    await expect(page.locator("#editor > h1")).toHaveText("");
+    await expect(page.locator('.zoom-doc-row[aria-current="page"] .zoom-doc-title')).toHaveText("Field notes");
+  } finally { await session.stop(); }
+});
 
-    // THE NEXT ONE IS NAMED AROUND IT, not over it.
+test("Escape creates nothing, invalid names stay in place, and empty Enter keeps untitled naming", async ({ page }) => {
+  const session = await startSession({ prefix: "new-record-name-", seat: "agent" });
+  try {
+    await ready(page, session);
     await page.locator(".zoom-doc-new").click();
-    await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/untitled-2\//);
+    const field = page.getByRole("textbox", { name: "Record directory name" });
+    await field.fill("Abandoned");
+    await field.press("Escape");
+    await expect(page.locator(".zoom-doc-new")).toBeFocused();
+    expect(existsSync(join(heldRootOf(session.home), "Abandoned.zettel"))).toBe(false);
+    expect(new URL(page.url()).pathname).toMatch(/^\/r\//);
 
-    // ⌘P carries the same act, and calls it an action rather than a thing.
+    await page.locator(".zoom-doc-new").click();
+    for (const name of ["a/b", "r"]) {
+      await field.fill(name);
+      await field.press("Enter");
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(page.locator(".zoom-doc-name-error")).not.toBeEmpty();
+      expect(existsSync(join(heldRootOf(session.home), `${name}.zettel`))).toBe(false);
+    }
+    await field.fill("");
+    await field.press("Enter");
+    await arrived(page, "untitled");
+    await page.locator(".zoom-doc-new").click();
+    await field.press("Enter");
+    await arrived(page, "untitled-2");
+
+    // The finder spends the sidebar's same door, including when the pane was collapsed.
+    await page.locator("#zoom-nav-toggle").click();
     await page.keyboard.press("ControlOrMeta+p");
     await page.locator(".zoom-find-input").fill("new rec");
-    const act = page.locator(".zoom-find-row[data-kind='act']");
-    await expect(act).toHaveCount(1);
-    await expect(act.locator(".zoom-find-kind")).toHaveText("action");
     await page.keyboard.press("Enter");
-    await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/untitled-3\//);
+    await expect(field).toBeFocused();
+    await field.press("Enter");
+    await arrived(page, "untitled-3");
   } finally { await session.stop(); }
 });

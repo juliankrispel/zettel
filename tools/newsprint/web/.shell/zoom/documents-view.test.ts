@@ -200,14 +200,52 @@ test("the pane offers one act at the top, and only when it has somewhere to send
   const host = document.createElement("div");
   let asked = 0;
   renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
-    () => {}, undefined, undefined, () => { asked += 1; });
+    () => {}, undefined, undefined, async () => { asked += 1; return null; });
   const opener = host.querySelector<HTMLButtonElement>(".zoom-doc-new")!;
   expect(host.firstElementChild).toBe(opener);
   expect(opener.textContent).toBe("+ New record");
   opener.click();
+  expect(asked).toBe(0);
+  expect(host.firstElementChild?.tagName).toBe("FORM");
+  host.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   expect(asked).toBe(1);
 
   const without = document.createElement("div");
   renderDocuments(without, [{ name: "insulin", title: "Insulin", owed: false, current: false }], () => {});
   expect(without.querySelector(".zoom-doc-new")).toBeNull();
+});
+
+test("the name field keeps a draft through repaint, reports refusal, and Escape restores the button", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const asked: string[] = [];
+  const create = async (name: string) => { asked.push(name); return "Already on this shelf."; };
+  try {
+    renderDocuments(host, [], () => {}, undefined, undefined, create);
+    host.querySelector<HTMLButtonElement>(".zoom-doc-new")!.click();
+    const input = host.querySelector<HTMLInputElement>(".zoom-doc-name")!;
+    expect(document.activeElement).toBe(input);
+    input.value = "Notes";
+    input.setSelectionRange(2, 2);
+    renderDocuments(host, [], () => {}, undefined, undefined, create);
+    expect(host.querySelector("input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(2);
+    const composing = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, cancelable: true });
+    input.dispatchEvent(composing);
+    expect(composing.defaultPrevented).toBe(true);
+    expect(asked).toEqual([]);
+    const form = host.querySelector("form")!;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await Promise.resolve();
+    expect(asked).toEqual(["Notes"]);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Already on this shelf.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    input.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(host.querySelector("input")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector(".zoom-doc-new"));
+    expect(asked).toEqual(["Notes"]);
+  } finally { host.remove(); }
 });

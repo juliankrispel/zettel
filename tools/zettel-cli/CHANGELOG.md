@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.131.0 — 2026-09-13
+
+- `+ New record` becomes an inline directory-name field. Enter creates and opens that name,
+  Escape cancels, and an empty Enter chooses the next free `untitled` name. Paths and names
+  already on the shelf are refused beside the field.
+- Held records are born with an empty headline and open with the caret in it. The open record's
+  sidebar title follows its first H1 as it is typed, without renaming the directory.
+
 ## 0.130.2 — 2026-09-12
 
 - A suggestion's preview sentence hangs in the margin beside the spine instead of opening over the

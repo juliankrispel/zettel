@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
+import { doc as modelDoc, marker, pid, text } from "@zettel/model";
 import { mountSidebar } from "./sidebar.ts";
 import { SIDEBAR_KEY } from "./sidebar-state.ts";
 
@@ -231,4 +232,66 @@ for (const width of [1099, 1100, 1280]) test(`walk 14: first visit at window wid
   const { bar } = setup();
   expect(bar.isOpen()).toBe(width >= 1100);
   expect(localStorage.getItem(SIDEBAR_KEY)).toBeNull();
+});
+
+// The model supplies the title; DOM outline text and a stale shelf response cannot override it.
+test("the open row follows the first live H1, including clearing, and survives a shelf refresh", async () => {
+  let reading = modelDoc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "Body"));
+  const { bar, host } = setup({ document: () => reading });
+  bar.setRecord("margin");
+  await flush();
+  expect(bar.rows()[0]!.title).toBe("margin");
+  reading = modelDoc(marker(pid("julian", 0), "heading"), text(pid("julian", 1), "Live title"));
+  bar.render();
+  expect(host.querySelector('.zoom-doc-row[aria-current="page"] .zoom-doc-title')?.textContent).toBe("Live title");
+  expect(bar.rows()[0]!.title).toBe("Live title");
+  bar.setRecord("margin");
+  await flush();
+  expect(bar.rows()[0]!.title).toBe("Live title");
+  reading = modelDoc(marker(pid("julian", 0), "heading"));
+  bar.render();
+  expect(bar.rows()[0]!.title).toBe("margin");
+});
+
+test("named birth refuses paths and shelf collisions, while empty Enter chooses the free untitled name", async () => {
+  const names = ["margin", "untitled", "untitled-2", "archived"];
+  const births: string[] = [];
+  const net = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const { name } = JSON.parse(String(init.body)) as { name: string };
+      births.push(name);
+      names.push(name);
+      return new Response(JSON.stringify({ name }), { status: 201 });
+    }
+    const url = String(input);
+    if (url.endsWith("/")) return new Response(JSON.stringify(names.map(name => ({ name, path: `/r/${name}.zettel`, root: "/r" }))));
+    return new Response(JSON.stringify({ states: [], archived: [] }));
+  });
+  const { bar, host, opened } = setup({ fetch: net });
+  await flush();
+  bar.toggle();
+  bar.makeRecord();
+  expect(bar.isOpen()).toBe(true);
+  const input = host.querySelector<HTMLInputElement>(".zoom-doc-name")!;
+  const submit = async (value: string) => {
+    input.value = value;
+    input.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+  };
+  for (const name of ["a/b", "margin", "margin.zettel", "archived"]) {
+    await submit(name);
+    expect(host.querySelector('[role="alert"]')?.textContent).not.toBe("");
+    expect(births).toEqual([]);
+  }
+  await submit("");
+  expect(births).toEqual(["untitled-3"]);
+  expect(opened).toEqual(["untitled-3"]);
+  expect(host.querySelector(".zoom-doc-name")).toBeNull();
+  bar.makeRecord();
+  const named = host.querySelector<HTMLInputElement>(".zoom-doc-name")!;
+  named.value = "Field notes";
+  named.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await flush();
+  expect(births).toEqual(["untitled-3", "Field notes"]);
+  expect(opened).toEqual(births);
 });
