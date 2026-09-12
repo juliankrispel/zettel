@@ -90,7 +90,20 @@ export const mountSuggestionMarks = (
         sheet.hidden = false;
         trigger.setAttribute("aria-expanded", "true");
       };
-      trigger.onclick = show;
+      // ONE PRESS OPENS THE CONVERSATION (Julian, 2026-09-12: "I would expect that when I press
+      // the mark that the suggestion thread will come up"). The sentence is a PREVIEW, not a gate:
+      // it appears on hover and focus, and pressing the mark goes where the sentence would have
+      // sent you. Two presses to reach a decision was reading the board's "second level" as a
+      // step rather than as information.
+      //
+      // WITH SEVERAL PROPOSALS ON ONE BLOCK there is nothing to open yet -- a press cannot know
+      // which -- so the sheet earns its place and lists them. That is the only case where the mark
+      // reveals instead of going.
+      trigger.onclick = () => {
+        if (rows.length !== 1) { show(); return; }
+        const only = rows[0]!;
+        go({ kind: "conversation", handle: only.proposal!.conversation?.thread ?? only.handle });
+      };
       control.addEventListener("pointerenter", show);
       control.addEventListener("focusin", show);
       control.addEventListener("pointerleave", () => { if (!control.contains(page.activeElement)) close(control); });
@@ -115,10 +128,33 @@ export const mountSuggestionMarks = (
     attributeFilter: ["style", "hidden", "data-aperture", "data-aperture-subject"] });
   const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
   resize?.observe(editor);
+  // THE COLUMN CAN MOVE WITHOUT RESIZING, and the sidebar is how. The reading measure is fixed
+  // (`--measure-doc`) and centred, so closing the pane TRANSLATES the column without changing its
+  // width: a ResizeObserver on the editor never fires, the spine keeps the left it was given, and
+  // it lands in the middle of the prose. Observing the frame catches the mutation, and following
+  // it until it stops moving catches the 240ms slide -- one reposition at the start would place
+  // every spine where the column was about to leave.
+  const frame = page.getElementById("zoom-frame");
+  const follow = () => {
+    let last = Number.NaN;
+    const step = () => {
+      const now = editor.getBoundingClientRect().left;
+      position();
+      if (now === last) return;
+      last = now;
+      win.requestAnimationFrame(step);
+    };
+    win.requestAnimationFrame(step);
+  };
+  const nav = new MutationObserver(follow);
+  nav.observe(page.body, { attributes: true, attributeFilter: ["data-nav"] });
+  const frameResize = frame === null || typeof ResizeObserver === "undefined"
+    ? null : new ResizeObserver(position);
+  frameResize?.observe(frame!);
   win.addEventListener("scroll", position, true);
   win.addEventListener("resize", position);
   return { refresh, destroy: () => {
-    observer.disconnect(); resize?.disconnect();
+    observer.disconnect(); resize?.disconnect(); nav.disconnect(); frameResize?.disconnect();
     page.removeEventListener("pointerdown", outside);
     win.removeEventListener("scroll", position, true);
     win.removeEventListener("resize", position);
