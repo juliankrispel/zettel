@@ -5,10 +5,11 @@
 // real conversation grounds, and where a set of handles goes. The geometry it used to own -- the
 // door's hit box, `DOOR_HIT` and `doorHit` -- retired with the pseudo-element door; the door is a
 // real element now and is tested in `door.test.ts`.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { Client } from "@zettel/collaboration";
 import { createEditor } from "@zettel/editor";
-import { afterEach, expect, test } from "vitest";
-import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
+import { afterEach, expect, test, vi } from "vitest";
+import { apply, createAllocator, doc, marker, materialize, pid, serialize, text, type Doc } from "@zettel/model";
 import { buildComment, buildSuggestion, buildReject, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { decorationsFor } from "../../threads.ts";
@@ -194,5 +195,115 @@ test("polish: open suggestion block hook follows the proposal lifecycle and keep
     current = apply(current, buildReject(current, alloc.agent, alloc, suggestion.handle));
     marks.refresh();
     expect(host.querySelector("[data-open-suggestion]")).toBeNull();
+  } finally { marks.destroy(); editor.destroy(); }
+});
+
+// Text nodes that actually read: jsdom has no innerText/layout, but does resolve display:none.
+const proseText = (host: HTMLElement): string => {
+  const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  let out = "";
+  while (walk.nextNode()) {
+    let visible = true;
+    for (let el = walk.currentNode.parentElement; el && el !== host; el = el.parentElement) {
+      if (getComputedStyle(el).display === "none") visible = false;
+    }
+    if (visible) out += walk.currentNode.textContent;
+  }
+  return out;
+};
+
+for (const [original, proposed] of [
+  ["old wording", "new wording"],
+  ["old wording", "wording"],
+  ["old wording", ""],
+  ["old wording", "old extra wording"],
+  ["The old account describes nothing useful about how the pancreas keeps blood sugar level.",
+    "Entirely different wording explains everything clearly about how the pancreas holds blood sugar steady."],
+]) test(`pending prose is byte-identical and editable: ${proposed}`, () => {
+  const alloc = createAllocator("julian", 1000);
+  const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), original!));
+  const host = document.body.appendChild(document.createElement("div"));
+  host.id = "editor";
+  const style = document.body.appendChild(document.createElement("style"));
+  style.textContent = readFileSync("tools/newsprint/web/.shell/zoom.css", "utf8");
+  const editor = createEditor({ doc: base, agent: alloc.agent, alloc,
+    decorations: d => [...decorationsFor(d), ...suggestionDecorations(d)] }).mount(host);
+  const marks = mountSuggestionMarks(host, () => editor.doc, () => {});
+  try {
+    const before = proseText(host);
+    expect(before).toBe(original);
+    const suggestion = buildSuggestion(editor.doc, alloc.agent, alloc, 1, original!.length + 1, proposed!);
+    editor.dispatchRoot(suggestion.txn.ops);
+    marks.refresh();
+    expect(proseText(host)).toBe(before);
+    expect(host.querySelectorAll("p")).toHaveLength(1);
+    expect(host.querySelector('[contenteditable="false"]')).toBeNull();
+    expect(host.getAttribute("contenteditable")).toBe("true");
+    expect(host.querySelector("p[data-open-suggestion]")).not.toBeNull();
+  } finally { marks.destroy(); editor.destroy(); }
+});
+
+for (const kind of ["list", "ordered-list", "details"] as const) test(`the ${kind} child owns its spine, never the container, in the paragraph gutter`, () => {
+  const alloc = createAllocator("julian", 100);
+  const container = pid("seed", 20);
+  const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "plain wording"),
+    marker(container, kind), marker(pid("seed", 21), kind === "details" ? "paragraph" : "list-item", {}, container),
+    text(pid("seed", 22), "child wording"));
+  const host = document.body.appendChild(document.createElement("div"));
+  const editor = createEditor({ doc: base, agent: alloc.agent, alloc,
+    decorations: d => [...decorationsFor(d), ...suggestionDecorations(d)] }).mount(host);
+  const marks = mountSuggestionMarks(host, () => editor.doc, () => {});
+  try {
+    editor.dispatchRoot(buildSuggestion(editor.doc, alloc.agent, alloc, 1, 14, "plain phrasing").txn.ops);
+    const at = materialize(editor.doc).indexOf("child wording");
+    editor.dispatchRoot(buildSuggestion(editor.doc, alloc.agent, alloc, at, at + 13, "child phrasing").txn.ops);
+    const child = host.querySelector<HTMLElement>(kind === "details" ? "details p" : "li")!;
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 600, 200));
+    vi.spyOn(host.querySelector("p")!, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 20, 600, 30));
+    vi.spyOn(child, "getBoundingClientRect").mockReturnValue(new DOMRect(123, 60, 577, 70));
+    marks.refresh();
+    expect(host.querySelectorAll("[data-open-suggestion]")).toHaveLength(2);
+    expect(child.hasAttribute("data-open-suggestion")).toBe(true);
+    expect(host.querySelector("ul[data-open-suggestion], ol[data-open-suggestion], details[data-open-suggestion]")).toBeNull();
+    const controls = [...document.querySelectorAll<HTMLElement>(".zoom-suggestion-mark")];
+    expect(controls.map(n => n.style.left)).toEqual(["74px", "74px"]);
+    expect(controls.map(n => n.style.height)).toEqual(["30px", "70px"]);
+    expect(controls.map(n => n.style.top)).toEqual(["20px", "60px"]);
+  } finally { marks.destroy(); editor.destroy(); }
+});
+
+test("the spine is 2px action ink, 18px left of the column, without new tokens or durations", () => {
+  const css = readFileSync("tools/newsprint/web/.shell/zoom.css", "utf8");
+  const spine = /\.zoom-suggestion-trigger::before\s*\{([^}]+)\}/.exec(css)![1]!;
+  expect(spine).toMatch(/width: 2px/);
+  expect(spine).toMatch(/left: 8px/); // positioned at column - 26, so the spine is column - 18
+  expect(spine).toMatch(/top: 0/);
+  expect(spine).toMatch(/bottom: 0/);
+  expect(spine).toMatch(/background: var\(--action\)/);
+  expect(css).not.toMatch(/(?:transition|animation)(?:-duration)?:[^;{}]*\b\d+(?:\.\d+)?m?s\b/);
+});
+
+test("the shell adds no second non-editable surface to copy a passage into", () => {
+  const root = "tools/newsprint/web/.shell";
+  const assignments = readdirSync(root, { recursive: true }).filter((name): name is string =>
+    typeof name === "string" && /\.tsx?$/.test(name) && !/\.(?:test|fixture)\.tsx?$/.test(name))
+    .flatMap(name => readFileSync(`${root}/${name}`, "utf8").split("\n")
+      .filter(line => /contentEditable\s*=|setAttribute\(["']contenteditable["'],\s*["']false["']\)/.test(line))
+      .map(line => `${name}: ${line.trim()}`));
+  expect(assignments).toEqual(['suggestions.ts: door.setAttribute("contenteditable", "false");']);
+});
+
+test("the spine's sentence reads the proposal's claimed time from the same transaction lookup as turns", () => {
+  const base = serialize(doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording")));
+  const client = new Client("julian", base);
+  client.suggest(1, 12, "new wording", undefined, "test", Date.now() - 2 * 60 * 60 * 1000);
+  const host = document.body.appendChild(document.createElement("div"));
+  const editor = createEditor({ doc: client.doc, agent: "julian",
+    decorations: d => [...decorationsFor(d), ...suggestionDecorations(d)] }).mount(host);
+  const marks = mountSuggestionMarks(host, () => editor.doc, () => {}, () => client.files());
+  try {
+    marks.refresh();
+    expect(document.querySelector(".zoom-suggestion-sheet button")?.textContent)
+      .toBe("Suggested by julian · 2h ago · changes wording. Open to accept or reject ›");
   } finally { marks.destroy(); editor.destroy(); }
 });

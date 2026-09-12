@@ -37,6 +37,12 @@ export const renderDecision = (
     answer.textContent = reason;
     section.append(answer);
   }
+  if (proposal.wording !== undefined && versions.original !== proposal.wording.original) {
+    const stale = doc.createElement("p");
+    stale.className = "zoom-suggestion-stale";
+    stale.textContent = "Stale — the wording has changed since this was suggested. Reject it or request a new suggestion.";
+    section.append(stale);
+  }
   section.append(renderSuggestionDiff(doc, versions));
   const refusal = doc.createElement("p");
   refusal.className = "zoom-suggestion-refusal";

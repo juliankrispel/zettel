@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.126.0 — 2026-09-12
+
+- Pending suggestions leave prose editable and unchanged, with a full-height gutter spine per
+  block or list item. Hover, focus or tap reveals who suggested it, when and what changed;
+  opening that sentence leads to the conversation and its decision card.
+- Accept refuses stale proposals when the current wording differs from the filed original.
+  The decision card identifies stale wording; Reject remains available. Both decisions remove
+  the spine from the reading page.
+
 ## 0.125.0 — 2026-09-12
 
 - **`zettel serve held-root <dir>` — a chosen folder for new records, that survives a restart.**

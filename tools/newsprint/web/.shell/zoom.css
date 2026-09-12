@@ -1755,19 +1755,53 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   position: fixed;
   z-index: 23;
   width: 24px;
-  height: 24px;
+}
+.zoom-suggestion-trigger {
+  position: absolute;
+  inset: 0;
+  width: 24px;
+  height: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
-  background: var(--paper);
-  color: var(--ink-muted);
-  font: 12px/24px var(--font-talk);
+  background: none;
   cursor: pointer;
 }
-select.zoom-suggestion-mark { width: 36px; }
-.zoom-suggestion-mark[hidden] { display: none; }
-.zoom-suggestion-mark:hover { color: var(--action); }
-.zoom-suggestion-mark:focus-visible { outline: 2px solid var(--action); }
+.zoom-suggestion-trigger::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 8px;
+  width: 2px;
+  background: var(--action);
+}
+.zoom-suggestion-mark[hidden], .zoom-suggestion-sheet[hidden] { display: none; }
+.zoom-suggestion-sheet {
+  position: absolute;
+  top: 0;
+  left: 24px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 64px));
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+}
+.zoom-suggestion-sheet button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  cursor: pointer;
+}
+.zoom-suggestion-sheet button:hover { color: var(--action); }
+.zoom-suggestion-trigger:focus-visible, .zoom-suggestion-sheet button:focus-visible {
+  outline: 2px solid var(--action);
+}
+.zoom-suggestion-stale { color: var(--warning); }
 .zoom-decision ins {
   text-decoration-line: underline;
   text-decoration-color: var(--action);
