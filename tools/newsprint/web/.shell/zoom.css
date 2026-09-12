@@ -1787,7 +1787,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   top: 0;
   right: calc(100% + 10px);
   width: max-content;
-  max-width: min(300px, calc(100vw - 64px));
+  max-width: var(--sheet-room, 300px);
   text-align: right;
 }
 /* IT IS MARGINALIA, NOT A DIALOG. A raised card with a hairline around it announced itself as

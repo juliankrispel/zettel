@@ -23,6 +23,9 @@ export const mountSuggestionMarks = (
     control.querySelector("button")!.setAttribute("aria-expanded", "false");
     control.querySelector<HTMLElement>(".zoom-suggestion-sheet")!.hidden = true;
   };
+  // Looked up once, above position(), because position() measures against it: #zoom-frame carries
+  // the margin-left the sidebar opens and closes.
+  const frame = page.getElementById("zoom-frame");
   const position = () => {
     for (const { block, control } of marks) {
       const rect = block.getBoundingClientRect();
@@ -33,9 +36,17 @@ export const mountSuggestionMarks = (
       control.style.left = `${gutter}px`;
       control.style.top = `${rect.top}px`;
       control.style.height = `${rect.height}px`;
-      // ROOM FOR THE SENTENCE, measured rather than assumed: it hangs left into the gutter, and
-      // a window with no gutter to hang in gets it below the block instead.
-      if (gutter >= 240) control.removeAttribute("data-below");
+      // ROOM FOR THE SENTENCE, MEASURED RATHER THAN ASSUMED. The mark is fixed to the viewport,
+      // so the room to hang in is the gutter minus wherever the frame starts -- which is 260px in
+      // from the left while the sidebar is open, and 0 when it is shut. A sentence given the
+      // whole gutter would have run underneath the sidebar at this width. Below MIN_MARGIN there
+      // is no margin worth the name and it drops below the block instead.
+      const MIN_MARGIN = 180;
+      // 10px of air beside the spine, 16px before the frame's own edge -- a sentence running flush
+      // into the window edge (or into the pane) reads as clipped rather than placed.
+      const room = Math.floor(gutter - (frame?.getBoundingClientRect().left ?? 0) - 26);
+      control.style.setProperty("--sheet-room", `${Math.max(room, 0)}px`);
+      if (room >= MIN_MARGIN) control.removeAttribute("data-below");
       else control.setAttribute("data-below", "");
     }
   };
@@ -153,7 +164,6 @@ export const mountSuggestionMarks = (
   // it lands in the middle of the prose. Observing the frame catches the mutation, and following
   // it until it stops moving catches the 240ms slide -- one reposition at the start would place
   // every spine where the column was about to leave.
-  const frame = page.getElementById("zoom-frame");
   const follow = () => {
     let last = Number.NaN;
     const step = () => {

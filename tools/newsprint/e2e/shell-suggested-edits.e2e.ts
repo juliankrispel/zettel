@@ -453,6 +453,62 @@ test("the spine stays in the gutter when the sidebar opens and closes", async ({
   } finally { await session.stop(); }
 });
 
+// THE PREVIEW IS NOT ALLOWED TO COVER ITS OWN SUBJECT. It used to open 24px to the RIGHT of the
+// spine — inside the reading column — so the sentence announcing a rewrite sat on the first lines
+// of the block being rewritten (Julian, 2026-09-12, with a screenshot of it over the paragraph).
+// Geometry is the only place this is observable: the rule is a hanging position, and a stylesheet
+// assertion would only repeat the declaration back.
+//
+// BOTH NAV STATES, because the room to hang in is the gutter minus wherever the frame starts, and
+// the sidebar moves that by 260px. Shut, the sentence hangs in the margin; open at this width
+// there is no margin worth the name and it drops below the block. Neither may touch the words.
+test("the preview never covers the paragraph it is about, in either nav state", async ({ page }, info) => {
+  const session = await readingSuggestion(page);
+  try {
+    const mark = page.locator(".zoom-suggestion-mark");
+    await expect(mark).toHaveCount(1);
+    const sheet = page.locator(".zoom-suggestion-sheet");
+    const geometry = async () => page.evaluate(() => {
+      const rect = (el: Element) => {
+        const { left, right, top, bottom } = el.getBoundingClientRect();
+        return { left, right, top, bottom };
+      };
+      const block = [...document.querySelectorAll("#editor [data-z]")]
+        .find((node) => node.textContent?.includes("Alpha"))!;
+      return {
+        sheet: rect(document.querySelector(".zoom-suggestion-sheet")!),
+        block: rect(block),
+        sidebar: rect(document.getElementById("zoom-sidebar")!),
+        below: document.querySelector(".zoom-suggestion-mark")!.hasAttribute("data-below"),
+      };
+    });
+    const clear = (g: Awaited<ReturnType<typeof geometry>>): boolean =>
+      Math.round(g.sheet.right) <= Math.round(g.block.left) || Math.round(g.sheet.top) >= Math.round(g.block.bottom);
+
+    await mark.hover();
+    await expect(sheet).toBeVisible();
+    const open = await geometry();
+    expect(clear(open)).toBe(true);
+    await page.screenshot({ path: info.outputPath("suggestion-preview-nav-open.png") });
+
+    await page.locator("#zoom-nav-toggle").click();
+    await expect(page.locator("#zoom-sidebar")).toBeHidden();
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => {
+      const d = a.effect?.getTiming().duration ?? 0;
+      return typeof d === "number" && Number.isFinite(d) && d > 0;
+    }).map((a) => a.finished.catch(() => {}))));
+    await mark.hover();
+    await expect(sheet).toBeVisible();
+    const shut = await geometry();
+    expect(clear(shut)).toBe(true);
+    // With the pane out of the way there IS a margin, and the sentence takes it.
+    expect(shut.below).toBe(false);
+    expect(Math.round(shut.sheet.right)).toBeLessThanOrEqual(Math.round(shut.block.left));
+    expect(shut.sheet.left).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath("suggestion-preview-nav-shut.png") });
+  } finally { await session.stop(); }
+});
+
 test("several suggestions on one reading block can each be picked", async ({ page }) => {
   const session = await readingSuggestion(page);
   try {
