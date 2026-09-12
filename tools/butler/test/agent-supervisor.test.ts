@@ -371,3 +371,64 @@ for (const [label, reply, branch, placement] of [
     sp.calls[0]!.child.close();
   });
 }
+
+
+// ROW 113 — THE BRIEFING NAMES A RECORD THAT EXISTS, OR SAYS NOTHING.
+//
+// From row 112 until row 113 this briefing told every staff on every run to "write a notebook
+// handoff for the next session", and nothing called a notebook existed in the codebase. These
+// gates are the whole of that fix: the sentence appears only when a notebook was actually made,
+// and it names it.
+test("the briefing names the seat's notebook and tells the staff to read it first", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-notebook-"));
+  const sp = recorder();
+  const asked: string[] = [];
+  const supervisor = createAgentSupervisor({
+    stateDir, spawn: sp.spawn,
+    notebook: (seat) => { asked.push(seat); return `${seat.replace("/", "-")}'s notebook`; },
+  });
+
+  supervisor.summon(runner(), wake());
+  const prompt = sp.calls[0]!.args.at(-1)!;
+
+  assert.deepEqual(asked, ["cc/foo"], "asked once, for the runner's own seat");
+  assert.match(prompt, /Your notebook is the record "cc-foo's notebook"/);
+  assert.match(prompt, /Read it with zettel_read \(record "cc-foo's notebook"\) BEFORE you start/);
+  assert.match(prompt, /zettel_append \(record "cc-foo's notebook", seat cc\/foo\)/);
+});
+
+test("no notebook, no sentence about one — and the summons still goes out", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-no-notebook-"));
+  const sp = recorder();
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, notebook: () => null });
+
+  supervisor.summon(runner(), wake());
+  const prompt = sp.calls[0]!.args.at(-1)!;
+
+  assert.equal(sp.calls.length, 1, "the staff is summoned whether or not it has a memory");
+  assert.doesNotMatch(prompt, /notebook/i);
+  assert.match(prompt, /The durable record is the answer channel\./);
+});
+
+test("a notebook that throws is logged and costs the summons nothing", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-notebook-throws-"));
+  const sp = recorder();
+  const logged: string[] = [];
+  const supervisor = createAgentSupervisor({
+    stateDir, spawn: sp.spawn, log: (message) => logged.push(message),
+    notebook: () => { throw new Error("the keystore is unreadable"); },
+  });
+
+  supervisor.summon(runner(), wake());
+
+  assert.equal(sp.calls.length, 1);
+  assert.doesNotMatch(sp.calls[0]!.args.at(-1)!, /notebook/i);
+  assert.equal(logged.filter((line) => line.includes("the keystore is unreadable")).length, 1);
+});
+
+test("a host that supplies no notebook function at all is the old behaviour, minus the empty promise", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-notebook-absent-"));
+  const sp = recorder();
+  createAgentSupervisor({ stateDir, spawn: sp.spawn }).summon(runner(), wake());
+  assert.doesNotMatch(sp.calls[0]!.args.at(-1)!, /notebook/i);
+});

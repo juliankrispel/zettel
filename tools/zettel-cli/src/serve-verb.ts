@@ -11,6 +11,7 @@ import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
+import { ensureNotebook } from "./notebooks.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { landedStateOf } from "./landed-state.ts";
@@ -533,6 +534,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     ...(opts.agentNow === undefined ? {} : { now: opts.agentNow }),
     ...(opts.agentRunId === undefined ? {} : { id: opts.agentRunId }),
     onTimeout: async (wake) => postTimeout(wake),
+    // LAZY BY CONSTRUCTION: `notebookFor` is defined further down, after `grantCtx` — this arrow
+    // only runs when a staff is actually summoned, long after both exist.
+    notebook: (seat) => notebookFor(seat),
     log,
   });
   const staffRecords = createStaffRecordReader();
@@ -801,6 +805,34 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         return null;
       }
     },
+  };
+
+  /**
+   * THE SEAT'S NOTEBOOK, MADE ON THE WAY TO A SUMMONS (row 113).
+   *
+   * Founded by THIS HOST'S OWN SEAT, never by the staff: the person who owns the Mac owns the
+   * instructions, and a notebook founded under the agent's name would make the agent the
+   * authority on what it has been told to do. Born `clear` — signed and readable — so no CLI verb
+   * can write to it, every write is grant-checked through the MCP door, and the owner can still
+   * read it with anything. Granted to exactly one staff.
+   *
+   * Every refusal is logged and answers `null`, and the briefing then says nothing about a
+   * notebook: a summons must never fail because memory could not be arranged.
+   */
+  const notebookFor = (seat: string): string | null => {
+    const home = ensureNotebook({
+      seat,
+      owner: readGlobalSeat()?.seat ?? null,
+      custody,
+      resolveDir: grantCtx.resolveDir,
+      grant: (args) => grantAtDoor(grantCtx, keysRoot, { onLanded })(args),
+    });
+    if (home.kind === "refused") {
+      log(`no notebook for ${seat}: ${home.reason}`);
+      return null;
+    }
+    if (home.created) log(`notebook for ${seat}: created ${JSON.stringify(home.name)}`);
+    return home.name;
   };
 
   // Display metadata only: write authorization continues to read and verify at its own door.
