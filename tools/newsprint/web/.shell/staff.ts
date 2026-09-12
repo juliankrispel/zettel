@@ -1,3 +1,4 @@
+import { mountDesktopTitlebar } from "./desktop-host.ts";
 import { bindDismissible } from "./transient.js";
 import { object, snapshotOf, staffRows, recordRows, type LedgerRow, type StaffSnapshot, type StaffRow, type SignedRecord } from "./staff-model.ts";
 
@@ -96,7 +97,13 @@ const renderRunner = (doc: Document, runner: StaffRow, snapshot: StaffSnapshot, 
 
   const details = element(doc, "details", "staff-details");
   details.append(element(doc, "summary", "", "Details — how it runs"));
-  const machine = `${runner.machine.egress === "none" ? "no internet" : "internet"} · ${runner.machine.repos.length === 0 ? "no declared repositories" : runner.machine.repos.join(" · ")}`;
+  // "DECLARES", NOT "HAS". `machine.egress` confines nothing and says so in its own source
+  // (runners-config.ts: "This label confines nothing: the executable or sandbox wrapper in the runner
+  // entry's command line is the machine-access enforcement boundary"). A page that prints "no internet" beside a staff's
+  // name reads as a guarantee this host does not make, which is the same false-copy class row 114
+  // came here to retire. The runner entry is where both the claim and the real boundary are
+  // edited, so the fact names the file rather than leaving a reader to hunt for it.
+  const machine = `declares ${runner.machine.egress === "none" ? "no internet" : "internet"} · ${runner.machine.repos.length === 0 ? "no declared repositories" : runner.machine.repos.join(" · ")}`;
   details.append(fact(doc, "Machine", machine, "staff-machine"),
     fact(doc, "Resume", runner.hasResumeArgv ? "resume command configured" : "no resume command configured"));
   const last = runner.last;
@@ -171,6 +178,14 @@ export const mountStaff = ({
   const refusal = doc.getElementById("staff-refusal");
   const crumb = doc.getElementById("staff-crumb");
   if (!list || !refusal || !crumb) throw new Error("staff page is incomplete");
+  // THE APP DRAWS ITS WINDOW CONTROLS OVER THIS PAGE. `mountDesktopTitlebar` is a no-op in a
+  // browser (it reads `data-host`), so this costs the browser nothing and stops the first crumb
+  // segment sitting under the traffic lights in the app -- which is where it sat until now,
+  // because this page was written before the overlay title bar and never learned about it. The
+  // second argument is the element that gets a drag band; this page has no sidebar, so the
+  // masthead itself is both the inset and the handle.
+  const masthead = doc.querySelector<HTMLElement>(".staff-masthead");
+  if (masthead) mountDesktopTitlebar(masthead, doc.createElement("div"));
   const back = doc.querySelector<HTMLAnchorElement>("#staff-back");
   const fromZoom = new URL(location.href).searchParams.get("view") === "zoom";
   const address = new URL(location.href);
