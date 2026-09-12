@@ -199,6 +199,7 @@ export const withZoomPage = (
     win,
     candidates: () => findCandidates({
       documents: sidebar.rows(),
+      archived: sidebar.archived(),
       record: name,
       title: sidebar.rows().find((row) => row.current)?.title ?? name,
       doc: currentClient?.doc ?? null,

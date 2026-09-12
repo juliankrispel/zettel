@@ -8,12 +8,20 @@ import { readRootsChecked } from "./roots.ts";
 import { defaultHeldRoot } from "./custody.ts";
 import { shelfFor, resolve, refusalFor } from "./shelf.ts";
 
-export const cmdArchive = (
+/**
+ * The act itself, with no terminal in it.
+ *
+ * SPLIT OUT SO THE APP AND THE CLI ARE ONE IMPLEMENTATION. The browser cannot append to
+ * `shelf.zettel` on its own -- it would have to learn the claim's shape, which is exactly the
+ * second source of truth this file exists to avoid -- so the host archives on its behalf, through
+ * the same function the verb calls. The verb prints the receipt; the door returns it.
+ */
+export const archiveRecord = (
   query: string,
   archived: boolean,
   requireSeat: (dir: string) => string,
   message: string | null = null,
-): void => {
+): string => {
   const verb = archived ? "archive" : "unarchive";
   const read = readRootsChecked();
   if (read.kind === "unreadable") throw new Error(read.reason);
@@ -29,18 +37,14 @@ export const cmdArchive = (
   const record = relative(root, found.doc.path);
   const seat = requireSeat(dir);
   if (!existsSync(join(dir, "base.json"))) {
-    if (!archived) {
-      console.log(`unarchive: ${JSON.stringify(found.doc.name)} is already unarchived.`);
-      return;
-    }
+    if (!archived) return `unarchive: ${JSON.stringify(found.doc.name)} is already unarchived.`;
     cmdInit(dir, seat);
   }
   const { baseJson, txns } = readDir(dir);
   const client = new Client(seat, baseJson, txns);
   const current = archivesIn(client.doc).find((claim) => claim.record === record);
   if ((current?.archived ?? false) === archived) {
-    console.log(`${verb}: ${JSON.stringify(found.doc.name)} is already ${archived ? "archived" : "unarchived"}.`);
-    return;
+    return `${verb}: ${JSON.stringify(found.doc.name)} is already ${archived ? "archived" : "unarchived"}.`;
   }
   const time = Date.now();
   // Escape brackets so even an unusual filename cannot become a group member via [[...]].
@@ -49,5 +53,15 @@ export const cmdArchive = (
     { kind: "code", spans: [], text: `shelf-archive ${claim}` },
   ], undefined, undefined, verb, time), message);
   writeTxn(dir, file);
-  console.log(`${archived ? "archived" : "unarchived"} ${JSON.stringify(found.doc.name)} as ${seat}  txn=${file.name}`);
+  return `${archived ? "archived" : "unarchived"} ${JSON.stringify(found.doc.name)} as ${seat}  txn=${file.name}`;
+};
+
+/** The verb: the act, and its receipt on stdout. */
+export const cmdArchive = (
+  query: string,
+  archived: boolean,
+  requireSeat: (dir: string) => string,
+  message: string | null = null,
+): void => {
+  console.log(archiveRecord(query, archived, requireSeat, message));
 };

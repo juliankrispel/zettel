@@ -76,3 +76,13 @@ test("nothing typed is still only the records — a place is found by name, neve
   const staff: FindCandidate = { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false };
   expect(findRows("", [staff, record("Insulin", 0)]).map((row) => row.kind)).toEqual(["record"]);
 });
+
+test("an archived record is found by name and never offered unasked", () => {
+  const away: FindCandidate = { kind: "record", key: "relay", text: "Relay design", where: "archived", here: false, archived: true, order: 0 };
+  const live: FindCandidate = { kind: "record", key: "insulin", text: "Insulin", where: "on this host", here: false, order: 1 };
+  // Nothing typed: the default list is what you are working on.
+  expect(findRows("", [away, live]).map((row) => row.key)).toEqual(["insulin"]);
+  // Typed: it is there, and its line says where it went.
+  expect(findRows("relay", [away, live]).map((row) => row.key)).toEqual(["relay"]);
+  expect(findRows("relay", [away, live])[0]?.where).toBe("archived");
+});

@@ -36,3 +36,22 @@ export const readSidebarOpen = (storage: Storage | null, width: number): boolean
 
 export const writeSidebarOpen = (storage: Storage | null, open: boolean): void =>
   write(storage, SIDEBAR_KEY, open ? "open" : "closed");
+
+const ARCHIVED_KEY = "newsprint:archived-open";
+
+/**
+ * Is the archived group open?
+ *
+ * REMEMBERED, LIKE THE PANE ITSELF. Closed is the default, because a list of what you have
+ * finished should not be the first thing in a pane about what you are working on — but
+ * re-collapsing a group somebody deliberately opened is the sort of small rudeness that adds up,
+ * so the choice survives a reload. Unreadable storage answers the default rather than throwing:
+ * a private window must still draw a sidebar.
+ */
+export const readArchivedOpen = (storage: Storage | null): boolean => {
+  try { return storage?.getItem(ARCHIVED_KEY) === "open"; } catch { return false; }
+};
+
+export const writeArchivedOpen = (storage: Storage | null, open: boolean): void => {
+  try { storage?.setItem(ARCHIVED_KEY, open ? "open" : "closed"); } catch { /* a reader with no storage still reads */ }
+};

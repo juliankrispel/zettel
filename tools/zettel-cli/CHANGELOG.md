@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.127.0 — 2026-09-12
+
+- **Archiving, from the reading page.** `zettel archive` landed in 0.124.0 with nowhere to press
+  it. Now a record's row in the sidebar offers `archive` under the pointer or the caret, an
+  archived record leaves the list and joins a terminus at the end of the scroll — `Archived`, with
+  a count, closed by default, opening in place — and an archived row offers `restore`, the same
+  gesture in reverse. No confirm: archiving is reversible and this project has no delete.
+- The finder keeps finding them. An archived record leaves ⌘P's default list and is still found by
+  name, with `archived` in its line.
+- `POST /.well-known`-style shelf door: `POST /.shelf/archive` takes `{record, archived, seat}`
+  and runs the same function the verb runs, so the app and the CLI cannot disagree about what
+  archiving is. The claim is signed by the seat that asked, not by the host's default.
+
 ## 0.125.0 — 2026-09-12
 
 - **`zettel serve held-root <dir>` — a chosen folder for new records, that survives a restart.**

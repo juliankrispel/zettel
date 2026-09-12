@@ -8,9 +8,9 @@
 //
 import { documentRows, renderDocuments, type DocumentRow } from "./documents-view.ts";
 import { renderOutline } from "./outline-view.ts";
-import { readSidebarOpen, writeSidebarOpen } from "./sidebar-state.ts";
+import { readArchivedOpen, readSidebarOpen, writeArchivedOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
-import { fetchDocuments } from "../../documents.ts";
+import { fetchArrangement, fetchDocuments, type ArchivedRecord } from "../../documents.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
@@ -26,6 +26,8 @@ export interface Sidebar {
    * few hundred milliseconds staler than the pane behind the sheet.
    */
   rows(): readonly DocumentRow[];
+  /** The shelf names of records somebody has put away — what the finder marks and de-lists. */
+  archived(): ReadonlySet<string>;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
@@ -50,6 +52,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   let open = readSidebarOpen(win.localStorage, win.innerWidth);
   let rows: readonly DocumentRow[] = [];
+  let archived: readonly ArchivedRecord[] = [];
+  let archivedOpen = readArchivedOpen(win.localStorage);
   let record: string | null = null;
   // THE APP'S OWN CONVENTION, NOT A GUESS. index.html and main.ts both dereference `#editor` by
   // this fixed id (main.ts:29); it is the one editor host this page ever mounts. `setEditor`
@@ -144,20 +148,66 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     const { entries, onOpen } = outline();
     renderOutline(nested, entries, null, onOpen);
   };
+  /**
+   * Put a record away, or take it back, by asking the host.
+   *
+   * THE PANE NEVER LEARNS THE CLAIM'S SHAPE. Appending to `shelf.zettel` needs the roots, the
+   * shelf and a seat; the host has all three and runs the same function `zettel archive` runs.
+   * A refusal is logged rather than thrown: the list repaints from the arrangement either way,
+   * so a failed act shows as the row not moving, which is the truth.
+   */
+  const askArchive = async (name: string, next: boolean): Promise<void> => {
+    try {
+      const response = await doFetch(new URL("/.shelf/archive", origin).toString(), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ record: name, archived: next, seat }),
+      });
+      if (!response.ok) console.warn(`archive: ${response.status} for ${name}`);
+    } catch (thrown) {
+      console.warn(`archive: ${thrown instanceof Error ? thrown.message : String(thrown)}`);
+    }
+    await paintDocuments();
+  };
+
+  const archiveView = () => ({
+    rows: archived
+      .filter((row): row is ArchivedRecord & { name: string } => row.name !== null)
+      .map((row) => ({ name: row.name, title: rows.find((doc) => doc.name === row.name)?.title ?? row.name })),
+    open: archivedOpen,
+    onToggle: () => {
+      archivedOpen = !archivedOpen;
+      writeArchivedOpen(win.localStorage, archivedOpen);
+      paintRows();
+    },
+    onArchive: (name: string, next: boolean) => { void askArchive(name, next); },
+  });
+
   const paintRows = (): void => {
-    renderDocuments(body, rows.map((row) => ({ ...row, current: row.name === record })), openRecord, outline());
+    // AN ARCHIVED RECORD LEAVES THE LIST AND JOINS THE GROUP -- one place at a time, derived from
+    // the arrangement rather than from a second flag the pane keeps for itself.
+    const away = new Set(archived.map((row) => row.name));
+    renderDocuments(
+      body,
+      rows.filter((row) => !away.has(row.name)).map((row) => ({ ...row, current: row.name === record })),
+      openRecord,
+      outline(),
+      archiveView(),
+    );
   };
 
   const paintDocuments = async (): Promise<void> => {
     // BOTH FETCHES TOLERATE FAILURE. `fetchDocuments`/`fetchShelfState` never throw -- each
     // returns an `error` field instead -- and this renders whatever list came back, empty or
     // not, and never the sentence. A rejected poll must not take the pane's render down with it.
-    const [docsAnswer, statesAnswer] = await Promise.all([
+    const [docsAnswer, statesAnswer, arrangement] = await Promise.all([
       fetchDocuments(origin, doFetch),
       fetchShelfState(origin, seat, doFetch),
+      fetchArrangement(origin, doFetch),
     ]);
     if (destroyed) return;
     rows = documentRows(docsAnswer.docs, statesAnswer.states, record);
+    archived = arrangement.archived;
     paintRows();
   };
 
@@ -165,6 +215,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   return {
     rows: () => rows,
+    archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
     render: () => { if (!destroyed) paintOutline(); },
     setRecord: (name) => {
       record = name;
