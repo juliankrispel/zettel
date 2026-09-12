@@ -14,6 +14,7 @@ import type { Shelf } from "./shelf-names.ts";
 import { groupsIn, type ShelfGroup } from "./arrangement.ts";
 import { outcomeFor } from "./links.ts";
 import { readRecord } from "./read-record.ts";
+import { archivesIn, type RecordArchive } from "./archive.ts";
 
 /** The name every root's own shelf record answers to. */
 const SHELF_RECORD = "shelf.zettel";
@@ -55,6 +56,12 @@ export interface UnreadableShelf {
 export interface Arrangement {
   readonly groups: readonly ArrangedGroup[];
   readonly unreadable: readonly UnreadableShelf[];
+  /** Absent when there are no attention claims. Unreadable roots remain named above. */
+  readonly archives?: readonly (RecordArchive & {
+    readonly root: string;
+    /** Current shelf name, or null if the root-relative target is no longer on this shelf. */
+    readonly name: string | null;
+  })[];
 }
 
 /**
@@ -76,12 +83,18 @@ export interface Arrangement {
 export const arrangementOf = (roots: readonly string[], shelf: Shelf, keysRoot?: string): Arrangement => {
   const groups: ArrangedGroup[] = [];
   const unreadable: UnreadableShelf[] = [];
+  const archives: NonNullable<Arrangement["archives"]>[number][] = [];
   for (const root of roots) {
     const dir = join(root, SHELF_RECORD);
     if (!existsSync(join(dir, "base.json"))) continue; // genuine absence, not a failure
     let parsed: readonly ShelfGroup[];
     try {
-      parsed = groupsIn(readRecord(dir, { keysRoot }).doc);
+      const { doc } = readRecord(dir, { keysRoot });
+      parsed = groupsIn(doc);
+      for (const archive of archivesIn(doc)) {
+        const outcome = outcomeFor(shelf, join(root, archive.record));
+        archives.push({ ...archive, root, name: outcome.kind === "resolved" ? outcome.doc.name : null });
+      }
     } catch (err) {
       unreadable.push({ root, detail: (err as Error).message });
       continue;
@@ -103,5 +116,5 @@ export const arrangementOf = (roots: readonly string[], shelf: Shelf, keysRoot?:
       });
     }
   }
-  return { groups, unreadable };
+  return { groups, unreadable, ...(archives.length === 0 ? {} : { archives }) };
 };

@@ -260,5 +260,5 @@ export const TEXT_AFTER: Readonly<Record<string, number>> = {
  */
 export const MESSAGE_VERBS: ReadonlySet<string> = new Set([
   "init", "append", "image", "comment", "post", "revise", "remove", "reply", "answer", "resolve",
-  "react", "retract", "mark", "rule",
+  "react", "retract", "mark", "rule", "archive", "unarchive",
 ]);

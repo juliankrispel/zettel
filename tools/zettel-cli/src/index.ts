@@ -26,6 +26,7 @@ import { readRecord } from "./read-record.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
+import { cmdArchive } from "./archive-verb.ts";
 import { cmdImage, requireReplyAssets } from "./image.ts";
 import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
@@ -1950,6 +1951,10 @@ const main = async (): Promise<void> => {
     cmdSeat(recordDir, rest[0], ARGV_AGENT);
   }
   else if (!dir) usage();
+  else if (verb === "archive" || verb === "unarchive") {
+    if (rest.length !== 0) usage();
+    cmdArchive(dir, verb === "archive", requireAgent, message);
+  }
   else if (verb === "read") {
     warnIfUnbootstrapped(verb, dir);
     cmdRead(dir, flags, { block: READ_BLOCK, thread: READ_THREAD, context: READ_CONTEXT, since: READ_SINCE });
