@@ -39,6 +39,14 @@ export interface FindCandidate {
   /** A conversation whose last turn names this seat. */
   readonly owed?: boolean;
   /**
+   * A record somebody has put away.
+   *
+   * FOUND BY NAME, NEVER OFFERED UNASKED (row 129). Archiving is about attention: an archived
+   * record leaves the default list — the one the finder shows before you have typed anything —
+   * and stays reachable the moment you type its name, marked so you know where you are going.
+   */
+  readonly archived?: boolean;
+  /**
    * This candidate's place in its own kind's natural order -- records by activity, passages in
    * document order. Only ever breaks ties, and only within 50 points, so it can never outrank a
    * better match.
@@ -83,7 +91,7 @@ export const findRows = (query: string, candidates: readonly FindCandidate[], li
   const needle = query.trim().toLowerCase();
   if (needle === "") {
     return candidates
-      .filter((row) => row.kind === "record")
+      .filter((row) => row.kind === "record" && row.archived !== true)
       .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       .slice(0, limit)

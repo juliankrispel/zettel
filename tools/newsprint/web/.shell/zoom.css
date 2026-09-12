@@ -2063,3 +2063,46 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   color: var(--ink-muted);
   font: var(--size-meta)/var(--leading-ui) var(--font-talk);
 }
+
+/* ARCHIVING, IN THE SIDEBAR (board "Archived, in the sidebar"). Putting a record away and taking
+   it back are the same gesture in opposite directions, so they wear the same word slot: muted at
+   rest, action hue when it is the thing about to happen, and visible only on the row under the
+   pointer or the caret — a list of titles should read as titles. */
+.zoom-doc-entry { display: flex; align-items: center; gap: 8px; }
+.zoom-doc-entry .zoom-doc-row { flex: 1; min-width: 0; }
+.zoom-doc-act {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
+  cursor: pointer;
+  opacity: 0;
+}
+.zoom-doc-entry:hover .zoom-doc-act,
+.zoom-doc-act:focus-visible { opacity: 1; }
+.zoom-doc-act:hover, .zoom-doc-act:focus-visible { color: var(--action); }
+/* THE TERMINUS, not a folder: no name of its own, nothing in it but records, and the last thing
+   in the scroll rather than a permanent line above the list. */
+.zoom-doc-archived {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 18px;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  background: none;
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  cursor: pointer;
+}
+.zoom-doc-caret { flex-shrink: 0; color: var(--ink-muted); font-size: var(--size-meta); }
+.zoom-doc-archived-label { flex: 1; }
+/* The one number in this pane that cannot be got any other way: whether opening it is worth it. */
+.zoom-doc-archived-count { flex-shrink: 0; color: var(--ink-muted); font-size: var(--size-meta); }
+.zoom-doc-entry-archived { padding-left: 12px; }
+.zoom-doc-row-archived { color: var(--ink-soft); }

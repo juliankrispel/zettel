@@ -185,6 +185,12 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * would be substituting for absence.
    */
   readonly arrangement?: (roots: readonly string[], shelf: Shelf) => Arrangement;
+  /**
+   * Put a record away, or take it back. Injected for the arrangement's own reason: the claim is
+   * appended to a root's `shelf.zettel` under a seat, and roots, shelves and seats are the CLI
+   * host's business. Returns the receipt; throws with a reason a person can read.
+   */
+  readonly archive?: (record: string, archived: boolean, seat: string) => string;
   /** The read-only staff snapshot. Injected because runner config, process state, and ledgers
    * belong to the CLI host; this router only owns the GET boundary and current shelf. */
   readonly staff?: (shelf: Shelf) => unknown;
@@ -341,6 +347,7 @@ const RELAY_RECORDS = `${WELL_KNOWN}/relay/records`;
  *  unconstructibility as `WELL_KNOWN`/`APP_CHROME`: `shelf.ts`'s `scan` prunes any directory
  *  whose name starts with `.`, so no document can ever be named `.shelf`. */
 const ARRANGEMENT = "/.shelf/arrangement";
+const ARCHIVE = "/.shelf/archive";
 
 /** Where a client asks what the shelf owes it. Dot-prefixed like ARRANGEMENT, for the same
  *  reason: it cannot collide with a record name. */
@@ -1138,6 +1145,42 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // comment for the law this follows. Absent, this answers 503, never an empty arrangement:
     // "started without a reader" and "nobody has arranged anything" are different facts, and
     // answering the second for the first would be substituting for absence.
+    // PUTTING A RECORD AWAY, AND TAKING IT BACK. Injected like the arrangement reader above and
+    // for the same law: appending the claim needs the shelf, the roots and a seat, none of which
+    // this server may know about. The browser asks the host to archive rather than learning the
+    // claim's shape itself -- one implementation, the same one `zettel archive` runs.
+    if (pathname === ARCHIVE) {
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({ error: `archiving is a POST; ${req.method} is not answered here` }));
+      }
+      const archive = opts.archive;
+      if (archive === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server holds no archive door; it was started without one" }));
+      }
+      return void readBody(req, 65536).then((body) => {
+        let asked: { record?: unknown; archived?: unknown; seat?: unknown };
+        try { asked = JSON.parse(body) as typeof asked; }
+        catch { return sendJson(res, 400, JSON.stringify({ error: "the body is not JSON" })); }
+        // THE SEAT COMES FROM THE CALLER, because the claim is testimony about who put a record
+        // away — and the reader's seat is the one on their screen, not whatever this host's
+        // global default happens to be. Same trust model as every other write door here: the
+        // butler binds loopback, and a caller that can reach the port can already name a seat.
+        if (typeof asked.record !== "string" || asked.record === "" || typeof asked.archived !== "boolean"
+          || typeof asked.seat !== "string" || asked.seat === "") {
+          return sendJson(res, 400, JSON.stringify({ error: 'archiving needs {"record": <name>, "archived": <boolean>, "seat": <seat>}' }));
+        }
+        try {
+          return sendJson(res, 200, JSON.stringify({ receipt: archive(asked.record, asked.archived, asked.seat) }));
+        } catch (thrown) {
+          const detail = thrown instanceof Error ? thrown.message : String(thrown);
+          return sendJson(res, 409, JSON.stringify({ error: detail }));
+        }
+      }).catch((thrown: unknown) => {
+        const detail = thrown instanceof Error ? thrown.message : String(thrown);
+        return sendJson(res, 400, JSON.stringify({ error: detail }));
+      });
+    }
+
     if (pathname === ARRANGEMENT) {
       if (req.method !== "GET") {
         return sendJson(res, 405, JSON.stringify({ error: `the arrangement is a GET; ${req.method} is not answered here` }));
