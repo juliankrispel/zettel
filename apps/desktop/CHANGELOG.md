@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2 (development)
+
+- Use the new black-on-white Colophon mark for the app and its monochrome menu-bar icons,
+  preserving the waiting dot. Generate all sizes from the shared SVG; give the dev app an ICNS
+  icon as well as the packaged app.
+
 ## 0.5.1 (development)
 
 - Package the native app, Node runtime and complete butler distribution in a DMG. Build with

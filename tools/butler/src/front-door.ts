@@ -285,6 +285,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
 <link rel="manifest" href="/.app/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/.app/apple-touch-icon.png">
 <link rel="icon" href="/.app/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="/.app/colophon.svg">
 <script>${PREFLIGHT}</script>
 <style>${STYLE}</style>
 </head>

@@ -11,7 +11,7 @@ const svg = readFileSync(join(HERE, "colophon.svg"), "utf8");
 
 // name, canvas size, glyph size. The maskable export pads the mark into the central ~66% —
 // Android and some launchers crop maskable icons to a circle, so a full-bleed mark gets its
-// edges guillotined; everything outside the safe zone must be plain parchment.
+// edges guillotined; everything outside the safe zone must be plain white.
 const RENDERS = [
   ["icon-192.png", 192, 192],
   ["icon-512.png", 512, 512],
@@ -20,11 +20,11 @@ const RENDERS = [
 ];
 
 const browser = await chromium.launch();
-const page = await browser.newPage();
+const page = await browser.newPage({ colorScheme: "light" });
 for (const [name, canvas, glyph] of RENDERS) {
   const inset = (canvas - glyph) / 2;
   await page.setViewportSize({ width: canvas, height: canvas });
-  await page.setContent(`<body style="margin:0;background:#efebe0">
+  await page.setContent(`<body style="margin:0;background:#ffffff">
     <div style="position:absolute;left:${inset}px;top:${inset}px;width:${glyph}px;height:${glyph}px">${svg}</div>
   </body>`);
   await page.screenshot({ path: join(HERE, name) });

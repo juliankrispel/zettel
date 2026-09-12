@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.121.1 — 2026-09-12
+
+- Replace Colophon’s circled C with the selected hand-drawn mark and detached baseline, in black
+  on white, reversing the browser icon in dark mode. Regenerate browser, installable-app,
+  desktop, and monochrome menu-bar icons.
+
 ## 0.121.0 — 2026-09-12
 
 - **A staff's notebook — memory as a record (task-board row 113).** Since 0.117.0 the supervisor's

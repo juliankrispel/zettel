@@ -12,7 +12,7 @@ cp target/debug/colophon-desktop "$bundle/Contents/MacOS/Colophon"
 cp target/debug/node "$bundle/Contents/MacOS/node"
 rm -rf "$bundle/Contents/Resources/zettel-dist"
 cp -R sidecar/dist "$bundle/Contents/Resources/zettel-dist"
-cp icons/icon.png "$bundle/Contents/Resources/icon.png"
+cp icons/icon.icns "$bundle/Contents/Resources/icon.icns"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -21,8 +21,9 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Colophon</string>
 <key>CFBundleIdentifier</key><string>app.colophon.desktop</string>
 <key>CFBundleExecutable</key><string>Colophon</string>
+<key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.5.1</string>
+<key>CFBundleShortVersionString</key><string>0.5.2</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

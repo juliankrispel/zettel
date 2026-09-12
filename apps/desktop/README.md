@@ -101,11 +101,9 @@ This runs `sidecar/build.sh`, then `npx @tauri-apps/cli@2 build --bundles app --
 then row 101's `signing/sign.sh --sidecar Contents/MacOS/node APP NEW.dmg`. The final DMG is created
 only after signing the app, so it carries that exact signed bundle. No global Tauri v1 or package
 installation via pnpm is involved. This builds the native host architecture, not a universal app.
-The bundle uses `icons/512x512.png`, generated from the existing 1028px `icons/icon.png` with
-`sips -z 512 512 icons/icon.png --out icons/512x512.png` from this directory. The original fails
-Tauri's ICNS conversion (`No matching IconType`); 512px is a supported non-retina size
-([Tauri's conversion](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/macos/icon.rs)).
-No other icon assets were generated; the tray icons remain separate.
+The bundle uses `icons/512x512.png`. Run `node apps/desktop/icons/render.mjs` from the repo root
+when the shared `tools/newsprint/web/app/colophon.svg` changes; it generates the 1024px app image,
+512px bundle image, multi-resolution ICNS for the dev app, and both monochrome tray states.
 
 The script selects Developer ID Application when available. If none exists, it announces
 **AD-HOC ONLY / NOT a trusted release** and passes `--adhoc`; Apple Development is never selected.
@@ -189,8 +187,8 @@ wrapper records argv then execs the Rust fixture, removing its own shell-added P
 
 Tray source: Paper **Colophon quiet / Desktop — tray and menu**, node `24S-0`.
 `icons/render.mjs` is an optional developer asset generator using the repository's existing
-Playwright; its SVG/PNG outputs are checked in. The monochrome glyph uses the board's exact
-paths, with transparency around the owed dot for macOS template rendering.
+Playwright; its SVG/PNG outputs are checked in. The monochrome glyph reuses the shared SVG paths, with
+transparency around the owed dot for macOS template rendering.
 
 See `receipts/STATUS.md` for passed checks and outstanding live gates. A design board or a fake
 process test is not a substitute for owned GUI captures or the second-machine fresh-Mac receipt.

@@ -1,7 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#efebe0"/>
-  <circle cx="256" cy="256" r="196" fill="none" stroke="#1a1712" stroke-width="14"/>
-  <circle cx="256" cy="256" r="168" fill="none" stroke="#1a1712" stroke-width="5"/>
-  <text x="256" y="344" text-anchor="middle" font-family="Iowan Old Style, Georgia, serif"
-        font-size="240" fill="#1a1712">C</text>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #paper { fill: #000000; }
+      #mark { fill: #ffffff; }
+    }
+  </style>
+  <rect id="paper" width="512" height="512" fill="#ffffff"/>
+  <g id="mark" fill="#000000">
+    <path d="M313 75C324 68 334 75 345 89C358 106 365 123 352 136C275 204 203 284 178 351C163 387 169 408 158 411C143 415 125 396 120 377C95 310 155 203 220 140C257 104 294 83 313 75Z"/>
+    <path d="M199 382C229 369 329 344 377 344C393 344 403 356 394 365C351 383 262 403 211 407C191 411 183 392 199 382Z"/>
+  </g>
 </svg>

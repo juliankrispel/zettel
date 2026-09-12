@@ -106,6 +106,7 @@ test("a browser at / gets the front door: manifest linked, records as anchors, a
     assert.ok(html.includes("<title>Colophon</title>"), "the page is Colophon");
     assert.ok(html.includes('rel="manifest"') && html.includes("/.app/manifest.webmanifest"), "manifest linked");
     assert.ok(html.includes('rel="apple-touch-icon"'), "apple-touch-icon linked");
+    assert.ok(html.includes('type="image/svg+xml" href="/.app/colophon.svg"'), "adaptive mark linked");
     // Each anchor opens the READING PAGE, `/<record>/zoom/` -- the quiet shell, not the margin one.
     assert.ok(html.includes('href="/zeal/zoom/?as=julian"') && html.includes('href="/quiet/zoom/?as=julian"'),
       `both records as seated anchors, got:\n${html}`);
