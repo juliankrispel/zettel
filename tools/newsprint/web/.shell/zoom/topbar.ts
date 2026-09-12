@@ -24,7 +24,7 @@ export interface TopBarModel {
   /**
    * THE SEGMENTS AFTER THE RECORD, ONE PER LEVEL BELOW THE DOCUMENT (spec §2: "the crumb grows by
    * one segment per level and ends in the current node"). Empty at Level 0, `[passage]` at Level 2,
-   * `[passage, "archivist, 3h ago"]` at Level 3 -- board 22W-0's `Library › Insulin › Regulation ›
+   * `[passage, "archivist, 3h ago"]` at Level 3 -- board 22W-0's `Insulin › Regulation ›
    * you, Sep 2 › archivist, 10:15`.
    *
    * WAS `conversation: { label } | null` (FIX 4b, 2026-09-08), which could say "one level deeper
@@ -35,6 +35,7 @@ export interface TopBarModel {
    * activate, the current one does not.
    */
   readonly trail: readonly string[];
+  readonly root?: "record" | "staff";
 }
 
 /**
@@ -170,7 +171,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
     void Promise.allSettled(running.map((a) => a.finished)).then(() => wrap.remove());
   };
 
-  const rebuildTail = (title: string, trail: readonly string[]): void => {
+  const rebuildTail = (title: string, trail: readonly string[], atStaff: boolean): void => {
     titleHere.textContent = title;
     // HIDING IT IS NOT ENOUGH. Below the document the title lives in the `record` door, and a
     // hidden span that still says `zoom-crumb-here` and `aria-current="page"` is a second claim to
@@ -199,13 +200,16 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
           was.node.replaceWith(node);
           was.node = node;
         }
+        was.wrap.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden = atStaff && index === 0;
         next.push(was);
         continue;
       }
       if (was !== undefined) retire(was);
       const wrap = el("span", "zoom-crumb-seg");
       const node = nodeFor(label, index, last);
-      wrap.append(separator(), node);
+      const sep = separator();
+      sep.hidden = atStaff && index === 0;
+      wrap.append(sep, node);
       // THE FIRST RENDER NEVER ANIMATES. A page opened straight onto `#t/...` has a three-segment
       // crumb from the start, and fanning all three in would be a cascade announcing a journey
       // the reader never took -- the same exclusion a conversation's turns have on first paint.
@@ -257,13 +261,13 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       // The record segment is a door exactly when there is something below it, which is what
       // `trail` being non-empty means. A hidden button is neither focusable nor clickable, so
       // "not a real activatable control at Level 0" needs no second element shape.
-      record.hidden = model.trail.length === 0;
+      record.hidden = model.root === "staff" || model.trail.length === 0;
       // The seat-title pattern (`disc.title = author` a few lines below) doesn't apply here --
       // this segment's own text IS the full record name already; a long PASSAGE is what needs
       // truncating, and `.zoom-crumb-here`'s CSS (zoom.css) does that with an ellipsis rather
       // than this file cutting the string, so the right-side discs never get pushed off.
       record.textContent = model.title;
-      rebuildTail(model.title, model.trail);
+      rebuildTail(model.title, model.trail, model.root === "staff");
 
       // ABSENT, NOT DIMMED. Spec §3: the dot is identity when a turn names you and absent
       // otherwise -- there is no resting grey dot to read as "nothing waits on you", because a

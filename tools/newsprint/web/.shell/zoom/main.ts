@@ -19,10 +19,11 @@ import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
 import { mountPassagePage } from "./passage-page.ts";
 import { withZoomPage } from "./mount.ts";
-import { createLevelRouter, type Level } from "./levels.ts";
+import { createLevelRouter, hashFor, levelFromHash, type Level } from "./levels.ts";
 import { mountPassageTravel } from "./travel.ts";
 import { mountShelfIndex } from "./shelf-index.ts";
 import { mountRecordTravel } from "./records.ts";
+import { mountStaffView } from "../staff.ts";
 
 // READ BEFORE ANY THREAD IS READ. `readThreads` decodes comment-thread islands through a type
 // registry that is empty until this runs, and an unregistered read does not fail -- every thread
@@ -38,6 +39,13 @@ const topbarHost = document.getElementById("zoom-topbar")!;
 const footHost = document.getElementById("zoom-foot")!;
 const editorHost = document.getElementById("editor")!;
 const pageHost = document.getElementById("zoom-page")!;
+const staffHost = document.getElementById("zoom-staff")!;
+let staff: ReturnType<typeof mountStaffView> | null = null;
+const hideStaff = () => {
+  staff?.destroy();
+  staff = null;
+  staffHost.hidden = true;
+};
 
 const seat = new URL(location.href).searchParams.get("as")?.trim() ?? "";
 
@@ -228,6 +236,10 @@ const page = withZoomPage(createEditorMount, {
    */
   openTrail: (index) => {
     const level = router.current();
+    if (level.kind === "staff" && index === 0) {
+      router.go({ kind: "staff" });
+      return;
+    }
     const target = conversation.composerTarget();
     if (level.kind === "turn" && index === 0 && target !== null) {
       router.go({ kind: "conversation", handle: target.thread });
@@ -344,6 +356,26 @@ const paint = (level: Level): void => {
   const atDocument = level.kind === "document";
   editorHost.hidden = !atDocument;
   footHost.hidden = !atDocument;
+
+  if (level.kind === "staff") {
+    hideLevels();
+    staffHost.hidden = false;
+    if (staff === null) {
+      staff = mountStaffView({
+        list: document.getElementById("staff-list")!,
+        refusal: document.getElementById("staff-refusal")!,
+        viewer: seat,
+        selectedSeat: () => {
+          const current = levelFromHash(location.hash);
+          return current.kind === "staff" ? current.seat ?? "" : "";
+        },
+        hrefForSeat: seat => hashFor({ kind: "staff", seat }),
+        setTrail: trail => page.setTrail(trail, "staff"),
+      });
+    } else staff.render();
+    return;
+  }
+  hideStaff();
 
   const existing = document.getElementById("zoom-pending");
 
@@ -509,6 +541,7 @@ void bootShell(page.mount, {
   onPresence: page.setPresence,
   onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
+    hideStaff();
     router.destroy();
     travel.destroy();
     client = null;
@@ -533,6 +566,7 @@ void bootShell(page.mount, {
 }).then((mounted) => { shell = mounted; if (mounted === null) bootDidNotMount(); });
 
 window.addEventListener("pagehide", () => {
+  hideStaff();
   document.removeEventListener("keydown", onEscape);
   recordTravel.destroy();
   router.destroy();

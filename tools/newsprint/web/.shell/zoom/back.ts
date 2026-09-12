@@ -38,7 +38,7 @@ export interface BackOptions {
  * What the way back is called: the crumb's PARENT segment, read off the crumb the bar was
  * already given rather than derived a second time from the level.
  *
- * The full crumb after `Library` is `[record, ...trail]` (`zoom/topbar.ts` builds it from exactly
+ * The full crumb is `[record, ...trail]` (`zoom/topbar.ts` builds it from exactly
  * those two things), so the parent of the level on screen is its last-but-one segment. At Level 2
  * the trail is `[passage]` and that is the RECORD -- board 2B8-0's "← Insulin". At Level 3 the
  * trail is `[passage, "archivist, 3h ago"]` and it is the passage -- "← peptide hormone". At
