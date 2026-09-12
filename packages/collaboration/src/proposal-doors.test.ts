@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, pid, text, serialize, materialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { readThreads } from "@zettel/marginalia";
+import { ProposalRefusedError, readThreads } from "@zettel/marginalia";
 import { Client } from "./client-core.js";
 
 registerCommentIsland();
@@ -97,4 +97,20 @@ test("two attached suggestions share one answer; a later marked reply appends af
   expect(() => bot.suggest(1, 20, "different", "note", "test", undefined, { thread, attach: answer })).toThrow(/cannot be combined/);
   expect(bot.doc).toBe(snapshot);
   expect(bot.files()).toEqual(files);
+});
+
+test("Accept refuses a synced edit as stale without committing; Reject preserves the edit", () => {
+  const b = base();
+  const bot = new Client("cc/bot", b);
+  const suggestion = bot.suggest(1, 20, "the slow brown fox", undefined, "suggest/mcp");
+  const writer = new Client("julian", b, bot.files());
+  writer.insertText(2, "X", "editor/type");
+  const decider = new Client("julian", b, writer.files());
+  const before = decider.doc, files = decider.files();
+  expect(() => decider.acceptProposal(suggestion.handle, "accept/mcp"))
+    .toThrow(new ProposalRefusedError("accept: this proposal is stale — the wording has changed since it was suggested. Reject it or request a new suggestion. Nothing was written."));
+  expect(decider.doc).toBe(before);
+  expect(decider.files()).toEqual(files);
+  decider.rejectProposal(suggestion.handle, "reject/mcp");
+  expect(materialize(decider.doc).slice(1)).toBe("tXhe quick brown fox");
 });

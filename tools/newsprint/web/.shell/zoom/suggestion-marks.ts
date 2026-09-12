@@ -1,30 +1,46 @@
 import { parsePositionId, type Doc } from "@zettel/model";
-import { proposalInsertions, readProposalVersions, readThreads, type Thread } from "@zettel/marginalia";
+import { isRewrite, proposalInsertions, readProposalVersions, readThreads, type Thread } from "@zettel/marginalia";
 import { selectorFor } from "../../thread-class.ts";
 import type { ConversationLevel } from "./levels.ts";
+import { createTimeLookup, shortTime } from "./conversation/times.ts";
 
 // Hide only owned atoms: later human text can inherit an ins mark and must remain readable.
 export const suggestionDecorations = (doc: Doc) => proposalInsertions(doc, readThreads(doc))
   .map(span => ({ ...span, className: "suggestion-pending-insert" }));
 
 /** One margin control per block, outside the editor's reconciliation and clipboard. */
-export const mountSuggestionMarks = (editor: HTMLElement, record: () => Doc, go: (level: ConversationLevel) => void) => {
+export const mountSuggestionMarks = (
+  editor: HTMLElement, record: () => Doc, go: (level: ConversationLevel) => void,
+  files: () => readonly { readonly json: string }[] = () => [],
+) => {
   const page = editor.ownerDocument, win = page.defaultView!;
+  const times = createTimeLookup();
   const layer = page.body.appendChild(page.createElement("div"));
   layer.className = "zoom-suggestion-marks";
   let lastDoc: Doc | null = null;
-  let marks: { block: HTMLElement; control: HTMLElement }[] = [];
+  let marks: { block: HTMLElement; control: HTMLElement; label: () => void }[] = [];
+  const close = (control: HTMLElement) => {
+    control.querySelector("button")!.setAttribute("aria-expanded", "false");
+    control.querySelector<HTMLElement>(".zoom-suggestion-sheet")!.hidden = true;
+  };
   const position = () => {
     for (const { block, control } of marks) {
       const rect = block.getBoundingClientRect();
       control.hidden = editor.hidden || editor.hasAttribute("data-aperture") || rect.height === 0;
-      control.style.left = `${Math.max(0, block.getBoundingClientRect().left - (control.tagName === "SELECT" ? 40 : 28))}px`;
+      if (control.hidden) close(control);
+      // All block kinds share the reading column's gutter, including indented list items.
+      control.style.left = `${editor.getBoundingClientRect().left - 26}px`;
       control.style.top = `${rect.top}px`;
+      control.style.height = `${rect.height}px`;
     }
   };
   const refresh = () => {
     const doc = record();
-    if (doc === lastDoc && marks.every(m => m.block.isConnected)) { position(); return; }
+    times.refresh(files());
+    if (doc === lastDoc && marks.every(m => m.block.isConnected)) {
+      marks.forEach(m => m.label());
+      position(); return;
+    }
     lastDoc = doc;
     const threads = readThreads(doc).filter(t => !t.deleted && t.proposal?.status === "open");
     const versions = readProposalVersions(doc, threads);
@@ -32,48 +48,67 @@ export const mountSuggestionMarks = (editor: HTMLElement, record: () => Doc, go:
     for (const thread of threads) {
       for (const span of editor.querySelectorAll<HTMLElement>(selectorFor(thread.handle))) {
         const block = span.closest<HTMLElement>("[data-z]");
-        if (!block) continue;
+        if (!block || block.matches("ul, ol, details")) continue;
         if (!blocks.has(block)) blocks.set(block, new Set());
         blocks.get(block)!.add(thread);
       }
     }
     for (const { block } of marks) block.removeAttribute("data-open-suggestion");
-    marks = [...blocks].map(([block, set]) => {
+    marks = [...blocks].map(([block, set], index) => {
       block.setAttribute("data-open-suggestion", "");
       const rows = [...set];
-      let control: HTMLButtonElement | HTMLSelectElement;
-      if (rows.length === 1) {
+      const control = page.createElement("div");
+      control.className = "zoom-suggestion-mark";
+      const trigger = page.createElement("button");
+      trigger.type = "button";
+      trigger.className = "zoom-suggestion-trigger";
+      trigger.setAttribute("aria-expanded", "false");
+      const sheet = page.createElement("div");
+      sheet.className = "zoom-suggestion-sheet";
+      sheet.id = `suggestion-sheet-${index}`;
+      sheet.hidden = true;
+      trigger.setAttribute("aria-controls", sheet.id);
+      const links = rows.map(thread => {
         const button = page.createElement("button");
         button.type = "button";
-        button.textContent = "│";
-        button.setAttribute("aria-label", "Suggested edit");
-        button.onclick = () => go({ kind: "conversation", handle: rows[0]!.handle });
-        control = button;
-      } else {
-        const select = page.createElement("select");
-        select.setAttribute("aria-label", `${rows.length} suggested edits`);
-        const prompt = page.createElement("option");
-        prompt.value = "";
-        prompt.textContent = String(rows.length);
-        prompt.disabled = true;
-        prompt.selected = true;
-        select.append(prompt);
-        rows.forEach((t, i) => {
-          const option = page.createElement("option");
-          option.value = t.handle;
-          option.textContent = `${i + 1} · ${parsePositionId(t.handle).agent}: ${versions.get(t.handle)!.proposed.slice(0, 120)}`;
-          select.append(option);
+        button.onclick = () => go({ kind: "conversation", handle: thread.proposal!.conversation?.thread ?? thread.handle });
+        sheet.append(button);
+        return button;
+      });
+      const label = () => {
+        rows.forEach((thread, i) => {
+          const wording = thread.proposal!.wording ?? versions.get(thread.handle)!;
+          const kind = block.matches("li") ? "list item" : "paragraph";
+          const what = isRewrite(wording.original, wording.proposed) ? `rewrites most of this ${kind}` : "changes wording";
+          links[i]!.textContent = `Suggested by ${parsePositionId(thread.handle).agent} · ${shortTime(times.of(thread.handle))} · ${what}. Open to accept or reject ›`;
         });
-        select.onchange = () => { go({ kind: "conversation", handle: select.value }); select.value = ""; };
-        control = select;
-      }
-      control.className = "zoom-suggestion-mark";
-      control.title = control.getAttribute("aria-label")!;
-      return { block, control };
+        trigger.setAttribute("aria-label", rows.length === 1 ? links[0]!.textContent! : `${rows.length} suggested edits`);
+      };
+      const show = () => {
+        for (const mark of marks) if (mark.control !== control) close(mark.control);
+        label();
+        sheet.hidden = false;
+        trigger.setAttribute("aria-expanded", "true");
+      };
+      trigger.onclick = show;
+      control.addEventListener("pointerenter", show);
+      control.addEventListener("focusin", show);
+      control.addEventListener("pointerleave", () => { if (!control.contains(page.activeElement)) close(control); });
+      control.addEventListener("focusout", event => { if (!control.contains(event.relatedTarget as Node | null)) close(control); });
+      control.onkeydown = event => {
+        if (event.key === "Escape") { event.stopPropagation(); trigger.focus(); close(control); }
+      };
+      control.append(trigger, sheet);
+      label();
+      return { block, control, label };
     });
     layer.replaceChildren(...marks.map(m => m.control));
     position();
   };
+  const outside = (event: PointerEvent) => {
+    for (const { control } of marks) if (!control.contains(event.target as Node)) close(control);
+  };
+  page.addEventListener("pointerdown", outside);
   // Pinning changes the editor's transform and subject without committing a record change.
   const observer = new MutationObserver(position);
   observer.observe(editor, { attributes: true, subtree: true,
@@ -84,6 +119,7 @@ export const mountSuggestionMarks = (editor: HTMLElement, record: () => Doc, go:
   win.addEventListener("resize", position);
   return { refresh, destroy: () => {
     observer.disconnect(); resize?.disconnect();
+    page.removeEventListener("pointerdown", outside);
     win.removeEventListener("scroll", position, true);
     win.removeEventListener("resize", position);
     for (const { block } of marks) block.removeAttribute("data-open-suggestion");
