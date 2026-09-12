@@ -5,7 +5,7 @@ import { heldRootOf, startSession, txnNames } from "./harness.ts";
 
 const txnBytes = (dir: string) => txnNames(dir).map((name) => [name, readFileSync(join(dir, "txns", name), "utf8")]);
 
-test("the shelf reaches staff list and detail pages with signed grant controls and a return to its record", async ({ page }) => {
+test("the shelf reaches staff list and detail pages with signed grant controls and a return to its record", async ({ page }, info) => {
   const session = await startSession({ prefix: "shell-staff-e2e-", seat: "agent" });
   try {
     await page.setViewportSize({ width: 768, height: 900 });
@@ -61,6 +61,8 @@ test("the shelf reaches staff list and detail pages with signed grant controls a
     await expect(page.locator("h1")).toHaveText("Staff");
     await expect(page.locator(".staff-row").nth(1)).toContainText("No answer in the recent ledger");
     await expect(page.locator("body")).not.toContainText(/people behind the records|Summon|unsigned/i);
+    // LAYOUT RECEIPTS. Board 2HH-0 is a drawing; these are what the page actually paints.
+    await page.screenshot({ path: info.outputPath("staff-list.png") });
     await page.locator(".staff-row").first().click();
     await expect(page).toHaveURL(new RegExp(`#${encodeURIComponent(session.seat)}$`));
     await expect(page.locator(".staff-card")).toHaveCount(1);
@@ -70,6 +72,7 @@ test("the shelf reaches staff list and detail pages with signed grant controls a
     await page.locator(".staff-details > summary").click();
     await expect(page.locator(".staff-last-run")).toContainText("resumed · 1s · stopped by SIGTERM at timeout");
     await expect(page.locator(".staff-details > .staff-log-dir")).toHaveText(logDir);
+    await page.screenshot({ path: info.outputPath("staff-detail.png") });
     const last = page.locator(".staff-card").first().locator(".staff-last-run");
     await expect(last).toHaveAttribute("data-temperature", "resume");
     await expect(last).toHaveAttribute("data-duration-ms", "1250");

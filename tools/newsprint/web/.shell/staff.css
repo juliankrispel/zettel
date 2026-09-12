@@ -10,26 +10,36 @@ button, summary { cursor: pointer; font-family: var(--font-talk); }
 .staff-page { width: min(var(--measure-doc), calc(100% - 48px)); margin: 56px auto 80px; }
 .staff-heading { display: flex; align-items: center; gap: 14px; }
 .staff-heading h1 { margin: 0; color: var(--ink-strong); font-family: var(--font-document); font-size: var(--size-title); line-height: var(--leading-ui); font-weight: 600; overflow-wrap: anywhere; }
+/* The list's one line stays prose; the detail page's "Runs on this Mac · …" is a FACT about a
+   machine, so it wears the UI face at masthead scale rather than the reading face -- at 17px
+   document it read as a second sentence of the page rather than a caption to the name above it. */
 .staff-intro { margin: 12px 0 28px; color: var(--ink-soft); }
-.staff-roster, .staff-card { border: 1px solid var(--hairline); border-radius: var(--radius-sheet); background: var(--paper-raised); }
-.staff-row { display: flex; align-items: center; gap: 14px; padding: 16px 20px; color: var(--ink); text-decoration: none; }
-.staff-row + .staff-row { border-top: 1px solid var(--hairline); }
+.staff-card .staff-intro { margin: 10px 0 0; font: var(--size-masthead)/var(--leading-ui) var(--font-talk); }
+/* NO SHEET AROUND EITHER PAGE. Board 2HH-0 puts staff on the paper ground the reading page uses,
+   separated by hairlines: a boxed list reads as a widget inside an app, and this is a page. The
+   roster's rows carry the only rules. */
+.staff-roster { border-top: 1px solid var(--hairline); }
+.staff-row { display: flex; align-items: center; gap: 14px; padding: 16px 2px; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--hairline); }
+.staff-row:hover, .staff-row:focus-visible { background: var(--paper-soft); }
 .staff-disc { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: 0 0 auto; border: 1px solid var(--identity); border-radius: var(--radius-pill); color: var(--identity); font-family: var(--font-talk); font-size: var(--size-ui); line-height: var(--leading-ui); }
 .staff-heading .staff-disc { width: 36px; height: 36px; font-size: var(--size-body); }
 .staff-row-label { min-width: 0; }
 .staff-name { display: block; font-family: var(--font-document); overflow-wrap: anywhere; }
 .staff-activity { display: block; color: var(--ink-muted); font-family: var(--font-talk); font-size: var(--size-ui); }
 .staff-chevron { margin-left: auto; color: var(--ink-muted); font-family: var(--font-talk); }
-.staff-card { padding: 28px; }
+.staff-card { padding: 28px 0 0; }
 .staff-seat { margin: 4px 0 0; color: var(--ink-muted); font-family: var(--font-address); font-size: var(--size-ui); overflow-wrap: anywhere; }
-.staff-records h2 { margin: 0 0 12px; font-size: var(--size-h2); line-height: var(--leading-ui); font-weight: 600; }
+/* A KICKER, NOT A HEADING (board 2HH-0). At document scale "Can read" competed with the staff's
+   own name two lines above it -- the same "the title is shouting" note the boards already carry. */
+.staff-records h2 { margin: 28px 0 10px; color: var(--ink-muted); font-family: var(--font-address); font-size: var(--size-kicker); line-height: var(--leading-ui); font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; }
 .staff-record { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--hairline); }
 .staff-record-name { overflow-wrap: anywhere; }
-.staff-record-action { flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--action); font-family: var(--font-talk); font-size: var(--size-ui); text-decoration: underline; text-underline-offset: 2px; }
+.staff-record-action { flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--ink-muted); font-family: var(--font-talk); font-size: var(--size-ui); text-decoration: underline; text-underline-offset: 2px; }
+.staff-record-action:hover, .staff-record-action:focus-visible { color: var(--action); }
 .staff-record-state, .staff-empty { color: var(--ink-muted); }
 .staff-record-state { font-family: var(--font-talk); font-size: var(--size-ui); }
 .staff-grant summary { padding: 10px 0; color: var(--action); font-size: var(--size-ui); }
-.staff-open-documents { margin: 16px 0 28px; color: var(--ink-soft); }
+.staff-open-documents { margin: 12px 0 28px; color: var(--ink-muted); font-family: var(--font-talk); font-size: var(--size-meta); line-height: var(--leading-ui); }
 .staff-details { border-top: 1px solid var(--hairline); padding-top: 16px; }
 .staff-details summary { color: var(--ink-soft); font-size: var(--size-ui); }
 .staff-fact { margin: 12px 0 0; overflow-wrap: anywhere; font-family: var(--font-talk); font-size: var(--size-ui); }
