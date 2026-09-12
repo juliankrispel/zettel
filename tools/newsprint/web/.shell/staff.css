@@ -63,3 +63,11 @@ button, summary { cursor: pointer; font-family: var(--font-talk); }
   .staff-page { width: calc(100% - 24px); margin-top: 32px; }
   .staff-card { padding: 20px; }
 }
+
+/* ---- DESKTOP TITLE BAR ----
+   The app draws its own window controls over the page (TitleBarStyle::Overlay, apps/desktop), so
+   every top bar this app serves owes the traffic lights 78px of room and owes the window a place
+   to be dragged by. The zoom shell has done this since the overlay landed; this page was written
+   as a browser page and inherited neither, so in the app the first crumb segment sat underneath
+   the red, yellow and green buttons. Same inset, same deep drag region, one rule apart. */
+html[data-host="desktop"] .staff-masthead { padding-left: 78px; }

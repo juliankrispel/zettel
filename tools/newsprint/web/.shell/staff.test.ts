@@ -364,3 +364,43 @@ test("sealed revocation retains its exact irreversible confirmation", async () =
     "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Past history stays readable; future sealed writes close to this seat — and this seat name can never be granted on this document again.",
   );
 });
+
+// THE APP DRAWS ITS WINDOW CONTROLS OVER THIS PAGE, and this page was written before it had any:
+// in Colophon the first crumb segment sat underneath the red, yellow and green buttons.
+const mountAt = (host: string | null, hash = "") => {
+  if (host === null) delete document.documentElement.dataset["host"];
+  else document.documentElement.dataset["host"] = host;
+  return mountStaff({
+    doc: document,
+    location: { href: `http://127.0.0.1/notes/staff.html?as=julian${hash}` },
+    fetcher: vi.fn(() => response(snapshot)),
+    every: () => 7, cancel: vi.fn(), now: () => Date.parse("2026-09-03T12:00:00Z"),
+  });
+};
+
+test("in the app the masthead makes room for the window controls and can drag the window", async () => {
+  mountAt("desktop");
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
+  expect(document.querySelector(".staff-masthead")?.getAttribute("data-tauri-drag-region")).toBe("deep");
+  // The room itself is the stylesheet's, and it is the SAME 78px the zoom shell already reserves:
+  // one number in two files is a drift waiting to happen, so this asserts they agree.
+  const staffCss = readFileSync(resolve(shell, "staff.css"), "utf8");
+  const zoomCss = readFileSync(resolve(shell, "zoom.css"), "utf8");
+  expect(staffCss).toMatch(/html\[data-host="desktop"\] \.staff-masthead \{ padding-left: 78px; \}/);
+  expect(zoomCss).toContain("padding-left: 78px;");
+});
+
+test("in a browser it stays a browser page: no drag region", async () => {
+  mountAt(null);
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
+  expect(document.querySelector(".staff-masthead")?.getAttribute("data-tauri-drag-region")).toBeNull();
+});
+
+test("the machine line says what it is — a declaration, not a confinement", async () => {
+  mountAt(null, `#${encodeURIComponent(snapshot.runners[0]!.seat)}`);
+  await vi.waitFor(() => expect(document.querySelector(".staff-machine")).not.toBeNull());
+  // `machine.egress` confines nothing (runners-config.ts says so in its own source); the runner entry's command line is
+  // the boundary. "no internet" beside a staff's name would read as a guarantee this host has not
+  // made, which is the false-copy class row 114 exists to retire.
+  expect(document.querySelector(".staff-machine")?.textContent).toContain("declares no internet");
+});
