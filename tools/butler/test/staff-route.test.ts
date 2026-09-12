@@ -83,7 +83,21 @@ test("Staff chrome is host-wide, including assets, without any record in the she
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, /id="staff-back"/);
-    for (const asset of ["staff.js", "staff.css", "tokens.css"]) {
+    // EVERY ASSET THE PAGE ACTUALLY ASKS FOR, read out of the page rather than listed here. Row
+    // 114 turned staff.js into a TypeScript module bundled to dist/staff.js, and this list — a
+    // hand-kept copy of the page's own <script> and <link> — went on asserting a file that no
+    // longer exists while the page it claims to serve loaded a different one. A literal list of
+    // asset names is a second source of truth about one page; the page is the first.
+    const referenced = [...html.matchAll(/(?:src|href)="\.\/([^"]+)"/gu)].map((match) => match[1]!);
+    assert.ok(referenced.includes("dist/staff.js"), `the page loads its module: ${referenced.join(", ")}`);
+    // SOURCE ASSETS ONLY, and that distinction is the point. This served `staticDir` is the
+    // SOURCE tree, where `dist/` does not exist until a bundler has run -- so asserting 200 on
+    // the page's built module would assert that someone ran `build.mjs`, not that this route
+    // serves chrome host-wide, which is what this test is for. Row 114 turned `staff.js` from a
+    // source file into a bundled module and this list, a hand-kept copy of the page's own tags,
+    // went on asserting a file that no longer exists. The packaged layout is gated where it is
+    // real: `shell-staff.e2e.ts`, against a server serving a built dist.
+    for (const asset of referenced.filter((name) => !name.startsWith("dist/"))) {
       const got = await fetch(`${server.base}/.staff/${asset}`);
       assert.equal(got.status, 200, asset);
     }
