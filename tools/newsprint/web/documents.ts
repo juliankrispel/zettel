@@ -358,12 +358,20 @@ export interface UnreadableShelf {
  * envelope exists to prevent -- it would tell a reader "nothing arranged here" about a root
  * whose arrangement is sitting on disk, broken, with nothing on screen to say so.
  */
+/** One record somebody has put away, as the arrangement publishes it. */
+export interface ArchivedRecord {
+  /** The record's current shelf name, or null when the claim's target is no longer on the shelf. */
+  readonly name: string | null;
+  /** The writer's own claimed time — testimony, never used for ordering. */
+  readonly at: string;
+}
+
 export const fetchArrangement = async (
   origin: string,
   doFetch: typeof fetch = fetch,
-): Promise<{ groups: readonly ArrangedGroup[]; unreadable: readonly UnreadableShelf[]; error?: string }> => {
+): Promise<{ groups: readonly ArrangedGroup[]; unreadable: readonly UnreadableShelf[]; archived: readonly ArchivedRecord[]; error?: string }> => {
   const UNKNOWN = "The arrangement is unknown, not empty.";
-  const refuse = (error: string) => ({ groups: [], unreadable: [], error: `${error} ${UNKNOWN}` });
+  const refuse = (error: string) => ({ groups: [], unreadable: [], archived: [], error: `${error} ${UNKNOWN}` });
   let url: string;
   try {
     url = new URL("/.shelf/arrangement", origin).toString();
@@ -387,13 +395,26 @@ export const fetchArrangement = async (
   }
   // THE SHAPE IS CHECKED, NOT ASSERTED -- `body as …` compiles for a string and iterates to zero
   // groups, which is how a server's complaint becomes "nothing is arranged".
-  const envelope = body as { groups?: unknown; unreadable?: unknown };
+  const envelope = body as { groups?: unknown; unreadable?: unknown; archives?: unknown };
   if (typeof body !== "object" || body === null
     || !Array.isArray(envelope.groups) || !envelope.groups.every(isGroup)
     || !Array.isArray(envelope.unreadable) || !envelope.unreadable.every(isUnreadable)) {
     return refuse(`The arrangement from ${url} was not an arrangement.`);
   }
-  return { groups: envelope.groups, unreadable: envelope.unreadable };
+  // ARCHIVES ARE OPTIONAL AND SHAPE-CHECKED, never asserted: the field is absent when nobody has
+  // put anything away, and an older server has never heard of it. A row whose `archived` is false
+  // is a record that was put away and taken back out -- the claim stays in the record, so the
+  // reading has to read the LAST one rather than the presence of any.
+  const claims = Array.isArray(envelope.archives) ? envelope.archives : [];
+  const archived = claims
+    .filter((claim): claim is { name: string | null; at: string; archived: boolean } =>
+      typeof claim === "object" && claim !== null
+      && (typeof (claim as { name?: unknown }).name === "string" || (claim as { name?: unknown }).name === null)
+      && typeof (claim as { at?: unknown }).at === "string"
+      && typeof (claim as { archived?: unknown }).archived === "boolean")
+    .filter((claim) => claim.archived)
+    .map(({ name, at }) => ({ name, at }));
+  return { groups: envelope.groups, unreadable: envelope.unreadable, archived };
 };
 
 const isMember = (value: unknown): value is ArrangedMember =>

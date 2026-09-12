@@ -132,3 +132,64 @@ test("polish: duplicate titles retain both doors and disambiguate later rows by 
   rows.forEach(r => r.click());
   expect(opened).toEqual(["a/demo", "b/demo"]);
 });
+
+// ARCHIVING IN THE PANE (board "Archived, in the sidebar"). The claim itself is the record's
+// business; these are the three things the pane owes a reader: a way to put one away, a terminus
+// that holds them, and the same gesture in reverse.
+const archiveView = (over: Partial<Parameters<typeof renderDocuments>[4] & object> = {}) => ({
+  rows: [{ name: "relay", title: "Relay design" }],
+  open: false,
+  onToggle: () => {},
+  onArchive: () => {},
+  ...over,
+});
+
+test("a live row offers archive, and the word never sits inside the row's own button", () => {
+  const host = document.createElement("div");
+  const asked: [string, boolean][] = [];
+  renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
+    () => {}, undefined, archiveView({ onArchive: (name, next) => asked.push([name, next]) }));
+  const act = host.querySelector<HTMLButtonElement>(".zoom-doc-entry .zoom-doc-act")!;
+  expect(act.textContent).toBe("archive");
+  expect(act.getAttribute("aria-label")).toBe("Archive Insulin");
+  // Interactive inside interactive reads to nobody the way it looks: the act is the row's sibling.
+  expect(host.querySelector(".zoom-doc-row .zoom-doc-act")).toBeNull();
+  act.click();
+  expect(asked).toEqual([["insulin", true]]);
+});
+
+test("the terminus is the last row, closed, counted, and absent when nothing is put away", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
+    () => {}, undefined, archiveView());
+  const disclosure = host.querySelector<HTMLElement>(".zoom-doc-archived")!;
+  expect(disclosure).not.toBeNull();
+  expect(host.lastElementChild).toBe(disclosure);
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".zoom-doc-archived-count")?.textContent).toBe("1");
+  expect(host.querySelectorAll(".zoom-doc-entry-archived")).toHaveLength(0);
+
+  const empty = document.createElement("div");
+  renderDocuments(empty, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
+    () => {}, undefined, archiveView({ rows: [] }));
+  expect(empty.querySelector(".zoom-doc-archived")).toBeNull();
+});
+
+test("open, it lists them in place and offers the same gesture in reverse", () => {
+  const host = document.createElement("div");
+  const opened: string[] = [];
+  const asked: [string, boolean][] = [];
+  renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
+    (name) => opened.push(name), undefined,
+    archiveView({ open: true, onArchive: (name, next) => asked.push([name, next]) }));
+  expect(host.querySelector(".zoom-doc-archived")?.getAttribute("aria-expanded")).toBe("true");
+  const row = host.querySelector<HTMLElement>(".zoom-doc-entry-archived")!;
+  expect(row.querySelector(".zoom-doc-title")?.textContent).toBe("Relay design");
+  const act = row.querySelector<HTMLButtonElement>(".zoom-doc-act")!;
+  expect(act.textContent).toBe("restore");
+  act.click();
+  expect(asked).toEqual([["relay", false]]);
+  // An archived record opens in the centre like any other record, because that is what it is.
+  row.querySelector<HTMLButtonElement>(".zoom-doc-row")!.click();
+  expect(opened).toEqual(["relay"]);
+});

@@ -30,6 +30,8 @@ export interface FindSources {
   readonly record: string | null;
   /** Its title as the sidebar knows it -- what a passage row prints as "where". */
   readonly title: string | null;
+  /** The shelf names of records somebody has put away, as the arrangement reports them. */
+  readonly archived?: ReadonlySet<string>;
   readonly doc: Doc | null;
   readonly editor: HTMLElement | null;
   readonly self: string;
@@ -41,6 +43,7 @@ export const findCandidates = (sources: FindSources): readonly FindCandidate[] =
   // THE ROOMS OF THIS APP, offered by name. Staff is the only one today, and it is here rather
   // than only in the sidebar's foot because a finder that can reach every passage of a record but
   // not the page listing the people who write in them is answering the smaller question.
+  const away = sources.archived ?? new Set<string>();
   const out: FindCandidate[] = [
     { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false },
   ];
@@ -48,9 +51,10 @@ export const findCandidates = (sources: FindSources): readonly FindCandidate[] =
     kind: "record" as const,
     key: row.name,
     text: row.title,
-    where: row.current ? "the record you are reading" : "on this host",
+    where: away.has(row.name) ? "archived" : row.current ? "the record you are reading" : "on this host",
     here: false,
     owed: row.owed,
+    archived: away.has(row.name),
     order,
   })));
 

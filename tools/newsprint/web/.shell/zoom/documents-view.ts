@@ -36,11 +36,22 @@ export const documentRows = (
   }));
 };
 
+/** What the pane needs to draw the records somebody has put away, and the acts that move them. */
+export interface ArchiveView {
+  /** Their shelf names, in the order the arrangement gave them. */
+  readonly rows: readonly { readonly name: string; readonly title: string }[];
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  /** Put one away, or take it back. The pane never learns the claim's shape; the host appends it. */
+  readonly onArchive: (name: string, archived: boolean) => void;
+}
+
 export const renderDocuments = (
   host: HTMLElement,
   rows: readonly DocumentRow[],
   onOpen: (name: string) => void,
   outline?: { readonly entries: readonly ContentsEntry[]; readonly onOpen: (key: string) => void },
+  archive?: ArchiveView,
 ): void => {
   const page = host.ownerDocument;
   const seen = new Set<string>();
@@ -71,6 +82,19 @@ export const renderDocuments = (
     const entry = page.createElement("div");
     entry.className = "zoom-doc-entry";
     entry.append(button);
+    // THE ACT SITS BESIDE THE ROW, NEVER INSIDE IT. The row is a button; a second button within
+    // it would be interactive inside interactive, which no screen reader and no keyboard reads
+    // the way it looks. One word, muted at rest, and no confirm: archiving is reversible, this
+    // project has no delete, and a dialog on a reversible act teaches a reader to dismiss dialogs.
+    if (archive !== undefined) {
+      const act = page.createElement("button");
+      act.type = "button";
+      act.className = "zoom-doc-act";
+      act.textContent = "archive";
+      act.setAttribute("aria-label", `Archive ${row.title}`);
+      act.addEventListener("click", () => archive.onArchive(row.name, true));
+      entry.append(act);
+    }
     if (row.current && outline !== undefined) {
       const nested = page.createElement("nav");
       nested.className = "zoom-doc-outline";
@@ -80,4 +104,49 @@ export const renderDocuments = (
     }
     return entry;
   }));
+  if (archive === undefined) return;
+
+  // THE LAST ROW OF THE SCROLL, and a terminus rather than a folder: it has no name of its own
+  // and holds nothing but records. Closed by default, opening in place — no swapped view, nothing
+  // to come back from, and an archived record opens in the centre like any other record, because
+  // that is what it is.
+  const disclosure = page.createElement("button");
+  disclosure.type = "button";
+  disclosure.className = "zoom-doc-archived";
+  disclosure.setAttribute("aria-expanded", String(archive.open));
+  const caret = page.createElement("span");
+  caret.className = "zoom-doc-caret";
+  caret.setAttribute("aria-hidden", "true");
+  caret.textContent = archive.open ? "\u2304" : "\u203a";
+  const label = page.createElement("span");
+  label.className = "zoom-doc-archived-label";
+  label.textContent = "Archived";
+  const count = page.createElement("span");
+  count.className = "zoom-doc-archived-count";
+  count.textContent = String(archive.rows.length);
+  disclosure.append(caret, label, count);
+  disclosure.addEventListener("click", archive.onToggle);
+  if (archive.rows.length === 0) return;
+  host.append(disclosure);
+  if (!archive.open) return;
+  for (const row of archive.rows) {
+    const entry = page.createElement("div");
+    entry.className = "zoom-doc-entry zoom-doc-entry-archived";
+    const button = page.createElement("button");
+    button.type = "button";
+    button.className = "zoom-doc-row zoom-doc-row-archived";
+    const title = page.createElement("span");
+    title.className = "zoom-doc-title";
+    title.textContent = title.title = row.title;
+    button.append(title);
+    button.addEventListener("click", () => onOpen(row.name));
+    const act = page.createElement("button");
+    act.type = "button";
+    act.className = "zoom-doc-act";
+    act.textContent = "restore";
+    act.setAttribute("aria-label", `Restore ${row.title}`);
+    act.addEventListener("click", () => archive.onArchive(row.name, false));
+    entry.append(button, act);
+    host.append(entry);
+  }
 };
