@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.125.0 — 2026-09-12
+
+- **`zettel serve held-root <dir>` — a chosen folder for new records, that survives a restart.**
+  Until now the only override for where records are born was an in-process `serve` option, so a
+  person could choose a records folder and have every new record land in
+  `$XDG_DATA_HOME/zettel/held` regardless. The setting now lives in `serve.json` beside the port,
+  which is where a chosen port already lives for the same reason. Without it, births are exactly
+  where they were. Existing records are not moved; `roots add` is still how a folder's existing
+  records join the library.
+
 ## 0.124.1 — 2026-09-12
 
 - Use the selected Pine & mint colours for Colophon’s desktop app icon.
