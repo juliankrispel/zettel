@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.121.2 — 2026-09-12
+
+- The staff page makes room for the app's own window controls. Colophon draws them over the page,
+  and this page predates that, so in the app the first breadcrumb segment sat underneath the red,
+  yellow and green buttons.
+- A staff's machine line reads "declares no internet" rather than "no internet". `machine.egress`
+  confines nothing — the enforcement boundary is the command line in the runner entry — so the old
+  wording promised a guarantee this host does not make.
+
 ## 0.121.1 — 2026-09-12
 
 - Replace Colophon’s circled C with the selected hand-drawn mark and detached baseline, in black
