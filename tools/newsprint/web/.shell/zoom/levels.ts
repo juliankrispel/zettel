@@ -197,6 +197,10 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     restore();
   };
 
+  // Rename reloads the reading page. Save through the router that owns the normalized level
+  // key, before the native receipt migrates it; raw location.hash is not always that key.
+  const saveForRename = (): void => { offsets.set(keyOf(level), opts.scrollTop()); };
+  win.addEventListener("colophon:prepare-rename", saveForRename);
   win.addEventListener("popstate", onPopState);
   paint(level);
 
@@ -223,6 +227,7 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     restore,
     destroy: () => {
       offsets.set(keyOf(level), opts.scrollTop());
+      win.removeEventListener("colophon:prepare-rename", saveForRename);
       win.removeEventListener("popstate", onPopState);
       win.history.scrollRestoration = restoration;
     },

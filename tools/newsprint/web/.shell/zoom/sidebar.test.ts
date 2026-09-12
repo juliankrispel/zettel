@@ -232,3 +232,13 @@ for (const width of [1099, 1100, 1280]) test(`walk 14: first visit at window wid
   expect(bar.isOpen()).toBe(width >= 1100);
   expect(localStorage.getItem(SIDEBAR_KEY)).toBeNull();
 });
+
+test("a renamed page selects the fresh shelf row without retaining the old name", async () => {
+  const net = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(
+    String(input).endsWith("/") ? [{ name: "insulin-study", path: "/held/insulin-study.zettel", root: "/held" }] : { states: [] },
+  ))) as unknown as typeof fetch;
+  const { bar, host } = setup({ fetch: net });
+  bar.setRecord("insulin-study");
+  await vi.waitFor(() => expect(bar.rows().map((row) => row.name)).toEqual(["insulin-study"]));
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toContain("insulin-study");
+});

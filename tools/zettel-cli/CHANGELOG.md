@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.132.0 — 2026-09-13
+
+- The desktop menu's “Rename Current Record…” moves a signed app-held record's folder after
+  showing how many records link to it. Old links and addresses break; no aliases or prose edits
+  are made. File-root and unsigned records explicitly refuse this door.
+- Rename waits for saved edits and refuses unsent reply drafts, restarts the owned host so no
+  live writer keeps the old directory, then opens the newly computed address. Reading positions
+  and the last-record selection follow the name; path-specific seats expire as on any move.
+  Existing sync bindings keep their record ID and follow the new directory.
+- `GET /<record>/rename-preview` supplies the native sheet's identity and count through the
+  existing backlink sweeper. It is read-only; no HTTP route or webview permission moves files.
+
 ## 0.130.2 — 2026-09-12
 
 - A suggestion's preview sentence hangs in the margin beside the spine instead of opening over the

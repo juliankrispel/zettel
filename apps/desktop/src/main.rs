@@ -1,5 +1,6 @@
 mod butler;
 mod first_run;
+mod rename;
 #[cfg(test)]
 mod tests;
 mod tray;
@@ -25,6 +26,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 struct State {
     ownership: AsyncMutex<Ownership>,
+    config: Mutex<Option<Config>>,
+    renaming: AtomicBool,
     host: Mutex<Option<Host>>,
     reading: Mutex<tray::Reading>,
     refresh: Arc<Notify>,
@@ -157,6 +160,13 @@ fn paint(app: &tauri::AppHandle, reading: &tray::Reading) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "rename",
+        "Rename Current Record…",
+        true,
+        None::<&str>,
+    )?)?;
     if let Some(count) = reading.count.filter(|n| *n > 0) {
         menu.append(&MenuItem::with_id(
             app,
@@ -244,6 +254,91 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
         .build()?;
     win.set_focus()?;
     Ok(())
+}
+// Only a native menu can enter this flow. The remote page receives no invoke permission.
+fn request_rename(app: &tauri::AppHandle) {
+    let state = app.state::<Arc<State>>().inner().clone();
+    if state.renaming.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut safe_to_resume = true;
+        let result: butler::Result<()> = async {
+            let win = app.get_webview_window("library").ok_or("Open a record first.")?;
+            let page = win.url().map_err(|e| e.to_string())?;
+            let mut cfg = state.config.lock().unwrap().clone().ok_or("The host has not started.")?;
+            // Retain ownership through confirmation and restart, just as Quit does. The observer
+            // cannot mistake our deliberate stop for a failed host, and Quit cannot race a move.
+            let mut ownership = state.ownership.lock().await;
+            if !ownership.owns_running_child()? { return Err("The app has no running host.".into()); }
+            let host = ownership.host().cloned().ok_or("The host has not started.")?;
+            let preview = rename::preview(&host, &page).await?;
+            let stamp = rename::stamp(&preview.path)?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let shown = preview.clone();
+            app.run_on_main_thread(move || { let _ = tx.send(rename::sheet(&shown)); }).map_err(|e| e.to_string())?;
+            let Some(name) = rx.await.map_err(|e| e.to_string())?? else { return Ok(()); };
+            let dest = rename::destination(&rename::held_root(&cfg), &preview, &name)?;
+            if win.url().map_err(|e| e.to_string())? != page || rename::preview(&host, &page).await? != preview {
+                return Err("The record or its links changed while confirming. Open Rename again to review the new count.".into());
+            }
+            let before = rename::rows(&host).await?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let tx = Mutex::new(Some(tx));
+            let prepare = format!("(() => {{ if (location.href !== {}) return false; const detail = {{ready:false}}; const allowed = dispatchEvent(new CustomEvent('colophon:prepare-rename', {{detail, cancelable:true}})); if (!allowed) document.body.inert = false; return detail.ready && allowed; }})()", serde_json::to_string(page.as_str()).unwrap());
+            win.eval_with_callback(prepare, move |value| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(value); } }).map_err(|e| e.to_string())?;
+            let ready = tokio::time::timeout(Duration::from_secs(5), rx).await.map_err(|_| "The page did not answer; nothing was moved.")?.map_err(|e| e.to_string())?;
+            if ready != "true" { return Err("Edits are still saving, an unsent reply draft remains, or the page is not ready. Finish or send your draft and try Rename again.".into()); }
+            // Stopping every path-bound writer before the move also stops sync and live seats.
+            // Restart even when the move refuses; a collision must not leave the app offline.
+            let moved = match ownership.stop().await {
+                Ok(()) => rename::move_held(&cfg, &preview, &dest, stamp),
+                Err(e) => return Err(e),
+            };
+            if moved.is_err() && rename::stamp(&preview.path).ok() != Some(stamp) {
+                safe_to_resume = false;
+                return Err(moved.unwrap_err());
+            }
+            // Once the path has moved, an error must leave the old editor inert. Its queued
+            // writes would still name the retired address; relaunch/reopen is the recovery.
+            safe_to_resume = moved.is_err();
+            cfg.restart_port = host.origin.port_or_known_default();
+            let restarted = butler::launch(&butler::client(), &cfg, async || Ok(true)).await;
+            let next = match restarted {
+                Ok(Some(next)) => next,
+                _ => return Err(format!("{} The host could not restart; relaunch Colophon.", if moved.is_ok() { format!("Renamed to {}.", dest.display()) } else { moved.unwrap_err() })),
+            };
+            *ownership = next;
+            let host = ownership.host().cloned().ok_or("The host did not restart.")?;
+            *state.host.lock().unwrap() = Some(host.clone());
+            state.refresh.notify_one();
+            if let Err(error) = moved {
+                // The restarted host has a new epoch even when the folder stayed put.
+                // Reload the drained page so its next edit does not carry the retired epoch.
+                win.navigate(page.clone()).map_err(|e| e.to_string())?;
+                return Err(error);
+            }
+            let after = rename::rows(&host).await.map_err(|e| format!("Renamed to {}. Reopen the library: {e}", dest.display()))?;
+            let row = after.iter().find(|row| row.path == dest).ok_or("Renamed, but the new folder is missing from the shelf; reopen the library.")?;
+            let target = rename::renamed_url(&host, row, &page)?;
+            let changes = rename::name_changes(&before, &after, &preview.path, &dest);
+            let script = format!("dispatchEvent(new CustomEvent('colophon:renamed', {{detail:{{changes:{},url:{}}}}}));", serde_json::to_string(&changes).unwrap(), serde_json::to_string(target.as_str()).unwrap());
+            win.eval(script).map_err(|e| format!("Renamed. Reopen the library: {e}"))?;
+            Ok(())
+        }.await;
+        if let Some(win) = app.get_webview_window("library") {
+            if result.is_err() && safe_to_resume {
+                let _ = win.eval("document.body.inert = false");
+            }
+        }
+        if let Err(message) = result {
+            let _ = app.run_on_main_thread(move || {
+                alert(&message, false);
+            });
+        }
+        state.renaming.store(false, Ordering::SeqCst);
+    });
 }
 fn request_quit(app: &tauri::AppHandle) {
     let state = app.state::<Arc<State>>().inner().clone();
@@ -474,6 +569,8 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
 }
 fn main() {
     let state = Arc::new(State {
+        config: Mutex::new(None),
+        renaming: AtomicBool::new(false),
         ownership: AsyncMutex::new(Ownership::None("starting".into())),
         host: Mutex::new(None),
         reading: Mutex::new(tray::Reading::failed(None)),
@@ -497,6 +594,7 @@ fn main() {
                 let sidecar = butler::Sidecar::resolve(&executable, &resources, dev.as_deref())?;
                 Config::load(&home, env, sidecar)
             });
+            *state.config.lock().unwrap() = config.as_ref().ok().cloned();
             let wake = state.refresh.clone();
             TrayIconBuilder::with_id("colophon")
                 .icon(icon(false))
@@ -509,6 +607,7 @@ fn main() {
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => request_quit(app),
+                    "rename" => request_rename(app),
                     "library" | "owed" => {
                         let state = app.state::<Arc<State>>();
                         let target = if event.id.as_ref() == "owed" {

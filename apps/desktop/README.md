@@ -18,6 +18,17 @@ Quit confirms while its child is running, then signals and reaps only that child
 discovery. The launchd five-minute heartbeat adopts the app’s host and exits successfully; its
 crash-only KeepAlive does not fight the app. After app Quit, a later heartbeat can start a CLI host.
 
+Open a record, then choose **Rename Current Record…** in Colophon's menu-bar menu. The native
+sheet shows the number of records linking to it before moving its `.zettel` folder. Those literal
+links and old addresses break; no prose is rewritten and no alias is kept. Only signed app-held
+records use this door; file-root and unsigned records explicitly refuse it. Pending edits and
+unsent reply drafts must be settled first. The app stops its owned host (including staff sessions),
+moves the folder without replacing any existing entry, and restarts at the same origin. The new
+address comes from the refreshed shelf; reading positions and the last-record selection follow it.
+Stored per-record seats expire with the old path, as for any move; the global seat remains available.
+Existing sync bindings retain their identity, relay and invitations while their directory follows
+the move. An unreadable binding refuses before moving anything.
+
 After confirmed host absence, first run means a missing global seat or an empty roots list.
 Under the startup lock, one native AppKit form asks for a name and a folder, with `NSOpenPanel` for folder selection.
 It preserves an existing seat/root; otherwise the folder defaults to

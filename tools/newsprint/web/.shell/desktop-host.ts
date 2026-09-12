@@ -9,3 +9,51 @@ export const mountDesktopTitlebar = (topbar: HTMLElement, sidebar: HTMLElement):
   band.setAttribute("data-tauri-drag-region", "deep");
   sidebar.prepend(band);
 };
+
+/** Reader state moves once, alongside the native folder move. These pairs are a receipt from
+ * one shelf reading to the next, never an alias registry and never written into a record. */
+export const moveReaderNames = (
+  local: Storage, session: Storage, changes: readonly (readonly [string, string])[],
+): void => {
+  const path = (name: string): string => `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`;
+  try {
+    const previous = local.getItem("newsprint:last-record");
+    const next = changes.find(([old]) => old === previous)?.[1];
+    if (next !== undefined) local.setItem("newsprint:last-record", next);
+  } catch { /* Reader conveniences have the same storage fallback as the level router. */ }
+  try {
+    // Read everything before writing: a collision becoming shorter can reuse another old key.
+    const moves: { old: string; next: string; value: string }[] = [];
+    for (let i = 0; i < session.length; i++) {
+      const key = session.key(i)!;
+      for (const [old, next] of changes) {
+        const prefix = `zoom:offset:${path(old)} `;
+        if (key.startsWith(prefix)) moves.push({ old: key, next: `zoom:offset:${path(next)} ${key.slice(prefix.length)}`, value: session.getItem(key)! });
+      }
+    }
+    for (const move of moves) session.removeItem(move.old);
+    for (const move of moves) session.setItem(move.next, move.value);
+  } catch { /* A denied storage must not strand a successfully renamed record. */ }
+};
+
+/** Native-to-page notifications carry no filesystem authority. Only the native menu can move
+ * a folder; this hook merely refuses departure while edits are unlanded and carries UI state. */
+export const mountDesktopRename = (win: Window, ready: () => boolean, navigate = (url: string) => win.location.replace(url)): (() => void) => {
+  if (win.document.documentElement.dataset["host"] !== "desktop") return () => {};
+  const prepare = (event: Event): void => {
+    const detail = (event as CustomEvent<{ ready: boolean }>).detail;
+    detail.ready = !event.defaultPrevented && ready();
+    if (detail.ready) win.document.body.inert = true;
+  };
+  const renamed = (event: Event): void => {
+    const { changes, url } = (event as CustomEvent<{ changes: [string, string][]; url: string }>).detail;
+    try { moveReaderNames(win.localStorage, win.sessionStorage, changes); } catch { /* Storage access itself can throw. */ }
+    navigate(url);
+  };
+  win.addEventListener("colophon:prepare-rename", prepare);
+  win.addEventListener("colophon:renamed", renamed);
+  return () => {
+    win.removeEventListener("colophon:prepare-rename", prepare);
+    win.removeEventListener("colophon:renamed", renamed);
+  };
+};

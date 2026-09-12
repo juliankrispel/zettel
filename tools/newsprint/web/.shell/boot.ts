@@ -1,3 +1,4 @@
+import { mountDesktopRename } from "./desktop-host.ts";
 import { paintSealedAbsences } from "../sealed-reading.ts";
 import {
   Client,
@@ -294,6 +295,7 @@ export const bootShell = async (
     readonly links: ShellLinks;
     flush(): void;
     freeze(): void;
+    readyToRename(): boolean;
     close(): void;
   }
   let session: RecordSession | null = null;
@@ -481,8 +483,10 @@ export const bootShell = async (
     const freeze = (): void => { scheduler.stop(); holdInput(); };
     if (stale) freeze();
     const live = createLiveSync({ editor, client, scheduler });
-    const onCompositionStart = (): void => { if (!stale) scheduler.setComposing(true); };
+    let composing = false;
+    const onCompositionStart = (): void => { composing = true; if (!stale) scheduler.setComposing(true); };
     const onCompositionEnd = (): void => {
+      composing = false;
       scheduler.setComposing(false);
       live.compositionEnded();
     };
@@ -572,6 +576,7 @@ export const bootShell = async (
       editor,
       links,
       freeze,
+      readyToRename: () => !held && !stale && !composing && scheduler.pendingCount() === 0,
       flush() {
         scheduler.flush();
       },
@@ -689,6 +694,10 @@ export const bootShell = async (
   if (initialHash !== "") {
     try { showPassage(decodeURIComponent(initialHash)); } catch {}
   }
+  const stopRename = mountDesktopRename(win, () => {
+    session?.flush();
+    return session?.readyToRename() === true && poster.pendingCount() === 0;
+  });
   const result: ShellBoot = {
     get client() {
       if (session === null) throw new Error("No record is open.");
@@ -698,6 +707,7 @@ export const bootShell = async (
     follow: (name) => recordNavigator.follow(name),
     destroy() {
       generation++;
+      stopRename();
       opts.recordTravel?.destroy();
       opts.shelf?.setRecordClick(null);
       closeRecord();

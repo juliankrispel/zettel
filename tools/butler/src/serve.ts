@@ -147,6 +147,9 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * list" both; the MCP tool had it, this route did not).
    */
   readonly signedOf?: (dir: string) => boolean;
+  /** Identity for the native rename preview. Reading the founding grant belongs to the CLI;
+   * this router only joins that reading to its own shelf and existing backlink sweeper. */
+  readonly recordIdOf?: (dir: string) => string | null;
   readonly regimeOf?: (dir: string) => "sealed" | "clear" | null;
   /**
    * The `sync` block (spec §9) for a record at `dir` on this host's shelf — relay, recordId,
@@ -1333,6 +1336,27 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       : zoom
         ? hit.rest === "/zoom" ? "/" : hit.rest.slice("/zoom".length)
         : hit.rest;
+
+    // This is only a preview. No HTTP verb moves a directory: the desktop owns that act.
+    // Refresh before resolving, since a sheet must count against the disk, not a cached name.
+    if (rest === "/rename-preview") {
+      if (req.method !== "GET") return sendJson(res, 405, JSON.stringify({ error: "rename preview is a GET; rename lives in the desktop app" }));
+      const shelf = refreshed();
+      const target = shelf.docs.find((entry) => entry.path === doc.path);
+      if (target === undefined) return sendJson(res, 409, JSON.stringify({ error: "the record moved; reopen it before renaming" }));
+      const recordId = opts.recordIdOf?.(target.path);
+      if (custodyOf(target.path) !== "held" || recordId == null) {
+        return sendJson(res, 409, JSON.stringify({ error: "Rename is for signed app-held records. File-root and unsigned records keep their computed folder names; rename them outside the app while their host is stopped." }));
+      }
+      void linkSweeper.backlinksTo(shelf, target).then(
+        (all) => sendJson(res, 200, JSON.stringify({
+          name: target.name, path: target.path, recordId,
+          linkingRecords: new Set(all.map((back) => back.path)).size,
+        })),
+        (err: Error) => sendJson(res, 503, JSON.stringify({ error: `the link sweep could not be read: ${err.message}` })),
+      );
+      return;
+    }
 
     // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
     // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,

@@ -96,6 +96,7 @@ fn cfg() -> (TempDir, Config) {
         note: root.join("server.json"),
         lock: root.join("startup.lock"),
         port,
+        restart_port: None,
     };
     (tmp, cfg)
 }
@@ -813,4 +814,133 @@ fn home_override_is_debug_only_and_keeps_child_environment_clean() {
         "{}",
         String::from_utf8_lossy(&result.stdout)
     );
+}
+
+fn rename_fixture() -> (TempDir, PathBuf, rename::Preview) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let source = root.join("insulin.zettel");
+    fs::create_dir_all(source.join("txns/julian")).unwrap();
+    fs::write(source.join("base.json"), b"base bytes\n").unwrap();
+    fs::write(source.join("txns/julian/1.json"), b"immutable founding bytes\n").unwrap();
+    let preview = rename::Preview { name: "insulin".into(), path: source, record_id: "a".repeat(64), linking_records: 3 };
+    (tmp, root, preview)
+}
+
+#[test]
+fn folder_rename_moves_every_byte_and_refuses_replacement_even_after_preflight() {
+    let (_tmp, root, preview) = rename_fixture();
+    let dest = rename::destination(&root, &preview, "insulin-notes").unwrap();
+    let stamp = rename::stamp(&preview.path).unwrap();
+    fs::create_dir(&dest).unwrap();
+    assert!(rename::move_folder(&preview.path, &dest, stamp).is_err());
+    assert!(preview.path.is_dir());
+    fs::remove_dir(&dest).unwrap();
+    rename::move_folder(&preview.path, &dest, stamp).unwrap();
+    assert!(!preview.path.exists());
+    assert_eq!(rename::stamp(&dest).unwrap(), stamp);
+    assert_eq!(fs::read(dest.join("base.json")).unwrap(), b"base bytes\n");
+    assert_eq!(fs::read(dest.join("txns/julian/1.json")).unwrap(), b"immutable founding bytes\n");
+}
+
+#[test]
+fn rename_refuses_path_escape_unsigned_symlinks_and_changed_source() {
+    let (_tmp, root, mut preview) = rename_fixture();
+    for name in ["", " ", "a/b", "..", ".hidden", "a\\b", "x\n", "[x]", "x.zettel", "insulin"] {
+        assert!(rename::destination(&root, &preview, name).is_err(), "{name:?}");
+    }
+    let dest = root.join("dangling.zettel");
+    std::os::unix::fs::symlink(root.join("absent"), &dest).unwrap();
+    assert!(rename::destination(&root, &preview, "dangling").is_err());
+    let outside = TempDir::new().unwrap();
+    assert!(rename::destination(outside.path(), &preview, "new").is_err());
+    preview.record_id.clear();
+    assert!(rename::destination(&root, &preview, "new").is_err());
+    assert!(rename::move_folder(&preview.path, &root.join("new.zettel"), (0, 0)).is_err());
+    assert!(preview.path.exists());
+    assert!(!root.join("new.zettel").exists());
+}
+
+#[test]
+fn rename_warning_names_links_seats_and_host_interruption_before_any_move() {
+    let (_tmp, _root, preview) = rename_fixture();
+    let text = rename::warning(&preview);
+    for phrase in ["3 records link to `insulin`", "will break", "seat", "expires", "staff sessions will stop"] {
+        assert!(text.contains(phrase), "{text}");
+    }
+    assert!(preview.path.exists());
+}
+
+#[test]
+fn renamed_address_uses_the_shelf_name_and_new_seat_preserving_the_reading_level() {
+    let host = Host { origin: "http://127.0.0.1:9388/".parse().unwrap(), identity: serde_json::from_value(facts(1)).unwrap() };
+    let row = rename::Row { name: "notes/insulin study".into(), path: "/unused".into(), seat: Some("julian".into()) };
+    let old = "http://127.0.0.1:9388/insulin/zoom/?as=old-seat#c/123".parse().unwrap();
+    assert_eq!(rename::renamed_url(&host, &row, &old).unwrap().as_str(), "http://127.0.0.1:9388/notes/insulin%20study/zoom/?as=julian#c/123");
+    let row = rename::Row { seat: None, ..row };
+    assert_eq!(rename::renamed_url(&host, &row, &old).unwrap().query(), None);
+}
+
+#[test]
+fn rename_receipt_includes_other_names_shortened_by_the_move() {
+    let row = |path: &str, name: &str| rename::Row { path: path.into(), name: name.into(), seat: None };
+    let before = vec![row("/held/insulin.zettel", "held/insulin"), row("/notes/insulin.zettel", "notes/insulin")];
+    let after = vec![row("/held/new.zettel", "new"), row("/notes/insulin.zettel", "insulin")];
+    assert_eq!(rename::name_changes(&before, &after, PathBuf::from("/held/insulin.zettel").as_path(), PathBuf::from("/held/new.zettel").as_path()), vec![("held/insulin".into(), "new".into()), ("notes/insulin".into(), "insulin".into())]);
+}
+
+#[tokio::test]
+async fn rename_stops_the_owned_writer_and_restarts_at_the_same_origin() {
+    let (_tmp, mut cfg) = cfg();
+    let mut owned = launch(&client(), &cfg).await;
+    let original = owned.host().unwrap().clone();
+    let (_record_tmp, root, preview) = rename_fixture();
+    let dest = rename::destination(&root, &preview, "renamed").unwrap();
+    let stamp = rename::stamp(&preview.path).unwrap();
+    owned.stop().await.unwrap();
+    assert!(owned.host().is_none());
+    rename::move_folder(&preview.path, &dest, stamp).unwrap();
+    cfg.restart_port = original.origin.port_or_known_default();
+    let mut next = launch(&client(), &cfg).await;
+    assert_eq!(next.host().unwrap().origin, original.origin);
+    assert_ne!(next.host().unwrap().identity.pid, original.identity.pid);
+    let argv = fs::read_to_string(PathBuf::from(&cfg.baseline["HOME"]).join("argv")).unwrap();
+    assert!(argv.ends_with(&format!("--port\n{}\n", cfg.restart_port.unwrap())));
+    next.stop().await.unwrap();
+}
+
+#[test]
+fn rename_updates_the_existing_sync_path_without_changing_identity_or_invites() {
+    let (_tmp, cfg) = cfg();
+    let held = rename::held_root(&cfg);
+    let source = held.join("insulin.zettel");
+    fs::create_dir_all(source.join("txns")).unwrap();
+    fs::write(source.join("base.json"), b"base").unwrap();
+    let source = source.canonicalize().unwrap();
+    let preview = rename::Preview { name: "insulin".into(), path: source.clone(), record_id: "a".repeat(64), linking_records: 0 };
+    let dest = rename::destination(&held, &preview, "new-name").unwrap();
+    let sync = held.parent().unwrap().join("sync");
+    fs::create_dir_all(&sync).unwrap();
+    let binding = sync.join(format!("{}.json", preview.record_id));
+    let original = serde_json::json!({ "recordId": preview.record_id, "dir": source, "relay": "https://example.test", "collisions": [], "pendingInvites": [{"seat":"nik", "secret":"test-only"}] });
+    fs::write(&binding, original.to_string()).unwrap();
+    rename::move_held(&cfg, &preview, &dest, rename::stamp(&source).unwrap()).unwrap();
+    let mut expected = original;
+    expected["dir"] = serde_json::json!(dest);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(&binding).unwrap()).unwrap(), expected);
+    assert!(!source.exists());
+    assert_eq!(fs::read(dest.join("base.json")).unwrap(), b"base");
+}
+
+#[test]
+fn an_unreadable_sync_binding_refuses_before_moving_the_folder() {
+    let (_tmp, cfg) = cfg();
+    let (_record_tmp, root, preview) = rename_fixture();
+    let sync = rename::held_root(&cfg).parent().unwrap().join("sync");
+    fs::create_dir_all(&sync).unwrap();
+    fs::write(sync.join(format!("{}.json", preview.record_id)), b"broken config").unwrap();
+    let dest = rename::destination(&root, &preview, "new").unwrap();
+    assert!(rename::move_held(&cfg, &preview, &dest, rename::stamp(&preview.path).unwrap()).is_err());
+    assert!(preview.path.exists());
+    assert!(!dest.exists());
 }

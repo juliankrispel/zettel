@@ -608,3 +608,14 @@ test("walk 7: two chips preserve surrounding text, undo, redo and draft restore"
   expect([...fieldIn().querySelectorAll<HTMLElement>(".mention")].map(el => el.dataset["seat"]))
     .toEqual(["archivist/claude", "nik/phone"]);
 });
+
+test("rename refuses current and hidden reply drafts before a page reload", () => {
+  const { composer, thread } = setup();
+  const mayLeave = () => window.dispatchEvent(new CustomEvent("colophon:prepare-rename", { cancelable: true }));
+  composer.setThread(at(thread));
+  expect(mayLeave()).toBe(true);
+  composer.insertText("Keep this unsent reply");
+  expect(mayLeave()).toBe(false);
+  composer.setThread(null);
+  expect(mayLeave()).toBe(false);
+});
