@@ -212,6 +212,7 @@ export const withZoomPage = (
         opts.go({ kind: "staff", seat: row.key });
         return;
       }
+      if (row.kind === "place") { opts.go({ kind: "staff" }); return; }
       // A PASSAGE GOES TO THE PROSE, NOT TO LEVEL 1. Level 1 exists to choose among the
       // conversations ON a passage (`levelForPassage`), and most passages have none -- landing a
       // reader on an empty chooser is not what "where was that paragraph" asked for. So this

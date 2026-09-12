@@ -51,7 +51,23 @@ test("Staff stays inside the reader, keeps ⌘P, and stops its poll when the rea
     await expect(page.locator(".zoom-crumb-record")).toBeHidden();
     await expect(page.locator(".staff-masthead, #staff-back, #staff-crumb")).toHaveCount(0);
     await chromeStayed();
+    // SAMPLED AFTER THE ARRIVAL SETTLES. The crumb's new segment fades in, so a screenshot taken
+    // the instant the level paints catches an empty bar and reads as a missing crumb — which is
+    // exactly how it read the first time this scene was shot.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => {
+      const duration = animation.effect?.getTiming().duration ?? 0;
+      return typeof duration === "number" && Number.isFinite(duration) && duration > 0;
+    }).map((animation) => animation.finished.catch(() => {}))));
     await page.screenshot({ path: info.outputPath("staff-in-reader-list.png") });
+
+    // ⌘P REACHES STAFF BY NAME, from inside staff itself — the finder is chrome, and chrome that
+    // stops working once you are somewhere is not chrome.
+    await page.keyboard.press("ControlOrMeta+p");
+    await page.locator(".zoom-find-input").fill("staff");
+    await expect(page.locator(".zoom-find-row[data-kind='place']")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#zoom-find")).toBeHidden();
+    expect(new URL(page.url()).hash).toBe("#staff");
 
     const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/.well-known/zettel/staff");
     await page.clock.runFor(5_000);
