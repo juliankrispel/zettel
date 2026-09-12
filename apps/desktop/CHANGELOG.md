@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4 (development)
+
+- Apply the selected Pine & mint palette to the app icon, preserving the corrected Dock padding.
+
 ## 0.5.3 (development)
 
 - Add transparent outer padding to the app icon so its tile matches neighbouring macOS Dock

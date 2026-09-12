@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.124.1 — 2026-09-12
+
+- Use the selected Pine & mint colours for Colophon’s desktop app icon.
+
 ## 0.124.0 — 2026-09-12
 
 - **Archive and restore a record's attention.** `zettel archive <record>` and
