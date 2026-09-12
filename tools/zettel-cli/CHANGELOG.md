@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.124.0 — 2026-09-12
+
+- **Archive and restore a record's attention.** `zettel archive <record>` and
+  `zettel unarchive <record>` append dated claims to the root's `shelf.zettel`, creating
+  that shelf record when needed. Repeating the current state writes nothing; unknown
+  or ambiguous names refuse. Records remain findable, readable and writable.
+- **The arrangement publishes archive history.** `GET /.shelf/arrangement` gains
+  `archives` when claims exist: root-relative record paths, current shelf names, current
+  archive state and claimed time, and attributed history in document order. Existing
+  heading/link groups are unchanged. No shell UI changes are included.
+
 ## 0.123.0 — 2026-09-12
 
 - **⌘P reaches Staff by name.** The finder could find every passage of the record you were reading

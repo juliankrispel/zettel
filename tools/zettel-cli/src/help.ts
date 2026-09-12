@@ -477,6 +477,28 @@ export const VERBS: Record<string, VerbHelp> = {
       "inside that thread. Nothing is deleted — a retraction is itself a new write,\n" +
       "and --show-deleted still reveals it.",
   },
+  archive: {
+    usage: "zettel archive <record> [-m <message>]",
+    example: "zettel archive thesis.zettel",
+    prose:
+      "Archives a record on your shelf by appending a dated attention claim to\n" +
+      "its root's shelf.zettel (created if absent). Accepts a shelf name or path.\n" +
+      "The record stays findable, readable and writable. Repeating an archive\n" +
+      "reports already archived and writes nothing. Unknown names refuse.\n" +
+      "Claims are ordinary code blocks: shelf-archive followed by JSON with\n" +
+      "record (root-relative .zettel path), archived (boolean), and at (ISO time).\n" +
+      "Document order decides the current claim; times are the writer's claims.\n" +
+      "A signed shelf requires the existing browser or MCP write door.",
+  },
+  unarchive: {
+    usage: "zettel unarchive <record> [-m <message>]",
+    example: "zettel unarchive thesis.zettel",
+    prose:
+      "Restores attention by appending the reverse claim to shelf.zettel.\n" +
+      "Earlier archive claims remain in the record. An already unarchived\n" +
+      "record writes nothing; an unknown name refuses. Names, paths and the\n" +
+      "signed-shelf boundary are the same as archive.",
+  },
   roots: {
     usage: "zettel roots [add <dir> | remove <dir>]",
     example: "zettel roots add ROOT-DIR",
