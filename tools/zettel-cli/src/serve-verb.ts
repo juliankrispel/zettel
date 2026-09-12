@@ -12,6 +12,7 @@ import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { ensureNotebook } from "./notebooks.ts";
+import { archiveRecord } from "./archive-verb.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { landedStateOf } from "./landed-state.ts";
@@ -904,6 +905,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // the keys are; the butler's own signature stays `(roots, shelf)` and it never learns of a
     // keystore, which is what keeps its zero-dependency law intact.
     arrangement: (roots, shelf) => arrangementOf(roots, shelf, keysRoot),
+    // THE SAME ACT THE VERB RUNS. `archiveRecord` resolves the name on this host's own shelf,
+    // finds the root that owns it and appends the claim under a seat -- so the app and
+    // `zettel archive` cannot disagree about what archiving is. The seat is this host's own,
+    // read the same way every other server-side write reads it.
+    archive: (record, archived, seat) => archiveRecord(record, archived, () => seat),
     staff: (shelf) => {
       const freshRunners = readRunnersChecked({ configDir: opts.configDir }, env);
       if (freshRunners.kind === "unreadable") throw new Error(freshRunners.reason);

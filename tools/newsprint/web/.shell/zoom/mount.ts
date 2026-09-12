@@ -199,6 +199,7 @@ export const withZoomPage = (
     win,
     candidates: () => findCandidates({
       documents: sidebar.rows(),
+      archived: sidebar.archived(),
       record: name,
       title: sidebar.rows().find((row) => row.current)?.title ?? name,
       doc: currentClient?.doc ?? null,
@@ -425,7 +426,7 @@ export const withZoomPage = (
         go: opts.go,
       });
       door = passageDoor;
-      const suggestionMarks = mountSuggestionMarks(element, () => made.doc, opts.go);
+      const suggestionMarks = mountSuggestionMarks(element, () => made.doc, opts.go, () => currentClient?.files() ?? []);
       suggestions = suggestionMarks;
       // THE SAME GUARD, AND THE SAME ANSWER, AS THE FLOAT ABOVE. No allocator means no composer at
       // all -- declining to mount rather than carrying an `undefined` allocator onward into code

@@ -174,6 +174,12 @@ const proposalOf = (doc: Doc, handle: string, verb: string): { threadId: Positio
 const decide = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, status: Exclude<ProposalStatus, "open">): Transaction => {
   const verb = status === "accepted" ? "accept" : "reject";
   const { threadId, proposal } = proposalOf(doc, handle, verb);
+  if (status === "accepted" && proposal.wording !== undefined) {
+    const current = readProposalVersions(doc, readThreads(doc)).get(handle);
+    if (current?.original !== proposal.wording.original) {
+      throw new ProposalRefusedError("accept: this proposal is stale — the wording has changed since it was suggested. Reject it or request a new suggestion. Nothing was written.");
+    }
+  }
   const named = expandIdRanges(status === "accepted" ? proposal.removes : proposal.inserts);
   const live = named.filter((id) => !isDeleted(doc, id));
   const ops: Op[] = [];

@@ -10,6 +10,7 @@ import {
 } from "./proposals.js";
 
 registerCommentIsland();
+const STALE = "accept: this proposal is stale — the wording has changed since it was suggested. Reject it or request a new suggestion. Nothing was written.";
 
 // One paragraph: marker at 0, "the quick brown fox" at 1..20. Same allocator returned, same
 // reason question-ruling.test.ts's seed returns its own: a second createAllocator for one
@@ -131,41 +132,39 @@ test("accept on a RESOLVED proposal lands without reopening it (spec §3.7: two 
   expect(t.proposal!.status).toBe("accepted");
 });
 
-test("a human word typed inside the INSERT span survives both decisions; the agent's own reject still lands (spec §3.5)", () => {
+test("a human word inside the INSERT span makes Accept stale; the agent's own Reject preserves it", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const at = materialize(proposed).indexOf("slow") + 2; // inside "slow"
   const typed = apply(proposed, tx({ origin: "type", agent: "julian" }, spliceAt(proposed, at, 0, [text(julian.alloc(2)[0]!, "XY")])));
   expect(materialize(typed)).toContain("slXYow");
-  const accepted = decide(typed, "julian", handle, "accept").after;
-  expect(materialize(accepted).slice(1)).toBe("the slXYow brown pug");
+  expect(() => decide(typed, "julian", handle, "accept")).toThrow(new ProposalRefusedError(STALE));
   const rejected = decide(typed, "cc/bot", handle, "reject");
   const bid = rejected.txn.ops.find((op) => op.op === "splice");
   expect(bid !== undefined && bid.op === "splice" && bid.deleteIds.every((id) => id.agent === "cc/bot")).toBe(true); // the agent's bid names only its own atoms
   expect(materialize(rejected.after).slice(1)).toBe("the quickXY brown fox");
 });
 
-test("a human word typed inside the DELETE span survives both decisions", () => {
+test("a human word inside the DELETE span makes Accept stale and survives Reject", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const at = materialize(proposed).indexOf("quick") + 2;
   const typed = apply(proposed, tx({ origin: "type", agent: "julian" }, spliceAt(proposed, at, 0, [text(julian.alloc(2)[0]!, "XY")])));
-  expect(materialize(decide(typed, "julian", handle, "accept").after).slice(1)).toBe("the XYslow brown pug");
+  expect(() => decide(typed, "julian", handle, "accept")).toThrow(new ProposalRefusedError(STALE));
   expect(materialize(decide(typed, "julian", handle, "reject").after).slice(1)).toBe("the quXYick brown fox");
 });
 
-test("marked text hand-deleted before the decision: accept still lands, and nothing is double-deleted", () => {
+test("marked text hand-deleted before the decision makes Accept stale before allocating", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const q = materialize(proposed).indexOf("quick");
   const cut = apply(proposed, tx({ origin: "cut", agent: "julian" }, spliceAt(proposed, q, 5, undefined, undefined, undefined, julian.alloc(1)[0]!)));
-  const { txn, after } = decide(cut, "julian", handle, "accept");
-  const splice = txn.ops.find((op) => op.op === "splice");
-  expect(splice === undefined || (splice.op === "splice" && splice.deleteIds.length === 3)).toBe(true); // only "fox" is still live
-  expect(materialize(after).slice(1)).toBe("the slow brown pug");
+  const neverAllocate: Allocator = { ...julian, alloc: () => { throw new Error("must not mint"); } };
+  expect(() => buildAccept(cut, "julian", neverAllocate, handle)).toThrow(new ProposalRefusedError(STALE));
+  expect(materialize(decide(cut, "julian", handle, "reject").after).slice(1)).toBe("the  brown fox");
 });
 
 test("TWO DECISIONS (spec §3.6): accept and reject from two replicas converge to neither text, status = pidCompare winner, survives = false", () => {
@@ -300,4 +299,14 @@ for (const note of [undefined, "", "  \n "]) test(`row 121: a conversation witho
   const neverAllocate: Allocator = { ...allocFor("cc/bot"), alloc: () => { throw new Error("allocated before refusal"); } };
   expect(() => buildSuggestion(current, "cc/bot", neverAllocate, from, to, "the slow brown fox", note,
     { thread: parent.handle })).toThrow(/suggest:.*attach.*non-empty note.*Nothing was written\./);
+});
+
+test("another pending proposal does not make unedited wording stale", () => {
+  const { doc, from, to } = seed();
+  const first = suggest(doc, from, to, "the slow brown fox");
+  const second = buildSuggestion(doc, "other", allocFor("other"), from, to, "the quick brown pug");
+  const together = apply(first.after, second.txn);
+  const accepted = decide(together, "julian", first.handle, "accept").after;
+  expect(readThreads(accepted).find(t => t.handle === first.handle)!.proposal!.status).toBe("accepted");
+  expect(() => decide(accepted, "julian", second.handle, "accept")).toThrow(new ProposalRefusedError(STALE));
 });

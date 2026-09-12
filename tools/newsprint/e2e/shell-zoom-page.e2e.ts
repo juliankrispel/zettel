@@ -2202,8 +2202,9 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await expect(page.locator("#editor ins.zsuggest")).toHaveText("new");
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
     await expect(page.locator("#editor del.zsuggest")).toHaveCSS("text-decoration-line", "none");
-    await expect(page.locator("button.zoom-suggestion-mark")).toHaveCount(1);
-    await page.locator("button.zoom-suggestion-mark").click();
+    await expect(page.locator(".zoom-suggestion-trigger")).toHaveCount(1);
+    await page.locator(".zoom-suggestion-trigger").click();
+    await page.locator(".zoom-suggestion-sheet button").click();
     await expect(page).toHaveURL(url);
     await page.goto(url);
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
@@ -3236,4 +3237,95 @@ test("walk 6: computed clock beside names, day boundaries and run suppression at
   }
   await expect(page.locator("#level3 .zoom-branch-rule")).toHaveText("3 replies · Wednesday 9 September");
   await page.screenshot({ path: info.outputPath("time-rule-levels-2-and-3.png"), fullPage: true });
+});
+
+test.describe("row 105 marks only", () => {
+  test.use({ hasTouch: true });
+  test("unchanged editable prose, one gutter, keyboard and tap decisions, and stale refusal", async ({ page }, info) => {
+    const session = await startSession({ prefix: "zoom-marks-only-", seat: "agent" });
+    const quiet = quietPage(page);
+    try {
+      await page.setViewportSize({ width: 1200, height: 900 });
+      append(session, "Old paragraph wording.\n\n- Old list wording.");
+      const paragraph = handleFor(session, "Old paragraph wording.");
+      const item = handleFor(session, "Old list wording.");
+      await zoomReady(page, session);
+      const editor = page.locator("#editor");
+      const before = await editor.innerText();
+      const threads: string[] = [];
+      for (const [handle, text] of [[paragraph, "New paragraph wording."], [item, "New list wording."]] as const) {
+        const thread = comment(session, handle, "Review this wording.");
+        threads.push(thread);
+        await staffTool(session, "zettel_suggest", { handle, text, thread, note: "A more accurate word.", seat: session.seat });
+      }
+      const marks = page.locator(".zoom-suggestion-mark");
+      await expect(marks).toHaveCount(2);
+      expect(await editor.innerText()).toBe(before);
+      await expect(editor.locator('p[data-open-suggestion]')).toHaveCount(1);
+      await expect(editor.locator('li[data-open-suggestion]')).toHaveCount(1);
+      await expect(editor.locator('ul[data-open-suggestion], ol[data-open-suggestion], details[data-open-suggestion]')).toHaveCount(0);
+      await expect(editor.locator('[contenteditable="false"]')).toHaveCount(0);
+      const geometry = await page.evaluate(() => {
+        const left = document.querySelector("#editor")!.getBoundingClientRect().left;
+        const blocks = [...document.querySelectorAll("#editor [data-open-suggestion]")].map(el => el.getBoundingClientRect());
+        return [...document.querySelectorAll(".zoom-suggestion-mark")].map(el => {
+          const rect = el.getBoundingClientRect();
+          const spine = getComputedStyle(el.querySelector("button")!, "::before");
+          return { offset: left - rect.left - parseFloat(spine.left), width: spine.width,
+            color: spine.backgroundColor, spineHeight: parseFloat(spine.height),
+            height: rect.height, blockHeight: blocks.find(block => Math.abs(block.top - rect.top) < 1)?.height };
+        });
+      });
+      for (const mark of geometry) {
+        expect(mark.offset).toBeCloseTo(18);
+        expect(mark.width).toBe("2px");
+        expect(mark.height).toBe(mark.blockHeight);
+        expect(mark.spineHeight).toBeCloseTo(mark.height, 1);
+        expect(mark.color).toBe("rgb(46, 97, 82)");
+      }
+      const trigger = marks.first().locator(".zoom-suggestion-trigger");
+      const sentence = marks.first().locator(".zoom-suggestion-sheet button");
+      await trigger.hover();
+      await expect(sentence).toBeVisible();
+      await expect(sentence).toHaveText(new RegExp(`^Suggested by ${session.seat} · .+ · changes wording\\. Open to accept or reject ›$`));
+      await page.mouse.move(0, 0);
+      await expect(sentence).toBeHidden();
+      await trigger.focus();
+      await expect(sentence).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(sentence).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new RegExp(`#c/${threads[0]}$`));
+      await page.locator(".zoom-decision-accept").click();
+      await expect(page.locator('.zoom-decision[data-status="accepted"]')).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(marks).toHaveCount(1);
+      await expect(editor.locator("p[data-open-suggestion]")).toHaveCount(0);
+
+      // Real typing in pending prose must work, then the card must explain why Accept cannot.
+      await selectPhrase(page, "list wording.");
+      await page.keyboard.type("edited list wording.");
+      await expect.poll(() => editor.locator("li").innerText()).toBe("Old edited list wording.");
+      const remaining = marks.locator(".zoom-suggestion-trigger");
+      await remaining.tap();
+      const link = marks.locator(".zoom-suggestion-sheet button");
+      await expect(link).toBeVisible();
+      await page.screenshot({ path: info.outputPath("row105-list-spine-tap.png") });
+      await link.tap();
+      await expect(page).toHaveURL(new RegExp(`#c/${threads[1]}$`));
+      await expect(page.locator(".zoom-suggestion-stale")).toHaveText("Stale — the wording has changed since this was suggested. Reject it or request a new suggestion.");
+      const writes = txnNames(session.rec).length;
+      await page.locator(".zoom-decision-accept").click();
+      await expect(page.locator(".zoom-suggestion-refusal")).toHaveText("accept: this proposal is stale — the wording has changed since it was suggested. Reject it or request a new suggestion. Nothing was written.");
+      expect(txnNames(session.rec)).toHaveLength(writes);
+      await page.screenshot({ path: info.outputPath("row105-stale-decision.png") });
+      await page.locator(".zoom-decision-reject").click();
+      await expect(page.locator('.zoom-decision[data-status="rejected"]')).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(marks).toHaveCount(0);
+      await expect(editor.locator("[data-open-suggestion]")).toHaveCount(0);
+      expect(await editor.locator("li").innerText()).toBe("Old edited list wording.");
+      quiet.assertQuiet();
+    } finally { await session.stop(); }
+  });
 });

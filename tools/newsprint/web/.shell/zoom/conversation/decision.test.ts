@@ -107,28 +107,53 @@ test("a losing Accept surfaces the holder's refusal and writes no transaction", 
 });
 
 
-test("one quiet suggestion mark per changed block routes to its decision outside the editable text", () => {
+test("the spine's second level opens on focus, hover and tap, then routes from its sentence", () => {
   const { editorHost, go, suggestion } = setup();
-  const mark = document.querySelector<HTMLButtonElement>("button.zoom-suggestion-mark");
-  expect(mark).not.toBeNull();
+  const mark = document.querySelector<HTMLElement>(".zoom-suggestion-mark")!;
+  const trigger = mark.querySelector<HTMLButtonElement>(".zoom-suggestion-trigger")!;
+  const sheet = mark.querySelector<HTMLElement>(".zoom-suggestion-sheet")!;
+  const link = sheet.querySelector<HTMLButtonElement>("button")!;
   expect(editorHost.contains(mark)).toBe(false);
-  expect(mark?.getAttribute("aria-label")).toBe("Suggested edit");
-  mark!.click();
+  expect(sheet.hidden).toBe(true);
+  expect(trigger.getAttribute("aria-label")).toBe("Suggested by julian · time unclaimed · changes wording. Open to accept or reject ›");
+  trigger.focus();
+  expect(sheet.hidden).toBe(false);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  trigger.blur();
+  expect(sheet.hidden).toBe(true);
+  mark.dispatchEvent(new Event("pointerenter"));
+  expect(sheet.hidden).toBe(false);
+  mark.dispatchEvent(new Event("pointerleave"));
+  expect(sheet.hidden).toBe(true);
+  trigger.click();
+  expect(sheet.hidden).toBe(false);
+  expect(go).not.toHaveBeenCalled();
+  link.focus();
+  expect(document.activeElement).toBe(link);
+  link.click();
   expect(go).toHaveBeenCalledWith({ kind: "conversation", handle: suggestion.handle });
 });
 
-test("several suggestions on a block have one native picker naming each wording", () => {
+test("several suggestions on a block share one spine, with a sentence opening each conversation", () => {
   const { editor, alloc, go, suggestion } = setup();
   const second = buildSuggestion(editor.doc, editor.agent, alloc, 1, 4, "ancient");
   editor.dispatchRoot(second.txn.ops);
-  const picker = document.querySelector<HTMLSelectElement>("select.zoom-suggestion-mark");
   expect(document.querySelectorAll(".zoom-suggestion-mark")).toHaveLength(1);
-  expect(picker).not.toBeNull();
-  expect([...picker!.options].map(o => o.value)).toEqual(["", suggestion.handle, second.handle]);
-  expect(picker!.options[1]!.textContent).toContain("new wording");
-  picker!.value = second.handle;
-  picker!.dispatchEvent(new Event("change"));
-  expect(go).toHaveBeenCalledWith({ kind: "conversation", handle: second.handle });
+  const trigger = document.querySelector<HTMLButtonElement>(".zoom-suggestion-trigger")!;
+  expect(trigger.getAttribute("aria-label")).toBe("2 suggested edits");
+  trigger.click();
+  const links = document.querySelectorAll<HTMLButtonElement>(".zoom-suggestion-sheet button");
+  expect(links).toHaveLength(2);
+  links[0]!.click();
+  expect(go).toHaveBeenLastCalledWith({ kind: "conversation", handle: suggestion.handle });
+  links[1]!.click();
+  expect(go).toHaveBeenLastCalledWith({ kind: "conversation", handle: second.handle });
+});
+
+test("an attached suggestion's sentence opens the conversation containing its answer and decision", () => {
+  const { go, conversation } = setup(false, true);
+  document.querySelector<HTMLButtonElement>(".zoom-suggestion-sheet button")!.click();
+  expect(go).toHaveBeenCalledWith({ kind: "conversation", handle: conversation!.thread });
 });
 
 for (const verb of ["accept", "reject"]) test(`${verb} removes both suggestion spans and the block mark`, () => {
@@ -137,6 +162,7 @@ for (const verb of ["accept", "reject"]) test(`${verb} removes both suggestion s
   expect(editorHost.querySelectorAll(".zsuggest").length).toBeGreaterThan(0);
   host.querySelector<HTMLButtonElement>(`.zoom-decision-${verb}`)!.click();
   expect(editorHost.querySelectorAll(".zsuggest")).toHaveLength(0);
+  expect(editorHost.querySelector("[data-open-suggestion]")).toBeNull();
   expect(document.querySelectorAll(".zoom-suggestion-mark")).toHaveLength(0);
 });
 
@@ -254,4 +280,25 @@ test("row 121: no conversation leaves the card unchanged", () => {
   expect(card.querySelector(".zoom-suggestion-reason")).toBeNull();
   expect([...card.children].map(n => n.tagName)).toEqual(["P", "BLOCKQUOTE", "BUTTON", "BUTTON", "P"]);
   expect(card.textContent).toBe("suggested by julianoldnew wordingAcceptReject");
+});
+
+test("editing pending prose makes the card stale, Accept refuses verbatim without a write, and Reject remains available", () => {
+  const { editor, editorHost, host, alloc, dispatch, onRefusal, page } = setup();
+  editor.dispatchRoot([spliceAt(editor.doc, 2, 0, [text(alloc.alloc(1)[0]!, "X")])]);
+  page.refresh();
+  expect(editorHost.querySelector('[contenteditable="false"]')).toBeNull();
+  expect(host.querySelector(".zoom-suggestion-stale")?.textContent)
+    .toBe("Stale — the wording has changed since this was suggested. Reject it or request a new suggestion.");
+  dispatch.mockClear();
+  const before = editor.doc;
+  host.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
+  const refusal = "accept: this proposal is stale — the wording has changed since it was suggested. Reject it or request a new suggestion. Nothing was written.";
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+  expect(onRefusal).toHaveBeenLastCalledWith(refusal);
+  expect(editor.doc).toBe(before);
+  expect(dispatch).not.toHaveBeenCalled();
+  host.querySelector<HTMLButtonElement>(".zoom-decision-reject")!.click();
+  expect(materialize(editor.doc).slice(1)).toBe("oXld wording");
+  expect(document.querySelector(".zoom-suggestion-mark")).toBeNull();
+  expect(editorHost.querySelector("[data-open-suggestion]")).toBeNull();
 });
