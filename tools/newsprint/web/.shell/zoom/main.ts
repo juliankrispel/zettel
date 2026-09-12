@@ -22,6 +22,7 @@ import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, hashFor, levelFromHash, type Level } from "./levels.ts";
 import { mountPassageTravel } from "./travel.ts";
 import { mountShelfIndex } from "./shelf-index.ts";
+import { focusEmptyHeadline } from "./new-record.ts";
 import { mountRecordTravel } from "./records.ts";
 import { mountStaffView } from "../staff.ts";
 
@@ -447,7 +448,13 @@ const createRouter = () => createLevelRouter({
 });
 
 let router = createRouter();
-const recordTravel = mountRecordTravel(pageHost, () => { router.restore(); travel.refresh(); });
+const recordTravel = mountRecordTravel(pageHost, () => {
+  router.restore();
+  travel.refresh();
+  // Departure makes the page inert. Focus belongs after arrival releases it, or the browser
+  // discards the request and the first keystroke never reaches the newborn headline.
+  if (router.current().kind === "document") focusEmptyHeadline(editorHost);
+});
 let firstMount = true;
 
 /*
@@ -554,6 +561,7 @@ void bootShell(page.mount, {
     if (firstMount) {
       firstMount = false;
       travel.render(router.current(), paint);
+      if (router.current().kind === "document") focusEmptyHeadline(editorHost);
     } else {
       // The old level belongs to the departed record; initialize from the arriving URL.
       travel = createTravel();

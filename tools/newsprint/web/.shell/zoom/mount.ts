@@ -189,6 +189,8 @@ export const withZoomPage = (
     origin: win.location.origin,
     win,
     openRecord,
+    // Read the editor, whose synchronous subscription precedes the client's commit fold.
+    document: () => editor?.doc ?? null,
   });
 
   // ⌘P. Mounted here with the rest of the page's chrome because everything it offers is already

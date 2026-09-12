@@ -11,13 +11,15 @@ import { renderOutline } from "./outline-view.ts";
 import { readArchivedOpen, readSidebarOpen, writeArchivedOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
 import { fetchArrangement, fetchDocuments, type ArchivedRecord } from "../../documents.ts";
-import { birthRecord } from "./new-record.ts";
+import type { Doc } from "@zettel/model";
+import { titleOf } from "../../../../zettel-cli/src/shelf-state.ts";
+import { birthRecord, untitledName } from "./new-record.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
 
 export interface Sidebar {
-  /** Refresh the current record’s outline from the live editor. */
+  /** Refresh the current record’s title and outline from the live editor. */
   render(): void;
   /**
    * The record rows this pane last drew, in activity order.
@@ -29,7 +31,7 @@ export interface Sidebar {
   rows(): readonly DocumentRow[];
   /** The shelf names of records somebody has put away — what the finder marks and de-lists. */
   archived(): ReadonlySet<string>;
-  /** Make a record and open it — the pane's own door, so ⌘P spends it rather than copying it. */
+  /** Ask for a record name — the pane's own door, so ⌘P spends it rather than copying it. */
   makeRecord(): void;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
@@ -46,6 +48,7 @@ export interface MountSidebarOptions {
   readonly win: Window;
   readonly openRecord: (name: string) => void;
   readonly fetch?: typeof fetch;
+  readonly document?: () => Doc | null;
 }
 
 export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
@@ -187,23 +190,35 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   });
 
   /**
-   * Make a record and go there.
-   *
-   * THE LIST IS REFRESHED FIRST so the name is chosen against what the shelf actually holds now:
-   * two tabs open, or an agent that just created something, and a stale list would ask for a name
-   * the host refuses. A refusal is reported and nothing is opened — a door that navigates to a
-   * record that was not born is worse than one that says why.
+   * Ask against the shelf as it stands now, including records put away. The host still arbitrates
+   * a concurrent birth; its refusal belongs beside the field, where the person can correct it.
    */
-  const makeRecord = async (): Promise<void> => {
+  const createRecord = async (typed: string): Promise<string | null> => {
+    if (typed.includes("/") || typed.includes("\\") || typed === "." || typed === "..") {
+      return "A record name must be a single shelf segment, without / or \\.";
+    }
     await paintDocuments();
-    const born = await birthRecord(origin, seat, rows.map((row) => row.name), doFetch);
-    if (destroyed) return;
-    if (born.kind === "refused") { console.warn(`new record: ${born.reason}`); return; }
+    if (destroyed) return null;
+    const taken = rows.map((row) => row.name);
+    const name = typed || untitledName(taken);
+    if (taken.includes(name.replace(/\.zettel$/, ""))) return `A record named "${name}" is already on this shelf.`;
+    const born = await birthRecord(origin, seat, name, doFetch);
+    if (destroyed) return null;
+    if (born.kind === "refused") return born.reason;
     await paintDocuments();
-    openRecord(born.name);
+    if (!destroyed) openRecord(born.name);
+    return null;
+  };
+
+  const liveTitle = (): void => {
+    const reading = opts.document?.();
+    if (reading == null || record === null) return;
+    const title = titleOf(reading) ?? record;
+    rows = rows.map((row) => row.name === record ? { ...row, title, current: true } : row);
   };
 
   const paintRows = (): void => {
+    liveTitle();
     // AN ARCHIVED RECORD LEAVES THE LIST AND JOINS THE GROUP -- one place at a time, derived from
     // the arrangement rather than from a second flag the pane keeps for itself.
     const away = new Set(archived.map((row) => row.name));
@@ -213,7 +228,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       openRecord,
       outline(),
       archiveView(),
-      () => { void makeRecord(); },
+      createRecord,
     );
   };
 
@@ -237,8 +252,18 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   return {
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
-    makeRecord: () => { void makeRecord(); },
-    render: () => { if (!destroyed) paintOutline(); },
+    makeRecord: () => {
+      setOpen(true);
+      body.querySelector<HTMLButtonElement>(".zoom-doc-new")?.click();
+      body.querySelector<HTMLInputElement>(".zoom-doc-name")?.focus();
+    },
+    render: () => {
+      if (destroyed) return;
+      const before = rows.find((row) => row.name === record)?.title;
+      liveTitle();
+      if (before !== rows.find((row) => row.name === record)?.title) paintRows();
+      else paintOutline();
+    },
     setRecord: (name) => {
       record = name;
       if (!destroyed) { paintRows(); void paintDocuments(); }

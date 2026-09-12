@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
-import { doc as emptyDocOf, serialize } from "@zettel/model";
+import { doc as emptyDocOf, marker, serialize, spliceAt, tx } from "@zettel/model";
 import {
   Client, classifyRecord, clearEnvelopeOf, docDigest, mintEpochKey, mintRecordSalt, noKeyToReadSentence,
   parseAnyTxn, parseSealedBase, sealBase, sealContent, sealedHalfOf, signSealedTxnFile,
@@ -19,7 +19,7 @@ import { viewsOf } from "./epoch-keys.ts";
 // CUSTODY IS LOCATION-AND-DOOR, NOT FORMAT (spec §3). A held record is the same
 // base.json + txns/ directory every record is — it just lives under the host's
 // private root, where the host's HTTP surface is the only door. Birth therefore
-// reuses cmdInit's exact kernel path (serialize(doc()), Client.birth, writeTxn),
+// uses init's empty base and the client's transaction writer (serialize(doc()), writeTxn),
 // and export is nearly the identity function: copy, then PROVE the copy.
 
 // SEALED IS A BIRTH PROPERTY, AND THE DEFAULT (spec §0.5 ruling 5, §2.5). Three regimes, fixed
@@ -152,7 +152,12 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
     // directory it is writing into.
     const client = new Client(seat, base);
     // time=0: birth has no meaningful wall-time claim — same choice cmdInit makes.
-    const minted = client.birth("host/records", 0);
+    // A held record opens on its headline (row 134). Put that empty H1 in the founding
+    // transaction itself, so sealed and clear births agree before any browser has opened them.
+    const minted = client.edit((doc, alloc) => tx(
+      { origin: "init", agent: seat },
+      spliceAt(doc, 0, 0, [marker(alloc.alloc(1)[0]!, "heading")]),
+    ), "host/records", 0);
     if (regime === "unsigned") {
       writeFileSync(join(dir, "base.json"), base);
       writeTxn(dir, minted);

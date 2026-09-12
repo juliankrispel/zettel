@@ -52,19 +52,66 @@ export const renderDocuments = (
   onOpen: (name: string) => void,
   outline?: { readonly entries: readonly ContentsEntry[]; readonly onOpen: (key: string) => void },
   archive?: ArchiveView,
-  onNew?: () => void,
+  onNew?: (name: string) => Promise<string | null>,
 ): void => {
   const page = host.ownerDocument;
   const seen = new Set<string>();
   // THE ONE ACT YOU DO OFTEN SITS WHERE THE EYE STARTS. Archiving is rare and lives at the end of
   // the scroll; making a record is the opposite, and the top of a pane is for what you reach for
   // most. Quiet at rest so a list of titles still reads as a list of titles.
-  const opener = onNew === undefined ? [] : [(() => {
+  // A shelf refresh may arrive while somebody is naming a record. Keep that field and its
+  // selection alive; replacing a draft with a fresh button would silently discard their answer.
+  const draft = host.querySelector<HTMLFormElement>(".zoom-doc-create");
+  const focused = draft?.contains(page.activeElement) ? page.activeElement as HTMLElement : null;
+  const opener = onNew === undefined ? [] : [draft ?? (() => {
     const button = page.createElement("button");
     button.type = "button";
     button.className = "zoom-doc-new";
     button.textContent = "+ New record";
-    button.addEventListener("click", onNew);
+    button.addEventListener("click", () => {
+      const form = page.createElement("form");
+      form.className = "zoom-doc-create";
+      const input = page.createElement("input");
+      input.className = "zoom-doc-name";
+      input.type = "text";
+      input.placeholder = "Record name";
+      input.setAttribute("aria-label", "Record directory name");
+      input.setAttribute("aria-describedby", "zoom-doc-name-error");
+      const error = page.createElement("span");
+      error.id = "zoom-doc-name-error";
+      error.className = "zoom-doc-name-error";
+      error.setAttribute("role", "alert");
+      let submitting = false;
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (submitting) return;
+        submitting = true;
+        input.readOnly = true;
+        const reason = await onNew(input.value.trim());
+        submitting = false;
+        input.readOnly = false;
+        if (reason === null) { form.replaceWith(button); return; }
+        error.textContent = reason;
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+      });
+      input.addEventListener("input", () => {
+        error.textContent = "";
+        input.removeAttribute("aria-invalid");
+      });
+      input.addEventListener("keydown", (event) => {
+        // Enter belongs to the input method while it is choosing a character, not to birth.
+        if (event.isComposing) { if (event.key === "Enter") event.preventDefault(); return; }
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        if (submitting) return;
+        form.replaceWith(button);
+        button.focus();
+      });
+      form.append(input, error);
+      button.replaceWith(form);
+      input.focus();
+    });
     return button;
   })()];
   host.replaceChildren(...opener, ...rows.map((row) => {
@@ -123,6 +170,7 @@ export const renderDocuments = (
     }
     return entry;
   }));
+  focused?.focus();
   if (archive === undefined) return;
 
   // THE LAST ROW OF THE SCROLL, and a terminus rather than a folder: it has no name of its own

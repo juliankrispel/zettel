@@ -2140,3 +2140,19 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   cursor: pointer;
 }
 .zoom-doc-new:hover, .zoom-doc-new:focus-visible { color: var(--action); }
+
+/* The address is chosen here so the reading column remains available for the headline. */
+.zoom-doc-create { padding: 9px 18px; }
+.zoom-doc-name {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid var(--ink-muted);
+  background: none;
+  color: var(--ink);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}
+.zoom-doc-name-error {
+  display: block;
+  color: var(--ink-muted);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}

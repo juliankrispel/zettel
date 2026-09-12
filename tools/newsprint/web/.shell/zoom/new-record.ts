@@ -1,14 +1,9 @@
-// MAKING A RECORD FROM THE READING PAGE (task-board row 128).
+// MAKING A RECORD FROM THE READING PAGE (task-board rows 135 and 134).
 //
-// WHY THERE IS NO DIALOG. A record's title is not stored anywhere: `titleOf` reads the document's
-// first level-one heading, so the title arrives by being written. Asking for a name up front — as
-// the classic shell's form does — is a box that duplicates the first thing a person was going to
-// type anyway. This door births the record, opens it, and gets out of the way.
-//
-// THE NAME IS NOT THE TITLE. `custody.birth` needs one segment immediately, and that segment is
-// the address; the title replaces it in every list the moment a heading exists. So a new record is
-// born `untitled`, `untitled-2`, … — a slug, changeable later (row 131), never shown once the
-// record says what it is.
+// THE NAME IS THE ADDRESS, NOT THE TITLE. The owner chooses the directory before birth because
+// that is the moment they know what to call it. The inline field names one shelf segment; the
+// headline is written in the record afterwards and may diverge without moving a directory.
+// An empty answer still asks `untitledName` for a free address, so deciding can wait.
 
 /** The first `untitled…` name this shelf does not already answer to. */
 export const untitledName = (taken: Iterable<string>): string => {
@@ -34,10 +29,9 @@ export interface BirthDone { readonly kind: "born"; readonly name: string }
 export const birthRecord = async (
   origin: string,
   seat: string,
-  taken: Iterable<string>,
+  name: string,
   doFetch: typeof fetch = fetch,
 ): Promise<BirthDone | BirthRefused> => {
-  const name = untitledName(taken);
   let response: Response;
   try {
     response = await doFetch(new URL("/.well-known/zettel/records", origin).toString(), {
@@ -58,4 +52,17 @@ export const birthRecord = async (
     return { kind: "refused", reason: "the birth returned no record name" };
   }
   return { kind: "born", name: receipt.name };
+};
+
+/** The empty headline is where writing starts; an existing body keeps its own selection. */
+export const focusEmptyHeadline = (host: HTMLElement): void => {
+  const heading = host.firstElementChild;
+  if (host.childElementCount !== 1 || heading?.tagName !== "H1" || heading.textContent !== "") return;
+  host.focus({ preventScroll: true });
+  const range = host.ownerDocument.createRange();
+  range.selectNodeContents(heading);
+  range.collapse(true);
+  const selection = host.ownerDocument.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
 };
