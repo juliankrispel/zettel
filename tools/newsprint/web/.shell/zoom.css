@@ -2106,3 +2106,17 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 .zoom-doc-archived-count { flex-shrink: 0; color: var(--ink-muted); font-size: var(--size-meta); }
 .zoom-doc-entry-archived { padding-left: 12px; }
 .zoom-doc-row-archived { color: var(--ink-soft); }
+
+/* MAKING A RECORD, from where the eye starts (row 128). Quiet at rest: a pane of titles should
+   read as titles, and this is an act rather than one of them. */
+.zoom-doc-new {
+  width: 100%;
+  padding: 9px 18px;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  cursor: pointer;
+}
+.zoom-doc-new:hover, .zoom-doc-new:focus-visible { color: var(--action); }

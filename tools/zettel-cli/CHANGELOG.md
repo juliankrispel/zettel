@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.130.0 — 2026-09-12
+
+- **A record can be made from the reading page.** `+ New record` at the head of the sidebar's
+  list, and `New record` as an action in ⌘P. One press: no dialog, because a record's title is not
+  stored anywhere — `titleOf` reads the document's first heading, so the title arrives by being
+  written, and a name box would only duplicate the first thing you were going to type. The record
+  is born held through the lifecycle door the classic form and `zettel_create_record` already use,
+  opened immediately, and writable the moment it opens.
+- A new record is born `untitled`, `untitled-2`, … — a slug, chosen against what the shelf holds
+  right now, filling a gap rather than counting upwards forever. The title replaces it in every
+  list as soon as the record says what it is.
+
 ## 0.129.0 — 2026-09-12
 
 - Make executable help the reference for the frozen, stable automation API, naming the

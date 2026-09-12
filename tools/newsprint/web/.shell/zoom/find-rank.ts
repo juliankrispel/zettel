@@ -16,7 +16,7 @@
  * "where do I go" and "where was that paragraph" are the same question asked of the same key
  * (row 127 carries the rest of that argument, including verbs).
  */
-export type FindKind = "record" | "passage" | "conversation" | "staff" | "place";
+export type FindKind = "record" | "passage" | "conversation" | "staff" | "place" | "act";
 
 export interface FindCandidate {
   readonly kind: FindKind;
@@ -75,7 +75,10 @@ const OWED = 100;
 // coarser, safer landing than a single paragraph, and a person is a rarer thing to be looking for.
 // A place is never `here` — it belongs to no record — so it can never outrank the passage in
 // front of you however it is weighted; this number only orders it among other equal matches.
-const KIND: Record<FindKind, number> = { record: 8, conversation: 6, place: 5, passage: 4, staff: 2 };
+// An ACT is a verb (row 127): it makes something rather than going somewhere. Weighted below
+// every noun, because a person typing a word is far more often looking for a thing they have than
+// asking to make a new one — and, like a place, it never carries `here`.
+const KIND: Record<FindKind, number> = { record: 8, conversation: 6, place: 5, passage: 4, staff: 2, act: 1 };
 
 const wordStart = (text: string, at: number): boolean =>
   at === 0 || !/[\p{L}\p{M}\p{N}]/u.test(text[at - 1] ?? "");

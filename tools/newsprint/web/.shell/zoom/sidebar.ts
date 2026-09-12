@@ -11,6 +11,7 @@ import { renderOutline } from "./outline-view.ts";
 import { readArchivedOpen, readSidebarOpen, writeArchivedOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
 import { fetchArrangement, fetchDocuments, type ArchivedRecord } from "../../documents.ts";
+import { birthRecord } from "./new-record.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
@@ -28,6 +29,8 @@ export interface Sidebar {
   rows(): readonly DocumentRow[];
   /** The shelf names of records somebody has put away — what the finder marks and de-lists. */
   archived(): ReadonlySet<string>;
+  /** Make a record and open it — the pane's own door, so ⌘P spends it rather than copying it. */
+  makeRecord(): void;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
@@ -183,6 +186,23 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     onArchive: (name: string, next: boolean) => { void askArchive(name, next); },
   });
 
+  /**
+   * Make a record and go there.
+   *
+   * THE LIST IS REFRESHED FIRST so the name is chosen against what the shelf actually holds now:
+   * two tabs open, or an agent that just created something, and a stale list would ask for a name
+   * the host refuses. A refusal is reported and nothing is opened — a door that navigates to a
+   * record that was not born is worse than one that says why.
+   */
+  const makeRecord = async (): Promise<void> => {
+    await paintDocuments();
+    const born = await birthRecord(origin, seat, rows.map((row) => row.name), doFetch);
+    if (destroyed) return;
+    if (born.kind === "refused") { console.warn(`new record: ${born.reason}`); return; }
+    await paintDocuments();
+    openRecord(born.name);
+  };
+
   const paintRows = (): void => {
     // AN ARCHIVED RECORD LEAVES THE LIST AND JOINS THE GROUP -- one place at a time, derived from
     // the arrangement rather than from a second flag the pane keeps for itself.
@@ -193,6 +213,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       openRecord,
       outline(),
       archiveView(),
+      () => { void makeRecord(); },
     );
   };
 
@@ -216,6 +237,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   return {
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
+    makeRecord: () => { void makeRecord(); },
     render: () => { if (!destroyed) paintOutline(); },
     setRecord: (name) => {
       record = name;

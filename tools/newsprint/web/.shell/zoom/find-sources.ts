@@ -46,6 +46,7 @@ export const findCandidates = (sources: FindSources): readonly FindCandidate[] =
   const away = sources.archived ?? new Set<string>();
   const out: FindCandidate[] = [
     { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false },
+    { kind: "act", key: "new-record", text: "New record", where: "make one and open it", here: false },
   ];
   out.push(...sources.documents.map((row, order) => ({
     kind: "record" as const,

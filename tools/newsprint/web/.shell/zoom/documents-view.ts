@@ -52,10 +52,22 @@ export const renderDocuments = (
   onOpen: (name: string) => void,
   outline?: { readonly entries: readonly ContentsEntry[]; readonly onOpen: (key: string) => void },
   archive?: ArchiveView,
+  onNew?: () => void,
 ): void => {
   const page = host.ownerDocument;
   const seen = new Set<string>();
-  host.replaceChildren(...rows.map((row) => {
+  // THE ONE ACT YOU DO OFTEN SITS WHERE THE EYE STARTS. Archiving is rare and lives at the end of
+  // the scroll; making a record is the opposite, and the top of a pane is for what you reach for
+  // most. Quiet at rest so a list of titles still reads as a list of titles.
+  const opener = onNew === undefined ? [] : [(() => {
+    const button = page.createElement("button");
+    button.type = "button";
+    button.className = "zoom-doc-new";
+    button.textContent = "+ New record";
+    button.addEventListener("click", onNew);
+    return button;
+  })()];
+  host.replaceChildren(...opener, ...rows.map((row) => {
     const button = page.createElement("button");
     button.type = "button";
     button.className = "zoom-doc-row";
