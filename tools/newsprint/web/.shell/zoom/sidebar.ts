@@ -97,11 +97,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   seatEl.append(disc, seatName);
 
   const staff = el("a", "zoom-staff");
-  // Host-wide Staff; carry the current record explicitly for the return journey.
-  const staffAddress = () => staff.setAttribute("href", `/.staff/staff.html?${new URLSearchParams({
-    as: seat, view: "zoom", ...(record === null ? {} : { record }),
-  })}`);
-  staffAddress();
+  staff.href = "#staff";
   staff.textContent = "Staff";
 
   foot.append(themeHost, seatEl, staff);
@@ -172,7 +168,6 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     render: () => { if (!destroyed) paintOutline(); },
     setRecord: (name) => {
       record = name;
-      staffAddress();
       if (!destroyed) { paintRows(); void paintDocuments(); }
     },
     setEditor: (nextHost) => {

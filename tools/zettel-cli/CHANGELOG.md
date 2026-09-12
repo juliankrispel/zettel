@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.123.0 — 2026-09-12
+
+- **⌘P reaches Staff by name.** The finder could find every passage of the record you were reading
+  and not the page listing the people who write in them. Staff is a row of its own kind — a place,
+  not a thing inside a record — with `page` in the finder's kind lane. It is found by name and
+  never offered unasked: with nothing typed the finder is still the record list.
+
+## 0.122.0 — 2026-09-12
+
+- Staff opens inside the reading page at `#staff` or `#staff/<encoded seat>`, keeping the top bar,
+  sidebar and ⌘P available. Its breadcrumb starts at Staff; the former Library segment is retired.
+  The standalone staff page remains available to the classic shell and desktop tray.
+
 ## 0.121.3 — 2026-09-12
 
 - Correct the desktop app icon’s outer padding so Colophon no longer appears oversized in the Dock.

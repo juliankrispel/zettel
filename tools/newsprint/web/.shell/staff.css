@@ -1,8 +1,8 @@
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font-document); font-size: var(--size-body); line-height: var(--leading-body); }
-a { color: var(--action); }
-a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
-button, summary { cursor: pointer; font-family: var(--font-talk); }
+[data-staff-page] * { box-sizing: border-box; }
+[data-staff-page] body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font-document); font-size: var(--size-body); line-height: var(--leading-body); }
+:where([data-staff-page], #zoom-staff) a { color: var(--action); }
+:where([data-staff-page], #zoom-staff) :is(a, button, summary):focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+:where([data-staff-page], #zoom-staff) :is(button, summary) { cursor: pointer; font-family: var(--font-talk); }
 .staff-masthead { min-height: var(--masthead-h); display: flex; align-items: center; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--hairline); background: var(--paper-chrome); font-family: var(--font-talk); font-size: var(--size-ui); }
 .staff-masthead a { color: var(--ink-soft); text-decoration: none; }
 #staff-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }

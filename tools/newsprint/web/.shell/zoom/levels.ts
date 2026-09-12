@@ -15,7 +15,10 @@ export interface ConversationLevel { readonly kind: "conversation"; readonly han
 /** One turn and its replies. */
 export interface TurnLevel { readonly kind: "turn"; readonly handle: string }
 
-export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel;
+/** The host's staff, optionally focused on one seat. */
+export interface StaffLevel { readonly kind: "staff"; readonly seat?: string }
+
+export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel | StaffLevel;
 
 /*
  * `depthOf` USED TO STAND HERE, and it is gone rather than kept. It existed for exactly one
@@ -32,8 +35,13 @@ const PREFIX = { passage: "p", conversation: "c", turn: "t" } as const;
  * The hash a level is addressed by. The document is the bare `#`, so a reader who deletes the
  * fragment lands somewhere real rather than on a level that cannot be named.
  */
-export const hashFor = (level: Level): string =>
-  level.kind === "document" ? "#" : `#${PREFIX[level.kind]}/${encodeURIComponent(level.handle)}`;
+export const hashFor = (level: Level): string => {
+  try {
+    return level.kind === "document" ? "#"
+      : level.kind === "staff" ? (level.seat === undefined ? "#staff" : `#staff/${encodeURIComponent(level.seat)}`)
+        : `#${PREFIX[level.kind]}/${encodeURIComponent(level.handle)}`;
+  } catch { return "#"; }
+};
 
 /**
  * Read a level out of a hash. Anything this reader does not recognise -- an empty fragment, a
@@ -42,11 +50,15 @@ export const hashFor = (level: Level): string =>
  */
 export const levelFromHash = (hash: string): Level => {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (raw === "staff") return { kind: "staff" };
   const slash = raw.indexOf("/");
   if (slash === -1) return { kind: "document" };
-  const handle = decodeURIComponent(raw.slice(slash + 1));
+  let handle: string;
+  try { handle = decodeURIComponent(raw.slice(slash + 1)); }
+  catch { return { kind: "document" }; }
   if (handle === "") return { kind: "document" };
   switch (raw.slice(0, slash)) {
+    case "staff": return { kind: "staff", seat: handle };
     case "p": return { kind: "passage", handle };
     case "c": return { kind: "conversation", handle };
     case "t": return { kind: "turn", handle };

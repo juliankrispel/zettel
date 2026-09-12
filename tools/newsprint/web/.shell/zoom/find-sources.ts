@@ -38,7 +38,13 @@ export interface FindSources {
 export const findCandidates = (sources: FindSources): readonly FindCandidate[] => {
   const { record, title, doc, editor, self } = sources;
   const where = title ?? record ?? "";
-  const out: FindCandidate[] = sources.documents.map((row, order) => ({
+  // THE ROOMS OF THIS APP, offered by name. Staff is the only one today, and it is here rather
+  // than only in the sidebar's foot because a finder that can reach every passage of a record but
+  // not the page listing the people who write in them is answering the smaller question.
+  const out: FindCandidate[] = [
+    { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false },
+  ];
+  out.push(...sources.documents.map((row, order) => ({
     kind: "record" as const,
     key: row.name,
     text: row.title,
@@ -46,7 +52,7 @@ export const findCandidates = (sources: FindSources): readonly FindCandidate[] =
     here: false,
     owed: row.owed,
     order,
-  }));
+  })));
 
   if (editor !== null) {
     let order = 0;

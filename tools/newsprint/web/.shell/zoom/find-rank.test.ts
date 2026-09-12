@@ -62,3 +62,17 @@ test("the count line names records, not rows", () => {
   const rows = findRows("half", [passage("a half-life"), conversation("half the dose", false), record("Half-lives and dosing", 0)]);
   expect(recordsReached(rows)).toBe(2);
 });
+
+test("a place is findable by name, and never outranks the passage in front of you", () => {
+  const staff: FindCandidate = { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false };
+  expect(findRows("staff", [staff]).map((row) => row.kind)).toEqual(["place"]);
+  // `here` is what a place can never have, so a passage in the open record wins on locality
+  // alone — the ordering claim holds without the kind weights doing any of the work.
+  const passageHere: FindCandidate = { kind: "passage", key: "b", text: "the staff wrote this", where: "Insulin", here: true };
+  expect(findRows("staff", [staff, passageHere])[0]?.kind).toBe("passage");
+});
+
+test("nothing typed is still only the records — a place is found by name, never offered unasked", () => {
+  const staff: FindCandidate = { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false };
+  expect(findRows("", [staff, record("Insulin", 0)]).map((row) => row.kind)).toEqual(["record"]);
+});

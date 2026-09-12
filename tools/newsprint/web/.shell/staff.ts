@@ -196,12 +196,60 @@ export const mountStaff = ({
     ? (validRecord && segments ? `/${segments.map(encodeURIComponent).join("/")}/` : "/")
     : "./";
   if (back) back.href = `${base}${fromZoom && (base !== "/") ? "zoom/" : ""}?as=${encodeURIComponent(viewer)}`;
+  const selectedSeat = () => {
+    const hash = new URL(location.href).hash.slice(1);
+    try { return decodeURIComponent(hash); } catch { return hash; }
+  };
+  const view = mountStaffView({
+    list, refusal, viewer, fetcher, every, cancel, now,
+    selectedSeat,
+    hrefForSeat: seat => `#${encodeURIComponent(seat)}`,
+    setTrail: trail => {
+      const staffLink = element(doc, "a", "", "Staff");
+      staffLink.href = "#";
+      crumb.replaceChildren(selectedSeat() ? staffLink : element(doc, "span", "", "Staff"));
+      if (trail[1] !== undefined) {
+        crumb.append(element(doc, "span", "staff-crumb-separator", "›"), element(doc, "span", "", trail[1]));
+      }
+      doc.title = trail.join(" › ");
+    },
+  });
+  doc.defaultView?.addEventListener("hashchange", view.render);
+  return () => {
+    doc.defaultView?.removeEventListener("hashchange", view.render);
+    view.destroy();
+  };
+};
+
+/** The shared staff reading; its caller owns the address and the surrounding chrome. */
+export const mountStaffView = ({
+  list, refusal, viewer, selectedSeat, hrefForSeat, setTrail,
+  fetcher = window.fetch.bind(window),
+  every = window.setInterval.bind(window),
+  cancel = window.clearInterval.bind(window),
+  now = Date.now,
+}: {
+  list: HTMLElement;
+  refusal: HTMLElement;
+  viewer: string;
+  selectedSeat: () => string;
+  hrefForSeat: (seat: string) => string;
+  setTrail: (trail: readonly string[]) => void;
+  fetcher?: typeof fetch;
+  every?: (callback: () => Promise<void>, delayMs: number) => number;
+  cancel?: (id: number) => void;
+  now?: () => number;
+}) => {
+  const doc = list.ownerDocument;
+  list.textContent = "Reading the staff…";
+  refusal.hidden = true;
+  setTrail(["Staff"]);
   if (viewer === "") {
     refusal.textContent = "This page needs a seat in ?as= before it can read the staff.";
     refusal.hidden = false;
-    return () => {};
+    return { render: () => {}, destroy: () => {} };
   }
-
+  let disposed = false;
   let reading = false;
   let etag: string | null = null;
   let snapshot: StaffSnapshot | null = null;
@@ -246,12 +294,14 @@ export const mountStaff = ({
           seat: viewer,
           [kind === "grant" ? "grantee" : "target"]: seat,
         });
+        if (disposed) return;
         dismissal.destroy();
         if (activeDismissal === dismissal) activeDismissal = null;
         card.remove();
         etag = null;
         await read();
       } catch (err) {
+        if (disposed) return;
         refusal.textContent = err instanceof Error ? err.message : String(err);
         refusal.hidden = false;
         act.disabled = false;
@@ -264,23 +314,19 @@ export const mountStaff = ({
     act.focus();
   };
   const paint = () => {
-    if (!snapshot) return;
+    if (disposed) return;
+    if (!snapshot) { setTrail(["Staff"]); return; }
     const openDismissal = activeDismissal;
     const rows = staffRows(snapshot, now());
-    const hash = new URL(location.href).hash.slice(1);
-    let seat: string;
-    try { seat = decodeURIComponent(hash); } catch { seat = hash; }
+    const seat = selectedSeat();
     const runner = rows.find(row => row.seat === seat);
-    const staffLink = element(doc, "a", "", "Staff");
-    staffLink.href = "#";
-    crumb.replaceChildren(seat ? staffLink : element(doc, "span", "", "Staff"));
+    setTrail(runner ? ["Staff", runner.name] : ["Staff"]);
     list.replaceChildren();
     refusal.hidden = true;
     if (seat && !runner) {
       refusal.textContent = `Staff unavailable: no runner named ${seat}.`;
       refusal.hidden = false;
     } else if (runner) {
-      crumb.append(element(doc, "span", "staff-crumb-separator", "›"), element(doc, "span", "", runner.name));
       list.append(renderRunner(doc, runner, snapshot, viewer, confirm));
     } else {
       const header = element(doc, "header", "staff-heading");
@@ -289,7 +335,7 @@ export const mountStaff = ({
       const roster = element(doc, "div", "staff-roster");
       for (const row of rows) {
         const link = element(doc, "a", "staff-row");
-        link.href = `#${encodeURIComponent(row.seat)}`;
+        link.href = hrefForSeat(row.seat);
         const label = element(doc, "span", "staff-row-label");
         label.append(element(doc, "span", "staff-name", row.name), element(doc, "span", "staff-activity", row.activity));
         const chevron = element(doc, "span", "staff-chevron", "›");
@@ -301,24 +347,27 @@ export const mountStaff = ({
       if (rows.length === 0) list.append(element(doc, "p", "staff-empty",
         "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset)."));
     }
-    doc.title = runner ? `Staff › ${runner.name}` : "Staff";
     openDismissal?.dismiss();
   };
   const read = async () => {
-    if (reading || doc.hidden) return;
+    if (disposed || reading || doc.hidden) return;
     reading = true;
     try {
       const response = await fetcher("/.well-known/zettel/staff", {
         method: "GET",
         ...(etag === null ? {} : { headers: { "If-None-Match": etag } }),
       });
+      if (disposed) return;
       const nextEtag = response.headers.get("etag");
       if (nextEtag !== null) etag = nextEtag;
       if (response.status === 304) return;
       if (!response.ok) throw new Error(`staff reader answered ${response.status}`);
-      snapshot = snapshotOf(await response.json());
+      const body = await response.json();
+      if (disposed) return;
+      snapshot = snapshotOf(body);
       paint();
     } catch (err) {
+      if (disposed) return;
       activeDismissal?.dismiss();
       snapshot = null;
       list.replaceChildren();
@@ -328,15 +377,19 @@ export const mountStaff = ({
   };
   const onVisibility = () => { if (!doc.hidden) void read(); };
   doc.addEventListener("visibilitychange", onVisibility);
-  doc.defaultView?.addEventListener("hashchange", paint);
+  paint();
   void read();
   const timer = every(read, 5_000);
-  return () => {
-    cancel(timer);
-    doc.removeEventListener("visibilitychange", onVisibility);
-    doc.defaultView?.removeEventListener("hashchange", paint);
-    activeDismissal?.destroy();
-    activeDismissal = null;
+  return {
+    render: paint,
+    destroy: () => {
+      disposed = true;
+      cancel(timer);
+      doc.removeEventListener("visibilitychange", onVisibility);
+      activeDismissal?.destroy();
+      activeDismissal = null;
+      list.querySelector(".staff-confirm")?.remove();
+    },
   };
 };
 

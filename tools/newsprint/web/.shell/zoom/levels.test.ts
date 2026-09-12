@@ -57,6 +57,8 @@ const harness = () => {
 test("a level round-trips through its hash, and an unreadable hash is the document", () => {
   const levels: Level[] = [
     { kind: "document" },
+    { kind: "staff" },
+    { kind: "staff", seat: "advisor/archivist #?% /文" },
     { kind: "passage", handle: "379.anVsaWFu" },
     { kind: "conversation", handle: "42.YWdlbnQ" },
     { kind: "turn", handle: "7.bmlr" },
@@ -64,10 +66,12 @@ test("a level round-trips through its hash, and an unreadable hash is the docume
   for (const level of levels) expect(levelFromHash(hashFor(level))).toEqual(level);
 
   expect(hashFor({ kind: "document" })).toBe("#");
+  expect(hashFor({ kind: "staff" })).toBe("#staff");
+  expect(hashFor({ kind: "staff", seat: "advisor/archivist" })).toBe("#staff/advisor%2Farchivist");
 
   // Everything unrecognised reads as the document rather than throwing: a reader who lands on a
   // stale or hand-edited fragment must still be shown their text.
-  for (const hash of ["", "#", "#nonsense", "#z/9", "#p/", "#block-handle-from-the-old-shell"]) {
+  for (const hash of ["", "#", "#nonsense", "#z/9", "#p/", "#p/%", "#c/%E0%A4", "#t/%GG", "#staff/", "#staff/%", "#staff/%E0%A4", "#staff/%GG", "#staff-other", "#block-handle-from-the-old-shell"]) {
     expect(levelFromHash(hash), hash).toEqual({ kind: "document" });
   }
 });
@@ -385,4 +389,10 @@ for (const [parent, child] of [
   const inside = scroll.get();
   router.up();
   expect([before, inside, scroll.get()]).toEqual([320, 730, 320]);
+});
+
+
+test("unencodable text falls back to the document", () => {
+  expect(hashFor({ kind: "staff", seat: "\uD800" })).toBe("#");
+  expect(hashFor({ kind: "conversation", handle: "\uD800" })).toBe("#");
 });

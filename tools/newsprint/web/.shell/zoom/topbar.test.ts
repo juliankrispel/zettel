@@ -35,7 +35,7 @@ const setup = () => {
   return { host, bar, opened, backs, steps };
 };
 
-test("the crumb starts at the record, with no Library link", () => {
+test("the crumb starts at the record, with no preceding link", () => {
   const { host, bar } = setup();
   bar.render(model());
   expect(host.querySelector(".zoom-crumb-library")).toBeNull();
@@ -44,9 +44,9 @@ test("the crumb starts at the record, with no Library link", () => {
     .filter((el) => el.id !== "zoom-nav-toggle" && !(el as HTMLElement).hidden)[0]?.textContent).toBe("Insulin");
 });
 
-// FIX 4b (owner findings, 2026-09-08): board 1PH-0's Level 2 crumb -- `Library › <record> ›
+// FIX 4b (owner findings, 2026-09-08): board 1PH-0's Level 2 crumb -- `<record> ›
 // <label>`, the record segment a door back to the document, the label the current level and not
-// one. Before this fix the crumb read `Library › <record>` at every level, so at Level 2 the
+// one. Before this fix the crumb read `<record>` at every level, so at Level 2 the
 // record segment was not a door at all.
 test("a conversation open adds a crumb segment and makes the record segment a real control; it is not one at Level 0", () => {
   const { host, bar, backs } = setup();
@@ -72,7 +72,7 @@ test("a conversation open adds a crumb segment and makes the record segment a re
   expect(host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!.hidden).toBe(true);
 });
 
-// LEVEL 3 (board 22W-0): `Library › Insulin › Regulation › you, Sep 2 › archivist, 10:15`. The
+// LEVEL 3 (board 22W-0): `Insulin › Regulation › you, Sep 2 › archivist, 10:15`. The
 // crumb grows by one segment per level, so a two-segment trail must render TWO segments -- the
 // failure this catches is a crumb that keeps only the last one and silently says a branch is a
 // child of the record.
@@ -322,4 +322,28 @@ test("an arrived segment stops saying it is entering, but only after render has 
   // cleared a microtask later rather than left describing an arrival that is over.
   await Promise.resolve();
   expect(added.hasAttribute("data-entering")).toBe(false);
+});
+
+test("Staff names its own root and returns to the record crumb without confusing a passage named Staff", () => {
+  const { host, bar, steps, backs } = setup();
+  const record = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
+  bar.render(model({ root: "staff", trail: ["Staff"] }));
+  expect(record.hidden).toBe(true);
+  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Staff");
+  expect(host.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden).toBe(true);
+
+  bar.render(model({ root: "staff", trail: ["Staff", "Archivist"] }));
+  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Archivist");
+  const staff = host.querySelector<HTMLButtonElement>(".zoom-crumb-step")!;
+  expect(staff.textContent).toBe("Staff");
+  staff.click();
+  expect(steps).toEqual([0]);
+
+  bar.render(model({ trail: ["Staff"] }));
+  expect(record.hidden).toBe(false);
+  expect(host.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden).toBe(false);
+  record.click();
+  expect(backs).toHaveLength(1);
+  bar.render(model());
+  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Insulin");
 });

@@ -6,6 +6,7 @@ import { mountQuickFind } from "./find.ts";
 import type { FindCandidate } from "./find-rank.ts";
 
 const candidates: readonly FindCandidate[] = [
+  { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false },
   { kind: "record", key: "insulin", text: "Insulin", where: "on this host", here: false, order: 0 },
   { kind: "record", key: "glycogen", text: "Glycogen notes", where: "on this host", here: false, order: 1 },
   { kind: "passage", key: "b1", text: "It has a short half-life of 4–6 minutes", where: "Insulin", record: "insulin", here: true, order: 0 },
@@ -139,5 +140,21 @@ test("candidates are read again on every keystroke, never cached at open", () =>
   field.value = "in";
   field.dispatchEvent(new Event("input", { bubbles: true }));
   expect(read.mock.calls.length).toBeGreaterThan(before);
+  find.destroy();
+});
+
+test("Staff is a destination in the finder, and its row says it is a page", () => {
+  const went: string[] = [];
+  const find = mount((key) => went.push(key));
+  find.open();
+  const field = host.querySelector<HTMLInputElement>(".zoom-find-input")!;
+  field.value = "staff";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  const row = host.querySelector<HTMLElement>(".zoom-find-row[data-kind='place']")!;
+  expect(row).not.toBeNull();
+  expect(row.querySelector(".zoom-find-words")?.textContent).toBe("Staff");
+  expect(row.querySelector(".zoom-find-kind")?.textContent).toBe("page");
+  key({ key: "Enter" });
+  expect(went).toEqual(["staff"]);
   find.destroy();
 });

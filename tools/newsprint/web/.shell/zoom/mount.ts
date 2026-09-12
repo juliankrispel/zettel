@@ -119,14 +119,14 @@ export interface ZoomPage {
   /**
    * THE CRUMB'S SEGMENTS AFTER THE RECORD, one per level below the document (spec §2). `main.ts`'s
    * level router calls this from its own `paint(level)`: empty at Level 0, `[passage]` at Level 2,
-   * `[passage, "archivist, 3h ago"]` at Level 3. Empty clears it back to the plain `Library ›
-   * <record>` crumb this page has always shown.
+   * `[passage, "archivist, 3h ago"]` at Level 3. Empty returns to the record's crumb.
+   * Staff supplies its own root, independent of the open record.
    *
    * WAS `setConversation(label: string | null)` (FIX 4b), which could carry exactly one segment.
    * Level 3 needs two, and dropping the passage to make room would have said a branch is a child
    * of the record.
    */
-  setTrail(trail: readonly string[]): void;
+  setTrail(trail: readonly string[], root?: "record" | "staff"): void;
   /**
    * WHAT THE COMPOSER ANSWERS -- the thread at Level 2, a named turn inside it at Level 3. `null`
    * hides it: every other level, and before a client exists. Mirrors `setTrail`'s own convention,
@@ -170,6 +170,11 @@ export const withZoomPage = (
     openTrail: (index) => opts.openTrail(index),
   });
 
+  const openRecord = (record: string): void => {
+    if (record === name) opts.go({ kind: "document" });
+    else opts.openRecord?.(record);
+  };
+
   // MOUNTED ONCE, NOT PER EDITOR MOUNT. The sidebar outlives a record swap -- `setRecord` and
   // `setEditor` (below) are how it rebinds to the new record and editor host, not a remount.
   const sidebar = mountSidebar({
@@ -183,7 +188,7 @@ export const withZoomPage = (
     seat: opts.seat,
     origin: win.location.origin,
     win,
-    openRecord: (name) => opts.openRecord?.(name),
+    openRecord,
   });
 
   // ⌘P. Mounted here with the rest of the page's chrome because everything it offers is already
@@ -201,14 +206,13 @@ export const withZoomPage = (
       self: opts.seat,
     }),
     go: (row) => {
-      if (row.kind === "record") { opts.openRecord?.(row.key); return; }
+      if (row.kind === "record") { openRecord(row.key); return; }
       if (row.kind === "conversation") { opts.go({ kind: "conversation", handle: row.key }); return; }
       if (row.kind === "staff") {
-        win.location.href = `/.staff/staff.html?${new URLSearchParams({
-          as: opts.seat, view: "zoom", ...(name === null ? {} : { record: name }),
-        })}`;
+        opts.go({ kind: "staff", seat: row.key });
         return;
       }
+      if (row.kind === "place") { opts.go({ kind: "staff" }); return; }
       // A PASSAGE GOES TO THE PROSE, NOT TO LEVEL 1. Level 1 exists to choose among the
       // conversations ON a passage (`levelForPassage`), and most passages have none -- landing a
       // reader on an empty chooser is not what "where was that paragraph" asked for. So this
@@ -273,6 +277,7 @@ export const withZoomPage = (
   // FIX 4b: set by `setTrail` (below), read here on every repaint so it survives the editor's own
   // commit-driven repaints rather than being wiped by the next one.
   let trail: readonly string[] = [];
+  let trailRoot: "record" | "staff" = "record";
   // Set by `setComposerTarget`, read on every repaint -- same shape as `trail` above, and for the
   // same reason: the editor's own commit-driven repaints must not wipe it.
   let composer: Composer | null = null;
@@ -312,6 +317,7 @@ export const withZoomPage = (
       degraded: opts.topbarHost.ownerDocument
         .getElementById("connection")?.dataset["state"] === "degraded",
       trail,
+      root: trailRoot,
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
@@ -486,7 +492,7 @@ export const withZoomPage = (
     setPresence: (seats) => { present = seats; repaint(); },
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
     closed: () => { decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
-    setTrail: (next) => { trail = next; repaint(); },
+    setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; repaint(); },
     focusComposer: () => composer?.focus(),
     decide: (handle, verb) => decide?.(handle, verb),
