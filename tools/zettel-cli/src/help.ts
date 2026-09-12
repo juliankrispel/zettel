@@ -1,8 +1,7 @@
-// THE PROTOCOL'S FRONT PAGE.
+// THE AUTOMATION API REFERENCE.
 //
-// The bar: a developer who just ran `npx zettel` cold, with no checkout and no CLAUDE.md, can
-// get from here to a live co-editing session without reading anything else. CLAUDE.md is not
-// demoted by deleting it -- it is demoted by making the guest path complete without it.
+// A cold agent must be able to operate from this help without a checkout or CLAUDE.md.
+// docs/cli.md points here; keep the surface contract and verb reference in this one source.
 //
 // ONE source, two triggers: `--help` prints these to stdout, and a usage error prints the same
 // text to stderr. A second copy in index.ts is a second thing to forget to update.
@@ -689,6 +688,22 @@ export const VERBS: Record<string, VerbHelp> = {
 };
 
 export const FRONT_PAGE = `zettel — a document, and your collaborators, in your codebase.
+
+AUTOMATION API
+  This help is the reference: 'zettel --help' and 'zettel <verb> --help'.
+  The verb set is frozen as the stable automation API. Existing verb behaviour
+  stays in place; human-facing ergonomics live in the app.
+
+  The binary has three roles:
+  - The daemon: 'zettel serve' is the butler, bundled inside the app.
+  - The machine's door: the MCP server and the verbs used by staff, tests,
+    receipts and the advisor; the reference write path under the Store-or-CLI law.
+  - The human's terminal: the app retires this role.
+
+  The app replaces the interactive 'zettel .' and npm-first bootstrap ambitions.
+  npm remains for CI and headless use, such as a server or a Mac mini running
+  the archivist without a window. Human-ergonomics work on CLI verbs is refused
+  at plan unless it serves an agent or a receipt.
 
 QUICK START
   zettel init <dir>                     create a record

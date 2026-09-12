@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.129.0 — 2026-09-12
+
+- Make executable help the reference for the frozen, stable automation API, naming the
+  binary's daemon, machine and retired human-terminal roles. Human-facing ergonomics belong
+  to the app; npm remains for CI and headless use. No verb behaviour changes.
 ## 0.128.0 — 2026-09-12
 
 - Pending suggestions leave prose editable and unchanged, with a full-height gutter spine per
