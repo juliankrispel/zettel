@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeEach, expect, test, vi } from "vitest";
-import { mountStaff } from "./staff.js";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mountStaff as mount } from "./staff.ts";
+
+const disposals: (() => void)[] = [];
+const mountStaff: typeof mount = options => { const stop = mount(options); disposals.push(stop); return stop; };
+afterEach(() => { disposals.splice(0).forEach(stop => stop()); });
 
 const shell = resolve(process.cwd(), "tools/newsprint/web/.shell");
 const staffHtml = readFileSync(resolve(shell, "staff.html"), "utf8");
-const staffJs = readFileSync(resolve(shell, "staff.js"), "utf8");
-const sources = ["staff.html", "staff.js", "staff.css"].map((name) => readFileSync(resolve(shell, name), "utf8")).join("\n");
+const staffJs = readFileSync(resolve(shell, "staff.ts"), "utf8");
+const sources = ["staff.html", "staff.ts", "staff.css"].map((name) => readFileSync(resolve(shell, name), "utf8")).join("\n");
 
 const snapshot = {
   runners: [
@@ -16,8 +20,8 @@ const snapshot = {
   ],
   running: [{ seat: '<img src=x onerror="alert(1)">', pid: 44, record: "notes", started: "2026-09-03T11:58:30.000Z" }],
   runs: [
-    { seat: '<img src=x onerror="alert(1)">', temperature: "cold", durationMs: 750, code: 0, signal: null, timedOut: false, logDir: "/state/runs/one" },
-    { seat: '<img src=x onerror="alert(1)">', temperature: "resume", durationMs: 1250, code: null, signal: "SIGTERM", timedOut: true, logDir: "/state/runs/two" },
+    { seat: '<img src=x onerror="alert(1)">', exited: "2026-09-03T09:00:00Z", record: "notes", thread: "first", temperature: "cold", durationMs: 750, code: 0, signal: null, timedOut: false, logDir: "/state/runs/one" },
+    { seat: '<img src=x onerror="alert(1)">', exited: "2026-09-03T10:00:00Z", record: "notes", thread: "second", temperature: "resume", durationMs: 1250, code: null, signal: "SIGTERM", timedOut: true, logDir: "/state/runs/two" },
   ],
   records: [
     {
@@ -31,9 +35,7 @@ const snapshot = {
 beforeEach(() => {
   Object.defineProperty(document, "hidden", { configurable: true, value: false });
   document.documentElement.removeAttribute("data-staff-page");
-  document.body.innerHTML = `
-    <a id="staff-back"></a><span id="staff-viewer"></span><p id="staff-count"></p>
-    <p id="staff-refusal" hidden></p><section id="staff-list"></section>`;
+  document.body.innerHTML = staffHtml.split("<body>")[1]!.split("</body>")[0]!;
 });
 
 const response = (body: unknown) => Promise.resolve({
@@ -43,83 +45,83 @@ const response = (body: unknown) => Promise.resolve({
   json: () => Promise.resolve(body),
 } as Response);
 
-test("renders sourced staff facts safely and refreshes with GET", async () => {
+test("the two staff pages render one snapshot safely, with hash routes and GET refresh", async () => {
   const fetcher = vi.fn(() => response(snapshot));
+  const location = { href: "http://127.0.0.1/notes/staff.html?as=julian" };
   let refresh: (() => Promise<void>) | undefined;
   const cancel = vi.fn();
-  const dispose = mountStaff({
-    doc: document,
-    location: { href: "http://127.0.0.1/notes/staff.html?as=julian" },
-    fetcher,
-    every: (callback: () => Promise<void>, delay: number) => { expect(delay).toBe(5_000); refresh = callback; return 7; },
-    cancel,
-    now: () => Date.parse("2026-09-03T12:00:00.000Z"),
+  const dispose = mountStaff({ doc: document, location, fetcher,
+    every: (callback, delay) => { expect(delay).toBe(5_000); refresh = callback; return 7; }, cancel,
+    now: () => Date.parse("2026-09-03T12:00:00Z"),
   });
-  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
-  await vi.waitFor(() => expect(document.querySelectorAll(".staff-card")).toHaveLength(2));
-
-  const text = document.body.textContent ?? "";
-  expect(text).toContain('<img src=x onerror="alert(1)">');
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
+  expect(document.querySelector("h1")?.textContent).toBe("Staff");
+  expect(document.body.textContent).toContain("They answer when you name them in a document.");
+  expect(document.querySelector(".staff-row")?.textContent).toContain('Answering now');
+  expect(document.querySelectorAll(".staff-row")[1]?.textContent).toContain("No answer in the recent ledger");
+  expect(document.querySelectorAll(".staff-disc")[1]?.textContent).toBe("C");
+  expect(document.querySelector(".staff-row")?.getAttribute("href")).toBe(`#${encodeURIComponent(snapshot.runners[0]!.seat)}`);
   expect(document.querySelector("img")).toBeNull();
-  expect(text.match(/<img src=x onerror="alert\(1\)">/g)).toHaveLength(1);
-  expect(text).toContain("answers in minutes");
-  expect(text).toContain("fresh mind each time");
-  expect(text).toContain("no internet");
-  expect(text).toContain("/work/zettel");
-  expect(text).toContain("running now · notes · 1m 30s");
-  expect(text).toContain("signed-notes — granted");
-  expect(text).toContain("scratch — unsigned — runner entry alone governs");
-  expect(text).toContain("resumed · 1s · stopped by SIGTERM at timeout");
-  expect(text).toContain("cold · 1s · exit 0");
-  expect(text).toContain("/state/runs/two");
-  const last = document.querySelector<HTMLElement>(".staff-last-run")!;
-  expect(last.dataset).toMatchObject({
-    temperature: "resume", durationMs: "1250", code: "null", signal: "SIGTERM",
-    timedOut: "true", logDir: "/state/runs/two",
-  });
-  expect(last.title).toBe("temperature=resume · durationMs=1250 · code=null · signal=SIGTERM · timedOut=true · logDir=/state/runs/two");
-  expect([...document.querySelectorAll<HTMLElement>(".staff-history-run")].at(-1)?.dataset).toMatchObject({
-    temperature: "cold", durationMs: "750", code: "0", signal: "null",
-    timedOut: "false", logDir: "/state/runs/one",
-  });
-  expect(document.querySelector<HTMLAnchorElement>(".staff-summon")?.getAttribute("href"))
-    .toBe("./?as=julian#margin");
-  expect(fetcher).toHaveBeenLastCalledWith("/.well-known/zettel/staff", { method: "GET" });
+  expect(document.body.textContent).not.toMatch(/people behind the records|Summon|unsigned|no internet|signed-notes/i);
 
-  await refresh?.();
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(fetcher).toHaveBeenLastCalledWith("/.well-known/zettel/staff", {
-    method: "GET",
-    headers: { "If-None-Match": '"staff"' },
+  location.href += `#${encodeURIComponent(snapshot.runners[0]!.seat)}`;
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(document.querySelector(".staff-seat")?.textContent).toBe(snapshot.runners[0]!.seat);
+  expect(document.querySelector(".staff-intro")?.textContent).toBe("Runs on this Mac · answering now");
+  expect(document.querySelector(".staff-record-list")?.textContent).toBe("signed-notesrevoke");
+  expect(document.querySelector(".staff-open-documents")?.textContent).toBe("Every other document is open to any staff on this Mac. Only signed documents are listed here.");
+  expect(document.querySelector<HTMLDetailsElement>(".staff-details")?.open).toBe(false);
+  const details = document.querySelector(".staff-details")!;
+  expect(details.textContent).toContain("no internet · /work/zettel");
+  expect(details.textContent).toContain("resume command configured");
+  expect(details.textContent).toContain("resumed · 1s · stopped by SIGTERM at timeout");
+  expect(details.textContent).toContain("/state/runs/two");
+  const last = document.querySelector<HTMLElement>(".staff-last-run")!;
+  expect(last.dataset).toMatchObject({ temperature: "resume", durationMs: "1250", code: "null", signal: "SIGTERM", timedOut: "true", logDir: "/state/runs/two" });
+  expect([...document.querySelectorAll<HTMLElement>(".staff-history-run")].at(-1)?.dataset).toMatchObject({
+    temperature: "cold", durationMs: "750", code: "0", signal: "null", timedOut: "false", logDir: "/state/runs/one",
   });
+  expect(details.textContent).toContain("cold · 1s · exit 0");
+  expect(last.title).toBe("temperature=resume · durationMs=1250 · code=null · signal=SIGTERM · timedOut=true · logDir=/state/runs/two");
+  expect(document.querySelector("img")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/people behind the records|Summon|unsigned/i);
+  await refresh?.();
+  expect(fetcher).toHaveBeenLastCalledWith("/.well-known/zettel/staff", { method: "GET", headers: { "If-None-Match": '\"staff\"' } });
+  location.href = location.href.split("#")[0]! + "#cc%2Ffresh";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(document.querySelector("h1")?.textContent).toBe("Cc");
+  expect(document.querySelector(".staff-seat")?.textContent).toBe("cc/fresh");
+  expect(document.querySelector(".staff-intro")?.textContent).toBe("Runs on this Mac · no answer in the recent ledger");
+  expect(document.querySelector(".staff-details")?.textContent).toContain("no resume command configured");
+  location.href = location.href.split("#")[0]! + "#missing%2Fseat";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(document.querySelector("#staff-refusal")?.textContent).toBe("Staff unavailable: no runner named missing/seat.");
+  expect(document.querySelector(".staff-card")).toBeNull();
+  location.href = location.href.split("#")[0]!;
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(document.querySelector("h1")?.textContent).toBe("Staff");
   dispose();
   expect(cancel).toHaveBeenCalledWith(7);
 });
 
-test("signed record rows use the ruled three-line fold and give revoked its own dead-end word", async () => {
+test("signed records retain grant authority and revoked's dead end on the staff detail page", async () => {
   const runner = (seat: string) => ({ seat, machine: { repos: [], egress: "none" }, hasResumeArgv: true });
-  const reading = {
-    runners: [runner("cc/new"), runner("cc/live"), runner("cc/revoked"), runner("zz/blocked")],
-    running: [], runs: [],
-    records: [{
-      name: "signed", signed: true, founder: "julian",
-      granted: ["nik", "cc/live", "cc/revoked"], revoked: ["cc/revoked"],
-    }],
+  const reading = { runners: [runner("cc/new"), runner("cc/live"), runner("cc/revoked"), runner("zz/blocked")], running: [], runs: [],
+    records: [{ name: "signed", signed: true, founder: "julian", granted: ["nik", "cc/live", "cc/revoked"], revoked: ["cc/revoked"] }],
   };
-  mountStaff({
-    doc: document,
-    location: { href: "http://127.0.0.1/r/staff.html?as=nik" },
-    fetcher: () => response(reading),
-    every: () => 1,
-  });
-  await vi.waitFor(() => expect(document.querySelectorAll(".staff-card")).toHaveLength(4));
-  const card = (seat: string) => [...document.querySelectorAll<HTMLElement>(".staff-card")]
-    .find((node) => node.querySelector("h2")?.textContent === seat)!;
-  expect(card("cc/new").querySelector(".staff-record-action")?.textContent).toBe("not granted");
-  expect(card("cc/live").querySelector(".staff-records")?.textContent).toBe("Records signed — granted · Revoke");
-  expect(card("cc/revoked").querySelector(".staff-record-state")?.textContent).toBe("revoked");
-  expect(card("cc/revoked").querySelector("button")).toBeNull();
-  expect(card("zz/blocked").querySelector(".staff-record-list")?.textContent).toBe("no grants in this reading");
+  const location = { href: "http://127.0.0.1/r/staff.html?as=nik#cc/new" };
+  mountStaff({ doc: document, location, fetcher: () => response(reading), every: () => 1 });
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("grant"));
+  expect(document.querySelector(".staff-grant summary")?.textContent).toBe("grant…");
+  const go = (seat: string) => { location.href = location.href.split("#")[0]! + "#" + seat; window.dispatchEvent(new HashChangeEvent("hashchange")); };
+  go("cc/live");
+  expect(document.querySelector(".staff-record-list")?.textContent).toBe("signedrevoke");
+  go("cc/revoked");
+  expect(document.querySelector(".staff-record-state")?.textContent).toBe("revoked");
+  expect(document.querySelector(".staff-record-action")).toBeNull();
+  go("zz/blocked");
+  expect(document.querySelector(".staff-record-list")?.textContent).toBe("");
 });
 
 test("staff grant and revoke use one MCP confirm door, exact irreversible copy, and retryable refusal", async () => {
@@ -141,11 +143,11 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
   });
   mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/r/staff.html?as=julian" },
+    location: { href: "http://127.0.0.1/r/staff.html?as=julian#cc/fresh" },
     fetcher,
     every: () => 1,
   });
-  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("not granted"));
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("grant"));
   let trigger = document.querySelector(".staff-record-action") as HTMLButtonElement;
   trigger.click();
   expect(document.querySelector(".staff-confirm-title")?.textContent).toBe("Grant cc/fresh on this document?");
@@ -167,7 +169,7 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
 
   trigger.click();
   (document.querySelector(".staff-confirm-action") as HTMLButtonElement).click();
-  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("Revoke"));
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("revoke"));
   expect(fetcher).toHaveBeenCalledTimes(3);
   let rpc = JSON.parse(fetcher.mock.calls[1]![1]!.body as string);
   expect(rpc).toMatchObject({
@@ -194,6 +196,11 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
     params: { name: "zettel_revoke", arguments: { record: "signed", seat: "julian", target: "cc/fresh" } },
   });
 
+  (document.querySelector(".staff-confirm-action") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));
+  await vi.waitFor(() => expect((document.querySelector(".staff-confirm-action") as HTMLButtonElement).disabled).toBe(false));
+  expect(document.getElementById("staff-refusal")?.textContent).toBe(refusalSentence);
+
   const css = readFileSync(resolve(shell, "staff.css"), "utf8");
   expect(css).toMatch(/\.staff-confirm-cancel\s*\{[^}]*color:\s*var\(--action\);[^}]*background:\s*transparent/s);
   expect(css).toMatch(/\.staff-confirm-action\.is-revoke\s*\{[^}]*border-color:\s*var\(--danger\);[^}]*color:\s*var\(--action-ink\);[^}]*background:\s*var\(--danger\)/s);
@@ -211,7 +218,7 @@ test("staff polling sends no hidden requests and refreshes once visible", async 
     every: (callback: () => void) => { tick = callback; return 7; },
   });
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
-  await vi.waitFor(() => expect(document.querySelectorAll(".staff-card")).toHaveLength(2));
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
 
   Object.defineProperty(document, "hidden", { configurable: true, value: true });
   document.dispatchEvent(new Event("visibilitychange"));
@@ -239,7 +246,7 @@ test("a polling repaint dismisses a confirm and returns focus to the recreated t
   let poll: (() => Promise<void>) | undefined;
   const dispose = mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/r/staff.html?as=julian" },
+    location: { href: "http://127.0.0.1/r/staff.html?as=julian#cc/fresh" },
     fetcher: () => response(reading),
     every: (callback: () => Promise<void>) => { poll = callback; return 1; },
   });
@@ -253,6 +260,7 @@ test("a polling repaint dismisses a confirm and returns focus to the recreated t
   expect(newTrigger).not.toBe(oldTrigger);
   expect(document.querySelector(".staff-confirm")).toBeNull();
   expect(document.activeElement).toBe(newTrigger);
+  expect(document.querySelector<HTMLDetailsElement>(".staff-grant")?.open).toBe(true);
   newTrigger.click();
   expect(document.querySelectorAll(".staff-confirm")).toHaveLength(1);
   dispose();
@@ -281,7 +289,7 @@ test("an empty staff reading says where runners are configured", async () => {
   await vi.waitFor(() => expect(document.querySelector(".staff-empty")?.textContent).toBe(
     "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset).",
   ));
-  expect(document.getElementById("staff-count")?.textContent).toBe("0 staff · 0 running now");
+  expect(document.getElementById("staff-count")).toBeNull();
 });
 
 test("an invalid row refuses the whole reading instead of rendering a partial roster", async () => {
@@ -296,16 +304,18 @@ test("an invalid row refuses the whole reading instead of rendering a partial ro
 });
 
 test("staff sources stay inside the read-only and token fences", () => {
-  expect(sources).not.toMatch(/\b(?:New agent|Stop|brief|notebook)\b/i);
+  expect(sources).not.toMatch(/\b(?:New agent|Stop|brief|notebook|rename|Hire someone|Let go|Summon|people behind the records)\b/i);
   expect(staffJs).not.toMatch(/\b(?:localStorage|sessionStorage|indexedDB)\b/);
   expect(sources).not.toMatch(/\bargv\b/i);
   expect(sources).not.toMatch(/\b(?:awaiting response|your turn|action required|pending on you|you owe|blocked on you)\b/i);
 
+  expect(staffHtml).toContain('<script type="module" src="./dist/staff.js"></script>');
   const preflight = staffHtml.indexOf('localStorage.getItem("newsprint:theme")');
   expect(preflight).toBeGreaterThan(-1);
   expect(preflight).toBeLessThan(staffHtml.indexOf('<link rel="stylesheet" href="./tokens.css">'));
 
   const css = readFileSync(resolve(shell, "staff.css"), "utf8");
+  expect(css).not.toMatch(/\b\d+(?:\.\d+)?(?:ms|s)\b/);
   expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i);
   expect(css.match(/font-family:\s*([^;]+)/g) ?? []).toSatisfy((rows: string[]) => rows.every((row) => row.includes("var(--font-")));
   expect(css.match(/font-size:\s*([^;]+)/g) ?? []).toSatisfy((rows: string[]) => rows.every((row) => row.includes("var(--size-")));
@@ -327,4 +337,30 @@ test.each(["//evil.example", "../outside", "notes/../outside", "notes\\outside"]
     fetcher: vi.fn(async () => new Response(JSON.stringify(snapshot))), every: vi.fn(), cancel: vi.fn() });
   expect(document.querySelector<HTMLAnchorElement>("#staff-back")!.getAttribute("href")).toBe("/?as=julian");
   stop();
+});
+
+
+test.each(["cc/fresh", "missing/seat"])("a direct hash opens or refuses the named seat %s", async seat => {
+  mountStaff({ location: { href: `http://127.0.0.1/.staff/staff.html?as=julian#${encodeURIComponent(seat)}` },
+    fetcher: () => response(snapshot), every: () => 1 });
+  if (seat === "cc/fresh") {
+    await vi.waitFor(() => expect(document.querySelector("h1")?.textContent).toBe("Cc"));
+    expect(document.querySelector(".staff-seat")?.textContent).toBe(seat);
+    expect(document.querySelector("#staff-crumb")?.textContent).toBe("Staff›Cc");
+  } else {
+    await vi.waitFor(() => expect(document.getElementById("staff-refusal")?.hidden).toBe(false));
+    expect(document.getElementById("staff-refusal")?.textContent).toContain(seat);
+    expect(document.querySelector(".staff-card")).toBeNull();
+  }
+});
+
+test("sealed revocation retains its exact irreversible confirmation", async () => {
+  mountStaff({ location: { href: "http://127.0.0.1/.staff/staff.html?as=julian#cc/fresh" },
+    fetcher: () => response({ ...snapshot, records: [{ name: "signed", signed: true, regime: "sealed",
+      founder: "julian", granted: ["julian", "cc/fresh"], revoked: [] }] }), every: () => 1 });
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-record-action")!.click();
+  expect(document.querySelector(".staff-confirm-body")?.textContent).toBe(
+    "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Past history stays readable; future sealed writes close to this seat — and this seat name can never be granted on this document again.",
+  );
 });

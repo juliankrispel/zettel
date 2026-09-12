@@ -1,0 +1,103 @@
+import { formatClaimedTime } from "../attribution.ts";
+
+export interface Runner {
+  readonly seat: string;
+  readonly hasResumeArgv: boolean;
+  readonly machine: { readonly repos: readonly string[]; readonly egress: "none" | "internet" };
+}
+export interface LedgerRow {
+  readonly seat: string;
+  readonly exited: string;
+  readonly record: string;
+  readonly thread: string;
+  readonly temperature: "cold" | "resume";
+  readonly durationMs: number;
+  readonly code: number | null;
+  readonly signal: string | null;
+  readonly timedOut: boolean;
+  readonly logDir: string;
+}
+export interface SignedRecord {
+  readonly name: string;
+  readonly signed: true;
+  readonly founder: string;
+  readonly granted: readonly string[];
+  readonly revoked: readonly string[];
+  readonly regime?: "sealed" | "clear";
+}
+export interface StaffSnapshot {
+  readonly runners: readonly Runner[];
+  readonly running: readonly { seat: string; pid: number | null; record: string; started: string }[];
+  readonly runs: readonly LedgerRow[];
+  readonly records: readonly (SignedRecord | { name: string; signed: false } | { name: string; signed: true; error: string })[];
+}
+
+export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const stringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+export const snapshotOf = (value: unknown): StaffSnapshot => {
+  if (!object(value) || !Array.isArray(value.runners) || !Array.isArray(value.running)
+    || !Array.isArray(value.runs) || !Array.isArray(value.records)) throw new Error("the staff reading has the wrong shape");
+  if (!value.runners.every((runner) => object(runner) && typeof runner.seat === "string"
+    && typeof runner.hasResumeArgv === "boolean" && object(runner.machine)
+    && stringArray(runner.machine.repos) && (runner.machine.egress === "none" || runner.machine.egress === "internet"))) {
+    throw new Error("the staff reading contains an invalid runner");
+  }
+  if (!value.running.every((run) => object(run) && typeof run.seat === "string"
+    && (run.pid === null || typeof run.pid === "number") && typeof run.record === "string"
+    && typeof run.started === "string" && Number.isFinite(Date.parse(run.started)))) {
+    throw new Error("the staff reading contains an invalid live run");
+  }
+  if (!value.runs.every((run) => object(run) && typeof run.seat === "string"
+    && (run.temperature === "cold" || run.temperature === "resume") && typeof run.durationMs === "number"
+    && (run.code === null || typeof run.code === "number") && (run.signal === null || typeof run.signal === "string")
+    && typeof run.exited === "string" && Number.isFinite(Date.parse(run.exited))
+    && typeof run.record === "string" && typeof run.thread === "string"
+    && typeof run.timedOut === "boolean" && typeof run.logDir === "string")) {
+    throw new Error("the staff reading contains an invalid ledger row");
+  }
+  if (!value.records.every((record) => object(record) && typeof record.name === "string"
+    && typeof record.signed === "boolean" && (record.signed === false
+      || typeof record.error === "string"
+      || (typeof record.founder === "string" && stringArray(record.granted) && stringArray(record.revoked)
+        && (record.regime === undefined || record.regime === "sealed" || record.regime === "clear"))))) {
+    throw new Error("the staff reading contains an invalid record grant");
+  }
+  return value as unknown as StaffSnapshot;
+};
+
+export const mayActOn = (record: SignedRecord, viewer: string, target: string) => {
+  const granted = new Set(record.granted);
+  const revoked = new Set(record.revoked);
+  const viewerLive = granted.has(viewer) && !revoked.has(viewer);
+  const targetLive = granted.has(target) && !revoked.has(target);
+  return { targetLive, isRevoked: revoked.has(target), mayAct: viewerLive && (viewer === record.founder || target < viewer) };
+};
+
+export const staffRows = (snapshot: StaffSnapshot, now: number) => snapshot.runners.map(runner => {
+  const first = runner.seat.split("/")[0] ?? "";
+  const name = first.charAt(0).toUpperCase() + first.slice(1);
+  // The ledger is append ordered; its last row is the last recorded run, even if clocks move.
+  const runs = snapshot.runs.filter(run => run.seat === runner.seat);
+  const last = runs.at(-1);
+  const activity = snapshot.running.some(run => run.seat === runner.seat) ? "Answering now"
+    : last ? `Last answered ${formatClaimedTime(Date.parse(last.exited), now).text}`
+      : "No answer in the recent ledger";
+  return { ...runner, name, initial: name.charAt(0), activity, last, runs };
+});
+export type StaffRow = ReturnType<typeof staffRows>[number];
+
+export const recordRows = (snapshot: StaffSnapshot, viewer: string, target: string) => {
+  const granted = [];
+  const ungranted = [];
+  const errors = [];
+  for (const record of snapshot.records) {
+    if (!record.signed) continue;
+    if ("error" in record) { errors.push(record); continue; }
+    const state = mayActOn(record, viewer, target);
+    const row = { ...record, ...state };
+    if (state.targetLive) granted.push(row);
+    else if (state.isRevoked || state.mayAct) ungranted.push(row);
+  }
+  return { granted, ungranted, errors };
+};

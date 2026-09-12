@@ -5,7 +5,7 @@ import { heldRootOf, startSession, txnNames } from "./harness.ts";
 
 const txnBytes = (dir: string) => txnNames(dir).map((name) => [name, readFileSync(join(dir, "txns", name), "utf8")]);
 
-test("the shelf reaches a read-only staff page whose Summon returns to the existing margin", async ({ page }) => {
+test("the shelf reaches staff list and detail pages with signed grant controls and a return to its record", async ({ page }, info) => {
   const session = await startSession({ prefix: "shell-staff-e2e-", seat: "agent" });
   try {
     await page.setViewportSize({ width: 768, height: 900 });
@@ -57,14 +57,22 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await page.getByRole("link", { name: "Staff" }).click();
     await expect(page).toHaveURL(new RegExp(`/r/staff\\.html\\?as=${encodeURIComponent(session.seat)}`));
 
-    await expect(page.locator(".staff-card")).toHaveCount(2);
-    await expect(page.locator(".staff-card").first()).toContainText("answers in minutes");
-    await expect(page.locator(".staff-card").nth(1)).toContainText("fresh mind each time");
-    await expect(page.locator(".staff-card").first()).toContainText("signed-notes — granted");
-    await expect(page.locator(".staff-card").nth(1)).toContainText("signed-notes — not granted");
-    await expect(page.locator(".staff-card").first()).toContainText("r — unsigned — runner entry alone governs");
-    await expect(page.locator(".staff-card").first()).toContainText("resumed · 1s · stopped by SIGTERM at timeout");
-    await expect(page.locator(".staff-card").first()).toContainText(logDir);
+    await expect(page.locator(".staff-row")).toHaveCount(2);
+    await expect(page.locator("h1")).toHaveText("Staff");
+    await expect(page.locator(".staff-row").nth(1)).toContainText("No answer in the recent ledger");
+    await expect(page.locator("body")).not.toContainText(/people behind the records|Summon|unsigned/i);
+    // LAYOUT RECEIPTS. Board 2HH-0 is a drawing; these are what the page actually paints.
+    await page.screenshot({ path: info.outputPath("staff-list.png") });
+    await page.locator(".staff-row").first().click();
+    await expect(page).toHaveURL(new RegExp(`#${encodeURIComponent(session.seat)}$`));
+    await expect(page.locator(".staff-card")).toHaveCount(1);
+    await expect(page.locator(".staff-seat")).toHaveText(session.seat);
+    await expect(page.locator(".staff-record-list")).toContainText("signed-notes");
+    await expect(page.locator(".staff-details")).not.toHaveAttribute("open");
+    await page.locator(".staff-details > summary").click();
+    await expect(page.locator(".staff-last-run")).toContainText("resumed · 1s · stopped by SIGTERM at timeout");
+    await expect(page.locator(".staff-details > .staff-log-dir")).toHaveText(logDir);
+    await page.screenshot({ path: info.outputPath("staff-detail.png") });
     const last = page.locator(".staff-card").first().locator(".staff-last-run");
     await expect(last).toHaveAttribute("data-temperature", "resume");
     await expect(last).toHaveAttribute("data-duration-ms", "1250");
@@ -74,15 +82,20 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await expect(last).toHaveAttribute("data-log-dir", logDir);
 
     await page.reload();
-    await expect(page.locator(".staff-card")).toHaveCount(2);
+    await expect(page.locator(".staff-card")).toHaveCount(1);
     expect(readFileSync(config, "utf8")).toBe(before.config);
     expect(readFileSync(ledger, "utf8")).toBe(before.ledger);
     expect(txnBytes(session.rec)).toEqual(before.unsigned);
     expect(txnBytes(signed)).toEqual(before.signed);
 
-    const fresh = page.locator(".staff-card").nth(1);
+    await page.locator("#staff-crumb a").click();
+    await expect(page.locator(".staff-row")).toHaveCount(2);
+    await page.locator(".staff-row").nth(1).click();
+    const fresh = page.locator(".staff-card");
+    await expect(fresh.locator(".staff-seat")).toHaveText("cc/fresh");
+    await fresh.locator(".staff-grant > summary").click();
     const beforeGrantCancel = txnBytes(signed);
-    const grantTrigger = fresh.getByRole("button", { name: "not granted" });
+    const grantTrigger = fresh.getByRole("button", { name: "grant", exact: true });
     await grantTrigger.focus();
     await grantTrigger.press("Enter");
     await expect(fresh.locator(".staff-confirm-title")).toHaveText("Grant cc/fresh on this document?");
@@ -99,28 +112,20 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await expect(fresh.locator(".staff-confirm")).toHaveCount(0);
     expect(txnBytes(signed)).toEqual(beforeGrantCancel);
 
-    await fresh.getByRole("button", { name: "not granted" }).click();
+    await fresh.getByRole("button", { name: "grant", exact: true }).click();
     await fresh.getByRole("button", { name: "Grant", exact: true }).click();
     await expect.poll(() => txnNames(signed).length).toBe(beforeGrantCancel.length + 1);
-    await expect(fresh).toContainText("signed-notes — granted · Revoke");
+    await expect(fresh).toContainText("signed-notesrevoke");
 
     await page.reload();
-    await expect(page.locator(".staff-card")).toHaveCount(2);
-    await expect(fresh).toContainText("signed-notes — granted · Revoke");
+    await expect(page.locator(".staff-card")).toHaveCount(1);
+    await expect(fresh).toContainText("signed-notesrevoke");
     const beforeRevokeCancel = txnBytes(signed);
-    const revokeTrigger = fresh.getByRole("button", { name: "Revoke" });
+    const revokeTrigger = fresh.getByRole("button", { name: "revoke", exact: true });
     await revokeTrigger.focus();
     await revokeTrigger.press("Enter");
     await expect(fresh.locator(".staff-confirm-title")).toHaveText("Revoke cc/fresh on this document?");
-    // THE SEALED SENTENCE, BECAUSE THIS FIXTURE IS SEALED. `staff.js` words revocation by regime:
-    // a sealed record says past history stays readable while future sealed writes close; a clear
-    // one says reading is not revoked. This assertion was written for a clear record and went stale
-    // without anything about revocation changing -- sealed became the birth DEFAULT
-    // (`custody.ts`, spec §0.5 ruling 5), so the fixture changed regime underneath it.
-    //
-    // WHAT THIS COSTS: the clear-regime sentence is no longer asserted anywhere in the browser. The
-    // harness has no way to birth a clear record. That branch still lives in `staff.js:255` and is
-    // now uncovered here -- named, rather than silently traded away.
+    // Birth defaults to sealed; the unit gate also pins the clear-record confirmation.
     await expect(fresh.locator(".staff-confirm-body")).toHaveText(
       "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Past history stays readable; future sealed writes close to this seat — and this seat name can never be granted on this document again.",
     );
@@ -154,20 +159,20 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await expect(fresh.locator(".staff-confirm")).toHaveCount(0);
     expect(txnBytes(signed)).toEqual(beforeRevokeCancel);
 
-    await fresh.getByRole("button", { name: "Revoke" }).click();
+    await fresh.getByRole("button", { name: "revoke", exact: true }).click();
     await fresh.locator(".staff-confirm-action.is-revoke").click();
     await expect.poll(() => txnNames(signed).length).toBe(beforeRevokeCancel.length + 1);
-    await expect(fresh).toContainText("signed-notes — revoked");
-    await expect(fresh.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+    await expect(fresh).toContainText("signed-notesrevoked");
+    await expect(fresh.getByRole("button", { name: "revoke", exact: true })).toHaveCount(0);
 
     await page.reload();
-    await expect(page.locator(".staff-card")).toHaveCount(2);
-    await expect(fresh).toContainText("signed-notes — revoked");
-    await expect(fresh.getByRole("button", { name: /not granted|Revoke/ })).toHaveCount(0);
+    await expect(page.locator(".staff-card")).toHaveCount(1);
+    await expect(fresh).toContainText("signed-notesrevoked");
+    await expect(fresh.getByRole("button", { name: /^grant$|^revoke$/ })).toHaveCount(0);
 
-    await page.locator(".staff-card").first().getByRole("link", { name: "Summon" }).click();
-    await expect(page).toHaveURL(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}#margin`);
-    await expect(page.locator("#margin")).toBeVisible();
+    await page.locator("#staff-back").click();
+    await expect(page).toHaveURL(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
+    await expect(page.locator("#boot-status")).toBeHidden();
   } finally {
     await session.stop();
   }

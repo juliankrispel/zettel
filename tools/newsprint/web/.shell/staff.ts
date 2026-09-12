@@ -1,0 +1,328 @@
+import { bindDismissible } from "./transient.js";
+import { object, snapshotOf, staffRows, recordRows, type LedgerRow, type StaffSnapshot, type StaffRow, type SignedRecord } from "./staff-model.ts";
+
+const element = <K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = "", text?: string): HTMLElementTagNameMap[K] => {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+const duration = (milliseconds: number) => {
+  const seconds = milliseconds === 0 ? 0 : Math.max(1, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours > 0) return `${hours}h ${minutes % 60}m`;
+  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+};
+
+const ledgerLine = (row: LedgerRow) =>
+  `temperature=${String(row.temperature)} · durationMs=${String(row.durationMs)} · code=${String(row.code)} · `
+  + `signal=${String(row.signal)} · timedOut=${String(row.timedOut)} · logDir=${String(row.logDir)}`;
+
+const ledgerVoice = (row: LedgerRow) => {
+  const temperature = row.temperature === "resume" ? "resumed" : "cold";
+  const ended = row.signal !== null ? `stopped by ${row.signal}`
+    : row.code !== null ? `exit ${row.code}`
+      : "exit unavailable";
+  return `${temperature} · ${duration(row.durationMs)} · ${ended}${row.timedOut ? " at timeout" : ""}`;
+};
+
+const carryRawLedger = (node: HTMLElement, row: LedgerRow) => {
+  node.dataset.temperature = String(row.temperature);
+  node.dataset.durationMs = String(row.durationMs);
+  node.dataset.code = String(row.code);
+  node.dataset.signal = String(row.signal);
+  node.dataset.timedOut = String(row.timedOut);
+  node.dataset.logDir = String(row.logDir);
+  node.title = ledgerLine(row);
+  return node;
+};
+
+const fact = (doc: Document, label: string, text: string, className = "") => {
+  const node = element(doc, "p", `staff-fact ${className}`.trim());
+  node.append(element(doc, "span", "staff-label", label), doc.createTextNode(text));
+  return node;
+};
+
+type Confirm = (kind: "grant" | "revoke", record: string, seat: string, trigger: HTMLButtonElement, regime?: "sealed" | "clear") => void;
+
+const disc = (doc: Document, row: StaffRow) => {
+  const node = element(doc, "span", "staff-disc", row.initial);
+  node.setAttribute("aria-hidden", "true");
+  return node;
+};
+
+const renderRunner = (doc: Document, runner: StaffRow, snapshot: StaffSnapshot, viewer: string, confirm: Confirm) => {
+  const card = element(doc, "article", "staff-card");
+  const heading = element(doc, "header", "staff-heading");
+  const title = element(doc, "div");
+  title.append(element(doc, "h1", "", runner.name), element(doc, "p", "staff-seat", runner.seat));
+  heading.append(disc(doc, runner), title);
+  card.append(heading, element(doc, "p", "staff-intro", `Runs on this Mac · ${runner.activity.charAt(0).toLowerCase()}${runner.activity.slice(1)}`));
+
+  const records = element(doc, "section", "staff-records");
+  records.append(element(doc, "h2", "", "Can read"));
+  const list = element(doc, "div", "staff-record-list");
+  const rows = recordRows(snapshot, viewer, runner.seat);
+  const action = (kind: "grant" | "revoke", record: SignedRecord) => {
+    const button = element(doc, "button", "staff-record-action", kind);
+    button.type = "button";
+    button.dataset.confirmKind = kind;
+    button.dataset.confirmRecord = record.name;
+    button.dataset.confirmSeat = runner.seat;
+    button.addEventListener("click", () => confirm(kind, record.name, runner.seat, button, record.regime));
+    return button;
+  };
+  for (const record of rows.granted) {
+    const row = element(doc, "div", "staff-record");
+    row.append(element(doc, "span", "staff-record-name", record.name));
+    if (record.mayAct) row.append(action("revoke", record));
+    list.append(row);
+  }
+  if (rows.ungranted.length > 0) {
+    const grant = element(doc, "details", "staff-grant");
+    grant.append(element(doc, "summary", "", "grant…"));
+    for (const record of rows.ungranted) {
+      const row = element(doc, "div", "staff-record");
+      row.append(element(doc, "span", "staff-record-name", record.name));
+      row.append(record.isRevoked ? element(doc, "span", "staff-record-state is-revoked", "revoked") : action("grant", record));
+      grant.append(row);
+    }
+    list.append(grant);
+  }
+  for (const record of rows.errors) list.append(element(doc, "p", "staff-record-error", `${record.name} — ${record.error}`));
+  records.append(list, element(doc, "p", "staff-open-documents", "Every other document is open to any staff on this Mac. Only signed documents are listed here."));
+
+  const details = element(doc, "details", "staff-details");
+  details.append(element(doc, "summary", "", "Details — how it runs"));
+  const machine = `${runner.machine.egress === "none" ? "no internet" : "internet"} · ${runner.machine.repos.length === 0 ? "no declared repositories" : runner.machine.repos.join(" · ")}`;
+  details.append(fact(doc, "Machine", machine, "staff-machine"),
+    fact(doc, "Resume", runner.hasResumeArgv ? "resume command configured" : "no resume command configured"));
+  const last = runner.last;
+  const lastRun = fact(doc, "Last run", last ? ledgerVoice(last) : "none in the recent ledger window", "staff-last-run");
+  if (last) carryRawLedger(lastRun, last);
+  details.append(lastRun);
+  if (last) details.append(fact(doc, "Exited", last.exited), fact(doc, "Record", last.record),
+    fact(doc, "Thread", last.thread), element(doc, "p", "staff-log-dir", last.logDir));
+  if (runner.runs.length > 0) {
+    const history = element(doc, "details", "staff-history");
+    history.append(element(doc, "summary", "", "Recent runs"));
+    const historyList = element(doc, "ol");
+    for (const run of [...runner.runs].reverse()) {
+      const item = element(doc, "li");
+      item.append(carryRawLedger(element(doc, "p", "staff-history-run", ledgerVoice(run)), run),
+        element(doc, "p", "staff-log-dir", run.logDir));
+      historyList.append(item);
+    }
+    history.append(historyList);
+    details.append(history);
+  }
+  card.append(records, details);
+  return card;
+};
+
+let nextMcpId = 0;
+const callMcpTool = async (fetcher: typeof fetch, name: string, args: Record<string, string>) => {
+  const response = await fetcher("/.well-known/zettel/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++nextMcpId,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  if (!response.ok) throw new Error(`signed write door answered ${response.status}`);
+  const body = await response.json();
+  if (!object(body)) throw new Error("signed write door returned an unreadable reply");
+  if (body.error !== undefined) {
+    throw new Error(object(body.error) && typeof body.error.message === "string"
+      ? body.error.message : "signed write door refused the call");
+  }
+  if (!object(body.result) || typeof body.result.isError !== "boolean") {
+    throw new Error("signed write door returned an unreadable result");
+  }
+  if (body.result.isError) {
+    const first = Array.isArray(body.result.content) ? body.result.content[0] : undefined;
+    throw new Error(object(first) && typeof first.text === "string"
+      ? first.text : "signed write door refused the call");
+  }
+};
+
+export const mountStaff = ({
+  doc = document,
+  location = window.location,
+  fetcher = window.fetch.bind(window),
+  every = window.setInterval.bind(window),
+  cancel = window.clearInterval.bind(window),
+  now = Date.now,
+}: {
+  doc?: Document;
+  location?: { href: string };
+  fetcher?: typeof fetch;
+  every?: (callback: () => Promise<void>, delayMs: number) => number;
+  cancel?: (id: number) => void;
+  now?: () => number;
+} = {}) => {
+  const viewer = new URL(location.href).searchParams.get("as")?.trim() ?? "";
+  const list = doc.getElementById("staff-list");
+  const refusal = doc.getElementById("staff-refusal");
+  const crumb = doc.getElementById("staff-crumb");
+  if (!list || !refusal || !crumb) throw new Error("staff page is incomplete");
+  const back = doc.querySelector<HTMLAnchorElement>("#staff-back");
+  const fromZoom = new URL(location.href).searchParams.get("view") === "zoom";
+  const address = new URL(location.href);
+  const record = address.searchParams.get("record");
+  const segments = record?.split("/");
+  const validRecord = segments?.every(part => part !== "" && part !== "." && part !== ".." && !part.includes("\\"));
+  const base = address.pathname.startsWith("/.staff/")
+    ? (validRecord && segments ? `/${segments.map(encodeURIComponent).join("/")}/` : "/")
+    : "./";
+  if (back) back.href = `${base}${fromZoom && (base !== "/") ? "zoom/" : ""}?as=${encodeURIComponent(viewer)}`;
+  if (viewer === "") {
+    refusal.textContent = "This page needs a seat in ?as= before it can read the staff.";
+    refusal.hidden = false;
+    return () => {};
+  }
+
+  let reading = false;
+  let etag: string | null = null;
+  let snapshot: StaffSnapshot | null = null;
+  let activeDismissal: ReturnType<typeof bindDismissible> | null = null;
+  const confirm: Confirm = (kind, record, seat, trigger, regime) => {
+    activeDismissal?.dismiss();
+    const card = element(doc, "section", "staff-confirm");
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "false");
+    const title = element(doc, "h3", "staff-confirm-title",
+      `${kind === "grant" ? "Grant" : "Revoke"} ${seat} on this document?`);
+    title.id = `staff-confirm-${kind}`;
+    card.setAttribute("aria-labelledby", title.id);
+    const body = element(doc, "p", "staff-confirm-body", kind === "grant"
+      ? `The grant is a signed act in this record, written under your seat. ${seat} can then read this document and answer here. You can revoke it later from the staff page.`
+      : `The revocation is a signed act in this record, written under your seat. ${seat} can no longer answer here. ${regime === "sealed" ? "Past history stays readable; future sealed writes close to this seat — and" : "Reading is not revoked — and"} this seat name can never be granted on this document again.`);
+    const actions = element(doc, "div", "staff-confirm-actions");
+    const dismiss = element(doc, "button", "staff-confirm-cancel", "Cancel");
+    dismiss.type = "button";
+    const act = element(doc, "button", `staff-confirm-action is-${kind}`, kind === "grant" ? "Grant" : "Revoke");
+    act.type = "button";
+    const focusTrigger = () => {
+      const current = [...list.querySelectorAll<HTMLButtonElement>(".staff-record-action")].find((button) =>
+        button.dataset.confirmKind === kind
+        && button.dataset.confirmRecord === record
+        && button.dataset.confirmSeat === seat);
+      const chooser = current?.closest("details");
+      if (chooser) chooser.open = true;
+      (current ?? trigger).focus();
+    };
+    const dismissal = bindDismissible(card, () => {
+      card.remove();
+      if (activeDismissal === dismissal) activeDismissal = null;
+    }, focusTrigger);
+    activeDismissal = dismissal;
+    dismiss.addEventListener("click", dismissal.dismiss);
+    act.addEventListener("click", async () => {
+      act.disabled = true;
+      try {
+        await callMcpTool(fetcher, kind === "grant" ? "zettel_grant" : "zettel_revoke", {
+          record,
+          seat: viewer,
+          [kind === "grant" ? "grantee" : "target"]: seat,
+        });
+        dismissal.destroy();
+        if (activeDismissal === dismissal) activeDismissal = null;
+        card.remove();
+        etag = null;
+        await read();
+      } catch (err) {
+        refusal.textContent = err instanceof Error ? err.message : String(err);
+        refusal.hidden = false;
+        act.disabled = false;
+        act.focus();
+      }
+    });
+    actions.append(dismiss, act);
+    card.append(title, body, actions);
+    trigger.closest(".staff-card")?.append(card);
+    act.focus();
+  };
+  const paint = () => {
+    if (!snapshot) return;
+    const openDismissal = activeDismissal;
+    const rows = staffRows(snapshot, now());
+    const hash = new URL(location.href).hash.slice(1);
+    let seat: string;
+    try { seat = decodeURIComponent(hash); } catch { seat = hash; }
+    const runner = rows.find(row => row.seat === seat);
+    const staffLink = element(doc, "a", "", "Staff");
+    staffLink.href = "#";
+    crumb.replaceChildren(seat ? staffLink : element(doc, "span", "", "Staff"));
+    list.replaceChildren();
+    refusal.hidden = true;
+    if (seat && !runner) {
+      refusal.textContent = `Staff unavailable: no runner named ${seat}.`;
+      refusal.hidden = false;
+    } else if (runner) {
+      crumb.append(element(doc, "span", "staff-crumb-separator", "›"), element(doc, "span", "", runner.name));
+      list.append(renderRunner(doc, runner, snapshot, viewer, confirm));
+    } else {
+      const header = element(doc, "header", "staff-heading");
+      header.append(element(doc, "h1", "", "Staff"));
+      list.append(header, element(doc, "p", "staff-intro", "They answer when you name them in a document."));
+      const roster = element(doc, "div", "staff-roster");
+      for (const row of rows) {
+        const link = element(doc, "a", "staff-row");
+        link.href = `#${encodeURIComponent(row.seat)}`;
+        const label = element(doc, "span", "staff-row-label");
+        label.append(element(doc, "span", "staff-name", row.name), element(doc, "span", "staff-activity", row.activity));
+        const chevron = element(doc, "span", "staff-chevron", "›");
+        chevron.setAttribute("aria-hidden", "true");
+        link.append(disc(doc, row), label, chevron);
+        roster.append(link);
+      }
+      list.append(roster);
+      if (rows.length === 0) list.append(element(doc, "p", "staff-empty",
+        "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset)."));
+    }
+    doc.title = runner ? `Staff › ${runner.name}` : "Staff";
+    openDismissal?.dismiss();
+  };
+  const read = async () => {
+    if (reading || doc.hidden) return;
+    reading = true;
+    try {
+      const response = await fetcher("/.well-known/zettel/staff", {
+        method: "GET",
+        ...(etag === null ? {} : { headers: { "If-None-Match": etag } }),
+      });
+      const nextEtag = response.headers.get("etag");
+      if (nextEtag !== null) etag = nextEtag;
+      if (response.status === 304) return;
+      if (!response.ok) throw new Error(`staff reader answered ${response.status}`);
+      snapshot = snapshotOf(await response.json());
+      paint();
+    } catch (err) {
+      activeDismissal?.dismiss();
+      snapshot = null;
+      list.replaceChildren();
+      refusal.textContent = err instanceof Error ? err.message : String(err);
+      refusal.hidden = false;
+    } finally { reading = false; }
+  };
+  const onVisibility = () => { if (!doc.hidden) void read(); };
+  doc.addEventListener("visibilitychange", onVisibility);
+  doc.defaultView?.addEventListener("hashchange", paint);
+  void read();
+  const timer = every(read, 5_000);
+  return () => {
+    cancel(timer);
+    doc.removeEventListener("visibilitychange", onVisibility);
+    doc.defaultView?.removeEventListener("hashchange", paint);
+    activeDismissal?.destroy();
+    activeDismissal = null;
+  };
+};
+
+if (typeof document !== "undefined" && document.documentElement.dataset.staffPage === "true") mountStaff();
