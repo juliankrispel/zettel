@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.130.1 — 2026-09-12
+
+- Pressing a suggestion's mark opens its conversation. The sentence beside it is a preview shown
+  on hover and focus, not a step: two presses to reach a decision read the board's "second level"
+  as a gate. A block carrying several proposals still lists them, because one press cannot choose.
+- A suggestion's spine stays in the gutter when the sidebar opens or closes. The reading measure is
+  fixed and centred, so closing the pane moves the column without resizing it — and a mark that
+  only watched for a resize kept its old position and was drawn through the prose.
+
 ## 0.130.0 — 2026-09-12
 
 - **A record can be made from the reading page.** `+ New record` at the head of the sidebar's

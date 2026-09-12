@@ -355,11 +355,10 @@ test("a pending reading mark opens its word card and retires in the pinned passa
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
     const mark = page.locator("button.zoom-suggestion-trigger");
     await expect(mark).toHaveCount(1);
-    // TWO STEPS BY DESIGN (row 105): the spine reveals its sentence, and the SENTENCE is the door
-    // to the conversation. A single click used to navigate; the second level is the point of the
-    // spine, so a scene that skipped it would assert the mark this row replaced.
+    // ONE PRESS. The sentence is a preview shown on hover and focus; pressing the mark goes where
+    // it would have sent you (Julian, 2026-09-12). The sheet earns a press only when a block
+    // carries several proposals and one cannot be chosen for you.
     await mark.click();
-    await page.locator(".zoom-suggestion-sheet button").first().click();
     await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
     await expect(page.locator(".zoom-decision blockquote p")).toHaveCount(1);
     await expect(page.locator(".zoom-decision ins")).toHaveText("secret ");
@@ -369,7 +368,6 @@ test("a pending reading mark opens its word card and retires in the pinned passa
     await page.keyboard.press("Escape");
     await expect(mark).toBeVisible();
     await mark.click();
-    await page.locator(".zoom-suggestion-sheet button").first().click();
     await page.getByRole("button", { name: "Reject", exact: true }).click();
     await expect(page.locator(".zoom-suggestion-mark, #editor .zsuggest")).toHaveCount(0);
   } finally { await session.stop(); }
@@ -420,6 +418,38 @@ test("selecting and copying across hidden atoms copies only the original wording
     expect(await page.evaluate(() => window.getSelection()!.toString())).toBe("Alpha omega.");
     await page.keyboard.press("ControlOrMeta+c");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Alpha omega.");
+  } finally { await session.stop(); }
+});
+
+// THE SPINE FOLLOWS THE COLUMN WHEN THE PANE SLIDES. The reading measure is fixed and centred, so
+// closing the sidebar TRANSLATES the column without resizing it: a spine that only listened for a
+// resize kept its old left and ended up drawn through the prose (Julian, 2026-09-12, with a
+// screenshot of three green lines down the middle of the Insulin overview).
+test("the spine stays in the gutter when the sidebar opens and closes", async ({ page }) => {
+  const session = await readingSuggestion(page);
+  try {
+    const spine = page.locator(".zoom-suggestion-mark");
+    await expect(spine).toHaveCount(1);
+    const gutterGap = async () => page.evaluate(() => {
+      const mark = document.querySelector(".zoom-suggestion-mark")!.getBoundingClientRect();
+      const column = document.querySelector("#editor")!.getBoundingClientRect();
+      return Math.round(column.left - mark.left);
+    });
+    const before = await gutterGap();
+    expect(before).toBeGreaterThan(0);
+
+    await page.locator("#zoom-nav-toggle").click();
+    await expect(page.locator("#zoom-sidebar")).toBeHidden();
+    // Sampled after the slide settles: one reading mid-transition proves nothing either way.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => {
+      const d = a.effect?.getTiming().duration ?? 0;
+      return typeof d === "number" && Number.isFinite(d) && d > 0;
+    }).map((a) => a.finished.catch(() => {}))));
+    await expect.poll(gutterGap).toBe(before);
+
+    await page.locator("#zoom-nav-toggle").click();
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+    await expect.poll(gutterGap).toBe(before);
   } finally { await session.stop(); }
 });
 
@@ -498,9 +528,7 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     await waitUntilReady(page);
     const marks = page.locator("button.zoom-suggestion-trigger");
     await expect(marks).toHaveCount(2);
-    // The spine reveals; its sentence is the door (row 105).
     await marks.first().click();
-    await page.locator(".zoom-suggestion-sheet button").first().click();
     await expect(page).toHaveURL(new RegExp(`#c/${small}$`));
     const card = page.locator(".zoom-decision");
     await expect(card).toContainText("suggested by cc/proposer");
@@ -510,7 +538,6 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     await expect(page.locator("#editor del.zsuggest").first()).toHaveCSS("text-decoration-line", "none");
     await page.keyboard.press("Escape");
     await marks.nth(1).click();
-    await page.locator(".zoom-suggestion-sheet:not([hidden]) button").first().click();
     // AN ATTACHED PROPOSAL OPENS AT THE CONVERSATION IT HANGS ON, not at its own thread: row 121
     // made the answer the thing a decision belongs under, and the spine's sentence follows that
     // link rather than inventing a second destination.
