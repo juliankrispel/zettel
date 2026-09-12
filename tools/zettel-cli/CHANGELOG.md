@@ -10,6 +10,21 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.121.0 — 2026-09-12
+
+- **A staff's notebook — memory as a record (task-board row 113).** Since 0.117.0 the supervisor's
+  briefing has told every summoned staff "Before exiting, write a notebook handoff for the next
+  session", and nothing called a notebook existed anywhere: an instruction naming a mechanism that
+  was not there. Now it is there. The first time a seat is summoned, this host mints
+  `<seat>'s notebook` — a held record, **signed and readable**, **founded by this host's own
+  seat**, and granted to that one staff. The briefing names it: read it before you start, append
+  what the next session needs to know before you exit. **A host with no seat of its own gets no
+  notebook and no sentence promising one** — founding it under the staff's own name would make the
+  staff the authority on what it has been told to do. Every refusal is logged and costs the
+  summons nothing: memory that cannot be arranged never stops an answer.
+- Session resume (`resumeWithinMs`, 30 minutes) is unchanged and is the other half of this: it is
+  the warm cache, the notebook is the cold layer.
+
 ## 0.120.0 — 2026-09-12
 
 - Staff now has a list and a directly addressable page for each runner seat, with display names,

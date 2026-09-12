@@ -60,6 +60,16 @@ interface SupervisorOptions {
   readonly id?: () => string;
   readonly onTimeout?: (wake: AgentWake) => void | Promise<void>;
   readonly log?: (message: string) => void;
+  /**
+   * This seat's notebook — the record its memory lives in (row 113), or `null` when this host
+   * cannot make one. Injected rather than reached for: making a record needs custody, a keystore
+   * and this host's own seat, none of which the butler may know about (its zero-dependency law),
+   * so `serve-verb.ts` supplies the whole answer and this module only names it to the staff.
+   *
+   * Called once per RUN, not cached: a notebook deleted between runs is remade, and a host that
+   * starts holding custody halfway through a day starts answering with a name.
+   */
+  readonly notebook?: (seat: string) => string | null;
 }
 
 interface Job { readonly runner: SupervisorRunner; readonly wake: AgentWake }
@@ -92,7 +102,7 @@ const conversationKey = (wake: AgentWake): string => JSON.stringify([wake.record
 // runs under launchd's minimal PATH, and on a signed record no CLI verb can write at all. The
 // runner config mounts the MCP tools deliberately, so the briefing names them — surface-agnostic
 // wording is for specs; this is instructions to a stranger with three minutes.
-const promptFor = (wake: AgentWake): string =>
+const promptFor = (wake: AgentWake, notebook: string | null): string =>
   `You are ${wake.seat}, summoned for thread ${wake.thread} of record "${wake.record}" ` +
   `(${wake.dir}) by transaction ${wake.file}. ` +
   `Read it with zettel_read, do the work it asks for, then answer in ONE reply with zettel_reply: ` +
@@ -114,11 +124,25 @@ const promptFor = (wake: AgentWake): string =>
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
       `your only door, and your seat is already granted at it. `
     : `This record is unsigned; use the zettel_* MCP tools, which are mounted for you. `) +
-  `The durable record is the answer channel. Before exiting, write a notebook handoff for the next session.`;
+  `The durable record is the answer channel. ` +
+  // THE NOTEBOOK SENTENCE ONLY SHIPS WHEN THERE IS A NOTEBOOK. From row 112 until row 113 this
+  // said "Before exiting, write a notebook handoff for the next session" unconditionally, and
+  // nothing called a notebook existed -- every staff on every run was told to write into thin
+  // air. A briefing is instructions to a stranger with three minutes; naming a record that is not
+  // there costs one of those minutes and teaches the reader that the instructions are decorative.
+  (notebook === null
+    ? ""
+    : `Your notebook is the record "${notebook}": it is your memory between sessions, and it is `
+      + `where the person you work for leaves standing instructions. Read it with zettel_read `
+      + `(record "${notebook}") BEFORE you start. Before exiting, append what the next session `
+      + `needs to know with zettel_append (record "${notebook}", seat ${wake.seat}) -- what you `
+      + `learned about this record and this person, not what you did, which the record already says.`);
 
-const argvFor = (runner: SupervisorRunner, wake: AgentWake, resume: string | null): readonly string[] => {
+const argvFor = (
+  runner: SupervisorRunner, wake: AgentWake, resume: string | null, notebook: string | null,
+): readonly string[] => {
   const template = resume === null ? runner.argv : runner.resumeArgv!;
-  const prompt = promptFor(wake);
+  const prompt = promptFor(wake, notebook);
   return template.map((arg) => arg === "{prompt}" ? prompt : arg === "{session}" ? resume! : arg);
 };
 
@@ -201,7 +225,15 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     const cached = sessions.get(sessionKey(job.wake));
     const resume = job.runner.resumeArgv !== undefined && cached !== undefined && now() - cached.at <= job.runner.resumeWithinMs
       ? cached.id : null;
-    const argv = argvFor(job.runner, job.wake, resume);
+    // ASKED PER RUN, AND NEVER ALLOWED TO STOP A SUMMONS. A notebook is memory, not the answer
+    // channel: if making one throws -- no custody, no keystore, a disk that refused -- the staff
+    // still answers the question it was summoned for, with no notebook sentence in its briefing.
+    let notebook: string | null = null;
+    try { notebook = options.notebook?.(job.runner.seat) ?? null; }
+    catch (error) {
+      options.log?.(`notebook unavailable for ${job.runner.seat}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const argv = argvFor(job.runner, job.wake, resume, notebook);
     const started = now();
     let child: ChildLike;
     try {
