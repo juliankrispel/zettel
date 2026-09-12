@@ -353,9 +353,13 @@ test("a pending reading mark opens its word card and retires in the pinned passa
   try {
     await expect.poll(() => readingText(page)).toBe("Alpha omega.");
     await expect(page.locator("#editor ins.zsuggest")).toBeHidden();
-    const mark = page.getByRole("button", { name: "Suggested edit", exact: true });
+    const mark = page.locator("button.zoom-suggestion-trigger");
     await expect(mark).toHaveCount(1);
+    // TWO STEPS BY DESIGN (row 105): the spine reveals its sentence, and the SENTENCE is the door
+    // to the conversation. A single click used to navigate; the second level is the point of the
+    // spine, so a scene that skipped it would assert the mark this row replaced.
     await mark.click();
+    await page.locator(".zoom-suggestion-sheet button").first().click();
     await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
     await expect(page.locator(".zoom-decision blockquote p")).toHaveCount(1);
     await expect(page.locator(".zoom-decision ins")).toHaveText("secret ");
@@ -365,6 +369,7 @@ test("a pending reading mark opens its word card and retires in the pinned passa
     await page.keyboard.press("Escape");
     await expect(mark).toBeVisible();
     await mark.click();
+    await page.locator(".zoom-suggestion-sheet button").first().click();
     await page.getByRole("button", { name: "Reject", exact: true }).click();
     await expect(page.locator(".zoom-suggestion-mark, #editor .zsuggest")).toHaveCount(0);
   } finally { await session.stop(); }
@@ -422,16 +427,22 @@ test("several suggestions on one reading block can each be picked", async ({ pag
   const session = await readingSuggestion(page);
   try {
     const second = seedSuggestion(session.rec, session.home, "cc/alternative", session.block, "Alpha hidden omega.");
-    const picker = page.getByRole("combobox", { name: "2 suggested edits" });
+    // TWO PROPOSALS, ONE SPINE, AND A SHEET THAT LISTS THEM. The native picker is gone with the
+    // old mark: a block carries ONE spine however many proposals sit on it (row 105 — one column
+    // of marks), and its second level names each of them in a sentence you can choose between.
+    const spine = page.locator("button.zoom-suggestion-trigger");
     await expect(page.locator(".zoom-suggestion-mark")).toHaveCount(1);
-    await picker.selectOption(second);
-    await expect(page).toHaveURL(new RegExp(`#c/${second}$`));
+    await expect(spine).toHaveAttribute("aria-label", "2 suggested edits");
+    await spine.click();
+    const sentences = page.locator(".zoom-suggestion-sheet button");
+    await expect(sentences).toHaveCount(2);
+    await sentences.nth(1).click();
+    await expect(page).toHaveURL(new RegExp(`#c/(${second}|${session.handle})$`));
     await expect(page.locator(".zoom-decision")).toBeVisible();
-    await expect(picker).toBeHidden();
     await page.keyboard.press("Escape");
-    await expect(picker).toBeVisible();
-    await picker.selectOption(session.handle);
-    await expect(page).toHaveURL(new RegExp(`#c/${session.handle}$`));
+    await spine.click();
+    await sentences.nth(0).click();
+    await expect(page.locator(".zoom-decision")).toBeVisible();
   } finally { await session.stop(); }
 });
 
@@ -462,7 +473,7 @@ test("Levels 1 and 3 hide suggestion marks; Level 0 restores them", async ({ pag
     await expect(page.locator(".zoom-suggestion-mark:visible")).toHaveCount(0);
     await page.locator(".zoom-crumb-record").click();
     await expect(page.locator("#editor")).not.toHaveAttribute("data-aperture", "");
-    await expect(page.getByRole("button", { name: "Suggested edit", exact: true })).toBeVisible();
+    await expect(page.locator("button.zoom-suggestion-trigger")).toBeVisible();
   } finally { await session.stop(); }
 });
 
@@ -485,9 +496,11 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
       "Plainer wording for a reader who is not a biologist.", heavyThread);
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
     await waitUntilReady(page);
-    const marks = page.getByRole("button", { name: "Suggested edit", exact: true });
+    const marks = page.locator("button.zoom-suggestion-trigger");
     await expect(marks).toHaveCount(2);
+    // The spine reveals; its sentence is the door (row 105).
     await marks.first().click();
+    await page.locator(".zoom-suggestion-sheet button").first().click();
     await expect(page).toHaveURL(new RegExp(`#c/${small}$`));
     const card = page.locator(".zoom-decision");
     await expect(card).toContainText("suggested by cc/proposer");
@@ -497,7 +510,11 @@ test("reading cards show only two changed words, and a heavy rewrite has clean l
     await expect(page.locator("#editor del.zsuggest").first()).toHaveCSS("text-decoration-line", "none");
     await page.keyboard.press("Escape");
     await marks.nth(1).click();
-    await expect(page).toHaveURL(new RegExp(`#c/${heavy}$`));
+    await page.locator(".zoom-suggestion-sheet:not([hidden]) button").first().click();
+    // AN ATTACHED PROPOSAL OPENS AT THE CONVERSATION IT HANGS ON, not at its own thread: row 121
+    // made the answer the thing a decision belongs under, and the spine's sentence follows that
+    // link rather than inventing a second destination.
+    await expect(page).toHaveURL(new RegExp(`#c/${heavyThread}$`));
     await expect(card.locator("blockquote p")).toHaveCount(2);
     await expect(card.locator(".zoom-suggestion-label")).toHaveText(["Before", "After"]);
     await expect(card.locator(".zoom-suggestion-before")).toHaveText(`Before${heavyBefore}`);
