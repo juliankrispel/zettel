@@ -295,3 +295,13 @@ test("named birth refuses paths and shelf collisions, while empty Enter chooses 
   expect(births).toEqual(["untitled-3", "Field notes"]);
   expect(opened).toEqual(births);
 });
+
+test("a renamed page selects the fresh shelf row without retaining the old name", async () => {
+  const net = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(
+    String(input).endsWith("/") ? [{ name: "insulin-study", path: "/held/insulin-study.zettel", root: "/held" }] : { states: [] },
+  ))) as unknown as typeof fetch;
+  const { bar, host } = setup({ fetch: net });
+  bar.setRecord("insulin-study");
+  await vi.waitFor(() => expect(bar.rows().map((row) => row.name)).toEqual(["insulin-study"]));
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toContain("insulin-study");
+});

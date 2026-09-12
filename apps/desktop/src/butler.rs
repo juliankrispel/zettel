@@ -172,7 +172,11 @@ impl Sidecar {
         }
     }
     pub fn spawn(&self, env: &BTreeMap<String, String>, log: &Path) -> Result<Child> {
+        self.spawn_on(env, log, None)
+    }
+    fn spawn_on(&self, env: &BTreeMap<String, String>, log: &Path, port: Option<u16>) -> Result<Child> {
         let mut command = self.command(env, &["serve", "--no-browser"])?;
+        if let Some(port) = port { command.args(["--port", &port.to_string()]); }
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
@@ -191,6 +195,7 @@ impl Sidecar {
             ],
             env.keys().collect::<Vec<_>>()
         );
+        if let Some(port) = port { eprintln!("restart keeps origin with --port {port}"); }
         command
             .stderr(output.try_clone().map_err(|e| e.to_string())?)
             .stdout(output)
@@ -207,6 +212,9 @@ pub struct Config {
     pub note: PathBuf,
     pub lock: PathBuf,
     pub port: u16,
+    // A rename restarts at the existing origin, even if serve.json originally asked for port 0.
+    // Browser storage belongs to that origin; changing it would strand the reader's offsets.
+    pub restart_port: Option<u16>,
 }
 impl Config {
     pub fn load(home: &Path, baseline: BTreeMap<String, String>, sidecar: Sidecar) -> Result<Self> {
@@ -229,6 +237,7 @@ impl Config {
             note: state.join("server.json"),
             lock: home.join("Library/Application Support/app.colophon.desktop/startup.lock"),
             port,
+            restart_port: None,
         })
     }
 }
@@ -427,7 +436,7 @@ pub async fn launch(
             .command(&cfg.baseline, &["serve", "--no-browser"])?;
         take_over(http, &host).await?;
     }
-    let mut child = cfg.sidecar.spawn(&cfg.baseline, &cfg.log)?;
+    let mut child = cfg.sidecar.spawn_on(&cfg.baseline, &cfg.log, cfg.restart_port)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let exited = child.try_wait().map_err(|e| e.to_string())?;

@@ -291,6 +291,13 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   paintEmpty();
 
+  // A native rename reloads the page. Unsent replies live only here, including drafts hidden
+  // under other branch targets, so veto that departure before the host stops or a folder moves.
+  const beforeRename = (event: Event): void => {
+    const hidden = [...drafts].filter(([key]) => target === null || key !== keyOf(target)).map(([, doc]) => doc);
+    if (draft.isComposing() || [draft.doc, ...hidden].some((doc) => !draftIsEmpty(blocksFromDraft(doc, [])))) event.preventDefault();
+  };
+  host.ownerDocument.defaultView?.addEventListener("colophon:prepare-rename", beforeRename);
   return {
     setThread: (next) => {
       const before = target === null ? null : keyOf(target);
@@ -337,6 +344,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       afterInput(true);
     },
     destroy: () => {
+      host.ownerDocument.defaultView?.removeEventListener("colophon:prepare-rename", beforeRename);
       field.removeEventListener("keydown", onKeyDown);
       field.removeEventListener("keyup", onKeyUp);
       field.removeEventListener("input", onInput);

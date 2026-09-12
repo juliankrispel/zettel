@@ -863,6 +863,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     startedAt,
     heldRoot,
     custody,
+    recordIdOf: (dir) => metadataOf(dir).recordId,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
     // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
     // door, verifies a `tv:1` post, and refuses an unauthorized or tampered one -- same

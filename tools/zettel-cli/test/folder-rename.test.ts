@@ -1,0 +1,81 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, renameSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { recordIdOf } from "@zettel/collaboration";
+import { serveRoots } from "../../butler/src/serve.ts";
+import { custodyHandlers } from "../src/custody.ts";
+import { readDir } from "../src/doc-io.ts";
+import { readStoredSeat, writeStoredSeat } from "../src/seat.ts";
+import { outcomeFor } from "../src/links.ts";
+import { shelfFor } from "../src/shelf.ts";
+
+test("rename preview uses the real sweep; moving changes addresses and literal links, keeps identity, and expires path seats", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "folder-rename-")));
+  const held = join(root, "held");
+  const files = join(root, "files");
+  const keysRoot = join(root, "keys");
+  mkdirSync(files);
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("insulin", "julian", { clear: true });
+  const source = join(held, "insulin.zettel");
+  const dest = join(held, "insulin-study.zettel");
+  const id = recordIdOf(readDir(source).txns);
+  assert.ok(id);
+  const bytes = readDir(source);
+  const make = (name: string, prose: string) => {
+    const dir = join(files, `${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), serialize(doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), prose))));
+    return dir;
+  };
+  const citation = make("cites", "[[insulin]] twice [[insulin]] and a longer spelling [[held/insulin]]");
+  make("also-cites", "[[insulin.zettel/]]");
+  make("unrelated", "[[nowhere]]");
+  const originalProse = readFileSync(join(citation, "base.json"));
+  const config = { configDir: join(root, "config") };
+  writeStoredSeat(source, "nik", config);
+  const serve = async () => {
+    const server = serveRoots(() => ({ kind: "ok", roots: [files] }), { heldRoot: held, recordIdOf: (dir) => recordIdOf(readDir(dir).txns) });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
+  let { server, origin } = await serve();
+  const close = () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  try {
+    const preview = await fetch(`${origin}/insulin/zoom/rename-preview`);
+    assert.equal(preview.status, 200);
+    assert.deepEqual(await preview.json(), { name: "insulin", path: source, recordId: id, linkingRecords: 2 });
+    assert.equal((await fetch(`${origin}/insulin/zoom/rename-preview`, { method: "POST" })).status, 405);
+    const refused = await fetch(`${origin}/cites/zoom/rename-preview`);
+    assert.equal(refused.status, 409);
+    assert.match(await refused.text(), /File-root and unsigned/);
+    assert.equal((await fetch(`${origin}/insulin/zoom/txns`)).status, 200);
+    assert.equal(outcomeFor(shelfFor([files, held]), "insulin").kind, "resolved");
+    await close();
+    // The desktop does this same filesystem move only after its owned host has stopped.
+    renameSync(source, dest);
+    ({ server, origin } = await serve());
+    assert.deepEqual(readDir(dest), bytes);
+    assert.equal(recordIdOf(readDir(dest).txns), id);
+    assert.equal(readStoredSeat(dest, config), null);
+    assert.equal(readStoredSeat(source, config), null);
+    assert.deepEqual(readFileSync(join(citation, "base.json")), originalProse);
+    assert.equal(outcomeFor(shelfFor([files, held]), "insulin").kind, "dangling");
+    assert.equal(outcomeFor(shelfFor([files, held]), "insulin-study").kind, "resolved");
+    assert.equal((await fetch(`${origin}/insulin/zoom/txns`)).status, 404);
+    assert.equal((await fetch(`${origin}/insulin-study/zoom/txns`)).status, 200);
+    const next = await (await fetch(`${origin}/insulin-study/zoom/rename-preview`)).json();
+    assert.equal(next.linkingRecords, 0);
+    assert.equal(next.recordId, id);
+    const broken = make("unreadable", "");
+    writeFileSync(join(broken, "base.json"), "not a record");
+    const failed = await fetch(`${origin}/insulin-study/zoom/rename-preview`);
+    assert.equal(failed.status, 503, "a failed sweep never becomes a zero-link confirmation");
+    assert.match(await failed.text(), /link sweep/);
+    assert.deepEqual(readDir(dest), bytes, "a preview, successful or refused, writes nothing");
+  } finally { await close(); }
+});
