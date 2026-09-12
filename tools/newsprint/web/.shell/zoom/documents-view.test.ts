@@ -193,3 +193,19 @@ test("open, it lists them in place and offers the same gesture in reverse", () =
   row.querySelector<HTMLButtonElement>(".zoom-doc-row")!.click();
   expect(opened).toEqual(["relay"]);
 });
+
+test("the pane offers one act at the top, and only when it has somewhere to send it", () => {
+  const host = document.createElement("div");
+  let asked = 0;
+  renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
+    () => {}, undefined, undefined, () => { asked += 1; });
+  const opener = host.querySelector<HTMLButtonElement>(".zoom-doc-new")!;
+  expect(host.firstElementChild).toBe(opener);
+  expect(opener.textContent).toBe("+ New record");
+  opener.click();
+  expect(asked).toBe(1);
+
+  const without = document.createElement("div");
+  renderDocuments(without, [{ name: "insulin", title: "Insulin", owed: false, current: false }], () => {});
+  expect(without.querySelector(".zoom-doc-new")).toBeNull();
+});

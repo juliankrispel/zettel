@@ -214,6 +214,9 @@ export const withZoomPage = (
         return;
       }
       if (row.kind === "place") { opts.go({ kind: "staff" }); return; }
+      // A VERB, not a destination: the finder asks the pane to do the thing it already does, so
+      // there is one implementation of making a record and ⌘P is a second way to reach it.
+      if (row.kind === "act") { sidebar.makeRecord(); return; }
       // A PASSAGE GOES TO THE PROSE, NOT TO LEVEL 1. Level 1 exists to choose among the
       // conversations ON a passage (`levelForPassage`), and most passages have none -- landing a
       // reader on an empty chooser is not what "where was that paragraph" asked for. So this

@@ -32,7 +32,7 @@ export interface QuickFindOptions {
   readonly win: Window;
 }
 
-const KIND_LABEL = { record: "record", passage: "passage", conversation: "conversation", staff: "staff", place: "page" } as const;
+const KIND_LABEL = { record: "record", passage: "passage", conversation: "conversation", staff: "staff", place: "page", act: "action" } as const;
 
 export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   const { host, win } = opts;
