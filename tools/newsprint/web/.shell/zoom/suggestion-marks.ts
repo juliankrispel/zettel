@@ -23,15 +23,31 @@ export const mountSuggestionMarks = (
     control.querySelector("button")!.setAttribute("aria-expanded", "false");
     control.querySelector<HTMLElement>(".zoom-suggestion-sheet")!.hidden = true;
   };
+  // Looked up once, above position(), because position() measures against it: #zoom-frame carries
+  // the margin-left the sidebar opens and closes.
+  const frame = page.getElementById("zoom-frame");
   const position = () => {
     for (const { block, control } of marks) {
       const rect = block.getBoundingClientRect();
       control.hidden = editor.hidden || editor.hasAttribute("data-aperture") || rect.height === 0;
       if (control.hidden) close(control);
       // All block kinds share the reading column's gutter, including indented list items.
-      control.style.left = `${editor.getBoundingClientRect().left - 26}px`;
+      const gutter = editor.getBoundingClientRect().left - 26;
+      control.style.left = `${gutter}px`;
       control.style.top = `${rect.top}px`;
       control.style.height = `${rect.height}px`;
+      // ROOM FOR THE SENTENCE, MEASURED RATHER THAN ASSUMED. The mark is fixed to the viewport,
+      // so the room to hang in is the gutter minus wherever the frame starts -- which is 260px in
+      // from the left while the sidebar is open, and 0 when it is shut. A sentence given the
+      // whole gutter would have run underneath the sidebar at this width. Below MIN_MARGIN there
+      // is no margin worth the name and it drops below the block instead.
+      const MIN_MARGIN = 180;
+      // 10px of air beside the spine, 16px before the frame's own edge -- a sentence running flush
+      // into the window edge (or into the pane) reads as clipped rather than placed.
+      const room = Math.floor(gutter - (frame?.getBoundingClientRect().left ?? 0) - 26);
+      control.style.setProperty("--sheet-room", `${Math.max(room, 0)}px`);
+      if (room >= MIN_MARGIN) control.removeAttribute("data-below");
+      else control.setAttribute("data-below", "");
     }
   };
   const refresh = () => {
@@ -84,7 +100,15 @@ export const mountSuggestionMarks = (
         });
         trigger.setAttribute("aria-label", rows.length === 1 ? links[0]!.textContent! : `${rows.length} suggested edits`);
       };
+      // A 2px TARGET IS EASY TO CROSS BY ACCIDENT, so the pointer waits before the sentence
+      // appears and the wait is abandoned the moment the pointer leaves. Focus never waits: a
+      // keyboard reader arrived here on purpose. Milliseconds live here rather than in the
+      // stylesheet — zoom.css may spend only the ruled duration tokens.
+      const HOVER_WAIT_MS = 160;
+      let waiting: ReturnType<typeof setTimeout> | undefined;
+      const stopWaiting = () => { if (waiting !== undefined) { clearTimeout(waiting); waiting = undefined; } };
       const show = () => {
+        stopWaiting();
         for (const mark of marks) if (mark.control !== control) close(mark.control);
         label();
         sheet.hidden = false;
@@ -104,9 +128,15 @@ export const mountSuggestionMarks = (
         const only = rows[0]!;
         go({ kind: "conversation", handle: only.proposal!.conversation?.thread ?? only.handle });
       };
-      control.addEventListener("pointerenter", show);
+      control.addEventListener("pointerenter", () => {
+        stopWaiting();
+        waiting = setTimeout(show, HOVER_WAIT_MS);
+      });
       control.addEventListener("focusin", show);
-      control.addEventListener("pointerleave", () => { if (!control.contains(page.activeElement)) close(control); });
+      control.addEventListener("pointerleave", () => {
+        stopWaiting();
+        if (!control.contains(page.activeElement)) close(control);
+      });
       control.addEventListener("focusout", event => { if (!control.contains(event.relatedTarget as Node | null)) close(control); });
       control.onkeydown = event => {
         if (event.key === "Escape") { event.stopPropagation(); trigger.focus(); close(control); }
@@ -134,7 +164,6 @@ export const mountSuggestionMarks = (
   // it lands in the middle of the prose. Observing the frame catches the mutation, and following
   // it until it stops moving catches the 240ms slide -- one reposition at the start would place
   // every spine where the column was about to leave.
-  const frame = page.getElementById("zoom-frame");
   const follow = () => {
     let last = Number.NaN;
     const step = () => {

@@ -64,7 +64,9 @@ test("the stale Outline preference cannot hide the record list or revive tabs", 
   await flush();
   expect(host.querySelectorAll('[role="tab"], [role="tablist"], [role="tabpanel"]')).toHaveLength(0);
   expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(1);
-  expect(host.querySelector('.zoom-doc-row[aria-current="page"]')?.parentElement?.querySelectorAll(".zoom-outline-row")).toHaveLength(1);
+  // The outline hangs off the ENTRY, not off the row's immediate parent: the row shares a flex
+  // line with the archive act, and the outline sits under both.
+  expect(host.querySelector('.zoom-doc-row[aria-current="page"]')?.closest(".zoom-doc-entry")?.querySelectorAll(".zoom-outline-row")).toHaveLength(1);
 });
 
 test("collapse makes the sidebar inert and hides it from assistive technology", () => {

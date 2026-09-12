@@ -1776,25 +1776,44 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   background: var(--action);
 }
 .zoom-suggestion-mark[hidden], .zoom-suggestion-sheet[hidden] { display: none; }
+/* THE SENTENCE HANGS IN THE MARGIN, NEVER OVER THE WORDS IT IS ABOUT. It used to open to the
+   RIGHT of the spine, which put it on top of the first two lines of the very paragraph whose
+   rewrite it was announcing — you were asked to decide about words it was covering. It is right
+   aligned to the spine and hangs left into the gutter the reading column already leaves empty.
+   Where there is no gutter (a narrow window, the pane open on a small screen) it drops BELOW the
+   block instead: `[data-below]`, set by the same measurement that positions the spine. */
 .zoom-suggestion-sheet {
   position: absolute;
   top: 0;
-  left: 24px;
+  right: calc(100% + 10px);
   width: max-content;
+  max-width: var(--sheet-room, 300px);
+  text-align: right;
+}
+/* IT IS MARGINALIA, NOT A DIALOG. A raised card with a hairline around it announced itself as
+   something to dismiss — the reader read it as a modal and looked for the X. In the margin there
+   is nothing behind it to hide, so it wears no card at all: muted talk, set small, beside the
+   line it is about. The card comes back only in the fallback, where the sentence really is
+   sitting over prose and has to say where it ends. */
+.zoom-suggestion-mark[data-below] .zoom-suggestion-sheet {
+  top: 100%;
+  right: auto;
+  left: 0;
   max-width: min(420px, calc(100vw - 64px));
   background: var(--paper-raised);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sheet);
+  text-align: left;
 }
 .zoom-suggestion-sheet button {
   display: block;
   width: 100%;
-  padding: 8px 12px;
+  padding: 7px 10px;
+  text-align: inherit;
   border: 0;
   background: none;
   color: var(--ink-muted);
-  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
-  text-align: left;
+  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
   cursor: pointer;
 }
 .zoom-suggestion-sheet button:hover { color: var(--action); }
@@ -2068,8 +2087,9 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
    it back are the same gesture in opposite directions, so they wear the same word slot: muted at
    rest, action hue when it is the thing about to happen, and visible only on the row under the
    pointer or the caret — a list of titles should read as titles. */
-.zoom-doc-entry { display: flex; align-items: center; gap: 8px; }
-.zoom-doc-entry .zoom-doc-row { flex: 1; min-width: 0; }
+/* The entry is a COLUMN: a row, and — for the record being read — its outline underneath. */
+.zoom-doc-head { display: flex; align-items: center; gap: 8px; }
+.zoom-doc-head .zoom-doc-row { flex: 1; min-width: 0; }
 .zoom-doc-act {
   flex-shrink: 0;
   padding: 2px 6px;
@@ -2080,7 +2100,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   cursor: pointer;
   opacity: 0;
 }
-.zoom-doc-entry:hover .zoom-doc-act,
+.zoom-doc-head:hover .zoom-doc-act,
 .zoom-doc-act:focus-visible { opacity: 1; }
 .zoom-doc-act:hover, .zoom-doc-act:focus-visible { color: var(--action); }
 /* THE TERMINUS, not a folder: no name of its own, nothing in it but records, and the last thing
