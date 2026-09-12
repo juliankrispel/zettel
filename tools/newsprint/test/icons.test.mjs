@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
 test('the icon reverses with the system theme and retains its detached baseline at small sizes', async () => {
-  const svg = readFileSync(new URL('./colophon.svg', import.meta.url), 'utf8');
+  const svg = readFileSync(new URL('../web/app/colophon.svg', import.meta.url), 'utf8');
   const browser = await chromium.launch();
   try {
     for (const colorScheme of ['light', 'dark']) {
