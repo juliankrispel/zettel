@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3 (development)
+
+- Add transparent outer padding to the app icon so its tile matches neighbouring macOS Dock
+  icons, instead of filling the entire export canvas. Keep browser and menu-bar artwork unchanged.
+
 ## 0.5.2 (development)
 
 - Use the new black-on-white Colophon mark for the app and its monochrome menu-bar icons,

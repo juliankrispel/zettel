@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.121.3 — 2026-09-12
+
+- Correct the desktop app icon’s outer padding so Colophon no longer appears oversized in the Dock.
+
 ## 0.121.2 — 2026-09-12
 
 - The staff page makes room for the app's own window controls. Colophon draws them over the page,

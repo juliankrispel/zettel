@@ -15,7 +15,8 @@ for (const [name, dot] of [['rest', false], ['owed', true]]) {
   await page.screenshot({path:new URL(`${name}.png`,import.meta.url).pathname, omitBackground:true});
 }
 await page.setViewportSize({width:512,height:512});
-await page.setContent(`<body style="margin:0"><div style="width:100vw;height:100vh;border-radius:22%;overflow:hidden">${mark}</div></body>`);
+// A native macOS tile occupies 824px of its 1024px canvas; the outer 100px is transparent.
+await page.setContent(`<body style="margin:0"><div style="position:absolute;inset:9.765625%;border-radius:22%;overflow:hidden">${mark}</div></body>`);
 await page.screenshot({path:new URL('icon.png',import.meta.url).pathname,omitBackground:true});
 const temporary = mkdtempSync(join(tmpdir(), 'colophon-'));
 const iconset = join(temporary, 'Colophon.iconset');
