@@ -8,6 +8,28 @@ use std::{
 };
 use tempfile::TempDir;
 
+/// AN ID THE PROTOCOL ACTUALLY EMITS, copied from a live held record on 2026-09-13
+/// (`GET /<record>/rename-preview`). It is `sha256(founding bytes)` in base64url: 43 characters
+/// over `[A-Za-z0-9_-]`, no padding.
+///
+/// THE FIXTURE USED TO BE `"a".repeat(64)`, which matched the guard's wrong belief that an id is
+/// 64 hex digits. Every test passed and every REAL record was refused, because the fixture and
+/// the guard were wrong in the same direction. A fabricated fixture can only ever test the shape
+/// you already believe in.
+const REAL_RECORD_ID: &str = "T-EZbFAX3DgjD9Bzu6QCqni-sGTuH4Q62pZv2fUw67o";
+
+#[test]
+fn record_ids_are_base64url_sha256_not_hex() {
+    assert!(rename::is_record_id(REAL_RECORD_ID));
+    assert_eq!(REAL_RECORD_ID.len(), 43);
+    // The shape the guard used to demand. No record has ever had it.
+    assert!(!rename::is_record_id(&"a".repeat(64)));
+    assert!(!rename::is_record_id(""));
+    assert!(!rename::is_record_id(&"a".repeat(42)));
+    // base64url has no `+`, `/` or `=`; a standard-base64 id is not one of ours.
+    assert!(!rename::is_record_id("T+EZbFAX3DgjD9Bzu6QCqni/sGTuH4Q62pZv2fUw67o="));
+}
+
 #[test]
 fn desktop_titlebar_is_attached_and_grants_only_loopback_window_controls() {
     let source = include_str!("main.rs");
@@ -823,7 +845,7 @@ fn rename_fixture() -> (TempDir, PathBuf, rename::Preview) {
     fs::create_dir_all(source.join("txns/julian")).unwrap();
     fs::write(source.join("base.json"), b"base bytes\n").unwrap();
     fs::write(source.join("txns/julian/1.json"), b"immutable founding bytes\n").unwrap();
-    let preview = rename::Preview { name: "insulin".into(), path: source, record_id: "a".repeat(64), linking_records: 3 };
+    let preview = rename::Preview { name: "insulin".into(), path: source, record_id: REAL_RECORD_ID.into(), linking_records: 3 };
     (tmp, root, preview)
 }
 
@@ -917,7 +939,7 @@ fn rename_updates_the_existing_sync_path_without_changing_identity_or_invites() 
     fs::create_dir_all(source.join("txns")).unwrap();
     fs::write(source.join("base.json"), b"base").unwrap();
     let source = source.canonicalize().unwrap();
-    let preview = rename::Preview { name: "insulin".into(), path: source.clone(), record_id: "a".repeat(64), linking_records: 0 };
+    let preview = rename::Preview { name: "insulin".into(), path: source.clone(), record_id: REAL_RECORD_ID.into(), linking_records: 0 };
     let dest = rename::destination(&held, &preview, "new-name").unwrap();
     let sync = held.parent().unwrap().join("sync");
     fs::create_dir_all(&sync).unwrap();
