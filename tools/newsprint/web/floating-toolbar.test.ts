@@ -10,6 +10,7 @@ import { Client } from "@zettel/collaboration";
 import { nextCounterFor } from "@zettel/collaboration";
 import { createWriter } from "./writes.ts";
 import { createPeerRenderBoundary } from "./boundary-render.ts";
+import { keysFor } from "./shortcuts.ts";
 import { attachFloatingToolbar, FLOATING_TOOLBAR_CLASS, placeToolbar } from "./floating-toolbar.tsx";
 import {
   DOCUMENT_FEATURES, REPLY_FEATURES, SURFACE_ATTR, registerSurface, resetSurfaceRegistry, surfaceAt,
@@ -226,17 +227,17 @@ test("formatting tooltips show the keyboard gesture beside the action", () => {
       : document.getElementById(describedBy)?.getAttribute("data-label") ?? null;
   };
 
-  expect(tooltipFor("Paragraph")).toBe("Paragraph\nCmd/Ctrl+Alt+0");
-  expect(tooltipFor("Heading 2")).toBe("Heading 2\nCmd/Ctrl+Alt+2");
+  expect(tooltipFor("Paragraph")).toBe(`Paragraph\n${keysFor("paragraph")}`);
+  expect(tooltipFor("Heading 2")).toBe(`Heading 2\n${keysFor("heading-2")}`);
   expect(tooltipFor("Code block")).toBe("Code block\n``` + Enter");
   expect(tooltipFor("Bulleted list")).toBe("Bulleted list\n- + Space");
   expect(tooltipFor("Todo list")).toBe("Todo list\n[ ] + Space");
   expect(tooltipFor("Blockquote")).toBe("Blockquote\n> + Space");
-  expect(tooltipFor("Underline")).toBe("Underline\nCmd/Ctrl+U");
-  expect(tooltipFor("Strikethrough")).toBe("Strikethrough\nCmd/Ctrl+Shift+X");
-  expect(tooltipFor("Inline code")).toBe("Inline code\nCmd/Ctrl+E");
-  expect(tooltipFor("Edit link")).toBe("Edit link\nCmd/Ctrl+K");
-  expect(tooltipFor("Comment on selection")).toBe("Comment on selection\nCmd/Ctrl+Shift+M");
+  expect(tooltipFor("Underline")).toBe(`Underline\n${keysFor("underline")}`);
+  expect(tooltipFor("Strikethrough")).toBe(`Strikethrough\n${keysFor("strikethrough")}`);
+  expect(tooltipFor("Inline code")).toBe(`Inline code\n${keysFor("inline-code")}`);
+  expect(tooltipFor("Edit link")).toBe(`Edit link\n${keysFor("link")}`);
+  expect(tooltipFor("Comment on selection")).toBe(`Comment on selection\n${keysFor("comment")}`);
 });
 
 test("a keyboard formatting command returns focus to the editor when its toolbar rerenders", () => {

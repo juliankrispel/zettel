@@ -4,6 +4,8 @@ import { orderedList } from "./input-rules-wiring.ts";
 import { type Editor } from "@zettel/editor";
 import {
   Bold as BoldIcon,
+  ChevronDown,
+  Ellipsis,
   Check,
   Code,
   Heading1,
@@ -173,6 +175,8 @@ const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconB
       onClick={onClick}
     >
       {children}
+      <span className="floating-toolbar-label">{label}</span>
+      <span className="floating-toolbar-key" aria-hidden="true">{keys}</span>
     </Button>
   );
 };
@@ -203,8 +207,66 @@ interface ToolbarProps extends ToolbarState {
 
 const iconProps = { size: 16, strokeWidth: 1.6, "aria-hidden": "true" } as const;
 
+/** Native disclosures keep their buttons and shortcut targets mounted while closed. */
+const ToolbarMenu = ({ label, caption, children }: {
+  label: string; caption: ComponentChildren; children: ComponentChildren;
+}) => {
+  const root = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const details = root.current!;
+    const doc = details.ownerDocument;
+    const win = doc.defaultView!;
+    const outside = (event: PointerEvent): void => {
+      if (!details.contains(event.target as Node)) details.open = false;
+    };
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || !details.open || details.closest("[hidden]")) return;
+      // Close this disclosure before the selection toolbar or page spends the same Escape.
+      event.preventDefault();
+      event.stopPropagation();
+      details.open = false;
+      details.querySelector("summary")!.focus();
+    };
+    doc.addEventListener("pointerdown", outside, true);
+    win.addEventListener("keydown", escape, true);
+    return () => {
+      doc.removeEventListener("pointerdown", outside, true);
+      win.removeEventListener("keydown", escape, true);
+    };
+  }, []);
+  return <details className="floating-toolbar-menu" ref={root} onToggle={() => {
+    const details = root.current!;
+    if (!details.open) return;
+    for (const other of details.closest('[role="toolbar"]')!.querySelectorAll<HTMLDetailsElement>("details[open]")) {
+      if (other !== details) other.open = false;
+    }
+    const panel = details.querySelector<HTMLElement>(".floating-toolbar-options")!;
+    const anchor = details.getBoundingClientRect();
+    const win = details.ownerDocument.defaultView!;
+    const at = placeToolbar(anchor, panel.getBoundingClientRect(), { width: win.innerWidth, height: win.innerHeight }, 6);
+    panel.style.left = `${at.left - anchor.left}px`;
+    panel.style.top = `${at.top - anchor.top}px`;
+  }}>
+    <summary aria-label={label} title={label} onMouseDown={event => event.preventDefault()}>
+      {caption}<ChevronDown {...iconProps} size={12} />
+    </summary>
+    <div className="floating-toolbar-options" role="group" aria-label={label}
+      onClick={event => { if ((event.target as Element).closest("button")) root.current!.open = false; }}>
+      {children}
+    </div>
+  </details>;
+};
+
 export const FloatingToolbar = (props: ToolbarProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!props.open || props.linkOpen || props.actionsOnly) {
+      rootRef.current?.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
+    }
+  }, [props.open, props.linkOpen, props.actionsOnly]);
+  const styleLabel = ({ heading: "Heading 1", "heading-2": "Heading 2", "heading-3": "Heading 3",
+    code: "Code block", "list-item": "List", "task-list-item": "Todo list", blockquote: "Quote", details: "Collapsed" } as Record<string, string>)[String(props.active.blockType)] ?? "Paragraph";
 
   useEffect(() => {
     if (props.open && props.linkOpen) inputRef.current?.focus();
@@ -212,6 +274,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
 
   return (
     <div
+      ref={rootRef}
       className={`${FLOATING_TOOLBAR_CLASS} ${props.open ? "is-open" : ""} is-${props.placement.side}`}
       role="toolbar"
       aria-label="Selection tools"
@@ -240,63 +303,59 @@ export const FloatingToolbar = (props: ToolbarProps) => {
         </div>
       ) : (
         <div className="floating-toolbar-buttons" hidden={props.actionsOnly}>
-          {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
-              block gets turned BACK into prose. Offered wherever ANY block feature is. */}
           {props.features.blocks.size > 0 ? (
-            <IconButton label="Paragraph" pressed={props.active.blockType === undefined} shortcut="paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+            <ToolbarMenu label="Paragraph style" caption={styleLabel}>
+              <IconButton label="Paragraph" pressed={props.active.blockType === undefined} shortcut="paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+              {props.features.blocks.has("heading") ? (
+                <IconButton label="Heading 1" pressed={props.active.blockType === "heading"} shortcut="heading-1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("heading-2") ? (
+                <IconButton label="Heading 2" pressed={props.active.blockType === "heading-2"} shortcut="heading-2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("heading-3") ? (
+                <IconButton label="Heading 3" pressed={props.active.blockType === "heading-3"} shortcut="heading-3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("code-block") ? (
+                <IconButton label="Code block" pressed={props.active.blockType === "code"} hint="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("list") ? (
+                <IconButton label="Bulleted list" pressed={props.active.blockType === "list-item"} hint="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("ordered-list") ? (
+                <IconButton label="Numbered list" hint="1. + Space" onClick={props.onOrderedList}><ListOrdered {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("todo-list") ? (
+                <IconButton label="Todo list" pressed={props.active.blockType === "task-list-item"} hint="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("blockquote") ? (
+                <IconButton label="Blockquote" pressed={props.active.blockType === "blockquote"} hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+              ) : null}
+            </ToolbarMenu>
           ) : null}
-          {props.features.blocks.has("heading") ? (
-            <IconButton label="Heading 1" pressed={props.active.blockType === "heading"} shortcut="heading-1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("heading-2") ? (
-            <IconButton label="Heading 2" pressed={props.active.blockType === "heading-2"} shortcut="heading-2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("heading-3") ? (
-            <IconButton label="Heading 3" pressed={props.active.blockType === "heading-3"} shortcut="heading-3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("code-block") ? (
-            <IconButton label="Code block" pressed={props.active.blockType === "code"} hint="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("list") ? (
-            <IconButton label="Bulleted list" pressed={props.active.blockType === "list-item"} hint="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("ordered-list") ? (
-            <IconButton label="Numbered list" hint="1. + Space" onClick={props.onOrderedList}><ListOrdered {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("todo-list") ? (
-            <IconButton label="Todo list" pressed={props.active.blockType === "task-list-item"} hint="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("blockquote") ? (
-            <IconButton label="Blockquote" pressed={props.active.blockType === "blockquote"} hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.blocks.has("details") ? (
-            <IconButton label="Collapse selection" shortcut="collapse" pressed={props.active.blockType === "details"} onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
-          ) : null}
-          {/* BOLD AND ITALIC HAD NO CONTROL AT ALL until GATE 8 went looking for one. Cmd/Ctrl+B
-              and Cmd/Ctrl+I have worked since the editor could hold a mark; this toolbar offered
-              paragraph, three heading levels, a code block, two list kinds, a blockquote, inline
-              code, a link and a comment -- and no way to embolden a word with a mouse or a
-              touchscreen. They sit at the head of the marks, before inline code, because that is
-              the order every other editor puts them in and an unfamiliar toolbar is read by
-              shape. */}
           {props.features.marks.has("bold") ? (
             <IconButton label="Bold" pressed={props.active.bold === true} shortcut="bold" onClick={props.onBold}><BoldIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("italic") ? (
             <IconButton label="Italic" pressed={props.active.italic === true} shortcut="italic" onClick={props.onItalic}><ItalicIcon {...iconProps} /></IconButton>
           ) : null}
-          {props.features.marks.has("underline") ? (
-            <IconButton label="Underline" pressed={props.active.underline === true} shortcut="underline" onClick={props.onUnderline}><UnderlineIcon {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.marks.has("strikethrough") ? (
-            <IconButton label="Strikethrough" pressed={props.active.strikethrough === true} shortcut="strikethrough" onClick={props.onStrikethrough}><StrikethroughIcon {...iconProps} /></IconButton>
-          ) : null}
-          {props.features.marks.has("code") ? (
-            <IconButton label="Inline code" pressed={props.active.code === true} shortcut="inline-code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
-          ) : null}
-          <span className="floating-toolbar-separator" aria-hidden="true" />
           {props.features.marks.has("link") ? (
             <IconButton label="Edit link" pressed={typeof props.active.link === "string"} shortcut="link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.marks.has("underline") || props.features.marks.has("strikethrough") || props.features.marks.has("code") || props.features.blocks.has("details") ? (
+            <ToolbarMenu label="More formatting" caption={<Ellipsis {...iconProps} />}>
+              {props.features.marks.has("underline") ? (
+                <IconButton label="Underline" pressed={props.active.underline === true} shortcut="underline" onClick={props.onUnderline}><UnderlineIcon {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.marks.has("strikethrough") ? (
+                <IconButton label="Strikethrough" pressed={props.active.strikethrough === true} shortcut="strikethrough" onClick={props.onStrikethrough}><StrikethroughIcon {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.marks.has("code") ? (
+                <IconButton label="Inline code" pressed={props.active.code === true} shortcut="inline-code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+              ) : null}
+              {props.features.blocks.has("details") ? (
+                <IconButton label="Collapse selection" shortcut="collapse" pressed={props.active.blockType === "details"} onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
+              ) : null}
+            </ToolbarMenu>
           ) : null}
           {props.features.comment && props.children === undefined ? (
             <IconButton

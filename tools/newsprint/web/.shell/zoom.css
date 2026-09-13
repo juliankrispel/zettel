@@ -2315,3 +2315,8 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 }
 
 html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
+
+.zoom-float-actions { gap: 3px; padding: 0 4px; }
+.zoom-float-rule { margin: 0 5px 0 1px; height: 20px; }
+.zoom-float-actions button { padding: 6px 8px; border-radius: var(--radius-sheet); color: var(--action); }
+.zoom-float-actions button:hover { background: var(--paper-soft); }

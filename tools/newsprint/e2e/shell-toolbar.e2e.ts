@@ -58,10 +58,12 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     await expect(page.locator("#editor strong")).toContainText(words);
 
     await selectText(page, words);
+    await page.locator('.floating-toolbar.is-open summary[aria-label="More formatting"]').click();
     const codeButton = page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Inline code" });
     await expect(codeButton).toHaveAttribute("aria-pressed", "false");
     await codeButton.click();
     await expect(page.locator("#editor code")).toContainText(words);
+    await page.locator('.floating-toolbar.is-open summary[aria-label="More formatting"]').click();
     await expect(page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Inline code" }))
       .toHaveAttribute("aria-pressed", "true");
 
@@ -78,7 +80,7 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
 
     await selectText(page, words);
     await page.keyboard.press("Alt+F10");
-    await expect(page.locator(".floating-toolbar.is-open button").first()).toBeFocused();
+    await expect(page.locator(".floating-toolbar.is-open summary").first()).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.locator(".floating-toolbar.is-open")).toHaveCount(0);
 
@@ -114,6 +116,7 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     await expect(page.locator(".floating-toolbar")).toHaveCSS("pointer-events", "none");
 
     await selectText(page, words);
+    await page.locator('.floating-toolbar.is-open summary[aria-label="More formatting"]').click();
     await page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Collapse selection" }).click();
     const disclosure = page.locator("#editor details");
     const toggle = disclosure.getByRole("button", { name: "Expand details" });

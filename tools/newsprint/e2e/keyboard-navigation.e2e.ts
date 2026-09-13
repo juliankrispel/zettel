@@ -45,7 +45,7 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await page.keyboard.press("ControlOrMeta+a");
     await expect(page.locator(".floating-toolbar.is-open")).toBeVisible();
     await page.keyboard.press("Alt+F10");
-    await expect(page.getByRole("button", { name: "Paragraph" })).toBeFocused();
+    await expect(page.locator('.floating-toolbar.is-open summary[aria-label="Paragraph style"]')).toBeFocused();
     await page.keyboard.press("Shift+F6");
     await expect(page.locator("#editor")).toBeFocused();
 
@@ -118,7 +118,8 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await page.keyboard.press("ControlOrMeta+a");
     await expect(page.locator(".floating-toolbar.is-open")).toBeVisible();
     await page.keyboard.press("Alt+F10");
-    for (let i = 0; i < 6; i++) await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Todo list" })).toBeFocused();
     await page.keyboard.press("Enter");
     const task = page.locator("#editor input[data-z-task-checkbox='true']").first();

@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.13 — 2026-09-13
+
+- The selection toolbar groups paragraph styles into a disclosure, keeps Bold, Italic and Link
+  visible, and puts less-used formats under More. Ask and Suggest occupy a separate group.
+  Formatting shortcuts still work with menus closed, and Escape closes a menu before the toolbar.
+
 ## 0.136.12 — 2026-09-13
 
 - Colophon offers visible Send, Create and Cancel controls alongside its keyboard actions,

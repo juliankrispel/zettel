@@ -2925,7 +2925,7 @@ const documentMarkLabels = {
   code: "Inline code", link: "Edit link",
 };
 
-test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Suggest", async ({ page }) => {
+test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Suggest", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-document-toolbar-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -2940,6 +2940,24 @@ test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Su
       ...[...DOCUMENT_FEATURES.marks].map(k => documentMarkLabels[k]), "Ask about this passage", "Suggest a wording"];
     expect(await float.locator("button").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")).sort()))
       .toEqual(expected.sort());
+    await expect(float.getByRole("button", { name: "Underline", exact: true })).toBeHidden();
+    await expect(float.getByRole("button", { name: "Heading 2", exact: true })).toBeHidden();
+    await page.screenshot({ path: info.outputPath("compact-toolbar.png") });
+    await float.locator('summary[aria-label="Paragraph style"]').click();
+    const options = float.locator("details[open] .floating-toolbar-options");
+    await expect(options).toBeVisible();
+    const bounds = await options.boundingBox();
+    expect(bounds!.width).toBeGreaterThan(180);
+    expect(bounds!.height).toBeGreaterThan(200);
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await page.screenshot({ path: info.outputPath("paragraph-menu.png") });
+    await page.keyboard.press("Escape");
+    await expect(float.locator("details[open]")).toHaveCount(0);
+    await expect(float).toBeVisible();
+    await expect(float.locator('summary[aria-label="Paragraph style"]')).toBeFocused();
+    await float.locator('summary[aria-label="More formatting"]').click();
     await float.getByRole("button", { name: "Underline", exact: true }).click();
     await expect(page.locator("#editor u")).toHaveText("every document tool");
     await page.keyboard.press("Escape");

@@ -414,7 +414,7 @@ export const bindToolbarShortcuts = (
     if (!shortcut) return;
     refresh();
     const button = shortcut.id === "selection-tools"
-      ? toolbar.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ? toolbar.querySelector<HTMLElement>("summary, button:not(:disabled)")
       : toolbar.querySelector<HTMLButtonElement>(`button[data-shortcut-home="${shortcut.id}"]:not(:disabled)`);
     if (!button || button.closest("[hidden]")) return;
     event.preventDefault();

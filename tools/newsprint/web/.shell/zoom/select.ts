@@ -127,6 +127,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   const hide = (): boolean => {
     if (bar.hidden) return false;
     bar.hidden = true;
+    bar.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
     plain();
     range = null;
     linkOpen = false;
