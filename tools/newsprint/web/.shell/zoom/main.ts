@@ -509,6 +509,7 @@ const bootDidNotMount = (): void => {
 };
 
 void bootShell(page.mount, {
+  onLoadStage: (stage) => window.dispatchEvent(new CustomEvent("colophon:load-progress", { detail: { stage } })),
   url: recordUrl,
   /*
    * THE RECORD INDEX, AND ONLY THE INDEX (0.107.0). Record links resolve against it. This page used

@@ -38,6 +38,8 @@ export interface ShellEventSource {
 }
 
 export interface ShellBootOptions {
+  /** Completed initial-load milestones; later record navigation does not replay launch. */
+  readonly onLoadStage?: (stage: "fetching" | "received" | "replayed" | "mounted") => void;
   readonly onWorking?: (claims: readonly AgentWorkClaim[]) => void;
   readonly document?: Document;
   readonly url?: URL;
@@ -381,6 +383,7 @@ export const bootShell = async (
     activeRecordBase = recordBase;
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
+    if (mine === 1) opts.onLoadStage?.("replayed");
     paintSealedAbsences(editorHost, files);
     let held = false;
     const scheduler = createCommitScheduler({
@@ -617,6 +620,7 @@ export const bootShell = async (
   const goToRecord = async (name: string, direction: RecordDirection = "forward"): Promise<void> => {
     if (session !== null && name === mountedName && name === routeName) return;
     const mine = ++generation;
+    if (mine === 1) opts.onLoadStage?.("fetching");
     // Fetch immediately, but never let a fast answer replace the real departing document.
     // Capture rejection now too: a failed fetch must not reject unhandled during departure.
     const loading = readRecord(recordBaseFor(name), doFetch).then(
@@ -639,6 +643,7 @@ export const bootShell = async (
       const loaded = await loading;
       if (mine !== generation) return;
       if ("error" in loaded) throw loaded.error;
+      if (mine === 1) opts.onLoadStage?.("received");
       const opened = openRecord(name, mine, loaded.record);
       if (opened === null || mine !== generation) return;
       session = opened;
@@ -652,6 +657,7 @@ export const bootShell = async (
         noticeOwner = null;
       }
       opts.onRecordMounted?.({ name, client: opened.client });
+      if (mine === 1) opts.onLoadStage?.("mounted");
       if (travelling) opts.recordTravel?.arrive();
     } catch (error) {
       if (mine === generation) {

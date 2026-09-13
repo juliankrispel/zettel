@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.4 — 2026-09-13
+
+- Colophon's launch drawing now clears in step with finding the last record, receiving its
+  data, replaying its history, and mounting the editor. Gestures already underway finish
+  naturally during a loading pause; remaining pieces wait for real progress. Both loading
+  milestones and started gestures survive the opening redirect.
+
 ## 0.136.3 — 2026-09-13
 
 - Colophon opens with the approved pine-and-mint drawing. Its marks slide away in small,

@@ -277,6 +277,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
 })();
 </script>` : `<script>
 (async () => {
+  window.dispatchEvent(new CustomEvent("colophon:load-progress", { detail: { stage: "library" } }));
   let last = null;
   try { last = localStorage.getItem(${JSON.stringify(LAST_RECORD_KEY)}); } catch {}
   const failed = (message) => {
@@ -300,6 +301,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
     failed("no seat is chosen for " + chosen.name + " — run: zettel seat, then reload");
     return;
   }
+  window.dispatchEvent(new CustomEvent("colophon:load-progress", { detail: { stage: "selected" } }));
   location.replace("/" + chosen.name.split("/").map(encodeURIComponent).join("/")
     + ${JSON.stringify(READING_PAGE + "?as=")} + encodeURIComponent(chosen.seat));
 })();

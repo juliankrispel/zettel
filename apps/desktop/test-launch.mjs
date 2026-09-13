@@ -34,14 +34,30 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).visibility), 'hidden');
     const paths = await cover.locator('[data-central="true"] path').evaluateAll(nodes => nodes.map(n => n.getAttribute('d')));
     assert.deepEqual(paths, [...logo.matchAll(/<path d="([^"]+)"/g)].map(m => m[1]));
-    assert.ok(await cover.locator('[data-piece]').count()>40);
+    assert.ok(await cover.locator('[data-central="false"]').count()>40);
     assert.equal(await cover.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 61, 50)');
-    const resumed=await cover.locator('[data-piece]').first().evaluate(el=>el.getAnimations()[0].currentTime);
-    assert.ok(resumed>=300,'opening redirect resumes the same animation timeline');
-    await page.waitForFunction(()=>document.querySelector('#colophon-launch').shadowRoot.querySelectorAll('[data-piece]').length===0);
+    const resume=await page.evaluate(()=>({stage:Number(sessionStorage.getItem('colophon:launch-stage')),first:JSON.parse(sessionStorage.getItem('colophon:launch-gestures'))[0],now:Date.now()}));
+    assert.equal(resume.stage,2,'the last-record milestone survives navigation');
+    assert.ok(resume.now-resume.first>40,'gestures retain their start across navigation');
+    const waitForRest=()=>page.waitForFunction(()=>document.querySelector('#colophon-launch').shadowRoot.querySelectorAll('[data-piece]').length===0);
+    await waitForRest();
+    let remaining=await cover.locator('[data-central="false"]').count();
+    assert.ok(remaining>10,'a stalled document leaves pieces in place');
+    await page.waitForTimeout(350);
+    assert.equal(await cover.locator('[data-central="false"]').count(),remaining,'elapsed time alone does not clear more pieces');
+    for(const stage of ['fetching','received','replayed','mounted']){
+      await page.evaluate(stage=>dispatchEvent(new CustomEvent('colophon:load-progress',{detail:{stage}})),stage);
+      await waitForRest();
+      const next=await cover.locator('[data-central="false"]').count();
+      assert.ok(next<remaining&&next>0,'each real milestone releases another group and reserves the final reveal');
+      remaining=next;
+    }
+    await page.evaluate(()=>dispatchEvent(new CustomEvent('colophon:load-progress',{detail:{stage:'library'}})));
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('colophon:launch-stage')),'6','late milestones cannot move progress backwards');
     assert.equal(await cover.count(),1,'finished pieces leave a logo while the document is not ready');
     assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).visibility),'hidden');
     await page.evaluate(()=>dispatchEvent(new Event('colophon:ready')));
+    await waitForRest();
     await page.waitForTimeout(450);
     const exit=await cover.evaluate(el=>({opacity:+getComputedStyle(el).opacity,scale:new DOMMatrix(getComputedStyle(el.shadowRoot.querySelector('svg')).transform).a}));
     assert.ok(exit.scale>1&&exit.opacity>0&&exit.opacity<1,'logo scales as the mounted document is revealed');
@@ -64,6 +80,7 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     await page.evaluate(()=>dispatchEvent(new Event('colophon:ready')));
     await cover.waitFor({state:'detached'});
 
+    await page.emulateMedia({reducedMotion:'no-preference'});
     mode='failure';
     await page.evaluate(()=>sessionStorage.clear());
     await page.goto(origin);
@@ -75,6 +92,7 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     await page.waitForURL('**/zoom/**');
     await page.evaluate(()=>dispatchEvent(new CustomEvent('colophon:load-error',{detail:{message:'Record unavailable.'}})));
     assert.match(await cover.locator('.message').textContent(),/Record unavailable/);
+    await page.emulateMedia({reducedMotion:'reduce'});
     mode='empty';
     await page.evaluate(()=>sessionStorage.clear());
     await page.goto(origin);

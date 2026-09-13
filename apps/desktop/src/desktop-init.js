@@ -73,22 +73,24 @@
       gestures.push(last);
       return gestures;
     }
-    async function movePieces(marks,elapsed){
+    async function movePieces(marks){
       const gestures=groupedMarks(marks);
       const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
-      let delay=0,lastEnd=0;
-      await Promise.all(gestures.flatMap((group,i)=>{
+      await Promise.all(gestures.map(async(group,i)=>{
+        await waitForStage(Math.floor(i/(gestures.length-1)*7));
+        if(loadFailed)return;
         const final=i===gestures.length-1;
         const x=group.reduce((sum,p)=>sum+p.x,0)/group.length;
         const y=group.reduce((sum,p)=>sum+p.y,0)/group.length;
         const angle=Math.atan2(y-height/2,x-width/2)+(random()-.5)*.2;
         const ux=Math.cos(angle),uy=Math.sin(angle),hand=random()<.5?-1:1;
         const choice=random(),gesture=final||choice<.62?'slide':choice<.83?'turn':'flick';
-        const start=final?Math.max(delay,lastEnd-450):delay;
-        // A quick pair, a breath, then another push; avoid a mechanical metronome.
-        delay+=[50,75,145,55,100,65][i%6]+random()*25;
+        const start=gestureStarts[i]??Math.max(Date.now(),nextGestureAt);
+        nextGestureAt=Math.max(nextGestureAt,start+[50,75,145,55,100,65][i%6]+random()*25);
+        gestureStarts[i]=start;
+        try{sessionStorage.setItem('colophon:launch-gestures',JSON.stringify(gestureStarts));}catch{}
         let contact=0;
-        return group.map(async({s,box,x,y},j)=>{
+        await Promise.all(group.map(async({s,box,x,y},j)=>{
           const kind=j&&!final?'follow':gesture;
           const edgeX=ux>0?(width-x)/ux:-x/ux,edgeY=uy>0?(height-y)/uy:-y/uy;
           const travel=Math.max(150,Math.min(edgeX,edgeY)+Math.hypot(box.width,box.height)+80);
@@ -98,8 +100,7 @@
           const turn=hand*(kind==='turn'?10+random()*5:kind==='flick'?6+random()*4:1+random()*3);
           const easing=kind==='flick'?'cubic-bezier(.62,0,.72,1)':kind==='turn'?'cubic-bezier(.35,0,.32,1)':kind==='follow'?'cubic-bezier(.45,0,.24,1)':'cubic-bezier(.4,0,.25,1)';
           if(j)contact+=(final?125:70)+random()*65;
-          const pieceDelay=280+start+contact;
-          lastEnd=Math.max(lastEnd,pieceDelay+duration);
+          const pieceDelay=contact;
           // Translation and rotation have separate timing, like pressure applied off-centre.
           const piece=node('g',{'data-piece':'true','data-gesture':kind},svg);piece.append(s.group);
           piece.style.transformBox='fill-box';piece.style.transformOrigin='center';
@@ -111,25 +112,48 @@
             return {offset:t,transform:`translate(${ux*travel*move-uy*side}px,${uy*travel*move+ux*side}px) rotate(${turn*rotation}deg)`};
           });
           const animation=piece.animate(frames,{duration,delay:pieceDelay,easing,fill:'forwards'});
-          animation.currentTime=elapsed;
+          animation.currentTime=Date.now()-start;
           await animation.finished.catch(()=>{});piece.remove();animation.cancel();
-        });
+        }));
       }));
     }
 
     for(const s of strokes)s.group.style.display='';
-    let finishing=false,loadFailed=false,resolveReady;
+    let finishing=false,loadFailed=false,resolveReady,loadStage=0,nextGestureAt=started+280;
+    let gestureStarts=[];
+    try{
+      const savedStage=Number(sessionStorage.getItem('colophon:launch-stage'));
+      if(Number.isInteger(savedStage)&&savedStage>=0&&savedStage<=7)loadStage=savedStage;
+      const saved=JSON.parse(sessionStorage.getItem('colophon:launch-gestures')||'[]');
+      if(Array.isArray(saved))gestureStarts=saved.map(t=>typeof t==='number'&&Number.isFinite(t)?t:undefined);
+    }catch{}
+    const waiters=[];
+    const waitForStage=stage=>stage<=loadStage?Promise.resolve():new Promise(resolve=>waiters.push({stage,resolve}));
+    const stageNames={library:1,selected:2,fetching:3,received:4,replayed:5,mounted:6,ready:7};
+    const stageWords=['Opening Colophon…','Finding your documents…','Opening your last document…',
+      'Loading your document…','Preparing its history…','Laying out your document…','Restoring your reading…','Your document is ready.'];
+    const progress=event=>{
+      const stage=stageNames[event.detail?.stage];
+      if(loadFailed||!Number.isInteger(stage)||stage<loadStage)return;
+      loadStage=stage;
+      shadow.querySelector('.status').textContent=stageWords[stage];
+      try{sessionStorage.setItem('colophon:launch-stage',String(stage));}catch{}
+      const released=waiters.filter(waiter=>waiter.stage<=stage);
+      for(const waiter of released){waiters.splice(waiters.indexOf(waiter),1);waiter.resolve();}
+    };
     const documentReady=new Promise(resolve=>{resolveReady=resolve;});
     const message=shadow.querySelector('.message');
     const showMessage=text=>{message.hidden=false;message.querySelector('p').textContent=text;};
     const slow=setTimeout(()=>showMessage('Still opening your document…'),15000);
     const ready=()=>{
       if(loadFailed)return;
-      clearTimeout(slow);message.hidden=true;resolveReady();
+      clearTimeout(slow);message.hidden=true;progress({detail:{stage:'ready'}});resolveReady();
     };
     const failed=event=>{
       loadFailed=true;clearTimeout(slow);
       root.dataset.colophonLoading='';
+      for(const waiter of waiters.splice(0))waiter.resolve();
+      for(const s of strokes)if(!s.central)s.group.style.display='none';
       for(const el of [cover,svg])for(const animation of el.getAnimations())animation.cancel();
       for(const piece of svg.querySelectorAll('[data-piece]')){
         for(const animation of piece.getAnimations())animation.cancel();
@@ -138,12 +162,13 @@
       showMessage(event.detail?.message||'Your document could not be opened.');
     };
     shadow.querySelector('button').onclick=()=>{
-      try{sessionStorage.removeItem('colophon:launch-start');}catch{}
+      try{for(const key of ['start','stage','gestures'])sessionStorage.removeItem('colophon:launch-'+key);}catch{}
       location.reload();
     };
+    window.addEventListener('colophon:load-progress',progress);
     window.addEventListener('colophon:ready',ready);
     window.addEventListener('colophon:load-error',failed);
-    const clearing=reduced?Promise.resolve():movePieces(strokes.filter(s=>!s.central),Math.max(0,Date.now()-started));
+    const clearing=reduced?Promise.resolve():movePieces(strokes.filter(s=>!s.central));
     const finish=async()=>{
       await Promise.all([clearing,documentReady]);
       if(finishing||loadFailed)return;
@@ -162,8 +187,9 @@
       }));
       await Promise.all(animations.map(a=>a.finished.catch(()=>{})));
       if(loadFailed)return;
-      try{sessionStorage.setItem('colophon:launch-complete','1');sessionStorage.removeItem('colophon:launch-start');}catch{}
+      try{sessionStorage.setItem('colophon:launch-complete','1');for(const key of ['start','stage','gestures'])sessionStorage.removeItem('colophon:launch-'+key);}catch{}
       cover.remove();style.remove();
+      window.removeEventListener('colophon:load-progress',progress);
       window.removeEventListener('colophon:ready',ready);
       window.removeEventListener('colophon:load-error',failed);
     };

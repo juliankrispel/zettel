@@ -173,23 +173,28 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
 });
 
 test("cold boot paints the route's record name while its only blocking read is still pending", async () => {
+  const stages: string[] = [];
   let answer: ((response: Response) => void) | undefined;
   const doFetch = vi.fn((input: RequestInfo | URL) => {
-    expect(String(input)).toBe("https://example.test/notes/demo/doc");
+    if (String(input) !== "https://example.test/notes/demo/doc") return network()(input);
     return new Promise<Response>((resolve) => { answer = resolve; });
   }) as typeof fetch;
   const boot = bootShell(() => () => fakeEditor(), {
     document,
     url: new URL("https://example.test/notes/demo/?as=julian"),
     fetch: doFetch,
+    onLoadStage: stage => stages.push(stage),
     openEventSource: () => new FakeEvents(),
   });
 
   expect(document.getElementById("record-name")?.textContent).toBe("notes/demo");
   expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
   expect(doFetch).toHaveBeenCalledOnce();
+  expect(stages).toEqual(["fetching"]);
   answer!(json({ base: JSON.parse(base), txns: [] }));
-  await boot;
+  const shell = await boot;
+  expect(stages).toEqual(["fetching", "received", "replayed", "mounted"]);
+  shell?.destroy();
 });
 
 test("a later shelf reading supplies path and decorations, while arrivals invalidate that same reading", async () => {
