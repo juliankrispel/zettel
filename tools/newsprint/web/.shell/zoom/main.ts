@@ -571,7 +571,23 @@ void bootShell(page.mount, {
     router.restore();
   },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
-}).then((mounted) => { shell = mounted; if (mounted === null) bootDidNotMount(); });
+}).then((mounted) => {
+  shell = mounted;
+  if (mounted === null) {
+    bootDidNotMount();
+    window.dispatchEvent(new CustomEvent("colophon:load-error", {
+      detail: { message: document.getElementById("zoom-blocked")?.textContent },
+    }));
+  } else {
+    window.dispatchEvent(new Event("colophon:ready"));
+  }
+}).catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : "This record could not be opened.";
+  const blocked = pageHost.appendChild(document.createElement("p"));
+  blocked.id = "zoom-blocked";
+  blocked.textContent = message;
+  window.dispatchEvent(new CustomEvent("colophon:load-error", { detail: { message } }));
+});
 
 window.addEventListener("pagehide", () => {
   hideStaff();

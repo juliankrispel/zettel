@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.1 — 2026-09-13
+
+- Colophon launches into a centred mark that moves like a writing pen while the last document
+  loads. It settles into the logo and fades into the mounted reading; the document register
+  and partial editor no longer flash on launch. Loading failures offer a retry, an empty library
+  still opens document creation, and reduced motion skips the animation.
+
 ## 0.136.0 — 2026-09-13
 
 - **Shortcuts read the way this machine spells them.** A Mac sees `⌘⇧A`, `⌘\`, `⎋`; everywhere

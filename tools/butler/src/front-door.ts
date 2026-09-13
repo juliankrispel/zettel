@@ -238,6 +238,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
   // server's current answer, not the page's snapshot.
   const script = entries.length === 0 ? `<script>
 (() => {
+  window.dispatchEvent(new Event("colophon:ready"));
   const seat = ${JSON.stringify(birthSeat).replace(/</g, "\\u003c")};
   const form = document.getElementById("new-document-form");
   const title = document.getElementById("new-document-title");
@@ -278,19 +279,25 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
 (async () => {
   let last = null;
   try { last = localStorage.getItem(${JSON.stringify(LAST_RECORD_KEY)}); } catch {}
+  const failed = (message) => {
+    document.getElementById("door-status").textContent = message;
+    window.dispatchEvent(new CustomEvent("colophon:load-error", { detail: { message } }));
+  };
   let entries;
   try {
     const res = await fetch("/", { headers: { accept: "application/json" } });
-    if (!res.ok) return; // the anchor list is already on the page
+    if (!res.ok) throw new Error("Your documents could not be loaded (HTTP " + res.status + ").");
     entries = await res.json();
-  } catch { return; }
-  if (!Array.isArray(entries) || entries.length === 0) return;
+  } catch (error) { failed(error instanceof Error ? error.message : "Your documents could not be loaded."); return; }
+  if (!Array.isArray(entries) || entries.length === 0) {
+    failed("No documents were found. Reload to start a new document.");
+    return;
+  }
   const byActive = [...entries].sort((a, b) =>
     String(b.active ?? "").localeCompare(String(a.active ?? "")) || String(a.name).localeCompare(String(b.name)));
   const chosen = entries.find((e) => e.name === last) ?? byActive[0];
   if (chosen.seat == null) {
-    document.getElementById("door-status").textContent =
-      "no seat is chosen for " + chosen.name + " — run: zettel seat, then reload";
+    failed("no seat is chosen for " + chosen.name + " — run: zettel seat, then reload");
     return;
   }
   location.replace("/" + chosen.name.split("/").map(encodeURIComponent).join("/")
