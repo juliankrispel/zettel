@@ -3358,3 +3358,61 @@ test.describe("row 105 marks only", () => {
     } finally { await session.stop(); }
   });
 });
+
+for (const pick of [false, true]) test(`mention editing recovers after deleting ${pick ? "a completed chip" : "the query"} and typing again`, async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-mention-reset-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "A passage to discuss.");
+    const thread = comment(session, handleFor(session, "A passage to discuss."), "A first turn.");
+    replyAs(session, "nik", thread, "Another participant.");
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+    const field = page.locator(".zoom-composer-input");
+    await expect(field).toBeVisible();
+    await field.click();
+    await page.keyboard.type("@ni");
+    await expect(page.locator(".zoom-mention-menu")).toBeVisible();
+    if (pick) {
+      await field.press("Enter");
+      await expect(field.locator('.mention[contenteditable="false"]')).toHaveCount(1);
+    }
+    for (let i = 0; i < 6; i++) await field.press("Backspace");
+    await page.keyboard.type("A fresh reply");
+    await page.screenshot({ path: info.outputPath("after-backspace.png") });
+    await expect(field).toHaveAttribute("data-empty", "false");
+    await expect(field).toHaveText("A fresh reply");
+    await expect(page.locator(".zoom-mention-menu")).toBeHidden();
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.locator(".zoom-turn").last()).toContainText("A fresh reply");
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+test("mention options are unobscured near the passage header", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-mention-layer-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    append(session, "A passage to discuss.\n\nRoster.");
+    const thread = comment(session, handleFor(session, "Roster."), "A first turn.");
+    for (const seat of ["nik", "archivist/claude", "advisor/claude"]) replyAs(session, seat, thread, "Another participant.");
+    await zoomReady(page, session);
+    await page.evaluate(() => document.fonts.ready);
+    await selectPhrase(page, "A passage to discuss.");
+    await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
+    await settled(page);
+    const field = page.locator(".zoom-composer-input");
+    await field.click();
+    await page.keyboard.type("@");
+    const menu = page.getByRole("listbox", { name: "Mention a seat" });
+    await expect(menu).toBeVisible();
+    await page.screenshot({ path: info.outputPath("mention-menu.png") });
+    // The aperture is opaque but inert, so ordinary hit testing looks through the visual obstruction.
+    await page.locator("#editor").evaluate(el => { (el as HTMLElement).inert = false; (el as HTMLElement).style.pointerEvents = "auto"; });
+    expect(await menu.getByRole("option").evaluateAll(rows => rows.map(row => {
+      const r = row.getBoundingClientRect();
+      return [r.top + 2, r.top + r.height / 2, r.bottom - 2].every(y => row.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+    }))).toEqual([true, true, true]);
+  } finally { await session.stop(); }
+});

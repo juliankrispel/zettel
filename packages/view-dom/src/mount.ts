@@ -3080,6 +3080,15 @@ export const mount = (
         const bi = blockInfo(r.lo);
         if (bi === null || r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
 
+        // WebKit can remove the leading empty <p> on Backspace WITHOUT beforeinput. The
+        // model then keeps its paragraph while typing lands in unmapped DOM beside it.
+        if (!e.isComposing && !gate.composing() && bi.off === 0 && bi.type === "paragraph"
+          && isBlockEmpty(bi) && !hasChildBlocks(bi.markerId)) {
+          e.preventDefault();
+          markHandled();
+          return;
+        }
+
         if (bi.type !== "list-item" && isBlockEmpty(bi) && !hasChildBlocks(bi.markerId)) {
           const precedingIslandId = islandImmediatelyBefore(bi);
           if (precedingIslandId !== null) {

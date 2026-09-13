@@ -1339,6 +1339,9 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   border-top: 1px solid var(--hairline);
 }
 
+/* The menu must clear the pinned passage (21) and branch subject (22), not sit behind their ink. */
+#zoom-level-foot:has(.zoom-mention-menu:not([hidden])) { z-index: 24; }
+
 /*
  * NO RULE ABOVE THE COMPOSER WHEN THERE IS NOTHING TO RULE OFF. This rule separates the turns from
  * the composer; the rule under the passage separates the passage from the turns. A conversation with

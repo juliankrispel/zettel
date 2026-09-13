@@ -150,3 +150,12 @@ test.each(cases)(
     expect(positionCount(handle.getDoc())).toBe(10);
   },
 );
+
+test("Backspace preserves the first empty paragraph instead of letting WebKit remove its caret host", () => {
+  const initial = doc(marker(pid("empty", 0), "paragraph"));
+  handle = mount(root, initial);
+  const paragraph = root.querySelector("p")!;
+  placeCaretAtStart(paragraph);
+  for (let i = 0; i < 4; i++) expect(fireBackspaceKey().defaultPrevented).toBe(true);
+  expect(root.querySelector("p")).toBe(paragraph);
+});

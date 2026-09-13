@@ -679,3 +679,14 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
     assertAgreesWhereOracleAnswers(d, map, entry, cNode, 0);
   });
 });
+
+test("mention boundaries keep the caret outside the uneditable chip and round-trip", () => {
+  const d = doc(marker(pid("m", 0), "paragraph"), inlineObject(pid("m", 1), "mention", { seat: "nik" }));
+  const { root, map } = render(d, project(d));
+  const paragraph = root.querySelector("p")!;
+  for (const offset of [1, 2]) {
+    const point = offsetToDomPoint(d, map, offset);
+    expect(point).toEqual({ node: paragraph, offset: offset - 1 });
+    expect(domPointToOffset(d, map, point.node, point.offset)).toBe(offset);
+  }
+});

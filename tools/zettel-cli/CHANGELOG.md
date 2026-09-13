@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.137.3 — 2026-09-13
+
+- Repeated Backspace in an empty editor no longer lets WebKit remove the paragraph and
+  leave subsequent typing outside the draft, with a stuck placeholder and disabled Send.
+- Deleting a completed mention keeps the caret outside the uneditable chip so typing can resume.
+- The reply mention menu clears the pinned passage instead of being partially covered by it.
+
 ## 0.137.2 — 2026-09-13
 
 - Colophon’s selection toolbar uses a comment icon to start a conversation and no longer
