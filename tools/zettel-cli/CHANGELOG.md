@@ -10,13 +10,6 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.134.1 — 2026-09-13
-
-- The archive finder gate now asks from both the archived record and another record. Its old
-  text-only assertion confused the record and its matching H1 passage with a missing result;
-  the gate now checks record rows explicitly. No finder behavior changed: archived records
-  remain absent before typing and findable by title, marked archived, from either standing.
-
 ## 0.134.0 — 2026-09-13
 
 - Renaming a record is in the record's own menu, beside Archive, instead of only in the menu bar.
