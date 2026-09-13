@@ -23,7 +23,7 @@ const item = () => host.querySelector<HTMLButtonElement>("[data-shortcut-home='a
 const label = (button: HTMLButtonElement): string => button.firstElementChild!.textContent ?? "";
 const renameItem = () => host.querySelector<HTMLButtonElement>("[data-shortcut-home='rename-record']")!;
 const press = (key: string): KeyboardEvent => {
-  const event = new KeyboardEvent("keydown", { key, metaKey: true, altKey: true, bubbles: true, cancelable: true });
+  const event = new KeyboardEvent("keydown", { key, metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
   document.dispatchEvent(event);
   return event;
 };
@@ -125,8 +125,8 @@ test("both acts name their keys, and the keys perform them without opening anyth
   const asked: boolean[] = [];
   const menu = mount(asked);
   menu.render({ archived: false, hidden: false });
-  expect(item().getAttribute("aria-keyshortcuts")).toBe("Meta+Alt+A Control+Alt+A");
-  expect(renameItem().getAttribute("aria-keyshortcuts")).toBe("Meta+Alt+R Control+Alt+R");
+  expect(item().getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+A Control+Shift+A");
+  expect(renameItem().getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+R Control+Shift+R");
 
   const archived = press("a");
   expect(archived.defaultPrevented).toBe(true);

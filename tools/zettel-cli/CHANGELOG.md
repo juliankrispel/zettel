@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.135.1 — 2026-09-13
+
+- The record's acts move to **Cmd/Ctrl+Shift+A** (archive or restore) and **Cmd/Ctrl+Shift+R**
+  (rename), from Cmd/Ctrl+Alt: Alt is Option on a Mac and that chord is an awkward reach.
+  Rename loses nothing — the browser owns Cmd/Ctrl+Shift+R for hard reload, but renaming needs the
+  native door and is unavailable in a browser anyway. Archiving in a BROWSER tab may now lose its
+  key to the browser's own tab search; the act stays one press away in the record's menu.
+
 ## 0.135.0 — 2026-09-13
 
 - The desktop View menu has Larger Text (⌘+, also ⌘=), Smaller Text (⌘−), and Actual Size
