@@ -273,11 +273,12 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     loadStatus.hidden = false;
     body.setAttribute("aria-busy", "true");
     // Status dots are a second, slower read. They must not hold back a usable document list.
-    const stateReading = fetchShelfState(origin, seat, doFetch, false);
-    const [docsAnswer, arrangement] = await Promise.all([
+    const documentsReading = Promise.all([
       fetchDocuments(origin, doFetch, archivesRequested),
       fetchArrangement(origin, doFetch),
     ]);
+    const stateReading = fetchShelfState(origin, seat, doFetch, false);
+    const [docsAnswer, arrangement] = await documentsReading;
     if (destroyed || generation !== paintGeneration) return;
     body.setAttribute("aria-busy", "false");
     const error = docsAnswer.error ?? arrangement.error;
