@@ -241,25 +241,34 @@ export const SHORTCUTS: readonly Shortcut[] = [
   // THE RECORD'S OWN ACTS. Both live in the reading page's record menu (`zoom/record-menu.ts`),
   // which is where their controls are and therefore where their keys are named.
   //
-  // WHY Cmd/Ctrl+Alt AND NOT Cmd/Ctrl+Shift. Cmd/Ctrl+Shift+R is the browser's hard reload and
-  // cannot be taken from it by preventDefault, so a tooltip promising it would be a lie in the
-  // browser build and true only in the desktop app. Cmd/Ctrl+Alt is already this shell's second
-  // modifier family (the block types above are Cmd/Ctrl+Alt+0-3) and nothing owns these letters.
+  // CMD/CTRL+SHIFT, RULED BY JULIAN 2026-09-13: "can we make the shortcuts cmd+shift+(r/a)
+  // instead? easier to do" — Alt is Option on a Mac and the Cmd+Alt chord is an awkward reach.
+  // These shipped for one version as Cmd/Ctrl+Alt because of the objection below, which the
+  // ruling overrides. What the objection was, and what is still true of it:
+  //
+  //   * Cmd/Ctrl+Shift+R is the browser's HARD RELOAD and cannot be taken by preventDefault. It
+  //     costs nothing here: renaming moves a folder, which needs the native door, so the act is
+  //     already unavailable in a browser and its control already says so. The key only ever has
+  //     to work in the desktop app, where no browser owns it.
+  //   * Cmd/Ctrl+Shift+A is Chrome's tab search. That one is a REAL cost: archiving works in the
+  //     browser build, so in a browser tab the key may be swallowed before the page sees it while
+  //     the control still names it. The act stays one press away in the menu, and this is the
+  //     honest trade for a chord a person will actually use in the app they actually use.
   {
     id: "archive-record",
-    keys: "Cmd/Ctrl+Alt+A",
-    ariaKeyShortcuts: "Meta+Alt+A Control+Alt+A",
+    keys: "Cmd/Ctrl+Shift+A",
+    ariaKeyShortcuts: "Meta+Shift+A Control+Shift+A",
     action: "archive this record, or take it back",
     home: "[data-shortcut-home='archive-record']",
-    combo: { key: "a", mod: true, alt: true },
+    combo: { key: "a", mod: true, shift: true },
   },
   {
     id: "rename-record",
-    keys: "Cmd/Ctrl+Alt+R",
-    ariaKeyShortcuts: "Meta+Alt+R Control+Alt+R",
+    keys: "Cmd/Ctrl+Shift+R",
+    ariaKeyShortcuts: "Meta+Shift+R Control+Shift+R",
     action: "rename this record's folder",
     home: "[data-shortcut-home='rename-record']",
-    combo: { key: "r", mod: true, alt: true },
+    combo: { key: "r", mod: true, shift: true },
   },
   {
     id: "close",

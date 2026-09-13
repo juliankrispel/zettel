@@ -43,7 +43,7 @@ test("a record is put away from the pane, comes back, and stays readable through
     await expect(act).toContainText("Archive this record");
     // THE KEY IS ON THE CONTROL, which is the registry's whole rule: a shortcut is discoverable
     // where its action lives, never in an index.
-    await expect(act).toContainText("Cmd/Ctrl+Alt+A");
+    await expect(act).toContainText("Cmd/Ctrl+Shift+A");
     // A LAYOUT RECEIPT beside the assertions: where a rare act sits is a design claim, and a
     // claim about placement is worth a picture.
     await page.screenshot({ path: info.outputPath("record-menu-open.png") });
@@ -113,7 +113,7 @@ test("a record is put away from the pane, comes back, and stays readable through
     // TAKEN BACK BY THE KEYSTROKE, not the menu: the shortcut performs the act rather than
     // merely opening the list, which is what its tooltip promises.
     await expect(page.locator(".zoom-record-menu-trigger")).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+Alt+a");
+    await page.keyboard.press("ControlOrMeta+Shift+a");
     await expect(page.locator(".zoom-doc-entry", { hasText: "Half-lives" })).toHaveCount(1);
     await expect(page.locator(".zoom-doc-archived")).toHaveCount(0);
   } finally { await session.stop(); }
