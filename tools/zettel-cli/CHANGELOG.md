@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.2 — 2026-09-13
+
+- Colophon's loading screen becomes a full-window pattern of the mark's strokes, with a slow
+  wave of ink density. When the reading is ready the pattern clears from the edges inward,
+  leaving the centred logo before the document appears. Reduced motion keeps a still logo.
+
 ## 0.136.1 — 2026-09-13
 
 - Colophon launches into a centred mark that moves like a writing pen while the last document

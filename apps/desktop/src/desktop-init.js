@@ -30,26 +30,25 @@
       <style>
         :host { position:fixed; inset:0; z-index:2147483647; display:grid; place-items:center;
           background:rgb(var(--paper-rgb,239 235 224)); color:rgb(var(--ink-rgb,26 23 18)); }
+        :host { overflow:hidden; }
+        .field { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+        .tile { position:absolute; width:144px; height:144px; margin:-72px;
+          left:calc(50% + var(--x)); top:calc(50% + var(--y)); }
+        .tile svg { transform:rotate(var(--turn)); }
+        svg { display:block; width:144px; height:144px; overflow:visible; fill:currentColor; }
         .centre { position:relative; display:grid; place-items:center; }
-        svg { width:128px; height:128px; overflow:visible; fill:currentColor; }
-        .pen { transform-origin:158px 400px; }
-        .ink { transform-origin:199px 382px; }
+        .centre svg { opacity:.72; }
         @media (prefers-reduced-motion:no-preference) {
-          .writing .pen { animation:pen-writing 1800ms ease-in-out infinite; animation-delay:var(--phase); }
-          .writing .ink { animation:ink-writing 1800ms ease-in-out infinite; animation-delay:var(--phase); }
-          .settling .ink { animation:ink-finish 280ms ease-out both; }
+          .field svg { animation:ink-tide 3600ms ease-in-out infinite; animation-delay:var(--phase); }
         }
-        @keyframes pen-writing {
-          0%,100% { transform:translate(-38px,18px) rotate(-9deg); }
-          40% { transform:translate(105px,-18px) rotate(8deg); }
-          65% { transform:translate(30px,-42px) rotate(-4deg); }
+        @keyframes ink-tide {
+          0%,100% { opacity:.24; }
+          50% { opacity:.68; }
         }
-        @keyframes ink-writing {
-          0% { opacity:0; transform:scaleX(.1); }
-          40%,60% { opacity:.45; transform:scaleX(1); }
-          100% { opacity:0; transform:scaleX(.1); }
+        @media (prefers-reduced-motion:reduce) {
+          .field { display:none; }
+          .centre svg { opacity:1; }
         }
-        @keyframes ink-finish { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0); } }
         .message { position:absolute; top:100%; width:min(320px,80vw); text-align:center;
           font:14px/1.6 system-ui,sans-serif; margin-top:22px; }
         p { margin:0 0 12px; }
@@ -59,7 +58,8 @@
         [hidden] { display:none; }
         .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
       </style>
-      <div class="centre writing">
+      <div class="field" aria-hidden="true"></div>
+      <div class="centre">
         <svg viewBox="0 0 512 512" aria-hidden="true">
           <path class="pen" d="M313 75C324 68 334 75 345 89C358 106 365 123 352 136C275 204 203 284 178 351C163 387 169 408 158 411C143 415 125 396 120 377C95 310 155 203 220 140C257 104 294 83 313 75Z"/>
           <path class="ink" d="M199 382C229 369 329 344 377 344C393 344 403 356 394 365C351 383 262 403 211 407C191 411 183 392 199 382Z"/>
@@ -67,12 +67,40 @@
         <span class="sr-only" role="status">Opening your document…</span>
         <div class="message" hidden><p role="status"></p><button type="button">Try again</button></div>
       </div>`;
-    cover.style.setProperty("--phase", `${-(Date.now() - started) % 1800}ms`);
     const centre = shadow.querySelector(".centre");
-    const pen = shadow.querySelector(".pen");
+    const mark = centre.querySelector("svg");
+    const field = shadow.querySelector(".field");
+    // A staggered, alternating field, anchored to the same centre on both sides of navigation.
+    // Clone the chosen glyph: the pattern and the two surviving strokes share one source.
+    const drawField = () => {
+      if (finishing) return;
+      field.replaceChildren();
+      const step = Math.max(144, innerWidth / 12, innerHeight / 9);
+      const cols = Math.ceil(innerWidth / step / 2) + 1;
+      const rows = Math.ceil(innerHeight / step / 2) + 1;
+      const radius = Math.hypot(innerWidth / 2, innerHeight / 2);
+      for (let row = -rows; row <= rows; row++) {
+        for (let col = -cols; col <= cols; col++) {
+          if (row === 0 && col === 0) continue;
+          const x = (col + (Math.abs(row % 2) ? .5 : 0)) * step;
+          const y = row * step;
+          const tile = document.createElement("div");
+          tile.className = "tile";
+          tile.style.setProperty("--x", `${x}px`);
+          tile.style.setProperty("--y", `${y}px`);
+          tile.style.setProperty("--turn", `${Math.abs(row % 2) ? 180 : 0}deg`);
+          tile.style.setProperty("--phase", `${-((Date.now() - started + (row + col + rows + cols) * 180) % 3600)}ms`);
+          tile.dataset.delay = String(Math.max(0, 1 - Math.hypot(x, y) / radius) * 300);
+          tile.append(mark.cloneNode(true));
+          field.append(tile);
+        }
+      }
+    };
     const message = shadow.querySelector(".message");
     const slow = setTimeout(() => showMessage("Still opening your document…"), 15000);
     let finishing = false;
+    drawField();
+    window.addEventListener("resize", drawField);
     function showMessage(text) {
       message.hidden = false;
       message.querySelector("p").textContent = text;
@@ -82,6 +110,7 @@
       delete root.dataset.colophonLoading;
       cover.remove();
       style.remove();
+      window.removeEventListener("resize", drawField);
       window.removeEventListener("colophon:ready", ready);
       window.removeEventListener("colophon:load-error", failed);
     };
@@ -92,21 +121,31 @@
       try { sessionStorage.setItem("colophon:launch-complete", "1"); } catch {}
       message.hidden = true;
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const from = getComputedStyle(pen).transform;
-        centre.className = "centre settling";
-        await pen.animate([{ transform:from }, { transform:"none" }], {
-          duration:280, easing:"ease-out",
-        }).finished.catch(() => {});
+        // The edges clear first, drawing attention inward without moving the final mark.
+        const clearing = [...field.children].map((tile) => {
+          const glyph = tile.querySelector("svg");
+          const opacity = getComputedStyle(glyph).opacity;
+          glyph.style.animation = "none";
+          glyph.style.opacity = opacity;
+          return tile.animate([{ opacity:1 }, { opacity:0 }], {
+            delay:Number(tile.dataset.delay), duration:380, easing:"ease-in", fill:"forwards",
+          }).finished.catch(() => {});
+        });
+        clearing.push(mark.animate([{ opacity:.72 }, { opacity:1, offset:.77 }, { opacity:1 }], {
+          duration:780, easing:"ease-out", fill:"forwards",
+        }).finished.catch(() => {}));
+        await Promise.all(clearing);
         // Reveal only after mounting, then crossfade the cover over the laid-out reading.
         delete root.dataset.colophonLoading;
-        await cover.animate([{ opacity:1 }, { opacity:0 }], { duration:220, easing:"ease-out" })
+        await cover.animate([{ opacity:1 }, { opacity:0 }], { duration:260, easing:"ease-out" })
           .finished.catch(() => {});
       }
       cleanup();
     };
     const failed = (event) => {
       clearTimeout(slow);
-      centre.className = "centre";
+      field.hidden = true;
+      mark.style.opacity = "1";
       showMessage(event.detail?.message || "Your document could not be opened.");
     };
     window.addEventListener("colophon:ready", ready);

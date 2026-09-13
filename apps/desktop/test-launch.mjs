@@ -31,16 +31,22 @@ test('native launch hides the register until a ready reading, preserves the mark
     await page.waitForURL('**/A%20draft/zoom/?as=julian');
     const cover = page.locator('#colophon-launch');
     await cover.waitFor();
-    const paths = await cover.locator('path').evaluateAll(nodes => nodes.map(n => n.getAttribute('d')));
+    const paths = await cover.locator('.centre path').evaluateAll(nodes => nodes.map(n => n.getAttribute('d')));
     assert.deepEqual(paths, [...logo.matchAll(/<path d="([^"]+)"/g)].map(m => m[1]));
-    assert.equal(await cover.locator('.pen').evaluate(el => getComputedStyle(el).animationName), 'pen-writing');
+    assert.ok(await cover.locator('.tile').count() > 40, 'the pattern fills the viewport');
+    assert.equal(await cover.locator('.tile svg').first().evaluate(el => getComputedStyle(el).animationName), 'ink-tide');
     assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).visibility), 'hidden');
     await page.waitForTimeout(300); // A loaded HTML page alone must not end the launch.
     assert.equal(await cover.count(), 1);
-    const bounds = await cover.locator('svg').boundingBox();
+    const bounds = await cover.locator('.centre svg').boundingBox();
     assert.ok(Math.abs(bounds.x + bounds.width / 2 - 550) < 1);
     assert.ok(Math.abs(bounds.y + bounds.height / 2 - 400) < 1);
     await page.evaluate(() => dispatchEvent(new Event('colophon:ready')));
+    await page.waitForTimeout(450);
+    const fading = await cover.locator('.tile').evaluateAll(tiles => tiles.map(t => ({ distance: Number(t.dataset.delay), opacity: Number(getComputedStyle(t).opacity) })));
+    assert.ok(fading.some(t => t.distance === 0 && t.opacity < .05), 'outer marks disappear first');
+    assert.ok(fading.some(t => t.distance > 200 && t.opacity > .05), 'inner marks follow');
+    assert.equal(await cover.locator('.centre path').count(), 2);
     await cover.waitFor({ state: 'detached' });
     assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).visibility), 'visible');
     await page.reload();
@@ -49,7 +55,7 @@ test('native launch hides the register until a ready reading, preserves the mark
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await page.evaluate(() => sessionStorage.clear());
     await page.reload();
-    assert.equal(await cover.locator('.pen').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await cover.locator('.field').isVisible(), false);
     await page.evaluate(() => dispatchEvent(new Event('colophon:ready')));
     assert.equal(await cover.count(), 0);
 
