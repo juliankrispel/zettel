@@ -12,8 +12,15 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.137.2 — 2026-09-13
 
+<<<<<<< HEAD
 - Colophon’s selection toolbar uses a comment icon to start a conversation and no longer
   offers Suggest. Suggestions from agents can still be reviewed, accepted, or rejected.
+=======
+- A document with more than one block reads as more than one block again. The scoped-reading
+  work in 0.135.2 assumed a block's own marker was always the first run offered to it, which is
+  untrue for a record loaded from disk, so every block after the first was dropped from readings
+  — taking the shelf's arrangement groups with it, silently.
+>>>>>>> cc/blockcontent
 
 ## 0.137.1 — 2026-09-13
 
