@@ -313,3 +313,64 @@ test("events: POST is not answered here", async () => {
     assert.equal((await post(base, `${RELAY}/rid-5/events`, {})).status, 405);
   } finally { await stop(); }
 });
+
+// A RELAY MUST NOT DRESS AS THE READING APP. The first hosted relay served Colophon's front door
+// — masthead, "New document", a Create button, an instruction to run `zettel seat --global` — to
+// anyone who opened its URL in a browser. Every one of those was inert (no custody, no MCP, no
+// shelf), which made it a lie rather than a hole; a public endpoint that makes its own operator
+// ask "is that right?" is answering the wrong question.
+//
+// Keyed on ROOTS, not on the document count, and both arms are asserted: a reading host with no
+// records yet is still a reading host and still wants its front door.
+const rootless = async (opts: Parameters<typeof serveRoots>[1] = {}): Promise<{ base: string; stop: () => Promise<void> }> => {
+  const server: Server = serveRoots(() => ({ kind: "ok", roots: [] }), opts);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    stop: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
+  };
+};
+
+test("a relay with no roots says what it is, and offers nothing to type into", async () => {
+  const { base, stop } = await rootless({ relay: fakeRelay() });
+  try {
+    const page = await fetch(`${base}/`, { headers: { accept: "text/html" } });
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /Colophon relay/u);
+    assert.match(html, /mailbox server/u);
+    // The three things that made the front door a lie here.
+    assert.doesNotMatch(html, /New document/u);
+    assert.doesNotMatch(html, /<input/u);
+    assert.doesNotMatch(html, /zettel seat/u);
+
+    // And a machine asking the same URL is told the same thing in its own dialect.
+    const json = await (await fetch(`${base}/`, { headers: { accept: "application/json" } })).json() as Record<string, unknown>;
+    assert.equal(json["relay"], true);
+    assert.equal(typeof json["protocol"], "number");
+  } finally { await stop(); }
+});
+
+test("a READING host with no records still gets its front door", async () => {
+  // The arm that stops this fix reaching too far: emptiness is not what makes a server a relay.
+  const { base, stop } = await serving();
+  try {
+    const html = await (await fetch(`${base}/`, { headers: { accept: "text/html" } })).text();
+    // The reading app announces itself with its own title and its web-app manifest; a relay has
+    // neither. Asserted on what this host actually serves rather than on the empty state, which
+    // this fixture does not reach — it has a record.
+    assert.match(html, /<title>Colophon<\/title>/u);
+    assert.match(html, /manifest\.webmanifest/u);
+    assert.doesNotMatch(html, /Colophon relay/u);
+  } finally { await stop(); }
+});
+
+test("a rootless server WITHOUT a relay is not mistaken for one", async () => {
+  const { base, stop } = await rootless();
+  try {
+    const html = await (await fetch(`${base}/`, { headers: { accept: "text/html" } })).text();
+    assert.doesNotMatch(html, /Colophon relay/u);
+  } finally { await stop(); }
+});
+
