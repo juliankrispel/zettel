@@ -10,10 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.136.0
+## 0.135.2 — 2026-09-13
 
-- Typing preserves readings of untouched blocks and conversations. Scoped memoization shares
-  their existing folds across document versions, while anchors resolve against current text.
+- Typing no longer re-reads the whole record. A keystroke now folds zero records and only the
+  block it touched, where before every render folded the document again — measured on a
+  40-conversation fixture, counted rather than timed. Readings of untouched blocks and
+  conversations are shared across versions; anchors still resolve against current text.
 
 ## 0.135.1 — 2026-09-13
 
