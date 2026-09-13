@@ -8,6 +8,7 @@ import { agentShaped } from "../../attribution.ts";
 import { initialOf } from "../../mention-menu.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import { mountRecordMenu } from "./record-menu.ts";
+import { shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
 
 /** Present iff something waits on this seat; the sentence and where activating it goes. */
 export interface OwedState {
@@ -99,6 +100,13 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   navToggle.id = "zoom-nav-toggle";
   navToggle.type = "button";
   navToggle.textContent = "☰";
+  // THE KEY IS THE CONTROL'S, THE LABEL IS THE PANE'S. `sidebar.ts` owns this button's click, its
+  // "Navigation" label and its `aria-expanded` bookkeeping — all of which change as the pane opens
+  // and shuts. Its KEY does not change, and naming it here keeps the element's identity with the
+  // element's owner: GATE 8 asks whether the control names its key, and the answer must not depend
+  // on whether a pane happened to mount.
+  navToggle.setAttribute("aria-keyshortcuts", shortcutFor("nav-toggle").ariaKeyShortcuts);
+  navToggle.title = shortcutTooltip("nav-toggle", "Navigation");
   const separator = (): HTMLElement => {
     const node = el("span", "zoom-crumb-sep");
     node.textContent = "›";

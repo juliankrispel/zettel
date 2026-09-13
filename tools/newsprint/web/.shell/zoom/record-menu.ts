@@ -19,7 +19,7 @@
 // CAPTURE phase and calls preventDefault ONLY while the menu is open. Closed, it is not in the
 // conversation at all: one keypress closes this menu or changes level, never both.
 
-import { matchShortcut, shortcutFor, shortcutTooltip, type ShortcutId } from "../../shortcuts.ts";
+import { keysFor, matchShortcut, shortcutFor, shortcutTooltip, type ShortcutId } from "../../shortcuts.ts";
 
 export interface RecordMenuOptions {
   readonly host: HTMLElement;
@@ -74,7 +74,8 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
     const key = page.createElement("span");
     key.className = "zoom-record-menu-key";
     key.setAttribute("aria-hidden", "true");
-    key.textContent = shortcutFor(id).keys;
+    // What this machine presses, not the canonical cross-platform spelling.
+    key.textContent = keysFor(id);
     const label = page.createElement("span");
     button.append(label, key);
     sheet.append(button);

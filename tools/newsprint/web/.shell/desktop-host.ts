@@ -50,11 +50,42 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
     try { moveReaderNames(win.localStorage, win.sessionStorage, changes); } catch { /* Storage access itself can throw. */ }
     navigate(url);
   };
+  /**
+   * A FROZEN PAGE SAYS WHY IT IS FROZEN.
+   *
+   * When a rename fails after the folder has moved, the native side deliberately leaves this page
+   * inert: its queued writes would still name a retired address. That is right, and until
+   * 2026-09-13 it was also INVISIBLE — the page simply stopped accepting input, and Julian
+   * reported "I can't edit anything" with nothing on screen to tell him why or what to do. An app
+   * that freezes without explanation is indistinguishable from a broken one.
+   *
+   * The banner is deliberately OUTSIDE `document.body`: body is what was made inert, and a notice
+   * inside it would be unreadable by assistive technology and unclickable by anyone.
+   */
+  const frozen = (event: Event): void => {
+    const { reason, remedy } = (event as CustomEvent<{ reason: string; remedy: string }>).detail;
+    const page = win.document;
+    page.getElementById("colophon-frozen")?.remove();
+    const banner = page.createElement("div");
+    banner.id = "colophon-frozen";
+    banner.className = "colophon-frozen";
+    banner.setAttribute("role", "alert");
+    const said = page.createElement("p");
+    said.className = "colophon-frozen-reason";
+    said.textContent = reason;
+    const next = page.createElement("p");
+    next.className = "colophon-frozen-remedy";
+    next.textContent = remedy;
+    banner.append(said, next);
+    page.documentElement.append(banner);
+  };
   win.addEventListener("colophon:prepare-rename", prepare);
   win.addEventListener("colophon:renamed", renamed);
+  win.addEventListener("colophon:frozen", frozen);
   return () => {
     win.removeEventListener("colophon:prepare-rename", prepare);
     win.removeEventListener("colophon:renamed", renamed);
+    win.removeEventListener("colophon:frozen", frozen);
   };
 };
 
