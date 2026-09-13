@@ -10,6 +10,24 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.0 — 2026-09-13
+
+- `zettel staff` says who works on this machine and which runners it has — a runner that is
+  not installed says so rather than being left out, because "nobody is listed" and "the tool
+  is missing" are different problems with different fixes. `--json` prints the same facts.
+- `zettel staff hire <name>` takes someone on without anyone editing `runners.json` by hand.
+  One verb writes the runner entry, the MCP config the runner reads, and the staff's notebook,
+  so nothing has to be rolled back when a later step fails. The seat is derived as
+  `<name>/<runner>` and is permanent; the name is a label over it.
+- What a hired staff may run is composed here, not passed in: the held root is the only
+  directory opened, and the permitted tools are the record doors plus Read, Grep and Glob —
+  no Write, no Edit, no Bash. A staff changes records through the MCP door, where the
+  append-only covenant and the grant set apply.
+- Hiring refuses before it writes anything: an uninstalled runner, a name that leaves no
+  mintable seat, a `runners.json` this host cannot parse, or a seat already at work. Codex is
+  named as detected-but-not-hireable rather than given a guessed command line, because it runs
+  as a hosted session (`zettel attend`) with no prompt slot to fill.
+
 ## 0.137.3 — 2026-09-13
 
 - Repeated Backspace in an empty editor no longer lets WebKit remove the paragraph and

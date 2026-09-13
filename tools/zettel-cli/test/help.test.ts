@@ -336,7 +336,9 @@ test("every placeholder used in an example is in the vocabulary the gate substit
       // so requiring the spelling would force a fake one the gate would then have to special-case
       // anyway. Naming the set here makes the next addition a decision rather than an `!==`
       // someone slips in.
-      const RECORDLESS = new Set(["bootstrap", "roots", "serve", "relay", "sessions"]);
+      // `staff` joins them for the same reason: staff work on this MACHINE, across every record
+      // they are granted, so naming one record in the example would misdescribe the verb.
+      const RECORDLESS = new Set(["bootstrap", "roots", "serve", "relay", "sessions", "staff"]);
       if (!RECORDLESS.has(verb) && example !== "zettel seat --global julian-krispel") {
         assert.ok(
           example.includes("thesis.zettel"),

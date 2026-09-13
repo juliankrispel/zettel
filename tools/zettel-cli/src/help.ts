@@ -677,6 +677,36 @@ export const VERBS: Record<string, VerbHelp> = {
       "registry, the same tolerant posture as a live runners.json reload. A registry nobody\n" +
       "can inspect is a registry nobody trusts.",
   },
+  staff: {
+    usage: "zettel staff [hire <name>] [--runner <claude>] [--json] [--config-dir <dir>]",
+    example: "zettel staff",
+    additionalExamples: ["zettel staff --json"],
+    prose:
+      "Who works on this machine, and who may be hired to. With no sub-verb it prints one\n" +
+      "line per staff seat, then one line per runner this machine has -- or has not: a\n" +
+      "runner that is not installed says so rather than being left out, because 'nobody\n" +
+      "is listed' and 'the tool is missing' are different problems with different fixes.\n" +
+      "--json prints the same facts for a surface to render.\n" +
+      "\n" +
+      "'zettel staff hire <name>' writes the runner entry, the MCP config the runner\n" +
+      "reads, and the staff's notebook. The seat is derived as <name>/<runner> and is\n" +
+      "permanent -- it is what every transaction that staff ever writes is attributed to,\n" +
+      "so a renamed seat would orphan that attribution. The name is a label over it.\n" +
+      "\n" +
+      "THE COMMAND LINE IS NOT YOURS TO PASS. What executes is composed here from a\n" +
+      "template, pointed at the held root and at this host's MCP door, and permitted the\n" +
+      "record tools plus Read, Grep and Glob -- no Write, no Edit, no Bash, because a\n" +
+      "staff changes records THROUGH the door where the append-only covenant and the\n" +
+      "grant set apply. That argv is the enforcement boundary; nothing that calls this\n" +
+      "verb, the desktop app included, gets to spell it.\n" +
+      "\n" +
+      "Every refusal happens before anything is written: an unknown or uninstalled\n" +
+      "runner, a name that leaves no mintable seat, a runners.json this host cannot\n" +
+      "parse (which would hold entries written by hand), or a seat already at work. The\n" +
+      "MCP config is created only if absent, so a config you edited is never discarded.\n" +
+      "A notebook that cannot be minted -- no custody here, no seat of your own -- is\n" +
+      "reported rather than fatal: the host mints it on that staff's first cold start.",
+  },
   stat: {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",
