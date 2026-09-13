@@ -18,7 +18,7 @@
 import { test, expect } from "vitest";
 import {
   readingOf, recordHint, debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector,
-  recomputeIndex, pid, text, spliceAt, apply, tx, turnInto,
+  recomputeIndex, pid, text, marker, spliceAt, apply, tx, turnInto,
   type Doc, type HintLink, type Transaction,
 } from "@zettel/model";
 import { createStore, createTxnLoop, type ExternalEntry } from "@zettel/editor-core";
@@ -214,7 +214,8 @@ test("REGRESSION: an honest hint chain is REJECTED against a same-store, differe
 
   // An HONEST single-link chain built from `base`, not `marked`: a real splice applied to the real
   // `base`.
-  const t = tx(meta, spliceAt(base, 1, 0, [text(pid("h", 1), "z")]));
+  // A boundary change invalidates the scoped structural memo, so this still exercises hints.
+  const t = tx(meta, spliceAt(base, 1, 0, [marker(pid("h", 1), "paragraph")]));
   const spliced = apply(base, t);
   const chain: readonly HintLink[] = [recordHint(base, t, spliced)];
 
@@ -339,7 +340,8 @@ test("condition (4)'s store half: a chain with matching markOps (same reference,
 
   // A SECOND, unrelated pure splice off `spliced`: yet another NEW store, but `markOps` is STILL
   // the same reference all the way back to `base` -- no mark op has run anywhere in this lineage.
-  const t2 = tx(meta, spliceAt(spliced, 1, 0, [text(pid("h", 2), "w")]));
+  // A new marker forces a structural miss and makes a dropped splice observable in the index.
+  const t2 = tx(meta, spliceAt(spliced, 1, 0, [marker(pid("h", 2), "paragraph")]));
   const wrongStore = apply(spliced, t2);
   expect(wrongStore.markOps, "fixture check: markOps is the SAME reference the whole way -- no mark op ran").toBe(base.markOps);
   expect(wrongStore.store, "fixture check: the store really is different").not.toBe(spliced.store);
@@ -503,9 +505,10 @@ test("an undrained chain past the retention bound is DROPPED, not retained", () 
   const start = buildAgedRecord(8);
   const store = createStore(start, { agent: "gate/seat" });
   readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  // Text-only versions now preserve the structural memo without a hint; use boundaries here.
   for (let i = 0; i < 65; i++) {
     const doc = store.getDoc(); // derive as we go, so each entry is an in-order append, never a rewind
-    store.applyExternal([peerEntry(tx({ origin: "peer", agent: PEER }, spliceAt(doc, 1, 0, [text(pid("p", 1000 + i), "z")])), i)]);
+    store.applyExternal([peerEntry(tx({ origin: "peer", agent: PEER }, spliceAt(doc, 1, 0, [marker(pid("p", 1000 + i), "paragraph")])), i)]);
   }
   const reasons = collect(() => {
     readingOf(buildAgedRecord(2)).blockSpanAt(1); // spend the episode's cold-start -- see the test above

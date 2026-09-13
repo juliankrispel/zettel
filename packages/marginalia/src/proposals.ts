@@ -206,7 +206,7 @@ export interface ProposalReading {
   readonly survives: boolean;
 }
 
-export const proposalReading = (doc: Doc, full: string, props: ProposalProps, claims: readonly MarkOp[]): ProposalReading => {
+export const proposalReading = (doc: Doc, full: Pick<string, "slice">, props: ProposalProps, claims: readonly MarkOp[]): ProposalReading => {
   const span = (op: MarkOp): ProposalSpan => { const from = resolveAnchor(doc, op.start), to = resolveAnchor(doc, op.end); return { from, to, text: full.slice(from, to) }; };
   const inserts = claims.filter((op) => op.type === SUGGEST_INSERT_MARK).map(span).sort((a, b) => a.from - b.from);
   const deletes = claims.filter((op) => op.type === SUGGEST_DELETE_MARK).map(span).sort((a, b) => a.from - b.from);

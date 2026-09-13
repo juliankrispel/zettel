@@ -9,16 +9,17 @@ import { Client } from "./client-core.ts";
 // A type name registered nowhere in this repo: the record holds an island whose meaning this
 // reader cannot interpret. That is a CAPABILITY GAP, not a corrupt file — the distinction this
 // test exists to keep visible.
+// The island needs its own id: the preceding text already occupies counter 2.
 const UNREGISTERED = "no-such-island-type/v1";
 
 const seed = (): string => serialize(doc(
   marker(pid("julian", 0), "paragraph"),
   text(pid("julian", 1), "The quick brown fox"),
-  island(pid("julian", 2), UNREGISTERED),
+  island(pid("julian", 20), UNREGISTERED),
 ));
 
 const islandOp: IslandChange =
-  { op: "island", islandId: pid("julian", 2), change: { kind: "setResolved", value: true } };
+  { op: "island", islandId: pid("julian", 20), change: { kind: "setResolved", value: true } };
 
 const files = (): readonly TxnFile[] => {
   const txn = tx({ origin: "user", agent: "julian" }, islandOp);
@@ -87,7 +88,7 @@ test("a clean record with real, successfully-applied ops calls onSkips not at al
   const insert: Splice = {
     op: "splice",
     deleteIds: [],
-    insert: { after: pid("julian", 1), content: [text(pid("julian", 2), "!")] },
+    insert: { after: pid("julian", 1), content: [text(pid("julian", 20), "!")] },
   };
   const txn = tx({ origin: "user", agent: "julian" }, insert);
   const goodFiles: readonly TxnFile[] = [{ name: "julian.1.json", json: txnToJson(envelopeOf(txn, "1", "test", { seq: 1 })) }];
