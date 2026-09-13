@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.6 — 2026-09-13
+
+- Colophon’s launch animation runs three times faster, including the piece movements, pauses,
+  and final logo scale and fade. Loading milestones still gate the document reveal.
+
 ## 0.136.5 — 2026-09-13
 
 - Colophon reopens the last document directly from the startup page's record snapshot, removing

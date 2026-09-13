@@ -11,6 +11,7 @@
       started = Number(sessionStorage.getItem("colophon:launch-start")) || started;
       sessionStorage.setItem("colophon:launch-start", String(started));
     } catch {}
+    const speed=3;
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     root.dataset.colophonLoading = "";
     const style = document.createElement("style");
@@ -86,7 +87,7 @@
         const ux=Math.cos(angle),uy=Math.sin(angle),hand=random()<.5?-1:1;
         const choice=random(),gesture=final||choice<.62?'slide':choice<.83?'turn':'flick';
         const start=gestureStarts[i]??Math.max(Date.now(),nextGestureAt);
-        nextGestureAt=Math.max(nextGestureAt,start+[50,75,145,55,100,65][i%6]+random()*25);
+        nextGestureAt=Math.max(nextGestureAt,start+([50,75,145,55,100,65][i%6]+random()*25)/speed);
         gestureStarts[i]=start;
         try{sessionStorage.setItem('colophon:launch-gestures',JSON.stringify(gestureStarts));}catch{}
         let contact=0;
@@ -95,12 +96,12 @@
           const edgeX=ux>0?(width-x)/ux:-x/ux,edgeY=uy>0?(height-y)/uy:-y/uy;
           const travel=Math.max(150,Math.min(edgeX,edgeY)+Math.hypot(box.width,box.height)+80);
           const weight=Math.min(130,Math.hypot(box.width,box.height)*.5);
-          const duration=(final?1200:kind==='flick'?620:kind==='turn'?1100:kind==='follow'?850:1000)+weight+random()*100;
+          const duration=((final?1200:kind==='flick'?620:kind==='turn'?1100:kind==='follow'?850:1000)+weight+random()*100)/speed;
           const bend=hand*(kind==='turn'?40+random()*25:kind==='flick'?20+random()*20:8+random()*20);
           const turn=hand*(kind==='turn'?10+random()*5:kind==='flick'?6+random()*4:1+random()*3);
           const easing=kind==='flick'?'cubic-bezier(.62,0,.72,1)':kind==='turn'?'cubic-bezier(.35,0,.32,1)':kind==='follow'?'cubic-bezier(.45,0,.24,1)':'cubic-bezier(.4,0,.25,1)';
           if(j)contact+=(final?125:70)+random()*65;
-          const pieceDelay=contact;
+          const pieceDelay=contact/speed;
           // Translation and rotation have separate timing, like pressure applied off-centre.
           const piece=node('g',{'data-piece':'true','data-gesture':kind},svg);piece.append(s.group);
           piece.style.transformBox='fill-box';piece.style.transformOrigin='center';
@@ -119,7 +120,7 @@
     }
 
     for(const s of strokes)s.group.style.display='';
-    let finishing=false,loadFailed=false,resolveReady,loadStage=0,nextGestureAt=started+280;
+    let finishing=false,loadFailed=false,resolveReady,loadStage=0,nextGestureAt=started+280/speed;
     let gestureStarts=[];
     try{
       const savedStage=Number(sessionStorage.getItem('colophon:launch-stage'));
@@ -173,17 +174,17 @@
       await Promise.all([clearing,documentReady]);
       if(finishing||loadFailed)return;
       finishing=true;
-      if(!reduced)await svg.animate([{opacity:1},{opacity:1}],{duration:180}).finished.catch(()=>{});
+      if(!reduced)await svg.animate([{opacity:1},{opacity:1}],{duration:180/speed}).finished.catch(()=>{});
       if(loadFailed)return;
       // The mounted document can paint underneath before the cover becomes transparent.
       delete root.dataset.colophonLoading;
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       if(loadFailed)return;
       const animations=[cover.animate([{opacity:1},{opacity:0}],{
-        duration:reduced?180:600,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'
+        duration:(reduced?180:600)/speed,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'
       })];
       if(!reduced)animations.push(svg.animate([{transform:'scale(1)'},{transform:'scale(1.65)'}],{
-        duration:600,easing:'cubic-bezier(.7,0,1,1)',fill:'forwards'
+        duration:600/speed,easing:'cubic-bezier(.7,0,1,1)',fill:'forwards'
       }));
       await Promise.all(animations.map(a=>a.finished.catch(()=>{})));
       if(loadFailed)return;

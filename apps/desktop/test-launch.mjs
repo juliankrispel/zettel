@@ -58,8 +58,9 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).visibility),'hidden');
     await page.evaluate(()=>dispatchEvent(new Event('colophon:ready')));
     await waitForRest();
-    await page.waitForTimeout(450);
-    const exit=await cover.evaluate(el=>({opacity:+getComputedStyle(el).opacity,scale:new DOMMatrix(getComputedStyle(el.shadowRoot.querySelector('svg')).transform).a}));
+    await page.waitForTimeout(150);
+    const exit=await cover.evaluate(el=>({duration:el.getAnimations()[0]?.effect.getTiming().duration,opacity:+getComputedStyle(el).opacity,scale:new DOMMatrix(getComputedStyle(el.shadowRoot.querySelector('svg')).transform).a}));
+    assert.equal(exit.duration,200,'the final fade runs at three times its original speed');
     assert.ok(exit.scale>1&&exit.opacity>0&&exit.opacity<1,'logo scales as the mounted document is revealed');
     await cover.waitFor({state:'detached'});
     assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).visibility),'visible');
