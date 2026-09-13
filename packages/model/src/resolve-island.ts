@@ -12,8 +12,10 @@ export interface IslandHit { readonly island: IslandRun; readonly placement: "pl
 export const findIsland = (doc: Doc, id: PositionId): IslandHit | undefined => {
   const un = doc.unplaced.get(serializePositionId(id)); // map first: O(1), and an id is never in both
   if (un !== undefined) return { island: un, placement: "unplaced" };
-  for (const r of doc.store.runs())
-    if (r.kind === "island" && pidEquals(r.id, id)) return { island: r, placement: "placed" };
+  // The store already resolves stable ids. A placed thread's slot edit must not search every
+  // preceding paragraph merely to find the island whose id the transaction names.
+  const r = doc.store.runsFrom(id)[Symbol.iterator]().next().value;
+  if (r?.kind === "island" && pidEquals(r.id, id)) return { island: r, placement: "placed" };
   return undefined;
 };
 

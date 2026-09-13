@@ -1,3 +1,5 @@
+import { blockContent } from "./block-reading.js";
+import { scopedReading } from "./scoped-reading.js";
 // THE READING API. Keypress-reachable layers receive a `Reading`, not a `Doc`.
 //
 // `Reading` structurally lacks runs(), chunks() and markOps, and there is no path from a Reading
@@ -168,7 +170,7 @@ export interface Reading extends IslandReading {
   hasChildren(parentId: PositionId): boolean;
 }
 
-const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => Object.freeze(
+const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => scopedReading(doc, "model:islands", ["island-membership"], () => Object.freeze(
   [...doc.store.liveIslands()].map((run) => Object.freeze({
     // Clone as well as freeze: a plain PositionId is mutable at runtime despite its readonly
     // TypeScript fields. Returning the run's own object would let a cast mutate store content
@@ -176,7 +178,7 @@ const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => Object.freeze
     id: Object.freeze({ ...run.id }),
     islandType: run.islandType,
   })),
-);
+));
 
 // The island query needs the SumTree's structural summary, not Reading's marker/mark index.
 // Keeping this constructor narrow prevents an island-free mount from eagerly recomputing that
@@ -479,6 +481,14 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 // the failure mode it guards -- landing on the milestone's own headline. Until a counter watches
 // it, this comment and the migration gate's exception paragraph are the whole of the disclosure.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
+  const state = scopedReading(doc, "model:marker-index", ["structure", "marks"], () => indexForUncached(doc, hint));
+  // Keep the existing hint seam anchored on the state readers actually consumed, including
+  // versions whose only change was text and whose structural fold therefore survived.
+  memo.set(doc.store, { markOps: doc.markOps, state });
+  return state;
+};
+
+const indexForUncached = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const cached = memo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.state; // HIT: free
   if (hint !== undefined && verifies(hint, doc)) {
@@ -528,21 +538,10 @@ const spanFrom = (doc: Doc, state: IndexState, markerId: PositionId): BlockSpan 
   // and bail here, before the runsFrom scan below has a chance to skip past the dead marker's
   // own run (via `if (r.deleted) continue`) and silently adopt the NEXT marker it meets.
   if (doc.store.isDeleted(markerId)) return null;
-  let type: string | null = null;
-  let text = "";
-  for (const r of doc.store.runsFrom(markerId)) {
-    if (r.deleted) continue;
-    if (r.kind === "marker") {
-      if (type !== null) break; // the NEXT marker ends this block
-      type = r.markerType;
-      continue;
-    }
-    if (type === null) return null; // arrived mid-run before our marker: not a block start
-    if (r.kind === "text") text += r.text;
-    // islands / inline-objects occupy an offset but contribute no text -- same rule as segment.ts
-  }
-  if (type === null) return null;
   const key = serializePositionId(markerId);
+  const content = blockContent(doc, markerId);
+  if (content === null) return null;
+  const { type, text } = content;
   // The mark-space half. FALLS BACK to the structural type when the index holds no entry for a
   // marker the store just handed us -- which is not "stale", it is "no claims known": an entry
   // with an empty claim set answers exactly the same way (`effectiveOf`'s `typeof t?.value` test

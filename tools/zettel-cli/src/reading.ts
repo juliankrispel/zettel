@@ -1,8 +1,8 @@
 import {
-  attributesAt, authorOf, pidEquals, serializePositionId,
-  type Doc, type MarkOp, type PositionId,
+  attributesAt, authorOf, pidEquals, serializePositionId, scopedReading,
+  type Doc, type MarkOp, type PositionId, type ReadingScope,
 } from "@zettel/model";
-import { project, type BlockNode, type ChildNode } from "@zettel/projection";
+import { project, readBlockProjection, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
   isBodyBlock,
   foldBranches,
@@ -193,7 +193,7 @@ const blockSpans = (doc: Doc): readonly BlockSpan[] => {
 //
 // Reading ONE block cost a full-document reading, and nothing remembered it. Measured on
 // `docs/newsprint-lifetime.zettel`: `read --handles` 1.67s and `read --block <one>` 1.66s — the
-// same price for one row as for all of them, because `blockReading` is a `find` over
+// same price for one row as for all of them, because `blockReading` was a `find` over
 // `bodyReadings`. Verbs that touch several blocks paid it several times: `remove` of 77 blocks
 // took 508s before it was hand-rewritten to take one reading, which fixed that verb and left the
 // defect.
@@ -211,10 +211,41 @@ const readingsMemo = new WeakMap<object, {
   readonly rows: readonly BlockReading[];
 }>();
 
+// An unresolved mark ref can become bound when a later text insertion supplies its id. Such
+// a record has no stable block/claim relationship yet. Keep the conservative sequence dependency
+// until the next mark version; tombstones mean a known reference never becomes unknown again.
+// ponytail: malformed/non-causal anchor histories use record invalidation; add position scopes if these become a measured editing workload.
+const bodyScopes = (doc: Doc): readonly ReadingScope[] => scopedReading(doc, "cli:body-scopes", ["marks"], () =>
+  doc.markOps.some(op => [op.start.ref, op.end.ref].some(ref => typeof ref === "object" && doc.store.offsetOf(ref) === null))
+    ? ["structure", "marks", "sequence"] : ["structure", "marks"]);
+
+interface BodyLayout { readonly id: PositionId; readonly parent: PositionId | undefined; readonly parentType: string | undefined; readonly ordinal: number }
+
+const bodyLayout = (doc: Doc): readonly BodyLayout[] => scopedReading(doc, "cli:body-layout", bodyScopes(doc), () => {
+  const layout: BodyLayout[] = [];
+  visitBody(doc, (block, span, parentType, ordinal) => {
+    layout.push({ id: block.id, parent: span.parent, parentType, ordinal });
+  });
+  return layout;
+});
+
+const scopedBodyRow = (doc: Doc, layout: BodyLayout): BlockReading | null => {
+  const key = serializePositionId(layout.id);
+  const row = scopedReading(doc, `cli:body-row:${key}`, [`block:${key}`, ...bodyScopes(doc)], () => {
+    const projected = readBlockProjection(doc, layout.id);
+    if (!projected) return null;
+    return rowOfBlock(projected.block, { id: layout.id, markerOffset: 0, markerType: projected.block.blockType,
+      from: 1, to: projected.width, parent: layout.parent }, layout.parentType, layout.ordinal);
+  });
+  if (!row) return null;
+  const offset = doc.store.offsetOf(layout.id)!;
+  return { ...row, markerOffset: offset, from: offset + row.from, to: offset + row.to };
+};
+
 export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
   const cached = readingsMemo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.rows;
-  const rows = computeBodyReadings(doc);
+  const rows = bodyLayout(doc).flatMap(layout => { const row = scopedBodyRow(doc, layout); return row ? [row] : []; });
   readingsMemo.set(doc.store, { markOps: doc.markOps, rows });
   return rows;
 };
@@ -235,9 +266,52 @@ export const siblingsOf = (doc: Doc, row: BlockReading): readonly BlockReading[]
   return bodyReadings(doc).filter((r) => r.parent !== undefined && pidEquals(r.parent, parent));
 };
 
-const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
+const rowOfBlock = (block: BlockNode, span: BlockSpan, parentType: string | undefined, ordinal: number): BlockReading => {
+  const value = inlineText(block);
+  const segments = inlineSegmentsOf(block);
+  // A task item is a list-item CARRYING A `checked` MARK -- there is no distinct block
+  // type to match on, which is why a reading that switched on blockType alone saw a
+  // ticked box as a bullet. Read it exactly as view-dom does (render.ts: `blockType ===
+  // "list-item" ? b.checked : undefined`), so the two surfaces cannot drift apart.
+  //
+  // The box joins the READING PREFIX, never `text`: `text` is what named writes match
+  // against, and a `revise --old` that had to include "[x] " would make task state part
+  // of the prose it is supposed to annotate.
+  const checked = block.blockType === "list-item" ? block.checked : undefined;
+  const box = checked === undefined ? "" : checked ? "[x] " : "[ ] ";
+  const shown = criticText(block);
+  const rendered = block.blockType === "list-item" && parentType === "ordered-list"
+    ? `  ${ordinal}. ${box}${shown}`
+    : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${shown}`);
+  const proposals = proposalsOf(block);
+  return {
+    handle: serializePositionId(block.id),
+    markerId: block.id,
+    blockType: block.blockType,
+    text: value,
+    ...(checked === undefined ? {} : { checked }),
+    ...(proposals.length === 0 ? {} : { proposals }),
+    rendered,
+    // THE ADDRESS IS THE BYLINE (attribution.ts's own first rule): a PositionId's agent
+    // is its author, "a field read that cannot drift". A block's address is its marker,
+    // and `span` is keyed by that marker's own id -- so this was already the answer the
+    // old line fell back to, after spending a whole-document `authorship` scan per block
+    // to arrive at it. Reading one byline is not a question about the document.
+    author: authorOf(block.id),
+    // DERIVED, not recomputed. `textOnly` and the segments answer the same question --
+    // does this block hold a placeholder -- and two independent answers to one question
+    // is how a guard and the arithmetic it guards start disagreeing.
+    textOnly: !segments.some((segment) => segment.object),
+    inlineSegments: segments,
+    markerOffset: span.markerOffset,
+    from: span.from,
+    to: span.to,
+    parent: span.parent,
+  };
+};
+
+const visitBody = (doc: Doc, visit: (block: BlockNode, span: BlockSpan, parentType: string | undefined, ordinal: number) => void): void => {
   const spans = new Map(blockSpans(doc).map((span) => [serializePositionId(span.id), span]));
-  const out: BlockReading[] = [];
 
   const walk = (blocks: readonly ChildNode[], parentType?: string): void => {
     let ordinal = 0;
@@ -258,47 +332,7 @@ const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
         // handle a CLI verb could accept, so named readings omit it. The first real birth txn
         // supplies the addressable empty paragraph in every initialized record.
         if (span !== undefined) {
-          const value = inlineText(block);
-          const segments = inlineSegmentsOf(block);
-          // A task item is a list-item CARRYING A `checked` MARK -- there is no distinct block
-          // type to match on, which is why a reading that switched on blockType alone saw a
-          // ticked box as a bullet. Read it exactly as view-dom does (render.ts: `blockType ===
-          // "list-item" ? b.checked : undefined`), so the two surfaces cannot drift apart.
-          //
-          // The box joins the READING PREFIX, never `text`: `text` is what named writes match
-          // against, and a `revise --old` that had to include "[x] " would make task state part
-          // of the prose it is supposed to annotate.
-          const checked = block.blockType === "list-item" ? block.checked : undefined;
-          const box = checked === undefined ? "" : checked ? "[x] " : "[ ] ";
-          const shown = criticText(block);
-          const rendered = block.blockType === "list-item" && parentType === "ordered-list"
-            ? `  ${ordinal}. ${box}${shown}`
-            : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${shown}`);
-          const proposals = proposalsOf(block);
-          out.push({
-            handle,
-            markerId: block.id,
-            blockType: block.blockType,
-            text: value,
-            ...(checked === undefined ? {} : { checked }),
-            ...(proposals.length === 0 ? {} : { proposals }),
-            rendered,
-            // THE ADDRESS IS THE BYLINE (attribution.ts's own first rule): a PositionId's agent
-            // is its author, "a field read that cannot drift". A block's address is its marker,
-            // and `span` is keyed by that marker's own id -- so this was already the answer the
-            // old line fell back to, after spending a whole-document `authorship` scan per block
-            // to arrive at it. Reading one byline is not a question about the document.
-            author: authorOf(block.id),
-            // DERIVED, not recomputed. `textOnly` and the segments answer the same question --
-            // does this block hold a placeholder -- and two independent answers to one question
-            // is how a guard and the arithmetic it guards start disagreeing.
-            textOnly: !segments.some((segment) => segment.object),
-            inlineSegments: segments,
-            markerOffset: span.markerOffset,
-            from: span.from,
-            to: span.to,
-            parent: span.parent,
-          });
+          visit(block, span, parentType, ordinal);
         }
       }
       walk(block.children, block.blockType);
@@ -306,6 +340,12 @@ const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
   };
 
   walk(project(doc).children);
+};
+
+// The cold oracle bypasses scope memoization while keeping exactly the same row derivation.
+export const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
+  const out: BlockReading[] = [];
+  visitBody(doc, (block, span, parentType, ordinal) => out.push(rowOfBlock(block, span, parentType, ordinal)));
   return out;
 };
 
@@ -316,7 +356,10 @@ export const unlabeledHandle = (handle: string): string =>
 
 export const blockReading = (doc: Doc, handle: string): BlockReading | null => {
   const target = unlabeledHandle(handle);
-  return bodyReadings(doc).find((row) => row.handle === target) ?? null;
+  const cached = readingsMemo.get(doc.store);
+  if (cached?.markOps === doc.markOps) return cached.rows.find(row => row.handle === target) ?? null;
+  const layout = bodyLayout(doc).find(row => serializePositionId(row.id) === target);
+  return layout ? scopedBodyRow(doc, layout) : null;
 };
 
 const annotatedRow = (

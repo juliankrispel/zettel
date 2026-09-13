@@ -5,11 +5,12 @@ import { bodyReadings, renderBody } from "../src/reading.ts";
 
 const P0 = pid("writer", 0);
 const P1 = pid("writer", 10);
-const P2 = pid("writer", 20);
+// The code text spends ids 11..22; the next marker must have its own address.
+const P2 = pid("writer", 30);
 const specimen = doc(
   marker(P0, "paragraph"), text(pid("writer", 1), "alpha"),
   marker(P1, "code"), text(pid("writer", 11), "first\nsecond"),
-  marker(P2, "paragraph"), text(pid("writer", 21), "omega"),
+  marker(P2, "paragraph"), text(pid("writer", 31), "omega"),
 );
 
 test("the reading kernel returns one row per logical block, including multiline code", () => {
