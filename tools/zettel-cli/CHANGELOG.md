@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.137.2 — 2026-09-13
+
+- A document with more than one block reads as more than one block again. The scoped-reading
+  work in 0.135.2 assumed a block's own marker was always the first run offered to it, which is
+  untrue for a record loaded from disk, so every block after the first was dropped from readings
+  — taking the shelf's arrangement groups with it, silently.
+
 ## 0.137.1 — 2026-09-13
 
 - Colophon’s header shows a readable waiting count and an arrow to the first waiting

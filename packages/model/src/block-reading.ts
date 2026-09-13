@@ -1,5 +1,5 @@
 import type { Doc } from "./doc.js";
-import { serializePositionId, type PositionId } from "./ids.js";
+import { pidEquals, serializePositionId, type PositionId } from "./ids.js";
 import type { Run } from "./runs.js";
 import { scopedReading } from "./scoped-reading.js";
 
@@ -12,6 +12,16 @@ export const blockContent = (doc: Doc, id: PositionId) => scopedReading(doc,
     let type: string | null = null;
     let text = "", materialized = "";
     for (const run of doc.store.runsFrom(id)) {
+      // `runsFrom` STARTS AT THE RUN CONTAINING `id`, not necessarily at `id` itself — after a
+      // serialize/load round trip the runs are coalesced differently from an incrementally built
+      // document, so a block's own marker can arrive second, behind the tail of the block before
+      // it. Reading that leading run as "this block does not begin with a marker" dropped the
+      // block entirely and silently: `bodyReadings` returned one row for a two-block document,
+      // which took out the shelf's arrangement groups (7 tests) with no error anywhere.
+      //
+      // So the marker is FOUND rather than assumed: everything before this block's own marker is
+      // somebody else's content and is skipped, and only then does the fold begin.
+      if (type === null && !(run.kind === "marker" && pidEquals(run.id, id))) continue;
       if (!run.deleted && run.kind === "marker") {
         if (type !== null) break;
         type = run.markerType;
