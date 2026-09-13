@@ -72,18 +72,24 @@ test("a record is put away from the pane, comes back, and stays readable through
     await expect(archivedRow).toHaveCount(1);
     await page.screenshot({ path: info.outputPath("archived-open.png") });
 
-    // ⌘P STILL FINDS IT BY NAME, marked, and does not offer it before you type. Asked from a
-    // DIFFERENT record: this is the question "can I get back to the thing I put away", and the
-    // person asking it is by definition no longer standing in it.
-    await page.locator(".zoom-doc-entry", { hasText: "r" }).first().locator(".zoom-doc-row").click();
-    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
-    await page.keyboard.press("ControlOrMeta+p");
-    await expect(page.locator(".zoom-find-row", { hasText: "Half-lives" })).toHaveCount(0);
-    await page.locator(".zoom-find-input").fill("half");
-    const found = page.locator(".zoom-find-row", { hasText: "Half-lives" });
-    await expect(found).toHaveCount(1);
-    await expect(found.locator(".zoom-find-where")).toHaveText("archived");
-    await page.keyboard.press("Escape");
+    // ASK FROM BOTH STANDINGS: the record just put away, then another one. The title is also a
+    // passage in the open record, so a text-only locator counts two legitimate answers as a
+    // failure. This claim is about the RECORD; its H1 remains independently findable too.
+    for (const standing of ["halves", "r"]) {
+      if (standing === "r") {
+        await page.locator('.zoom-doc-entry:not(.zoom-doc-entry-archived) .zoom-doc-row', { hasText: /^r$/ }).click();
+        await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
+      }
+      await page.keyboard.press("ControlOrMeta+p");
+      const found = page.locator('.zoom-find-row[data-kind="record"]', { hasText: "Half-lives" });
+      await expect(found).toHaveCount(0);
+      await page.locator(".zoom-find-input").fill("half");
+      await expect(found).toHaveCount(1);
+      await expect(found.locator(".zoom-find-where")).toHaveText("archived");
+      await expect(page.locator('.zoom-find-row[data-kind="passage"]', { hasText: "Half-lives" }))
+        .toHaveCount(standing === "halves" ? 1 : 0);
+      await page.keyboard.press("Escape");
+    }
 
     // ARCHIVING IS ABOUT ATTENTION: the record reads and writes exactly as before.
     await archivedRow.locator(".zoom-doc-row").click();
