@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.135.0 — 2026-09-13
+
+- The desktop View menu has Larger Text (⌘+, also ⌘=), Smaller Text (⌘−), and Actual Size
+  (⌘0). Page size follows the fixed 75%, 85%, 100%, 115%, 125%, 150%, 175%, 200% ladder and
+  stops at either end. The device remembers it across launches and applies it to all windows;
+  records, the shelf, sync, and the browser build carry none of this preference.
+
 ## 0.134.0 — 2026-09-13
 
 - Renaming a record is in the record's own menu, beside Archive, instead of only in the menu bar.

@@ -13,7 +13,7 @@ pub fn home(real: PathBuf) -> Result<PathBuf> {
     Ok(real)
 }
 
-fn config_dir(cfg: &Config) -> PathBuf {
+pub fn config_dir(cfg: &Config) -> PathBuf {
     PathBuf::from(&cfg.baseline["HOME"]).join(".config/zettel")
 }
 
