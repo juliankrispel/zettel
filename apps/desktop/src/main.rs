@@ -485,7 +485,7 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
                 let script = if safe_to_resume {
                     "document.body.inert = false;".to_string()
                 } else {
-                    "(() => { document.body.inert = true;                       dispatchEvent(new CustomEvent('colophon:frozen', { detail: {                       reason: 'This record\u2019s folder moved and its page is out of date.',                       remedy: 'Open Library from the Colophon menu to continue.' } })); })()"
+                    "(() => { document.body.inert = true;                       dispatchEvent(new CustomEvent('colophon:frozen', { detail: {                       reason: 'This record’s folder moved and its page is out of date.',                       remedy: 'Open Library from the Colophon menu to continue.' } })); })()"
                         .to_string()
                 };
                 let _ = win.eval(script);
