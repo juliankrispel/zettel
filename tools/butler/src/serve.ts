@@ -613,6 +613,16 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return made;
   };
 
+  // UI readers can leave archives dormant. Keep their identities in the index for links, but
+  // only replay their histories when somebody opens Archived or includes them in a search.
+  const sweepDocs = (shelf: Shelf, url: URL) => {
+    if (url.searchParams.get("archived") !== "0") return shelf.docs;
+    const roots = heldRoot === null ? cachedRoots : [...cachedRoots, heldRoot];
+    const away = new Set(opts.arrangement?.(roots, shelf).archives
+      ?.filter((claim) => claim.archived).map((claim) => claim.name));
+    return shelf.docs.filter((doc) => !away.has(doc.name));
+  };
+
   const shelfReading = (shelf: Shelf): {
     readonly signature: string;
     json(titles?: ReadonlyMap<string, RecordTitle>): string;
@@ -1226,7 +1236,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // cannot appear in those two and be silently missing here -- a row `GET /` draws would
       // otherwise never get a state line.
       const shelf = refreshed();
-      const paths = shelf.docs.map((doc) => doc.path);
+      const docs = sweepDocs(shelf, url);
+      const paths = docs.map((doc) => doc.path);
       // NOT `await`. THE ROUTER IS SYNCHRONOUS -- the try/catch in `createServer`, below, wraps a
       // call to `route(req, res)` and never awaits it, so an `async route` would return a promise
       // into a `void` context and its rejections would escape that catch entirely. The
@@ -1234,7 +1245,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // the failure arm answering rather than throwing. Same shape here, for the same reason.
       void stateSweeper.conversationsFor(paths, viewer).then(
         (swept) => {
-          const states: ShelfRecordState[] = shelf.docs.map((doc) => {
+          const states: ShelfRecordState[] = docs.map((doc) => {
             const conversation = swept.get(doc.path) ?? { unknown: "this record was not in the sweep's answer" };
             // PRESENCE IS READ FROM RECORDS ALREADY SERVED, NEVER `recordFor(dir)`. That function
             // CREATES a served record -- a watcher, an event log, a seat book -- so asking it
@@ -1277,8 +1288,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // the page a person is handed. `prefersHtml` requires an EXPLICIT `text/html`, so a bare
       // wildcard -- every fetch() and curl, the editor page here included -- still gets JSON.
       if (prefersHtml(req.headers.accept)) {
-        // The same trio the JSON answers below (name/seat/active) — computed once, so the page and
-        // the list it fetches for its redirect can never disagree about what is on this server.
+        // This fresh snapshot is sufficient to reopen the last document without a title sweep.
         const entries = refreshed().docs.map((doc) => ({
           name: doc.name,
           seat: seatFor === undefined ? null : seatFor(doc.path),
@@ -1292,7 +1302,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // callers omit this flag and still receive a fresh disk listing.
       const shelf = url.searchParams.get("cached") === "1" ? currentShelf() : refreshed();
       const reading = shelfReading(shelf);
-      const signature = reading.signature;
+      const paths = sweepDocs(shelf, url).map((doc) => doc.path);
+      const signature = reading.signature + JSON.stringify(paths);
       const validators = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim()) ?? [];
       if (shelfResponse?.signature === signature
         && (validators.includes("*") || validators.includes(shelfResponse.etag))) {
@@ -1304,7 +1315,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         shelfResponse = remember ? { signature, etag } : null;
         sendJson(res, 200, body, { etag });
       };
-      void stateSweeper.titlesFor(shelf.docs.map((doc) => doc.path)).then(
+      void stateSweeper.titlesFor(paths, shelf.docs.map((doc) => doc.path)).then(
         (titles) => answer(reading.json(titles)),
         () => answer(reading.json(), false),
       ).catch(() => {});

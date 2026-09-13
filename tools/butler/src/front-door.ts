@@ -233,9 +233,8 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
         `      <li><a class="record" href="${recordHref(e.name, e.seat)}">${escapeHtml(e.name)}</a></li>`,
       ).join("\n") + "\n    </ul>";
 
-  // The populated-door script fetches `/` as JSON rather than reading the embedded list above —
-  // spec § 3's shape: the page never depends on the script having run, and the script reads the
-  // server's current answer, not the page's snapshot.
+  // Choosing a record needs only this fresh name/seat/activity snapshot. The JSON index also
+  // computes titles by replaying records; never put that library-wide work before opening one.
   const script = entries.length === 0 ? `<script>
 (() => {
   window.dispatchEvent(new Event("colophon:ready"));
@@ -284,16 +283,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
     document.getElementById("door-status").textContent = message;
     window.dispatchEvent(new CustomEvent("colophon:load-error", { detail: { message } }));
   };
-  let entries;
-  try {
-    const res = await fetch("/", { headers: { accept: "application/json" } });
-    if (!res.ok) throw new Error("Your documents could not be loaded (HTTP " + res.status + ").");
-    entries = await res.json();
-  } catch (error) { failed(error instanceof Error ? error.message : "Your documents could not be loaded."); return; }
-  if (!Array.isArray(entries) || entries.length === 0) {
-    failed("No documents were found. Reload to start a new document.");
-    return;
-  }
+  const entries = ${JSON.stringify(entries).replace(/</g, "\\u003c")};
   const byActive = [...entries].sort((a, b) =>
     String(b.active ?? "").localeCompare(String(a.active ?? "")) || String(a.name).localeCompare(String(b.name)));
   const chosen = entries.find((e) => e.name === last) ?? byActive[0];

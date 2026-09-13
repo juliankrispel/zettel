@@ -22,7 +22,7 @@ export interface StateSweeper {
    */
   conversationsFor(paths: readonly string[], viewer: string): Promise<ReadonlyMap<string, RecordState>>;
   /** Document titles, re-derived in the child only when that record's landed state changes. */
-  titlesFor(paths: readonly string[]): Promise<ReadonlyMap<string, RecordTitle>>;
+  titlesFor(paths: readonly string[], onShelf?: readonly string[]): Promise<ReadonlyMap<string, RecordTitle>>;
   /**
    * The pid currently sweeping, or null if nothing has been asked yet.
    *
@@ -145,6 +145,7 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
     conversationsFor: (paths, viewer) =>
       new Promise((resolve, reject) => {
         if (closed) return void reject(new Error("this state sweeper is closed"));
+        if (paths.length === 0) return void resolve(new Map());
         const id = nextId++;
         const request: StateRequest = { id, paths, viewer };
         pending.set(id, { kind: "states", paths, resolve, reject });
@@ -159,7 +160,7 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
           reject(new Error(`the state sweeper could not be reached: ${err.message}`));
         });
       }),
-    titlesFor: async (paths) => {
+    titlesFor: async (paths, shelfPaths = paths) => {
       if (closed) throw new Error("this state sweeper is closed");
       const states = new Map<string, number | null>();
       const changed: string[] = [];
@@ -194,7 +195,8 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
         }
       }
 
-      const onShelf = new Set(paths);
+      // A scoped read skips archives; it does not remove them from the library or its cache.
+      const onShelf = new Set(shelfPaths);
       for (const path of titles.keys()) if (!onShelf.has(path)) titles.delete(path);
       const answer = new Map<string, RecordTitle>();
       for (const path of paths) {

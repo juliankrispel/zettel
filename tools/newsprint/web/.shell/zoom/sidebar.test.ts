@@ -23,7 +23,7 @@ const setup = (over: Record<string, unknown> = {}) => {
   // this file rendered zero document rows without a single assertion catching it.
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify([{ name: "margin", path: "/r/margin.zettel", root: "/r" }]), { status: 200 });
+    if (new URL(url).pathname === "/") return new Response(JSON.stringify([{ name: "margin", path: "/r/margin.zettel", root: "/r" }]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch;
   const opened: string[] = [];
@@ -186,7 +186,7 @@ test("adopts the page's existing theme-control-host rather than creating a secon
   document.body.innerHTML = `<button id="t"></button><aside id="s"></aside><div id="theme-control-host"></div>`;
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
+    if (new URL(url).pathname === "/") return new Response(JSON.stringify([]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch;
   const bar = mountSidebar({
@@ -266,7 +266,7 @@ test("named birth refuses paths and shelf collisions, while empty Enter chooses 
       return new Response(JSON.stringify({ name }), { status: 201 });
     }
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify(names.map(name => ({ name, path: `/r/${name}.zettel`, root: "/r" }))));
+    if (new URL(url).pathname === "/") return new Response(JSON.stringify(names.map(name => ({ name, path: `/r/${name}.zettel`, root: "/r" }))));
     return new Response(JSON.stringify({ states: [], archived: [] }));
   });
   const { bar, host, opened } = setup({ fetch: net });
@@ -300,7 +300,7 @@ test("named birth refuses paths and shelf collisions, while empty Enter chooses 
 
 test("a renamed page selects the fresh shelf row without retaining the old name", async () => {
   const net = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(
-    String(input).endsWith("/") ? [{ name: "insulin-study", path: "/held/insulin-study.zettel", root: "/held" }] : { states: [] },
+    new URL(String(input)).pathname === "/" ? [{ name: "insulin-study", path: "/held/insulin-study.zettel", root: "/held" }] : { states: [] },
   ))) as unknown as typeof fetch;
   const { bar, host } = setup({ fetch: net });
   bar.setRecord("insulin-study");
@@ -363,6 +363,8 @@ test("the archived record is findable from inside itself and from another record
     const field = sheet.querySelector<HTMLInputElement>(".zoom-find-input")!;
     field.value = "half";
     field.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(sheet.querySelectorAll('.zoom-find-row[data-kind="record"]')).toHaveLength(0);
+    sheet.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
     // The title is also a passage while reading this record. Counting every kind made the
     // archive scene report two matches as a failure; moving to another record hid that mistake.
     const matches = [...sheet.querySelectorAll<HTMLElement>(".zoom-find-row")];
@@ -408,4 +410,26 @@ test("a destroyed pane leaves its key behind with it", () => {
   document.dispatchEvent(after);
   expect(after.defaultPrevented).toBe(false);
   expect(bar.isOpen()).toBe(before);
+});
+
+test("startup does not load archives, even with an old expanded preference; opening Archived does", async () => {
+  localStorage.setItem('newsprint:archived-open', 'open');
+  const asked: URL[] = [];
+  const net = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input)); asked.push(url);
+    if (url.pathname === '/') return new Response(JSON.stringify([
+      { name: 'active', title: 'Active', path: '/r/active.zettel', root: '/r' },
+      { name: 'old', ...(url.searchParams.get('archived') === '0' ? {} : {title: 'Old notes'}), path: '/r/old.zettel', root: '/r' },
+    ]));
+    if (url.pathname === '/.shelf/arrangement') return new Response(JSON.stringify({ groups: [], unreadable: [], archives: [{ name: 'old', archived: true, at: '2026-09-13' }] }));
+    return new Response(JSON.stringify({ states: [] }));
+  }) as typeof fetch;
+  const { host } = setup({ fetch: net });
+  await flush();
+  expect(asked.filter(url => url.pathname !== '/.shelf/arrangement').every(url => url.searchParams.get('archived') === '0')).toBe(true);
+  const toggle = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Archived'))!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  toggle.click();
+  await vi.waitFor(() => expect(host.textContent).toContain('Old notes'));
+  expect(asked.some(url => url.pathname === '/' && !url.searchParams.has('archived'))).toBe(true);
 });

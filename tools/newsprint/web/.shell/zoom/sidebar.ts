@@ -14,7 +14,7 @@
 //
 import { documentRows, renderDocuments, type DocumentRow } from "./documents-view.ts";
 import { renderOutline } from "./outline-view.ts";
-import { readArchivedOpen, readSidebarOpen, writeArchivedOpen, writeSidebarOpen } from "./sidebar-state.ts";
+import { readSidebarOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
 import { fetchArrangement, fetchDocuments, type ArchivedRecord } from "../../documents.ts";
 import type { Doc } from "@zettel/model";
@@ -36,6 +36,7 @@ export interface Sidebar {
    * few hundred milliseconds staler than the pane behind the sheet.
    */
   rows(): readonly DocumentRow[];
+  loadArchives(): Promise<void>;
   /** The shelf names of records somebody has put away — what the finder marks and de-lists. */
   archived(): ReadonlySet<string>;
   /** Ask for a record name — the pane's own door, so ⌘P spends it rather than copying it. */
@@ -75,7 +76,10 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   let open = readSidebarOpen(win.localStorage, win.innerWidth);
   let rows: readonly DocumentRow[] = [];
   let archived: readonly ArchivedRecord[] = [];
-  let archivedOpen = readArchivedOpen(win.localStorage);
+  // Archive browsing is an explicit act in this page, never inherited startup work.
+  let archivedOpen = false;
+  let archivesRequested = false;
+  let archiveError: string | undefined;
   let record: string | null = null;
   // THE APP'S OWN CONVENTION, NOT A GUESS. index.html and main.ts both dereference `#editor` by
   // this fixed id (main.ts:29); it is the one editor host this page ever mounts. `setEditor`
@@ -211,8 +215,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     open: archivedOpen,
     onToggle: () => {
       archivedOpen = !archivedOpen;
-      writeArchivedOpen(win.localStorage, archivedOpen);
       paintRows();
+      if (archivedOpen) void loadArchives().catch(() => {});
     },
   });
 
@@ -257,26 +261,43 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       archiveView(),
       createRecord,
     );
+    if (archiveError !== undefined) {
+      const status = win.document.createElement("p");
+      status.setAttribute("role", "status");
+      status.textContent = archiveError;
+      body.append(status);
+    }
   };
 
-  const paintDocuments = async (): Promise<void> => {
+  let paintGeneration = 0;
+  const paintDocuments = async (): Promise<string | undefined> => {
+    const generation = ++paintGeneration;
     // BOTH FETCHES TOLERATE FAILURE. `fetchDocuments`/`fetchShelfState` never throw -- each
     // returns an `error` field instead -- and this renders whatever list came back, empty or
     // not, and never the sentence. A rejected poll must not take the pane's render down with it.
     const [docsAnswer, statesAnswer, arrangement] = await Promise.all([
-      fetchDocuments(origin, doFetch),
-      fetchShelfState(origin, seat, doFetch),
+      fetchDocuments(origin, doFetch, archivesRequested),
+      fetchShelfState(origin, seat, doFetch, false),
       fetchArrangement(origin, doFetch),
     ]);
-    if (destroyed) return;
+    if (destroyed || generation !== paintGeneration) return;
     rows = documentRows(docsAnswer.docs, statesAnswer.states, record);
     archived = arrangement.archived;
     paintRows();
+    return docsAnswer.error;
+  };
+
+  const loadArchives = async (): Promise<void> => {
+    archivesRequested = true;
+    archiveError = await paintDocuments();
+    if (!destroyed) paintRows();
+    if (archiveError !== undefined) throw new Error(archiveError);
   };
 
   void paintDocuments();
 
   return {
+    loadArchives,
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
     setArchived: (name, next) => { void askArchive(name, next); },

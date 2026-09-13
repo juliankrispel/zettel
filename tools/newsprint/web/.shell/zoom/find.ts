@@ -29,6 +29,7 @@ export interface QuickFindOptions {
   /** Read fresh on every keystroke: a record can land, or a turn arrive, while the sheet is open. */
   readonly candidates: () => readonly FindCandidate[];
   readonly go: (row: FindRow) => void;
+  readonly loadArchives?: () => Promise<void>;
   readonly win: Window;
 }
 
@@ -63,7 +64,14 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
     foot.append(span);
   }
 
-  sheet.append(fieldRow, list, foot);
+  const archiveLabel = el("label", "zoom-find-archives");
+  const archiveToggle = el("input", "");
+  archiveToggle.type = "checkbox";
+  archiveLabel.append(archiveToggle, doc.createTextNode(" Include archived"));
+  const archiveStatus = el("span", "zoom-find-hint");
+  archiveStatus.setAttribute("role", "status");
+  archiveLabel.append(archiveStatus);
+  sheet.append(fieldRow, archiveLabel, list, foot);
   host.append(sheet);
   host.hidden = true;
 
@@ -124,7 +132,7 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   };
 
   const refresh = (): void => {
-    rows = findRows(field.value, opts.candidates());
+    rows = findRows(field.value, opts.candidates().filter((row) => archiveToggle.checked || row.archived !== true), 12, archiveToggle.checked);
     at = 0;
     const reached = recordsReached(rows);
     count.textContent = rows.length === 0
@@ -132,6 +140,19 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
       : `${rows.length} in ${reached} ${reached === 1 ? "record" : "records"}`;
     paint();
   };
+
+  archiveToggle.addEventListener("change", async () => {
+    refresh();
+    if (!archiveToggle.checked || opts.loadArchives === undefined) return;
+    archiveStatus.textContent = " · Loading…";
+    try {
+      await opts.loadArchives();
+      archiveStatus.textContent = "";
+    } catch {
+      archiveStatus.textContent = " · Could not load archives. Try again.";
+    }
+    if (!host.hidden) refresh();
+  });
 
   const restore = (): void => {
     const { element, range } = returnTo;
@@ -170,6 +191,7 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
       range: selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null,
     };
     host.hidden = false;
+    archiveToggle.checked = false;
     field.value = "";
     refresh();
     field.focus();
@@ -198,7 +220,7 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
       (list.children[at] as HTMLElement | undefined)?.scrollIntoView?.({ block: "nearest" });
       return;
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && event.target !== archiveToggle) {
       event.preventDefault();
       choose();
     }

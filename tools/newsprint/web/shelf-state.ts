@@ -66,6 +66,7 @@ export const fetchShelfState = async (
   origin: string,
   viewer: string,
   doFetch: typeof fetch = fetch,
+  includeArchived = true,
 ): Promise<{ states: readonly ShelfState[]; error?: string }> => {
   const refuse = (error: string) => ({ states: [], error: `${error} ${UNKNOWN}` });
   let url: string;
@@ -74,6 +75,7 @@ export const fetchShelfState = async (
     // THE VIEWER IS THE QUESTION, and the server refuses without it. Encoded, because a seat
     // carries a slash (`cc/gloss-review`) and an unencoded one would name a different path.
     built.searchParams.set("as", viewer);
+    if (!includeArchived) built.searchParams.set("archived", "0");
     url = built.toString();
   } catch {
     return refuse(`Cannot work out a shelf-state URL from ${JSON.stringify(origin)}.`);

@@ -640,7 +640,8 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
             Some(host) => {
                 let mut url = host.origin.join("/.shelf/state").unwrap();
                 url.query_pairs_mut()
-                    .append_pair("as", host.identity.seat.as_deref().unwrap());
+                    .append_pair("as", host.identity.seat.as_deref().unwrap())
+                    .append_pair("archived", "0");
                 let result = async {
                     let response = http
                         .get(url)

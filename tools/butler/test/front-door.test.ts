@@ -284,3 +284,26 @@ test("launch mark uses the shared silhouette and only animates on the first door
   assert.equal(visit().colorScheme, "dark", "the mark follows the reader's theme");
   assert.match(html, /@media \(prefers-reduced-motion: no-preference\)/);
 });
+
+test("opening the last record never waits for the title index, with safe embedded names", async () => {
+  const name = 'old/</script><script>oops</script>';
+  const entries = [
+    { name, seat: 'agent/test', active: '2020-01-01' },
+    { name: 'newest', seat: 'julian', active: '2026-09-13' },
+  ];
+  const html = frontDoorPage(entries);
+  assert.equal(html.includes('<script>oops</script>'), false);
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)![1]!;
+  for (const last of [name, 'deleted']) {
+    let destination = '';
+    await runInNewContext(script, {
+      window: { dispatchEvent() {} },
+      CustomEvent: class {},
+      localStorage: { getItem: () => last },
+      location: { replace: (url: string) => { destination = url; } },
+      fetch: () => { assert.fail('startup must not request the title index'); },
+    });
+    const chosen = last === name ? entries[0]! : entries[1]!;
+    assert.equal(destination, '/' + chosen.name.split('/').map(encodeURIComponent).join('/') + '/zoom/?as=' + encodeURIComponent(chosen.seat));
+  }
+});

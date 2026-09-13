@@ -54,11 +54,11 @@ export type IndexRead =
   | { readonly kind: "unchanged"; readonly etag: string | null }
   | { readonly kind: "failed"; readonly error: string };
 
-export const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | null): Promise<IndexRead> => {
+export const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | null, includeArchived = true): Promise<IndexRead> => {
   const unknown = "The document list is unknown, not empty.";
   let response: Response;
   try {
-    response = await doFetch(new URL("/", origin), etag === null ? undefined : {
+    response = await doFetch(new URL(includeArchived ? "/" : "/?archived=0", origin), etag === null ? undefined : {
       headers: { "If-None-Match": etag },
     });
   } catch (err) {

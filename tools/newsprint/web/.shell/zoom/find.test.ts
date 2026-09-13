@@ -158,3 +158,27 @@ test("Staff is a destination in the finder, and its row says it is a page", () =
   expect(went).toEqual(["staff"]);
   find.destroy();
 });
+
+test("archive titles are loaded only on explicit inclusion, with the current query kept", async () => {
+  let title = 'old-name';
+  let release!: () => void;
+  const load = vi.fn(async () => { await new Promise<void>(r => { release = r; }); title = 'Old notes'; });
+  const find = mountQuickFind({ host, win: window, go: () => {}, loadArchives: load,
+    candidates: () => [...candidates, { kind: 'record', key: 'old', text: title, where: 'archived', here: false, archived: true }],
+  });
+  find.open();
+  const field = host.querySelector<HTMLInputElement>('.zoom-find-input')!;
+  field.value = 'old'; field.dispatchEvent(new Event('input'));
+  expect(load).not.toHaveBeenCalled();
+  expect(host.querySelectorAll('.zoom-find-row')).toHaveLength(0);
+  host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain('Loading…');
+  release();
+  await vi.waitFor(() => expect(host.textContent).toContain('Old notes'));
+  expect(field.value).toBe('old');
+  find.close(); find.open();
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+  expect(load).toHaveBeenCalledTimes(1);
+  find.destroy();
+});

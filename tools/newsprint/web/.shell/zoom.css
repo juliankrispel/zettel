@@ -2212,3 +2212,12 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 .colophon-frozen p { margin: 0; }
 .colophon-frozen-reason { color: var(--ink); }
 .colophon-frozen-remedy { color: var(--ink-muted); }
+
+.zoom-find-archives {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .6rem 1rem;
+  font: inherit;
+  font-size: .85em;
+}

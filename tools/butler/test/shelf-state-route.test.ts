@@ -241,3 +241,29 @@ test("the state sweeper is closed when the server closes", async () => {
     await stop().catch(() => {});
   }
 });
+
+test("archives stay unreplayed until included, and archive changes invalidate the scoped index", async () => {
+  const root = bootRoot('finished');
+  let archived = true;
+  const before = sweeperPids();
+  const { base, stop } = await serving(root, {
+    arrangement: () => ({ groups: [], unreadable: [], archives: [{
+      root, name: 'finished', record: 'finished.zettel', archived, at: '2026-09-13T00:00:00.000Z', history: [],
+    }] }),
+  });
+  try {
+    const index = await fetch(base + '/?archived=0');
+    assert.deepEqual((await index.json()).map((row: { name: string }) => row.name), ['finished'], 'identities remain available for record links');
+    const state = await fetch(base + '/.shelf/state?as=julian&archived=0');
+    assert.deepEqual(await state.json(), { states: [] });
+    assert.deepEqual(sweeperPids(), before, 'neither request may start a replay worker for archived records');
+    const same = await fetch(base + '/?archived=0', { headers: { 'if-none-match': index.headers.get('etag')! } });
+    assert.equal(same.status, 304);
+    archived = false;
+    const unarchived = await fetch(base + '/?archived=0', { headers: { 'if-none-match': index.headers.get('etag')! } });
+    assert.equal(unarchived.status, 200, 'unarchiving must trigger a sweep even when the target record has not changed');
+    archived = true;
+    const all = await fetch(base + '/.shelf/state?as=julian');
+    assert.deepEqual((await all.json()).states.map((row: { record: string }) => row.record), ['finished'], 'explicit full-library callers retain their reach');
+  } finally { await stop(); }
+});

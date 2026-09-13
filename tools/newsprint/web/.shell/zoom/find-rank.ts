@@ -90,11 +90,11 @@ const wordStart = (text: string, at: number): boolean =>
  * the sidebar's list, and the reason direction A is a subset of this one rather than a throwaway:
  * ⌘P with nothing typed shows what ⌘P has always shown, and typing adds the other three kinds.
  */
-export const findRows = (query: string, candidates: readonly FindCandidate[], limit = 12): readonly FindRow[] => {
+export const findRows = (query: string, candidates: readonly FindCandidate[], limit = 12, includeArchived = false): readonly FindRow[] => {
   const needle = query.trim().toLowerCase();
   if (needle === "") {
     return candidates
-      .filter((row) => row.kind === "record" && row.archived !== true)
+      .filter((row) => row.kind === "record" && (includeArchived || row.archived !== true))
       .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       .slice(0, limit)

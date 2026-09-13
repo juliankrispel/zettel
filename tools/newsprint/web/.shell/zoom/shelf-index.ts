@@ -43,7 +43,7 @@ export const mountShelfIndex = (opts: ShelfIndexOptions): ShelfMount => {
   const refresh = (): Promise<void> => {
     if (reading !== null) return reading;
     const started = invalidations;
-    reading = fetchIndex(opts.origin, doFetch, etag).then((read) => {
+    reading = fetchIndex(opts.origin, doFetch, etag, false).then((read) => {
       if (destroyed) return;
       if (read.kind === "unchanged") { etag = read.etag ?? etag; return; }
       if (read.kind === "changed") { etag = read.etag; publish(read.index); return; }

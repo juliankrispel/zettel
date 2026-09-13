@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.5 — 2026-09-13
+
+- Colophon reopens the last document directly from the startup page's record snapshot, removing
+  the cold title sweep from the loading path. The sidebar, link index and desktop status poll
+  skip archived histories; Archived starts collapsed and loads titles when opened. Quick Find
+  has an explicit “Include archived” control, with loading feedback and the search kept in place.
+
 ## 0.136.4 — 2026-09-13
 
 - Colophon's launch drawing now clears in step with finding the last record, receiving its

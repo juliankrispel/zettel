@@ -202,10 +202,11 @@ export const withZoomPage = (
 
   // ⌘P. Mounted here with the rest of the page's chrome because everything it offers is already
   // held here: the sidebar's rows, the open record's client, and the editor host this closure
-  // rebinds on every record swap. It fetches nothing of its own.
+  // rebinds on every record swap. Including archives asks the sidebar to load their titles.
   const quickFind = mountQuickFind({
     host: pageDoc.getElementById("zoom-find")!,
     win,
+    loadArchives: () => sidebar.loadArchives(),
     candidates: () => findCandidates({
       documents: sidebar.rows(),
       archived: sidebar.archived(),

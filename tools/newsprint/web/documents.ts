@@ -176,10 +176,11 @@ const rootFor = (path: string, roots: readonly string[]): string => {
 export const fetchDocuments = async (
   origin: string,
   doFetch: typeof fetch = fetch,
+  includeArchived = true,
 ): Promise<DocumentsAnswer> => {
   let url: string;
   try {
-    url = new URL("/", origin).toString();
+    url = new URL(includeArchived ? "/" : "/?archived=0", origin).toString();
   } catch {
     // Refused BEFORE any request. A URL that cannot be built is not a network failure, and
     // reporting it as one would send the reader to look at a server that was never asked.

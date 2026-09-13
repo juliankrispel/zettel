@@ -20,8 +20,8 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     let mode = 'normal';
     await context.route(origin + '/**', async route => {
       const req = route.request();
-      if (new URL(req.url()).pathname.includes('/zoom/')) return route.fulfill({ contentType: 'text/html', body: reading });
-      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: frontDoorPage(mode === 'empty' ? [] : entries, 'julian') });
+      if (new URL(req.url()).pathname.includes('/zoom/')) { await pause(350); return route.fulfill({ contentType: 'text/html', body: reading }); }
+      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: frontDoorPage(mode === 'empty' ? [] : mode === 'failure' ? [{ ...entries[0], seat: null }] : entries, 'julian') });
       await pause(350);
       return route.fulfill({ status: mode === 'failure' ? 503 : 200, contentType: 'application/json', body: JSON.stringify(entries) });
     });
@@ -85,7 +85,7 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     await page.evaluate(()=>sessionStorage.clear());
     await page.goto(origin);
     await cover.getByRole('button',{name:'Try again'}).waitFor();
-    assert.match(await cover.locator('.message').textContent(),/HTTP 503/);
+    assert.match(await cover.locator('.message').textContent(),/seat/i);
     assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).visibility),'hidden');
     mode='normal';
     await cover.getByRole('button',{name:'Try again'}).click();

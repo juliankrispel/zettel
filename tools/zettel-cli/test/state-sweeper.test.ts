@@ -305,3 +305,18 @@ test("a reply with a non-integer replays count is ignored, not added", async () 
   assert.equal(sweeper.replays(), 0, "the malformed count contributed nothing, not NaN");
   sweeper.close();
 });
+
+test("a scoped title read retains already loaded archives without replaying them", async () => {
+  const root = scratch();
+  const active = recordWith(join(root, 'active.zettel'), {});
+  const archived = recordWith(join(root, 'archived.zettel'), {});
+  const all = [active, archived];
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.titlesFor(all);
+    const before = sweeper.replays();
+    await sweeper.titlesFor([active], all);
+    await sweeper.titlesFor(all);
+    assert.equal(sweeper.replays(), before, 'active-only polling must not evict archived titles');
+  } finally { sweeper.close(); rmSync(root, { recursive: true, force: true }); }
+});

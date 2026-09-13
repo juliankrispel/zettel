@@ -61,7 +61,7 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number; rea
   // (shelf-state.ts) expects the opposite, an envelope object with a `states` array.
   const net = opts.net ?? (vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
+    if (new URL(url).pathname === "/") return new Response(JSON.stringify([]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch);
   vi.stubGlobal("fetch", net);
@@ -134,7 +134,7 @@ test("the sidebar hands the record to the in-page navigator", async () => {
   const openRecord = vi.fn();
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) {
+    if (new URL(url).pathname === "/") {
       return new Response(JSON.stringify([
         { name: "notes/needs encoding", path: "/r/x.zettel", root: "/r" },
       ]), { status: 200 });
@@ -169,7 +169,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
+    if (new URL(url).pathname === "/") return new Response(JSON.stringify([]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch;
   vi.stubGlobal("fetch", net);
@@ -275,7 +275,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }]), { status: 200 });
+    if (new URL(url).pathname === "/") return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch);
 
