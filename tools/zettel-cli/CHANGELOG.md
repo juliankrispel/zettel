@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.137.2 — 2026-09-13
+
+- Colophon’s selection toolbar uses a comment icon to start a conversation and no longer
+  offers Suggest. Suggestions from agents can still be reviewed, accepted, or rejected.
+
 ## 0.137.1 — 2026-09-13
 
 - Colophon’s header shows a readable waiting count and an arrow to the first waiting

@@ -182,9 +182,6 @@ const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconB
 };
 
 interface ToolbarProps extends ToolbarState {
-  /** A page may supply its own record actions and pending-action field. */
-  readonly children?: ComponentChildren;
-  readonly actionsOnly?: boolean;
   readonly features: SurfaceFeatures;
   readonly active: ReturnType<Editor["activeMarks"]>;
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
@@ -261,10 +258,10 @@ export const FloatingToolbar = (props: ToolbarProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!props.open || props.linkOpen || props.actionsOnly) {
+    if (!props.open || props.linkOpen) {
       rootRef.current?.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
     }
-  }, [props.open, props.linkOpen, props.actionsOnly]);
+  }, [props.open, props.linkOpen]);
   const styleLabel = ({ heading: "Heading 1", "heading-2": "Heading 2", "heading-3": "Heading 3",
     code: "Code block", "list-item": "List", "task-list-item": "Todo list", blockquote: "Quote", details: "Collapsed" } as Record<string, string>)[String(props.active.blockType)] ?? "Paragraph";
 
@@ -302,7 +299,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
           <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
         </div>
       ) : (
-        <div className="floating-toolbar-buttons" hidden={props.actionsOnly}>
+        <div className="floating-toolbar-buttons">
           {props.features.blocks.size > 0 ? (
             <ToolbarMenu label="Paragraph style" caption={styleLabel}>
               <IconButton label="Paragraph" pressed={props.active.blockType === undefined} shortcut="paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
@@ -357,7 +354,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
               ) : null}
             </ToolbarMenu>
           ) : null}
-          {props.features.comment && props.children === undefined ? (
+          {props.features.comment ? (
             <IconButton
               label="Comment on selection"
               shortcut="comment"
@@ -366,8 +363,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
           ) : null}
         </div>
       )}
-      {props.children}
-      {!props.actionsOnly && !props.linkPreview && props.linkOpen ? (
+      {!props.linkPreview && props.linkOpen ? (
         <form
           className="floating-link-form"
           aria-label="Edit link"

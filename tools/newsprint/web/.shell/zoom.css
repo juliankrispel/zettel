@@ -472,22 +472,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   z-index: 40;
   max-width: calc(100vw - 1rem);
 }
-.zoom-float[hidden],
-.zoom-float .floating-toolbar-buttons[hidden] { display: none; }
-.zoom-float-actions { display: flex; align-items: center; gap: 10px; }
-.zoom-float-actions:has(.zoom-float-wording:not([hidden])) { flex-direction: column; align-items: stretch; }
-.zoom-float-actions button {
-  background: none;
-  border: 0;
-  padding: 4px;
-  cursor: pointer;
-  font: 12.5px/16px var(--font-talk);
-}
-.zoom-float-actions button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-.zoom-float-rule { width: 1px; height: 14px; flex-shrink: 0; background: var(--hairline); }
-
-/* Ask names an act on the record, and wears identity for it. */
-.zoom-float .zoom-float-ask { color: var(--identity); }
+.zoom-float[hidden] { display: none; }
 
 /* ---- The mark is a ground (passage-door design §3B) ---- */
 
@@ -1716,20 +1701,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   transition: background-color var(--tint) var(--ease);
 }
 
-/* Suggested wording (1KJ-0 / 1RW-0): an in-float draft, then a decision on the spine. */
-.zoom-float .zoom-float-suggest { color: var(--identity); }
-.zoom-float-wording {
-  width: min(320px, calc(100vw - 48px));
-  box-sizing: border-box;
-  padding: 7px 11px;
-  resize: vertical;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  background: var(--paper-soft);
-  color: var(--ink);
-  font: 15px/150% var(--font-document);
-}
-.zoom-float-wording:focus-visible,
+/* Suggestions from collaborators remain reviewable in their conversations. */
 .zoom-decision button:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
@@ -2322,8 +2294,3 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 }
 
 html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
-
-.zoom-float-actions { gap: 3px; padding: 0 4px; }
-.zoom-float-rule { margin: 0 5px 0 1px; height: 20px; }
-.zoom-float-actions button { padding: 6px 8px; border-radius: var(--radius-sheet); color: var(--action); }
-.zoom-float-actions button:hover { background: var(--paper-soft); }

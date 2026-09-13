@@ -1,12 +1,12 @@
 // The selection float: the entire writing chrome of this page.
 //
-// Shared document formatting, with this page's Ask and Suggest in the same bar.
+// Shared document formatting and a comment icon for opening a conversation.
 
 import type { Editor } from "@zettel/editor";
-import { anchorAt, materialize, resolveAnchor, type Allocator, type Anchor } from "@zettel/model";
-import { buildComment, buildSuggestion } from "@zettel/marginalia";
+import type { Allocator } from "@zettel/model";
+import { buildComment } from "@zettel/marginalia";
 import { h, render } from "preact";
-import { bindToolbarShortcuts, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
+import { bindToolbarShortcuts } from "../../shortcuts.ts";
 import { DOCUMENT_FEATURES } from "../../surfaces.ts";
 import { handleMarkdownKeydown, orderedList } from "../../input-rules-wiring.ts";
 import { FloatingToolbar, placeToolbar } from "../../floating-toolbar.tsx";
@@ -22,7 +22,7 @@ export interface SelectionFloatOptions {
   readonly editorHost: HTMLElement;
   readonly editor: () => Editor | null;
   readonly alloc: Allocator;
-  /** Zoom to the conversation Ask or Suggest just created. */
+  /** Zoom to the conversation the comment icon just created. */
   readonly openConversation: (handle: string) => void;
   readonly onRefusal: (reason?: string) => void;
 }
@@ -33,7 +33,7 @@ export interface SelectionFloatOptions {
  * Exported because these are the rules worth testing, and testing them through a live selection
  * is testing jsdom rather than the rule. Every clause is a separate reason:
  *
- * - a collapsed caret is not a selection -- there is nothing to embolden or ask about;
+ * - a collapsed caret is not a selection -- there is nothing to embolden or comment on;
  * - a selection outside the editor belongs to some other surface;
  * - a read-only host takes no edits, so offering them lies about what will happen;
  * - mid-composition the text is not settled, and an IME's own UI is already on screen;
@@ -65,49 +65,11 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   bar.className = "zoom-float";
   bar.hidden = true;
 
-  const button = (className: string, label: string, text: string): HTMLButtonElement => {
-    const node = page.createElement("button");
-    node.type = "button";
-    node.className = className;
-    node.textContent = text;
-    node.setAttribute("aria-label", label);
-    // A pointerdown that moves focus would collapse the selection before the command runs.
-    node.addEventListener("pointerdown", (event) => event.preventDefault());
-    return node;
-  };
-
-  const rule = page.createElement("span");
-  rule.className = "zoom-float-rule";
-  const ask = button("zoom-float-ask", "Ask about this passage", "Ask");
-  ask.dataset["shortcutHome"] = "comment";
-  ask.setAttribute("aria-keyshortcuts", shortcutFor("comment").ariaKeyShortcuts);
-  ask.title = shortcutTooltip("comment", "Ask about this passage");
-  const suggest = button("zoom-float-suggest", "Suggest a wording", "Suggest");
-  const field = page.createElement("textarea");
-  field.className = "zoom-float-wording";
-  field.setAttribute("aria-label", "Replacement wording");
-  field.rows = 2;
-  field.hidden = true;
-  const refusal = page.createElement("p");
-  refusal.className = "zoom-suggestion-refusal";
-  refusal.setAttribute("role", "alert");
-  refusal.hidden = true;
-  const actions = page.createElement("div");
-  actions.className = "zoom-float-actions";
-  actions.append(rule, ask, suggest, field, refusal);
   page.body.append(bar);
 
   let linkOpen = false;
   let linkValue = "";
   let range: Range | null = null;
-  let proposalRange: { from: Anchor; to: Anchor } | null = null;
-  const plain = (): void => {
-    proposalRange = null;
-    field.hidden = true;
-    refusal.hidden = true;
-    for (const item of [rule, ask, suggest]) item.hidden = false;
-  };
-
   // A CARET CAN SIT WHERE THE MODEL HAS NO BLOCK. `activeMarks` maps the DOM selection through
   // view-dom, which throws "no block for DOM node" for a node outside the map -- a task list's
   // checkbox (`contenteditable="false"`) is one, and typing "[ ] " in the document threw on every
@@ -128,7 +90,6 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     if (bar.hidden) return false;
     bar.hidden = true;
     bar.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
-    plain();
     range = null;
     linkOpen = false;
     return true;
@@ -157,17 +118,12 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     run(editor);
   });
   const closeLink = (): void => { linkOpen = false; restoreSelection(); place(); };
-  // The shared view owns every formatting control. This page retains its anchored proposal
-  // field and Escape handshake; it does not attach a second selection/positioning lifecycle.
-  const actionSlot = h("div", { className: "zoom-float-action-slot", ref: (node: HTMLDivElement | null) => {
-    if (node !== null) node.append(actions);
-  } });
+  // The shared view owns every control; this page keeps its selection and Escape lifecycle.
   const paint = (): void => {
     render(h(FloatingToolbar, {
       open: true, linkOpen, linkValue, linkPreview: false, linkHref: null,
       placement: { left: 0, top: 0, side: "above" },
       features: DOCUMENT_FEATURES, active: marksNow(),
-      actionsOnly: proposalRange !== null,
       onFormat: (type) => format(editor => editor.setBlockType(type))(),
       onTodoList: format(editor => editor.todoList()),
       onList: format(editor => editor.toggleList()),
@@ -178,7 +134,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       onUnderline: format(editor => editor.underline()),
       onStrikethrough: format(editor => editor.strikethrough()),
       onInlineCode: format(editor => editor.code()),
-      onComment: () => ask.click(),
+      onComment: () => startConversation(),
       onOpenLink: () => {
         linkValue = String(marksNow().link ?? "");
         linkOpen = true;
@@ -188,18 +144,19 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       onLinkValue: value => { linkValue = value; },
       onApplyLink: () => { format(editor => editor.link(linkValue.trim() || null))(); closeLink(); },
       onRemoveLink: () => { format(editor => editor.link(null))(); closeLink(); },
-    }, actionSlot), bar);
+    }), bar);
   };
 
   /*
-   * ASK MINTS THE THREAD ITSELF.
+   * THE COMMENT ACTION MINTS THE THREAD ITSELF.
    *
    * The margin's `comment(from, to)` is the established path, but it returns nothing -- it drops
    * the new handle into margin UI state -- and it lives in a module this page must not import.
    * `buildComment` is the builder underneath it and DOES return the handle, so this uses the same
    * policy without the margin, and gets back the address to zoom to.
    */
-  ask.addEventListener("click", () => {
+  const startConversation = (): void => {
+    restoreSelection();
     const editor = opts.editor();
     if (editor === null) return;
     const at = editor.selectionOffsets();
@@ -219,48 +176,14 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
     }
-  });
-
-  suggest.addEventListener("click", () => {
-    const editor = opts.editor();
-    const at = editor?.selectionOffsets();
-    if (!editor || !at || at.from === at.to) return;
-    proposalRange = { from: anchorAt(editor.doc, at.from, "before"), to: anchorAt(editor.doc, at.to, "after") };
-    field.value = materialize(editor.doc).slice(at.from, at.to);
-    for (const item of [rule, ask, suggest]) item.hidden = true;
-    field.hidden = false;
-    field.focus();
-    field.select();
-    place();
-  });
-  field.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
-    event.preventDefault();
-    const editor = opts.editor();
-    if (!editor || !proposalRange) return;
-    try {
-      const opened = buildSuggestion(editor.doc, editor.agent, opts.alloc,
-        resolveAnchor(editor.doc, proposalRange.from), resolveAnchor(editor.doc, proposalRange.to), field.value);
-      editor.dispatchRoot(opened.txn.ops);
-      opts.onRefusal();
-      win.getSelection()?.removeAllRanges();
-      hide();
-      opts.openConversation(opened.handle);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      opts.onRefusal(reason);
-      refusal.textContent = reason;
-      refusal.hidden = false;
-      place();
-    }
-  });
+  };
 
   const place = (): void => {
     const editor = opts.editor();
     const selection = win.getSelection();
     const composing = editor?.isComposing() === true;
     const collapsed = selection === null || selection.rangeCount === 0 || selection.isCollapsed;
-    const live = proposalRange !== null || linkOpen ? range : collapsed ? null : selection.getRangeAt(0);
+    const live = linkOpen ? range : collapsed ? null : selection.getRangeAt(0);
     // Measured from the live Range every time rather than cached: the text can reflow under the
     // float (a peer's edit arriving, a resize) and a stale rect points at where the passage used
     // to be. A range with no box is also the signal that the text is gone or hidden -- the same
@@ -269,7 +192,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     if (live === null || !sameAsDismissed(live)) dismissed = null;
     const rect = live?.getBoundingClientRect();
     if (!floatShouldShow({
-      collapsed: proposalRange === null && !linkOpen && collapsed,
+      collapsed: !linkOpen && collapsed,
       insideEditor: live !== null && inside(editorHost, live.commonAncestorContainer),
       editable: editorHost.isContentEditable,
       composing,
@@ -310,18 +233,6 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
    */
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    if (proposalRange !== null) {
-      plain();
-      suggest.focus();
-      const selection = win.getSelection();
-      if (range !== null && selection !== null) {
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      place();
-      event.preventDefault();
-      return;
-    }
     if (linkOpen) { closeLink(); event.preventDefault(); return; }
     const live = range ?? (win.getSelection()?.rangeCount ? win.getSelection()!.getRangeAt(0) : null);
     if (hide()) {

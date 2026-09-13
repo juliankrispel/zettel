@@ -28,59 +28,15 @@ const setup = (prose = "old wording", announceSelection = true) => {
   const bar = document.querySelector<HTMLElement>(".zoom-float")!;
   return { host, editor, dispatch, transactions, bar, float, openConversation, onRefusal };
 };
-const key = (node: Element, value: string) => node.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
 
-test("Suggest creates one proposal through dispatch and opens its conversation", () => {
-  const { editor, dispatch, transactions, bar, float, openConversation } = setup();
-  bar.querySelector<HTMLButtonElement>('[aria-label="Suggest a wording"]')!.click();
-  const field = bar.querySelector<HTMLTextAreaElement>("textarea")!;
-  expect(field.value).toBe("old wording");
-  field.value = "new wording";
-  key(field, "Enter");
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(transactions).toHaveBeenCalledTimes(1);
-  const threads = readThreads(editor.doc);
-  expect(threads).toHaveLength(1);
-  expect(threads[0]!.proposal?.status).toBe("open");
-  expect(openConversation).toHaveBeenCalledWith(threads[0]!.handle);
-  expect(float.isOpen()).toBe(false);
-  expect(window.getSelection()!.rangeCount).toBe(0);
-});
-
-test("unchanged wording refuses without a transaction or navigation", () => {
-  const { editor, dispatch, transactions, bar, float, onRefusal, openConversation } = setup();
-  bar.querySelector<HTMLButtonElement>('[aria-label="Suggest a wording"]')!.click();
-  key(bar.querySelector("textarea")!, "Enter");
-  expect(onRefusal).toHaveBeenCalledWith(expect.stringContaining("nothing to propose"));
-  expect(bar.querySelector('[role="alert"]')?.textContent).toContain("nothing to propose");
-  expect(dispatch).toHaveBeenCalledTimes(0);
-  expect(transactions).toHaveBeenCalledTimes(0);
-  expect(readThreads(editor.doc)).toHaveLength(0);
-  expect(openConversation).not.toHaveBeenCalled();
-  expect(float.isOpen()).toBe(true);
-});
-
-test("Escape cancels wording first, then the float, consuming each before the router", () => {
+test("Escape dismisses the float without routing or writing", () => {
   const { bar, float, dispatch } = setup();
-  const routed = vi.fn();
-  const router = (event: KeyboardEvent) => { if (!event.defaultPrevented) routed(); };
-  document.addEventListener("keydown", router);
-  cleanups.push(() => document.removeEventListener("keydown", router));
-  bar.querySelector<HTMLButtonElement>('[aria-label="Suggest a wording"]')!.click();
-  const field = bar.querySelector("textarea")!;
-  window.getSelection()!.removeAllRanges();
-  key(field, "Escape");
-  expect(window.getSelection()!.toString()).toBe("old wording");
-  expect(field.hidden).toBe(true);
-  expect([...bar.querySelectorAll("button")].every((b) => !b.hidden)).toBe(true);
-  expect(float.isOpen()).toBe(true);
-  expect(routed).not.toHaveBeenCalled();
-  key(bar, "Escape");
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  bar.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
   expect(float.isOpen()).toBe(false);
-  expect(routed).not.toHaveBeenCalled();
-  expect(dispatch).toHaveBeenCalledTimes(0);
+  expect(dispatch).not.toHaveBeenCalled();
 });
-
 
 test("a selection in the inert aperture cannot reopen the editing float", () => {
   const { host, float } = setup();
@@ -100,11 +56,13 @@ const markLabels = {
   code: "Inline code", link: "Edit link",
 };
 
-test("the document float offers exactly DOCUMENT_FEATURES plus Ask and Suggest", () => {
+test("the document float offers exactly DOCUMENT_FEATURES and a comment icon", () => {
   const { bar } = setup();
   const expected = ["Paragraph", ...[...DOCUMENT_FEATURES.blocks].map(k => blockLabels[k]),
-    ...[...DOCUMENT_FEATURES.marks].map(k => markLabels[k]), "Ask about this passage", "Suggest a wording"];
+    ...[...DOCUMENT_FEATURES.marks].map(k => markLabels[k]), "Comment on selection"];
   expect([...bar.querySelectorAll("button")].map(b => b.getAttribute("aria-label")).sort()).toEqual(expected.sort());
+  expect(bar.querySelector('[aria-label="Comment on selection"] svg')).not.toBeNull();
+  expect(bar.querySelector("textarea")).toBeNull();
 });
 
 test("a document selection has exactly one shared float", () => {
@@ -114,19 +72,19 @@ test("a document selection has exactly one shared float", () => {
   expect(bar.querySelectorAll(".floating-toolbar")).toHaveLength(1);
 });
 
-test("Ask dispatches once, consumes the selection and opens its thread", () => {
+test("Comment dispatches once, consumes the selection and opens its thread", () => {
   const { editor, bar, dispatch, openConversation, float } = setup();
-  bar.querySelector<HTMLButtonElement>('[aria-label="Ask about this passage"]')!.click();
+  bar.querySelector<HTMLButtonElement>('[aria-label="Comment on selection"]')!.click();
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(openConversation).toHaveBeenCalledWith(readThreads(editor.doc)[0]!.handle);
   expect(window.getSelection()!.rangeCount).toBe(0);
   expect(float.isOpen()).toBe(false);
 });
 
-test("Ask reports a refused write without navigation", () => {
+test("Comment reports a refused write without navigation", () => {
   const { bar, dispatch, onRefusal, openConversation } = setup();
   dispatch.mockImplementation(() => { throw new Error("write refused"); });
-  bar.querySelector<HTMLButtonElement>('[aria-label="Ask about this passage"]')!.click();
+  bar.querySelector<HTMLButtonElement>('[aria-label="Comment on selection"]')!.click();
   expect(onRefusal).toHaveBeenCalledWith("write refused");
   expect(openConversation).not.toHaveBeenCalled();
 });

@@ -2181,37 +2181,24 @@ for (const destination of ["conversation", "passage"] as const) {
   }
 }
 
-test("Suggest from the float refuses unchanged wording, cancels, then files and accepts a decision", async ({ page }, info) => {
+test("a supplied suggestion can still be reviewed and accepted", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-suggest-", seat: "agent" });
   const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1200, height: 900 });
     expect(append(session, "A sentence with old wording in it.")).toBe(1);
-    await zoomReady(page, session);
-    await selectPhrase(page, "old wording");
-    const float = page.locator(".zoom-float");
-    await expect(float.locator("button")).toHaveCount(1 + DOCUMENT_FEATURES.blocks.size + DOCUMENT_FEATURES.marks.size + 2);
-    await page.getByRole("button", { name: "Suggest a wording", exact: true }).click();
-    const field = page.getByRole("textbox", { name: "Replacement wording" });
-    await expect(field).toHaveValue("old wording");
     const before = txnNames(session.rec).length;
-    await field.press("Enter");
-    await expect(float.getByRole("alert")).toContainText("nothing to propose");
-    expect(txnNames(session.rec)).toHaveLength(before);
-    await field.press("Escape");
-    await expect(field).toBeHidden();
-    await expect(float).toBeVisible();
-    await page.getByRole("button", { name: "Suggest a wording", exact: true }).click();
-    await expect(field).toHaveValue("old wording");
-    await field.fill("new wording");
-    await field.press("Enter");
-    await expect(page).toHaveURL(/#c\//);
+    const suggestion = await staffTool(session, "zettel_suggest", {
+      handle: handleFor(session, "A sentence with old wording in it."),
+      text: "A sentence with new wording in it.", seat: session.seat,
+    });
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${suggestion.thread}`);
     const url = page.url();
     const decision = page.locator(".zoom-decision");
     await expect(decision.locator("del")).toHaveText("old");
     await expect(decision.locator("ins")).toHaveText("new");
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 1);
-    await expect(float).toBeHidden();
     await settled(page);
     await page.screenshot({ path: info.outputPath("zoom-suggestion-pending.png") });
     await page.keyboard.press("Escape");
@@ -2221,7 +2208,6 @@ test("Suggest from the float refuses unchanged wording, cancels, then files and 
     await expect(page.locator("#editor del.zsuggest")).toHaveCSS("text-decoration-line", "none");
     await expect(page.locator(".zoom-suggestion-trigger")).toHaveCount(1);
     await page.locator(".zoom-suggestion-trigger").click();
-    await page.locator(".zoom-suggestion-sheet button").click();
     await expect(page).toHaveURL(url);
     await page.goto(url);
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
@@ -2942,21 +2928,27 @@ const documentMarkLabels = {
   code: "Inline code", link: "Edit link",
 };
 
-test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Suggest", async ({ page }, info) => {
+test("the document selection has one float with all DOCUMENT_FEATURES and a comment icon", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-document-toolbar-", seat: "agent" });
   const quiet = quietPage(page);
   try {
     append(session, "A passage with every document tool.");
     await zoomReady(page, session);
+    await page.evaluate(() => document.fonts.ready);
     await selectPhrase(page, "every document tool");
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("every document tool");
     const float = page.locator(".zoom-float");
     await expect(float).toHaveCount(1);
     await expect(page.getByRole("toolbar", { name: "Selection tools" })).toHaveCount(1);
     await expect(float.locator(".floating-toolbar.is-open")).toHaveCount(1);
     const expected = ["Paragraph", ...[...DOCUMENT_FEATURES.blocks].map(k => documentBlockLabels[k]),
-      ...[...DOCUMENT_FEATURES.marks].map(k => documentMarkLabels[k]), "Ask about this passage", "Suggest a wording"];
+      ...[...DOCUMENT_FEATURES.marks].map(k => documentMarkLabels[k]), "Comment on selection"];
     expect(await float.locator("button").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")).sort()))
       .toEqual(expected.sort());
+    const commentIcon = float.getByRole("button", { name: "Comment on selection", exact: true });
+    await expect(commentIcon.locator("svg")).toBeVisible();
+    await expect(commentIcon.locator(".floating-toolbar-label")).toBeHidden();
+    await expect(float.getByRole("button", { name: /Suggest/ })).toHaveCount(0);
     await expect(float.getByRole("button", { name: "Underline", exact: true })).toBeHidden();
     await expect(float.getByRole("button", { name: "Heading 2", exact: true })).toBeHidden();
     await page.screenshot({ path: info.outputPath("compact-toolbar.png") });
@@ -2977,7 +2969,9 @@ test("the document selection has one float with all DOCUMENT_FEATURES and Ask/Su
     await float.locator('summary[aria-label="More formatting"]').click();
     await float.getByRole("button", { name: "Underline", exact: true }).click();
     await expect(page.locator("#editor u")).toHaveText("every document tool");
-    await page.keyboard.press("Escape");
+    await commentIcon.click();
+    await expect(page).toHaveURL(/#c\//);
+    await expect(page.locator("#zoom-passage")).toHaveAttribute("aria-label", "every document tool");
     await expect(float).toBeHidden();
     quiet.assertQuiet();
   } finally { await session.stop(); }
