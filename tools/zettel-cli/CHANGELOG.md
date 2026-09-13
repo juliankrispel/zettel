@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.3 — 2026-09-13
+
+- Colophon opens with the approved pine-and-mint drawing. Its marks slide away in small,
+  hand-timed gestures, leaving the logo until the document is ready, then growing and fading
+  into the reading. The animation retains progress across the opening redirect, runs once
+  per app launch, and becomes a short still-logo fade with Reduce Motion.
+
 ## 0.136.2 — 2026-09-13
 
 - Colophon's loading screen becomes a full-window pattern of the mark's strokes, with a slow

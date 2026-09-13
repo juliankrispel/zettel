@@ -36,6 +36,7 @@ struct State {
     setting_up: AtomicBool,
     exit_allowed: AtomicBool,
 }
+static LAUNCH_SHOWN: AtomicBool = AtomicBool::new(false);
 static NATIVE_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 // Tao does not forward native Cmd-Q/Dock Quit to ExitRequested (tauri#13778).
@@ -329,7 +330,12 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(LogicalPosition::new(14.0, 22.0))
-        .initialization_script(include_str!("desktop-init.js"))
+        .initialization_script(format!(
+            "window.colophonLaunchEnabled = {};\n{}\n{}",
+            !LAUNCH_SHOWN.swap(true, Ordering::SeqCst),
+            include_str!("launch-artwork.js"),
+            include_str!("desktop-init.js")
+        ))
         .inner_size(1100.0, 800.0)
         .visible(false)
         .on_navigation(move |url| match tray::navigation(&origin, url) {

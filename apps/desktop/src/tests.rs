@@ -143,7 +143,9 @@ fn desktop_titlebar_is_attached_and_grants_only_loopback_window_controls() {
         ".title_bar_style(TitleBarStyle::Overlay)",
         ".hidden_title(true)",
         ".traffic_light_position(LogicalPosition::new(14.0, 22.0))",
-        ".initialization_script(include_str!(\"desktop-init.js\"))",
+        "include_str!(\"desktop-init.js\")",
+        "include_str!(\"launch-artwork.js\")",
+        "!LAUNCH_SHOWN.swap(true, Ordering::SeqCst)",
     ] {
         assert!(
             source.contains(call),
