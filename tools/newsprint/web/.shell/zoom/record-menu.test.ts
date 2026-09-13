@@ -11,12 +11,22 @@ beforeEach(() => {
   document.body.append(host);
 });
 
-const mount = (asked: boolean[] = []) =>
-  mountRecordMenu({ host, win: window, setArchived: (next) => asked.push(next) });
+const mount = (asked: boolean[] = [], rename: (() => void) | null = () => renamed++) =>
+  mountRecordMenu({ host, win: window, rename, setArchived: (next) => asked.push(next) });
+let renamed = 0;
+beforeEach(() => { renamed = 0; });
 
 const trigger = () => host.querySelector<HTMLButtonElement>(".zoom-record-menu-trigger")!;
 const sheet = () => host.querySelector<HTMLElement>(".zoom-record-menu")!;
-const item = () => host.querySelector<HTMLButtonElement>(".zoom-record-menu-item")!;
+const item = () => host.querySelector<HTMLButtonElement>("[data-shortcut-home='archive-record']")!;
+/** The act's own words, without the key hint printed beside them. */
+const label = (button: HTMLButtonElement): string => button.firstElementChild!.textContent ?? "";
+const renameItem = () => host.querySelector<HTMLButtonElement>("[data-shortcut-home='rename-record']")!;
+const press = (key: string): KeyboardEvent => {
+  const event = new KeyboardEvent("keydown", { key, metaKey: true, altKey: true, bubbles: true, cancelable: true });
+  document.dispatchEvent(event);
+  return event;
+};
 
 test("at rest it is one glyph with a name, and says nothing about what it can do", () => {
   const menu = mount();
@@ -28,12 +38,12 @@ test("at rest it is one glyph with a name, and says nothing about what it can do
   menu.destroy();
 });
 
-test("the one act is named for the state the record is NOT in", () => {
+test("the archive act is named for the state the record is NOT in", () => {
   const menu = mount();
   menu.render({ archived: false, hidden: false });
-  expect(item().textContent).toBe("Archive this record");
+  expect(label(item())).toBe("Archive this record");
   menu.render({ archived: true, hidden: false });
-  expect(item().textContent).toBe("Restore this record");
+  expect(label(item())).toBe("Restore this record");
   menu.destroy();
 });
 
@@ -105,4 +115,52 @@ test("destroy leaves no listener and no node behind", () => {
   const after = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   document.dispatchEvent(after);
   expect(after.defaultPrevented).toBe(false);
+});
+
+// GATE 8's RULE, HERE: a tooltip that names a key is a promise. These acts name their keys on the
+// controls that perform them, and the keys perform the acts rather than merely opening the menu —
+// a shortcut that advertised "archive this record" and delivered "show me a list" is the defect
+// board row 122 was filed for.
+test("both acts name their keys, and the keys perform them without opening anything", () => {
+  const asked: boolean[] = [];
+  const menu = mount(asked);
+  menu.render({ archived: false, hidden: false });
+  expect(item().getAttribute("aria-keyshortcuts")).toBe("Meta+Alt+A Control+Alt+A");
+  expect(renameItem().getAttribute("aria-keyshortcuts")).toBe("Meta+Alt+R Control+Alt+R");
+
+  const archived = press("a");
+  expect(archived.defaultPrevented).toBe(true);
+  expect(asked).toEqual([true]);
+  expect(menu.isOpen()).toBe(false);
+
+  const renaming = press("r");
+  expect(renaming.defaultPrevented).toBe(true);
+  expect(renamed).toBe(1);
+  expect(menu.isOpen()).toBe(false);
+  menu.destroy();
+});
+
+test("with no app to ask, rename says why instead of pretending, and its key shows it saying so", () => {
+  const menu = mount([], null);
+  menu.render({ archived: false, hidden: false });
+  expect(renameItem().getAttribute("aria-disabled")).toBe("true");
+  expect(renameItem().title).toContain("desktop app");
+  renameItem().click();
+  expect(renamed).toBe(0);
+  // The key still has somewhere to go: it opens the menu on the act that explains itself.
+  press("r");
+  expect(menu.isOpen()).toBe(true);
+  expect(document.activeElement).toBe(renameItem());
+  menu.destroy();
+});
+
+test("away from a record the keys do nothing at all", () => {
+  const asked: boolean[] = [];
+  const menu = mount(asked);
+  menu.render({ archived: false, hidden: true });
+  const event = press("a");
+  expect(event.defaultPrevented).toBe(false);
+  expect(asked).toEqual([]);
+  expect(renamed).toBe(0);
+  menu.destroy();
 });

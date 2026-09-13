@@ -256,7 +256,23 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
     Ok(())
 }
 // Only a native menu can enter this flow. The remote page receives no invoke permission.
-fn request_rename(app: &tauri::AppHandle) {
+/// THE PAGE MAY ASK; ONLY THE APP MAY MOVE.
+///
+/// Julian, 2026-09-13, of the tray-only trigger: "that is really hard to find and unintuitive why
+/// is it not just part of the tauri app?" The sheet has to be native — a folder move is a native
+/// act and this process is the trusted door (board row 130) — but WHERE YOU PRESS was never part
+/// of that argument. So the reading page gets a control, and it carries no authority: this command
+/// takes no arguments, supplies no name, and lands in exactly the same confirmation the tray item
+/// opens. The page cannot name the destination and cannot skip the sheet.
+///
+/// Reachable only from the loopback library window, by the capability in
+/// `capabilities/desktop-titlebar.json`; any other origin is refused by Tauri before this runs.
+#[tauri::command]
+fn request_rename(app: tauri::AppHandle) {
+    open_rename(&app);
+}
+
+fn open_rename(app: &tauri::AppHandle) {
     let state = app.state::<Arc<State>>().inner().clone();
     if state.renaming.swap(true, Ordering::SeqCst) {
         return;
@@ -581,6 +597,7 @@ fn main() {
     });
     tauri::Builder::default()
         .manage(state.clone())
+        .invoke_handler(tauri::generate_handler![request_rename])
         .setup(move |app| {
             install_native_quit(app.handle())?;
             let config = baseline().and_then(|(home, env)| {
@@ -607,7 +624,7 @@ fn main() {
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => request_quit(app),
-                    "rename" => request_rename(app),
+                    "rename" => open_rename(app),
                     "library" | "owed" => {
                         let state = app.state::<Arc<State>>();
                         let target = if event.id.as_ref() == "owed" {

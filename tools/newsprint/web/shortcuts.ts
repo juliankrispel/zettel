@@ -45,6 +45,8 @@ export type ShortcutId =
   | "heading-1"
   | "heading-2"
   | "heading-3"
+  | "archive-record"
+  | "rename-record"
   | "close";
 
 /** The shape a `KeyboardEvent` has to have. `mod` is Cmd on macOS and Ctrl everywhere else. */
@@ -235,6 +237,29 @@ export const SHORTCUTS: readonly Shortcut[] = [
     home: "[data-shortcut-home='heading-3']",
     combo: { key: "3", mod: true, alt: true },
     matchedByLibrary: true,
+  },
+  // THE RECORD'S OWN ACTS. Both live in the reading page's record menu (`zoom/record-menu.ts`),
+  // which is where their controls are and therefore where their keys are named.
+  //
+  // WHY Cmd/Ctrl+Alt AND NOT Cmd/Ctrl+Shift. Cmd/Ctrl+Shift+R is the browser's hard reload and
+  // cannot be taken from it by preventDefault, so a tooltip promising it would be a lie in the
+  // browser build and true only in the desktop app. Cmd/Ctrl+Alt is already this shell's second
+  // modifier family (the block types above are Cmd/Ctrl+Alt+0-3) and nothing owns these letters.
+  {
+    id: "archive-record",
+    keys: "Cmd/Ctrl+Alt+A",
+    ariaKeyShortcuts: "Meta+Alt+A Control+Alt+A",
+    action: "archive this record, or take it back",
+    home: "[data-shortcut-home='archive-record']",
+    combo: { key: "a", mod: true, alt: true },
+  },
+  {
+    id: "rename-record",
+    keys: "Cmd/Ctrl+Alt+R",
+    ariaKeyShortcuts: "Meta+Alt+R Control+Alt+R",
+    action: "rename this record's folder",
+    home: "[data-shortcut-home='rename-record']",
+    combo: { key: "r", mod: true, alt: true },
   },
   {
     id: "close",

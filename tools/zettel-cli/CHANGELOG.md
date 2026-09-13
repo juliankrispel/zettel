@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.134.0 — 2026-09-13
+
+- Renaming a record is in the record's own menu, beside Archive, instead of only in the menu bar.
+  The sheet is still native and still confirms — a folder move is a native act — but the page may
+  now ask for it: the command takes no arguments, cannot name the destination and cannot skip the
+  confirmation. The tray item stays.
+- Both acts carry keys: **Cmd/Ctrl+Alt+A** archives or restores the open record, **Cmd/Ctrl+Alt+R**
+  renames its folder. The keys perform the acts rather than opening the menu, and each key is
+  printed on the control that performs it — Cmd/Ctrl+Shift+R was not available, being the
+  browser's own hard reload.
+- In a browser, where no native door exists, Rename says so instead of failing quietly. It stays
+  focusable so the explanation reaches a screen reader too.
+
 ## 0.133.1 — 2026-09-13
 
 - Renaming a record works at all. The desktop door checked the record id against the wrong shape

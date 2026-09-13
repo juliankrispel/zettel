@@ -57,3 +57,23 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
     win.removeEventListener("colophon:renamed", renamed);
   };
 };
+
+/**
+ * Ask the desktop app to open its native rename sheet, or `null` where there is no app to ask.
+ *
+ * NULL RATHER THAN A NO-OP. A browser has no native door and no honest way to move a folder, so
+ * the caller gets to SAY so — the record menu draws the act disabled and explains why. A function
+ * that silently did nothing would leave a control that looks live and is not.
+ *
+ * WHAT CROSSES THE BRIDGE: nothing. The command takes no arguments, and the sheet it opens is the
+ * same one the tray item opens, confirmed by the person in a native dialog. The page cannot name
+ * the destination and cannot skip the confirmation, which is what keeps board row 130's law —
+ * the desktop process is the trusted door — true while the CONTROL lives where a reader expects.
+ */
+export const desktopRename = (win: Window): (() => void) | null => {
+  if (win.document.documentElement.dataset["host"] !== "desktop") return null;
+  const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string) => unknown } } }).__TAURI__;
+  const invoke = bridge?.core?.invoke;
+  if (typeof invoke !== "function") return null;
+  return () => { void invoke.call(bridge!.core, "request_rename"); };
+};
