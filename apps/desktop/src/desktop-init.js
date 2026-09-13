@@ -186,11 +186,12 @@
       delete root.dataset.colophonLoading;
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       if(loadFailed)return;
+      const revealDuration=reduced?180/speed:450;
       const animations=[cover.animate([{opacity:1},{opacity:0}],{
-        duration:(reduced?180:600)/speed,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'
+        duration:revealDuration,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'
       })];
       if(!reduced)animations.push(svg.animate([{transform:'scale(1)'},{transform:'scale(1.65)'}],{
-        duration:600/speed,easing:'cubic-bezier(.7,0,1,1)',fill:'forwards'
+        duration:revealDuration,easing:'cubic-bezier(.7,0,1,1)',fill:'forwards'
       }));
       await Promise.all(animations.map(a=>a.finished.catch(()=>{})));
       if(loadFailed)return;

@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.11 — 2026-09-13
+
+- The final launch reveal takes 450ms instead of 200ms, easing the logo’s scale and fade into
+  the ready record while retaining the faster piece movements and brief reduced-motion fade.
+
 ## 0.136.10 — 2026-09-13
 
 - The sidebar loading indicator occupies the spare top-right corner without taking up a row,
