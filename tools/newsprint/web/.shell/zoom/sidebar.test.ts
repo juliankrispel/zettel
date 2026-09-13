@@ -3,6 +3,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { doc as modelDoc, marker, pid, text } from "@zettel/model";
 import { mountSidebar } from "./sidebar.ts";
 import { SIDEBAR_KEY } from "./sidebar-state.ts";
+import { findCandidates } from "./find-sources.ts";
+import { mountQuickFind } from "./find.ts";
 
 const bars: { destroy(): void }[] = [];
 afterEach(() => { bars.splice(0).forEach((b) => b.destroy()); document.body.replaceChildren(); localStorage.clear(); });
@@ -304,4 +306,71 @@ test("a renamed page selects the fresh shelf row without retaining the old name"
   bar.setRecord("insulin-study");
   await vi.waitFor(() => expect(bar.rows().map((row) => row.name)).toEqual(["insulin-study"]));
   expect(host.querySelector('[aria-current="page"]')?.textContent).toContain("insulin-study");
+});
+
+test("the archived record is findable from inside itself and from another record", async () => {
+  let archived = false;
+  let current = "halves";
+  let reading = modelDoc(marker(pid("julian", 0), "heading"), text(pid("julian", 1), "Half-lives"));
+  const net = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (init?.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({ record: "halves", archived: true, seat: "julian" });
+      archived = true;
+      return new Response("{}");
+    }
+    if (path === "/") return new Response(JSON.stringify([
+      { name: "halves", title: "Half-lives", path: "/r/halves.zettel", root: "/r" },
+      { name: "r", title: "r", path: "/r/r.zettel", root: "/r" },
+    ]));
+    if (path === "/.shelf/arrangement") return new Response(JSON.stringify({
+      groups: [], unreadable: [], archives: [{ name: "halves", at: "2026-09-13", archived }],
+    }));
+    return new Response(JSON.stringify({ states: [] }));
+  });
+  const { bar, host } = setup({ fetch: net, document: () => reading });
+  const editor = document.getElementById("editor")!;
+  editor.innerHTML = '<h1 data-z="title">Half-lives</h1>';
+  bar.setRecord(current);
+  await flush();
+  bar.setArchived("halves", true);
+  await flush();
+  expect(host.querySelector(".zoom-doc-archived-count")?.textContent).toBe("1");
+  expect(host.querySelectorAll(".zoom-doc-entry")).toHaveLength(1);
+
+  const sheet = document.createElement("div");
+  document.body.append(sheet);
+  const find = mountQuickFind({
+    host: sheet, win: window, go: () => {},
+    candidates: () => findCandidates({
+      documents: bar.rows(), archived: bar.archived(), record: current,
+      title: bar.rows().find(row => row.current)?.title ?? current,
+      doc: reading, editor, self: "julian",
+    }),
+  });
+  bars.push(find);
+  for (const name of ["halves", "r"]) {
+    current = name;
+    if (name === "r") {
+      reading = modelDoc(marker(pid("julian", 0), "heading"), text(pid("julian", 1), "r"));
+      editor.innerHTML = '<h1 data-z="title">r</h1>';
+      bar.setRecord(name);
+      await flush();
+    }
+    expect(bar.rows().find(row => row.name === "halves")?.title).toBe("Half-lives");
+    find.open();
+    expect(sheet.textContent).not.toContain("Half-lives");
+    const field = sheet.querySelector<HTMLInputElement>(".zoom-find-input")!;
+    field.value = "half";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    // The title is also a passage while reading this record. Counting every kind made the
+    // archive scene report two matches as a failure; moving to another record hid that mistake.
+    const matches = [...sheet.querySelectorAll<HTMLElement>(".zoom-find-row")];
+    expect(matches.map(row => row.dataset["kind"])).toEqual(name === "halves" ? ["passage", "record"] : ["record"]);
+    const found = matches.filter(row => row.dataset["kind"] === "record");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.querySelector(".zoom-find-words")?.textContent).toBe("Half-lives");
+    expect(found[0]?.querySelector(".zoom-find-where")?.textContent).toBe("archived");
+    find.close();
+  }
 });
