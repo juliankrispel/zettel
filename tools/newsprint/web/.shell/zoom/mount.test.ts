@@ -272,7 +272,7 @@ const owedFixture = () => {
 };
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
-const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void }) => {
+const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void }) => {
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -305,6 +305,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
     openTrail: () => {},
     title: () => "Test",
     onCommit: opts.onCommit,
+    openRecord: opts.openRecord,
   });
   pages.push(page);
 
@@ -455,4 +456,46 @@ test("header and conversation return follow the live title, with folder name as 
   expect(document.querySelector(".zoom-crumb-record")!.textContent).toBe("Readable title");
   expect(document.getElementById("back")!.textContent).toBeTruthy();
   expect(document.getElementById("back")!.querySelector("button")!.getAttribute("aria-label")).toContain("Readable title");
+});
+
+for (const another of [false, true]) test(`archiving gives feedback and ${another ? "opens another active record" : "offers Restore when no active records remain"}`, async () => {
+  const opened = vi.fn();
+  const { page, client, mount } = composerPage({ alloc: false, openRecord: opened });
+  let archived = false;
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") { archived = JSON.parse(String(init.body)).archived; return new Response("{}"); }
+    const path = new URL(String(input)).pathname;
+    if (path === "/") return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }, ...(another ? [{ name: "next", path: "/next.zettel", root: "/" }] : [])]));
+    if (path === "/.shelf/arrangement") return new Response(JSON.stringify({ groups: [], unreadable: [], archives: [{ name: "r", archived, at: "2026-09-13" }] }));
+    return new Response(JSON.stringify({ states: [] }));
+  });
+  mount();
+  page.opened("r", client);
+  await flush();
+  document.querySelector<HTMLButtonElement>('[data-shortcut-home="archive-record"]')!.click();
+  await flush();
+  expect(document.querySelector('.zoom-doc-archived-count')?.textContent).toBe("1");
+  expect(document.querySelector('[data-shortcut-home="archive-record"]')?.textContent).toContain("Restore");
+  expect(document.querySelector('.zoom-archive-notice')?.textContent).toContain("archived");
+  expect(opened.mock.calls).toEqual(another ? [["next"]] : []);
+  document.querySelector<HTMLButtonElement>('.zoom-archive-notice button')!.click();
+  await flush();
+  expect(archived).toBe(false);
+  expect(document.querySelector('[data-shortcut-home="archive-record"]')?.textContent).toContain("Archive this record");
+  expect(document.querySelector('.zoom-archive-notice')?.textContent).toContain("restored");
+});
+
+
+test("a refused archive is visible and does not navigate away", async () => {
+  const opened = vi.fn();
+  const { page, client, mount } = composerPage({ alloc: false, openRecord: opened });
+  mount();
+  page.opened("r", client);
+  await flush();
+  vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ error: "The shelf is unavailable." }), { status: 503 }));
+  document.querySelector<HTMLButtonElement>('[data-shortcut-home="archive-record"]')!.click();
+  await flush();
+  expect(document.querySelector('.zoom-archive-notice [role="status"]')?.textContent).toContain("The shelf is unavailable.");
+  expect(document.querySelector('[data-shortcut-home="archive-record"]')?.textContent).toContain("Archive this record");
+  expect(opened).not.toHaveBeenCalled();
 });

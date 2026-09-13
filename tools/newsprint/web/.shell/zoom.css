@@ -2297,3 +2297,28 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 }
 
 html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
+
+
+.zoom-archive-notice {
+  position: fixed;
+  z-index: 45;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+  color: var(--ink);
+  box-shadow: 0 4px 18px rgb(0 0 0 / .08);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}
+.zoom-archive-notice[hidden] { display: none; }
+.zoom-archive-notice span { overflow-wrap: anywhere; min-width: 0; }
+.zoom-archive-notice button { flex: none; border: 0; padding: 0; background: none; color: var(--action); font: inherit; cursor: pointer; }

@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.137.4 — 2026-09-13
+
+- Archiving in Colophon confirms the result with Undo and opens another active record when
+  available. The record menu refreshes immediately to offer Restore, and failed requests show
+  their reason instead of only logging it to the console.
+
 ## 0.137.3 — 2026-09-13
 
 - Repeated Backspace in an empty editor no longer lets WebKit remove the paragraph and

@@ -51,7 +51,8 @@ export interface Sidebar {
    * one — so the call stays here and the menu spends it, rather than a second caller learning the
    * claim's shape.
    */
-  setArchived(name: string, archived: boolean): void;
+  /** Rejects a failed write; returns a refresh error when the write succeeded but the list did not refresh. */
+  setArchived(name: string, archived: boolean): Promise<string | undefined>;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
@@ -67,6 +68,7 @@ export interface MountSidebarOptions {
   readonly win: Window;
   readonly openRecord: (name: string) => void;
   readonly openFind?: () => void;
+  readonly onRecordsChanged?: () => void;
   readonly fetch?: typeof fetch;
   readonly document?: () => Doc | null;
 }
@@ -200,26 +202,18 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     const { entries, onOpen } = outline();
     renderOutline(nested, entries, null, onOpen);
   };
-  /**
-   * Put a record away, or take it back, by asking the host.
-   *
-   * THE PANE NEVER LEARNS THE CLAIM'S SHAPE. Appending to `shelf.zettel` needs the roots, the
-   * shelf and a seat; the host has all three and runs the same function `zettel archive` runs.
-   * A refusal is logged rather than thrown: the list repaints from the arrangement either way,
-   * so a failed act shows as the row not moving, which is the truth.
-   */
-  const askArchive = async (name: string, next: boolean): Promise<void> => {
-    try {
-      const response = await doFetch(new URL("/.shelf/archive", origin).toString(), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ record: name, archived: next, seat }),
-      });
-      if (!response.ok) console.warn(`archive: ${response.status} for ${name}`);
-    } catch (thrown) {
-      console.warn(`archive: ${thrown instanceof Error ? thrown.message : String(thrown)}`);
+  /** The host writes the shelf claim; callers display the result of that write. */
+  const askArchive = async (name: string, next: boolean): Promise<string | undefined> => {
+    const response = await doFetch(new URL("/.shelf/archive", origin).toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ record: name, archived: next, seat }),
+    });
+    if (!response.ok) {
+      const receipt = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error(typeof receipt?.error === "string" ? receipt.error : `The host refused the change (${response.status}).`);
     }
-    await paintDocuments();
+    return paintDocuments();
   };
 
   const archiveView = () => ({
@@ -302,6 +296,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     if (docsAnswer.error === undefined) rows = documentRows(docsAnswer.docs, [], record);
     if (arrangement.error === undefined) archived = arrangement.archived;
     paintRows();
+    opts.onRecordsChanged?.();
     void stateReading.then((answer) => {
       if (destroyed || generation !== paintGeneration || docsAnswer.error !== undefined) return;
       rows = documentRows(docsAnswer.docs, answer.states, record);
@@ -322,7 +317,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     loadArchives,
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
-    setArchived: (name, next) => { void askArchive(name, next); },
+    setArchived: askArchive,
     makeRecord: () => {
       setOpen(true);
       body.querySelector<HTMLButtonElement>(".zoom-doc-new")?.click();

@@ -172,7 +172,7 @@ export const withZoomPage = (
     // THE PANE OWNS THE DOOR; THE BAR OWNS THE CONTROL. `sidebar` is constructed below — the top
     // bar has to exist first, because `#zoom-nav-toggle` is its child — and this closure is only
     // ever called by a reader pressing the menu, long after both are up.
-    setArchived: (archived) => { if (name !== null) sidebar.setArchived(name, archived); },
+    setArchived: (archived) => { if (name !== null) void changeArchive(name, archived); },
     // Resolved once at mount: the bridge is a property of the host this page is running in, and
     // it cannot appear or vanish while a window is open.
     rename: desktopRename(win),
@@ -198,9 +198,51 @@ export const withZoomPage = (
     win,
     openRecord,
     openFind: () => quickFind.open(),
+    onRecordsChanged: () => repaint(),
     // Read the editor, whose synchronous subscription precedes the client's commit fold.
     document: () => editor?.doc ?? null,
   });
+
+  const archiveNotice = pageDoc.createElement("div");
+  archiveNotice.className = "zoom-archive-notice";
+  archiveNotice.hidden = true;
+  const archiveMessage = pageDoc.createElement("span");
+  archiveMessage.setAttribute("role", "status");
+  const undoArchive = pageDoc.createElement("button");
+  undoArchive.type = "button";
+  undoArchive.textContent = "Undo";
+  const dismissArchive = pageDoc.createElement("button");
+  dismissArchive.type = "button";
+  dismissArchive.textContent = "Dismiss";
+  dismissArchive.onclick = () => { archiveNotice.hidden = true; };
+  archiveNotice.append(archiveMessage, undoArchive, dismissArchive);
+  pageDoc.body.append(archiveNotice);
+  let archiveBusy = false;
+  let archiveDisposed = false;
+  const changeArchive = async (record: string, next: boolean): Promise<void> => {
+    if (archiveBusy) return;
+    archiveBusy = true;
+    const title = sidebar.rows().find(row => row.name === record)?.title ?? record;
+    const wasOpen = record === name;
+    const candidates = sidebar.rows().filter(row => row.name !== record && !sidebar.archived().has(row.name));
+    archiveNotice.hidden = false;
+    undoArchive.hidden = true;
+    archiveMessage.textContent = next ? "Archiving…" : "Restoring…";
+    try {
+      const refreshError = await sidebar.setArchived(record, next);
+      if (archiveDisposed) return;
+      archiveMessage.textContent = `“${title}” ${next ? "archived" : "restored"}.${refreshError === undefined ? "" : ` The list could not refresh: ${refreshError}`}`;
+      undoArchive.hidden = !next;
+      undoArchive.onclick = () => { void changeArchive(record, false); };
+      // An in-flight archive must not pull the reader away from a record they opened meanwhile.
+      if (next && wasOpen && name === record && refreshError === undefined) {
+        const following = candidates.find(row => sidebar.rows().some(current => current.name === row.name) && !sidebar.archived().has(row.name));
+        if (following !== undefined) openRecord(following.name);
+      } else if (!next && record !== name) openRecord(record);
+    } catch (error) {
+      if (!archiveDisposed) archiveMessage.textContent = `Could not ${next ? "archive" : "restore"} “${title}”: ${error instanceof Error ? error.message : String(error)}`;
+    } finally { archiveBusy = false; }
+  };
 
   // ⌘P. Mounted here with the rest of the page's chrome because everything it offers is already
   // held here: the sidebar's rows, the open record's client, and the editor host this closure
@@ -518,6 +560,8 @@ export const withZoomPage = (
     focusComposer: () => composer?.focus(),
     decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
+      archiveDisposed = true;
+      archiveNotice.remove();
       navObserver.disconnect();
       motionDisposed = true;
       if (motionFrame !== undefined) motionWindow?.cancelAnimationFrame(motionFrame);

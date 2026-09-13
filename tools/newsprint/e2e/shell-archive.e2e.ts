@@ -43,7 +43,7 @@ test("a record is put away from the pane, comes back, and stays readable through
     await expect(act).toContainText("Archive this record");
     // THE KEY IS ON THE CONTROL, which is the registry's whole rule: a shortcut is discoverable
     // where its action lives, never in an index.
-    await expect(act).toContainText("Cmd/Ctrl+Shift+A");
+    await expect(act).toHaveAttribute("aria-keyshortcuts", /A/);
     // A LAYOUT RECEIPT beside the assertions: where a rare act sits is a design claim, and a
     // claim about placement is worth a picture.
     await page.screenshot({ path: info.outputPath("record-menu-open.png") });
@@ -54,6 +54,9 @@ test("a record is put away from the pane, comes back, and stays readable through
     // THE CLAIM IS SIGNED BY THE READER, not by the host's default seat: the receipt says whose.
     expect((await (await posted).json() as { receipt: string }).receipt)
       .toMatch(new RegExp(`^archived "halves" as ${session.seat}`));
+
+    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r");
+    await expect(page.locator(".zoom-archive-notice")).toContainText("Half-lives” archived.");
 
     // It leaves the list and the terminus appears, counted.
     await expect(page.locator(".zoom-doc-entry", { hasText: "Half-lives" })).toHaveCount(0);
@@ -75,6 +78,8 @@ test("a record is put away from the pane, comes back, and stays readable through
     // ASK FROM BOTH STANDINGS: the record just put away, then another one. The title is also a
     // passage in the open record, so a text-only locator counts two legitimate answers as a
     // failure. This claim is about the RECORD; its H1 remains independently findable too.
+    await archivedRow.locator(".zoom-doc-row").click();
+    await expect(page.locator("#editor")).toContainText("A record to put away.");
     for (const standing of ["halves", "r"]) {
       if (standing === "r") {
         await page.locator('.zoom-doc-entry:not(.zoom-doc-entry-archived) .zoom-doc-row', { hasText: /^r$/ }).click();
@@ -84,6 +89,7 @@ test("a record is put away from the pane, comes back, and stays readable through
       const found = page.locator('.zoom-find-row[data-kind="record"]', { hasText: "Half-lives" });
       await expect(found).toHaveCount(0);
       await page.locator(".zoom-find-input").fill("half");
+      await page.locator('#zoom-find input[type="checkbox"]').check();
       await expect(found).toHaveCount(1);
       await expect(found.locator(".zoom-find-where")).toHaveText("archived");
       await expect(page.locator('.zoom-find-row[data-kind="passage"]', { hasText: "Half-lives" }))
@@ -100,11 +106,11 @@ test("a record is put away from the pane, comes back, and stays readable through
 
     // And back out again — the same gesture in reverse.
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
-    // THE GROUP REMEMBERS: it was opened above, so after a reload it is still open. Clicking
-    // blindly here would close it — which is itself the assertion that the choice survives.
+    // Archive browsing is explicit after a reload; it is not inherited startup work.
     const group = page.locator(".zoom-doc-archived");
     await expect(group).toHaveCount(1);
-    await expect(group).toHaveAttribute("aria-expanded", "true");
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    await group.click();
     // TAKING IT BACK IS THE SAME MENU, NAMED FOR THE OTHER STATE. The group lists what was put
     // away so you can FIND it; the act still belongs to the record.
     await expect(page.locator(".zoom-doc-entry-archived .zoom-doc-act")).toHaveCount(0);
