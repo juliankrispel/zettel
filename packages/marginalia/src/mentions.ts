@@ -230,3 +230,65 @@ export const seatsInDoc = (doc: Doc): readonly string[] => {
   walk(doc);
   return [...seats].sort();
 };
+
+/**
+ * WHO A DOOR MAY LINK AN `@token` TO: written ∪ granted ∪ roster.
+ *
+ * ONE SET, ONE PLACE, because the cost of two was measured. Until 2026-09-13 the MCP doors linked
+ * against `seatsInDoc` alone — WHO HAS WRITTEN HERE — while the zoom composer's `@` menu offered
+ * a three-way union of roster, working claims and authors. So a staff seat that had been granted
+ * but had never written was offered by the menu and refused by the door, and refused SILENTLY: the
+ * `@archivist/claude` stayed plain characters, `decideDispatch` reported `mentioned=[]`, nothing
+ * spawned, and every layer returned ok. A relay rehearsal lost an hour to it, and a demo would
+ * have lost the demo (receipts/2026-09-13-relay-rehearsal.md, board row 141).
+ *
+ * GRANTED IS THE HALF THAT WAS MISSING, and it is the one that matters: a grant is the record's
+ * own statement that this seat may write here. A seat that may write is a seat you may address —
+ * "allowed" and "present" are different questions, and mentioning is about the first.
+ *
+ * `roster` stays a parameter rather than an assumption: who is CONNECTED is the butler's knowledge
+ * and no CLI door has it. Absent, the union is simply the two halves a door can actually see.
+ */
+export const mentionableSeats = (
+  doc: Doc,
+  granted: Iterable<string> = [],
+  roster: Iterable<string> = [],
+): readonly string[] => [...new Set([...seatsInDoc(doc), ...granted, ...roster])];
+
+/**
+ * A `@token` in this text naming a seat the door WOULD have linked, but did not.
+ *
+ * THE SILENCE WAS THE EXPENSIVE PART. When a mention fails to link there is nothing to see: the
+ * characters land as prose, the write returns ok, dispatch reports `mentioned=[]`, and the seat
+ * never wakes. The only honest end for that path is a refusal — this repo's own law is that
+ * absence refuses and never substitutes — so a door checks its own work and says the name it
+ * could not honour.
+ *
+ * Deliberately narrow: it asks only about seats in `linkable`, the set the door itself just used.
+ * An `@` in front of a word that is nobody's seat is ordinary prose and must stay ordinary prose;
+ * refusing on that would make every email address and every "@ the time" unwritable.
+ */
+export const unlinkedMentions = (
+  markdown: string, linkable: Iterable<string>, linked: Iterable<string>,
+): readonly string[] => {
+  const already = new Set(linked);
+  const out: string[] = [];
+  // Longest first, so `@a/b` is never reported because `@a` also appears in it.
+  for (const seat of [...new Set(linkable)].sort((a, b) => b.length - a.length)) {
+    if (already.has(seat) || out.some((found) => found.startsWith(seat))) continue;
+    const at = markdown.indexOf(`@${seat}`);
+    if (at === -1) continue;
+    // A seat name must end where the token ends: `@nik` in `@nikolai` names nobody.
+    const after = markdown[at + seat.length + 1];
+    if (after !== undefined && /[\p{L}\p{N}_/-]/u.test(after)) continue;
+    out.push(seat);
+  }
+  return out;
+};
+
+/** What a door says when it could not link a name it recognises. Named, never silent. */
+export const unlinkedMentionRefusal = (door: string, seats: readonly string[]): string =>
+  `zettel ${door.split("/")[0]!}: ${seats.join(", ")} ${seats.length === 1 ? "is" : "are"} known in this record `
+  + "but the mention did not link — the write was refused rather than landing as plain text, "
+  + "because an unlinked mention wakes nobody and says nothing.";
+

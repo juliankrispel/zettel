@@ -1,5 +1,8 @@
 import { test, expect, beforeAll } from "vitest";
-import { parseMentions, mentionedSeats, seatsInDoc, seatsFromEnvelopes } from "./mentions.js";
+import {
+  parseMentions, mentionedSeats, seatsInDoc, seatsFromEnvelopes,
+  mentionableSeats, unlinkedMentions, unlinkedMentionRefusal,
+} from "./mentions.js";
 import { doc, marker, text, createAllocator, apply, invert, parsePositionId, findIsland } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -386,3 +389,53 @@ test("mentions in a figure caption retain their structural reference", () => {
   expect(blocks[0]!.caption?.[0]).toMatchObject({ text: "ask ", objects: [{ offset: 4, seat: "sam" }] });
   expect(blocks[0]!.objects).toBeUndefined();
 });
+
+// --- who a door may link to, and what it owes when it cannot (board row 141) ------------------
+
+// The bug this set exists to end: a staff seat GRANTED in a record it has never written in was
+// invisible to every MCP door, so `@archivist/claude` landed as prose, nothing dispatched, and
+// every layer returned ok. Granted is the half `seatsInDoc` cannot see.
+test("the mentionable set is written UNION granted UNION roster", () => {
+  const { doc: d } = seed();
+  expect(seatsInDoc(d)).toContain("julian");
+  expect(seatsInDoc(d)).not.toContain("archivist/claude");
+
+  const linkable = mentionableSeats(d, ["archivist/claude"]);
+  expect(linkable).toContain("archivist/claude");
+  expect(linkable).toContain("julian");
+
+  // A seat that is granted AND has written appears once, not twice — the union is a set.
+  expect(mentionableSeats(d, ["julian"]).filter((s) => s === "julian")).toHaveLength(1);
+  // Roster is a third source, and absent by default because no CLI door can see who is connected.
+  expect(mentionableSeats(d, [], ["nik"])).toContain("nik");
+  expect(mentionableSeats(d)).not.toContain("nik");
+});
+
+test("a granted seat's mention actually links, and so actually wakes it", () => {
+  const { doc: d, alloc, handle } = seed();
+  const linkable = mentionableSeats(d, ["archivist/claude"]);
+  const paras = parseMentions([{ text: "@archivist/claude please look", spans: [] }], linkable);
+  // The dispatcher's own question, asked of the transaction the door would write.
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["archivist/claude"]);
+});
+
+test("an unlinked mention of a KNOWN seat is found, and named", () => {
+  // What the door checks after building: the seat was linkable, the text names it, and the
+  // transaction carries no mention object for it.
+  expect(unlinkedMentions("@archivist/claude please look", ["archivist/claude"], [])).toEqual(["archivist/claude"]);
+  expect(unlinkedMentions("@archivist/claude please look", ["archivist/claude"], ["archivist/claude"])).toEqual([]);
+  expect(unlinkedMentionRefusal("reply/mcp", ["archivist/claude"]))
+    .toContain("archivist/claude is known in this record but the mention did not link");
+});
+
+test("ordinary prose is not a mention, and a longer name is not a shorter one", () => {
+  // The arm that keeps this from making text unwritable. An @ in front of a word nobody is
+  // called must stay prose, or every email address and every "@ the time" becomes a refusal.
+  expect(unlinkedMentions("mail me at me@example.com about @ the time", ["julian"], [])).toEqual([]);
+  // `@nik` inside `@nikolai` names nobody: a seat must end where its token ends.
+  expect(unlinkedMentions("ask @nikolai", ["nik"], [])).toEqual([]);
+  expect(unlinkedMentions("ask @nik", ["nik"], [])).toEqual(["nik"]);
+  // And a seat is not reported merely because a longer seat containing it was.
+  expect(unlinkedMentions("ask @nik/claude", ["nik", "nik/claude"], [])).toEqual(["nik/claude"]);
+});
+
