@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.135.3 — 2026-09-13
+
+- Colophon's start screen carries the new mark, with a brief stroke reveal once per window
+  session. Returning to Library leaves it still; reduced-motion users see the complete mark
+  immediately. Opening a document never waits for the animation.
+
 ## 0.135.2 — 2026-09-13
 
 - Typing no longer re-reads the whole record. A keystroke now folds zero records and only the

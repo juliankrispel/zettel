@@ -107,9 +107,25 @@ const STYLE = `
     font-variant-numeric: oldstyle-nums;
   }
   main { max-width: 34rem; margin: 0 auto; padding: 4rem max(1rem, 2vw) 4rem; }
-  h1 {
-    font-size: 1.75rem; font-weight: 600; margin: 0 0 1.5rem;
-    color: rgb(var(--ink-rgb)); letter-spacing: 0.01em;
+  .brand { display: flex; align-items: center; gap: 0.7rem; margin-bottom: 2.5rem; }
+  .brand-mark { width: 3.4rem; height: 3.4rem; flex: none; fill: currentColor; }
+  h1 { font-size: 2rem; font-weight: 400; margin: 0; letter-spacing: -0.04em; }
+  .documents-label {
+    font: 0.75rem/1.5 system-ui, sans-serif; font-weight: 400;
+    color: rgb(var(--ink-soft-rgb)); margin: 0 0 0.65rem;
+  }
+  /* Reveal the existing silhouette once; animation never gates navigation or input. */
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-launch] .mark-curve { animation: draw-curve 650ms ease-out both; }
+    :root[data-launch] .mark-line { animation: draw-line 350ms 450ms ease-out both; }
+  }
+  @keyframes draw-curve {
+    from { clip-path: inset(0 0 100% 0); }
+    to { clip-path: inset(0); }
+  }
+  @keyframes draw-line {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0); }
   }
   #door-status {
     color: rgb(var(--ink-soft-rgb));
@@ -179,6 +195,13 @@ const PREFLIGHT = `
     || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = preference;
   document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+  // The webview's session ends with the window. Returning to Library does not replay the mark.
+  try {
+    if (sessionStorage.getItem("colophon:launched") === null) {
+      sessionStorage.setItem("colophon:launched", "1");
+      document.documentElement.dataset.launch = "";
+    }
+  } catch {} // Storage unavailable: leave a complete, still mark.
 })();
 `;
 
@@ -206,7 +229,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
       </form>
       <p class="empty-terminal"><code>zettel init &lt;dir&gt;</code> still births a record from the terminal.</p>
     </section>`
-    : "    <ul>\n" + sorted.map((e) =>
+    : '    <h2 class="documents-label">Your documents</h2>\n    <ul>\n' + sorted.map((e) =>
         `      <li><a class="record" href="${recordHref(e.name, e.seat)}">${escapeHtml(e.name)}</a></li>`,
       ).join("\n") + "\n    </ul>";
 
@@ -291,7 +314,13 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
 </head>
 <body>
   <main>
-    <h1>Colophon</h1>
+    <header class="brand">
+      <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+        <path class="mark-curve" d="M313 75C324 68 334 75 345 89C358 106 365 123 352 136C275 204 203 284 178 351C163 387 169 408 158 411C143 415 125 396 120 377C95 310 155 203 220 140C257 104 294 83 313 75Z"/>
+        <path class="mark-line" d="M199 382C229 369 329 344 377 344C393 344 403 356 394 365C351 383 262 403 211 407C191 411 183 392 199 382Z"/>
+      </svg>
+      <h1>colophon</h1>
+    </header>
     <p id="door-status"></p>
 ${body}
   </main>

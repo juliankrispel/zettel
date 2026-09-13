@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -253,4 +254,33 @@ test("the front door resolves the reader's theme from the same key the editor wr
   assert.ok(theirs !== undefined, "the editor preflight no longer reads a storage key");
   assert.equal(door.match(key)?.[1], theirs, "the door must read the key the editor writes");
   assert.match(door, /dataset\.colorScheme = dark \? "dark" : "light"/, "and set the attribute the CSS keys on");
+});
+
+
+test("launch mark uses the shared silhouette and only animates on the first door of a session", () => {
+  const html = frontDoorPage([{ name: "A draft", seat: "julian", active: null }]);
+  const shared = readSrc("..", "newsprint", "web", "app", "colophon.svg");
+  const paths = (svg: string) => [...svg.matchAll(/<path[^>]* d="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(paths(html), paths(shared), "the start screen must retain the chosen mark");
+  const preflight = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  const session = new Map<string, string>();
+  const visit = (blocked = false) => {
+    const dataset: Record<string, string> = {};
+    runInNewContext(preflight, {
+      document: { documentElement: { dataset } },
+      localStorage: { getItem: () => "dark" },
+      sessionStorage: {
+        getItem: (key: string) => { if (blocked) throw new Error("blocked"); return session.get(key) ?? null; },
+        setItem: (key: string, value: string) => session.set(key, value),
+      },
+    });
+    return dataset;
+  };
+  assert.equal(visit().launch, "", "first arrival animates");
+  assert.equal(visit().launch, undefined, "Library returns do not replay");
+  session.clear();
+  assert.equal(visit().launch, "", "a new window session animates again");
+  assert.equal(visit(true).launch, undefined, "blocked storage leaves a still mark");
+  assert.equal(visit().colorScheme, "dark", "the mark follows the reader's theme");
+  assert.match(html, /@media \(prefers-reduced-motion: no-preference\)/);
 });
