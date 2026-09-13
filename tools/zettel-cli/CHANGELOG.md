@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.7 — 2026-09-13
+
+- The sidebar shows loading feedback for documents and archives, displays titles before the
+  slower status-dot read finishes, and preserves its last good list when a refresh fails.
+
 ## 0.136.6 — 2026-09-13
 
 - Colophon’s launch animation runs three times faster, including the piece movements, pauses,

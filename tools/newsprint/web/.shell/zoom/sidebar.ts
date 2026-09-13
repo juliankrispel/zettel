@@ -79,7 +79,6 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   // Archive browsing is an explicit act in this page, never inherited startup work.
   let archivedOpen = false;
   let archivesRequested = false;
-  let archiveError: string | undefined;
   let record: string | null = null;
   // THE APP'S OWN CONVENTION, NOT A GUESS. index.html and main.ts both dereference `#editor` by
   // this fixed id (main.ts:29); it is the one editor host this page ever mounts. `setEditor`
@@ -96,6 +95,9 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   const body = el("div", "zoom-sidebar-body");
   body.id = "zoom-sidebar-body";
+  const loadStatus = el("p", "zoom-sidebar-status");
+  loadStatus.setAttribute("role", "status");
+  loadStatus.hidden = true;
 
   // -- Foot: theme control, seat, Staff -----------------------------------------------------
 
@@ -132,7 +134,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   foot.append(themeHost, seatEl, staff);
 
-  host.replaceChildren(body, foot);
+  host.replaceChildren(loadStatus, body, foot);
 
   // -- Toggle --------------------------------------------------------------------------------
 
@@ -261,37 +263,42 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       archiveView(),
       createRecord,
     );
-    if (archiveError !== undefined) {
-      const status = win.document.createElement("p");
-      status.setAttribute("role", "status");
-      status.textContent = archiveError;
-      body.append(status);
-    }
   };
 
   let paintGeneration = 0;
   const paintDocuments = async (): Promise<string | undefined> => {
     const generation = ++paintGeneration;
-    // BOTH FETCHES TOLERATE FAILURE. `fetchDocuments`/`fetchShelfState` never throw -- each
-    // returns an `error` field instead -- and this renders whatever list came back, empty or
-    // not, and never the sentence. A rejected poll must not take the pane's render down with it.
-    const [docsAnswer, statesAnswer, arrangement] = await Promise.all([
+    loadStatus.textContent = archivesRequested ? "Loading archived documents…"
+      : rows.length === 0 ? "Loading documents…" : "Updating documents…";
+    loadStatus.hidden = false;
+    body.setAttribute("aria-busy", "true");
+    // Status dots are a second, slower read. They must not hold back a usable document list.
+    const stateReading = fetchShelfState(origin, seat, doFetch, false);
+    const [docsAnswer, arrangement] = await Promise.all([
       fetchDocuments(origin, doFetch, archivesRequested),
-      fetchShelfState(origin, seat, doFetch, false),
       fetchArrangement(origin, doFetch),
     ]);
     if (destroyed || generation !== paintGeneration) return;
-    rows = documentRows(docsAnswer.docs, statesAnswer.states, record);
-    archived = arrangement.archived;
+    body.setAttribute("aria-busy", "false");
+    const error = docsAnswer.error ?? arrangement.error;
+    loadStatus.textContent = error ?? "";
+    loadStatus.hidden = error === undefined;
+    // A failed refresh leaves the last good list usable, with the failure shown beside it.
+    if (docsAnswer.error === undefined) rows = documentRows(docsAnswer.docs, [], record);
+    if (arrangement.error === undefined) archived = arrangement.archived;
     paintRows();
-    return docsAnswer.error;
+    void stateReading.then((answer) => {
+      if (destroyed || generation !== paintGeneration || docsAnswer.error !== undefined) return;
+      rows = documentRows(docsAnswer.docs, answer.states, record);
+      paintRows();
+    });
+    return error;
   };
 
   const loadArchives = async (): Promise<void> => {
     archivesRequested = true;
-    archiveError = await paintDocuments();
-    if (!destroyed) paintRows();
-    if (archiveError !== undefined) throw new Error(archiveError);
+    const error = await paintDocuments();
+    if (error !== undefined) throw new Error(error);
   };
 
   void paintDocuments();
