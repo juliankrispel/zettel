@@ -8,21 +8,22 @@ import type { Doc } from "./doc.js";
 
 // A type name deliberately registered NOWHERE in this repo. The island registry is module-global,
 // so a name any other suite might register would make this fixture depend on file execution order.
+// The island needs its own id: the preceding text already occupies counter 2.
 const UNREGISTERED = "no-such-island-type/v1";
 
 const base: Doc = doc(
   marker(pid("a", 0), "paragraph"),
   text(pid("a", 1), "hello"),
-  island(pid("a", 2), UNREGISTERED),
+  island(pid("a", 20), UNREGISTERED),
 );
 
 // The three silent returns in applyOp, as three ops. Named by the line each one reaches.
 const unregisteredType: IslandChange =
-  { op: "island", islandId: pid("a", 2), change: { kind: "irrelevant" } };        // ops.ts:65
+  { op: "island", islandId: pid("a", 20), change: { kind: "irrelevant" } };        // ops.ts:65
 const targetAbsent: IslandChange =
   { op: "island", islandId: pid("a", 99), change: { kind: "irrelevant" } };       // ops.ts:63
 const pathStepAbsent: IslandChange =
-  { op: "island", islandId: pid("a", 2), change: { kind: "irrelevant" },
+  { op: "island", islandId: pid("a", 20), change: { kind: "irrelevant" },
     path: [{ islandId: pid("a", 98), slotId: "body" }] };                          // ops.ts:47
 
 // PROVE THE FIXTURE BEFORE THE PROPERTY: if `base` did not actually contain an island of the

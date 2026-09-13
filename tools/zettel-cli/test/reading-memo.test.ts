@@ -113,3 +113,19 @@ test("reading a document scans its runs a fixed number of times, not once per bl
     + "the per-block cost is walking the whole document again",
   );
 });
+
+// A named read must keep the block's fold even when its current absolute address moves.
+test("a block reading survives typing elsewhere and rebases its live offsets", async () => {
+  const { scopedFoldCounts, spliceAt } = await import("@zettel/model");
+  const before = seeded();
+  const rows = bodyReadings(before);
+  const target = rows[1]!;
+  const counts = scopedFoldCounts();
+  const after = apply(before, tx({ agent: "w", origin: "typing" },
+    spliceAt(before, 2, 0, [text(pid("w", 100), "new")])));
+  const row = blockReading(after, target.handle)!;
+  assert.equal(row.text, target.text);
+  assert.equal(row.from, target.from + 3);
+  assert.equal(row.to, target.to + 3);
+  assert.deepEqual(scopedFoldCounts(), counts, "an untouched named block folded again");
+});

@@ -9,16 +9,17 @@ import { createTxnLoop } from "./txn-loop.js";
 //
 // A type name registered nowhere else in the repo: the island registry is module-global, so
 // reusing another suite's name would make this test's result depend on file execution order.
+// The island needs its own id: the preceding text already occupies counter 2.
 const UNREGISTERED = "no-such-island-type/v1";
 
 const base = doc(
   marker(pid("julian", 0), "paragraph"),
   text(pid("julian", 1), "hello"),
-  island(pid("julian", 2), UNREGISTERED),
+  island(pid("julian", 20), UNREGISTERED),
 );
 
 const islandOp: IslandChange =
-  { op: "island", islandId: pid("julian", 2), change: { kind: "setResolved", value: true } };
+  { op: "island", islandId: pid("julian", 20), change: { kind: "setResolved", value: true } };
 
 test("the live editor's replay (applyExternal) reports a peer's model-level skip too", () => {
   // Prove the fixture before the property: the base doc really carries an island of the
@@ -27,7 +28,7 @@ test("the live editor's replay (applyExternal) reports a peer's model-level skip
   const islandRun = [...base.store.runs()].find((r) => r.kind === "island");
   expect(islandRun).toBeDefined();
   expect(islandRun!.kind === "island" && islandRun!.islandType).toBe(UNREGISTERED);
-  expect(islandOp.islandId).toEqual(pid("julian", 2));
+  expect(islandOp.islandId).toEqual(pid("julian", 20));
 
   const skips: Skip[] = [];
   const loop = createTxnLoop(base, { agent: "obs", onSkip: (s) => skips.push(s) });

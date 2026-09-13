@@ -6,6 +6,7 @@ import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
 import type { Skip, SkipSink } from "./skip.js";
+import { carryReadings } from "./scoped-reading.js";
 import { findIsland } from "./resolve-island.js";
 
 export type InsertRef = PositionId | "doc-start";
@@ -46,7 +47,10 @@ const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
-export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
+export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc =>
+  carryReadings(doc, applyOpUncached(doc, op, onSkip), op);
+
+const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
   const skip = (code: Skip["code"], detail: string): Doc => {
     onSkip?.({ code, detail });
     return doc;

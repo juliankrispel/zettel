@@ -1,3 +1,4 @@
+import { scopedReading, materializeRange, type ReadingScope } from "@zettel/model";
 import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
@@ -1222,12 +1223,9 @@ export interface Thread {
 // mark. Resolved threads are included (the caller filters); the record keeps them forever.
 // Default reading hides deleted threads/replies (byte-for-byte the pre-deletion behavior);
 // `showDeleted: true` reveals them, each carrying the deleter agent from its livenessId.
-// ONE READING PER DOC VERSION. A `Doc` is immutable, so its threads cannot change under it; every
-// keystroke makes a NEW doc and the page then asks several modules the same question about it
-// (decorations, the suggestion marks, the passage, the foot, the conversation). Measured on
-// `docs/margin.zettel` (464 transactions, 31 conversations): 56ms per call, and 0.113.0 added two
-// more calls per render -- which is what made typing in that record crawl. Keyed by the doc itself
-// in a WeakMap, so a superseded version is collected with its reading.
+// Immutable versions share the structural fold through declared model scopes. Absolute anchor
+// offsets and their text are read against the current sequence: an edit before an untouched
+// conversation moves its coordinates without changing its replies or its standing claims.
 //
 // A SHALLOW COPY IS RETURNED, never the cached array: 26 call sites take this array, and one that
 // sorted or spliced it in place would otherwise poison every later reader of the same version.
@@ -1252,58 +1250,72 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   return [...reading];
 };
 
-const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
-  threadFolds += 1;
-  // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
-  // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
-  // ONE fold gets both the membership test AND the pidCompare-max retirer for display
-  // (retirerMap's keyset IS retiredSet's set -- both collect every id-form remove's target) --
-  // the unplaced fold below reads `retirers` instead of a second doc.markOps walk, so this
-  // file's fenced `doc.markOps` count does not grow for it (scripts/whole-record-fence.test.ts).
-  const retirers = retirerMap(doc.markOps);
-  const retired = new Set(retirers.keys());
-  const markByHandle = new Map<string, MarkOp>();
-  // suggested-edits §4: the live `suggest-insert`/`suggest-delete` claims, gathered by handle in
-  // this SAME walk (never a second `doc.markOps` loop -- the whole-record fence
-  // (scripts/whole-record-fence.test.ts) counts this file's `doc.markOps` sites and refuses a
-  // new one). `rowFor` hands the per-handle slice to `proposalReading`, which folds it into
-  // live `inserts`/`deletes` spans for threads whose island carries a `proposal` prop.
-  const suggestByHandle = new Map<string, MarkOp[]>();
-  for (const op of doc.markOps) {
-    if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
-    if ((op.type === SUGGEST_INSERT_MARK || op.type === SUGGEST_DELETE_MARK) && op.action === "add" && isLiveClaim(op, retired)) {
-      const k = String(op.value);
-      let list = suggestByHandle.get(k);
-      if (list === undefined) { list = []; suggestByHandle.set(k, list); }
-      list.push(op);
+const threadSources = (doc: Doc) => {
+  const scopes: ReadingScope[] = ["island-membership", `marks:${COMMENT_MARK}`, `marks:${SUGGEST_INSERT_MARK}`,
+    `marks:${SUGGEST_DELETE_MARK}`, "marks:island-retire", "marks:retirement"];
+  return scopedReading(doc, "marginalia:thread-sources", scopes, () => {
+    threadFolds += 1;
+    // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
+    // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
+    // ONE fold gets both the membership test AND the pidCompare-max retirer for display
+    // (retirerMap's keyset IS retiredSet's set -- both collect every id-form remove's target) --
+    // the unplaced fold below reads `retirers` instead of a second doc.markOps walk, so this
+    // file's fenced `doc.markOps` count does not grow for it (scripts/whole-record-fence.test.ts).
+    const retirers = retirerMap(doc.markOps);
+    const retired = new Set(retirers.keys());
+    const markByHandle = new Map<string, MarkOp>();
+    // suggested-edits §4: the live `suggest-insert`/`suggest-delete` claims, gathered by handle in
+    // this SAME walk (never a second `doc.markOps` loop -- the whole-record fence
+    // (scripts/whole-record-fence.test.ts) counts this file's `doc.markOps` sites and refuses a
+    // new one). `rowFor` hands the per-handle slice to `proposalReading`, which folds it into
+    // live `inserts`/`deletes` spans for threads whose island carries a `proposal` prop.
+    const suggestByHandle = new Map<string, MarkOp[]>();
+    for (const op of doc.markOps) {
+      if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
+      if ((op.type === SUGGEST_INSERT_MARK || op.type === SUGGEST_DELETE_MARK) && op.action === "add" && isLiveClaim(op, retired)) {
+        const k = String(op.value);
+        let list = suggestByHandle.get(k);
+        if (list === undefined) { list = []; suggestByHandle.set(k, list); }
+        list.push(op);
+      }
     }
-  }
-  const full = materialize(doc);
+    // THE SPLICES THAT TOOK PROSE WITH THEM. A `livenessId` names the splice that tombstoned a
+    // run, so runs sharing one were removed by the SAME act -- and an act that removed body text
+    // is a text delete, whatever else it happened to cover. `buildRetractThread` splices exactly
+    // one position (the island) and never appears here; a reader dragging across a hidden comment
+    // region always does. That asymmetry is the whole distinction, read off the materialized doc
+    // with no provenance field to trust and no txn log to consult.
+    //
+    // Root-level text runs only: a retracted REPLY is spliced inside the thread's own `body` slot,
+    // which is a separate Doc and contributes nothing here.
+    // ONE pass over the record collects both, because the whole-record fence
+    // (scripts/whole-record-fence.test.ts) ratchets this file's `store.runs()` sites downward and
+    // a second walk for the same reading would be a new O(record) read. Thread rows are then built
+    // from `islands`, which is bounded by the number of threads, not the size of the record --
+    // and the two-phase shape is REQUIRED regardless of the fence: an island can appear before the
+    // text runs that share its livenessId, so the set must be complete before any row is decided.
+    const tookText = new Set<string>();
+    const islands: { id: PositionId; deleted: boolean; livenessId: PositionId | undefined }[] = [];
+    for (const r of doc.store.runs()) {
+      if (r.kind === "text") {
+        if (r.deleted && r.livenessId) tookText.add(serializePositionId(r.livenessId));
+        continue;
+      }
+      if (r.kind === "island" && r.islandType === "comment-thread") islands.push({ id: r.id, deleted: r.deleted === true, livenessId: r.livenessId });
+    }
 
-  // THE SPLICES THAT TOOK PROSE WITH THEM. A `livenessId` names the splice that tombstoned a
-  // run, so runs sharing one were removed by the SAME act -- and an act that removed body text
-  // is a text delete, whatever else it happened to cover. `buildRetractThread` splices exactly
-  // one position (the island) and never appears here; a reader dragging across a hidden comment
-  // region always does. That asymmetry is the whole distinction, read off the materialized doc
-  // with no provenance field to trust and no txn log to consult.
-  //
-  // Root-level text runs only: a retracted REPLY is spliced inside the thread's own `body` slot,
-  // which is a separate Doc and contributes nothing here.
-  // ONE pass over the record collects both, because the whole-record fence
-  // (scripts/whole-record-fence.test.ts) ratchets this file's `store.runs()` sites downward and
-  // a second walk for the same reading would be a new O(record) read. Thread rows are then built
-  // from `islands`, which is bounded by the number of threads, not the size of the record --
-  // and the two-phase shape is REQUIRED regardless of the fence: an island can appear before the
-  // text runs that share its livenessId, so the set must be complete before any row is decided.
-  const tookText = new Set<string>();
-  const islands: Extract<Run, { kind: "island" }>[] = [];
-  for (const r of doc.store.runs()) {
-    if (r.kind === "text") {
-      if (r.deleted && r.livenessId) tookText.add(serializePositionId(r.livenessId));
-      continue;
+    // Only a placed tombstone asks whether text shares its liveness stamp. Depending on those
+    // stamps, rather than all text liveness, lets ordinary Backspace preserve the fold too.
+    for (const island of islands) if (island.deleted && island.livenessId) {
+      scopes.push(`liveness:${serializePositionId(island.livenessId)}`);
     }
-    if (r.kind === "island" && r.islandType === "comment-thread") islands.push(r);
-  }
+    return { retirers, retired, markByHandle, suggestByHandle, tookText, islands, unplaced: [...doc.unplaced].filter(([, r]) => r.islandType === "comment-thread").map(([k, r]) => [k, r.id] as const) };
+  });
+};
+
+const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
+  const { retirers, retired, markByHandle, suggestByHandle, tookText, islands, unplaced } = threadSources(doc);
+  const full = { slice: (from: number, to: number) => materializeRange(doc, from, to) };
 
   // THE ROW BUILDER, lifted out of the loop so BOTH folds below (placed, then unplaced) read
   // rows through the same code. The body is unchanged from before this fold existed — only its
@@ -1311,7 +1323,9 @@ const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
   // (deleted / deletedBy / removedWithText) and nothing else. Everything else — anchor
   // resolution, replies, reactions, resolved — is read identically regardless of where the
   // island lives, which is the whole point of the anchor-carries-placement design (spec §1).
-  const rowFor = (r: Extract<Run, { kind: "island" }>, dead: ThreadDeath): Thread => {
+  const rowFor = (id: PositionId, dead: ThreadDeath): Thread => {
+    // Membership survives a slot edit; the current island supplies props and slot state by id.
+    const r = requireIsland(doc, id).island;
     const handle = serializePositionId(r.id);
     const props = r.props as CommentProps;
     // SCOPE FIRST (spec §3.3): a record-scoped row never asks `markByHandle` at all -- its anchor
@@ -1327,7 +1341,8 @@ const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
       anchorText = full.slice(from, to);
     }
     const proposal = props.proposal === undefined ? undefined : proposalReading(doc, full, props.proposal, suggestByHandle.get(handle) ?? []);
-    const { replies, replyBoundaries } = readReplies(r.slots["body"], props, showDeleted);
+    const { replies, replyBoundaries } = scopedReading(doc, `marginalia:replies:${handle}:${showDeleted}`,
+      [`thread:${handle}`], () => readReplies(r.slots["body"], props, showDeleted));
     return {
       handle,
       scope,
@@ -1347,7 +1362,7 @@ const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
   const out: Thread[] = [];
   for (const r of islands) {
     if (r.deleted && !showDeleted) continue;              // default reading hides deleted threads
-    out.push(rowFor(r, {
+    out.push(rowFor(r.id, {
       deleted: r.deleted === true,
       deletedBy: r.deleted ? r.livenessId?.agent : undefined,
       removedWithText: r.deleted === true && r.livenessId !== undefined && tookText.has(serializePositionId(r.livenessId)),
@@ -1368,11 +1383,10 @@ const readThreadsUncached = (doc: Doc, showDeleted: boolean): Thread[] => {
   //     island holds no position, so no splice's `deleteIds` can ever name it, so the state this
   //     field exists to describe is UNCONSTRUCTIBLE.
   const unplacedRows: Thread[] = [];
-  for (const [k, r] of doc.unplaced) {
-    if (r.islandType !== "comment-thread") continue;
+  for (const [k, id] of unplaced) {
     const dead = retired.has(k); // the SAME retiredSet-equivalent computed at the top of readThreads
     if (dead && !showDeleted) continue;
-    unplacedRows.push(rowFor(r, {
+    unplacedRows.push(rowFor(id, {
       deleted: dead,
       deletedBy: dead ? retirers.get(k)?.id.agent : undefined,
       removedWithText: false, // no position ⇒ no splice can name it ⇒ unconstructible (spec §3)
