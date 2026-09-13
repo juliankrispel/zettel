@@ -33,6 +33,15 @@ export interface Sidebar {
   archived(): ReadonlySet<string>;
   /** Ask for a record name — the pane's own door, so ⌘P spends it rather than copying it. */
   makeRecord(): void;
+  /**
+   * Put a record away, or take it back, and repaint.
+   *
+   * THE PANE OWNS THE DOOR, NOT THE CONTROL. The act itself lives in the record's menu in the top
+   * bar now, but the claim is still the shelf's and the list that must be repainted is still this
+   * one — so the call stays here and the menu spends it, rather than a second caller learning the
+   * claim's shape.
+   */
+  setArchived(name: string, archived: boolean): void;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
@@ -186,7 +195,6 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       writeArchivedOpen(win.localStorage, archivedOpen);
       paintRows();
     },
-    onArchive: (name: string, next: boolean) => { void askArchive(name, next); },
   });
 
   /**
@@ -252,6 +260,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   return {
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
+    setArchived: (name, next) => { void askArchive(name, next); },
     makeRecord: () => {
       setOpen(true);
       body.querySelector<HTMLButtonElement>(".zoom-doc-new")?.click();

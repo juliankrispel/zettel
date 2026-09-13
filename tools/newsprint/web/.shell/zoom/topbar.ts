@@ -7,6 +7,7 @@
 import { agentShaped } from "../../attribution.ts";
 import { initialOf } from "../../mention-menu.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
+import { mountRecordMenu } from "./record-menu.ts";
 
 /** Present iff something waits on this seat; the sentence and where activating it goes. */
 export interface OwedState {
@@ -36,6 +37,8 @@ export interface TopBarModel {
    */
   readonly trail: readonly string[];
   readonly root?: "record" | "staff";
+  /** Whether the open record has been put away — the record menu offers the other state. */
+  readonly archived?: boolean;
 }
 
 /**
@@ -65,6 +68,13 @@ export interface TopBarOptions {
    * for the last one -- that segment is the current node and is rendered as text, not a control.
    */
   readonly openTrail: (index: number) => void;
+  /**
+   * Put the open record away, or take it back.
+   *
+   * OPTIONAL, because the staff page and the tests that predate the menu have no record to act
+   * on, and a menu offering to archive nothing is worse than no menu.
+   */
+  readonly setArchived?: (archived: boolean) => void;
 }
 
 export const mountTopBar = (opts: TopBarOptions): TopBar => {
@@ -245,6 +255,12 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   dot.hidden = true;
   const discs = el("div", "zoom-bar-right");
 
+  // THE RECORD'S OWN ACTS, at the right of the bar rather than on every row of the sidebar.
+  // Mounted before the discs so the presence discs stay the rightmost thing, which is where the
+  // eye already looks for them.
+  const menu = opts.setArchived === undefined ? null : mountRecordMenu({
+    host: right, setArchived: opts.setArchived, win: doc.defaultView ?? window,
+  });
   right.append(degraded, dot, discs);
   host.replaceChildren(crumb, right);
 
@@ -267,6 +283,9 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       // truncating, and `.zoom-crumb-here`'s CSS (zoom.css) does that with an ellipsis rather
       // than this file cutting the string, so the right-side discs never get pushed off.
       record.textContent = model.title;
+      // AWAY FROM A RECORD THERE IS NOTHING TO PUT AWAY. The staff page is the top bar's other
+      // root, and it is not a record.
+      menu?.render({ archived: model.archived === true, hidden: model.root === "staff" });
       rebuildTail(model.title, model.trail, model.root === "staff");
 
       // ABSENT, NOT DIMMED. Spec §3: the dot is identity when a turn names you and absent
@@ -291,6 +310,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       }));
     },
     destroy: () => {
+      menu?.destroy();
       dot.removeEventListener("click", onDot);
       record.removeEventListener("click", onRecord);
       // `host.replaceChildren()` clears `navToggle` out of the DOM too -- mount.ts's own destroy

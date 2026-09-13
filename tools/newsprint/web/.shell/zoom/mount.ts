@@ -168,6 +168,10 @@ export const withZoomPage = (
     // `opts.openTrail` is `main.ts`'s own mapping from "the reader activated segment i" to a
     // `Level` -- built from the same array this page just handed the bar, so the two cannot drift.
     openTrail: (index) => opts.openTrail(index),
+    // THE PANE OWNS THE DOOR; THE BAR OWNS THE CONTROL. `sidebar` is constructed below — the top
+    // bar has to exist first, because `#zoom-nav-toggle` is its child — and this closure is only
+    // ever called by a reader pressing the menu, long after both are up.
+    setArchived: (archived) => { if (name !== null) sidebar.setArchived(name, archived); },
   });
 
   const openRecord = (record: string): void => {
@@ -324,6 +328,10 @@ export const withZoomPage = (
         .getElementById("connection")?.dataset["state"] === "degraded",
       trail,
       root: trailRoot,
+      // Read from the pane's own list rather than kept as a second copy here: the sidebar is what
+      // the shelf answers to, and two records of what is put away would disagree the moment one
+      // of them missed a repaint.
+      archived: name !== null && sidebar.archived().has(name),
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);

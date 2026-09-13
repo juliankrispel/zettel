@@ -42,8 +42,6 @@ export interface ArchiveView {
   readonly rows: readonly { readonly name: string; readonly title: string }[];
   readonly open: boolean;
   readonly onToggle: () => void;
-  /** Put one away, or take it back. The pane never learns the claim's shape; the host appends it. */
-  readonly onArchive: (name: string, archived: boolean) => void;
 }
 
 export const renderDocuments = (
@@ -148,19 +146,11 @@ export const renderDocuments = (
     head.className = "zoom-doc-head";
     head.append(button);
     entry.append(head);
-    // THE ACT SITS BESIDE THE ROW, NEVER INSIDE IT. The row is a button; a second button within
-    // it would be interactive inside interactive, which no screen reader and no keyboard reads
-    // the way it looks. One word, muted at rest, and no confirm: archiving is reversible, this
-    // project has no delete, and a dialog on a reversible act teaches a reader to dismiss dialogs.
-    if (archive !== undefined) {
-      const act = page.createElement("button");
-      act.type = "button";
-      act.className = "zoom-doc-act";
-      act.textContent = "archive";
-      act.setAttribute("aria-label", `Archive ${row.title}`);
-      act.addEventListener("click", () => archive.onArchive(row.name, true));
-      head.append(act);
-    }
+    // NO ACT ON THE ROW. Archiving used to be a word revealed here on hover, and it cost every
+    // row the width of that word: the current record's title was truncated to make room for an
+    // operation almost nobody performs. The act moved to the record's own menu in the top bar
+    // (`record-menu.ts`), where it sits beside the thing it acts on. A list of records reads as
+    // a list of records; `head` stays a flex line because the outline still hangs below it.
     if (row.current && outline !== undefined) {
       const nested = page.createElement("nav");
       nested.className = "zoom-doc-outline";
@@ -207,13 +197,11 @@ export const renderDocuments = (
     title.textContent = title.title = row.title;
     button.append(title);
     button.addEventListener("click", () => onOpen(row.name));
-    const act = page.createElement("button");
-    act.type = "button";
-    act.className = "zoom-doc-act";
-    act.textContent = "restore";
-    act.setAttribute("aria-label", `Restore ${row.title}`);
-    act.addEventListener("click", () => archive.onArchive(row.name, false));
-    entry.append(button, act);
+    // RESTORE LEFT WITH ARCHIVE, for the same reason and to keep one answer rather than two:
+    // opening an archived record is what a person does before wanting it back, and the record
+    // menu then offers exactly that. This group is for FINDING what was put away, not for acting
+    // on it.
+    entry.append(button);
     host.append(entry);
   }
 };

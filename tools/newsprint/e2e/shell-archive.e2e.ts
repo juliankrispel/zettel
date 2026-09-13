@@ -1,5 +1,9 @@
-// ARCHIVING, END TO END: the word in the pane, the claim in the record, and the record still
-// readable afterwards — because archiving is about attention, never permission.
+// ARCHIVING, END TO END: the act in the record's own menu, the claim in the record, and the
+// record still readable afterwards — because archiving is about attention, never permission.
+//
+// THE ACT MOVED OUT OF THE PANE (2026-09-13). It used to be a word on every row, revealed on
+// hover, which cost the open record's title the width of that word. It is one glyph in the top
+// bar now, beside the record it acts on, and this scene presses it there.
 import { expect, test, type Page } from "@playwright/test";
 import { startSession, txnNames, zettel, type Session } from "./harness.ts";
 
@@ -21,11 +25,29 @@ test("a record is put away from the pane, comes back, and stays readable through
     const away = page.locator(".zoom-doc-entry", { hasText: "Half-lives" });
     await expect(away).toHaveCount(1);
     await expect(page.locator(".zoom-doc-archived")).toHaveCount(0);
-
-    // THE WORD IS ON THE ROW, and it is the row's sibling rather than a button inside a button.
+    // NOT A ROW IN SIGHT CARRIES AN ACT. The list is a list again.
     await away.hover();
+    await expect(page.locator(".zoom-doc-act")).toHaveCount(0);
+
+    // YOU PUT AWAY THE RECORD YOU ARE READING, so open it first — which is also the gesture a
+    // person makes anyway: you decide a record is finished while looking at it.
+    await away.locator(".zoom-doc-row").click();
+    await expect(page.locator("#editor")).toContainText("A record to put away.", { timeout: 15_000 });
+
+    // AT REST THE MENU SAYS NOTHING ABOUT WHAT IT CAN DO — progressive disclosure, one glyph.
+    const trigger = page.locator(".zoom-record-menu-trigger");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".zoom-record-menu-item")).toBeHidden();
+    await trigger.click();
+    const act = page.locator(".zoom-record-menu-item");
+    await expect(act).toHaveText("Archive this record");
+    // A LAYOUT RECEIPT beside the assertions: where a rare act sits is a design claim, and a
+    // claim about placement is worth a picture.
+    await page.screenshot({ path: info.outputPath("record-menu-open.png") });
     const posted = page.waitForResponse((r) => new URL(r.url()).pathname === "/.shelf/archive");
-    await away.locator(".zoom-doc-act").click();
+    await act.click();
+    // It closes behind the act, and the focus comes back to the glyph that opened it.
+    await expect(page.locator(".zoom-record-menu-item")).toBeHidden();
     // THE CLAIM IS SIGNED BY THE READER, not by the host's default seat: the receipt says whose.
     expect((await (await posted).json() as { receipt: string }).receipt)
       .toMatch(new RegExp(`^archived "halves" as ${session.seat}`));
@@ -47,7 +69,11 @@ test("a record is put away from the pane, comes back, and stays readable through
     await expect(archivedRow).toHaveCount(1);
     await page.screenshot({ path: info.outputPath("archived-open.png") });
 
-    // ⌘P STILL FINDS IT BY NAME, marked, and does not offer it before you type.
+    // ⌘P STILL FINDS IT BY NAME, marked, and does not offer it before you type. Asked from a
+    // DIFFERENT record: this is the question "can I get back to the thing I put away", and the
+    // person asking it is by definition no longer standing in it.
+    await page.locator(".zoom-doc-entry", { hasText: "r" }).first().locator(".zoom-doc-row").click();
+    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
     await page.keyboard.press("ControlOrMeta+p");
     await expect(page.locator(".zoom-find-row", { hasText: "Half-lives" })).toHaveCount(0);
     await page.locator(".zoom-find-input").fill("half");
@@ -70,8 +96,14 @@ test("a record is put away from the pane, comes back, and stays readable through
     const group = page.locator(".zoom-doc-archived");
     await expect(group).toHaveCount(1);
     await expect(group).toHaveAttribute("aria-expanded", "true");
-    const restore = page.locator(".zoom-doc-entry-archived", { hasText: "Half-lives" }).locator(".zoom-doc-act");
-    await expect(restore).toHaveText("restore");
+    // TAKING IT BACK IS THE SAME MENU, NAMED FOR THE OTHER STATE. The group lists what was put
+    // away so you can FIND it; the act still belongs to the record.
+    await expect(page.locator(".zoom-doc-entry-archived .zoom-doc-act")).toHaveCount(0);
+    await page.locator(".zoom-doc-entry-archived", { hasText: "Half-lives" }).locator(".zoom-doc-row").click();
+    await expect(page.locator("#editor")).toContainText("A record to put away.", { timeout: 15_000 });
+    await page.locator(".zoom-record-menu-trigger").click();
+    const restore = page.locator(".zoom-record-menu-item");
+    await expect(restore).toHaveText("Restore this record");
     await restore.click();
     await expect(page.locator(".zoom-doc-entry", { hasText: "Half-lives" })).toHaveCount(1);
     await expect(page.locator(".zoom-doc-archived")).toHaveCount(0);

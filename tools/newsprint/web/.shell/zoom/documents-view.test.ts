@@ -142,22 +142,20 @@ const archiveView = (over: Partial<Parameters<typeof renderDocuments>[4] & objec
   rows: [{ name: "relay", title: "Relay design" }],
   open: false,
   onToggle: () => {},
-  onArchive: () => {},
   ...over,
 });
 
-test("a live row offers archive, and the word never sits inside the row's own button", () => {
+// A ROW IS A RECORD, NOT A CONTROL PANEL. The act used to be revealed here on hover and cost
+// every row the width of the word "archive" -- the open record's title was truncated to make room
+// for it. It lives in the record's own menu now (`record-menu.ts`); what this gates is that the
+// list went back to being a list.
+test("no row carries an act, live or archived", () => {
   const host = document.createElement("div");
-  const asked: [string, boolean][] = [];
   renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
-    () => {}, undefined, archiveView({ onArchive: (name, next) => asked.push([name, next]) }));
-  const act = host.querySelector<HTMLButtonElement>(".zoom-doc-entry .zoom-doc-act")!;
-  expect(act.textContent).toBe("archive");
-  expect(act.getAttribute("aria-label")).toBe("Archive Insulin");
-  // Interactive inside interactive reads to nobody the way it looks: the act is the row's sibling.
-  expect(host.querySelector(".zoom-doc-row .zoom-doc-act")).toBeNull();
-  act.click();
-  expect(asked).toEqual([["insulin", true]]);
+    () => {}, undefined, archiveView({ open: true }));
+  expect(host.querySelectorAll(".zoom-doc-act")).toHaveLength(0);
+  // And the title is free to use the whole row it sits in.
+  expect(host.querySelector(".zoom-doc-head")?.children).toHaveLength(1);
 });
 
 test("the terminus is the last row, closed, counted, and absent when nothing is put away", () => {
@@ -177,21 +175,17 @@ test("the terminus is the last row, closed, counted, and absent when nothing is 
   expect(empty.querySelector(".zoom-doc-archived")).toBeNull();
 });
 
-test("open, it lists them in place and offers the same gesture in reverse", () => {
+test("open, it lists what was put away, and each one opens like any other record", () => {
   const host = document.createElement("div");
   const opened: string[] = [];
-  const asked: [string, boolean][] = [];
   renderDocuments(host, [{ name: "insulin", title: "Insulin", owed: false, current: false }],
-    (name) => opened.push(name), undefined,
-    archiveView({ open: true, onArchive: (name, next) => asked.push([name, next]) }));
+    (name) => opened.push(name), undefined, archiveView({ open: true }));
   expect(host.querySelector(".zoom-doc-archived")?.getAttribute("aria-expanded")).toBe("true");
   const row = host.querySelector<HTMLElement>(".zoom-doc-entry-archived")!;
   expect(row.querySelector(".zoom-doc-title")?.textContent).toBe("Relay design");
-  const act = row.querySelector<HTMLButtonElement>(".zoom-doc-act")!;
-  expect(act.textContent).toBe("restore");
-  act.click();
-  expect(asked).toEqual([["relay", false]]);
-  // An archived record opens in the centre like any other record, because that is what it is.
+  // THIS GROUP IS FOR FINDING, NOT FOR ACTING. Taking a record back is the record menu's act, in
+  // the bar above the record itself -- one answer rather than two.
+  expect(row.querySelector(".zoom-doc-act")).toBeNull();
   row.querySelector<HTMLButtonElement>(".zoom-doc-row")!.click();
   expect(opened).toEqual(["relay"]);
 });
