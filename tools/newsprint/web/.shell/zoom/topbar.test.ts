@@ -140,9 +140,8 @@ test("the nav toggle survives every crumb rebuild, as the same node", () => {
   }
 });
 
-// THE DOT IS ABSENT, NOT DIMMED. Spec §3: identity when a turn names you, absent otherwise --
-// there is no resting grey dot, because a page with nothing owed should say nothing at all.
-test("the state dot is absent at zero and present above it", () => {
+// A record with no waiting conversations needs no waiting button.
+test("the waiting button updates its count and disappears at zero", () => {
   const { host, bar } = setup();
   const dot = () => host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
 
@@ -151,11 +150,13 @@ test("the state dot is absent at zero and present above it", () => {
 
   bar.render(model({ owed: { count: 2, first: "42.YWdlbnQ" } }));
   expect(dot().hidden).toBe(false);
+  expect(dot().textContent).toBe("2 waiting on you→");
+  bar.render(model());
+  expect(dot().hidden).toBe(true);
 });
 
-// The sentence is the dot's accessible name and title, NEVER its text (spec §3). Asserting the
-// dot has no text content is the half of this that a screen-reader-only change could break.
-test("the dot's sentence is its accessible name and title, and is never printed", () => {
+// The count is visible without hovering; the accessible name explains the destination.
+test("the waiting button shows its count and names its destination", () => {
   const { host, bar } = setup();
   bar.render(model({ owed: { count: 1, first: "42.YWdlbnQ" } }));
   const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
@@ -163,7 +164,8 @@ test("the dot's sentence is its accessible name and title, and is never printed"
   expect(owedSentence(1)).toBe("1 waiting on you · Open the first waiting conversation");
   expect(dot.getAttribute("aria-label")).toBe("1 waiting on you · Open the first waiting conversation");
   expect(dot.title).toBe("1 waiting on you · Open the first waiting conversation");
-  expect(dot.textContent).toBe("");
+  expect(dot.textContent).toBe("1 waiting on you→");
+  expect(dot.lastElementChild?.getAttribute("aria-hidden")).toBe("true");
 });
 
 test("activating the dot goes to the first thing it counts", () => {

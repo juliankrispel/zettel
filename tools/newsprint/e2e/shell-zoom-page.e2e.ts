@@ -595,7 +595,23 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
 
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
-    await clickDoor(page);
+    const waiting = page.getByRole("button", { name: "1 waiting on you · Open the first waiting conversation", exact: true });
+    await expect(waiting).toHaveText("1 waiting on you→");
+    for (const [width, theme] of [[1440, "light"], [600, "dark"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(theme => { document.documentElement.dataset["colorScheme"] = theme; }, theme);
+      await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+      await expect(waiting).toHaveCSS("color", theme === "dark" ? "rgb(238, 232, 220)" : "rgb(26, 23, 18)");
+      const box = await waiting.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(28);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`waiting-${theme}.png`) });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => { document.documentElement.dataset["colorScheme"] = "light"; });
+    await waiting.focus();
+    await waiting.press("Enter");
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
 
     const body = page.locator("#zoom-convo-body");
@@ -634,6 +650,7 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
       .toBeGreaterThan(before.length);
     // And the label is gone: this seat holds the last turn now, and it names nobody.
     await expect(owed).toBeHidden();
+    await expect(waiting).toBeHidden();
     await expect(reason).toBeHidden();
     await page.screenshot({ path: info.outputPath("zoom-composer-sent.png") });
 

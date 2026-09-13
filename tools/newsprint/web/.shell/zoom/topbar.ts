@@ -1,8 +1,8 @@
 // The top bar: where you are, who else is here, and whether anything waits on you.
 //
 // Numbers from Paper node 1JE-0; the discs' fills and initials from 1JL-0 / 1JN-0, read with
-// get_computed_styles. Nothing here prints a connection word except "Degraded", and the state
-// dot's sentence is its accessible name and title, never its text (spec §3).
+// get_computed_styles. Nothing here prints a connection word except "Degraded", and the
+// waiting button names the count and opens the first waiting conversation.
 
 import { agentShaped } from "../../attribution.ts";
 import { initialOf } from "../../mention-menu.ts";
@@ -42,10 +42,7 @@ export interface TopBarModel {
   readonly archived?: boolean;
 }
 
-/**
- * The dot's accessible name. Printed nowhere: 1JE-0 draws a dot, and the sentence is what a
- * screen reader and a tooltip say about it.
- */
+/** The waiting button’s accessible name includes its destination. */
 export const owedSentence = (count: number): string =>
   `${count} waiting on you · Open the first waiting conversation`;
 
@@ -60,7 +57,7 @@ export interface TopBar {
 
 export interface TopBarOptions {
   readonly host: HTMLElement;
-  /** Activating the state dot zooms to the first thing it counts. */
+  /** Activating the waiting button zooms to the first thing it counts. */
   readonly openOwed: (thread: string) => void;
   /** Activating the record segment of the crumb, once a conversation has made it a door (FIX 4b). */
   readonly openDocument: () => void;
@@ -263,6 +260,11 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   const dot = el("button", "zoom-state-dot");
   dot.type = "button";
   dot.hidden = true;
+  const waitingLabel = el("span");
+  const waitingArrow = el("span");
+  waitingArrow.textContent = "→";
+  waitingArrow.setAttribute("aria-hidden", "true");
+  dot.append(waitingLabel, waitingArrow);
   const discs = el("div", "zoom-bar-right");
 
   // THE RECORD'S OWN ACTS, at the right of the bar rather than on every row of the sidebar.
@@ -298,11 +300,10 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       menu?.render({ archived: model.archived === true, hidden: model.root === "staff" });
       rebuildTail(model.title, model.trail, model.root === "staff");
 
-      // ABSENT, NOT DIMMED. Spec §3: the dot is identity when a turn names you and absent
-      // otherwise -- there is no resting grey dot to read as "nothing waits on you", because a
-      // page with nothing owed should say nothing at all.
+      // Nothing waiting means no button; the count still comes from the record itself.
       owedTarget = model.owed.first;
       dot.hidden = model.owed.count === 0;
+      waitingLabel.textContent = `${model.owed.count} waiting on you`;
       if (model.owed.count > 0) {
         const sentence = owedSentence(model.owed.count);
         dot.setAttribute("aria-label", sentence);

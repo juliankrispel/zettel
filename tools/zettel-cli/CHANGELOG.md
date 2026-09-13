@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.137.1 — 2026-09-13
+
+- Colophon’s header shows a readable waiting count and an arrow to the first waiting
+  conversation, replacing the tiny unlabelled dot. The button disappears when nothing waits.
+
 ## 0.137.0 — 2026-09-13
 
 - **A seat you have granted can now be mentioned, even if it has never written in the record.**
