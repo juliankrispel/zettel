@@ -14,6 +14,11 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - The sidebar shows loading feedback for documents and archives, displays titles before the
   slower status-dot read finishes, and preserves its last good list when a refresh fails.
+- A relay no longer serves the reading app's front door. Opening a relay's URL in a browser showed
+  Colophon's masthead, a "New document" field, a Create button and an instruction to run
+  `zettel seat --global` — all of it inert (a relay has no custody door, no MCP surface and no
+  shelf), and all of it a lie about what the endpoint is. It now says it is a mailbox server and
+  offers nothing to type into; a machine asking the same URL gets `{relay, protocol}`.
 
 ## 0.136.6 — 2026-09-13
 

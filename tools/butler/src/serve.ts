@@ -14,7 +14,7 @@ import { createStateSweeper, type StateSweeper } from "../../zettel-cli/src/stat
 import { landedStateOf } from "../../zettel-cli/src/landed-state.ts";
 import type { RecordTitle } from "../../zettel-cli/src/shelf-state.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
-import { prefersHtml, frontDoorPage } from "./front-door.ts";
+import { prefersHtml, frontDoorPage, relayPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
 import type { McpCtx, McpReply } from "../../zettel-cli/src/mcp.ts";
 // TYPE ONLY. `arrangementOf` (the real computation) needs `loadDoc` (`@zettel/collaboration`),
@@ -1287,6 +1287,26 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // path that cannot collide with a document name, so it has to be both the machine list and
       // the page a person is handed. `prefersHtml` requires an EXPLICIT `text/html`, so a bare
       // wildcard -- every fetch() and curl, the editor page here included -- still gets JSON.
+      // A RELAY IS NOT THE READING APP, AND MUST NOT DRESS AS IT. A relay-only server — started
+      // with mailbox handlers and NO roots (`cmdRelay`) — was serving Colophon's front door to
+      // anyone who opened it in a browser: a masthead, a "New document" field, a Create button,
+      // and an instruction to run `zettel seat --global`. Every one of those is inert there (no
+      // custody door, no MCP surface, no shelf; the Create button answers 503), which is the only
+      // reason this was a lie rather than a hole. But a public endpoint that makes its operator
+      // ask "is that right?" — as the first hosted relay did on 2026-09-13, twice — is answering
+      // the wrong question. It says what it is instead.
+      //
+      // Keyed on the ROOTS, not on the document count: a reading host with no records yet is
+      // still a reading host and still wants its front door, empty state and all.
+      if (opts.relay !== undefined && cachedRoots.length === 0) {
+        const body = { relay: true, protocol: PROTOCOL_VERSION };
+        if (prefersHtml(req.headers.accept)) {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+          return void res.end(relayPage());
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        return void res.end(JSON.stringify(body));
+      }
       if (prefersHtml(req.headers.accept)) {
         // This fresh snapshot is sufficient to reopen the last document without a title sweep.
         const entries = refreshed().docs.map((doc) => ({
