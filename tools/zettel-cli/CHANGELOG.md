@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.10 — 2026-09-13
+
+- The sidebar loading indicator occupies the spare top-right corner without taking up a row,
+  so showing or hiding it no longer shifts records or changes the list’s scroll area.
+
 ## 0.136.9 — 2026-09-13
 
 - The Archived disclosure uses one centered chevron in both states, fixing the low-sitting

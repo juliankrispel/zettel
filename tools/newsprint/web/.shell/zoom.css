@@ -88,6 +88,16 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: var(--size-ui)/var(--leading-ui) var(--font-talk);
 }
 
+/* Loading is an overlay in the spare top-right corner, never another flex row. */
+.zoom-sidebar-status:has(.zoom-loading) {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  padding: 0;
+  line-height: 0;
+  pointer-events: none;
+}
+
 .zoom-sidebar-body {
   flex: 1;
   overflow-y: auto;

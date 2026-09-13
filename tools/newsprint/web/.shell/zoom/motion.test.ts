@@ -989,3 +989,35 @@ test("an empty conversation shows one rule, and the foot keeps its height", asyn
     expect(empty.height, "and the foot is exactly as tall either way").toBe(full.height);
   } finally { await page.close(); }
 });
+
+test("sidebar loading never moves the list or footer, in web and desktop layouts", async () => {
+  const page = await browser.newPage();
+  try {
+    for (const desktop of [false, true]) {
+      await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
+        <aside id="zoom-sidebar">
+          ${desktop ? '<div class="zoom-sidebar-titlebar"></div>' : ''}
+          <p class="zoom-sidebar-status" hidden><span class="zoom-loading" role="status" aria-label="Loading records"></span></p>
+          <div class="zoom-sidebar-body"><button class="zoom-doc-new">+ New record</button><button class="zoom-doc-row">A record</button></div>
+          <footer class="zoom-sidebar-foot">Staff</footer>
+        </aside>`);
+      const positions = await page.evaluate((desktop) => {
+        document.documentElement.dataset.host = desktop ? 'desktop' : '';
+        const status = document.querySelector<HTMLElement>('.zoom-sidebar-status')!;
+        const measure = () => ['.zoom-sidebar-body', '.zoom-doc-row', '.zoom-sidebar-foot'].map(selector => {
+          const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+          return { x, y, width, height };
+        });
+        const before = measure();
+        status.hidden = false;
+        const during = measure();
+        const visible = status.checkVisibility({ checkVisibilityCSS: true });
+        status.hidden = true;
+        return { before, during, after: measure(), visible };
+      }, desktop);
+      expect(positions.visible).toBe(true);
+      expect(positions.during).toEqual(positions.before);
+      expect(positions.after).toEqual(positions.before);
+    }
+  } finally { await page.close(); }
+});
