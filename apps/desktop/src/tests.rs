@@ -19,6 +19,111 @@ use tempfile::TempDir;
 const REAL_RECORD_ID: &str = "T-EZbFAX3DgjD9Bzu6QCqni-sGTuH4Q62pZv2fUw67o";
 
 #[test]
+fn text_size_walks_the_specified_ladder_and_stops_at_both_ends() {
+    let mut zoom = text_zoom::TextZoom::default();
+    assert_eq!(zoom.factor(), 1.0);
+    for expected in [1.15, 1.25, 1.5, 1.75, 2.0, 2.0] {
+        assert_eq!(
+            zoom.changed("text-larger"),
+            zoom.changed("text-larger-equal")
+        );
+        zoom = zoom.changed("text-larger").unwrap();
+        assert_eq!(zoom.factor(), expected);
+        assert_eq!(zoom.changed("text-actual").unwrap().factor(), 1.0);
+    }
+    for expected in [1.75, 1.5, 1.25, 1.15, 1.0, 0.85, 0.75, 0.75] {
+        zoom = zoom.changed("text-smaller").unwrap();
+        assert_eq!(zoom.factor(), expected);
+        assert_eq!(zoom.changed("text-actual").unwrap().factor(), 1.0);
+    }
+    assert_eq!(zoom.changed("rename"), None);
+}
+
+#[test]
+fn text_size_roundtrips_beside_the_identity_the_bundled_cli_actually_writes() {
+    let (_tmp, mut cfg) = cfg();
+    cfg.baseline.retain(|k, _| !k.starts_with("COLOPHON_TEST_"));
+    cfg.sidecar = Sidecar::resolve(
+        &PathBuf::from("/unused/Colophon"),
+        &PathBuf::from("/unused/resources"),
+        Some(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sidecar")),
+    )
+    .unwrap();
+    let held = rename::held_root(&cfg);
+    first_run::save(&cfg, Some(("text-size-human", &held))).unwrap();
+    let dir = first_run::config_dir(&cfg);
+    let identity = fs::read(dir.join("identity.json")).unwrap();
+    let roots = fs::read(dir.join("roots.json")).unwrap();
+    let path = dir.join("text-zoom.json");
+    assert_eq!(text_zoom::TextZoom::read(&cfg).unwrap().factor(), 1.0);
+    assert!(!path.exists());
+    for expected in [1.15, 1.25, 1.5] {
+        let next = text_zoom::TextZoom::read(&cfg)
+            .unwrap()
+            .changed("text-larger")
+            .unwrap();
+        next.save(&cfg).unwrap();
+        // Read the writer's actual bytes with serde, then reconstruct from disk as another
+        // window or process does. No handcrafted preference fixture agrees with our parser.
+        assert_eq!(
+            serde_json::from_slice::<f64>(&fs::read(&path).unwrap()).unwrap(),
+            expected
+        );
+        assert_eq!(
+            text_zoom::TextZoom::read(&cfg.clone()).unwrap().factor(),
+            expected
+        );
+    }
+    text_zoom::TextZoom::read(&cfg)
+        .unwrap()
+        .changed("text-actual")
+        .unwrap()
+        .save(&cfg)
+        .unwrap();
+    assert_eq!(text_zoom::TextZoom::read(&cfg).unwrap().factor(), 1.0);
+    assert_eq!(fs::read(dir.join("identity.json")).unwrap(), identity);
+    assert_eq!(fs::read(dir.join("roots.json")).unwrap(), roots);
+    assert_eq!(fs::read_dir(&held).unwrap().count(), 0);
+}
+
+#[test]
+fn text_size_recovers_invalid_values_and_reports_io_failures_without_losing_bytes() {
+    let (_tmp, cfg) = cfg();
+    let dir = first_run::config_dir(&cfg);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("text-zoom.json");
+    for invalid in [
+        "", "null", "{}", "\"1.5\"", "NaN", "1e999", "0", "-1", "0.9", "3",
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert_eq!(
+            text_zoom::TextZoom::read(&cfg).unwrap().factor(),
+            1.0,
+            "{invalid}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    }
+    text_zoom::TextZoom::default().save(&cfg).unwrap();
+    let before = fs::read(&path).unwrap();
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temporary, b"another pending write").unwrap();
+    assert!(text_zoom::TextZoom::default()
+        .changed("text-larger")
+        .unwrap()
+        .save(&cfg)
+        .is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::read(&temporary).unwrap(), b"another pending write");
+    fs::remove_file(&temporary).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(text_zoom::TextZoom::read(&cfg).is_err());
+    assert!(text_zoom::TextZoom::default().save(&cfg).is_err());
+    assert!(path.is_dir());
+    assert!(!temporary.exists());
+}
+
+#[test]
 fn record_ids_are_base64url_sha256_not_hex() {
     assert!(rename::is_record_id(REAL_RECORD_ID));
     assert_eq!(REAL_RECORD_ID.len(), 43);

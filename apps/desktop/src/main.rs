@@ -3,6 +3,7 @@ mod first_run;
 mod rename;
 #[cfg(test)]
 mod tests;
+mod text_zoom;
 mod tray;
 
 use butler::{Config, Host, Ownership};
@@ -17,7 +18,7 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
     tray::TrayIconBuilder,
     webview::NewWindowResponse,
     LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindowBuilder,
@@ -151,6 +152,91 @@ fn icon(owed: bool) -> tauri::image::Image<'static> {
     })
     .expect("checked-in tray image")
 }
+fn install_view_menu(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    // These are application shortcuts, so they belong in the menu bar, not paint()'s tray.
+    // The locked Tauri version already supplies View / Full Screen. Extend that menu so
+    // native Edit, Window, Services and Quit keep their usual behaviour.
+    let menu = app.menu().ok_or("Application menu is missing")?;
+    let view = menu
+        .items()?
+        .into_iter()
+        .find_map(|item| match item {
+            MenuItemKind::Submenu(submenu) if submenu.text().ok().as_deref() == Some("View") => {
+                Some(submenu)
+            }
+            _ => None,
+        })
+        .ok_or("Tauri's default View menu is missing")?;
+    view.insert_items(
+        &[
+            &MenuItem::with_id(app, "text-larger", "Larger Text", true, Some("Cmd+="))?,
+            &MenuItem::with_id(
+                app,
+                "text-larger-equal",
+                "Larger Text (=)",
+                true,
+                Some("Cmd+="),
+            )?,
+            &MenuItem::with_id(app, "text-smaller", "Smaller Text", true, Some("Cmd+-"))?,
+            &MenuItem::with_id(app, "text-actual", "Actual Size", true, Some("Cmd+0"))?,
+            &PredefinedMenuItem::separator(app)?,
+        ],
+        0,
+    )?;
+    app.set_menu(menu)?;
+
+    // Tauri's Accelerator parser accepts Equal but silently discards literal '+'. Give the
+    // visible item AppKit's character equivalent directly; a hidden native alias accepts '='
+    // without adding a fourth visible command or intercepting keys in the remote page.
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+    let native = NSApplication::sharedApplication(
+        MainThreadMarker::new().ok_or("View menu requires main thread")?,
+    )
+    .mainMenu()
+    .ok_or("Application menu is missing")?
+    .itemWithTitle(&NSString::from_str("View"))
+    .and_then(|item| item.submenu())
+    .ok_or("Native View menu is missing")?;
+    native
+        .itemWithTitle(&NSString::from_str("Larger Text"))
+        .ok_or("Larger Text is missing")?
+        .setKeyEquivalent(&NSString::from_str("+"));
+    let alias = native
+        .itemWithTitle(&NSString::from_str("Larger Text (=)"))
+        .ok_or("Text size alias is missing")?;
+    alias.setHidden(true);
+    alias.setAllowsKeyEquivalentWhenHidden(true);
+    Ok(())
+}
+
+fn change_text_size(app: &tauri::AppHandle, menu_id: &str) -> butler::Result<()> {
+    let cfg = app
+        .state::<Arc<State>>()
+        .config
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("The desktop configuration is not ready.")?;
+    let current = text_zoom::TextZoom::read(&cfg)?;
+    let Some(next) = current.changed(menu_id) else {
+        return Ok(());
+    };
+    next.save(&cfg)?;
+    // One device choice applies to every open window, including a second window; new windows
+    // read the same file in open_window. Navigation keeps WKWebView's pageZoom on the webview.
+    for win in app.webview_windows().values() {
+        win.set_zoom(next.factor()).map_err(|e| {
+            format!(
+                "Text size was saved, but could not be applied to {}: {e}",
+                win.label()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn paint(app: &tauri::AppHandle, reading: &tray::Reading) -> tauri::Result<()> {
     let menu = Menu::new(app)?;
     menu.append(&MenuItem::with_id(
@@ -211,7 +297,25 @@ fn open_external(url: &reqwest::Url) {
     }
 }
 fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()> {
+    let zoom = app
+        .state::<Arc<State>>()
+        .config
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(text_zoom::TextZoom::read)
+        .transpose()
+        .unwrap_or_else(|e| {
+            eprintln!("text size: {e}");
+            None
+        })
+        .unwrap_or_default();
     if let Some(win) = app.get_webview_window("library") {
+        // Same rule for the window that already exists: the record is what was asked for, and a
+        // refused zoom must not swallow the navigation that was the point of the call.
+        if let Err(e) = win.set_zoom(zoom.factor()) {
+            eprintln!("text size: could not apply {} to the open window: {e}", zoom.factor());
+        }
         win.navigate(target)?;
         win.show()?;
         win.set_focus()?;
@@ -227,6 +331,7 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
         .traffic_light_position(LogicalPosition::new(14.0, 22.0))
         .initialization_script(include_str!("desktop-init.js"))
         .inner_size(1100.0, 800.0)
+        .visible(false)
         .on_navigation(move |url| match tray::navigation(&origin, url) {
             tray::Navigation::Internal => true,
             tray::Navigation::External => {
@@ -252,6 +357,15 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
             NewWindowResponse::Deny
         })
         .build()?;
+    // THE WINDOW SHOWS EVEN IF THE SIZE CANNOT BE APPLIED. It is built hidden so a reader never
+    // sees the page flash at the wrong size and resettle, which means every path from here to
+    // `show()` is a path where a failure would leave the app running with no window at all —
+    // indistinguishable, to the person who just launched it, from a crash. A refused zoom is
+    // worth a line on stderr and the default size; it is not worth the window.
+    if let Err(e) = win.set_zoom(zoom.factor()) {
+        eprintln!("text size: could not apply {} to a new window: {e}", zoom.factor());
+    }
+    win.show()?;
     win.set_focus()?;
     Ok(())
 }
@@ -598,8 +712,19 @@ fn main() {
     tauri::Builder::default()
         .manage(state.clone())
         .invoke_handler(tauri::generate_handler![request_rename])
+        .on_menu_event(|app, event| {
+            if matches!(
+                event.id.as_ref(),
+                "text-larger" | "text-larger-equal" | "text-smaller" | "text-actual"
+            ) {
+                if let Err(message) = change_text_size(app, event.id.as_ref()) {
+                    alert(&message, false);
+                }
+            }
+        })
         .setup(move |app| {
             install_native_quit(app.handle())?;
+            install_view_menu(app.handle())?;
             let config = baseline().and_then(|(home, env)| {
                 let executable = std::env::current_exe().map_err(|e| e.to_string())?;
                 let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
