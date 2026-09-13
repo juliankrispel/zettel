@@ -292,7 +292,7 @@ test("named birth refuses paths and shelf collisions, while empty Enter chooses 
   bar.makeRecord();
   const named = host.querySelector<HTMLInputElement>(".zoom-doc-name")!;
   named.value = "Field notes";
-  named.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  named.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
   await flush();
   expect(births).toEqual(["untitled-3", "Field notes"]);
   expect(opened).toEqual(births);
@@ -468,4 +468,17 @@ test("shows loading feedback, publishes titles before status arrives, and keeps 
   expect(status.hidden).toBe(false);
   expect(status.textContent).toContain('503');
   expect(host.querySelector('#zoom-sidebar-body')?.getAttribute('aria-busy')).toBe('false');
+});
+
+
+test("Cancel closes record creation without writing and returns focus", async () => {
+  const { bar, host, opened } = setup();
+  await flush();
+  bar.makeRecord();
+  const input = host.querySelector<HTMLInputElement>(".zoom-doc-name")!;
+  input.value = "Unsubmitted name";
+  host.querySelector<HTMLButtonElement>('.zoom-doc-create button[type="button"]')!.click();
+  expect(host.querySelector(".zoom-doc-name")).toBeNull();
+  expect(opened).toEqual([]);
+  expect(document.activeElement).toBe(host.querySelector(".zoom-doc-new"));
 });

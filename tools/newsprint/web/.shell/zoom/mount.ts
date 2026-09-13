@@ -7,6 +7,7 @@
 // with it. Doing it this way also means a record swap re-binds automatically -- boot destroys the
 // old editor and mounts a new one, and each carries its own page chrome.
 
+import { titleOf } from "../../../../zettel-cli/src/shelf-state.ts";
 import type { Client } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
 import type { Doc } from "@zettel/model";
@@ -196,6 +197,7 @@ export const withZoomPage = (
     origin: win.location.origin,
     win,
     openRecord,
+    openFind: () => quickFind.open(),
     // Read the editor, whose synchronous subscription precedes the client's commit fold.
     document: () => editor?.doc ?? null,
   });
@@ -321,8 +323,9 @@ export const withZoomPage = (
   const repaint = (): void => {
     if (editor === null || host === null) return;
     const doc: Doc = editor.doc;
+    const title = titleOf(doc) ?? name;
     topbar.render({
-      title: name,
+      title,
       present,
       self: opts.seat,
       owed: owedState(doc, opts.seat),
@@ -369,7 +372,7 @@ export const withZoomPage = (
     convoFoot?.render(composerTarget, doc, composerTimes.of);
     // The way back names the crumb's parent segment, so it is derived from exactly what the bar
     // was just handed -- one crumb, read twice, never computed twice.
-    back.render(backLabel(name, trail));
+    back.render(backLabel(title, trail));
   };
 
   /*

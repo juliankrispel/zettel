@@ -51,6 +51,7 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   const fieldRow = el("div", "zoom-find-field");
   const field = el("input", "zoom-find-input");
   field.type = "text";
+  field.placeholder = "Search Colophon…";
   field.setAttribute("aria-label", "Find a record, a passage, a conversation or a member of staff");
   field.autocomplete = "off";
   const count = el("span", "zoom-find-count");
@@ -72,7 +73,9 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   archiveLabel.append(archiveToggle, doc.createTextNode(" Include archived"));
   const archiveStatus = el("span", "zoom-find-hint");
   archiveLabel.append(archiveStatus);
-  sheet.append(fieldRow, archiveLabel, list, foot);
+  const scope = el("p", "zoom-find-scope");
+  scope.textContent = "Records, passages, conversations and staff";
+  sheet.append(fieldRow, scope, archiveLabel, list, foot);
   host.append(sheet);
   host.hidden = true;
 

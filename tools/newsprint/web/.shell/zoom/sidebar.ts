@@ -25,7 +25,7 @@ import { birthRecord, untitledName } from "./new-record.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
-import { matchShortcut } from "../../shortcuts.ts";
+import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
 
 export interface Sidebar {
   /** Refresh the current record’s title and outline from the live editor. */
@@ -66,6 +66,7 @@ export interface MountSidebarOptions {
   readonly origin: string;
   readonly win: Window;
   readonly openRecord: (name: string) => void;
+  readonly openFind?: () => void;
   readonly fetch?: typeof fetch;
   readonly document?: () => Doc | null;
 }
@@ -135,7 +136,17 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   foot.append(themeHost, seatEl, staff);
 
-  host.replaceChildren(loadStatus, body, foot);
+  const search = el("button", "zoom-sidebar-search");
+  search.type = "button";
+  search.append(doc.createTextNode("Search…"));
+  const searchKey = el("span");
+  searchKey.textContent = keysFor("quick-find");
+  searchKey.setAttribute("aria-hidden", "true");
+  search.append(searchKey);
+  search.title = shortcutTooltip("quick-find", "Search records, passages, conversations and staff");
+  search.setAttribute("aria-keyshortcuts", shortcutFor("quick-find").ariaKeyShortcuts);
+  search.addEventListener("click", () => opts.openFind?.());
+  host.replaceChildren(...(opts.openFind ? [search] : []), loadStatus, body, foot);
 
   // -- Toggle --------------------------------------------------------------------------------
 

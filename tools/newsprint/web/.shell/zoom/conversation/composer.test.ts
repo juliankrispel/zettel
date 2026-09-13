@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { shortcutFor } from "../../../shortcuts.ts";
+import { keysFor, shortcutFor } from "../../../shortcuts.ts";
 import type { Editor } from "@zettel/editor";
 import { apply, createAllocator, doc, marker, pid, serialize, spliceAt, positionCount, text, tx, type Op } from "@zettel/model";
 import { Client } from "@zettel/collaboration";
@@ -222,7 +222,7 @@ test("the floating toolbar offers every REPLY_FEATURES entry and nothing else", 
   expect([...document.querySelectorAll(".floating-toolbar-btn")].map((b) => b.getAttribute("aria-label")).sort())
     .toEqual(expected.sort());
   expect(host.querySelector(".zoom-composer-bar")).toBeNull();
-  expect(host.querySelector(".zoom-composer-hint")!.textContent).toBe("⌘Enter to send");
+  expect(host.querySelector(".zoom-composer-hint")!.textContent).toBe(keysFor("send"));
 });
 
 test("a selection opens the toolbar; every button preserves it", () => {
@@ -618,4 +618,23 @@ test("rename refuses current and hidden reply drafts before a page reload", () =
   expect(mayLeave()).toBe(false);
   composer.setThread(null);
   expect(mayLeave()).toBe(false);
+});
+
+
+test("Send is clickable, refuses empty drafts, and returns focus after sending", () => {
+  const { composer, thread, dispatch, onSent } = setup();
+  composer.setThread(at(thread));
+  const send = host.querySelector<HTMLButtonElement>(".zoom-composer-send")!;
+  expect(send.disabled).toBe(true);
+  send.click();
+  expect(dispatch).not.toHaveBeenCalled();
+  composer.insertText("A reply sent with the mouse");
+  expect(send.disabled).toBe(false);
+  send.focus();
+  send.click();
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(onSent).toHaveBeenCalledTimes(1);
+  expect(shownText()).toBe("");
+  expect(send.disabled).toBe(true);
+  expect(document.activeElement).toBe(fieldIn());
 });

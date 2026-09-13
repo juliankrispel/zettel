@@ -4,7 +4,7 @@ import { createAllocator, inlineObject, spliceAt, type Allocator, type Doc } fro
 import { buildReplyRich, parseMentions, seatsInDoc } from "@zettel/marginalia";
 import { attachFloatingToolbar } from "../../../floating-toolbar.tsx";
 import { handleMarkdownKeydown } from "../../../input-rules-wiring.ts";
-import { matchShortcut } from "../../../shortcuts.ts";
+import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../../shortcuts.ts";
 import { REPLY_FEATURES, registerSurface } from "../../../surfaces.ts";
 import { createReplyEditor } from "../../../reply-editor.ts";
 import { mentionableFrom, type MentionableSeat } from "../../../mention-menu.ts";
@@ -98,8 +98,17 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   field.dataset["placeholder"] = "Reply…";
   const hint = doc.createElement("span");
   hint.className = "zoom-composer-hint";
-  hint.textContent = "⌘Enter to send";
-  box.append(field, hint);
+  hint.textContent = keysFor("send");
+  const sendButton = doc.createElement("button");
+  sendButton.type = "button";
+  sendButton.className = "zoom-composer-send zoom-action";
+  sendButton.textContent = "Send";
+  sendButton.title = shortcutTooltip("send", "Send reply");
+  sendButton.setAttribute("aria-keyshortcuts", shortcutFor("send").ariaKeyShortcuts);
+  const actions = doc.createElement("div");
+  actions.className = "zoom-composer-actions";
+  actions.append(hint, sendButton);
+  box.append(field, actions);
   row.append(box);
   host.append(row);
   host.hidden = true;
@@ -193,6 +202,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   const paintEmpty = (): void => {
     const blocks = blocksFromDraft(draft.doc, []);
+    sendButton.disabled = draftIsEmpty(blocks);
     field.dataset["empty"] = String(blocks.length === 1 && blocks[0]!.kind === "paragraph"
       && blocks[0]!.text === "" && draftIsEmpty(blocks));
   };
@@ -220,7 +230,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   const send = (): void => {
     const ed = opts.editor();
-    if (ed === null || target === null) return;
+    if (ed === null || target === null || draft.isComposing()) return;
     let blocks;
     try {
       // Existing draft chips retain their full seat; the record's seats let the shared parser
@@ -243,11 +253,14 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       opts.onRefusal();
       drafts.delete(keyOf(target));
       reseed(undefined);
+      field.focus();
       opts.onSent?.();
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
     }
   };
+
+  sendButton.addEventListener("click", send);
 
   /** Tear the draft editor down and build a fresh one, optionally over a stored draft Doc. */
   const reseed = (seed: Doc | undefined): void => {

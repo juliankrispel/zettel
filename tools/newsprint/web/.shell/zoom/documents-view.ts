@@ -79,15 +79,36 @@ export const renderDocuments = (
       error.id = "zoom-doc-name-error";
       error.className = "zoom-doc-name-error";
       error.setAttribute("role", "alert");
+      const actions = page.createElement("div");
+      actions.className = "zoom-doc-create-actions";
+      const create = page.createElement("button");
+      create.type = "submit";
+      create.className = "zoom-action";
+      create.textContent = "Create";
+      const cancel = page.createElement("button");
+      cancel.type = "button";
+      cancel.className = "zoom-action zoom-action-quiet";
+      cancel.textContent = "Cancel";
+      actions.append(cancel, create);
       let submitting = false;
+      const dismiss = (): void => {
+        if (submitting) return;
+        form.replaceWith(button);
+        button.focus();
+      };
+      cancel.addEventListener("click", dismiss);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (submitting) return;
         submitting = true;
         input.readOnly = true;
+        create.disabled = cancel.disabled = true;
+        form.setAttribute("aria-busy", "true");
         const reason = await onNew(input.value.trim());
         submitting = false;
         input.readOnly = false;
+        create.disabled = cancel.disabled = false;
+        form.removeAttribute("aria-busy");
         if (reason === null) { form.replaceWith(button); return; }
         error.textContent = reason;
         input.setAttribute("aria-invalid", "true");
@@ -102,11 +123,9 @@ export const renderDocuments = (
         if (event.isComposing) { if (event.key === "Enter") event.preventDefault(); return; }
         if (event.key !== "Escape") return;
         event.preventDefault();
-        if (submitting) return;
-        form.replaceWith(button);
-        button.focus();
+        dismiss();
       });
-      form.append(input, error);
+      form.append(input, error, actions);
       button.replaceWith(form);
       input.focus();
     });

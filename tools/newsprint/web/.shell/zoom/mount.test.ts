@@ -203,6 +203,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
   let commit: (() => void) | null = null;
   const fakeCreateMount = ((_session: unknown) => (_record: unknown, _element: HTMLElement, _callbacks: unknown) => ({
     doc: client.doc,
+    isComposing: () => false,
     subscribe: (listener: () => void) => { commit = listener; return () => { commit = null; }; },
     destroy: () => {},
   })) as unknown as Parameters<typeof withZoomPage>[0];
@@ -287,6 +288,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
     agent: "julian",
     dispatchRoot: () => {},
     // CAPTURED, not discarded: the cycle gate below needs to fire what a real commit fires.
+    isComposing: () => false,
     subscribe: (listener: () => void) => { commit = listener; return () => { commit = null; }; },
     destroy: () => {},
   })) as unknown as Parameters<typeof withZoomPage>[0];
@@ -426,4 +428,31 @@ test("editor commits refresh the nested outline without refetching the record li
   commit()!();
   expect(outline.textContent).toBe("§01 First headingNew heading");
   expect(vi.mocked(fetch).mock.calls).toHaveLength(requests);
+});
+
+
+test("sidebar Search opens Finder and closing restores its focus", () => {
+  setup();
+  const search = document.querySelector<HTMLButtonElement>(".zoom-sidebar-search")!;
+  search.focus();
+  search.click();
+  expect(document.getElementById("zoom-find")!.hidden).toBe(false);
+  expect(document.activeElement).toBe(document.querySelector(".zoom-find-input"));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(document.getElementById("zoom-find")!.hidden).toBe(true);
+  expect(document.activeElement).toBe(search);
+});
+
+test("header and conversation return follow the live title, with folder name as fallback", () => {
+  const { page, client, mount } = composerPage({ alloc: false });
+  mount();
+  page.opened("folder-name", client);
+  expect(document.querySelector(".zoom-crumb-here")!.textContent).toBe("folder-name");
+  client.append("# Readable title", "test");
+  page.setTrail([]);
+  expect(document.querySelector(".zoom-crumb-here")!.textContent).toBe("Readable title");
+  page.setTrail(["A passage"]);
+  expect(document.querySelector(".zoom-crumb-record")!.textContent).toBe("Readable title");
+  expect(document.getElementById("back")!.textContent).toBeTruthy();
+  expect(document.getElementById("back")!.querySelector("button")!.getAttribute("aria-label")).toContain("Readable title");
 });

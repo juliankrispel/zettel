@@ -997,6 +997,7 @@ test("sidebar loading never moves the list or footer, in web and desktop layouts
       await page.setContent(`<style>${tokens}</style><style>${zoomCss}</style>
         <aside id="zoom-sidebar">
           ${desktop ? '<div class="zoom-sidebar-titlebar"></div>' : ''}
+          <button class="zoom-sidebar-search">Search…<span>⌘P</span></button>
           <p class="zoom-sidebar-status" hidden><span class="zoom-loading" role="status" aria-label="Loading records"></span></p>
           <div class="zoom-sidebar-body"><button class="zoom-doc-new">+ New record</button><button class="zoom-doc-row">A record</button></div>
           <footer class="zoom-sidebar-foot">Staff</footer>
@@ -1012,10 +1013,14 @@ test("sidebar loading never moves the list or footer, in web and desktop layouts
         status.hidden = false;
         const during = measure();
         const visible = status.checkVisibility({ checkVisibilityCSS: true });
+        const a = status.getBoundingClientRect();
+        const b = document.querySelector('.zoom-sidebar-search')!.getBoundingClientRect();
+        const overlapsSearch = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
         status.hidden = true;
-        return { before, during, after: measure(), visible };
+        return { before, during, after: measure(), visible, overlapsSearch };
       }, desktop);
       expect(positions.visible).toBe(true);
+      expect(positions.overlapsSearch).toBe(false);
       expect(positions.during).toEqual(positions.before);
       expect(positions.after).toEqual(positions.before);
     }

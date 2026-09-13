@@ -2265,3 +2265,53 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 }
 @keyframes zoom-loading-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .zoom-loading { animation: none; } }
+
+/* Quiet, visible doors for the actions also available from the keyboard. */
+.zoom-sidebar-search {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin: 10px 38px 2px 14px;
+  padding: 7px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-soft);
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  cursor: pointer;
+}
+.zoom-sidebar-search span { color: var(--ink-muted); font-size: var(--size-meta); }
+.zoom-sidebar-search:hover { border-color: var(--ink-muted); color: var(--ink); }
+.zoom-composer-actions, .zoom-doc-create-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.zoom-doc-create-actions { margin-top: 8px; }
+.zoom-action {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  padding: 5px 11px;
+  background: var(--paper-raised);
+  color: var(--action);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  cursor: pointer;
+}
+.zoom-action:hover:not(:disabled) { border-color: var(--action); }
+.zoom-action:disabled { color: var(--ink-muted); cursor: default; }
+.zoom-action-quiet { background: none; border-color: transparent; color: var(--ink-soft); }
+.zoom-action:focus-visible, .zoom-sidebar-search:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-find-scope {
+  margin: 10px 20px 0;
+  color: var(--ink-soft);
+  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
+}
+
+html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
