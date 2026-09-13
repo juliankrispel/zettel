@@ -171,10 +171,13 @@ export const renderDocuments = (
   disclosure.type = "button";
   disclosure.className = "zoom-doc-archived";
   disclosure.setAttribute("aria-expanded", String(archive.open));
-  const caret = page.createElement("span");
-  caret.className = "zoom-doc-caret";
+  const caret = page.createElementNS("http://www.w3.org/2000/svg", "svg");
+  caret.setAttribute("class", "zoom-doc-caret");
+  caret.setAttribute("viewBox", "0 0 12 12");
   caret.setAttribute("aria-hidden", "true");
-  caret.textContent = archive.open ? "\u2304" : "\u203a";
+  const chevron = page.createElementNS("http://www.w3.org/2000/svg", "path");
+  chevron.setAttribute("d", "M4 2 8 6 4 10");
+  caret.append(chevron);
   const label = page.createElement("span");
   label.className = "zoom-doc-archived-label";
   label.textContent = "Archived";

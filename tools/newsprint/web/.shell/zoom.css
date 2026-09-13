@@ -2167,7 +2167,19 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   text-align: left;
   cursor: pointer;
 }
-.zoom-doc-caret { flex-shrink: 0; color: var(--ink-muted); font-size: var(--size-meta); }
+.zoom-doc-caret {
+  display: block;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.zoom-doc-archived[aria-expanded="true"] .zoom-doc-caret { transform: rotate(90deg); }
 .zoom-doc-archived-label { flex: 1; }
 /* The one number in this pane that cannot be got any other way: whether opening it is worth it. */
 .zoom-doc-archived-count { flex-shrink: 0; color: var(--ink-muted); font-size: var(--size-meta); }

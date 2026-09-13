@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.9 — 2026-09-13
+
+- The Archived disclosure uses one centered chevron in both states, fixing the low-sitting
+  expanded icon and keeping the label aligned when the section opens.
+
 ## 0.136.8 — 2026-09-13
 
 - Record navigation, the sidebar and archive search use a small non-text loading indicator.
