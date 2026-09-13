@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.133.1 — 2026-09-13
+
+- Renaming a record works at all. The desktop door checked the record id against the wrong shape
+  — 64 hexadecimal characters — and a record id is `sha256(founding bytes)` in base64url, which is
+  43 characters over `[A-Za-z0-9_-]`. Every held record was refused with "Rename requires a signed
+  record inside this app's held folder", which was true of none of them.
+
 ## 0.133.0 — 2026-09-13
 
 - Archiving moved out of the record list and into the record's own menu — one `⋯` at the right of

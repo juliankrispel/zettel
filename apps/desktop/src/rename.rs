@@ -70,6 +70,22 @@ pub fn held_root(cfg: &Config) -> PathBuf {
         .join("zettel/held")
 }
 
+/// A record id as the protocol actually writes one.
+///
+/// `recordIdOf` is `sha256(founding self-grant file bytes)` encoded **base64url** — 43 characters
+/// over `[A-Za-z0-9_-]`, no padding (`sync-manifest.ts`: `createHash("sha256")…digest("base64url")`).
+/// This guard used to demand 64 ASCII hex digits, which no real record has ever had, so every
+/// held record was refused with "Rename requires a signed record inside this app's held folder."
+/// The tests did not catch it because their fixtures built an id of the shape the guard wanted
+/// rather than the shape the protocol emits — a fabricated fixture agreeing with a wrong guard.
+/// Reported by Julian, 2026-09-13, on the first real use of the door.
+pub fn is_record_id(id: &str) -> bool {
+    id.len() == 43
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub fn destination(root: &Path, preview: &Preview, name: &str) -> Result<PathBuf> {
     if name.is_empty()
         || name.trim() != name
@@ -85,8 +101,7 @@ pub fn destination(root: &Path, preview: &Preview, name: &str) -> Result<PathBuf
         || !source.starts_with(&root)
         || source == root
         || source.extension().and_then(|s| s.to_str()) != Some("zettel")
-        || preview.record_id.len() != 64
-        || !preview.record_id.bytes().all(|b| b.is_ascii_hexdigit())
+        || !is_record_id(&preview.record_id)
     {
         return Err("Rename requires a signed record inside this app's held folder.".into());
     }
