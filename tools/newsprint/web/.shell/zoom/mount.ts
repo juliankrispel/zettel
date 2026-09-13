@@ -28,7 +28,7 @@ import { mountSidebar } from "./sidebar.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
-import { mountDesktopTitlebar } from "../desktop-host.ts";
+import { desktopRename, mountDesktopTitlebar } from "../desktop-host.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 
@@ -172,6 +172,9 @@ export const withZoomPage = (
     // bar has to exist first, because `#zoom-nav-toggle` is its child — and this closure is only
     // ever called by a reader pressing the menu, long after both are up.
     setArchived: (archived) => { if (name !== null) sidebar.setArchived(name, archived); },
+    // Resolved once at mount: the bridge is a property of the host this page is running in, and
+    // it cannot appear or vanish while a window is open.
+    rename: desktopRename(win),
   });
 
   const openRecord = (record: string): void => {

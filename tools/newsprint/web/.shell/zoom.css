@@ -2130,7 +2130,17 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   white-space: nowrap;
   cursor: pointer;
 }
+.zoom-record-menu-item { display: flex; align-items: baseline; gap: 18px; justify-content: space-between; }
 .zoom-record-menu-item:hover { color: var(--action); }
+/* THE KEY, WHERE THE ACT IS. The registry's rule is that a shortcut is discoverable at the
+   control that performs it, so the hint is beside the words rather than in an index nobody opens.
+   Quieter than the label: it is an aid, not a second instruction. */
+.zoom-record-menu-key { color: var(--ink-muted); font: var(--size-kicker)/1 var(--font-address); }
+/* AN ACT THAT CANNOT RUN HERE SAYS SO RATHER THAN VANISHING — a browser has no native door for a
+   folder move. It stays focusable (aria-disabled, never `disabled`) so the reader who most needs
+   the explanation can reach it. */
+.zoom-record-menu-item[aria-disabled="true"] { color: var(--ink-muted); cursor: default; }
+.zoom-record-menu-item[aria-disabled="true"]:hover { color: var(--ink-muted); }
 .zoom-record-menu-trigger:focus-visible,
 .zoom-record-menu-item:focus-visible { outline: 2px solid var(--action); }
 /* THE TERMINUS, not a folder: no name of its own, nothing in it but records, and the last thing

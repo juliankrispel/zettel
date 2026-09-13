@@ -29,6 +29,7 @@ import { ComposerView } from "./composer-view.tsx";
 import { CLOSED, openRoot, PaneStackHeader } from "./pane-stack.tsx";
 import { DOCUMENT_FEATURES } from "./surfaces.ts";
 import { matchShortcut, SHORTCUTS, shortcutFor, shortcutTooltip, type Shortcut } from "./shortcuts.ts";
+import { mountRecordMenu } from "./.shell/zoom/record-menu.ts";
 
 const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/index.html"), "utf8");
 
@@ -82,6 +83,15 @@ const page = (): Document => {
     }),
     headerHost,
   );
+  // THE READING PAGE'S CHROME TOO. The record's acts live in the zoom shell, not in `index.html`,
+  // so a gate that only assembled the classic page would have no control for their keys and the
+  // easy way out would be to leave them unregistered -- an unadvertised shortcut, which is the
+  // thing this registry exists to make impossible. Mounted with a rename door present, because
+  // that is the desktop app's shape and the gate asks whether a control NAMES its key.
+  const menuHost = document.createElement("div");
+  document.body.append(menuHost);
+  mountRecordMenu({ host: menuHost, win: window, setArchived: () => {}, rename: () => {} })
+    .render({ archived: false, hidden: false });
   return (built = document);
 };
 

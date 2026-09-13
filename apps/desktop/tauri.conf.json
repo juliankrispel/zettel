@@ -4,12 +4,29 @@
   "version": "0.5.4",
   "identifier": "app.colophon.desktop",
   "build": {},
-  "app": { "windows": [], "security": { "capabilities": ["desktop-titlebar"] } },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [
+        "desktop-titlebar"
+      ]
+    },
+    "withGlobalTauri": true
+  },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
-    "icon": ["icons/512x512.png"],
-    "externalBin": ["sidecar/node"],
-    "resources": { "sidecar/dist/": "zettel-dist/" }
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/512x512.png"
+    ],
+    "externalBin": [
+      "sidecar/node"
+    ],
+    "resources": {
+      "sidecar/dist/": "zettel-dist/"
+    }
   }
 }
