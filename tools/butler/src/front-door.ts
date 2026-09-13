@@ -222,14 +222,14 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
   const body = sorted.length === 0
     ? `    <section class="empty">
       <form id="new-document-form" class="new-document-form">
-        <label for="new-document-title">New document</label>
+        <label for="new-document-title">New record</label>
         <input id="new-document-title" name="title" type="text" placeholder="Type a headline" autocomplete="off" required>
         <button type="submit">Create</button>
         <p id="new-document-status" class="new-document-status" role="status" aria-live="polite"></p>
       </form>
       <p class="empty-terminal"><code>zettel init &lt;dir&gt;</code> still births a record from the terminal.</p>
     </section>`
-    : '    <h2 class="documents-label">Your documents</h2>\n    <ul>\n' + sorted.map((e) =>
+    : '    <h2 class="documents-label">Your records</h2>\n    <ul>\n' + sorted.map((e) =>
         `      <li><a class="record" href="${recordHref(e.name, e.seat)}">${escapeHtml(e.name)}</a></li>`,
       ).join("\n") + "\n    </ul>";
 

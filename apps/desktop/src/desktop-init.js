@@ -28,8 +28,11 @@
       .message{position:absolute;top:65%;left:50%;transform:translateX(-50%);text-align:center;font:14px/1.6 system-ui;max-width:80vw}
       button{font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:4px;padding:7px 15px;cursor:pointer}
       button:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+      .loading{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:loading-spin 1s linear infinite}
+      @keyframes loading-spin{to{transform:rotate(1turn)}}
+      @media(prefers-reduced-motion:reduce){.loading{animation:none}}
       [hidden]{display:none}
-    </style><svg class="art" aria-hidden="true"></svg><span class="status" role="status">Opening your document…</span><div class="message" hidden><p role="status"></p><button type="button">Try again</button></div>`;
+    </style><svg class="art" aria-hidden="true"></svg><span class="status" role="status">Opening your record…</span><div class="message" hidden><p role="status"></p><button type="button">Try again</button></div>`;
     root.append(cover);
     const svg=shadow.querySelector('svg'),width=innerWidth,height=innerHeight;
     svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
@@ -131,8 +134,8 @@
     const waiters=[];
     const waitForStage=stage=>stage<=loadStage?Promise.resolve():new Promise(resolve=>waiters.push({stage,resolve}));
     const stageNames={library:1,selected:2,fetching:3,received:4,replayed:5,mounted:6,ready:7};
-    const stageWords=['Opening Colophon…','Finding your documents…','Opening your last document…',
-      'Loading your document…','Preparing its history…','Laying out your document…','Restoring your reading…','Your document is ready.'];
+    const stageWords=['Opening Colophon…','Finding your records…','Opening your last record…',
+      'Loading your record…','Preparing its history…','Laying out your record…','Restoring your reading…','Your record is ready.'];
     const progress=event=>{
       const stage=stageNames[event.detail?.stage];
       if(loadFailed||!Number.isInteger(stage)||stage<loadStage)return;
@@ -145,7 +148,10 @@
     const documentReady=new Promise(resolve=>{resolveReady=resolve;});
     const message=shadow.querySelector('.message');
     const showMessage=text=>{message.hidden=false;message.querySelector('p').textContent=text;};
-    const slow=setTimeout(()=>showMessage('Still opening your document…'),15000);
+    const slow=setTimeout(()=>{
+      message.hidden=false;
+      message.querySelector('p').innerHTML='<span class="loading" role="status" aria-label="Opening your record"></span>';
+    },15000);
     const ready=()=>{
       if(loadFailed)return;
       clearTimeout(slow);message.hidden=true;progress({detail:{stage:'ready'}});resolveReady();
@@ -160,7 +166,7 @@
         for(const animation of piece.getAnimations())animation.cancel();
         piece.remove();
       }
-      showMessage(event.detail?.message||'Your document could not be opened.');
+      showMessage(event.detail?.message||'Your record could not be opened.');
     };
     shadow.querySelector('button').onclick=()=>{
       try{for(const key of ['start','stage','gestures'])sessionStorage.removeItem('colophon:launch-'+key);}catch{}

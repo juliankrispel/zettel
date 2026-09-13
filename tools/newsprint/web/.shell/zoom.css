@@ -1841,7 +1841,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   font: 11px/150% var(--font-talk);
 }
 
-/* A slow record fetch has a visible destination, after the real page has departed. */
+/* A slow record fetch shows an indicator after the real page has departed. */
 #zoom-page[data-record-pending] > * { visibility: hidden; }
 #zoom-record-status {
   position: fixed;
@@ -2228,3 +2228,18 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   font: inherit;
   font-size: .85em;
 }
+
+.zoom-loading {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  border-radius: var(--radius-pill);
+  animation: zoom-loading-spin calc(var(--settle) * 8) linear infinite;
+}
+@keyframes zoom-loading-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .zoom-loading { animation: none; } }

@@ -1,3 +1,5 @@
+import { renderLoading } from "./loading.ts";
+
 // The sidebar: records, the current record’s nested outline, and the settings foot.
 //
 // FURNITURE, NOT A LEVEL. The page runs a two-party Escape handshake -- a selection float listens
@@ -96,7 +98,6 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   const body = el("div", "zoom-sidebar-body");
   body.id = "zoom-sidebar-body";
   const loadStatus = el("p", "zoom-sidebar-status");
-  loadStatus.setAttribute("role", "status");
   loadStatus.hidden = true;
 
   // -- Foot: theme control, seat, Staff -----------------------------------------------------
@@ -268,8 +269,9 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   let paintGeneration = 0;
   const paintDocuments = async (): Promise<string | undefined> => {
     const generation = ++paintGeneration;
-    loadStatus.textContent = archivesRequested ? "Loading archived documents…"
-      : rows.length === 0 ? "Loading documents…" : "Updating documents…";
+    loadStatus.removeAttribute("role");
+    renderLoading(loadStatus, archivesRequested ? "Loading archived records"
+      : rows.length === 0 ? "Loading records" : "Updating records");
     loadStatus.hidden = false;
     body.setAttribute("aria-busy", "true");
     // Status dots are a second, slower read. They must not hold back a usable document list.
@@ -282,6 +284,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     if (destroyed || generation !== paintGeneration) return;
     body.setAttribute("aria-busy", "false");
     const error = docsAnswer.error ?? arrangement.error;
+    loadStatus.setAttribute("role", "status");
     loadStatus.textContent = error ?? "";
     loadStatus.hidden = error === undefined;
     // A failed refresh leaves the last good list usable, with the failure shown beside it.

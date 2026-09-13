@@ -1,3 +1,5 @@
+import { renderLoading } from "./loading.ts";
+
 // Record travel holds the real mounted page through departure. No snapshots or shared element.
 type RecordDirection = "forward" | "back";
 
@@ -6,7 +8,6 @@ export const mountRecordTravel = (host: HTMLElement, settled = (): void => {}) =
   const status = host.ownerDocument.createElement("p");
   host.after(status);
   status.id = "zoom-record-status";
-  status.setAttribute("role", "status");
   status.hidden = true;
   let direction: RecordDirection = "forward";
   let animations: Animation[] = [];
@@ -55,7 +56,8 @@ export const mountRecordTravel = (host: HTMLElement, settled = (): void => {}) =
       direction = nextDirection;
       host.inert = true;
       host.setAttribute("aria-busy", "true");
-      status.textContent = `Opening ${name}…`;
+      status.removeAttribute("role");
+      renderLoading(status, `Opening record ${name}`);
       // A second request during the network gap only changes the destination's name.
       if (host.hasAttribute("data-record-pending")) { cancel(); return; }
       const done = run(false);
@@ -87,6 +89,7 @@ export const mountRecordTravel = (host: HTMLElement, settled = (): void => {}) =
       host.removeAttribute("aria-busy");
       host.inert = wasInert;
       status.hidden = false;
+      status.setAttribute("role", "status");
       status.textContent = `Could not open record: ${reason}. Choose a record or go Back to try again.`;
     },
     destroy(): void {

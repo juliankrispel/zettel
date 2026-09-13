@@ -910,9 +910,11 @@ const measureRecords = async (reducedMotion: "reduce" | "no-preference", directi
       const gap = {
         visible: document.getElementById("zoom-record-status")!.checkVisibility({ checkVisibilityCSS: true }),
         text: document.getElementById("zoom-record-status")!.textContent,
+        label: document.querySelector("#zoom-record-status .zoom-loading")!.getAttribute("aria-label"),
         oldVisible: original.checkVisibility({ checkVisibilityCSS: true }),
         busy: host.getAttribute("aria-busy"),
       };
+      const loadingAnimations = document.querySelector("#zoom-record-status .zoom-loading")!.getAnimations().length;
       // Stand in for the mount, AFTER departure has completed, just as bootShell must do.
       editor.innerHTML = '<p>Incoming record with <span>different original ink</span>.</p>';
       const incoming = editor.querySelector("span")!;
@@ -931,7 +933,7 @@ const measureRecords = async (reducedMotion: "reduce" | "no-preference", directi
         inert: host.inert, statusHidden: document.getElementById("zoom-record-status")!.hidden };
       const fixedCrumb = crumb.getBoundingClientRect().x === crumbX && crumb.getAnimations().length === 0;
       travel.destroy();
-      return { direction, reducedMotion, drift, start, half, departureIdentity, gap, arrivalHalf, end, arrivalIdentity, final, fixedCrumb };
+      return { direction, reducedMotion, drift, start, half, departureIdentity, gap, loadingAnimations, arrivalHalf, end, arrivalIdentity, final, fixedCrumb };
     }, { direction, reducedMotion });
   } finally { await page.close(); }
 };
@@ -955,8 +957,10 @@ test.each(["forward", "back"] as const)("record %s: visible original ink and >15
   expect(moving.arrivalHalf.visible).toBe(true);
   expect(moving.arrivalHalf.opacity).toBe(1);
   expect(moving.fixedCrumb).toBe(true);
-  expect(moving.gap).toEqual({ visible: true, text: "Opening next…", oldVisible: false, busy: "true" });
+  expect(moving.gap).toEqual({ visible: true, text: "", label: "Opening record next", oldVisible: false, busy: "true" });
   expect(still.gap).toEqual(moving.gap);
+  expect(moving.loadingAnimations).toBe(1);
+  expect(still.loadingAnimations).toBe(0);
   expect(still.departureIdentity && still.arrivalIdentity).toBe(true);
   expect(still.final).toEqual(moving.final);
   expect(moving.final).toEqual({ opacity: 1, visible: true, translate: "none", busy: false, pending: false, inert: false, statusHidden: true });

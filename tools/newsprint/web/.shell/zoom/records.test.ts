@@ -33,7 +33,8 @@ test.each(["forward", "back"] as const)("%s departure holds original ink until t
   for (const animation of s.animations) animation.finish();
   await departure;
   expect(s.status.hidden).toBe(false);
-  expect(s.status.textContent).toBe("Opening next…");
+  expect(s.status.textContent).toBe("");
+  expect(s.status.querySelector(".zoom-loading")?.getAttribute("aria-label")).toBe("Opening record next");
   expect(s.host.hasAttribute("data-record-pending")).toBe(true);
   expect(s.status.closest("[inert]")).toBeNull();
   s.travel.arrive();
@@ -54,7 +55,8 @@ test("reduced motion reaches the same pending, failure and mounted states, witho
   s.travel.fail("answered 404");
   expect(s.status.textContent).toContain("answered 404");
   await s.travel.leave("retry", "forward");
-  expect(s.status.textContent).toBe("Opening retry…");
+  expect(s.status.textContent).toBe("");
+  expect(s.status.querySelector(".zoom-loading")?.getAttribute("aria-label")).toBe("Opening record retry");
   s.travel.arrive();
   expect(s.host.hasAttribute("data-record-pending")).toBe(false);
   expect(s.host.hasAttribute("aria-busy")).toBe(false);
@@ -72,7 +74,8 @@ test("superseding a departure or destroying in flight releases every wait withou
   const second = s.travel.leave("second", "back");
   await first;
   expect(s.status.hidden).toBe(true);
-  expect(s.status.textContent).toBe("Opening second…");
+  expect(s.status.textContent).toBe("");
+  expect(s.status.querySelector(".zoom-loading")?.getAttribute("aria-label")).toBe("Opening record second");
   s.travel.destroy();
   await second;
   expect(s.host.hasAttribute("data-record-pending")).toBe(false);

@@ -439,7 +439,8 @@ test("shows loading feedback, publishes titles before status arrives, and keeps 
   const net = (input: RequestInfo | URL) => new Promise<Response>(resolve => pending.set(new URL(String(input)).pathname, resolve));
   const { bar, host } = setup({ fetch: net });
   const status = host.querySelector<HTMLElement>('.zoom-sidebar-status')!;
-  expect(status?.textContent).toBe('Loading documents…');
+  expect(status?.querySelector('.zoom-loading')?.getAttribute('aria-label')).toBe('Loading records');
+  expect(status.textContent).toBe('');
   expect(host.querySelector('#zoom-sidebar-body')?.getAttribute('aria-busy')).toBe('true');
   const docs = [{ name: 'margin', title: 'The Margin', path: '/r/margin.zettel', root: '/r' }];
   pending.get('/')!(new Response(JSON.stringify(docs)));
@@ -449,7 +450,7 @@ test("shows loading feedback, publishes titles before status arrives, and keeps 
   expect(host.querySelector('#zoom-sidebar-body')?.getAttribute('aria-busy')).toBe('false');
   const lateState = pending.get('/.shelf/state')!;
   bar.setRecord('margin');
-  expect(status.textContent).toBe('Updating documents…');
+  expect(status.querySelector('.zoom-loading')?.getAttribute('aria-label')).toBe('Updating records');
   pending.get('/')!(new Response(JSON.stringify(docs)));
   pending.get('/.shelf/arrangement')!(new Response(JSON.stringify({ groups: [], unreadable: [], archives: [] })));
   pending.get('/.shelf/state')!(new Response(JSON.stringify({ states: [{ record: 'margin', waiting: true, reason: { rule: 'open', count: 1 } }] })));
@@ -458,7 +459,7 @@ test("shows loading feedback, publishes titles before status arrives, and keeps 
   await flush();
   expect(bar.rows()[0]?.owed).toBe(true);
   const archive = bar.loadArchives();
-  expect(status.textContent).toBe('Loading archived documents…');
+  expect(status.querySelector('.zoom-loading')?.getAttribute('aria-label')).toBe('Loading archived records');
   pending.get('/')!(new Response('offline', { status: 503 }));
   pending.get('/.shelf/arrangement')!(new Response(JSON.stringify({ groups: [], unreadable: [], archives: [] })));
   pending.get('/.shelf/state')!(new Response(JSON.stringify({ states: [] })));

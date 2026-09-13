@@ -173,7 +173,8 @@ test("archive titles are loaded only on explicit inclusion, with the current que
   expect(host.querySelectorAll('.zoom-find-row')).toHaveLength(0);
   host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
   expect(load).toHaveBeenCalledTimes(1);
-  expect(host.textContent).toContain('Loading…');
+  expect(host.querySelector('.zoom-loading')?.getAttribute('aria-label')).toBe('Loading archived records');
+  expect(host.textContent).not.toContain('Loading');
   release();
   await vi.waitFor(() => expect(host.textContent).toContain('Old notes'));
   expect(field.value).toBe('old');

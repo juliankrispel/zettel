@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.136.8 — 2026-09-13
+
+- Record navigation, the sidebar and archive search use a small non-text loading indicator.
+  Screen-reader labels name records, and Reduce Motion leaves the indicator still. Errors
+  retain their explanation; the launch screen and first-record form use record terminology too.
+
 ## 0.136.7 — 2026-09-13
 
 - The sidebar shows loading feedback for documents and archives, displays titles before the

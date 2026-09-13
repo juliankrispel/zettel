@@ -98,7 +98,7 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     await page.evaluate(()=>sessionStorage.clear());
     await page.goto(origin);
     await cover.waitFor({state:'detached'});
-    assert.equal(await page.getByLabel('New document').isVisible(),true);
+    assert.equal(await page.getByLabel('New record').isVisible(),true);
     assert.deepEqual(errors,[]);
     await context.close();
 

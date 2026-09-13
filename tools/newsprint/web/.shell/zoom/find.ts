@@ -1,3 +1,5 @@
+import { renderLoading } from "./loading.ts";
+
 // ⌘P — THE QUICK FINDER. Board "Quick find — ⌘P, three directions", direction B: one ranked list
 // over the page, four kinds in it, no tabs.
 //
@@ -69,7 +71,6 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   archiveToggle.type = "checkbox";
   archiveLabel.append(archiveToggle, doc.createTextNode(" Include archived"));
   const archiveStatus = el("span", "zoom-find-hint");
-  archiveStatus.setAttribute("role", "status");
   archiveLabel.append(archiveStatus);
   sheet.append(fieldRow, archiveLabel, list, foot);
   host.append(sheet);
@@ -144,11 +145,13 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   archiveToggle.addEventListener("change", async () => {
     refresh();
     if (!archiveToggle.checked || opts.loadArchives === undefined) return;
-    archiveStatus.textContent = " · Loading…";
+    archiveStatus.removeAttribute("role");
+    renderLoading(archiveStatus, "Loading archived records");
     try {
       await opts.loadArchives();
       archiveStatus.textContent = "";
     } catch {
+      archiveStatus.setAttribute("role", "status");
       archiveStatus.textContent = " · Could not load archives. Try again.";
     }
     if (!host.hidden) refresh();
