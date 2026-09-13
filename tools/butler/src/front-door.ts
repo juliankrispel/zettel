@@ -328,3 +328,38 @@ ${body}
 </html>
 `;
 };
+
+/**
+ * WHAT A RELAY SAYS TO A BROWSER.
+ *
+ * A relay is a store-and-forward mailbox, not a place to read or write records: it holds one
+ * append-only mailbox per record id, serves them to whoever knows the id, and can read nothing a
+ * record sealed. A person who opens its URL should learn exactly that and leave — so this page
+ * offers no field, no button and no instruction, because every one of those would be a lie about
+ * what is behind it.
+ *
+ * Deliberately not the 404 the alternative design suggested: an operator checking their own
+ * deployment deserves a plain "yes, this is a relay, and it is up" rather than a page that reads
+ * as a broken host.
+ */
+export const relayPage = (): string => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Colophon relay</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center;
+         font: 16px/1.6 ui-serif, Georgia, serif; padding: 24px; }
+  main { max-width: 34rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .75rem; }
+  p { margin: 0 0 .75rem; opacity: .8; }
+</style></head>
+<body><main>
+  <h1>Colophon relay</h1>
+  <p>This is a mailbox server. It carries signed transactions between hosts that cannot reach each
+     other directly, and holds nothing you can read here — a sealed record is ciphertext to it.</p>
+  <p>There is nothing to open on this page. Records are read in Colophon, on your own machine.</p>
+</main></body></html>
+`;
+
