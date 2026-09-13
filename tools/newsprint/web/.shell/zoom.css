@@ -2090,19 +2090,49 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 /* The entry is a COLUMN: a row, and — for the record being read — its outline underneath. */
 .zoom-doc-head { display: flex; align-items: center; gap: 8px; }
 .zoom-doc-head .zoom-doc-row { flex: 1; min-width: 0; }
-.zoom-doc-act {
-  flex-shrink: 0;
-  padding: 2px 6px;
+/* THE RECORD'S OWN ACTS, at the right of the top bar. `.zoom-doc-act` stood here and drew a word
+   on every row of the record list; it cost the open record's title the width of that word and is
+   retired. What replaces it is one glyph beside the thing it acts on. */
+.zoom-record-menu-wrap { position: relative; display: flex; align-items: center; }
+.zoom-record-menu-trigger {
+  padding: 0 6px;
   border: 0;
   background: none;
   color: var(--ink-muted);
-  font: var(--size-meta)/var(--leading-ui) var(--font-talk);
+  font: var(--size-ui)/1 var(--font-talk);
   cursor: pointer;
-  opacity: 0;
 }
-.zoom-doc-head:hover .zoom-doc-act,
-.zoom-doc-act:focus-visible { opacity: 1; }
-.zoom-doc-act:hover, .zoom-doc-act:focus-visible { color: var(--action); }
+.zoom-record-menu-trigger:hover,
+.zoom-record-menu-trigger[aria-expanded="true"] { color: var(--ink); }
+.zoom-record-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  min-width: 160px;
+  padding: 4px 0;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+}
+/* A MENU IS A CARD AND THE MARGIN SENTENCE IS NOT. The sentence beside a suggestion hangs in
+   empty margin with nothing behind it to hide; this one opens OVER the reading column and has to
+   say where it ends, which is the same rule that gives that sentence its card in the fallback. */
+.zoom-record-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.zoom-record-menu-item:hover { color: var(--action); }
+.zoom-record-menu-trigger:focus-visible,
+.zoom-record-menu-item:focus-visible { outline: 2px solid var(--action); }
 /* THE TERMINUS, not a folder: no name of its own, nothing in it but records, and the last thing
    in the scroll rather than a permanent line above the list. */
 .zoom-doc-archived {

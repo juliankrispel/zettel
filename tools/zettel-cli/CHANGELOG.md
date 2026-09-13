@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.133.0 — 2026-09-13
+
+- Archiving moved out of the record list and into the record's own menu — one `⋯` at the right of
+  the top bar, which says what it can do only once asked. The word used to be revealed on every
+  row on hover and cost the open record's title the width of it, truncating the title to make room
+  for an act almost nobody performs.
+- Restoring moved with it, so there is one answer rather than two: the Archived group at the foot
+  of the sidebar is for finding what was put away, and the record's menu is for acting on it.
+- The menu closes on Escape and returns the focus to the glyph that opened it. It consumes that
+  key only while open, so one press still closes it or changes level, never both.
+
 ## 0.132.0 — 2026-09-13
 
 - The desktop menu's “Rename Current Record…” moves a signed app-held record's folder after
