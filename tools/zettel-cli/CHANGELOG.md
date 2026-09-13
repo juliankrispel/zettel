@@ -10,11 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.135.3 — 2026-09-13
+## 0.136.0 — 2026-09-13
 
-- Colophon's start screen carries the new mark, with a brief stroke reveal once per window
-  session. Returning to Library leaves it still; reduced-motion users see the complete mark
-  immediately. Opening a document never waits for the animation.
+- **Shortcuts read the way this machine spells them.** A Mac sees `⌘⇧A`, `⌘\`, `⎋`; everywhere
+  else `Ctrl+Shift+A`, `Ctrl+\`, `Escape`. Half of the old `Cmd/Ctrl+…` was always wrong for the
+  person reading it, and the label is now derived from the keystroke rather than written beside
+  it, so the two cannot disagree.
+- **Cmd/Ctrl+\ opens and closes the pane.**
+- **Cmd/Ctrl+Shift+E collapses the selected blocks** into a disclosure — the act the selection
+  toolbar already offered, now with a key.
+- A rename that fails after the folder has moved leaves the page inert on purpose; it now SAYS so,
+  in a notice outside the inert body, with what to do next. Before this it froze in silence.
 
 ## 0.135.2 — 2026-09-13
 

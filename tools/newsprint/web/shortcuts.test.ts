@@ -28,8 +28,9 @@ import { attachFloatingToolbar, FLOATING_TOOLBAR_CLASS } from "./floating-toolba
 import { ComposerView } from "./composer-view.tsx";
 import { CLOSED, openRoot, PaneStackHeader } from "./pane-stack.tsx";
 import { DOCUMENT_FEATURES } from "./surfaces.ts";
-import { matchShortcut, SHORTCUTS, shortcutFor, shortcutTooltip, type Shortcut } from "./shortcuts.ts";
+import { keysFor, matchShortcut, SHORTCUTS, shortcutFor, shortcutTooltip, type Shortcut } from "./shortcuts.ts";
 import { mountRecordMenu } from "./.shell/zoom/record-menu.ts";
+import { mountTopBar } from "./.shell/zoom/topbar.ts";
 
 const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/index.html"), "utf8");
 
@@ -88,6 +89,16 @@ const page = (): Document => {
   // easy way out would be to leave them unregistered -- an unadvertised shortcut, which is the
   // thing this registry exists to make impossible. Mounted with a rename door present, because
   // that is the desktop app's shape and the gate asks whether a control NAMES its key.
+  // The reading page's top bar, which OWNS `#zoom-nav-toggle` — the pane key's control. Mounted
+  // from the shipped module for the same reason as everything else here: a hand-written button
+  // with the right id would be a gate over the fixture.
+  const barHost = document.createElement("div");
+  document.body.append(barHost);
+  mountTopBar({
+    host: barHost, openOwed: () => {}, openDocument: () => {}, openTrail: () => {},
+    setArchived: () => {}, rename: () => {},
+  }).render({ title: "r", present: [], self: "julian", owed: { count: 0, first: null },
+    degraded: false, trail: [] });
   const menuHost = document.createElement("div");
   document.body.append(menuHost);
   mountRecordMenu({ host: menuHost, win: window, setArchived: () => {}, rename: () => {} })
@@ -140,8 +151,11 @@ describe("GATE 8: every shortcut is named where its action lives", () => {
       const control = homeOf(shortcut);
       expect(control, `${shortcut.id}: nothing matches ${shortcut.home}`).not.toBeNull();
       const described = describedBy(control!);
-      expect(described, `${shortcut.id}: "${described}" never names ${shortcut.keys}`)
-        .toContain(shortcut.keys);
+      // WHAT A READER SEES, not the canonical spelling. Controls print the platform's own form
+      // (`keysFor`), because half of "Cmd/Ctrl" is always wrong for the person looking at it.
+      // jsdom reports no platform, which resolves to the Ctrl spelling — the right default.
+      const shown = keysFor(shortcut.id);
+      expect(described, `${shortcut.id}: "${described}" never names ${shown}`).toContain(shown);
       // ...and it says so to assistive technology in the attribute made for it, not only in prose.
       expect(control!.getAttribute("aria-keyshortcuts")).toBe(shortcut.ariaKeyShortcuts);
     },
@@ -229,9 +243,9 @@ describe("the block shortcuts the library reads are the ones the registry claims
 
 describe("what a control says about its key", () => {
   test("the tooltip helper puts the label and the key in one string", () => {
-    expect(shortcutTooltip("bold")).toBe("bold\nCmd/Ctrl+B");
+    expect(shortcutTooltip("bold")).toBe("bold\nCtrl+B");
     expect(shortcutTooltip("comment", "Comment on selection"))
-      .toBe("Comment on selection\nCmd/Ctrl+Shift+M");
+      .toBe("Comment on selection\nCtrl+Shift+M");
   });
 });
 
@@ -245,6 +259,40 @@ describe("the toolbar can do what the keyboard can do", () => {
       const button = toolbar.querySelector(`[data-shortcut-home='${id}']`);
       expect(button, `no ${id} control in the selection toolbar`).not.toBeNull();
       expect(button!.tagName).toBe("BUTTON");
+    }
+  });
+});
+
+describe("a control names the key THIS machine presses", () => {
+  // Julian, 2026-09-13: "it should only ever show the platform relevant shortcuts everywhere."
+  // Both spellings are asserted here rather than only the one the test host happens to have,
+  // because the Mac form is the one nobody running CI would ever see fail.
+  test.each([
+    ["comment", "\u2318\u21E7M", "Ctrl+Shift+M"],
+    ["bold", "\u2318B", "Ctrl+B"],
+    ["paragraph", "\u2318\u23250", "Ctrl+Alt+0"],
+    ["nav-toggle", "\u2318\\", "Ctrl+\\"],
+    ["archive-record", "\u2318\u21E7A", "Ctrl+Shift+A"],
+    ["send", "\u2318\u21A9", "Ctrl+Enter"],
+    ["close", "\u238B", "Escape"],
+    ["region-next", "F6", "F6"],
+  ] as const)("%s reads %s on a Mac and %s elsewhere", (id, mac, other) => {
+    expect(keysFor(id, true)).toBe(mac);
+    expect(keysFor(id, false)).toBe(other);
+  });
+
+  test("the label is derived from the combo, so it cannot disagree with the keystroke", () => {
+    // Every registry entry, both spellings, checked against the combo rather than against the
+    // hand-written `keys` string — which is exactly the thing that could lie.
+    for (const shortcut of SHORTCUTS) {
+      const key = shortcut.combo.key.length === 1 ? shortcut.combo.key.toUpperCase() : shortcut.combo.key;
+      for (const mac of [true, false]) {
+        const shown = keysFor(shortcut.id, mac);
+        expect(shown, `${shortcut.id} (mac=${mac})`).toContain(mac ? (key === "Escape" ? "\u238B" : key === "Enter" ? "\u21A9" : key) : key);
+        expect(shown.includes("Cmd"), `${shortcut.id} still says Cmd`).toBe(false);
+      }
+      expect(keysFor(shortcut.id, true).includes("\u2318"), shortcut.id)
+        .toBe(shortcut.combo.mod === true);
     }
   });
 });

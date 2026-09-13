@@ -45,6 +45,8 @@ export type ShortcutId =
   | "heading-1"
   | "heading-2"
   | "heading-3"
+  | "collapse"
+  | "nav-toggle"
   | "archive-record"
   | "rename-record"
   | "close";
@@ -238,6 +240,32 @@ export const SHORTCUTS: readonly Shortcut[] = [
     combo: { key: "3", mod: true, alt: true },
     matchedByLibrary: true,
   },
+  // COLLAPSING A SELECTION. Julian, 2026-09-13: it needs a key. The control exists already — the
+  // selection toolbar's "Collapse selection" — so under this registry's rule the key simply has a
+  // home to be named at. Cmd/Ctrl+Shift+E is free here (Cmd/Ctrl+E alone is inline code) and does
+  // not collide with a browser.
+  {
+    id: "collapse",
+    keys: "Cmd/Ctrl+Shift+E",
+    ariaKeyShortcuts: "Meta+Shift+E Control+Shift+E",
+    action: "collapse the selected blocks into a disclosure",
+    home: "[data-shortcut-home='collapse']",
+    combo: { key: "e", mod: true, shift: true },
+  },
+  // THE PANE, OPEN AND SHUT. Julian, 2026-09-13: "I'd also really love a keyboard shortcut for
+  // opening / closing the side panel."
+  //
+  // Cmd/Ctrl+\ is what a reader already expects — the pane key in Notion, Linear and VS Code's
+  // primary sidebar — and nothing in this shell or in a browser owns it. Cmd/Ctrl+B, the other
+  // convention, is Bold here and always has been.
+  {
+    id: "nav-toggle",
+    keys: "Cmd/Ctrl+\\",
+    ariaKeyShortcuts: "Meta+\\ Control+\\",
+    action: "open or close the pane",
+    home: "#zoom-nav-toggle",
+    combo: { key: "\\", mod: true },
+  },
   // THE RECORD'S OWN ACTS. Both live in the reading page's record menu (`zoom/record-menu.ts`),
   // which is where their controls are and therefore where their keys are named.
   //
@@ -318,9 +346,54 @@ export const matchShortcut = (id: ShortcutId, event: KeyboardEvent): boolean => 
  * One helper rather than a convention, so a control cannot name its key in a shape the gate does
  * not recognise -- which would be a passing gate over an undiscoverable shortcut.
  */
+/**
+ * Is this a Mac? Read once, defensively, and never from a bare `navigator.platform` alone.
+ *
+ * `userAgentData.platform` is the supported reading and `platform` the deprecated fallback; in
+ * jsdom and in node both are absent or empty, which resolves to "not a Mac" — the right default,
+ * because the Cmd-less spelling is the one a reader on any other platform needs.
+ */
+const onMac = (win: Window | undefined = typeof window === "undefined" ? undefined : window): boolean => {
+  const nav = win?.navigator as (Navigator & { userAgentData?: { platform?: string } }) | undefined;
+  const named = nav?.userAgentData?.platform ?? nav?.platform ?? "";
+  return /mac/iu.test(named);
+};
+
+/** The Mac spelling of each modifier, in the order Apple prints them. */
+const MAC_KEY: Record<string, string> = { Escape: "\u238B", Enter: "\u21A9" };
+
+/**
+ * WHAT A READER ON THIS MACHINE ACTUALLY PRESSES.
+ *
+ * The registry's `keys` is the CANONICAL spelling — "Cmd/Ctrl+Shift+A" — which is what a
+ * cross-platform document should say and what the gate pins. It is not what a person should
+ * read on a control: Julian, 2026-09-13, "it should only ever show the platform relevant
+ * shortcuts everywhere". Half of "Cmd/Ctrl" is always wrong for the person looking at it, and a
+ * Mac prints modifiers as symbols with no separator.
+ *
+ * DERIVED FROM `combo`, never from `keys`. A hand-written label can disagree with the keystroke
+ * it names — that is a lie the gate cannot catch, because the gate compares the label to itself.
+ * Rendering from the combo makes the two unable to drift.
+ */
+export const keysFor = (id: ShortcutId, mac: boolean = onMac()): string => {
+  const { combo } = shortcutFor(id);
+  const key = combo.key.length === 1 ? combo.key.toUpperCase() : combo.key;
+  if (mac) {
+    return `${combo.mod === true ? "\u2318" : ""}${combo.shift === true ? "\u21E7" : ""}`
+      + `${combo.alt === true ? "\u2325" : ""}${MAC_KEY[key] ?? key}`;
+  }
+  const parts = [
+    ...(combo.mod === true ? ["Ctrl"] : []),
+    ...(combo.shift === true ? ["Shift"] : []),
+    ...(combo.alt === true ? ["Alt"] : []),
+    key,
+  ];
+  return parts.join("+");
+};
+
 export const shortcutTooltip = (id: ShortcutId, label?: string): string => {
   const shortcut = shortcutFor(id);
-  return `${label ?? shortcut.action}\n${shortcut.keys}`;
+  return `${label ?? shortcut.action}\n${keysFor(id)}`;
 };
 
 /** Match the registry and activate the advertised control; capture precedes native link prompts. */
@@ -331,8 +404,13 @@ export const bindToolbarShortcuts = (
     if (event.defaultPrevented || event.isComposing || composing() || host.closest("[inert], [hidden]")) return;
     const selection = host.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || !host.contains(selection.anchorNode) || !host.contains(selection.focusNode)) return;
+    // `matchedByLibrary` marks the keys @zettel/* reads for itself; the three named here are
+    // newsprint's own, matched and dispatched to their control by this binder. `collapse` is one
+    // of them — the library has no details keystroke, and claiming it did would have made the
+    // gate's dispatch check a statement about a module that never sees the key.
     const shortcut = SHORTCUTS.find(s =>
-      (s.matchedByLibrary || s.id === "comment" || s.id === "selection-tools") && matchShortcut(s.id, event));
+      (s.matchedByLibrary || s.id === "comment" || s.id === "selection-tools" || s.id === "collapse")
+      && matchShortcut(s.id, event));
     if (!shortcut) return;
     refresh();
     const button = shortcut.id === "selection-tools"

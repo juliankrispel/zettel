@@ -374,3 +374,38 @@ test("the archived record is findable from inside itself and from another record
     find.close();
   }
 });
+
+// THE PANE'S OWN KEY, and the law the file states at the top: it binds one, and it is not Escape.
+test("Cmd/Ctrl+\\ opens and shuts the pane, and every other key passes through untouched", () => {
+  const { bar } = setup();
+  const press = (key: string, mod = true): KeyboardEvent => {
+    const event = new KeyboardEvent("keydown", { key, metaKey: mod, bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    return event;
+  };
+  const before = bar.isOpen();
+  const toggled = press("\\");
+  expect(toggled.defaultPrevented).toBe(true);
+  expect(bar.isOpen()).toBe(!before);
+  press("\\");
+  expect(bar.isOpen()).toBe(before);
+
+  // The handshake this module must stay out of: Escape is not its business, and neither is
+  // anything else. An untouched event is what lets the float and the level router do their work.
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.dispatchEvent(escape);
+  expect(escape.defaultPrevented).toBe(false);
+  expect(press("b").defaultPrevented).toBe(false);
+  expect(bar.isOpen()).toBe(before);
+  bar.destroy();
+});
+
+test("a destroyed pane leaves its key behind with it", () => {
+  const { bar } = setup();
+  const before = bar.isOpen();
+  bar.destroy();
+  const after = new KeyboardEvent("keydown", { key: "\\", metaKey: true, bubbles: true, cancelable: true });
+  document.dispatchEvent(after);
+  expect(after.defaultPrevented).toBe(false);
+  expect(bar.isOpen()).toBe(before);
+});

@@ -28,7 +28,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./ui.tsx";
 import { SURFACE_ATTR, type SurfaceFeatures } from "./surfaces.ts";
-import { bindToolbarShortcuts, shortcutFor, type ShortcutId } from "./shortcuts.ts";
+import { bindToolbarShortcuts, keysFor, shortcutFor, type ShortcutId } from "./shortcuts.ts";
 import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 export interface FloatingToolbarOpts {
@@ -158,7 +158,9 @@ interface IconButtonProps {
 
 const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconButtonProps) => {
   const registered = shortcut === undefined ? null : shortcutFor(shortcut);
-  const keys = registered?.keys ?? hint;
+  // The platform's own spelling, never the canonical "Cmd/Ctrl+…" — half of that is always
+  // wrong for the person reading it. `hint` is prose (an input rule) and stays as written.
+  const keys = shortcut === undefined ? hint : keysFor(shortcut);
   return (
     <Button
       className="floating-toolbar-btn"
@@ -268,7 +270,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
             <IconButton label="Blockquote" pressed={props.active.blockType === "blockquote"} hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("details") ? (
-            <IconButton label="Collapse selection" pressed={props.active.blockType === "details"} onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
+            <IconButton label="Collapse selection" shortcut="collapse" pressed={props.active.blockType === "details"} onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
           ) : null}
           {/* BOLD AND ITALIC HAD NO CONTROL AT ALL until GATE 8 went looking for one. Cmd/Ctrl+B
               and Cmd/Ctrl+I have worked since the editor could hold a mark; this toolbar offered

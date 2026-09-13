@@ -1,10 +1,16 @@
 // The sidebar: records, the current record’s nested outline, and the settings foot.
 //
-// FURNITURE, NOT A LEVEL. The page already runs a two-party Escape handshake -- a selection
-// float listens in the capture phase and calls preventDefault(), and a level router listens in
-// the bubble phase and bails on defaultPrevented (select.ts:181-212). A third keydown listener
-// here would break that silently, the same way a listener-order bug did in Z1. Collapse is
-// reached by clicking the toggle button, full stop -- THIS MODULE BINDS NO KEYDOWN LISTENER.
+// FURNITURE, NOT A LEVEL. The page runs a two-party Escape handshake -- a selection float listens
+// in the capture phase and calls preventDefault(), and a level router listens in the bubble phase
+// and bails on defaultPrevented (select.ts:181-212). A third participant in THAT handshake would
+// break it silently, the same way a listener-order bug did in Z1.
+//
+// SO THIS MODULE BINDS EXACTLY ONE KEY, AND IT IS NOT ESCAPE (2026-09-13, Julian: "I'd also
+// really love a keyboard shortcut for opening / closing the side panel"). The rule that kept this
+// file safe was never "no listener" -- it was "never a second opinion about Escape". A listener
+// that matches only `nav-toggle` through the shared registry, and returns without touching the
+// event for every other key, cannot enter that handshake at all. The pane still has no level and
+// still consumes no Escape.
 //
 import { documentRows, renderDocuments, type DocumentRow } from "./documents-view.ts";
 import { renderOutline } from "./outline-view.ts";
@@ -17,6 +23,7 @@ import { birthRecord, untitledName } from "./new-record.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
+import { matchShortcut } from "../../shortcuts.ts";
 
 export interface Sidebar {
   /** Refresh the current record’s title and outline from the live editor. */
@@ -136,6 +143,18 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   toggleButton.setAttribute("aria-label", "Navigation");
   const onToggle = (): void => setOpen(!open);
   toggleButton.addEventListener("click", onToggle);
+  /**
+   * The pane's one key. Capture, so it works with the caret in the prose — the editor is where a
+   * reader's focus lives, and a pane key that only worked outside the text would be a pane key
+   * nobody could use. Every key but this one leaves without the event being touched, which is
+   * what keeps this module out of the Escape handshake described at the top of the file.
+   */
+  const onNavKey = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || !matchShortcut("nav-toggle", event)) return;
+    event.preventDefault();
+    setOpen(!open);
+  };
+  win.document.addEventListener("keydown", onNavKey, true);
 
   function setOpen(next: boolean): void {
     open = next;
@@ -285,6 +304,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     toggle: () => setOpen(!open),
     destroy: () => {
       destroyed = true;
+      win.document.removeEventListener("keydown", onNavKey, true);
       toggleButton.removeEventListener("click", onToggle);
       // NO theme?.destroy() HERE. This module never installs a controller of its own (see the
       // ADOPTED comment above) -- boot's is the only one, and boot owns its lifecycle, not a

@@ -2196,3 +2196,19 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   color: var(--ink-muted);
   font: var(--size-ui)/var(--leading-ui) var(--font-talk);
 }
+
+/* THE FROZEN NOTICE. Outside `body` on purpose — body is the thing that was made inert, so a
+   notice inside it could be neither read by assistive technology nor clicked by anyone. It is the
+   one surface in this shell that must work when nothing else does. */
+.colophon-frozen {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 10;
+  padding: 14px 20px;
+  background: var(--paper-raised);
+  border-top: 1px solid var(--hairline);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}
+.colophon-frozen p { margin: 0; }
+.colophon-frozen-reason { color: var(--ink); }
+.colophon-frozen-remedy { color: var(--ink-muted); }

@@ -382,11 +382,17 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
 /// Reachable only from the loopback library window, by the capability in
 /// `capabilities/desktop-titlebar.json`; any other origin is refused by Tauri before this runs.
 #[tauri::command]
-fn request_rename(app: tauri::AppHandle) {
-    open_rename(&app);
+fn request_rename(app: tauri::AppHandle, name: Option<String>) {
+    open_rename(&app, name);
 }
 
-fn open_rename(app: &tauri::AppHandle) {
+/// `chosen` is the name the READING PAGE already collected, or `None` for the tray's own item,
+/// which still asks in a native sheet. The page may now name the destination — ruled by Julian on
+/// 2026-09-13 ("I'd prefer controls that are entirely in app and don't feel disjointed") — and
+/// every validation stays exactly where it was: `destination()` still refuses path escapes, an
+/// existing folder, anything outside the held root, and the device/inode is still re-checked
+/// against the one inspected before the move. What the page gained is the asking, not authority.
+fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
     let state = app.state::<Arc<State>>().inner().clone();
     if state.renaming.swap(true, Ordering::SeqCst) {
         return;
@@ -405,10 +411,17 @@ fn open_rename(app: &tauri::AppHandle) {
             let host = ownership.host().cloned().ok_or("The host has not started.")?;
             let preview = rename::preview(&host, &page).await?;
             let stamp = rename::stamp(&preview.path)?;
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let shown = preview.clone();
-            app.run_on_main_thread(move || { let _ = tx.send(rename::sheet(&shown)); }).map_err(|e| e.to_string())?;
-            let Some(name) = rx.await.map_err(|e| e.to_string())?? else { return Ok(()); };
+            let name = match chosen {
+                Some(name) => name,
+                None => {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let shown = preview.clone();
+                    app.run_on_main_thread(move || { let _ = tx.send(rename::sheet(&shown)); })
+                        .map_err(|e| e.to_string())?;
+                    let Some(name) = rx.await.map_err(|e| e.to_string())?? else { return Ok(()); };
+                    name
+                }
+            };
             let dest = rename::destination(&rename::held_root(&cfg), &preview, &name)?;
             if win.url().map_err(|e| e.to_string())? != page || rename::preview(&host, &page).await? != preview {
                 return Err("The record or its links changed while confirming. Open Rename again to review the new count.".into());
@@ -458,8 +471,24 @@ fn open_rename(app: &tauri::AppHandle) {
             Ok(())
         }.await;
         if let Some(win) = app.get_webview_window("library") {
-            if result.is_err() && safe_to_resume {
-                let _ = win.eval("document.body.inert = false");
+            if result.is_err() {
+                // A FROZEN PAGE MUST SAY SO. `safe_to_resume` is false exactly when the folder
+                // moved and the recovery really is reopen-or-relaunch — but until 2026-09-13 that
+                // state was INVISIBLE: the page simply stopped accepting input, with no banner, no
+                // cursor change and nothing in the window naming a reason. Julian hit it and
+                // reported "I can't edit anything", then had to guess at the cause. An app that
+                // freezes without explanation is indistinguishable from a broken one.
+                //
+                // So the page is told which of the two it is. Resumable, it comes straight back.
+                // Not resumable, it stays inert — the old editor's queued writes would still name
+                // a retired address — and says what happened and what to do about it.
+                let script = if safe_to_resume {
+                    "document.body.inert = false;".to_string()
+                } else {
+                    "(() => { document.body.inert = true;                       dispatchEvent(new CustomEvent('colophon:frozen', { detail: {                       reason: 'This record\u2019s folder moved and its page is out of date.',                       remedy: 'Open Library from the Colophon menu to continue.' } })); })()"
+                        .to_string()
+                };
+                let _ = win.eval(script);
             }
         }
         if let Err(message) = result {
@@ -749,7 +778,7 @@ fn main() {
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => request_quit(app),
-                    "rename" => open_rename(app),
+                    "rename" => open_rename(app, None),
                     "library" | "owed" => {
                         let state = app.state::<Arc<State>>();
                         let target = if event.id.as_ref() == "owed" {
