@@ -5,7 +5,10 @@ import {
   Client, classifyRecord, epochsOf, sealedToOthers, emptyMarkdownRefusal, foundingTxnFile, noKeyToReadSentence, parseAnyTxn, recordIdOf,
   txnFromJson, type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
-import { isRewrite, questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
+import {
+  isRewrite, mentionableSeats, mentionedSeats, questionCardOf, readThreads, seatsInDoc,
+  unlinkedMentions, unlinkedMentionRefusal, type ReplyInputBlock,
+} from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
 import { readDir, writeTxn, withTxnMessage } from "./doc-io.ts";
 import { owedNotice } from "./owed-notice.ts";
@@ -118,10 +121,16 @@ const slugify = (seat: string): string => {
 // and `reserveCounters` are made of, so counters are unaffected by which bytes were replayed.
 const clientFor = (
   dir: string, seat: string, keysRoot?: string,
-): { readonly client: Client; readonly txns: readonly TxnFile[]; readonly unverified: readonly string[] } => {
+)
+: {
+  readonly client: Client; readonly txns: readonly TxnFile[]; readonly unverified: readonly string[];
+  /** Seats the record itself says may write here — the half `seatsInDoc` cannot see (row 141). */
+  readonly granted: readonly string[];
+} => {
   const { baseJson: rawBase, txns } = readDir(dir);
   const cls = classifyRecord(txns);
-  if (cls.kind !== "signed") return { client: new Client(seat, rawBase, txns), txns, unverified: [] };
+  // An unsigned record has no grants to read; its mentionable set is exactly who has written.
+  if (cls.kind !== "signed") return { client: new Client(seat, rawBase, txns), txns, unverified: [], granted: [] };
   const views = cls.regime === "sealed"
     ? (keysRoot === undefined ? null : viewsOf(dir, keysRoot))
     : { baseJson: rawBase, txns };
@@ -133,7 +142,34 @@ const clientFor = (
   const excluded = txns.filter((t) => !readable.has(t.name));
   const client = new Client(seat, views.baseJson, eligible);
   client.reserveCounters(excluded);
-  return { client, txns, unverified: excluded.map((t) => t.name) };
+  // `authorized` is the fold's own map of seat → live keys, so its keys are exactly the seats
+  // this record has granted. Read from the classification already computed above rather than
+  // re-folded, and never from a roster: a door cannot see who is connected.
+  return { client, txns, unverified: excluded.map((t) => t.name), granted: [...cls.authorized.keys()] };
+};
+
+/**
+ * Build a reply, then CHECK THE DOOR'S OWN WORK before it is written.
+ *
+ * `replyMarkdown` links an `@token` only for seats it was handed, and says nothing when it does
+ * not link one — the failure mode that silently broke staff wake (board row 141). Every markdown
+ * door goes through here so none of them can forget: the reply is built, the mentions it actually
+ * minted are read back off the transaction with the SAME function the dispatcher will use, and a
+ * recognised name that did not survive refuses the write instead of landing as prose.
+ *
+ * Reading the mentions back rather than trusting the linker is the point. It is the dispatcher's
+ * own question — "which seats does this transaction mention?" — asked at the door, so the door
+ * cannot promise a wake the dispatcher will not honour.
+ */
+const replyLinkingMentions = (
+  c: Client, handle: string, markdown: string, door: string, granted: readonly string[],
+  replyTo?: string,
+): TxnFile => {
+  const linkable = mentionableSeats(c.doc, granted);
+  const file = c.replyMarkdown(handle, markdown, door, Date.now(), linkable, replyTo);
+  const missed = unlinkedMentions(markdown, linkable, mentionedSeats(parseAnyTxn(file.json)));
+  if (missed.length > 0) throw new Error(unlinkedMentionRefusal(door, missed));
+  return file;
 };
 
 // Every write tool's JSON result folds `unverified` in when non-empty — the ONE place this
@@ -532,7 +568,7 @@ export const zettelTools = (
       const text = asString(args, "text");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
         const block = blockReading(c.doc, handle);
         if (block === null) throw new Error(`no block with handle ${JSON.stringify(handle)}; zettel_read lists them`);
         if (block.from === block.to) throw new Error("cannot comment an empty block");
@@ -547,7 +583,7 @@ export const zettelTools = (
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
         requireReplyAssets(dir, text);
-        const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
+        const reply = replyLinkingMentions(c, thread, text, "comment/mcp", granted);
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
         return receipt({ thread }, unverified);
@@ -573,11 +609,11 @@ export const zettelTools = (
       const seat = asString(args, "seat");
       if (text.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
       return withWrites(dir, (write) => {
-        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
         // MINT BOTH, THEN WRITE BOTH -- cmdPost's whole-write shape, same reason as zettel_comment.
         const { file, handle: thread } = c.recordThread("post/mcp", Date.now());
         requireReplyAssets(dir, text);
-        const reply = c.replyMarkdown(thread, text, "post/mcp", Date.now(), seatsInDoc(c.doc));
+        const reply = replyLinkingMentions(c, thread, text, "post/mcp", granted);
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
         return receipt({ thread }, unverified);
@@ -598,7 +634,7 @@ export const zettelTools = (
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
         // Resolved through requireHandle, the same as the CLI's own cmdReply (index.ts:934) —
         // the raw handle must never reach Client.replyMarkdown's own parser (Finding 1,
         // final-review.md): a garbage string used to surface the model's private position-parser
@@ -609,7 +645,7 @@ export const zettelTools = (
         if (target.kind === "reply" && explicit !== undefined && explicit !== target.handle) throw new Error("reply: handle and replyTo name different replies. Nothing was written.");
         const replyTo = explicit ?? (target.kind === "reply" ? target.handle : undefined);
         requireReplyAssets(dir, markdown);
-        write(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc), replyTo), seat, c);
+        write(dir, replyLinkingMentions(c, thread, markdown, "reply/mcp", granted, replyTo), seat, c);
         const reply = readThreads(c.doc).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
         return receipt({ replied: thread, reply }, unverified);
       });
@@ -1200,7 +1236,7 @@ export const zettelTools = (
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
         // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror), but the two handle
         // args are resolved through requireHandle exactly as resolve/reopen/react/retract already
         // do (Finding 1, final-review.md): the raw strings used to reach Client.editReplyMarkdown
@@ -1216,7 +1252,7 @@ export const zettelTools = (
           throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
         }
         requireReplyAssets(dir, markdown);
-        write(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, c);
+        write(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), mentionableSeats(c.doc, granted)), seat, c);
         return receipt({ edited: replyTarget.handle, thread: threadTarget.handle }, unverified);
       });
     },

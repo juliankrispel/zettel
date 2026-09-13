@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.137.0 — 2026-09-13
+
+- **A seat you have granted can now be mentioned, even if it has never written in the record.**
+  Until now the MCP doors linked `@name` only for seats that had already written there, so
+  mentioning a freshly granted agent produced plain text: nothing was linked, nothing was
+  summoned, and every layer reported success. Granting a seat and addressing it are now the same
+  question. The set a door links against is written ∪ granted ∪ roster, computed in one place.
+- **A mention that fails to link is refused, by name, instead of landing as prose.** If a write
+  names a seat the record knows and the door cannot link it, the write is refused and says which
+  seat — silence was the expensive half of this defect. Prose containing an `@` that is nobody's
+  seat is untouched and still writable.
+
 ## 0.136.12 — 2026-09-13
 
 - Colophon offers visible Send, Create and Cancel controls alongside its keyboard actions,

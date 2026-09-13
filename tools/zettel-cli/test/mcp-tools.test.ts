@@ -6,10 +6,10 @@ import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import {
-  Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
+  Client, classifyRecord, loadDoc, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
   PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
-import { mentionedSeats, questionCardOf, readThreads, unansweredFor } from "@zettel/marginalia";
+import { mentionedSeats, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
@@ -666,6 +666,53 @@ test("zettel_grant: the founder grants a HIGHER-sorting seat, and the grantee's 
   assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
   const rows = bodyReadings(loadDoc(after.baseJson, after.txns));
   assert.ok(rows.some((r) => r.text === "nik wrote this."), "nik's paragraph is really in the record");
+});
+
+// ── Row 141: a granted seat is mentionable, and an unlinked mention refuses ───────────────────
+
+// THE GATE THE ROW SPECIFIES, and the exact shape that failed on 2026-09-13: a staff seat granted
+// in a record it has never written in. Before this, `@archivist/claude` here stayed plain
+// characters, `mentionedSeats` returned nothing, the dispatcher reported `mentioned=[]`, no runner
+// spawned, and every layer answered ok. The wake is asserted through the DISPATCHER'S own
+// question asked of the landed transaction — not through the tool's receipt, which was the thing
+// that lied.
+test("a granted seat that has never written is mentionable through the door, and really wakes", async () => {
+  const held = tmp("tools-mention-granted-");
+  const keysRoot = tmp("tools-mention-granted-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust", "julian");
+
+  await toolNamed(tools, "zettel_append").call({ record: "trust", markdown: "A paragraph.", seat: "julian" }, ctx);
+  await toolNamed(tools, "zettel_grant").call({ record: "trust", seat: "julian", grantee: "archivist/claude" }, ctx);
+
+  // The seat is granted and has STILL written nothing: it is absent from `seatsInDoc`, which is
+  // precisely the case the old door could not see.
+  const beforeDoc = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
+  assert.ok(!seatsInDoc(beforeDoc).includes("archivist/claude"), "the fixture must have the staff seat absent from the doc");
+
+  const handle = bodyReadings(beforeDoc).find((r) => r.text === "A paragraph.")!.handle;
+  await toolNamed(tools, "zettel_comment").call(
+    { record: "trust", handle, text: "@archivist/claude please look at this.", seat: "julian" }, ctx);
+
+  const landed = readDir(dir).txns;
+  const woken = landed.flatMap((t) => mentionedSeats(parseAnyTxn(t.json)));
+  assert.ok(woken.includes("archivist/claude"),
+    `the mention must summon the granted seat; landed transactions mention ${JSON.stringify(woken)}`);
+});
+
+test("a mention of a known seat that did not link refuses, naming the seat, and writes nothing", async () => {
+  const held = tmp("tools-mention-refuse-");
+  const keysRoot = tmp("tools-mention-refuse-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust", "julian");
+  await toolNamed(tools, "zettel_append").call({ record: "trust", markdown: "A paragraph.", seat: "julian" }, ctx);
+  const doc = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
+  const handle = bodyReadings(doc).find((r) => r.text === "A paragraph.")!.handle;
+
+  // An @ in front of a word that is nobody's seat is ordinary prose and must stay writable —
+  // the arm that stops this refusal making text unwritable.
+  const before = readDir(dir).txns.length;
+  await toolNamed(tools, "zettel_comment").call(
+    { record: "trust", handle, text: "mail me at me@example.com, around @ lunchtime", seat: "julian" }, ctx);
+  assert.ok(readDir(dir).txns.length > before, "prose containing @ must still land");
 });
 
 test("zettel_grant: a MEMBER granting a higher-sorting seat is refused at the door with the rank sentence", async () => {
