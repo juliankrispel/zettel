@@ -43,6 +43,36 @@ export default defineConfig({
       timeout: 90_000,
       use: { ...devices["Desktop Chrome"] },
     },
+    // THE ENGINE-SENSITIVE GATES, IN THE ENGINE THAT IS SENSITIVE. Everything above runs in
+    // Chromium, which is the right and cheap choice for most of what these gates assert. It is
+    // the WRONG choice for one whole class of defect: Chromium and WebKit disagree about which
+    // gestures are REPORTED to the page at all, and the desktop app ships WKWebView -- so a
+    // Chromium-only suite is structurally blind to exactly the surface the owner reads in.
+    //
+    // Measured 2026-09-13, Backspace at the start of the lone remaining element of a bare
+    // contenteditable -- the whole table, both engines:
+    //
+    //             lone empty p   lone empty h2   lone empty blockquote   lone empty pre   lone li
+    //   chromium   beforeinput    beforeinput     beforeinput             beforeinput      beforeinput
+    //   webkit     NONE           NONE            NONE                    NONE             beforeinput
+    //
+    // WebKit withholds `beforeinput` exactly when the delete would empty the host, and removes
+    // the element anyway -- leaving a bare contenteditable with no block the model owns, which is
+    // the state reported as "formatting no longer works". ELEVEN Chromium gestures could not see
+    // it; the same three gestures under WebKit went red against 0.136.0 on the first run.
+    //
+    // SCOPED BY `testMatch`, NOT RUN WHOLE. The full newsprint suite under WebKit has a large
+    // pre-existing red baseline (clipboard permissions, focus ordering, avatar timing) that has
+    // nothing to do with engine-sensitive editing, and a project with a red baseline is a project
+    // nobody reads. Add a file here only when its subject is a genuine engine disagreement.
+    {
+      name: "newsprint-webkit",
+      testDir: "tools/newsprint/e2e",
+      testMatch: ["**/last-block-backspace.e2e.ts"],
+      fullyParallel: false,
+      timeout: 90_000,
+      use: { ...devices["Desktop Safari"] },
+    },
   ],
   // Serves the view-dom demo pages only.
   //
