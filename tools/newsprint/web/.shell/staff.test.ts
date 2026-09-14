@@ -134,7 +134,7 @@ test("signed records retain grant authority and revoked's dead end on the staff 
   expect(document.querySelector(".staff-record-list")?.textContent).toBe("");
 });
 
-test("staff grant and revoke use one MCP confirm door, exact irreversible copy, and retryable refusal", async () => {
+test("staff grant and revoke use one confirm door onto the butler's routes, exact irreversible copy, and retryable refusal", async () => {
   const runner = { seat: "cc/fresh", machine: { repos: [], egress: "none" }, hasResumeArgv: true };
   const record = (granted: readonly string[]) => ({
     runners: [runner], running: [], runs: [],
@@ -142,14 +142,16 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
   });
   const refusalSentence = "revoke: the record changed before confirmation";
   let reading = record(["julian"]);
-  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+  // The page acts through the butler's grant and revoke ROUTES, never the MCP door: a plain JSON
+  // body under the person's seat, a 200 receipt, or the door's sentence in `{error}` with a 403.
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     if ((init?.method ?? "GET") === "GET") return response(reading);
-    const call = JSON.parse(init?.body as string);
-    if (call.params.name === "zettel_grant") {
+    if (String(url).endsWith("/records/grant")) {
       reading = record(["julian", "cc/fresh"]);
-      return response({ result: { isError: false, content: [{ type: "text", text: "{}" }] } });
+      return response({});
     }
-    return response({ result: { isError: true, content: [{ type: "text", text: refusalSentence }] } });
+    expect(String(url)).toMatch(/\/records\/revoke$/);
+    return Promise.resolve({ ok: false, status: 403, headers: new Headers(), json: () => Promise.resolve({ error: refusalSentence }) } as Response);
   });
   mountStaff({
     doc: document,
@@ -181,11 +183,8 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
   (document.querySelector(".staff-confirm-action") as HTMLButtonElement).click();
   await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("revoke"));
   expect(fetcher).toHaveBeenCalledTimes(3);
-  let rpc = JSON.parse(fetcher.mock.calls[1]![1]!.body as string);
-  expect(rpc).toMatchObject({
-    jsonrpc: "2.0", method: "tools/call",
-    params: { name: "zettel_grant", arguments: { record: "signed", seat: "julian", grantee: "cc/fresh" } },
-  });
+  expect(String(fetcher.mock.calls[1]![0])).toBe("/.well-known/zettel/records/grant");
+  expect(JSON.parse(fetcher.mock.calls[1]![1]!.body as string)).toEqual({ record: "signed", seat: "julian", grantee: "cc/fresh" });
 
   trigger = document.querySelector(".staff-record-action") as HTMLButtonElement;
   trigger.click();
@@ -200,11 +199,8 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
   expect(document.querySelector(".staff-confirm")).not.toBeNull();
   expect((document.querySelector(".staff-confirm-action") as HTMLButtonElement).disabled).toBe(false);
   expect(fetcher).toHaveBeenCalledTimes(4);
-  rpc = JSON.parse(fetcher.mock.calls[3]![1]!.body as string);
-  expect(rpc).toMatchObject({
-    jsonrpc: "2.0", method: "tools/call",
-    params: { name: "zettel_revoke", arguments: { record: "signed", seat: "julian", target: "cc/fresh" } },
-  });
+  expect(String(fetcher.mock.calls[3]![0])).toBe("/.well-known/zettel/records/revoke");
+  expect(JSON.parse(fetcher.mock.calls[3]![1]!.body as string)).toEqual({ record: "signed", seat: "julian", target: "cc/fresh" });
 
   (document.querySelector(".staff-confirm-action") as HTMLButtonElement).click();
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));

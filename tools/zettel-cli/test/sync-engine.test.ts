@@ -23,6 +23,7 @@ import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 import { defaultKeysRoot } from "../src/keystore.ts";
 import { defaultHeldRoot } from "../src/custody.ts";
+import { birthAsPerson } from "./person-doors.ts";
 
 // TASK 4 (spec §4): the host sync engine — sync state, the relay client, `syncOnce`'s set
 // reconciliation, and the live loop `zettel serve` runs per bound record. Fixtures below are
@@ -506,9 +507,9 @@ test(
 
       // `clear: true`, AND IT STAYS (task 10's ruling): this scene reads both replicas back through
       // raw bytes. Sealed sync end to end is task 15.
-      const birthReceipt = JSON.parse(await tool(originA, "zettel_create_record", { name: "notebook", seat: "julian", clear: true })) as
-        { name: string; custody: string };
-      assert.equal(birthReceipt.custody, "held");
+      // The person births through the app's own door (the MCP door refuses a bare human seat).
+      const birthReceipt = birthAsPerson(heldRootA, keysRootA, "notebook", "julian", { clear: true });
+      assert.equal(birthReceipt.regime, "clear");
       const nbDirA = join(heldRootA, "notebook.zettel");
       const founding = readDir(nbDirA).txns[0]!;
       const recordId = recordIdOf([founding])!;

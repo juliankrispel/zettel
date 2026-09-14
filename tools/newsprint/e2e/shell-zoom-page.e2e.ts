@@ -2190,7 +2190,7 @@ test("a supplied suggestion can still be reviewed and accepted", async ({ page }
     const before = txnNames(session.rec).length;
     const suggestion = await staffTool(session, "zettel_suggest", {
       handle: handleFor(session, "A sentence with old wording in it."),
-      text: "A sentence with new wording in it.", seat: session.seat,
+      text: "A sentence with new wording in it.", seat: "archivist/claude",
     });
     await zoomReady(page, session);
     await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${suggestion.thread}`);
@@ -2736,6 +2736,8 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
 }
 
 // Staff use the same public MCP door as the summoned runner. Read structure through CLI JSON.
+// The MCP door is the agent's door: every staffTool write names a staff seat, never the person's
+// (a bare human seat is refused there since 2026-09-14).
 const staffTool = async (session: Session, name: string, args: Record<string, string>) => {
   const response = await fetch(`${session.origin}/.well-known/zettel/mcp`, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -2763,7 +2765,7 @@ for (const inBranch of [false, true]) {
       const thread = comment(session, blocks[0]!, "Please review these words.");
       const root = staffThreads(session).find((row) => row.handle === thread)!.replies[0]!.handle;
       const ask = inBranch ? (await staffTool(session, "zettel_reply", {
-        handle: thread, replyTo: root, markdown: "Please review in this branch.", seat: session.seat,
+        handle: thread, replyTo: root, markdown: "Please review in this branch.", seat: "archivist/claude",
       })).reply : root;
       await zoomReady(page, session);
       await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
@@ -3285,7 +3287,7 @@ test.describe("row 105 marks only", () => {
       for (const [handle, text] of [[paragraph, "New paragraph wording."], [item, "New list wording."]] as const) {
         const thread = comment(session, handle, "Review this wording.");
         threads.push(thread);
-        await staffTool(session, "zettel_suggest", { handle, text, thread, note: "A more accurate word.", seat: session.seat });
+        await staffTool(session, "zettel_suggest", { handle, text, thread, note: "A more accurate word.", seat: "archivist/claude" });
       }
       const marks = page.locator(".zoom-suggestion-mark");
       await expect(marks).toHaveCount(2);

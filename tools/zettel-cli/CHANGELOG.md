@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.141.0 — 2026-09-14
+
+- The MCP door no longer signs for a person. Every write tool refuses a bare human seat (one with
+  no slash) by name — "people write through the browser; an agent writes as itself" — before any
+  key is used or anything lands. An agent that wrote a whole board as the person left the record
+  saying the person wrote it, and the agent unmentionable; that path is closed. The browser keeps
+  writing as the person through its own doors.
+- `POST /.well-known/zettel/records/revoke` joins the grant route: the staff page's grant and
+  revoke, and the margin composer's grant-at-send, now go through the butler's own routes under
+  the person's seat instead of the MCP door. Same `grantAtDoor`/`revokeAtDoor` behind both.
+- AGENTS.md (and the copy `zettel bootstrap` writes) says it in one sentence: an agent never
+  writes as the person; the person's seat belongs to the browser.
+
 ## 0.140.1 — 2026-09-14
 
 - The editor can no longer be left without a document behind it. Some browsers remove the last

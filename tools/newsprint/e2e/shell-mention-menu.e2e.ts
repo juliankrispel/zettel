@@ -28,18 +28,6 @@ const runLedger = (home: string): { readonly seat: string; readonly thread: stri
   }
 };
 
-const mcpTool = async (origin: string, name: string, args: Record<string, string>) => {
-  const response = await fetch(`${origin}/.well-known/zettel/mcp`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-  });
-  const body = await response.json() as { result?: { isError?: boolean; content?: { text?: string }[] }; error?: { message?: string } };
-  expect(response.status, JSON.stringify(body)).toBe(200);
-  expect(body.error, body.error?.message).toBeUndefined();
-  return body.result!;
-};
-
 const canonicalAdded = (record: string, before: ReadonlySet<string>) => addedTxns(record, before)
   .map((name) => ({ name, env: parseAnyTxn(readFileSync(join(record, "txns", name), "utf8")) }))
   .sort((a, b) => a.env.seq - b.env.seq
@@ -307,14 +295,18 @@ test("Send grants a signed runner before posting, while refusal preserves the in
     await expect(raceOption).toBeVisible();
     await raceOption.click();
     const beforeRace = new Set(txnNames(raced));
-    await page.route("**/.well-known/zettel/mcp", async (route) => {
+    // The page grants through the butler's own route (never the MCP door, which refuses a bare
+    // human seat since 2026-09-14); the raced grant goes through the same route as the person.
+    await page.route("**/.well-known/zettel/records/grant", async (route) => {
       const request = route.request();
-      const body = request.postDataJSON() as { params?: { name?: string; arguments?: { grantee?: string } } };
-      if (body.params?.name === "zettel_grant" && body.params.arguments?.grantee === "cc/race") {
-        const racedGrant = await mcpTool(session.origin, "zettel_grant", {
-          record: "grant-race", seat: session.seat, grantee: "cc/race", key: "raced-key",
+      const body = request.postDataJSON() as { grantee?: string };
+      if (body.grantee === "cc/race") {
+        const racedGrant = await fetch(`${session.origin}/.well-known/zettel/records/grant`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ record: "grant-race", seat: session.seat, grantee: "cc/race", key: "raced-key" }),
         });
-        expect(racedGrant.isError).toBe(false);
+        expect(racedGrant.status, await racedGrant.text()).toBe(200);
       }
       await route.continue();
     });

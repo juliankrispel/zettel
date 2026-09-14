@@ -259,33 +259,26 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
   return section;
 };
 
-let nextMcpId = 0;
-const callMcpTool = async (fetcher: typeof fetch, name: string, args: Record<string, string>) => {
-  const response = await fetcher("/.well-known/zettel/mcp", {
+// THE STAFF PAGE ACTS THROUGH THE BUTLER'S OWN ROUTES, NOT THE MCP DOOR (2026-09-14). Grant and
+// revoke are signed acts under the person's seat, and the MCP door now refuses a bare human seat
+// (people write through the browser; an agent writes as itself). The routes are the SAME
+// `grantAtDoor`/`revokeAtDoor` the MCP tools call -- "two doors, one law" -- and a refusal is the
+// door's own sentence in `{error}` with a 403.
+const actAtDoor = async (
+  fetcher: typeof fetch, kind: "grant" | "revoke", args: Record<string, string>,
+): Promise<void> => {
+  const response = await fetcher(`/.well-known/zettel/records/${kind}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: ++nextMcpId,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
+    body: JSON.stringify(args),
   });
-  if (!response.ok) throw new Error(`signed write door answered ${response.status}`);
-  const body = await response.json();
-  if (!object(body)) throw new Error("signed write door returned an unreadable reply");
-  if (body.error !== undefined) {
-    throw new Error(object(body.error) && typeof body.error.message === "string"
-      ? body.error.message : "signed write door refused the call");
-  }
-  if (!object(body.result) || typeof body.result.isError !== "boolean") {
-    throw new Error("signed write door returned an unreadable result");
-  }
-  if (body.result.isError) {
-    const first = Array.isArray(body.result.content) ? body.result.content[0] : undefined;
-    throw new Error(object(first) && typeof first.text === "string"
-      ? first.text : "signed write door refused the call");
-  }
+  if (response.ok) return;
+  let reason = `signed write door answered ${response.status}`;
+  try {
+    const body = await response.json();
+    if (object(body) && typeof body.error === "string") reason = body.error;
+  } catch { /* an unreadable refusal keeps the status line */ }
+  throw new Error(reason);
 };
 
 export const mountStaff = ({
@@ -427,7 +420,7 @@ export const mountStaffView = ({
     act.addEventListener("click", async () => {
       act.disabled = true;
       try {
-        await callMcpTool(fetcher, kind === "grant" ? "zettel_grant" : "zettel_revoke", {
+        await actAtDoor(fetcher, kind, {
           record,
           seat: viewer,
           [kind === "grant" ? "grantee" : "target"]: seat,

@@ -449,12 +449,14 @@ test.each(["compose", "reply"])("%s: selection only inserts; Send grants in ment
       calls.push("staff");
       return { ok: true, json: async () => staffReading(["runner/alpha", "runner/beta"], signed) } as Response;
     }
-    if (href.endsWith("/mcp")) {
-      const rpc = JSON.parse(init!.body as string);
-      expect(rpc.params.name).toBe("zettel_grant");
-      expect(rpc.params.arguments).toMatchObject({ record: "r", seat: "reader" });
-      calls.push(rpc.params.arguments.grantee);
-      return { ok: true, json: async () => ({ result: { isError: false } }) } as Response;
+    if (href.endsWith("/records/grant")) {
+      // The page grants through the butler's own route, never the MCP door: a plain JSON body,
+      // no tools/call envelope, and the person's seat as the granter.
+      expect(init!.method).toBe("POST");
+      const asked = JSON.parse(init!.body as string);
+      expect(asked).toMatchObject({ record: "r", seat: "reader" });
+      calls.push(asked.grantee);
+      return { ok: true, status: 200, json: async () => ({ granted: asked.grantee, by: "reader" }) } as Response;
     }
     calls.push("counters");
     return { ok: true, json: async () => ({ txns: [{ name: "reader.1200.json" }] }) } as Response;
@@ -530,7 +532,7 @@ test.each(["compose", "reply"])("%s: grant refusal preserves inserted text and e
     ? ({ ok: true, json: async () => staffReading(["runner/needed"], {
       name: "r", signed: true, founder: "reader", granted: ["reader"], revoked: [],
     }) } as Response)
-    : ({ ok: true, json: async () => ({ result: { isError: true, content: [{ type: "text", text: refusal }] } }) } as Response)));
+    : ({ ok: false, status: 403, json: async () => ({ error: refusal }) } as Response)));
   const seeded = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("hello")]);
   const mounted = scene(seeded.doc);
   if (kind === "compose") (mounted.margin.querySelector(".margin-compose-door") as HTMLElement).click();
@@ -558,9 +560,9 @@ test("post-grant counter read failure preserves the draft and retries the read b
     if (href.endsWith("/staff")) return { ok: true, json: async () => staffReading(["runner/needed"], {
       name: "r", signed: true, founder: "reader", granted: granted ? ["reader", "runner/needed"] : ["reader"], revoked: [],
     }) } as Response;
-    if (href.endsWith("/mcp")) {
+    if (href.endsWith("/records/grant")) {
       granted = true;
-      return { ok: true, json: async () => ({ result: { isError: false } }) } as Response;
+      return { ok: true, status: 200, json: async () => ({ granted: "runner/needed", by: "reader" }) } as Response;
     }
     return { ok: !failCounters, status: 500, json: async () => ({ txns: [] }) } as Response;
   }));
@@ -578,7 +580,8 @@ test("post-grant counter read failure preserves the draft and retries the read b
   failCounters = false;
   send.click();
   await vi.waitFor(() => expect(mounted.fake.commits).toHaveLength(1));
-  expect(calls.filter((url) => url.endsWith("/mcp"))).toHaveLength(1);
+  expect(calls.filter((url) => url.endsWith("/records/grant"))).toHaveLength(1);
+  expect(calls.filter((url) => url.endsWith("/mcp"))).toHaveLength(0);
   expect(calls.filter((url) => url.endsWith("/txns"))).toHaveLength(2);
   mounted.mounted.destroy();
 });

@@ -10,7 +10,7 @@ import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
-import { checkGrantRules, grantAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
+import { checkGrantRules, grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { ensureNotebook } from "./notebooks.ts";
 import { archiveRecord } from "./archive-verb.ts";
 import { acceptTxn } from "./txn-door.ts";
@@ -878,6 +878,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
     grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onLanded }),
+    // THE REVOKE DOOR (2026-09-14): the grant door's mirror, for the staff page -- which revokes
+    // under the person's seat and can no longer do so through MCP (`humanSeatRefusal`).
+    revokeAtDoor: revokeAtDoor(grantCtx, keysRoot, { onLanded }),
     // THE `signed` FLAG (spec §7, final-review M2): the real implementation behind
     // `ServeOptions.signedOf`'s type-only injection. SAME test `zettel_list_records` already
     // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a

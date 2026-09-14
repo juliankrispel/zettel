@@ -17,6 +17,8 @@ import { addRoot } from "../src/roots.ts";
 import { readDir } from "../src/doc-io.ts";
 import { keyFor } from "../src/keystore.ts";
 import { runnersPath, type RunnerEntry } from "../src/runners-config.ts";
+import { bodyReadings } from "../src/reading.ts";
+import { birthAsPerson, clientAsPerson, grantAsPerson, postAsPerson, writeAsPerson } from "./person-doors.ts";
 import type { SpawnFn } from "../../butler/src/agent-supervisor.ts";
 import type { Provenance } from "../src/identity-door.ts";
 
@@ -160,9 +162,10 @@ test(
       // rings `onLanded` (`custody.ts`'s `birth` calls `writeTxn` directly, not `writeAtDoor`),
       // and `zettel_share` only pushes what ALREADY landed locally -- neither step should add to
       // `landed` at all, which the assertions below (exact provenance match) would catch if wrong.
-      const birthReceipt = JSON.parse(await mcpTool(host.origin, "zettel_create_record", { name: "dispatch", seat: "julian", clear: true })) as
-        { readonly custody: string };
-      assert.equal(birthReceipt.custody, "held");
+      // The person births through the app's own door (`birthAsPerson` IS `custody.birth`); the
+      // MCP door refuses a bare human seat since 2026-09-14.
+      const birthReceipt = birthAsPerson(heldRoot, keysRoot, "dispatch", "julian", { clear: true });
+      assert.equal(birthReceipt.regime, "clear");
       const dir = join(heldRoot, "dispatch.zettel");
 
       const shareReceipt = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "dispatch", relay: relay.origin })) as
@@ -318,23 +321,26 @@ const bootDispatchHost = async (
   return { base, host, configDir, stateDir, root, keysRoot, heldRoot };
 };
 
-const birthAndGrant = async (origin: string, heldRoot: string, grantees: readonly string[]): Promise<string> => {
-  const receipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "dispatch", seat: "julian", clear: true })) as
-    { readonly custody: string };
-  assert.equal(receipt.custody, "held");
-  for (const grantee of grantees) {
-    await mcpTool(origin, "zettel_grant", { record: "dispatch", seat: "julian", grantee });
-  }
+// THE FOUNDER IS A PERSON, so every act of julian's below goes through the person's own doors
+// (person-doors.ts): the app's birth, the butler's grant route, and the raw `POST /txn` door the
+// browser posts through. The MCP door refuses a bare human seat since 2026-09-14 -- people write
+// through the browser, an agent writes as itself -- and these scenes are about dispatch, not
+// about who may use which door, so the founder simply uses the doors a founder really has.
+const birthAndGrant = async (origin: string, heldRoot: string, keysRoot: string, grantees: readonly string[]): Promise<string> => {
+  const receipt = birthAsPerson(heldRoot, keysRoot, "dispatch", "julian", { clear: true });
+  assert.equal(receipt.regime, "clear");
+  for (const grantee of grantees) await grantAsPerson(origin, "dispatch", "julian", grantee);
   return join(heldRoot, "dispatch.zettel");
 };
 
-const openThread = async (origin: string): Promise<string> => {
-  const appended = JSON.parse(await mcpTool(origin, "zettel_append", { record: "dispatch", markdown: "hello", seat: "julian" })) as
-    { readonly appended: readonly string[] };
-  const commented = JSON.parse(await mcpTool(origin, "zettel_comment", {
-    record: "dispatch", handle: appended.appended[0], text: "thread start", seat: "julian",
-  })) as { readonly thread: string };
-  return commented.thread;
+const openThread = async (origin: string, dir: string, keysRoot: string): Promise<string> => {
+  await writeAsPerson(origin, "dispatch", dir, keysRoot, "julian", (c) => c.append("hello", "test/dispatch", 0));
+  const author = clientAsPerson(dir, keysRoot, "julian");
+  const block = bodyReadings(author.doc).find((b) => b.text === "hello");
+  assert.ok(block, "the appended block reads back");
+  const { file, handle } = author.comment(block.from, block.to, "test/dispatch", 0);
+  await postAsPerson(origin, "dispatch", file);
+  return handle;
 };
 
 const mentionFile = (dir: string, author: string, thread: string, mentionedSeat: string): TxnFile => {
@@ -349,10 +355,10 @@ const postDoorTxn = (origin: string, file: TxnFile): Promise<Response> =>
 
 test("dispatch: a granted exact-seat mention spawns argv-only after the door write lands", { timeout: 30_000 }, async () => {
   const processes = processRecorder();
-  const { host, heldRoot } = await bootDispatchHost("dispatch-scene-", [runner()], { agentSpawn: processes.spawn });
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-scene-", [runner()], { agentSpawn: processes.spawn });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo", "ccleaner/bot"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo", "ccleaner/bot"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     const other = mentionFile(dir, "nik/x", thread, "ccleaner/bot");
     assert.equal((await postDoorTxn(host.origin, other)).status, 201);
     await new Promise((resolve) => setImmediate(resolve));
@@ -387,12 +393,12 @@ test("dispatch: record grant is separate from runner registration and spawn fail
   let attempts = 0;
   const logs: string[] = [];
   const failing: SpawnFn = () => { attempts++; throw new Error("fake spawn failure"); };
-  const { host, heldRoot } = await bootDispatchHost("dispatch-grant-", [runner()], {
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-grant-", [runner()], {
     agentSpawn: failing, log: (line) => { logs.push(line); },
   });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     const ungranted = mentionFile(dir, "nik/x", thread, "cc/foo");
     assert.equal((await postDoorTxn(host.origin, ungranted)).status, 201);
     await new Promise((resolve) => setImmediate(resolve));
@@ -401,7 +407,7 @@ test("dispatch: record grant is separate from runner registration and spawn fail
       `dispatch: ${ungranted.name} mentioned=["cc/foo"] dispatches=[] refusals=[{"seat":"cc/foo","reason":"no grant"}]`,
     ]);
 
-    await mcpTool(host.origin, "zettel_grant", { record: "dispatch", seat: "julian", grantee: "cc/foo" });
+    await grantAsPerson(host.origin, "dispatch", "julian", "cc/foo");
     const granted = mentionFile(dir, "nik/x", thread, "cc/foo");
     assert.equal((await postDoorTxn(host.origin, granted)).status, 201);
     await waitFor(() => attempts === 1, 2_000, "granted mention did not reach spawn");
@@ -426,8 +432,8 @@ test("dispatch: a malformed landed file still prints its one honest decision lin
     },
   });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     const { recordId } = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "dispatch", relay: relay.origin })) as
       { readonly recordId: string };
     const unsigned = mentionFile(dir, "nik/x", thread, "cc/foo");
@@ -449,13 +455,14 @@ test("dispatch: a malformed landed file still prints its one honest decision lin
 
 test("dispatch: one process per seat queues a record-scoped follow-up; authors do not summon themselves", { timeout: 30_000 }, async () => {
   const processes = processRecorder();
-  const { host, heldRoot } = await bootDispatchHost("dispatch-queue-", [runner()], { agentSpawn: processes.spawn });
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-queue-", [runner()], { agentSpawn: processes.spawn });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo"]);
-    const anchored = await openThread(host.origin);
-    const posted = JSON.parse(await mcpTool(host.origin, "zettel_post", {
-      record: "dispatch", text: "record thread", seat: "julian",
-    })) as { readonly thread: string };
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
+    const anchored = await openThread(host.origin, dir, keysRoot);
+    const poster = clientAsPerson(dir, keysRoot, "julian");
+    const recordThread = poster.recordThread("test/dispatch", 0);
+    await postAsPerson(host.origin, "dispatch", recordThread.file);
+    const posted = { thread: recordThread.handle };
 
     assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", anchored, "cc/foo"))).status, 201);
     await waitFor(() => processes.calls.length === 1, 2_000, "first mention did not spawn");
@@ -485,8 +492,8 @@ test("dispatch: a synced mention reaches the same supervisor while outbound sync
     onLandedObserved: (_dir, files, prov) => { landed.push({ files, prov }); },
   });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     const { recordId } = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "dispatch", relay: relay.origin })) as
       { readonly recordId: string };
     const unsigned = mentionFile(dir, "nik/x", thread, "cc/foo");
@@ -506,12 +513,12 @@ test("dispatch: a synced mention reaches the same supervisor while outbound sync
 
 test("dispatch: timeout writes the exact supervisor report into the summoning thread", { timeout: 30_000 }, async () => {
   const processes = processRecorder();
-  const { host, heldRoot } = await bootDispatchHost("dispatch-timeout-", [runner("cc/foo", "timeout", 10)], {
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-timeout-", [runner("cc/foo", "timeout", 10)], {
     agentSpawn: processes.spawn,
   });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", thread, "cc/foo"))).status, 201);
     await waitFor(() => processes.calls[0]?.child.kills.includes("SIGTERM") === true, 2_000, "timeout did not send SIGTERM");
     await waitFor(() => {
@@ -529,12 +536,12 @@ test("dispatch: timeout writes the exact supervisor report into the summoning th
 test("dispatch: live runner edits take effect and malformed edits retain the last-good table", { timeout: 30_000 }, async () => {
   const processes = processRecorder();
   const logs: string[] = [];
-  const { host, configDir, heldRoot } = await bootDispatchHost("dispatch-live-", [runner("cc/foo", "A")], {
+  const { host, configDir, heldRoot, keysRoot } = await bootDispatchHost("dispatch-live-", [runner("cc/foo", "A")], {
     agentSpawn: processes.spawn, log: (line) => { logs.push(line); },
   });
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     writeRunners(configDir, [runner("cc/foo", "B")]);
     assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", thread, "cc/foo"))).status, 201);
     await waitFor(() => processes.calls.length === 1, 2_000, "live runner edit did not take effect");
@@ -558,7 +565,7 @@ test("staff: fresh config, live process, ledger rows, and record grants share on
     ...runner("cc/foo", "private argv"),
     resumeArgv: ["/usr/bin/false", "{session}", "{prompt}"],
   };
-  const { host, configDir, stateDir, root, heldRoot } = await bootDispatchHost("staff-snapshot-", [resumable], {
+  const { host, configDir, stateDir, root, heldRoot, keysRoot } = await bootDispatchHost("staff-snapshot-", [resumable], {
     agentSpawn: processes.spawn,
     agentNow: () => Date.parse("2026-09-03T12:00:00.000Z"),
     agentRunId: () => "staff-run",
@@ -568,8 +575,8 @@ test("staff: fresh config, live process, ledger rows, and record grants share on
     mkdirSync(join(unsigned, "txns"), { recursive: true });
     writeFileSync(join(unsigned, "base.json"), '{"markOps":[],"runs":[],"v":1}');
 
-    const dir = await birthAndGrant(host.origin, heldRoot, ["cc/foo"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "julian", thread, "cc/foo"))).status, 201);
     await waitFor(() => processes.calls.length === 1, 2_000, "mention did not spawn");
 
@@ -623,7 +630,7 @@ test("staff: fresh config, live process, ledger rows, and record grants share on
 
 test("dispatch publishes branch working snapshots to existing and reconnecting event streams", { timeout: 30_000 }, async () => {
   const processes = processRecorder();
-  const { host, heldRoot } = await bootDispatchHost("dispatch-working-", [runner()], { agentSpawn: processes.spawn });
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-working-", [runner()], { agentSpawn: processes.spawn });
   const abort = new AbortController();
   const readers: Promise<void>[] = [];
   const listen = async (): Promise<Record<string, unknown>[][]> => {
@@ -649,8 +656,8 @@ test("dispatch publishes branch working snapshots to existing and reconnecting e
     return frames;
   };
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, ["cc/foo"]);
-    const thread = await openThread(host.origin);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
     const frames = await listen();
     const file = mentionFile(dir, "julian", thread, "cc/foo");
     assert.equal((await postDoorTxn(host.origin, file)).status, 201);

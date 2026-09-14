@@ -22,6 +22,7 @@ import { readRecord } from "../src/read-record.ts";
 import { viewsOf } from "../src/epoch-keys.ts";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
+import { birthAsPerson } from "./person-doors.ts";
 
 // TASK 8 (spec §1, §9): the adversarial tracer. The spec's own scene, end to end against a real
 // in-process relay and real `cmdServe` hosts on localhost, plus the three adversarial arms. Every
@@ -263,9 +264,9 @@ test(
       // byte-level convergence proofs, not a claim about what either seat can see. The sealed
       // tracer's OWN relay-inspector arm (an observer who holds no key at all) is still task 15.
       // BIRTH SIGNED ON A.
-      const birthReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "scene", seat: "julian" })) as
-        { readonly custody: string };
-      assert.equal(birthReceipt.custody, "held");
+      // The person births through the app's own door (the MCP door refuses a bare human seat).
+      const birthReceipt = birthAsPerson(hostA.heldRoot, hostA.keysRoot, "scene", "julian");
+      assert.equal(birthReceipt.regime, "sealed");
       const dirA = join(hostA.heldRoot, "scene.zettel");
 
       // SHARE.
@@ -600,20 +601,19 @@ test(
     let hostB: Host | null = null;
     try {
       hostA = await rootsA.open({});
-      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "armc", seat: "julian", clear: true })) as
-        { readonly custody: string };
-      assert.equal(createReceipt.custody, "held");
+      const createReceipt = birthAsPerson(hostA.heldRoot, hostA.keysRoot, "armc", "julian", { clear: true });
+      assert.equal(createReceipt.regime, "clear");
 
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "armc", relay: relay.origin })) as
         { readonly recordId: string };
       const recordId = shareReceipt.recordId;
 
-      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "armc", seat: "nik" })) as
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "armc", seat: "cc/nik" })) as
         { readonly blob: string; readonly seat: string; readonly note: string };
-      assert.equal(inviteReceipt.seat, "nik");
+      assert.equal(inviteReceipt.seat, "cc/nik");
       assert.equal(
         inviteReceipt.note,
-        "anyone holding this invite can claim the seat nik; send it over a channel you trust",
+        "anyone holding this invite can claim the seat cc/nik; send it over a channel you trust",
         "the verbatim possession sentence (spec §6)",
       );
       const blob = inviteReceipt.blob;
@@ -630,12 +630,14 @@ test(
         { readonly name: string; readonly custody: string; readonly recordId: string; readonly seat: string };
       assert.equal(joinReceipt.custody, "held");
       assert.equal(joinReceipt.recordId, recordId);
-      assert.equal(joinReceipt.seat, "nik");
+      assert.equal(joinReceipt.seat, "cc/nik");
       joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
       assert.ok(existsSync(join(joinedDir, "base.json")), "readable at once -- the record id IS the read capability");
 
+      // The invitee here is an AGENT on host B (`cc/nik`): it writes through B's MCP door, which
+      // refuses a bare human seat. A person on B would post through the browser instead.
       // THE HONEST PENDING SENTENCE, verbatim (spec §6, Julian's binding amendment).
-      const refusal = await mcpToolRefused(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's line", seat: "nik" });
+      const refusal = await mcpToolRefused(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's line", seat: "cc/nik" });
       assert.equal(
         refusal,
         "your join is pending — julian has not countersigned yet; if it never lands, redeem the invite " +
@@ -643,7 +645,7 @@ test(
       );
       const listedPending = JSON.parse(await mcpTool(hostB.origin, "zettel_list_records", {})) as
         readonly { readonly name: string; readonly sync?: { readonly pending: readonly string[] } }[];
-      assert.deepEqual(listedPending.find((e) => e.name === joinReceipt.name)?.sync?.pending, ["nik"]);
+      assert.deepEqual(listedPending.find((e) => e.name === joinReceipt.name)?.sync?.pending, ["cc/nik"]);
 
       // THE MINT-TIME §3a REFUSAL: invites are founder-mint-only THIS slice (Task 7's own scope
       // note), so a host that does not hold the founder's own key is refused HERE, before the
@@ -667,7 +669,7 @@ test(
 
       await watcherB.waitUntil(() => {
         const cls = classifyRecord(readDir(joinedDir).txns);
-        return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
+        return cls.kind === "signed" && (cls.authorized.get("cc/nik") ?? []).length > 0;
       }, 60_000, "the grant never reached B -- the countersign loop never fired, or never pushed");
 
       const listedGranted = JSON.parse(await mcpTool(hostB.origin, "zettel_list_records", {})) as
@@ -675,7 +677,7 @@ test(
       assert.deepEqual(listedGranted.find((e) => e.name === joinReceipt.name)?.sync?.pending, []);
 
       // THE GRANT LANDS, THE WRITE VERIFIES.
-      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "nik" })) as
+      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "cc/nik" })) as
         { readonly appended: readonly string[] };
       assert.ok(appendReceipt.appended.length > 0);
 
@@ -683,7 +685,7 @@ test(
       assert.equal(cls.kind, "signed");
       if (cls.kind !== "signed") throw new Error("unreachable");
       assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
-      assert.ok((cls.authorized.get("nik") ?? []).length > 0, "nik is really authorized now");
+      assert.ok((cls.authorized.get("cc/nik") ?? []).length > 0, "nik is really authorized now");
     } finally {
       if (hostB) await hostB.stop();
       if (hostA) await hostA.stop();
