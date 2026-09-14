@@ -476,14 +476,20 @@ export const zettelTools = (
     description:
       "Birth an app-held record. Records are born SEALED (spec §0.5): their content is " +
       "end-to-end encrypted, and the regime is fixed at birth forever. `clear: true` opts out " +
-      "into a signed-but-readable record. Refuses a name already on the shelf, either custody. " +
-      "The receipt names the regime.",
+      "into a signed-but-readable record. By default this host's human seat is admitted at " +
+      "birth too, so the person can answer in a record you opened; `solo: true` keeps the " +
+      "creator as the only member. Refuses a name already on the shelf, either custody. The " +
+      "receipt names the regime and the members.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string" },
         seat: { type: "string", description: "the seat that owns the birth transaction, e.g. cc/my-session" },
         clear: { type: "boolean", description: "opt OUT of sealing: born signed but readable. Cannot be changed later." },
+        solo: {
+          type: "boolean",
+          description: "born with the creator as its only member; by default this host's human seat is admitted too so the person can answer in it",
+        },
       },
       required: ["name", "seat"],
     },
@@ -492,8 +498,9 @@ export const zettelTools = (
       const name = asString(args, "name");
       const seat = asString(args, "seat");
       const clear = asFlag(args, "clear");
+      const solo = asFlag(args, "solo");
       if (ctx.resolveDir(name) !== null) throw new Error(`a record named ${JSON.stringify(name)} is already on this shelf`);
-      return JSON.stringify({ ...custody.birth(name, seat, { clear }), custody: "held" });
+      return JSON.stringify({ ...custody.birth(name, seat, { clear, solo }), custody: "held" });
     },
   },
   {

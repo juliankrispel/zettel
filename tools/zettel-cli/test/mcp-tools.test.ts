@@ -3176,3 +3176,26 @@ for (const signed of [false, true]) for (const mode of ["no thread", "no answer"
     else assert.equal(readThreads(current()).find(t => t.handle === thread)!.replies.at(-1)!.text, "Explain the process directly.");
   });
 }
+
+// ---- zettel_create_record admits the host's human seat unless `solo` (2026-09-14) --------------
+
+test("zettel_create_record admits the host's human seat by default and names the members; `solo: true` opts out", async () => {
+  const held = tmp("tools-admit-held-");
+  const keysRoot = tmp("tools-admit-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => "julian" });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+  const create = toolNamed(tools, "zettel_create_record");
+  const props = (create.inputSchema as { properties: Record<string, unknown> }).properties;
+  assert.ok("solo" in props, "the schema offers `solo`");
+
+  const shared = JSON.parse(await create.call({ name: "shared", seat: "cc/mcp", clear: true }, ctx)) as { members?: string[] };
+  assert.deepEqual(shared.members, ["cc/mcp", "julian"]);
+  const sharedCls = classifyRecord(readDir(join(held, "shared.zettel")).txns);
+  assert.ok(sharedCls.kind === "signed" && sharedCls.authorized.has("julian"), "julian may write in a record cc/mcp opened");
+
+  const solo = JSON.parse(await create.call({ name: "solo", seat: "cc/mcp", clear: true, solo: true }, ctx)) as { members?: string[] };
+  assert.deepEqual(solo.members, ["cc/mcp"]);
+  const soloCls = classifyRecord(readDir(join(held, "solo.zettel")).txns);
+  assert.ok(soloCls.kind === "signed" && !soloCls.authorized.has("julian"), "solo keeps the creator alone");
+});

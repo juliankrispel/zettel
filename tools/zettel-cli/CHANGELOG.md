@@ -10,10 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.138.10 — 2026-09-14
+## 0.139.1 — 2026-09-14
 
 - Discussed links share one popover: the URL and its actions above a conversation row.
   The row opens the existing discussion and stays hidden while editing the URL.
+
+## 0.139.0 — 2026-09-14
+
+- A record born through `zettel_create_record` (or any signed birth at the host) now admits the
+  host's human seat at birth, so the person can write in a record an agent opened for them; before,
+  the creator was the only member and every browser write was refused with "holds no granted key"
+  while the page said Degraded. `solo: true` keeps the creator as the only member. The birth
+  receipt names `members`, creator first.
 
 ## 0.138.9 — 2026-09-14
 

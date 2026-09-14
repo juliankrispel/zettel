@@ -15,6 +15,7 @@ import { readRecord } from "./read-record.ts";
 import { recordDirName } from "./shelf.ts";
 import { keyFor } from "./keystore.ts";
 import { viewsOf } from "./epoch-keys.ts";
+import { grantAtDoor } from "./identity-door.ts";
 
 // CUSTODY IS LOCATION-AND-DOOR, NOT FORMAT (spec §3). A held record is the same
 // base.json + txns/ directory every record is — it just lives under the host's
@@ -37,6 +38,13 @@ export interface BirthReceipt {
   readonly regime: BirthRegime;
   readonly keyPath?: string;
   readonly keyNote?: string;
+  /** Who may write, creator first — present on every SIGNED birth (an unsigned record has no
+   *  grants, so it has no members to name). The host's human seat follows the creator when the
+   *  birth admitted it (see `humanSeat` / `solo`). */
+  readonly members?: readonly string[];
+  /** Named, never silent: the human seat was known and asked for, and the grant admitting it was
+   *  refused — the record is born (creator only), and this says why the person is not in it. */
+  readonly admitRefusal?: string;
 }
 // `plaintext`/`note` ride ONLY on an export that actually unsealed something (spec §8.3): the
 // sentence is a warning about what the artifact is, and printing it over a copy of a clear
@@ -53,7 +61,7 @@ export interface CustodyHandlers {
   readonly birth: (
     name: string,
     seat: string,
-    birthOpts?: { readonly unsigned?: boolean; readonly clear?: boolean },
+    birthOpts?: { readonly unsigned?: boolean; readonly clear?: boolean; readonly solo?: boolean },
   ) => BirthReceipt;
   readonly exportTo: (dir: string, dest: string, exportOpts?: { readonly clear?: boolean }) => ExportReceipt;
 }
@@ -103,13 +111,39 @@ const bytesMismatch = (held: Bytes, copy: Bytes): string | null => {
 // The two escape hatches are ordered, and `unsigned` wins: `birthOpts.unsigned` births tv:0 and
 // never touches the keystore at all; `birthOpts.clear` births the tv:1 signed-but-clear record
 // (the shape task 5 shipped) for a caller that wants a chain without ciphertext.
-export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: string }): CustodyHandlers => {
+// `opts.humanSeat` (2026-09-14): the seat this host treats as its person — the same identity the
+// browser writes as (`readGlobalSeat`, wired by serve-verb.ts). A signed birth by ANY OTHER seat
+// admits it at birth, unless `birthOpts.solo`. The defect this closes: "guru-ui webapp
+// performance" was born by `cc/perf` through `zettel_create_record` with `cc/perf` as its only
+// member, so every browser write from `julian` was refused ("holds no granted key") and the page
+// said Degraded with nothing saved. A record an agent opens on a person's host is one the person
+// must be able to answer in. A getter, not a value: the identity file can be chosen after the host
+// starts. Unknown (null) means birth is exactly what it was.
+export const custodyHandlers = (
+  heldRoot: string,
+  opts?: { readonly keysRoot?: string; readonly humanSeat?: () => string | null },
+): CustodyHandlers => {
   mkdirSync(heldRoot, { recursive: true });
+
+  // THE GRANT THAT ADMITS THE HUMAN IS `zettel_grant`'S OWN. "Two doors, one law" (identity-door.ts):
+  // the rank rule, one-seat-one-key, the sealed wrap to the grantee's box — all of it is
+  // `grantAtDoor`'s, called against the directory just born, never a second grant builder. The
+  // creator is the founder, so the founder exemption is what lets an agent seat admit a human
+  // seat that sorts above it. A refusal is NAMED in the receipt rather than thrown: the record is
+  // already born and its name taken, so a throw would leave a half-reported birth behind.
+  const admitHuman = (
+    dir: string, name: string, seat: string, keysRoot: string, solo: boolean | undefined,
+  ): Pick<BirthReceipt, "members" | "admitRefusal"> => {
+    const human = solo === true ? null : (opts?.humanSeat?.() ?? null);
+    if (human === null || human === "" || human === seat) return { members: [seat] };
+    const granted = grantAtDoor({ resolveDir: () => ({ dir }) }, keysRoot)({ record: name, seat, grantee: human });
+    return granted.ok ? { members: [seat, human] } : { members: [seat], admitRefusal: granted.refusal };
+  };
 
   const birth = (
     typed: string,
     seat: string,
-    birthOpts?: { readonly unsigned?: boolean; readonly clear?: boolean },
+    birthOpts?: { readonly unsigned?: boolean; readonly clear?: boolean; readonly solo?: boolean },
   ): BirthReceipt => {
     // A held record's name is a single segment: it is a shelf NAME, never a path (ADR 024).
     if (typed.includes("/") || typed.includes("\\")) {
@@ -176,7 +210,7 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
         { key: seatKey.publicKey, grant: { seat, keys: [seatKey.publicKey] } },
         seatKey.privateKeyPem,
       ));
-      return { name, regime, keyPath: seatKey.path, keyNote };
+      return { name, regime, keyPath: seatKey.path, keyNote, ...admitHuman(dir, name, seat, opts!.keysRoot!, birthOpts?.solo) };
     }
     // SEALED BIRTH (spec §4.2's founding row). The founding transaction carries everything nothing
     // else in the record can supply: the founder's box key in the clear (so a member exists who
@@ -209,7 +243,7 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
       },
       seatKey.privateKeyPem,
     ));
-    return { name, regime, keyPath: seatKey.path, keyNote };
+    return { name, regime, keyPath: seatKey.path, keyNote, ...admitHuman(dir, name, seat, opts!.keysRoot!, birthOpts?.solo) };
   };
 
   const exportTo = (dir: string, dest: string, exportOpts?: { readonly clear?: boolean }): ExportReceipt => {

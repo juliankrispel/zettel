@@ -444,3 +444,91 @@ test("a held birth's empty headline is filled by the first bare append, not prec
   ]);
   assert.equal(readDir(dir).txns.length, 2, "birth plus one append; the headline was filled, not appended after");
 });
+
+// ---- birth admits the host's human seat (2026-09-14) ------------------------------------------
+//
+// "guru-ui webapp performance" was born by `cc/perf` through `zettel_create_record`, and its only
+// member was `cc/perf`: every browser write from `julian` got "holds no granted key" and the page
+// said Degraded with nothing saved. A record an agent opens on a person's host is one the person
+// must be able to answer in, so a signed birth admits the host's human seat too -- unless the
+// caller says `solo: true`. Julian's ruling: "Yes that seams like the right thing to do! unless
+// explicitly overriden".
+
+test("a clear birth by an agent admits the host's human seat: two txns, both authorized, receipt names both", () => {
+  const held = tmp("custody-admit-clear-");
+  const keysRoot = tmp("custody-admit-clear-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => "julian" });
+  const receipt = custody.birth("notes", "cc/x", { clear: true });
+  assert.deepEqual(receipt.members, ["cc/x", "julian"], "creator first, then the admitted human");
+  const { txns } = readDir(join(held, "notes.zettel"));
+  assert.equal(txns.length, 2, "the founding self-grant, then the grant admitting the human");
+  const cls = classifyRecord(txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.founder, "cc/x");
+  assert.equal(cls.quarantined.length, 0);
+  assert.deepEqual(cls.authorized.get("cc/x"), [keyFor("cc/x", keysRoot).publicKey]);
+  assert.deepEqual(cls.authorized.get("julian"), [keyFor("julian", keysRoot).publicKey]);
+});
+
+test("a sealed birth by an agent admits the host's human seat, wrapped so the human can read", () => {
+  const held = tmp("custody-admit-sealed-");
+  const keysRoot = tmp("custody-admit-sealed-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => "julian" });
+  const receipt = custody.birth("notes", "cc/x");
+  assert.equal(receipt.regime, "sealed");
+  assert.deepEqual(receipt.members, ["cc/x", "julian"]);
+  const dir = join(held, "notes.zettel");
+  const { txns } = readDir(dir);
+  assert.equal(txns.length, 2);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed") throw new Error("expected a signed record");
+  assert.equal(cls.quarantined.length, 0);
+  assert.ok((cls.authorized.get("julian") ?? []).length === 1, "the human holds a granted key");
+  // The human holds epoch zero -- the grant wrapped it to the human's box -- so the human reads.
+  assert.equal(heldEpochsFor(txns, "julian", keysRoot).size, 1, "the human can open epoch zero");
+  const read = readRecord(dir, { keysRoot });
+  assert.deepEqual(read.sealedAbsent, []);
+});
+
+test("`solo: true` births the creator as the only member", () => {
+  const held = tmp("custody-admit-solo-");
+  const keysRoot = tmp("custody-admit-solo-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => "julian" });
+  const receipt = custody.birth("private", "cc/x", { solo: true });
+  assert.deepEqual(receipt.members, ["cc/x"]);
+  const { txns } = readDir(join(held, "private.zettel"));
+  assert.equal(txns.length, 1);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed") throw new Error("expected a signed record");
+  assert.equal(cls.authorized.has("julian"), false);
+});
+
+test("a birth BY the human seat admits nobody extra: one txn, one member", () => {
+  const held = tmp("custody-admit-self-");
+  const keysRoot = tmp("custody-admit-self-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => "julian" });
+  const receipt = custody.birth("mine", "julian");
+  assert.deepEqual(receipt.members, ["julian"]);
+  assert.equal(readDir(join(held, "mine.zettel")).txns.length, 1);
+});
+
+test("with no human seat known, a signed birth is exactly what it was: one txn, creator only", () => {
+  const held = tmp("custody-admit-none-");
+  const keysRoot = tmp("custody-admit-none-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => null });
+  const receipt = custody.birth("notes", "cc/x", { clear: true });
+  assert.deepEqual(receipt.members, ["cc/x"]);
+  assert.equal(readDir(join(held, "notes.zettel")).txns.length, 1);
+  assert.ok(!existsSync(join(keysRoot, "julian.pem")), "no human key is minted for a human nobody named");
+});
+
+test("an unsigned birth has no grants, so it admits nobody and names no members", () => {
+  const held = tmp("custody-admit-unsigned-");
+  const keysRoot = tmp("custody-admit-unsigned-keys-");
+  const custody = custodyHandlers(held, { keysRoot, humanSeat: () => "julian" });
+  const receipt = custody.birth("plain", "cc/x", { unsigned: true });
+  assert.equal(receipt.members, undefined);
+  assert.equal(readDir(join(held, "plain.zettel")).txns.length, 1);
+  assert.ok(!existsSync(join(keysRoot, "julian.pem")), "unsigned touches no keystore");
+});
