@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { SEAT_GRAMMAR } from "@zettel/collaboration";
 import { defaultConfigDir, readGlobalSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
-import { defaultKeysRoot } from "./keystore.ts";
+import { defaultKeysRoot, listIntroductions, type Introduction } from "./keystore.ts";
 import { grantAtDoor } from "./identity-door.ts";
 import { readRootsChecked } from "./roots.ts";
 import { resolve as resolveShelfName, scan, shelve } from "./shelf.ts";
@@ -131,10 +131,12 @@ export const performHire = (name: string, kind: RunnerKind, deps: HireDeps): Hir
 export interface StaffListing {
   readonly seats: readonly string[];
   readonly runners: readonly RunnerSighting[];
+  /** Seats this host has met through `zettel_introduce` and not hired, with what each said it is for. */
+  readonly introduced: readonly Introduction[];
 }
 
 export const staffListing = (
-  deps: { readonly configDir?: string; readonly dirs?: readonly string[] } = {},
+  deps: { readonly configDir?: string; readonly dirs?: readonly string[]; readonly keysRoot?: string } = {},
 ): StaffListing | { readonly kind: "refused"; readonly reason: string } => {
   const read = readRunnersChecked(deps.configDir === undefined ? {} : { configDir: deps.configDir });
   if (read.kind === "unreadable") return { kind: "refused", reason: read.reason };
@@ -142,6 +144,9 @@ export const staffListing = (
   return {
     seats: read.entries.map((entry) => entry.seat),
     runners: RUNNERS.map((facts) => ({ ...facts, found: findRunner(facts, dirs) })),
+    // Seats this host has MET but not hired: sessions that introduced themselves through
+    // `zettel_introduce`, each with the one line it gave. A hired seat is listed above instead.
+    introduced: listIntroductions(deps.keysRoot ?? defaultKeysRoot()).filter((i) => !read.entries.some((e) => e.seat === i.seat)),
   };
 };
 
@@ -199,7 +204,7 @@ export const cmdStaff = (
   flags: ReadonlySet<string>,
   options: Readonly<Record<string, string>>,
   usage: () => never,
-  deps?: Partial<HireDeps> & { readonly log?: (line: string) => void },
+  deps?: Partial<HireDeps> & { readonly log?: (line: string) => void; readonly keysRoot?: string },
 ): void => {
   const log = deps?.log ?? ((line: string) => console.log(line));
   const configDir = deps?.configDir ?? options["config-dir"] ?? defaultConfigDir();
@@ -207,7 +212,7 @@ export const cmdStaff = (
 
   if (sub === undefined) {
     if (rest.length > 0) usage();
-    const listing = staffListing({ configDir, ...(dirs === undefined ? {} : { dirs }) });
+    const listing = staffListing({ configDir, ...(dirs === undefined ? {} : { dirs }), keysRoot: deps?.keysRoot ?? defaultKeysRoot() });
     if ("kind" in listing) throw new Error(listing.reason);
     if (flags.has("json")) { log(JSON.stringify(listing, null, 2)); return; }
     log(listing.seats.length === 0
@@ -221,6 +226,11 @@ export const cmdStaff = (
       const where = runner.found.kind === "found" ? runner.found.binary : "not installed";
       const note = runner.hireable ? "" : `  (${runner.instead ?? "cannot be hired here"})`;
       log(`  ${runner.label.padEnd(12)} ${where}${note}`);
+    }
+    if (listing.introduced.length > 0) {
+      log("");
+      log("met here, not hired (introduced themselves through the MCP door):");
+      for (const seat of listing.introduced) log(`  ${seat.seat}  — ${seat.purpose}`);
     }
     return;
   }

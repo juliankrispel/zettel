@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
@@ -136,4 +136,73 @@ export const hasKeyFor = (seat: string, keysRoot: string): boolean => {
   const resolved = resolvePath(path);
   if (!resolved.startsWith(resolvedRoot + sep)) return false;
   return existsSync(path);
+};
+
+// AN INTRODUCTION IS A NAME THE PERSON AGREED TO (2026-09-14). Keys are minted lazily by `keyFor`,
+// which meant any seat an agent typed became a member of this host on its first write -- and
+// agents typed random suffixes. `introduceSeat` is the one act that mints a NAMESPACED seat's key
+// on purpose: it records, beside the key, one line saying what the seat is for, so the host can
+// list who it has met and the MCP door can refuse a stranger by name until this has happened.
+// A bare human seat is never introduced; humans are the ones doing the calling.
+export interface Introduction {
+  readonly seat: string;
+  readonly purpose: string;
+  readonly introducedAt: number;
+}
+
+const INTRODUCTION_SUFFIX = ".introduction.json";
+const introductionPathFor = (keyPath: string): string => keyPath.replace(/\.pem$/, INTRODUCTION_SUFFIX);
+
+export const humanSeatIntroductionRefusal = (seat: string): string =>
+  `${seat} is a human seat; humans are not introduced, agents are. A namespaced seat (namespace/purpose) is what zettel_introduce takes.`;
+
+export const introduceSeat = (
+  seat: string, purpose: string, keysRoot: string, now: number = Date.now(),
+): Introduction & { readonly path: string; readonly updated: boolean } => {
+  if (!seat.includes("/")) throw new Error(humanSeatIntroductionRefusal(seat));
+  const line = purpose.trim();
+  if (line === "" || /[\r\n]/.test(purpose)) {
+    throw new Error("purpose is one line saying what this seat is for, e.g. \"reviews release notes\" -- not empty, not several lines");
+  }
+  // `keyFor` carries the containment check and runs it BEFORE touching disk, so a climbing seat
+  // is refused here with nothing written -- and the sidecar path below inherits that check the
+  // same way `boxPathFor` does, by deriving from a `path` that has already passed it.
+  const key = keyFor(seat, keysRoot);
+  const path = introductionPathFor(key.path);
+  const updated = existsSync(path);
+  const introduction: Introduction = { seat, purpose: line, introducedAt: now };
+  writeFileSync(path, JSON.stringify(introduction), { mode: 0o600 });
+  return { ...introduction, path, updated };
+};
+
+/** The introduction recorded for `seat`, or null when this host holds none (a key alone is not one). */
+export const introductionOf = (seat: string, keysRoot: string): Introduction | null => {
+  if (!hasKeyFor(seat, keysRoot)) return null;
+  const path = introductionPathFor(pathFor(seat, keysRoot));
+  if (!existsSync(path)) return null;
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<Introduction>;
+  if (typeof parsed.seat !== "string" || typeof parsed.purpose !== "string" || typeof parsed.introducedAt !== "number") return null;
+  return { seat: parsed.seat, purpose: parsed.purpose, introducedAt: parsed.introducedAt };
+};
+
+/** Every introduced seat this keystore holds, sorted by seat. An absent keystore holds none. */
+export const listIntroductions = (keysRoot: string): readonly Introduction[] => {
+  if (!existsSync(keysRoot)) return [];
+  const out: Introduction[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(INTRODUCTION_SUFFIX)) {
+        try {
+          const parsed = JSON.parse(readFileSync(full, "utf8")) as Partial<Introduction>;
+          if (typeof parsed.seat === "string" && typeof parsed.purpose === "string" && typeof parsed.introducedAt === "number") {
+            out.push({ seat: parsed.seat, purpose: parsed.purpose, introducedAt: parsed.introducedAt });
+          }
+        } catch { /* a corrupt sidecar names nobody; the key beside it still does */ }
+      }
+    }
+  };
+  walk(keysRoot);
+  return out.sort((a, b) => a.seat.localeCompare(b.seat));
 };

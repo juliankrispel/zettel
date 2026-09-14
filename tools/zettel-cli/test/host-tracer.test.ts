@@ -78,6 +78,9 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
     // its record back through raw bytes (`new Client(seat, baseJson, txns)` and a byte-faithful
     // export diff), which on a sealed record is ciphertext. The sealed tracer is task 15.
     // Birth, through the first caller.
+    // A seat the host has not met is a stranger at the MCP door (0.140.0); the tracer's first act
+    // is to introduce itself, exactly as any agent session must.
+    await tool(origin, "zettel_introduce", { seat: "cc/tracer", purpose: "the host tracer fixture" });
     await tool(origin, "zettel_create_record", { name: "notebook", seat: "cc/tracer", clear: true });
 
     // The doorbell: hold the stream open BEFORE writing, then write, then hear it ring.

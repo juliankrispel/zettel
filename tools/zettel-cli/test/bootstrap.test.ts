@@ -33,9 +33,11 @@ test("bootstrap --repo writes the shared zettel agent instructions into AGENTS.m
   const agents = readFileSync(join(repo, "AGENTS.md"), "utf8");
   assert.match(agents, /Working With Zettel Documents/);
   assert.match(agents, /zettel read <dir> --comments/);
-  assert.match(agents, /identifies this exact agent session, not the human collaborator/);
-  assert.match(agents, /agent\/session-7f3a/);
-  assert.match(agents, /Reuse an existing seat only when explicitly resuming that same session/);
+  assert.match(agents, /names this exact agent for the person you work with, not the human collaborator/);
+  assert.match(agents, /cc\/release-notes/);
+  assert.doesNotMatch(agents, /agent\/session-7f3a/, "the random-suffix example taught the willy-nilly seat");
+  assert.match(agents, /ask the person to confirm the name before your first write/);
+  assert.match(agents, /Reuse the same seat in later sessions for the same purpose/);
   assert.match(agents, /refuses a second connection that claims the same seat/);
   assert.match(agents, /one model-facing lifecycle/);
   assert.match(agents, /Do not launch, restart, or monitor lifecycle processes from a document turn/);

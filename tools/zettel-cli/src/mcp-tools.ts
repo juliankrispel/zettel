@@ -20,7 +20,8 @@ import {
   grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded, type WriteReceipt,
 } from "./identity-door.ts";
 import { viewsOf } from "./epoch-keys.ts";
-import { keyFor } from "./keystore.ts";
+import { hasKeyFor, introduceSeat, keyFor } from "./keystore.ts";
+import { matchRunner, readRunnersChecked } from "./runners-config.ts";
 import { readRecord } from "./read-record.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
@@ -350,6 +351,44 @@ export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
   zettel_create_record:
     "seat is a real acting seat, but this tool takes name, not record -- the notice can never " +
     "resolve a record to read regardless",
+  zettel_introduce:
+    "seat is the caller's own, but this tool takes no record at all -- it names a seat to the " +
+    "host, so there is nothing owed to read",
+};
+
+// THE STRANGER GATE (2026-09-14). Every write tool above is also gated on WHO IS WRITING: a
+// namespaced seat this host has never met is refused, by name, before anything is minted.
+// `zettel_create_record` joins the set although it is excluded from the notice -- its `seat`
+// is a real acting caller and a birth is the first write most strangers attempt.
+export const STRANGER_GATED_TOOLS: ReadonlySet<string> = new Set([...SEAT_BEARING_TOOLS, "zettel_create_record"]);
+
+export const strangerSeatRefusal = (tool: string, seat: string): string =>
+  `${tool}: ${seat} is a seat this host has not met. A seat is what the person will call you: ` +
+  "propose namespace/purpose (cc/perf, cc/release-notes), confirm it with them, then " +
+  "zettel_introduce it with one line on what you are for. Nothing was written.";
+
+/** What `zettelTools` needs to know to meet a seat: the keystore says who holds a key, and
+ *  runners.json says who was hired -- a hired seat was named by the person at the hire. */
+export interface MeetSeats { readonly configDir?: string | null }
+
+// A seat is MET when it is a bare human seat (humans are never introduced), when the keystore
+// already holds its key (every seat working on this host before the gate existed keeps
+// working), or when runners.json hires it. Anyone else is a stranger, and the remedy is the
+// tool's own sentence. The check reads only; the key is minted by `zettel_introduce`, never here.
+const withMetSeat = (tool: McpTool, keysRoot: string, meet: MeetSeats): McpTool => {
+  if (!STRANGER_GATED_TOOLS.has(tool.name)) return tool;
+  return {
+    ...tool,
+    call: async (args, ctx) => {
+      const seat = args["seat"];
+      if (typeof seat === "string" && seat.includes("/") && !hasKeyFor(seat, keysRoot)) {
+        const runners = readRunnersChecked({ configDir: meet.configDir });
+        const hired = runners.kind === "ok" && matchRunner(seat, runners.entries) !== null;
+        if (!hired) throw new Error(strangerSeatRefusal(tool.name, seat));
+      }
+      return tool.call(args, ctx);
+    },
+  };
 };
 
 // Only when the tool is allowlisted AND actually names a resolvable `record` + non-empty `seat`
@@ -406,7 +445,9 @@ const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
 
 export const zettelTools = (
   custody: CustodyHandlers | null,
-  identity?: { readonly keysRoot: string },
+  /** `meet` turns on the stranger gate (`withMetSeat`); `zettel serve` always passes it. A caller
+   *  that passes only `keysRoot` gets the ungated tools every pre-existing fixture was built on. */
+  identity?: { readonly keysRoot: string; readonly meet?: MeetSeats },
   sync?: {
     readonly syncRoot: string;
     readonly onShared?: (binding: SyncBinding) => void;
@@ -470,6 +511,30 @@ export const zettelTools = (
       const syncBlock = syncBlockFor(e.dir, sync);
       return syncBlock === undefined ? base : { ...base, sync: syncBlock };
     })),
+  },
+  {
+    name: "zettel_introduce",
+    description:
+      "Introduce this session's seat to the host: the seat is what the person will call you, so " +
+      "propose it as namespace/purpose (cc/perf, cc/release-notes -- never a random suffix), ASK " +
+      "THE PERSON TO CONFIRM THE NAME, then introduce it here with one line on what you are for. " +
+      "Until a namespaced seat is introduced, every write tool refuses it as a stranger. Reuse " +
+      "the same seat in later sessions for the same purpose. Humans are never introduced.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seat: { type: "string", description: "the seat, namespace/purpose, confirmed with the person" },
+        purpose: { type: "string", description: "one line: what this seat is for" },
+      },
+      required: ["seat", "purpose"],
+    },
+    call: async (args) => {
+      const seat = asString(args, "seat");
+      const purpose = asString(args, "purpose");
+      if (identity === undefined) throw new Error("this host holds no keystore; it was started without an identity root");
+      const done = introduceSeat(seat, purpose, identity.keysRoot);
+      return JSON.stringify({ seat: done.seat, purpose: done.purpose, introduced: done.updated ? "updated" : "new" });
+    },
   },
   {
     name: "zettel_create_record",
@@ -1610,5 +1675,10 @@ export const zettelTools = (
   ];
   // THE SEAM (Task 2): wrap every tool the SAME way, once, here -- rather than editing any of
   // the ~20 `call` bodies above. See `withOwedNotice`'s own comment for the allowlist and why.
-  return tools.map((tool) => withOwedNotice(tool, identity?.keysRoot));
+  // The stranger gate wraps OUTSIDE the notice: a refused stranger never reaches the tool, so
+  // there is no receipt for a notice to follow.
+  return tools.map((tool) => {
+    const noticed = withOwedNotice(tool, identity?.keysRoot);
+    return identity?.meet === undefined ? noticed : withMetSeat(noticed, identity.keysRoot, identity.meet);
+  });
 };

@@ -790,7 +790,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
-  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse, onLanded });
+  // `meet`: the stranger gate is ON for the served door (mcp-tools.ts `withMetSeat`); the same
+  // configDir whose runners.json `runnersNow` reads names the hired seats the gate lets through.
+  const tools = zettelTools(custody, { keysRoot, meet: { configDir: opts.configDir } }, { syncRoot, onShared: subscribeSse, onLanded });
   // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
   // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
   // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its

@@ -614,7 +614,7 @@ export const VERBS: Record<string, VerbHelp> = {
   },
   attend: {
     usage: "zettel attend [--codex-thread <id>] [--max-turns N] [--wake-on-agents] <dir> --server <origin>",
-    example: "zettel --agent agent/session-7f3a attend thesis.zettel --server SERVER-ORIGIN",
+    example: "zettel --agent cc/thesis-reviewer attend thesis.zettel --server SERVER-ORIGIN",
     prose:
       "The turnkey Codex host for this exact seat and sitting. It starts App Server\n" +
       "and proves the Codex thread ready BEFORE opening a resident watch and claiming\n" +
