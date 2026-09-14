@@ -1,4 +1,4 @@
-import { mountDesktopTitlebar } from "./desktop-host.ts";
+import { desktopHire, mountDesktopTitlebar } from "./desktop-host.ts";
 import { bindDismissible } from "./transient.js";
 import { object, snapshotOf, staffRows, recordRows, type LedgerRow, type StaffSnapshot, type StaffRow, type SignedRecord } from "./staff-model.ts";
 
@@ -129,6 +129,136 @@ const renderRunner = (doc: Document, runner: StaffRow, snapshot: StaffSnapshot, 
   return card;
 };
 
+// ---- the hire door ------------------------------------------------------------------------
+
+/** Perform a hire, or null when this surface has no trusted door (a plain browser). */
+export type Hire = ((name: string, runner: string) => void) | null;
+
+/**
+ * "Hire someone", and the panel behind it.
+ *
+ * THE PAGE ASKS; THE NATIVE SIDE ACTS. Row 115 drew the whole sheet native, including the name
+ * field. Row 147 later ruled the other way for rename, after the owner said he wanted controls
+ * "entirely in app" that "don't feel disjointed": the sheet is required only for the ACT, never
+ * for the ASKING. The same reasoning applies here and applies more strongly — what a hired staff
+ * executes is composed by the CLI from a fixed template, so the page naming a colleague is not
+ * the page naming an executable, and row 130's law is untouched.
+ *
+ * A RUNNER THAT IS NOT HERE IS SHOWN, NOT HIDDEN. "Nobody is listed" and "the tool is not
+ * installed" are different problems with different fixes, and a chooser that silently omits the
+ * second leaves a person to conclude the first.
+ */
+/**
+ * What the panel holds between repaints.
+ *
+ * THE PAGE REPAINTS WHENEVER THE READING CHANGES, and a hire is one of the things that changes it
+ * — so without this the panel would be rebuilt from nothing underneath a person mid-sentence, and
+ * the name they were typing would vanish when an unrelated staff finished a run. The controls
+ * write here and the render reads here, so a repaint restores exactly what was on screen.
+ */
+export interface HireState {
+  open: boolean;
+  name: string;
+  runner: string;
+  status: "idle" | "working" | "refused";
+  message: string;
+}
+
+export const freshHireState = (): HireState => ({ open: false, name: "", runner: "", status: "idle", message: "" });
+
+const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: HireState): HTMLElement => {
+  const section = element(doc, "section", "staff-hire");
+  const offered = snapshot.hiring?.runners ?? [];
+  // An older host sends no hiring offer at all. Say what is missing rather than drawing a door
+  // that cannot open — the absence is the host's age, not the person's mistake.
+  if (offered.length === 0) {
+    section.append(element(doc, "p", "staff-hire-unavailable",
+      "This host does not offer hiring yet. Update it, or run: zettel staff hire <name>"));
+    return section;
+  }
+
+  const open = element(doc, "button", "staff-hire-open", "Hire someone");
+  open.type = "button";
+  section.append(open);
+
+  const usable = offered.filter((runner) => runner.installed && runner.hireable);
+  if (state.runner === "" || !usable.some((runner) => runner.kind === state.runner)) {
+    state.runner = usable[0]?.kind ?? "";
+  }
+  const panel = element(doc, "div", "staff-hire-panel");
+  panel.hidden = !state.open;
+
+  const field = doc.createElement("input");
+  field.type = "text";
+  field.className = "staff-hire-name";
+  field.setAttribute("aria-label", "Their name");
+  field.placeholder = "Their name";
+  field.value = state.name;
+
+  const chooser = element(doc, "div", "staff-hire-runners");
+  for (const runner of offered) {
+    const label = doc.createElement("label");
+    label.className = "staff-hire-runner";
+    const radio = doc.createElement("input");
+    radio.type = "radio";
+    radio.name = "staff-hire-runner";
+    radio.value = runner.kind;
+    radio.checked = runner.kind === state.runner;
+    radio.disabled = !runner.installed || !runner.hireable;
+    radio.addEventListener("change", () => { state.runner = runner.kind; });
+    const why = !runner.installed ? " — not installed on this Mac" : runner.hireable ? "" : ` — ${runner.instead ?? "cannot be hired here"}`;
+    label.append(radio, element(doc, "span", "staff-hire-runner-label", `${runner.label}${why}`));
+    chooser.append(label);
+  }
+
+  const act = element(doc, "button", "staff-hire-act", "Hire and say hello");
+  act.type = "button";
+  const note = element(doc, "p", "staff-hire-note", "");
+
+  // The seat is permanent and the name is a label over it, so it is shown BEFORE the act rather
+  // than reported after: a person who meant something else can still retype it here.
+  const seatLine = element(doc, "p", "staff-hire-seat", "");
+  const refreshSeat = () => {
+    state.name = field.value;
+    const slug = state.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+    seatLine.textContent = slug === "" || state.runner === ""
+      ? "" : `Their seat will be ${slug}/${state.runner}, permanently.`;
+    act.disabled = slug === "" || state.runner === "" || hire === null || state.status === "working";
+  };
+  field.addEventListener("input", refreshSeat);
+  chooser.addEventListener("change", refreshSeat);
+
+  if (hire === null) {
+    note.textContent = "Hiring happens in the Colophon app, which is the trusted door on this Mac. "
+      + "At a terminal: zettel staff hire <name>";
+  } else {
+    act.addEventListener("click", () => {
+      const name = field.value.trim();
+      if (name === "") return;
+      state.status = "working";
+      state.message = `Hiring ${name}…`;
+      hire(name, state.runner);
+      note.textContent = state.message;
+      act.disabled = true;
+    });
+  }
+  // A refusal comes back from the trusted door in the CLI's own words; show them rather than a
+  // sentence of our own, because they are written for a person to act on.
+  if (state.status !== "idle" && state.message !== "") note.textContent = state.message;
+
+  panel.append(field, chooser, seatLine, act, note);
+  section.append(panel);
+  open.addEventListener("click", () => {
+    state.open = !state.open;
+    panel.hidden = !state.open;
+    open.setAttribute("aria-expanded", state.open ? "true" : "false");
+    if (state.open) { refreshSeat(); field.focus(); }
+  });
+  open.setAttribute("aria-expanded", state.open ? "true" : "false");
+  refreshSeat();
+  return section;
+};
+
 let nextMcpId = 0;
 const callMcpTool = async (fetcher: typeof fetch, name: string, args: Record<string, string>) => {
   const response = await fetcher("/.well-known/zettel/mcp", {
@@ -165,9 +295,12 @@ export const mountStaff = ({
   every = window.setInterval.bind(window),
   cancel = window.clearInterval.bind(window),
   now = Date.now,
+  hire,
 }: {
   doc?: Document;
   location?: { href: string };
+  /** The trusted door, or null in a browser. Omitted, it is read from this window. */
+  hire?: Hire;
   fetcher?: typeof fetch;
   every?: (callback: () => Promise<void>, delayMs: number) => number;
   cancel?: (id: number) => void;
@@ -202,6 +335,7 @@ export const mountStaff = ({
   };
   const view = mountStaffView({
     list, refusal, viewer, fetcher, every, cancel, now,
+    ...(hire === undefined ? {} : { hire }),
     selectedSeat,
     hrefForSeat: seat => `#${encodeURIComponent(seat)}`,
     setTrail: trail => {
@@ -224,6 +358,7 @@ export const mountStaff = ({
 /** The shared staff reading; its caller owns the address and the surrounding chrome. */
 export const mountStaffView = ({
   list, refusal, viewer, selectedSeat, hrefForSeat, setTrail,
+  hire = desktopHire(window),
   fetcher = window.fetch.bind(window),
   every = window.setInterval.bind(window),
   cancel = window.clearInterval.bind(window),
@@ -235,6 +370,8 @@ export const mountStaffView = ({
   selectedSeat: () => string;
   hrefForSeat: (seat: string) => string;
   setTrail: (trail: readonly string[]) => void;
+  /** The trusted door, or null in a browser — see `desktopHire`. */
+  hire?: Hire;
   fetcher?: typeof fetch;
   every?: (callback: () => Promise<void>, delayMs: number) => number;
   cancel?: (id: number) => void;
@@ -254,6 +391,7 @@ export const mountStaffView = ({
   let etag: string | null = null;
   let snapshot: StaffSnapshot | null = null;
   let activeDismissal: ReturnType<typeof bindDismissible> | null = null;
+  const hireState = freshHireState();
   const confirm: Confirm = (kind, record, seat, trigger, regime) => {
     activeDismissal?.dismiss();
     const card = element(doc, "section", "staff-confirm");
@@ -344,8 +482,14 @@ export const mountStaffView = ({
         roster.append(link);
       }
       list.append(roster);
-      if (rows.length === 0) list.append(element(doc, "p", "staff-empty",
-        "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset)."));
+      if (rows.length === 0) {
+        // NOT "edit runners.json" ANY MORE. That sentence was the whole product for hiring: it
+        // named a file, a path and an environment variable, and left the person to compose an
+        // absolute command line by hand. The door below is the replacement; this line now says
+        // only what is true, which is that nobody works here yet.
+        list.append(element(doc, "p", "staff-empty", "Nobody works here yet."));
+      }
+      list.append(hireDoor(doc, snapshot, hire, hireState));
     }
     openDismissal?.dismiss();
   };
@@ -377,6 +521,35 @@ export const mountStaffView = ({
   };
   const onVisibility = () => { if (!doc.hidden) void read(); };
   doc.addEventListener("visibilitychange", onVisibility);
+
+  // THE TRUSTED DOOR ANSWERS ON THE WINDOW, and it is answered for ONCE PER VIEW rather than once
+  // per render: the roster repaints whenever the reading changes, and a hire is one of the things
+  // that changes it, so a listener added while drawing the panel would accumulate one copy per
+  // repaint and fire the last hire's handler again on the next.
+  //
+  // Without this the panel would sit on "Hiring…" forever, because the repaint that follows a
+  // successful hire renders from `hireState`, which still says `working`.
+  const onHired = (event: Event) => {
+    const detail = (event as CustomEvent<{ name?: string }>).detail;
+    hireState.open = false;
+    hireState.name = "";
+    hireState.status = "idle";
+    hireState.message = "";
+    if (typeof detail?.name === "string") setTrail(["Staff"]);
+    void read();
+  };
+  const onHireRefused = (event: Event) => {
+    const detail = (event as CustomEvent<{ reason?: string }>).detail;
+    hireState.status = "refused";
+    // The CLI's refusal, verbatim — it is written for a person to act on. The native side also
+    // shows it in an alert; this keeps it on the page after the alert is dismissed.
+    hireState.message = typeof detail?.reason === "string" && detail.reason.trim() !== ""
+      ? detail.reason : "The hire was refused.";
+    paint();
+  };
+  const host = list.ownerDocument.defaultView;
+  host?.addEventListener("colophon:hired", onHired);
+  host?.addEventListener("colophon:hire-refused", onHireRefused);
   paint();
   void read();
   const timer = every(read, 5_000);
@@ -386,6 +559,8 @@ export const mountStaffView = ({
       disposed = true;
       cancel(timer);
       doc.removeEventListener("visibilitychange", onVisibility);
+      host?.removeEventListener("colophon:hired", onHired);
+      host?.removeEventListener("colophon:hire-refused", onHireRefused);
       activeDismissal?.destroy();
       activeDismissal = null;
       list.querySelector(".staff-confirm")?.remove();

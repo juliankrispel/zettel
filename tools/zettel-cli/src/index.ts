@@ -16,6 +16,7 @@ import { Client, classifyRecord, noKeyToReadSentence, emptyMarkdownRefusal } fro
 import { type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats, refuseBlockTextMarker } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
+import { cmdStaff } from "./staff-verb.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import { readSessions } from "./sessions-state.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -1949,6 +1950,12 @@ const main = async (): Promise<void> => {
       );
     }
     cmdSeat(recordDir, rest[0], ARGV_AGENT);
+  }
+  else if (verb === "staff") {
+    // The sub-verb rides in the SECOND positional, which this file calls `dir` — the same shape
+    // `serve install` and `roots add` already use. There is no sub-verb dispatcher on this CLI,
+    // and inventing one here would make `staff` the only verb with its own grammar.
+    cmdStaff(dir, rest, flags, PARSED.options, usage);
   }
   else if (!dir) usage();
   else if (verb === "archive" || verb === "unarchive") {

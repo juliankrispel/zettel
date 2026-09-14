@@ -10,6 +10,31 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.0 — 2026-09-14
+
+- `zettel staff` says who works on this machine and which runners it has — a runner that is
+  not installed says so rather than being left out, because "nobody is listed" and "the tool
+  is missing" are different problems with different fixes. `--json` prints the same facts.
+- `zettel staff hire <name>` takes someone on without anyone editing `runners.json` by hand.
+  One verb writes the runner entry, the MCP config the runner reads, and the staff's notebook,
+  so nothing has to be rolled back when a later step fails. The seat is derived as
+  `<name>/<runner>` and is permanent; the name is a label over it.
+- What a hired staff may run is composed here, not passed in: the held root is the only
+  directory opened, and the permitted tools are the record doors plus Read, Grep and Glob —
+  no Write, no Edit, no Bash. A staff changes records through the MCP door, where the
+  append-only covenant and the grant set apply.
+- Hiring refuses before it writes anything: an uninstalled runner, a name that leaves no
+  mintable seat, a `runners.json` this host cannot parse, or a seat already at work. Codex is
+  named as detected-but-not-hireable rather than given a guessed command line, because it runs
+  as a hosted session (`zettel attend`) with no prompt slot to fill.
+- The Staff page has a **Hire someone** door. It asks for the name and the runner in the page
+  and hands both to the app, which performs the hire — the same division row 147 ruled for
+  rename, because what a staff executes is composed by the CLI from a fixed template and is
+  never named by the page. A runner that is not installed is shown and refused rather than
+  omitted. In a browser the act says so and names `zettel staff hire <name>` instead.
+- The staff page no longer tells anyone to edit `runners.json` by hand. Where that sentence was,
+  it now says "Nobody works here yet" and offers the door.
+
 ## 0.137.4 — 2026-09-13
 
 - Archiving in Colophon confirms the result with Undo and opens another active record when

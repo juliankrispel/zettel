@@ -59,6 +59,22 @@
 .staff-confirm-action.is-revoke { border-color: var(--danger); color: var(--action-ink); background: var(--danger); }
 
 
+/* ---- THE HIRE DOOR (row 115) ----
+   A door, not a dialog: the panel opens in place under the roster, because the act it performs
+   is the page's own and not a thing that happens somewhere else. Everything below is tokens --
+   this file's fences forbid a literal colour, a literal duration and a font that is not named. */
+.staff-hire { margin-top: 28px; }
+.staff-hire-open { padding: 6px 10px; border: 1px solid var(--action); border-radius: var(--radius-control); color: var(--action); background: transparent; font: var(--size-ui)/var(--leading-ui) var(--font-talk); }
+.staff-hire-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 16px; border: 1px solid var(--hairline); border-radius: var(--radius-control); }
+.staff-hire-name { padding: 6px 8px; border: 1px solid var(--hairline); border-radius: var(--radius-control); color: var(--ink); background: transparent; font: var(--size-ui)/var(--leading-ui) var(--font-talk); }
+.staff-hire-runners { display: flex; flex-direction: column; gap: 6px; }
+.staff-hire-runner { display: flex; align-items: baseline; gap: 8px; font: var(--size-ui)/var(--leading-ui) var(--font-talk); }
+.staff-hire-runner input:disabled + .staff-hire-runner-label { color: var(--ink-muted); }
+.staff-hire-seat, .staff-hire-note, .staff-hire-unavailable { margin: 0; color: var(--ink-muted); font: var(--size-ui)/var(--leading-ui) var(--font-talk); }
+.staff-hire-act { align-self: flex-start; padding: 6px 10px; border: 1px solid var(--action); border-radius: var(--radius-control); color: var(--action-ink); background: var(--action); font: var(--size-ui)/var(--leading-ui) var(--font-talk); }
+.staff-hire-act:disabled { border-color: var(--hairline); color: var(--ink-muted); background: transparent; }
+
+
 @media (max-width: 600px) {
   .staff-page { width: calc(100% - 24px); margin-top: 32px; }
   .staff-card { padding: 20px; }

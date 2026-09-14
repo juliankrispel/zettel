@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-titlebar",
-  "description": "Let the loopback reading page drag and double-click the library title bar, and ask the app to open its native rename sheet.",
+  "description": "Let the loopback reading page drag and double-click the library title bar, ask the app to rename the current record, and ask it to hire a staff.",
   "local": false,
   "windows": [
     "library"
@@ -13,6 +13,7 @@
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
-    "allow-request-rename"
+    "allow-request-rename",
+    "allow-request-hire"
   ]
 }
