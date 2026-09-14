@@ -31,6 +31,7 @@ const pages: { destroy(): void }[] = [];
 
 afterEach(() => {
   pages.splice(0).forEach((page) => page.destroy());
+  vi.useRealTimers();
   document.body.replaceChildren();
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -498,4 +499,47 @@ test("a refused archive is visible and does not navigate away", async () => {
   expect(document.querySelector('.zoom-archive-notice [role="status"]')?.textContent).toContain("The shelf is unavailable.");
   expect(document.querySelector('[data-shortcut-home="archive-record"]')?.textContent).toContain("Archive this record");
   expect(opened).not.toHaveBeenCalled();
+});
+
+
+test("archive notices dismiss after eight seconds, pause for interaction, and retain errors", async () => {
+  const { page, client, mount } = composerPage({ alloc: false });
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    return new Response(JSON.stringify(path === "/"
+      ? [{ name: "r", path: "/r.zettel", root: "/" }]
+      : path === "/.shelf/arrangement" ? { groups: [], unreadable: [], archives: [] } : { states: [] }));
+  });
+  mount();
+  page.opened("r", client);
+  await flush();
+  vi.useFakeTimers();
+  const archive = document.querySelector<HTMLButtonElement>('[data-shortcut-home="archive-record"]')!;
+  const notice = document.querySelector<HTMLElement>('.zoom-archive-notice')!;
+  archive.click();
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(7_999);
+  expect(notice.hidden).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notice.hidden).toBe(true);
+
+  archive.click();
+  await vi.advanceTimersByTimeAsync(0);
+  notice.dispatchEvent(new Event("pointerenter"));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(notice.hidden).toBe(false);
+  const undo = notice.querySelector<HTMLButtonElement>('button')!;
+  undo.focus();
+  notice.dispatchEvent(new Event("pointerleave"));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(notice.hidden).toBe(false);
+  undo.blur();
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(notice.hidden).toBe(true);
+
+  vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ error: "Unavailable" }), { status: 503 }));
+  archive.click();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(notice.textContent).toContain("Unavailable");
+  expect(notice.hidden).toBe(false);
 });

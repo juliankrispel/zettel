@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.2 — 2026-09-14
+
+- Successful archive and restore notices dismiss after eight seconds, pausing while hovered
+  or focused. Errors remain visible until dismissed.
+
 ## 0.138.1 — 2026-09-14
 
 - Colophon’s app icon uses a dark green mark on a light mint tile so it is easier to find

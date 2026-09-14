@@ -214,7 +214,20 @@ export const withZoomPage = (
   const dismissArchive = pageDoc.createElement("button");
   dismissArchive.type = "button";
   dismissArchive.textContent = "Dismiss";
-  dismissArchive.onclick = () => { archiveNotice.hidden = true; };
+  let archiveTimer: number | undefined;
+  let archiveAutoDismiss = false;
+  let archiveHovered = false;
+  const pauseArchiveDismiss = (): void => { win.clearTimeout(archiveTimer); };
+  const scheduleArchiveDismiss = (): void => {
+    pauseArchiveDismiss();
+    if (!archiveAutoDismiss || archiveNotice.hidden || archiveHovered || archiveNotice.contains(pageDoc.activeElement)) return;
+    archiveTimer = win.setTimeout(() => { archiveNotice.hidden = true; }, 8_000);
+  };
+  archiveNotice.addEventListener("pointerenter", () => { archiveHovered = true; pauseArchiveDismiss(); });
+  archiveNotice.addEventListener("pointerleave", () => { archiveHovered = false; scheduleArchiveDismiss(); });
+  archiveNotice.addEventListener("focusin", pauseArchiveDismiss);
+  archiveNotice.addEventListener("focusout", () => { queueMicrotask(scheduleArchiveDismiss); });
+  dismissArchive.onclick = () => { pauseArchiveDismiss(); archiveNotice.hidden = true; };
   archiveNotice.append(archiveMessage, undoArchive, dismissArchive);
   pageDoc.body.append(archiveNotice);
   let archiveBusy = false;
@@ -222,6 +235,8 @@ export const withZoomPage = (
   const changeArchive = async (record: string, next: boolean): Promise<void> => {
     if (archiveBusy) return;
     archiveBusy = true;
+    archiveAutoDismiss = false;
+    pauseArchiveDismiss();
     const title = sidebar.rows().find(row => row.name === record)?.title ?? record;
     const wasOpen = record === name;
     const candidates = sidebar.rows().filter(row => row.name !== record && !sidebar.archived().has(row.name));
@@ -232,6 +247,8 @@ export const withZoomPage = (
       const refreshError = await sidebar.setArchived(record, next);
       if (archiveDisposed) return;
       archiveMessage.textContent = `“${title}” ${next ? "archived" : "restored"}.${refreshError === undefined ? "" : ` The list could not refresh: ${refreshError}`}`;
+      archiveAutoDismiss = refreshError === undefined;
+      scheduleArchiveDismiss();
       undoArchive.hidden = !next;
       undoArchive.onclick = () => { void changeArchive(record, false); };
       // An in-flight archive must not pull the reader away from a record they opened meanwhile.
@@ -561,6 +578,8 @@ export const withZoomPage = (
     decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
       archiveDisposed = true;
+      archiveAutoDismiss = false;
+      pauseArchiveDismiss();
       archiveNotice.remove();
       navObserver.disconnect();
       motionDisposed = true;

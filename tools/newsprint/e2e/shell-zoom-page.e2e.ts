@@ -3446,6 +3446,7 @@ for (const another of [false, true]) test(`archiving the open record confirms th
     await expect(page.locator("#editor")).toContainText("A record to put away.");
     await page.getByRole("button", { name: "Acts for this record", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Archive this record", exact: true })).toBeVisible();
+    await expect(notice).toBeHidden({ timeout: 10_000 });
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
