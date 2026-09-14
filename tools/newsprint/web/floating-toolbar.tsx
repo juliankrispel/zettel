@@ -272,7 +272,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
   return (
     <div
       ref={rootRef}
-      className={`${FLOATING_TOOLBAR_CLASS} ${props.open ? "is-open" : ""} is-${props.placement.side}`}
+      className={`${FLOATING_TOOLBAR_CLASS} ${props.open ? "is-open" : ""} ${props.linkPreview ? "is-link-preview" : ""} is-${props.placement.side}`}
       role="toolbar"
       aria-label="Selection tools"
       aria-keyshortcuts="Alt+F10"
@@ -416,6 +416,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   shell.className = "floating-toolbar-shell";
   if (opts.surfaceId !== undefined) shell.setAttribute(SURFACE_ATTR, opts.surfaceId);
   shell.style.position = "fixed";
+  shell.style.setProperty("--floating-toolbar-gap", `${opts.gap ?? GAP}px`);
   shell.style.left = "0px";
   shell.style.top = "0px";
   container.append(shell);

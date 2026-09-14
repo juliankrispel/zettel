@@ -3462,6 +3462,15 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await link.hover();
     const preview = page.getByRole("group", { name: "Link preview", exact: true });
     await expect(preview).toBeVisible();
+    const linkBox = (await link.boundingBox())!;
+    const previewBox = (await preview.boundingBox())!;
+    // Move through the gap at a human pace, instead of Playwright teleporting onto the action.
+    await page.mouse.move(linkBox.x + linkBox.width / 2, (linkBox.y + previewBox.y + previewBox.height) / 2);
+    await page.waitForTimeout(400);
+    await expect(preview).toBeVisible();
+    await page.mouse.move(2, 2);
+    await expect(preview).toBeHidden();
+    await link.hover();
     const target = preview.getByRole("link", { name: "Open link in new tab" });
     await expect(target).toHaveAttribute("href", "https://example.test/before");
     await page.context().route("https://example.test/**", route => route.fulfill({ body: "Link destination" }));
@@ -3484,6 +3493,19 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await page.screenshot({ path: info.outputPath("link-preview.png") });
     await page.keyboard.press("Escape");
     await expect(page.locator('.zoom-float')).toBeHidden();
+    await page.mouse.move(2, 2);
+    // Near the viewport edge the preview flips below the link; its hover bridge must flip too.
+    await page.addStyleTag({ content: '#editor a { position: fixed; top: 12px; left: 50%; z-index: 35; }' });
+    await link.hover();
+    await expect(page.locator('.zoom-float .floating-toolbar')).toHaveClass(/is-below/);
+    const lowerLinkBox = (await link.boundingBox())!;
+    const lowerPreviewBox = (await preview.boundingBox())!;
+    await page.mouse.move(lowerLinkBox.x + lowerLinkBox.width / 2,
+      (lowerLinkBox.y + lowerLinkBox.height + lowerPreviewBox.y) / 2);
+    await page.waitForTimeout(400);
+    await expect(preview).toBeVisible();
+    await preview.getByRole("button", { name: "Edit link", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "Link URL", exact: true })).toHaveValue("https://example.test/after");
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

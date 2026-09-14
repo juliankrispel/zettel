@@ -1581,6 +1581,20 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .floating-toolbar.is-below.is-open {
   transform: translateY(0) scale(1);
 }
+/* Keep the pointer inside the preview while crossing the gap to its link. */
+.floating-toolbar.is-link-preview { position: relative; }
+.floating-toolbar.is-link-preview::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: calc(var(--floating-toolbar-gap, 8px) + 1px);
+}
+.floating-toolbar.is-link-preview.is-below::before {
+  top: auto;
+  bottom: 100%;
+}
 .floating-toolbar-buttons,
 .floating-link-form,
 .floating-link-preview {

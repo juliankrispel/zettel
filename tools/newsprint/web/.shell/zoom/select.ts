@@ -67,6 +67,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
 
   page.body.append(bar);
 
+  let side: "above" | "below" = "above";
   let linkOpen = false;
   let linkPreview = false;
   let activeLink: HTMLAnchorElement | null = null;
@@ -132,7 +133,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   const paint = (): void => {
     render(h(FloatingToolbar, {
       open: true, linkOpen, linkValue, linkPreview, linkHref: activeLink?.getAttribute("href") ?? null,
-      placement: { left: 0, top: 0, side: "above" },
+      placement: { left: 0, top: 0, side },
       features: DOCUMENT_FEATURES, active: marksNow(),
       onFormat: (type) => format(editor => editor.setBlockType(type))(),
       onTodoList: format(editor => editor.todoList()),
@@ -222,6 +223,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     });
     bar.style.left = `${placement.left}px`;
     bar.style.top = `${placement.top}px`;
+    if (side !== placement.side) { side = placement.side; paint(); }
   };
 
   /*

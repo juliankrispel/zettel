@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.4 — 2026-09-14
+
+- Link previews stay open while the pointer crosses the gap to Open or Edit, including
+  when the popover appears below the link.
+
 ## 0.138.3 — 2026-09-14
 
 - Colophon previews record links on hover or when the caret is inside them. The popover
