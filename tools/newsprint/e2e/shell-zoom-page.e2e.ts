@@ -3450,3 +3450,40 @@ for (const another of [false, true]) test(`archiving the open record confirms th
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+test("record links preview on hover and keyboard caret, open a tab, and edit in place", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-link-preview-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "Before [linked words](https://example.test/before) after.");
+    await zoomReady(page, session);
+    await settled(page);
+    const link = page.locator('#editor a').first();
+    await link.hover();
+    const preview = page.getByRole("group", { name: "Link preview", exact: true });
+    await expect(preview).toBeVisible();
+    const target = preview.getByRole("link", { name: "Open link in new tab" });
+    await expect(target).toHaveAttribute("href", "https://example.test/before");
+    await page.context().route("https://example.test/**", route => route.fulfill({ body: "Link destination" }));
+    const popupPromise = page.waitForEvent("popup");
+    await target.click();
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL("https://example.test/before");
+    await popup.close();
+    await link.hover();
+    await preview.getByRole("button", { name: "Edit link", exact: true }).click();
+    await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("https://example.test/after");
+    await page.getByRole("button", { name: "Apply link", exact: true }).click();
+    await expect(page.locator('#editor a')).toHaveAttribute("href", "https://example.test/after");
+    await expect(page.locator('#editor')).toHaveText("Before linked words after.");
+    await selectPhrase(page, "Before ");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole("link")).toHaveAttribute("href", "https://example.test/after");
+    await page.screenshot({ path: info.outputPath("link-preview.png") });
+    await page.keyboard.press("Escape");
+    await expect(page.locator('.zoom-float')).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

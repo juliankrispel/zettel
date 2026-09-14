@@ -68,6 +68,10 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   page.body.append(bar);
 
   let linkOpen = false;
+  let linkPreview = false;
+  let activeLink: HTMLAnchorElement | null = null;
+  let dismissedLink: HTMLAnchorElement | null = null;
+  let linkHideTimer: number | undefined;
   let linkValue = "";
   let range: Range | null = null;
   // A CARET CAN SIT WHERE THE MODEL HAS NO BLOCK. `activeMarks` maps the DOM selection through
@@ -90,8 +94,11 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     if (bar.hidden) return false;
     bar.hidden = true;
     bar.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
+    win.clearTimeout(linkHideTimer);
     range = null;
     linkOpen = false;
+    linkPreview = false;
+    activeLink = null;
     return true;
   };
 
@@ -117,11 +124,14 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     restoreSelection();
     run(editor);
   });
-  const closeLink = (): void => { linkOpen = false; restoreSelection(); place(); };
+  const closeLink = (): void => {
+    if (linkPreview) { dismissedLink = activeLink; hide(); return; }
+    linkOpen = false; activeLink = null; restoreSelection(); place();
+  };
   // The shared view owns every control; this page keeps its selection and Escape lifecycle.
   const paint = (): void => {
     render(h(FloatingToolbar, {
-      open: true, linkOpen, linkValue, linkPreview: false, linkHref: null,
+      open: true, linkOpen, linkValue, linkPreview, linkHref: activeLink?.getAttribute("href") ?? null,
       placement: { left: 0, top: 0, side: "above" },
       features: DOCUMENT_FEATURES, active: marksNow(),
       onFormat: (type) => format(editor => editor.setBlockType(type))(),
@@ -136,6 +146,8 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       onInlineCode: format(editor => editor.code()),
       onComment: () => startConversation(),
       onOpenLink: () => {
+        restoreSelection();
+        linkPreview = false;
         linkValue = String(marksNow().link ?? "");
         linkOpen = true;
         place();
@@ -183,7 +195,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     const selection = win.getSelection();
     const composing = editor?.isComposing() === true;
     const collapsed = selection === null || selection.rangeCount === 0 || selection.isCollapsed;
-    const live = linkOpen ? range : collapsed ? null : selection.getRangeAt(0);
+    const live = linkOpen || linkPreview ? range : collapsed ? null : selection.getRangeAt(0);
     // Measured from the live Range every time rather than cached: the text can reflow under the
     // float (a peer's edit arriving, a resize) and a stale rect points at where the passage used
     // to be. A range with no box is also the signal that the text is gone or hidden -- the same
@@ -192,7 +204,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     if (live === null || !sameAsDismissed(live)) dismissed = null;
     const rect = live?.getBoundingClientRect();
     if (!floatShouldShow({
-      collapsed: !linkOpen && collapsed,
+      collapsed: !linkOpen && !linkPreview && collapsed,
       insideEditor: live !== null && inside(editorHost, live.commonAncestorContainer),
       editable: editorHost.isContentEditable,
       composing,
@@ -234,6 +246,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     if (linkOpen) { closeLink(); event.preventDefault(); return; }
+    if (linkPreview) dismissedLink = activeLink;
     const live = range ?? (win.getSelection()?.rangeCount ? win.getSelection()!.getRangeAt(0) : null);
     if (hide()) {
       dismissed = live === null ? null : {
@@ -244,9 +257,54 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     }
   };
 
+  const linkFrom = (node: EventTarget | null): HTMLAnchorElement | null => {
+    const element = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
+    const link = element?.closest<HTMLAnchorElement>("a") ?? null;
+    return link !== null && editorHost.contains(link) ? link : null;
+  };
+  const caretLink = (): HTMLAnchorElement | null => {
+    const selection = win.getSelection();
+    return selection?.isCollapsed ? linkFrom(selection.anchorNode) : null;
+  };
+  const preview = (link: HTMLAnchorElement): void => {
+    if (linkOpen || editorHost.hidden || editorHost.inert || !editorHost.isContentEditable || opts.editor()?.isComposing()) return;
+    win.clearTimeout(linkHideTimer);
+    activeLink = link;
+    dismissed = null;
+    linkPreview = true;
+    linkValue = link.getAttribute("href") ?? "Link";
+    range = page.createRange();
+    range.selectNodeContents(link);
+    place();
+  };
+  const deferLinkHide = (): void => {
+    win.clearTimeout(linkHideTimer);
+    linkHideTimer = win.setTimeout(() => {
+      if (linkPreview && caretLink() !== activeLink && !bar.contains(page.activeElement)) hide();
+    }, 250);
+  };
+  const onLinkOver = (event: MouseEvent): void => {
+    if (event.buttons !== 0) return;
+    const link = linkFrom(event.target);
+    if (link !== null) { dismissedLink = null; preview(link); }
+  };
+  const onLinkOut = (event: MouseEvent): void => {
+    if (linkFrom(event.target) !== null && linkFrom(event.relatedTarget) !== activeLink) deferLinkHide();
+  };
+  const onLinkClick = (event: MouseEvent): void => {
+    const link = linkFrom(event.target);
+    if (link === null || event.button !== 0 || event.metaKey || event.ctrlKey || !editorHost.isContentEditable || editorHost.inert || editorHost.hidden) return;
+    event.preventDefault();
+    dismissedLink = null;
+    preview(link);
+  };
   const onSelectionChange = (): void => {
-    // Never yank the float while the reader is inside it (a link prompt, a focused button).
+    // Keep keyboard focus in the URL editor or its actions.
     if (page.activeElement !== null && bar.contains(page.activeElement)) return;
+    const link = caretLink();
+    if (link !== null && link !== dismissedLink) { preview(link); return; }
+    if (link === null) dismissedLink = null;
+    if (linkPreview) hide();
     place();
   };
   const onPointerDown = (event: PointerEvent): void => {
@@ -267,6 +325,12 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     }
   };
   const detachShortcuts = bindToolbarShortcuts(editorHost, bar, place, () => opts.editor()?.isComposing() === true);
+  editorHost.addEventListener("mouseover", onLinkOver);
+  editorHost.addEventListener("mouseout", onLinkOut);
+  editorHost.addEventListener("click", onLinkClick);
+  bar.addEventListener("mouseenter", () => win.clearTimeout(linkHideTimer));
+  bar.addEventListener("mouseleave", deferLinkHide);
+  bar.addEventListener("focusin", () => win.clearTimeout(linkHideTimer));
   editorHost.addEventListener("keydown", onMarkdownKeyDown);
   page.addEventListener("selectionchange", onSelectionChange);
   page.addEventListener("keydown", onKeyDown, true);
@@ -280,6 +344,10 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     close: hide,
     isOpen: () => !bar.hidden,
     destroy: () => {
+      win.clearTimeout(linkHideTimer);
+      editorHost.removeEventListener("mouseover", onLinkOver);
+      editorHost.removeEventListener("mouseout", onLinkOut);
+      editorHost.removeEventListener("click", onLinkClick);
       detachShortcuts();
       page.removeEventListener("selectionchange", onSelectionChange);
       page.removeEventListener("keydown", onKeyDown, true);

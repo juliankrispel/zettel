@@ -180,3 +180,61 @@ test("the link chord works before the first selectionchange paints the toolbar",
   expect(bar.querySelector(".floating-link-input")).not.toBeNull();
   expect(window.prompt).not.toHaveBeenCalled();
 });
+
+test("hover previews a link without moving the caret, then edits the whole link", () => {
+  const { host, editor, bar } = setup("linked words", false);
+  editor.link("https://example.test/before");
+  const link = host.querySelector("a")!;
+  window.getSelection()!.collapse(link.parentNode!, 0);
+  const before = editor.selectionOffsets();
+  link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  expect(bar.hidden).toBe(false);
+  const target = bar.querySelector<HTMLAnchorElement>('[aria-label="Open link in new tab"]')!;
+  expect(target.getAttribute("href")).toBe("https://example.test/before");
+  expect(target.target).toBe("_blank");
+  expect(target.rel).toBe("noopener noreferrer");
+  expect(editor.selectionOffsets()).toEqual(before);
+  bar.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!.click();
+  const input = bar.querySelector<HTMLInputElement>('[aria-label="Link URL"]')!;
+  expect(input.value).toBe("https://example.test/before");
+  input.focus();
+  window.getSelection()!.removeAllRanges();
+  input.value = "https://example.test/after";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  bar.querySelector('form')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  expect(host.querySelector('a')?.getAttribute("href")).toBe("https://example.test/after");
+  expect(host.textContent).toBe("linked words");
+});
+
+test("a caret inside a link opens its preview; Escape stays closed until the caret leaves", () => {
+  const { host, editor, bar } = setup("linked words", false);
+  editor.link("https://example.test");
+  const link = host.querySelector("a")!;
+  window.getSelection()!.collapse(link.firstChild!, 3);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(bar.querySelector('.floating-link-preview')).not.toBeNull();
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  host.dispatchEvent(escape);
+  expect(escape.defaultPrevented).toBe(true);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(bar.hidden).toBe(true);
+  window.getSelection()!.collapse(link.parentNode!, 0);
+  document.dispatchEvent(new Event("selectionchange"));
+  window.getSelection()!.collapse(link.firstChild!, 5);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(bar.hidden).toBe(false);
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  link.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+});
+
+test("blocked link URLs have an edit action but no navigable preview target", () => {
+  const { host, editor, bar } = setup("linked words", false);
+  editor.link("javascript:alert(1)");
+  const link = host.querySelector("a")!;
+  window.getSelection()!.collapse(link.firstChild!, 3);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(bar.querySelector('a')).toBeNull();
+  bar.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!.click();
+  expect(bar.querySelector<HTMLInputElement>('input')!.value).toBe("javascript:alert(1)");
+});

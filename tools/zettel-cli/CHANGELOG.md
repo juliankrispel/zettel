@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.3 — 2026-09-14
+
+- Colophon previews record links on hover or when the caret is inside them. The popover
+  opens the destination in a new tab or edits the link’s URL while preserving its text.
+
 ## 0.138.2 — 2026-09-14
 
 - Successful archive and restore notices dismiss after eight seconds, pausing while hovered
