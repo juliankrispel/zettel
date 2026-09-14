@@ -7,10 +7,10 @@ import {
   parseAnyTxn,
   rangeStart,
   txnOf,
-  type TxnFile,
+  type TxnFile, type BlockedDelete,
 } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
-import type { Allocator } from "@zettel/model";
+import type { Allocator, Doc } from "@zettel/model";
 import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
 import { waitingSentence } from "../shelf-state.ts";
 import { skipCollector } from "../boot.ts";
@@ -97,6 +97,12 @@ export interface ShellBootOptions {
    */
   readonly onWriteFailure?: (reason: string, pending: number) => void;
   readonly onWriteHealthy?: () => void;
+  /**
+   * ROW 145. A local delete that did not take -- the record's liveness kept the text under a
+   * higher-sorting seat's stamp -- announced by the client after the edit landed. `null` when the
+   * region is repaired: a later write from a holder arrives. Wiring, not detection.
+   */
+  readonly onLostDeletes?: (lost: readonly BlockedDelete[] | null, doc: Doc) => void;
   /**
    * Whether to attach the classic-shell anchor hovercard. Threaded straight through to
    * `mountShellLinks`'s `anchorPreview` (links.ts), which documents the default and the reason
@@ -414,6 +420,12 @@ export const bootShell = async (
     activeRecordBase = recordBase;
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
+    // Who holds the stamps this seat's deletes lost against, until one of them writes again.
+    const lostHolders = new Set<string>();
+    client.onLostDeletes((lost) => {
+      for (const b of lost) lostHolders.add(b.heldBy);
+      opts.onLostDeletes?.(lost, client.doc);
+    });
     if (mine === 1) opts.onLoadStage?.("replayed");
     paintSealedAbsences(editorHost, files);
     let held = false;
@@ -565,6 +577,11 @@ export const bootShell = async (
           if (!stale) { held = false; restoreInput(); }
         }
         if (fresh.length === 0 || !client.integrate(fresh)) return true;
+        // A holder wrote again: the region is theirs to repair, and the announcement has served.
+        if (lostHolders.size > 0 && fresh.some((file) => lostHolders.has(parseAnyTxn(file.json).agent))) {
+          lostHolders.clear();
+          opts.onLostDeletes?.(null, client.doc);
+        }
         paintSealedAbsences(editorHost, client.files());
         editor.observeIds(fresh.map((file) => txnOf(clearEnvelopeOf(parseAnyTxn(file.json)))), { resolveAgainst: client.doc });
         live.boundary.peerArrived();

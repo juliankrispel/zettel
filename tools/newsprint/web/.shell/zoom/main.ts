@@ -24,6 +24,7 @@ import { mountPassageTravel } from "./travel.ts";
 import { mountShelfIndex } from "./shelf-index.ts";
 import { focusEmptyHeadline } from "./new-record.ts";
 import { mountPageLine, notSavedLine, readOnlyLine } from "./line.ts";
+import { lostDeleteLine } from "./lost-delete-line.ts";
 import { mountRecordTravel } from "./records.ts";
 import { mountStaffView } from "../staff.ts";
 
@@ -559,11 +560,17 @@ void bootShell(page.mount, {
   },
   onWriteFailure: (reason, pending) => line.say("not-saved", notSavedLine(reason, pending)),
   onWriteHealthy: () => line.clear("not-saved"),
+  // ROW 145: a delete that did not take is said in words; the line goes when a holder writes again.
+  onLostDeletes: (lost, doc) => {
+    if (lost === null) line.clear("lost-delete");
+    else line.say("lost-delete", lostDeleteLine(lost, doc));
+  },
   onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
     // A closed record takes its conditions with it; the next open says its own.
     line.clear("read-only");
     line.clear("not-saved");
+    line.clear("lost-delete");
     hideStaff();
     router.destroy();
     travel.destroy();

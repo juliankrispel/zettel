@@ -58,6 +58,8 @@ const network = (opts: {
   readonly granted?: readonly string[];
   /** What a POST answers: default 201; a `{ status, body }` refuses every write the way the door does. */
   readonly postAnswer?: { readonly status: number; readonly body: string };
+  /** Transactions `/doc` reports as the record's own (already landed when the page opens). */
+  readonly docTxns?: readonly { readonly name: string; readonly content: unknown }[];
 } = {}): typeof fetch => vi.fn(async (input, init) => {
   const url = String(input);
   if (init?.method === "POST") {
@@ -69,7 +71,7 @@ const network = (opts: {
     return json([{ name: "notes/demo", path: "/tmp/notes/demo.zettel", root: "/tmp" }]);
   }
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/doc/.test(url)) {
-    return json({ base: JSON.parse(base), txns: [], ...(opts.granted === undefined ? {} : { granted: opts.granted }) });
+    return json({ base: JSON.parse(base), txns: opts.docTxns ?? [], ...(opts.granted === undefined ? {} : { granted: opts.granted }) });
   }
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/backlinks/.test(url)) return json({ backlinks: [] });
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/txns/.test(url)) return json({ txns: opts.txns ?? [] });
@@ -771,5 +773,46 @@ test("a refused write is reported with the door's sentence and the count, and he
   expect(failures[0]![0]).toContain("julian holds no granted key in this record");
   expect(failures[0]![1]).toBe(1);
   expect(healthy).toBe(0);
+  shell?.destroy();
+});
+
+test("row 145: a delete that did not take is announced with its holders, and cleared when a holder writes again", async () => {
+  // `julian` appends a sentence and lays a liveness watermark over it (a delete immediately
+  // undone -- the text is untouched, the stamps are julian's for the life of the record).
+  const author = new Client("julian", base);
+  const appended = author.append("the paragraph under test", "test", 1);
+  const struck = author.deleteRange(positionCount(author.doc) - "the paragraph under test".length, "the paragraph under test".length, "test", 2);
+  const undone = author.undo("test", 3);
+  if (undone === null || "barrier" in undone) throw new Error("fixture: the delete must be undoable");
+  const seeded = [appended, struck, undone.file].map((f) => ({ name: f.name, content: JSON.parse(f.json) }));
+  const ids = [...author.doc.store.runs()]
+    .filter((r) => r.kind === "text" && r.startId.agent === "julian")
+    .flatMap((r) => Array.from({ length: r.text.length }, (_, i) => pid("julian", r.startId.counter + i)));
+  expect(ids).toHaveLength("the paragraph under test".length);
+
+  const stream = new FakeEvents();
+  const mounted: { callbacks?: Parameters<EditorMount>[2] } = {};
+  const heard: (readonly { heldBy: string }[] | null)[] = [];
+  const repair = author.insertText(2, "!", "test/repair");
+  const shell = await bootShell(() => (_record, element, callbacks) => { element.setAttribute("contenteditable", "true"); mounted.callbacks = callbacks; return fakeEditor(); }, {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=advisor%2Fclaude"),
+    fetch: network({ docTxns: seeded, txns: [...seeded, { name: repair.name, content: JSON.parse(repair.json) }] }),
+    openEventSource: () => stream,
+    onLostDeletes: (lost) => { heard.push(lost); },
+  });
+  // `advisor/claude` sorts below `julian`, so this delete cannot take; the editor path lands it
+  // anyway (a keystroke cannot afford a refusal) and the client announces the divergence.
+  mounted.callbacks!.onCommit(
+    tx({ origin: "delete", agent: "advisor/claude" }, { op: "splice", deleteIds: ids, livenessId: pid("advisor/claude", 0) }),
+    { door: "editor/commit" },
+  );
+  expect(heard).toHaveLength(1);
+  expect(heard[0]).toHaveLength(ids.length);
+  expect([...new Set(heard[0]!.map((b) => b.heldBy))]).toEqual(["julian"]);
+  // The holder writes again: the region is theirs to repair, and the line goes.
+  stream.emit("txn", JSON.stringify({ name: repair.name }));
+  await vi.waitFor(() => expect(heard).toHaveLength(2));
+  expect(heard[1]).toBeNull();
   shell?.destroy();
 });
