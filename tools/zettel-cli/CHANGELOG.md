@@ -14,6 +14,12 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - Successful archive and restore notices dismiss after eight seconds, pausing while hovered
   or focused. Errors remain visible until dismissed.
+- Backspacing the last character out of a document no longer strands the editor. The guard added
+  in 0.137.3 covered a lone empty paragraph; a Colophon record begins with a headline, so the
+  block actually left at the end is an empty heading — and WebKit removed it without telling the
+  page, leaving a contenteditable with no block behind it. Markdown shortcuts stopped working and
+  nothing saved, because every keystroke after that landed in DOM the model does not describe.
+  The guard now covers every block type that can be last, not just the one that was reported.
 
 ## 0.138.1 — 2026-09-14
 

@@ -3080,9 +3080,33 @@ export const mount = (
         const bi = blockInfo(r.lo);
         if (bi === null || r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
 
-        // WebKit can remove the leading empty <p> on Backspace WITHOUT beforeinput. The
-        // model then keeps its paragraph while typing lands in unmapped DOM beside it.
-        if (!e.isComposing && !gate.composing() && bi.off === 0 && bi.type === "paragraph"
+        // WEBKIT REMOVES THE LEADING EMPTY BLOCK ON BACKSPACE WITHOUT FIRING `beforeinput`, and
+        // it does so for EVERY block type but one. The model then keeps its block while the DOM
+        // has none, so typing lands in unmapped DOM: input rules never fire, nothing is committed,
+        // and the surface behaves exactly as the owner described it -- "like the editor was
+        // unmounted and now I'm just editing an uncontrolled contenteditable".
+        //
+        // Measured 2026-09-13/14, Backspace at the start of the lone remaining element:
+        //
+        //             lone empty p   lone empty h2   lone empty blockquote   lone empty pre   lone li
+        //   chromium   beforeinput    beforeinput     beforeinput             beforeinput      beforeinput
+        //   webkit     NONE           NONE            NONE                    NONE             beforeinput
+        //
+        // THIS USED TO SAY `bi.type === "paragraph"`, which closed the reported shape instead of
+        // the class -- and the shape a reader actually reaches is the HEADING, because every
+        // Colophon record begins with a headline typed as "# ...". Clear that headline and the
+        // last block left is an empty <h1>; the guard stood by and WebKit ate it. Third report in
+        // two days, each one this same cell.
+        //
+        // LIST ITEMS ARE EXCLUDED, and not as an oversight: a first-position list item's Backspace
+        // is a real structural act (outdent, below), and WebKit reports that one faithfully -- it
+        // is the single cell in the table that fires. Catching it here would break outdent to
+        // prevent a defect it does not have.
+        //
+        // Refusing costs nothing anywhere else: a first block has nothing before it to merge into,
+        // so `planEdit` already returns null and Chromium already refuses this gesture through the
+        // `!plan` exit. This makes WebKit agree with Chromium rather than inventing a behaviour.
+        if (!e.isComposing && !gate.composing() && bi.off === 0 && bi.type !== "list-item"
           && isBlockEmpty(bi) && !hasChildBlocks(bi.markerId)) {
           e.preventDefault();
           markHandled();
