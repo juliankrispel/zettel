@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.140.1 — 2026-09-14
+
+- The editor can no longer be left without a document behind it. Some browsers remove the last
+  block on a delete without telling the page, and every keystroke after that lands somewhere the
+  model cannot see: markdown shortcuts stop working and nothing saves. Three fixes tried to
+  intercept the gestures that cause it and each was one gesture behind — the latest was blind to
+  a held Option or Command key. The editor now watches its own document instead: if the last
+  block the model owns disappears, it is put back from the model and the caret returns to it,
+  whatever the browser did to remove it.
+
 ## 0.140.0 — 2026-09-14
 
 - A seat is now something the host has to be introduced to. A namespaced seat this host has never

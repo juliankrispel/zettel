@@ -685,6 +685,49 @@ export const mount = (
   // this Set already remembers what every PRIOR drain saw.
   let dirtiedDuringComposition = new Set<string>();
 
+  // THE BACKSTOP: A REMOVAL THE MODEL DID NOT SANCTION IS REPAIRED, NOT MERELY COUNTED.
+  //
+  // Installed after the bindings exist (see `repairEscapedRemoval =` below), because the observer
+  // is constructed before them.
+  //
+  // WHY THIS EXISTS, AFTER THREE FAILED ATTEMPTS TO ENUMERATE THE GESTURES. Every keydown guard
+  // in this file is written `!e.metaKey && !e.ctrlKey && !e.altKey`, so none of them has ever seen
+  // Option+Backspace or Cmd+Backspace. Widening the type check fixed the heading and the owner
+  // reproduced it again within the hour with a modifier held. The surface to enumerate is not five
+  // block types: it is block types times modifiers, plus paste, drag, spellcheck, autocorrect and
+  // every future inputType WebKit declines to announce. That set is unbounded and a guard list is
+  // always one gesture behind.
+  //
+  // The invariant is not: "these gestures are intercepted". It is ADR 023's: THE DOM IS A
+  // PROJECTION AND NEVER AN AUTHOR. So the check belongs where authorship is violated rather than
+  // where it is attempted — the browser may do what it likes, and anything it removes that the
+  // model still holds is put back from the model.
+  //
+  // The guards stay. They are cheaper and they stop the remove-then-restore flicker for the
+  // gestures they do cover; this is the net beneath them, not their replacement.
+  let repairEscapedRemoval: ((removedKeys: readonly string[]) => void) | null = null;
+
+  /**
+   * Did the browser remove an element this editor owns?
+   *
+   * Our OWN reconcile removes owned elements constantly, and those records never reach here:
+   * `reconcileHost` drains them with `observer.takeRecords()` precisely so a mutation we made is
+   * never mistaken for one the browser made. So a removal seen here is, by construction, an escape.
+   */
+  const ownedKeysRemovedBy = (muts: readonly MutationRecord[]): readonly string[] => {
+    const keys: string[] = [];
+    for (const m of muts) {
+      if (m.type !== "childList") continue;
+      for (const n of Array.from(m.removedNodes)) {
+        if (n instanceof HTMLElement) {
+          const key = n.getAttribute("data-z");
+          if (key !== null) keys.push(key);
+        }
+      }
+    }
+    return keys;
+  };
+
   const observer = new MutationObserver((muts) => {
     if (gate.composing()) {
       composedMutations += muts.length;
@@ -700,7 +743,18 @@ export const mount = (
       return;
     }
     escapes += muts.length;
+    // A removal is the one escape that costs the document its editor: lose the last owned block
+    // and every later keystroke lands in DOM the offset map does not describe, so input rules
+    // never fire and nothing is ever committed. Text the browser wrote into an owned block is a
+    // different problem (onInput reconciles it); an element it TOOK is repaired here.
+    const removedKeys = ownedKeysRemovedBy(muts);
+    if (repairEscapedRemoval !== null && removedKeys.length > 0) {
+      repairEscapedRemoval(removedKeys);
+    }
   });
+
+  /** How many times the browser removed an owned element and the model put it back. */
+  let repairs = 0;
 
   // Informational counter, separate from `escapes`: events we chose not to
   // intercept at all (composition, non-cancelable, or an unhandled
@@ -1190,6 +1244,19 @@ export const mount = (
     // strictly-preceding contract), read via infoForMarker above. Returns null
     // when the caret has no preceding block marker at all (nothing precedes it
     // in the doc).
+    /**
+     * The live block a rendered element's `data-z` names, or null when the model no longer holds
+     * it. `zid` is `${agent}:${counter}` (render.ts) and the seat grammar forbids ':' inside an
+     * agent, so the last colon is the only separator there can be.
+     */
+    const markerOfZid = (key: string): BlockInfo | null => {
+      const at = key.lastIndexOf(":");
+      if (at <= 0) return null;
+      const counter = Number(key.slice(at + 1));
+      if (!Number.isSafeInteger(counter) || counter < 0) return null;
+      return infoForMarker({ agent: key.slice(0, at), counter });
+    };
+
     const blockInfo = (caretOffset: number): BlockInfo | null => {
       const doc = ctx.getDoc();
       const markerId = doc.store.blockAt(caretOffset);
@@ -4192,6 +4259,45 @@ export const mount = (
       // cell-layer refresh and a sibling's onCommitted call to keep every live
       // host consistent after any commit (see reconcileHost's doc comment).
       update: reconcileHost,
+      /**
+       * Put back elements the BROWSER removed without asking, and return the caret to the block it
+       * took. The keys are the `data-z` of what was removed, read off the MutationRecords.
+       *
+       * `reconcileHost` alone restores the elements, and that is enough to keep the editor alive —
+       * but not enough to keep it USABLE. Measured: after a bare re-render the caret is left on
+       * the host rather than in a block, and the next keystrokes commit transactions whose text
+       * lands nowhere a reader can see. The record read back `"#·"` while the person typed a
+       * sentence. So the caret is restored HERE, from the model, rather than guessed.
+       *
+       * A key whose marker the model no longer holds is skipped rather than forced: the browser
+       * may have removed an element for a block a peer legitimately deleted, and inventing a
+       * caret inside a dead block would be a second wrong.
+       */
+      /**
+       * Does the model still hold the block this `data-z` names?
+       *
+       * THE ONLY QUESTION THE BACKSTOP MAY ASK. "An owned element was removed" is NOT the test:
+       * blocks are legitimately removed all the time — by an undo, by a peer's transaction, by a
+       * migration that replaces them — and a repair that fires on those FIGHTS the model instead
+       * of defending it. Measured: reading-migration.test.ts replaces eight blocks, the backstop
+       * resurrected them, the reconcile removed them again, and the two took turns until the
+       * event loop starved. A 0.7s gate stopped finishing at all.
+       *
+       * The invariant is one-directional, and this is where that shows: the DOM may not
+       * CONTRADICT the model. A block the model has let go is not the DOM's to keep, and not this
+       * function's to restore.
+       */
+      holdsBlock: (key: string): boolean => markerOfZid(key) !== null,
+      repairRemoved: (removedKeys: readonly string[]): void => {
+        reconcileHost();
+        for (const key of removedKeys) {
+          const info = markerOfZid(key);
+          if (info === null) continue; // the model no longer holds it; nothing to return to
+          hostEl.focus({ preventScroll: true });
+          writeSelection({ lo: info.off + 1, hi: info.off + 1 }); // content start, as the guards read it
+          return;
+        }
+      },
       touched: (): number => lastTouched,
       removed: (): number => lastRemoved,
       undo: doUndo,
@@ -4575,6 +4681,52 @@ export const mount = (
       }
     }
     return { binding: rootBinding, prefix: [] };
+  };
+
+  // THE REPAIR, installed here and not a line later: this is the last point before the observer
+  // starts, and every binding it needs already exists. It was briefly installed inside
+  // `refreshCellLayer` instead, which meant it only came alive after the FIRST COMMIT — the e2e
+  // never noticed, because typing the fixture commits, and only a jsdom test that removes an
+  // element without typing anything exposed it. A backstop that arms itself after the first edit
+  // is not a backstop for a document nobody has edited yet.
+  //
+  // Cells first, then the root: a cell host lives inside the root host, and re-rendering the root
+  // can replace the very element a cell binding is bound to.
+  repairEscapedRemoval = (removedKeys: readonly string[]): void => {
+    // THE INVARIANT IS "THE HOST ALWAYS HAS A BLOCK THE MODEL OWNS", AND NOTHING WIDER.
+    //
+    // Two narrower rules were tried and both were wrong, in the same direction:
+    //
+    //   * "an owned element was removed" — blocks are legitimately removed constantly (undo, a
+    //     peer's transaction, a migration that replaces them), so this repaired against the model
+    //     rather than for it.
+    //   * "...and the model still holds its marker" — closer, and still wrong: a marker can be
+    //     live in the store while the PROJECTION has stopped rendering it, so the repair and the
+    //     reconcile took turns, each undoing the other. Measured on reading-migration.test.ts
+    //     (512 blocks, eight replaced): a 0.7s gate stopped finishing at all, because the two
+    //     microtasks starved the event loop rather than timing out.
+    //
+    // A partial removal needs no backstop: the next reconcile corrects it, and until then the
+    // document still has somewhere to type. Losing the LAST block is the only state that costs the
+    // person their editor, and it is the state empty-document.test.ts already states as the rule:
+    // there must never be a DOM position a keystroke can land in that the model does not own.
+    //
+    // Narrow also means cheap and unambiguous: one selector, no per-key reasoning, and nothing a
+    // legitimate render can trip — a reconcile that leaves zero owned blocks is already a bug.
+    if (rootEl.querySelector(":scope > [data-z]") !== null) return;
+    const contradicted = removedKeys;
+    repairs += 1;
+    for (const entry of cellBindings.values()) entry.binding.update();
+    rootBinding.repairRemoved(contradicted);
+    // DRAIN WHAT THE REPAIR ITSELF DID — the same discipline `reconcileHost` already applies to
+    // its own reconcile, and for the same reason: a mutation we made must never be read back as
+    // one the browser made. `reconcileHost` drains its reconcile, but the caret restore that
+    // follows it (focus + writeSelection) mutates afterwards, and those records were landing in
+    // the next callback as a fresh "escape" — which repaired, which mutated, which escaped. The
+    // loop starves the event loop with microtasks, so it does not time out: it hangs. Found by
+    // reading-migration.test.ts, a boundedness gate that runs 512 blocks and went from 0.7s to
+    // never finishing.
+    observer.takeRecords();
   };
 
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });

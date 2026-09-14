@@ -132,3 +132,35 @@ test("a record whose only block is a heading survives Backspace", async ({ page 
     await session.stop();
   }
 });
+
+// OPTION+BACKSPACE — reported by the owner 2026-09-14 after the type-guard widened: "Still
+// managing to reproduce it after a bit of playing around, pressing option+backspace now."
+//
+// Of course: every guard in mount.ts is written `!e.metaKey && !e.ctrlKey && !e.altKey`, so a
+// modified Backspace has never been seen by any of them. The table is not five cells, it is block
+// types times modifiers, plus paste, drag, spellcheck and IME. This scene exists to prove the
+// BACKSTOP rather than another cell: the editor must keep a model behind it no matter which
+// gesture the browser performed.
+for (const chord of ["Alt+Backspace", "ControlOrMeta+Backspace"] as const) {
+  test(`${chord} cannot take the last block away either`, async ({ page }) => {
+    const session = await startSession({ prefix: "zero-block-chord-", seat: "agent" });
+    try {
+      await openShell(page, session);
+      await page.locator("#editor").click();
+      await page.keyboard.type("# A headline that gets chopped by a chord");
+      await expect(page.locator("#editor h1")).toContainText("chopped by a chord");
+
+      // Hold the chord until the block is empty, then keep going against the lone empty block.
+      for (let i = 0; i < 25; i += 1) await page.keyboard.press(chord);
+
+      expect(await ownedBlocks(page), "the page holds no block the model owns").toBeGreaterThanOrEqual(1);
+
+      const before = txnNames(session.rec).length;
+      await page.keyboard.type("typing that must reach the record");
+      await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 }).toBeGreaterThan(before);
+      await expect.poll(() => read(session), { timeout: 10_000 }).toContain("typing that must reach the record");
+    } finally {
+      await session.stop();
+    }
+  });
+}
