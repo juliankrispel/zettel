@@ -3458,20 +3458,45 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     append(session, "Before [linked words](https://example.test/before) after.");
     await zoomReady(page, session);
     await settled(page);
+    await selectPhrase(page, "after.");
+    await page.keyboard.press("ArrowRight");
     const link = page.locator('#editor a').first();
     await link.hover();
     const preview = page.getByRole("group", { name: "Link preview", exact: true });
     await expect(preview).toBeVisible();
+    const linkBox = (await link.boundingBox())!;
+    const previewBox = (await preview.boundingBox())!;
+    // Move through the gap at a human pace, instead of Playwright teleporting onto the action.
+    await page.mouse.move(linkBox.x + linkBox.width / 2, (linkBox.y + previewBox.y + previewBox.height) / 2);
+    await page.waitForTimeout(400);
+    await expect(preview).toBeVisible();
+    await page.mouse.move(2, 2);
+    const float = page.locator('.zoom-float');
+    await page.waitForFunction(() => (document.querySelector(".zoom-float") as HTMLElement).hidden);
+    // The dismissed surface is already inert, but remains painted long enough to fade.
+    expect(await float.evaluate(el => (el as HTMLElement).inert)).toBe(true);
+    expect(await float.evaluate(el => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0);
+    await expect(preview).toBeHidden();
+    await link.hover();
     const target = preview.getByRole("link", { name: "Open link in new tab" });
     await expect(target).toHaveAttribute("href", "https://example.test/before");
     await page.context().route("https://example.test/**", route => route.fulfill({ body: "Link destination" }));
-    const popupPromise = page.waitForEvent("popup");
-    await target.click();
+    const popupPromise = page.waitForEvent("popup", { timeout: 10_000 });
+    const targetBox = (await target.boundingBox())!;
+    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 40 });
+    await page.mouse.down();
+    // WKWebView can deliver selectionchange between press and release with the caret elsewhere.
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    expect(await float.evaluate(el => (el as HTMLElement).hidden)).toBe(false);
+    await page.mouse.up();
     const popup = await popupPromise;
     await expect(popup).toHaveURL("https://example.test/before");
     await popup.close();
     await link.hover();
-    await preview.getByRole("button", { name: "Edit link", exact: true }).click();
+    await preview.getByRole("button", { name: "Edit link", exact: true }).hover();
+    await page.mouse.down();
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    await page.mouse.up();
     await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("https://example.test/after");
     await page.getByRole("button", { name: "Apply link", exact: true }).click();
     await expect(page.locator('#editor a')).toHaveAttribute("href", "https://example.test/after");
@@ -3484,6 +3509,24 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await page.screenshot({ path: info.outputPath("link-preview.png") });
     await page.keyboard.press("Escape");
     await expect(page.locator('.zoom-float')).toBeHidden();
+    await page.mouse.move(2, 2);
+    // Near the viewport edge the preview flips below the link; its hover bridge must flip too.
+    await page.addStyleTag({ content: '#editor a { position: fixed; top: 12px; left: 50%; z-index: 35; }' });
+    await link.hover();
+    await expect(page.locator('.zoom-float .floating-toolbar')).toHaveClass(/is-below/);
+    const lowerLinkBox = (await link.boundingBox())!;
+    const lowerPreviewBox = (await preview.boundingBox())!;
+    await page.mouse.move(lowerLinkBox.x + lowerLinkBox.width / 2,
+      (lowerLinkBox.y + lowerLinkBox.height + lowerPreviewBox.y) / 2);
+    await page.waitForTimeout(400);
+    await expect(preview).toBeVisible();
+    await preview.getByRole("button", { name: "Edit link", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "Link URL", exact: true })).toHaveValue("https://example.test/after");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await float.evaluate(el => getComputedStyle(el).transitionDuration.split(",").every(t => parseFloat(t) === 0))).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(float).toBeHidden();
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

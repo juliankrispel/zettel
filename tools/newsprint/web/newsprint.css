@@ -1564,22 +1564,36 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   box-shadow: 0 0.65rem 1.6rem rgb(var(--shadow-rgb) / 0.2);
   opacity: 0;
   pointer-events: none;
-  transform: translateY(0.25rem) scale(0.98);
-  transition: opacity 130ms ease, transform 130ms ease, visibility 130ms step-end;
+  transform: translateY(2px);
+  transition: opacity var(--settle, 160ms) var(--ease, ease-out), transform var(--settle, 160ms) var(--ease, ease-out), visibility var(--settle, 160ms) step-end;
   visibility: hidden;
 }
 .floating-toolbar.is-open {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0) scale(1);
-  transition: opacity 130ms ease, transform 130ms ease, visibility 0ms;
+  transition: opacity var(--settle, 160ms) var(--ease, ease-out), transform var(--settle, 160ms) var(--ease, ease-out), visibility 0ms;
   visibility: visible;
 }
 .floating-toolbar.is-below {
-  transform: translateY(-0.25rem) scale(0.98);
+  transform: translateY(-2px);
 }
 .floating-toolbar.is-below.is-open {
   transform: translateY(0) scale(1);
+}
+/* Keep the pointer inside the preview while crossing the gap to its link. */
+.floating-toolbar.is-link-preview { position: relative; }
+.floating-toolbar.is-link-preview::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: calc(var(--floating-toolbar-gap, 8px) + 1px);
+}
+.floating-toolbar.is-link-preview.is-below::before {
+  top: auto;
+  bottom: 100%;
 }
 .floating-toolbar-buttons,
 .floating-link-form,
@@ -5217,3 +5231,11 @@ body.is-resizing-composer {
   font: 10px/1 var(--font-talk);
 }
 .floating-toolbar-options .ui-tooltip { display: none; }
+
+/* Passing across a row of icons should not flash every label. Keyboard focus is immediate. */
+.ui-tooltip { transition: opacity var(--settle, 160ms) var(--ease, ease-out), transform var(--settle, 160ms) var(--ease, ease-out); }
+.ui-tooltip-root.is-visible .ui-tooltip { transition-delay: 220ms; }
+.ui-tooltip-root:focus-within .ui-tooltip { transition-delay: 0ms; }
+@media (prefers-reduced-motion: reduce) {
+  .floating-toolbar, .ui-tooltip { transition-duration: 0ms; }
+}

@@ -21,7 +21,8 @@ export const mountSuggestionMarks = (
   let marks: { block: HTMLElement; control: HTMLElement; label: () => void }[] = [];
   const close = (control: HTMLElement) => {
     control.querySelector("button")!.setAttribute("aria-expanded", "false");
-    control.querySelector<HTMLElement>(".zoom-suggestion-sheet")!.hidden = true;
+    const sheet = control.querySelector<HTMLElement>(".zoom-suggestion-sheet")!;
+    sheet.hidden = true; sheet.inert = true;
   };
   // Looked up once, above position(), because position() measures against it: #zoom-frame carries
   // the margin-left the sidebar opens and closes.
@@ -82,7 +83,7 @@ export const mountSuggestionMarks = (
       const sheet = page.createElement("div");
       sheet.className = "zoom-suggestion-sheet";
       sheet.id = `suggestion-sheet-${index}`;
-      sheet.hidden = true;
+      sheet.hidden = true; sheet.inert = true;
       trigger.setAttribute("aria-controls", sheet.id);
       const links = rows.map(thread => {
         const button = page.createElement("button");
@@ -111,7 +112,7 @@ export const mountSuggestionMarks = (
         stopWaiting();
         for (const mark of marks) if (mark.control !== control) close(mark.control);
         label();
-        sheet.hidden = false;
+        sheet.hidden = false; sheet.inert = false;
         trigger.setAttribute("aria-expanded", "true");
       };
       // ONE PRESS OPENS THE CONVERSATION (Julian, 2026-09-12: "I would expect that when I press

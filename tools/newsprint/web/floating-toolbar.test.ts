@@ -35,6 +35,7 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges();
   document.head.replaceChildren();
   document.body.replaceChildren();
+  vi.useRealTimers();
 });
 
 const selectText = (host: HTMLElement, anchor: DOMRect): void => {
@@ -400,6 +401,7 @@ test("link editor preserves the document selection while its input is focused", 
 });
 
 test("editor links reveal their preview without opening, while the preview URL remains navigable", () => {
+  vi.useFakeTimers();
   const style = document.createElement("style");
   style.textContent = css;
   document.head.append(style);
@@ -423,6 +425,7 @@ test("editor links reveal their preview without opening, while the preview URL r
   Object.defineProperty(anchor, "getBoundingClientRect", { value: () => rect(180, 100, 90, 18) });
   const linkedText = anchor.firstChild!;
   window.getSelection()!.collapse(linkedText, 3);
+  vi.advanceTimersByTime(50);
   anchor.dispatchEvent(new MouseEvent("mouseover", {
     bubbles: true,
     relatedTarget: root,
@@ -430,6 +433,7 @@ test("editor links reveal their preview without opening, while the preview URL r
     clientY: 108,
   }));
 
+  vi.advanceTimersByTime(140);
   let preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
   expect(preview.textContent).toContain("https://example.com/initial");
   const open = preview.querySelector<HTMLAnchorElement>(".floating-link-target")!;
@@ -439,6 +443,12 @@ test("editor links reveal their preview without opening, while the preview URL r
   expect(open.getAttribute("rel")).toBe("noopener noreferrer");
   expect(getComputedStyle(open).cursor).toBe("pointer");
   expect(preview.querySelector("button[aria-label='Edit link'] svg.lucide-pencil")).not.toBeNull();
+
+  // A native selectionchange may arrive after pressing a hovered action, before its click.
+  window.getSelection()!.removeAllRanges();
+  open.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(document.querySelector(".floating-link-target")).toBe(open);
 
   preview.querySelector<HTMLButtonElement>("[aria-label='Close link preview']")!.click();
   expect(document.querySelector(".floating-link-preview")).toBeNull();
@@ -473,6 +483,7 @@ test("editor links reveal their preview without opening, while the preview URL r
 });
 
 test("a blocked link can be previewed for editing but cannot be opened", () => {
+  vi.useFakeTimers();
   const root = document.createElement("div");
   document.body.append(root);
   const editor = createEditor({ agent: "julian" }).mount(root);
@@ -492,7 +503,9 @@ test("a blocked link can be previewed for editing but cannot be opened", () => {
   const anchor = root.querySelector("a")!;
   expect(anchor.hasAttribute("href"), "fixture: the renderer must have blocked this scheme").toBe(false);
   window.getSelection()!.collapse(anchor.firstChild!, 2);
+  vi.advanceTimersByTime(50);
   anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: root }));
+  vi.advanceTimersByTime(140);
 
   expect(document.querySelector(".floating-link-preview")).not.toBeNull();
   expect(document.querySelector("[aria-label='Open link in new tab']")).toBeNull();

@@ -93,7 +93,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   list.className = "zoom-mention-menu";
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Mention a seat");
-  list.hidden = true;
+  list.hidden = true; list.inert = true;
   opts.anchor.append(list);
 
   let matches: readonly MentionableSeat[] = [];
@@ -102,8 +102,8 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
 
   const close = (): void => {
     if (list.hidden) return;
-    list.hidden = true;
-    list.replaceChildren();
+    // Keep the last paint for the exit fade; inert prevents choosing a dismissed option.
+    list.hidden = true; list.inert = true;
     matches = [];
     active = 0;
     at = -1;
@@ -146,7 +146,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       });
       return row;
     }));
-    list.hidden = false;
+    list.hidden = false; list.inert = false;
     // Above or below, decided by `menuPlacement` -- the same arithmetic the classic menu uses, so
     // the two surfaces cannot disagree about which way a menu opens near a viewport edge.
     const fieldBox = opts.field.getBoundingClientRect();

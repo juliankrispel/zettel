@@ -2322,3 +2322,18 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-archive-notice[hidden] { display: none; }
 .zoom-archive-notice span { overflow-wrap: anywhere; min-width: 0; }
 .zoom-archive-notice button { flex: none; border: 0; padding: 0; background: none; color: var(--action); font: inherit; cursor: pointer; }
+
+/* A popover's logical dismissal stays immediate; only its paint lingers. */
+.zoom-float, .zoom-record-menu, .zoom-mention-menu, .zoom-suggestion-sheet {
+  opacity: 1;
+  transition: opacity var(--settle) var(--ease), display var(--settle) allow-discrete;
+}
+:is(.zoom-float, .zoom-record-menu, .zoom-mention-menu, .zoom-suggestion-sheet)[hidden] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Descendants explicitly opt into pointer events, so disable those during the exit too. */
+.zoom-float[hidden] * { pointer-events: none; }
+@starting-style {
+  :is(.zoom-float, .zoom-record-menu, .zoom-mention-menu, .zoom-suggestion-sheet):not([hidden]) { opacity: 0; }
+}

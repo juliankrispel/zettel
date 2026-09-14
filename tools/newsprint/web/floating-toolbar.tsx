@@ -51,6 +51,9 @@ export interface FloatingToolbarOpts {
   readonly gap?: number;
 }
 
+export const LINK_HOVER_DELAY_MS = 140;
+export const LINK_LEAVE_GRACE_MS = 360;
+
 export const FLOATING_TOOLBAR_CLASS = "floating-toolbar";
 
 interface ModelRange {
@@ -272,14 +275,19 @@ export const FloatingToolbar = (props: ToolbarProps) => {
   return (
     <div
       ref={rootRef}
-      className={`${FLOATING_TOOLBAR_CLASS} ${props.open ? "is-open" : ""} is-${props.placement.side}`}
+      className={`${FLOATING_TOOLBAR_CLASS} ${props.open ? "is-open" : ""} ${props.linkPreview ? "is-link-preview" : ""} is-${props.placement.side}`}
       role="toolbar"
       aria-label="Selection tools"
       aria-keyshortcuts="Alt+F10"
       aria-hidden={props.open ? "false" : "true"}
     >
       {props.linkPreview ? (
-        <div className="floating-link-preview" role="group" aria-label="Link preview">
+        <div className="floating-link-preview" role="group" aria-label="Link preview"
+          onMouseDown={event => {
+            // Keep focus inside the preview through WKWebView's pre-click selectionchange.
+            // mousedown still preserves the editor range; Edit restores the saved link range.
+            (event.target as Element).closest<HTMLElement>("a, button")?.focus({ preventScroll: true });
+          }}>
           {props.linkHref !== null ? (
             <a
               className="floating-link-target"
@@ -416,6 +424,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   shell.className = "floating-toolbar-shell";
   if (opts.surfaceId !== undefined) shell.setAttribute(SURFACE_ATTR, opts.surfaceId);
   shell.style.position = "fixed";
+  shell.style.setProperty("--floating-toolbar-gap", `${opts.gap ?? GAP}px`);
   shell.style.left = "0px";
   shell.style.top = "0px";
   container.append(shell);
@@ -549,6 +558,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
 
   const hide = (): void => {
+    window.clearTimeout(linkShowTimer);
     cancelLinkHide();
     clickedLinkPreview = false;
     hoveredLink = null;
@@ -640,6 +650,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
 
   let hoveredLink: HTMLAnchorElement | null = null;
+  let linkShowTimer: number | undefined;
   let linkHideTimer: number | null = null;
   const cancelLinkHide = (): void => {
     if (linkHideTimer === null) return;
@@ -651,7 +662,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     linkHideTimer = window.setTimeout(() => {
       linkHideTimer = null;
       if (state.linkPreview) hide();
-    }, 120);
+    }, LINK_LEAVE_GRACE_MS);
   };
   const hoverAnchor = (event: MouseEvent, link: HTMLAnchorElement): DOMRect => {
     const measured = link.getBoundingClientRect();
@@ -670,6 +681,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     } as DOMRect;
   };
   const showLinkPreview = (event: MouseEvent, link: HTMLAnchorElement): void => {
+    window.clearTimeout(linkShowTimer);
     cancelLinkHide();
     clickedLinkPreview = event.type === "click";
     hoveredLink = link;
@@ -692,10 +704,14 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
   const onLinkMouseOver = (event: MouseEvent): void => {
     const link = linkFrom(event.target);
-    if (link === null || link === hoveredLink) return;
-    showLinkPreview(event, link);
+    if (link === null || event.buttons !== 0) return;
+    cancelLinkHide();
+    window.clearTimeout(linkShowTimer);
+    if (link === hoveredLink) return;
+    linkShowTimer = window.setTimeout(() => showLinkPreview(event, link), LINK_HOVER_DELAY_MS);
   };
   const onLinkMouseOut = (event: MouseEvent): void => {
+    window.clearTimeout(linkShowTimer);
     const link = linkFrom(event.target);
     if (link === null || link !== hoveredLink) return;
     if (event.relatedTarget instanceof Node && link.contains(event.relatedTarget)) return;
@@ -802,6 +818,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   paint();
 
   return () => {
+    window.clearTimeout(linkShowTimer);
     disposed = true;
     detachShortcuts();
     host.removeEventListener("mousedown", onMouseDown);
