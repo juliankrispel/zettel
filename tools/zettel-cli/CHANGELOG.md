@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.141.1 — 2026-09-14
+
+- Link preview actions take focus at pointer-down, before WebKit can emit an early selection
+  change. Hovering then clicking Open or Edit stays intact through the entire press.
+
 ## 0.141.0 — 2026-09-14
 
 - The MCP door no longer signs for a person. Every write tool refuses a bare human seat (one with

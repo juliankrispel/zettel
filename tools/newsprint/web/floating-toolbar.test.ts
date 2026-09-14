@@ -446,7 +446,7 @@ test("editor links reveal their preview without opening, while the preview URL r
 
   // A native selectionchange may arrive after pressing a hovered action, before its click.
   window.getSelection()!.removeAllRanges();
-  open.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  open.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
   document.dispatchEvent(new Event("selectionchange"));
   expect(document.querySelector(".floating-link-target")).toBe(open);
 
