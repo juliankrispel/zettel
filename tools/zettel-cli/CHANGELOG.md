@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.143.0 — 2026-09-14
+
+- The zoom page says what the record refused, in one line at the top of the page (the pill slot
+  spec §3 reserves; dismissible): a signed record that has not granted your seat opens read-only
+  before the first keystroke — "You can read this record, not write in it: julian holds no grant
+  here. A member (cc/perf) can grant you." — and becomes writable the moment a grant for you lands;
+  a write the door refused is said in the door's own words with how many edits are not in the
+  record. Before this the page let you type and the only signal was the word "Degraded".
+
 ## 0.142.0 — 2026-09-14
 
 - A hired staff can answer from a chosen Claude account. `zettel staff hire <name> --account

@@ -1860,6 +1860,39 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   font: var(--size-ui)/var(--leading-ui) var(--font-talk);
 }
 #birth-receipt[hidden] { display: none; }
+
+/* THE PAGE'S ONE LINE (row 145; zoom/line.ts). The pill slot spec §3 reserves: it floats under the
+ * top bar, in the chrome voice, and says what the record refused -- a read-only record, a write
+ * the door refused, a delete that did not take. `--warning` is the state hue the top bar already
+ * uses for "Degraded"; this is the same fact said in words. */
+#zoom-line {
+  position: sticky;
+  top: 0;
+  z-index: 29;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  box-sizing: border-box;
+  max-width: var(--measure-doc);
+  margin: 12px auto 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+}
+#zoom-line[hidden] { display: none; }
+#zoom-line-text { flex: 1; overflow-wrap: anywhere; }
+#zoom-line-dismiss {
+  flex: none;
+  font: inherit;
+  color: var(--action);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
 #birth-receipt-text { flex: 1; overflow-wrap: anywhere; }
 #birth-receipt-dismiss {
   flex: none;

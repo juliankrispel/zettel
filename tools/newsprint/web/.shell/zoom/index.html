@@ -64,6 +64,14 @@
       <div id="birth-receipt" role="status" aria-live="polite" hidden><span id="birth-receipt-text"></span>
         <button id="birth-receipt-dismiss" type="button">Dismiss</button>
       </div>
+      <!--
+        THE PAGE'S ONE LINE (row 145, spec §3's pill slot; `zoom/line.ts`). What the record just
+        refused, in words: no grant here (read-only up front), a write the door refused, a delete
+        that did not take. The only floating element this page permits, and W9 dismissible.
+      -->
+      <div id="zoom-line" role="status" aria-live="polite" hidden><span id="zoom-line-text"></span>
+        <button id="zoom-line-dismiss" type="button">Dismiss</button>
+      </div>
       <div id="zoom-find" aria-label="Quick find" hidden></div>
       <main id="zoom-page">
         <div id="editor" role="textbox" aria-multiline="true" aria-label="Document"></div>
