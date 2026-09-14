@@ -425,6 +425,26 @@ for (const regime of ["unsigned", "clear", "sealed"] as const) test(`a ${regime}
   assert.equal(readDir(dir).txns.length, 1, "the headline is born, not appended after creation");
 });
 
+// An agent's first append into a freshly born record fills the empty founding headline rather
+// than landing under it (the path `zettel_append` takes: Client.append on the record's own base +
+// txns). Before this, every agent-authored record opened with an empty first row above its title.
+test("a held birth's empty headline is filled by the first bare append, not preceded by it", () => {
+  const home = tmp("custody-headline-append-");
+  const held = join(home, "held");
+  const custody = custodyHandlers(held);
+  custody.birth("notes", "cc/agent", { unsigned: true });
+  const dir = join(held, "notes.zettel");
+  const { baseJson, txns } = readDir(dir);
+  const client = new Client("cc/agent", baseJson, txns);
+  writeTxn(dir, client.append("# guru-ui webapp performance\n\nWorking notes.", "append/mcp", 0));
+  const blocks = bodyReadings(readRecord(dir).doc);
+  assert.deepEqual(blocks.map((b) => [b.blockType, b.text]), [
+    ["heading", "guru-ui webapp performance"],
+    ["paragraph", "Working notes."],
+  ]);
+  assert.equal(readDir(dir).txns.length, 2, "birth plus one append; the headline was filled, not appended after");
+});
+
 // ---- birth admits the host's human seat (2026-09-14) ------------------------------------------
 //
 // "guru-ui webapp performance" was born by `cc/perf` through `zettel_create_record`, and its only

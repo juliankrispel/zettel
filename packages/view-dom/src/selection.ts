@@ -42,7 +42,9 @@ export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry:
   if (node instanceof HTMLElement && map.blocks.has(node)) return { el: node, entry: map.blocks.get(node)! };
   for (const [el, entry] of map.blocks) {
     if (!el.contains(node)) continue;
-    const direct = entry.inlines.some((i) => i.node === node || i.node.contains?.(node));
+    // A selection can address the mark wrapper itself (e.g. selectNodeContents(link)).
+    // Claim its text's block before an empty list container can claim the wrapper.
+    const direct = entry.inlines.some((i) => i.node === node || i.node.contains(node) || node.contains(i.node));
     // A block with no own inlines (empty leaf with a <br> filler, or a
     // container whose content lives entirely in child blocks) matches any
     // node it contains that no deeper block already claimed.
