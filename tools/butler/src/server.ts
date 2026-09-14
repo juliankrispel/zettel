@@ -99,7 +99,7 @@ const txnsArray = (txns: RecordView["txns"]): string =>
 const handleGetDoc = (res: ServerResponse, docDir: string, opts: RecordOptions): void => {
   if (!existsSync(join(docDir, "base.json"))) return sendError(res, 404, "no base.json in doc directory");
   const view = readView(docDir, opts);
-  sendJson(res, 200, `{"base":${view.baseJson},"txns":${txnsArray(view.txns)}${view.regime === undefined ? "" : `,"regime":${JSON.stringify(view.regime)}`}}`);
+  sendJson(res, 200, `{"base":${view.baseJson},"txns":${txnsArray(view.txns)}${view.regime === undefined ? "" : `,"regime":${JSON.stringify(view.regime)}`}${view.granted === undefined ? "" : `,"granted":${JSON.stringify(view.granted)}`}}`);
 };
 const handleGetTxns = (res: ServerResponse, docDir: string, since: string | null, opts: RecordOptions): void => {
   const view = readView(docDir, opts);
@@ -317,6 +317,10 @@ type NewButlerEvent =
  */
 export interface RecordView {
   readonly regime?: "sealed" | "clear";
+  /** Seats the record's own chain says may write here (a signed record only). The page's `@` menu
+   *  offers these before they have spoken (2026-09-14) -- a grant is an address, not a promise
+   *  of presence. */
+  readonly granted?: readonly string[];
   readonly baseJson: string;
   readonly txns: readonly { readonly name: string; readonly json: string }[];
 }

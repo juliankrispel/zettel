@@ -434,7 +434,15 @@ test("zettel serve is the host: custody and MCP answer on the served origin", as
       body: JSON.stringify({ name: "notebook", seat: "cc/serve-test" }),
     });
     assert.equal(born.status, 201, await born.text());
-    assert.equal((await fetch(`${origin}/notebook/doc`)).status, 200, "born and immediately served");
+    const served = await fetch(`${origin}/notebook/doc`);
+    assert.equal(served.status, 200, "born and immediately served");
+    // `/doc` NAMES THE GRANTED SEATS of a signed record (2026-09-14): the page's `@` menu offers
+    // them before they have spoken, the same union the doors link against (row 141). An unsigned
+    // record has no grants and carries no field at all -- absence, never `[]`.
+    const signedDoc = await served.json() as { granted?: readonly string[] };
+    assert.ok(signedDoc.granted?.includes("cc/serve-test"), `the founder is granted: ${JSON.stringify(signedDoc.granted)}`);
+    const unsignedDoc = await (await fetch(`${origin}/margin/doc`)).json() as { granted?: unknown };
+    assert.equal(unsignedDoc.granted, undefined, "an unsigned record names no grants");
 
     const init = await fetch(`${origin}/.well-known/zettel/mcp`, {
       method: "POST",

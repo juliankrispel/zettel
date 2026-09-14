@@ -80,6 +80,11 @@ export interface ShellBootOptions {
    */
   readonly onPresence?: (seats: readonly PresenceSeat[]) => void;
   /**
+   * The seats the open record has GRANTED, as `/doc` reports them (2026-09-14) -- the `@` menu's
+   * record-derived half that presence cannot supply. `[]` for an unsigned record and on close.
+   */
+  readonly onGranted?: (seats: readonly string[]) => void;
+  /**
    * Whether to attach the classic-shell anchor hovercard. Threaded straight through to
    * `mountShellLinks`'s `anchorPreview` (links.ts), which documents the default and the reason
    * for the opt-out. Defaults to `true` (undefined is treated the same as `true`) so every
@@ -118,6 +123,7 @@ const messageOf = (error: unknown): string => error instanceof Error ? error.mes
 
 const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
   readonly regime?: "sealed" | "clear";
+  readonly granted?: readonly string[];
   readonly base: unknown;
   readonly txns: readonly { readonly name: string; readonly content: unknown }[];
 }> => {
@@ -132,6 +138,7 @@ const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
   }
   return body as {
     readonly regime?: "sealed" | "clear";
+    readonly granted?: readonly string[];
     readonly base: unknown;
     readonly txns: readonly { readonly name: string; readonly content: unknown }[];
   };
@@ -379,6 +386,7 @@ export const bootShell = async (
     const recordBase = recordBaseFor(name);
     if (mine !== generation) return null;
     currentRegime = record.regime;
+    opts.onGranted?.(record.granted ?? []);
     paintIdentity();
     activeRecordBase = recordBase;
     const files = asFiles(record.txns);
@@ -610,6 +618,7 @@ export const bootShell = async (
     linksShelfChanged = () => {};
     mountedName = null;
     currentRegime = undefined;
+    opts.onGranted?.([]);
     paintIdentity();
     opts.onRecordClosed?.();
     closing.close();

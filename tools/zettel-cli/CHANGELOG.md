@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.141.2 — 2026-09-14
+
+- A mention chip prints the whole seat: `@cc/perf` reads as `@cc/perf` in the editor, in the
+  reply composer, in the `@` menu and in a turn's body, instead of `@cc`. The seat was always held
+  in full; only the label was cut at the namespace.
+- The reply composer's `@` menu offers every seat the record has GRANTED, not only seats that have
+  written or are connected, and a typed `@granted-seat` links at send. `/doc` names the granted
+  seats of a signed record for the page. This is the door-side rule of 0.130.x (written ∪ granted ∪
+  roster) reaching the browser.
+
 ## 0.141.1 — 2026-09-14
 
 - Link preview actions take focus at pointer-down, before WebKit can emit an early selection

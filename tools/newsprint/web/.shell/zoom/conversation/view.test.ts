@@ -576,12 +576,12 @@ test("walk 6: clock beside the name, relative title, no second clock in a run", 
   expect(rows[1]!.querySelector(".zoom-turn-time")).toBeNull();
   expect(rows[1]!.title.length).toBeGreaterThan(0);
 });
-test("walk 7: turn mentions show the first segment and preserve the full seat in title", () => {
+test("walk 7: turn mentions print the whole seat and carry it in title", () => {
   const host = document.createElement("div");
   const t = turn("nik", "");
   renderConversation(host, model([{ ...t, reply: { ...t.reply, blocks: [{ text: "", marks: [], kind: "paragraph", objects: [{ offset: 0, seat: "archivist/claude" }] }] } }]));
   const chip = host.querySelector<HTMLElement>(".mention")!;
-  expect(chip.textContent).toBe("@archivist");
+  expect(chip.textContent).toBe("@archivist/claude");
   expect(chip.title).toBe("archivist/claude");
 });
 test("walk 8: a branch has exactly one door", () => {

@@ -7,8 +7,8 @@ import { handleMarkdownKeydown } from "../../../input-rules-wiring.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../../shortcuts.ts";
 import { REPLY_FEATURES, registerSurface } from "../../../surfaces.ts";
 import { createReplyEditor } from "../../../reply-editor.ts";
-import { mentionableFrom, type MentionableSeat } from "../../../mention-menu.ts";
-import { blocksFromDraft, draftIsEmpty } from "./compose.ts";
+import type { MentionableSeat } from "../../../mention-menu.ts";
+import { blocksFromDraft, draftIsEmpty, linkableSeats, mentionVocabulary } from "./compose.ts";
 import { headBeforeCaret, mountMentionMenu, type MentionMenu } from "./mentions.ts";
 
 /**
@@ -39,8 +39,12 @@ export interface Composer {
    * would say the field still derives something from the record, which it does not.
    */
   setThread(target: ComposerTarget | null): void;
-  /** The seats the `@` menu may offer. Recomputed from the roster on every presence change. */
-  setPresent(roster: readonly string[], working: readonly string[]): void;
+  /**
+   * The seats the `@` menu may offer. Recomputed from the roster on every presence change. The
+   * third half, `granted`, is what the RECORD says may write here (2026-09-14) -- a granted seat is
+   * mentionable before it has spoken, exactly as the doors already accept it.
+   */
+  setPresent(roster: readonly string[], working: readonly string[], granted?: readonly string[]): void;
   /** Put the caret in the field. What a Reply door on a turn calls once it has set the target. */
   focus(): void;
   /**
@@ -157,11 +161,12 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   let roster: readonly string[] = [];
   let working: readonly string[] = [];
+  let granted: readonly string[] = [];
   const seatsFor = (): readonly MentionableSeat[] => {
     const ed = opts.editor();
     // `seatsInDoc` walks the whole record and is a COLD call by design (its own doc comment). It
     // runs here on a keystroke inside an `@` token and nowhere else -- not on every keystroke.
-    return mentionableFrom(roster, working, ed === null ? [] : seatsInDoc(ed.doc), opts.self);
+    return mentionVocabulary({ roster, working, authors: ed === null ? [] : seatsInDoc(ed.doc), granted, self: opts.self });
   };
 
   const menu: MentionMenu = mountMentionMenu({
@@ -235,7 +240,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     try {
       // Existing draft chips retain their full seat; the record's seats let the shared parser
       // recognize any remaining typed tokens. The durable builder still owns the write.
-      blocks = blocksFromDraft(draft.doc, seatsInDoc(ed.doc));
+      blocks = blocksFromDraft(draft.doc, linkableSeats(seatsInDoc(ed.doc), granted));
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
       return;
@@ -346,9 +351,10 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         target.answering === null ? "Reply to this conversation" : `Reply to ${target.answering}`,
       );
     },
-    setPresent: (nextRoster, nextWorking) => {
+    setPresent: (nextRoster, nextWorking, nextGranted = []) => {
       roster = nextRoster;
       working = nextWorking;
+      granted = nextGranted;
     },
     focus: () => { field.focus(); },
     insertText: (typed) => {

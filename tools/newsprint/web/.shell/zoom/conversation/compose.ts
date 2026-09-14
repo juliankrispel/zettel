@@ -7,6 +7,7 @@ import { replyBlocksAreEmpty, replyBlocksFromDoc } from "../../../reply-doc.ts";
 import { unansweredFor } from "../../../../../zettel-cli/src/unanswered.ts";
 import { displayFormOf } from "./view.ts";
 import { shortTime } from "./times.ts";
+import { mentionableFrom, type MentionableSeat } from "../../../mention-menu.ts";
 
 /**
  * One draft editor's worth of prose as reply blocks -- WITH ITS MARKS.
@@ -30,6 +31,36 @@ import { shortTime } from "./times.ts";
  */
 export const blocksFromDraft = (draft: Doc, seats: readonly string[]): readonly ReplyInputBlock[] =>
   parseMentions(replyBlocksFromDoc(draft), seats);
+
+/**
+ * WHO THE `@` MENU MAY OFFER: written ∪ granted ∪ roster ∪ working, minus self.
+ *
+ * THE GRANTED HALF WAS MISSING HERE UNTIL 2026-09-14. The doors were widened on 2026-09-13 to link
+ * an `@token` against written ∪ granted ∪ roster (`mentionableSeats`, row 141), but this page's menu
+ * kept offering only the three ephemeral-or-written halves -- so a seat Julian had just GRANTED in
+ * "Guru Board" was unofferable until it spoke, and a hand-typed `@cc/perf` landed as prose that
+ * woke nobody. A grant is the record's own statement that a seat may write here; a seat that may
+ * write is a seat you may address. Granted-but-absent seats read like any other absent seat: the
+ * `present` flag still means "connected right now" and nothing else.
+ */
+export const mentionVocabulary = (parts: {
+  readonly roster: readonly string[];
+  readonly working: readonly string[];
+  readonly authors: readonly string[];
+  readonly granted: readonly string[];
+  readonly self: string;
+}): readonly MentionableSeat[] =>
+  mentionableFrom(parts.roster, parts.working, [...parts.authors, ...parts.granted], parts.self);
+
+/**
+ * WHAT SEND MAY LINK: the record-derived union, the same two halves a door would use. Kept as one
+ * function so the menu can never offer a seat that send then refuses to link (the invariant
+ * `mentions.ts`'s header states in so many words). Roster and working seats are deliberately NOT
+ * here: presence is ephemeral and a door cannot see it, so linking against it would make the same
+ * draft link on one reload and not the next.
+ */
+export const linkableSeats = (authors: readonly string[], granted: readonly string[]): readonly string[] =>
+  [...new Set([...authors, ...granted])];
 
 /**
  * Is there anything here to send?

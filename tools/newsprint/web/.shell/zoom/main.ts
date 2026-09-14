@@ -547,6 +547,7 @@ void bootShell(page.mount, {
   // `activeAnchor` doc for the full reasoning; the classic page keeps the default (`true`).
   activeAnchor: false,
   onPresence: page.setPresence,
+  onGranted: page.setGranted,
   onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
     hideStaff();

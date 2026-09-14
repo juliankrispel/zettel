@@ -892,7 +892,14 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     readView: (dir) => {
       const view = viewsOf(dir, keysRoot);
       if (view === null) throw new Error(noKeyToReadSentence(dir));
-      return view;
+      // `granted` (2026-09-14): the seats the chain authorizes, from the SAME fold `metadataOf`
+      // already keeps, so the page's `@` menu can offer a granted seat before it has written --
+      // the door-side union (`mentionableSeats`, row 141) reaching the browser at last. Unsigned
+      // records have no grants and carry no field.
+      const meta = metadataOf(dir);
+      if (!meta.signed) return view;
+      const cls = classifyRecord(meta.txns);
+      return { ...view, granted: cls.kind === "signed" ? [...cls.authorized.keys()].sort() : [] };
     },
     // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s
     // type-only injection — the SAME shape `zettel_list_records`'s own `syncBlockFor`
