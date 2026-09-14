@@ -196,3 +196,50 @@ test("a name-like record cannot smuggle 'records/grant' as a real document name 
     assert.notEqual(res.status, 404, "the grant route is matched before any shelf lookup, never treated as a document path");
   } finally { await stop(); }
 });
+
+// --------------------------------------------------------------------------------------------
+// POST /.well-known/zettel/records/revoke -- the grant route's mirror, for the same page callers
+// --------------------------------------------------------------------------------------------
+
+const REVOKE = "/.well-known/zettel/records/revoke";
+
+test("the revoke route hands the parsed body straight to the injected door, and its receipt is the response", async () => {
+  const root = tmp("revoke-route-ok-");
+  record(join(root, "margin.zettel"));
+  const calls: unknown[] = [];
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), {
+    revokeAtDoor: (args) => {
+      calls.push(args);
+      return { ok: true, receipt: JSON.stringify({ revoked: args.target, by: args.seat }) };
+    },
+  });
+  try {
+    const res = await post(base, REVOKE, { record: "margin", seat: "julian", target: "cc/fresh" });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { revoked: "cc/fresh", by: "julian" });
+    assert.deepEqual(calls, [{ record: "margin", seat: "julian", target: "cc/fresh" }]);
+  } finally { await stop(); }
+});
+
+test("the revoke route's refusal answers 403 with the sentence; a malformed body 400s by field; GET 405s; no door 503s", async () => {
+  const root = tmp("revoke-route-refuse-");
+  record(join(root, "margin.zettel"));
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), {
+    revokeAtDoor: () => ({ ok: false, refusal: "revoke: the record changed before confirmation" }),
+  });
+  try {
+    const refused = await post(base, REVOKE, { record: "margin", seat: "julian", target: "cc/fresh" });
+    assert.equal(refused.status, 403);
+    assert.deepEqual(await refused.json(), { error: "revoke: the record changed before confirmation" });
+    const noTarget = await post(base, REVOKE, { record: "margin", seat: "julian" });
+    assert.equal(noTarget.status, 400);
+    assert.match(((await noTarget.json()) as { error: string }).error, /names the seat being revoked/);
+    const got = await fetch(`${base}${REVOKE}`);
+    assert.equal(got.status, 405);
+  } finally { await stop(); }
+  const { base: bare, stop: stopBare } = await serving(() => ({ kind: "ok", roots: [root] }), {});
+  try {
+    const res = await post(bare, REVOKE, { record: "margin", seat: "julian", target: "cc/fresh" });
+    assert.equal(res.status, 503);
+  } finally { await stopBare(); }
+});

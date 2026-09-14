@@ -13,6 +13,7 @@ import { addRoot } from "../src/roots.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { defaultKeysRoot, keyFor } from "../src/keystore.ts";
 import { custodyHandlers, defaultHeldRoot } from "../src/custody.ts";
+import { birthAsPerson, grantAsPerson, grantAsPersonRefused, writeAsPerson } from "./person-doors.ts";
 
 // THE ADVERSARIAL TRACER (spec §7): the slice's definition of done. Everything the trust chain
 // promises, walked end to end and then attacked: a signed birth, a write signed transparently at
@@ -116,11 +117,12 @@ test(
     try {
       // `clear: true`, AND IT STAYS (task 10's ruling): the doors seal now, but every adversarial
       // arm here is a hand-signed tv:1 file and a raw-bytes reading. The sealed tracer is task 15.
-      // ── 1. Birth signed, over MCP ─────────────────────────────────────────────────────────
-      const birthReceipt = JSON.parse(await tool(origin, "zettel_create_record", { name: "notebook", seat: "julian", clear: true })) as
-        { name: string; keyPath?: string; keyNote?: string; custody: string };
+      // ── 1. Birth signed, through the person's own door ────────────────────────────────────
+      // (`birthAsPerson` is the app's `custody.birth`; the MCP door refuses a bare human seat
+      // since 2026-09-14 -- people write through the browser, an agent writes as itself.)
+      const birthReceipt = birthAsPerson(heldRoot, keysRoot, "notebook", "julian", { clear: true });
       assert.equal(birthReceipt.name, "notebook");
-      assert.equal(birthReceipt.custody, "held");
+      assert.equal(birthReceipt.regime, "clear");
       assert.equal(typeof birthReceipt.keyPath, "string", "a signed birth's receipt carries the key's path");
       assert.match(birthReceipt.keyNote ?? "", /your key lives at/);
       assert.match(birthReceipt.keyNote ?? "", /read-only/);
@@ -182,16 +184,20 @@ test(
         assert.equal((JSON.parse(posted2.json) as { tv: unknown }).tv, 1, "POST /txn signed the tv:0 carrier at the door");
       }
 
-      // Now comment on the grown block, over MCP — the OTHER door (writeAtDoor).
+      // Now comment on the grown block, over MCP — the OTHER door (writeAtDoor). MCP is the
+      // agent's door, so the founder's agent is introduced, admitted through the person's grant
+      // route (`grantAtDoor`, the same function behind `zettel_grant`), and comments as itself.
+      await tool(origin, "zettel_introduce", { seat: "cc/tracer", purpose: "the founder's tracer agent" });
+      assert.deepEqual(await grantAsPerson(origin, "notebook", "julian", "cc/tracer"), { granted: "cc/tracer", by: "julian" });
       const read1 = await tool(origin, "zettel_read", { record: "notebook" });
       const handle = read1.split("\n").find((l) => l.includes("first line"))!.trim().split(/\s+/)[0]!;
-      await tool(origin, "zettel_comment", { record: "notebook", handle, text: "hi from the founder", seat: "julian" });
+      await tool(origin, "zettel_comment", { record: "notebook", handle, text: "hi from the founder's agent", seat: "cc/tracer" });
       {
         const cls = classifyRecord(readDir(nbDir).txns);
         assert.equal(cls.kind, "signed");
         if (cls.kind !== "signed") throw new Error("unreachable");
         assert.equal(cls.quarantined.length, 0, "both doors signed cleanly — nothing quarantines yet");
-        assert.equal(cls.valid.size, readDir(nbDir).txns.length, "birth + grow + comment thread + reply, all chain-valid");
+        assert.equal(cls.valid.size, readDir(nbDir).txns.length, "birth + grow + grant + comment thread + reply, all chain-valid");
       }
 
       // ── 3. zettel_grant admits a second seat over EACH door; both grantees' writes verify ──
@@ -207,15 +213,16 @@ test(
       assert.equal(grantHttp.status, 200, grantHttpBody);
       assert.deepEqual(JSON.parse(grantHttpBody), { granted: "nik", by: "julian" });
 
-      // Grant 2, over the MCP tool: julian admits "amy" (amy sorts below julian — the ordinary
-      // rank rule, not needing the founder exemption either way since julian IS the founder).
-      const grantMcp = JSON.parse(await tool(origin, "zettel_grant", { record: "notebook", seat: "julian", grantee: "amy" })) as
+      // Grant 2, over the MCP tool: the founder's agent cc/tracer admits "amy" (amy sorts below
+      // cc/tracer — the ordinary rank rule, no founder exemption needed).
+      const grantMcp = JSON.parse(await tool(origin, "zettel_grant", { record: "notebook", seat: "cc/tracer", grantee: "amy" })) as
         { granted: string; by: string };
-      assert.deepEqual(grantMcp, { granted: "amy", by: "julian" });
+      assert.deepEqual(grantMcp, { granted: "amy", by: "cc/tracer" });
 
-      // Both grantees' writes verify on disk.
-      await tool(origin, "zettel_append", { record: "notebook", markdown: "Nik's line.", seat: "nik" });
-      await tool(origin, "zettel_append", { record: "notebook", markdown: "Amy's line.", seat: "amy" });
+      // Both grantees' writes verify on disk. nik and amy are people, so they write through the
+      // browser's door (POST /txn), which signs the tv:0 carrier for an authorized seat.
+      await writeAsPerson(origin, "notebook", nbDir, keysRoot, "nik", (c) => c.append("Nik's line.", "test/tracer", 0));
+      await writeAsPerson(origin, "notebook", nbDir, keysRoot, "amy", (c) => c.append("Amy's line.", "test/tracer", 0));
       {
         const { txns } = readDir(nbDir);
         const cls = classifyRecord(txns);
@@ -252,8 +259,9 @@ test(
 
       // ── Arm (b): member-grants-higher refused at the door AND quarantines if smuggled ──────
       // nik (a granted MEMBER, not the founder) tries to grant "zz" — zz sorts above nik, and
-      // only the founder is exempt from the rank rule. Refused at BOTH doors; try the MCP one.
-      const memberGrantRefusal = await toolRefused(origin, "zettel_grant", { record: "notebook", seat: "nik", grantee: "zz" });
+      // only the founder is exempt from the rank rule. Refused at BOTH doors; nik is a person, so
+      // the door nik can reach is the grant route (the SAME `grantAtDoor` behind the MCP tool).
+      const memberGrantRefusal = await grantAsPersonRefused(origin, "notebook", "nik", "zz");
       assert.match(memberGrantRefusal, /rank rule|does not sort strictly below/);
 
       // The SAME illegal grant, smuggled in as a file — signed with nik's own (real) key, so
@@ -354,7 +362,7 @@ test(
       const plainDir = join(heldRoot, "plain.zettel");
       assert.equal(classifyRecord(readDir(plainDir).txns).kind, "unsigned");
 
-      await tool(origin, "zettel_append", { record: "plain", markdown: "an ordinary unsigned line", seat: "julian" });
+      await writeAsPerson(origin, "plain", plainDir, keysRoot, "julian", (c) => c.append("an ordinary unsigned line", "test/tracer", 0));
       {
         const { txns } = readDir(plainDir);
         const written = txns.find((t) => t.json.includes("an ordinary unsigned line"))!;
@@ -398,9 +406,9 @@ test(
       // A dedicated, untampered signed record — "notebook" already carries this slice's
       // adversarial fixtures, and arm (f) needs a copy whose quarantine set is genuinely empty
       // both before AND after the refused write.
-      await tool(origin, "zettel_create_record", { name: "exportme", seat: "julian", clear: true });
+      birthAsPerson(heldRoot, keysRoot, "exportme", "julian", { clear: true });
       const exportmeDir = join(heldRoot, "exportme.zettel");
-      await tool(origin, "zettel_append", { record: "exportme", markdown: "a clean line", seat: "julian" });
+      await writeAsPerson(origin, "exportme", exportmeDir, keysRoot, "julian", (c) => c.append("a clean line", "test/tracer", 0));
       {
         const cls = classifyRecord(readDir(exportmeDir).txns);
         assert.equal(cls.kind, "signed");

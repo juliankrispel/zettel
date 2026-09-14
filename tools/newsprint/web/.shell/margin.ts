@@ -385,39 +385,27 @@ const mentionOptions = (
   return { seats, grantNeeded };
 };
 
-let nextMcpId = 0;
-const callMcpTool = async (name: "zettel_grant", args: Record<string, string>): Promise<void> => {
-  const response = await fetch("/.well-known/zettel/mcp", {
+// THE PAGE GRANTS THROUGH THE BUTLER'S OWN ROUTE, NOT THE MCP DOOR (2026-09-14). This used to
+// post a `zettel_grant` tools/call to /.well-known/zettel/mcp under the person's seat -- the one
+// legitimate human-seat caller of that door. The MCP door now refuses a bare human seat outright
+// (people write through the browser; an agent writes as itself), so the page uses the route the
+// butler already had for exactly this: `POST /.well-known/zettel/records/grant`, the SAME
+// `grantAtDoor` behind both ("two doors, one law"). A refusal comes back as `{error}` with a 403.
+const grantAtDoor = async (args: { readonly record: string; readonly seat: string; readonly grantee: string }): Promise<void> => {
+  const response = await fetch("/.well-known/zettel/records/grant", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: ++nextMcpId,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
+    body: JSON.stringify(args),
   });
-  if (!response.ok) throw new Error(`signed write door answered ${response.status}`);
-  const body: unknown = await response.json();
-  if (body === null || typeof body !== "object") throw new Error("signed write door returned an unreadable reply");
-  const rpcError = (body as { error?: unknown }).error;
-  if (rpcError !== undefined) {
-    const message = rpcError !== null && typeof rpcError === "object"
-      && typeof (rpcError as { message?: unknown }).message === "string"
-      ? (rpcError as { message: string }).message : "signed write door refused the call";
-    throw new Error(message);
-  }
-  const result = (body as { result?: unknown }).result;
-  if (result === null || typeof result !== "object" || typeof (result as { isError?: unknown }).isError !== "boolean") {
-    throw new Error("signed write door returned an unreadable result");
-  }
-  if ((result as { isError: boolean }).isError) {
-    const content = (result as { content?: unknown }).content;
-    const sentence = Array.isArray(content) && content[0] !== null && typeof content[0] === "object"
-      && typeof (content[0] as { text?: unknown }).text === "string"
-      ? (content[0] as { text: string }).text : "signed write door refused the call";
-    throw new Error(sentence);
-  }
+  if (response.ok) return;
+  let reason = `signed write door answered ${response.status}`;
+  try {
+    const body: unknown = await response.json();
+    if (body !== null && typeof body === "object" && typeof (body as { error?: unknown }).error === "string") {
+      reason = (body as { error: string }).error;
+    }
+  } catch { /* an unreadable refusal keeps the status line */ }
+  throw new Error(reason);
 };
 
 const observeRecordCounters = async (recordPath: string, agent: string, alloc: Allocator): Promise<void> => {
@@ -672,7 +660,7 @@ const mountMargin = (
       paint();
       try {
         for (const grantee of new Set(pendingGrants.map((mention) => mention.seat))) {
-          await callMcpTool("zettel_grant", { record: recordName!, seat: editor.agent, grantee });
+          await grantAtDoor({ record: recordName!, seat: editor.agent, grantee });
           countersNeedRefresh = true;
         }
         if (countersNeedRefresh) {

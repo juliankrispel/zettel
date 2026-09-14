@@ -135,6 +135,18 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
     readonly key?: string;
   }) => { readonly ok: true; readonly receipt: string } | { readonly ok: false; readonly refusal: string };
   /**
+   * The revoke door -- the grant door's mirror, injected for the same law and curried the same
+   * way (`revokeAtDoor(ctx, keysRoot)` in `identity-door.ts`), so the SAME function
+   * `zettel_revoke`'s MCP tool calls answers the page's revoke. Added 2026-09-14 when the MCP
+   * door stopped signing for a bare human seat: the staff page revokes under the person's seat,
+   * so it needed a door of its own that is not an MCP tool.
+   */
+  readonly revokeAtDoor?: (args: {
+    readonly record: string;
+    readonly seat: string;
+    readonly target: string;
+  }) => { readonly ok: true; readonly receipt: string } | { readonly ok: false; readonly refusal: string };
+  /**
    * Is the record at `dir` signed (spec §2/§7)? Injected like `custody`/`mcp`/`grantAtDoor`, and
    * for the same law: classifying a record needs `@zettel/collaboration`'s `classifyRecord`,
    * which this zero-dependency relay must not import. TYPE-ONLY here — the real implementation
@@ -338,6 +350,9 @@ const STAFF = `${WELL_KNOWN}/staff`;
  *  too, so this needs no reservation of its own. */
 const GRANT = `${RECORDS}/grant`;
 
+/** Where a client asks the lifecycle to revoke a seat's key (spec §3a). Under RECORDS, same reason. */
+const REVOKE = `${RECORDS}/revoke`;
+
 /** Where a client speaks MCP JSON-RPC. Under the handshake, same reason. */
 const MCP = `${WELL_KNOWN}/mcp`;
 
@@ -459,7 +474,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // Renamed on the way out: `build` (below) is already the name of this closure's own root
     // walker (see the `const build = (roots) => ...` a few lines down) -- a second `const build`
     // in the same scope would be a duplicate declaration, not a shadow.
-    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, staff: _staff, build: buildStamp,
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, revokeAtDoor: _revokeAtDoor, staff: _staff, build: buildStamp,
     startedAt, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
@@ -903,6 +918,44 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
             record: asked.record, seat: asked.seat, grantee: asked.grantee,
             ...(asked.key === undefined ? {} : { key: asked.key }),
           });
+          if (!result.ok) return sendJson(res, 403, JSON.stringify({ error: result.refusal }));
+          return sendJson(res, 200, result.receipt);
+        } catch (err) {
+          return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
+        }
+      }).catch((err: Error) => refuseBody(req, res, err));
+      return;
+    }
+
+    // THE REVOKE ROUTE: the grant route's mirror, glue only -- parse, hand to the injected door,
+    // translate. Same method-before-configuration ordering.
+    if (pathname === REVOKE) {
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({ error: `revoking is a POST to ${REVOKE}; ${req.method} is not answered here` }));
+      }
+      const revokeAtDoor = opts.revokeAtDoor;
+      if (revokeAtDoor === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server was started without a revoke door" }));
+      }
+      void readBody(req, 65536).then((body) => {
+        let asked: { record?: unknown; seat?: unknown; target?: unknown };
+        try { asked = JSON.parse(body) as typeof asked; }
+        catch {
+          return sendJson(res, 400, JSON.stringify({
+            error: "a revoke is a JSON object: {\"record\": …, \"seat\": …, \"target\": …}",
+          }));
+        }
+        if (typeof asked.record !== "string" || asked.record === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a revoke names the record: {\"record\": …}" }));
+        }
+        if (typeof asked.seat !== "string" || asked.seat === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a revoke names the revoking seat: {\"seat\": …}" }));
+        }
+        if (typeof asked.target !== "string" || asked.target === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a revoke names the seat being revoked: {\"target\": …}" }));
+        }
+        try {
+          const result = revokeAtDoor({ record: asked.record, seat: asked.seat, target: asked.target });
           if (!result.ok) return sendJson(res, 403, JSON.stringify({ error: result.refusal }));
           return sendJson(res, 200, result.receipt);
         } catch (err) {

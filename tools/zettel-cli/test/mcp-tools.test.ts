@@ -13,6 +13,7 @@ import { mentionedSeats, questionCardOf, readThreads, seatsInDoc, unansweredFor 
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
+import { birthAsPerson, writeAsPerson } from "./person-doors.ts";
 import {
   zettelTools, survivorReceipt, unsignedShareRefusal, alreadySharedElsewhereRefusal,
   SEAT_BEARING_TOOLS, EXCLUDED_SEAT_TOOLS,
@@ -1480,9 +1481,10 @@ test(
       stop = stopServe;
 
       // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
-      const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian", clear: true })) as
-        { name: string; custody: string };
-      assert.equal(birthReceipt.custody, "held");
+      // The person births through the app's own door (`birthAsPerson` IS `custody.birth`): the
+      // MCP door refuses a bare human seat since 2026-09-14.
+      const birthReceipt = birthAsPerson(heldRoot, keysRoot, "shared3", "julian", { clear: true });
+      assert.equal(birthReceipt.regime, "clear");
       recordDir = join(heldRoot, "shared3.zettel");
 
       assert.deepEqual(listBindings(syncRoot), [], "no binding exists yet -- the share below happens mid-run");
@@ -1588,6 +1590,7 @@ test(
 interface Host {
   readonly origin: string;
   readonly heldRoot: string;
+  readonly keysRoot: string;
   readonly stop: () => Promise<void>;
 }
 
@@ -1618,7 +1621,7 @@ const hostRoots = (label: string): HostRoots => {
         // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
         port: 0,
       });
-      return { origin, heldRoot, stop };
+      return { origin, heldRoot, keysRoot: join(base, "keys"), stop };
     },
   };
 };
@@ -1640,20 +1643,19 @@ test(
       hostA = await rootsA.open({});
 
       // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
-      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian", clear: true })) as
-        { name: string; custody: string };
-      assert.equal(createReceipt.custody, "held");
+      const createReceipt = birthAsPerson(hostA.heldRoot, hostA.keysRoot, "shared6", "julian", { clear: true });
+      assert.equal(createReceipt.regime, "clear");
 
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "shared6", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;
 
-      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "shared6", seat: "nik" })) as
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "shared6", seat: "cc/nik" })) as
         { blob: string; seat: string; note: string };
-      assert.equal(inviteReceipt.seat, "nik");
+      assert.equal(inviteReceipt.seat, "cc/nik");
       assert.equal(
         inviteReceipt.note,
-        "anyone holding this invite can claim the seat nik; send it over a channel you trust",
+        "anyone holding this invite can claim the seat cc/nik; send it over a channel you trust",
         "the verbatim possession sentence (spec §6), in the receipt",
       );
       const blob = inviteReceipt.blob;
@@ -1662,7 +1664,9 @@ test(
       await hostA.stop();
       hostA = null;
 
-      // Host B (nik) joins while A is asleep.
+      // Host B joins while A is asleep. The invitee is an AGENT on B (`cc/nik`): it writes
+      // through B's MCP door, which refuses a bare human seat; a person on B would post through
+      // the browser instead.
       let joinedDir = "";
       let onFetched: (() => void) | null = null;
       const fetched = new Promise<void>((resolve) => { onFetched = resolve; });
@@ -1677,21 +1681,21 @@ test(
         { name: string; custody: string; recordId: string; seat: string };
       assert.equal(joinReceipt.custody, "held");
       assert.equal(joinReceipt.recordId, recordId);
-      assert.equal(joinReceipt.seat, "nik");
+      assert.equal(joinReceipt.seat, "cc/nik");
       joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
       assert.ok(existsSync(join(joinedDir, "base.json")), "the record is readable at once");
 
       // B's write refuses -- A is asleep, nothing has countersigned -- with the VERBATIM pending
       // sentence (spec §6, Julian's binding amendment), never the generic no-key sentence.
       const refusal = await mcpToolRefused(
-        hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "nik" },
+        hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "cc/nik" },
       );
       assert.equal(refusal, PENDING_SENTENCE("julian"));
 
       // And the listing shows the same fact, structurally.
       const listedPending = JSON.parse(await mcpTool(hostB.origin, "zettel_list_records", {})) as
         { name: string; sync?: { pending: string[] } }[];
-      assert.deepEqual(listedPending.find((e) => e.name === joinReceipt.name)?.sync?.pending, ["nik"]);
+      assert.deepEqual(listedPending.find((e) => e.name === joinReceipt.name)?.sync?.pending, ["cc/nik"]);
 
       // A WAKES: restarting against the SAME roots (`rootsA`) picks the SAME held record and the
       // SAME sync binding back up -- the boot loop subscribes, syncs, and the countersign loop
@@ -1701,7 +1705,7 @@ test(
       await withTimeout(fetched, 60_000, "the grant never synced to B -- the countersign loop never fired, or never pushed");
 
       // B's write now lands for real.
-      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "nik" })) as
+      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "cc/nik" })) as
         { appended: string[] };
       assert.ok(appendReceipt.appended.length > 0);
 
@@ -1710,7 +1714,7 @@ test(
       assert.equal(cls.kind, "signed");
       if (cls.kind !== "signed") throw new Error("unreachable");
       assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
-      assert.ok((cls.authorized.get("nik") ?? []).length > 0, "nik is really authorized now");
+      assert.ok((cls.authorized.get("cc/nik") ?? []).length > 0, "nik is really authorized now");
 
       const listedGranted = JSON.parse(await mcpTool(hostB.origin, "zettel_list_records", {})) as
         { name: string; sync?: { pending: string[] } }[];
@@ -1720,7 +1724,7 @@ test(
       // second grant, no matter how many countersign rounds run afterward.
       hostC = await hostRoots("tools-invite-c-").open({});
       const joinReceiptC = JSON.parse(await mcpTool(hostC.origin, "zettel_join", { blob })) as { name: string; seat: string };
-      assert.equal(joinReceiptC.seat, "nik");
+      assert.equal(joinReceiptC.seat, "cc/nik");
 
       const manifest = await relayClient(relay.origin).manifest(recordId);
       assert.equal(manifest.status, 200);
@@ -1729,7 +1733,7 @@ test(
       for (const name of names) {
         const got = await relayClient(relay.origin).fetchTxn(recordId, name);
         const env = JSON.parse((got.body as { readonly json: string }).json) as { readonly grant?: { readonly seat?: string } };
-        if (env.grant?.seat === "nik") grantsForNik.push(name);
+        if (env.grant?.seat === "cc/nik") grantsForNik.push(name);
       }
       assert.equal(grantsForNik.length, 1, `exactly one grant for nik must ever land, found: ${JSON.stringify(grantsForNik)}`);
     } finally {
@@ -1842,11 +1846,12 @@ test(
       // countersign wraps every epoch the founder holds to it, so a sealed record's own C1 proof
       // is exactly as meaningful as the clear one used to be -- and additionally proves the
       // honest joiner's grant is a REAL wrap, not a local placeholder the joiner can never open.
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
+      birthAsPerson(hostA.heldRoot, hostA.keysRoot, "c1rec", "julian");
       // THE FOUNDER'S SENTINEL, written BEFORE the record is even shared -- `zettel_share` pushes
       // the full record synchronously, so it is already on the relay by the time B's join fetches
       // it, sealed under the founding epoch nik will be wrapped into below (task 11).
-      await mcpTool(hostA.origin, "zettel_append", { record: "c1rec", markdown: "hello from the founder", seat: "julian" });
+      await writeAsPerson(hostA.origin, "c1rec", join(hostA.heldRoot, "c1rec.zettel"), hostA.keysRoot, "julian",
+        (c) => c.append("hello from the founder", "test/c1", 0));
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;
@@ -1943,7 +1948,10 @@ test(
       hostA = await openFixWaveHost("tools-i1a-a-", {
         onSyncDone: (dir, report) => { if (dir === dirA) { lastPushed = report.pushed; watcher.onSyncDone(); } },
       });
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "julian" });
+      // An MCP write is the point of this scene, and MCP is the agent's door: the founder is an
+      // introduced agent seat (the MCP door refuses a bare human seat since 2026-09-14).
+      await mcpTool(hostA.origin, "zettel_introduce", { seat: "cc/founder", purpose: "founds the i1a fixture" });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "cc/founder", solo: true });
       dirA = join(hostA.heldRoot, "i1arec.zettel");
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "i1arec", relay: relay.origin })) as
         { recordId: string };
@@ -1952,7 +1960,7 @@ test(
       const before = await relayClient(relay.origin).manifest(recordId);
       const beforeNames = new Set((before.body as { readonly manifest: readonly { name: string }[] }).manifest.map((m) => m.name));
 
-      const appendReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_append", { record: "i1arec", markdown: "an MCP-only line", seat: "julian" })) as
+      const appendReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_append", { record: "i1arec", markdown: "an MCP-only line", seat: "cc/founder" })) as
         { appended: string[] };
       assert.ok(appendReceipt.appended.length > 0);
 
@@ -1991,9 +1999,9 @@ test(
       // test would otherwise just get lucky waiting past.
       hostA = await openFixWaveHost("tools-i1b-a-", { countersignPollMs: 50 });
       // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian", clear: true });
+      birthAsPerson(hostA.heldRoot, hostA.keysRoot, "i1brec", "julian", { clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i1brec", relay: relay.origin });
-      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i1brec", seat: "nik" })) as
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i1brec", seat: "cc/nik" })) as
         { blob: string };
       const blob = inviteReceipt.blob;
 
@@ -2007,10 +2015,10 @@ test(
       // notice B's join and countersign it is I1's independent timer.
       await watcherB.waitUntil(() => {
         const cls = classifyRecord(readDir(joinedDir).txns);
-        return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
+        return cls.kind === "signed" && (cls.authorized.get("cc/nik") ?? []).length > 0;
       }, 20_000, "the join was never countersigned -- the independent timer never fired, or never pushed");
 
-      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik writes for real", seat: "nik" })) as
+      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik writes for real", seat: "cc/nik" })) as
         { appended: string[] };
       assert.ok(appendReceipt.appended.length > 0);
     } finally {
@@ -2039,9 +2047,9 @@ test(
     try {
       hostA = await openFixWaveHost("tools-i3-a-");
       // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian", clear: true });
+      birthAsPerson(hostA.heldRoot, hostA.keysRoot, "i3rec", "julian", { clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i3rec", relay: relay.origin });
-      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i3rec", seat: "nik" })) as
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i3rec", seat: "cc/nik" })) as
         { blob: string };
       const blob = inviteReceipt.blob;
 
@@ -2056,7 +2064,7 @@ test(
 
       await watcherB.waitUntil(() => {
         const cls = classifyRecord(readDir(joinedDir).txns);
-        return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
+        return cls.kind === "signed" && (cls.authorized.get("cc/nik") ?? []).length > 0;
       }, 20_000, "the grant never landed");
 
       // SEVERAL MORE real sync rounds, each one exercising B's own `runCountersign` afresh (its
@@ -2066,7 +2074,7 @@ test(
       // sleep, and never a check that is trivially already true.
       for (let i = 0; i < 3; i++) {
         const before = syncCount;
-        const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: `nik's line ${i}`, seat: "nik" })) as
+        const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: `nik's line ${i}`, seat: "cc/nik" })) as
           { appended: string[] };
         assert.ok(appendReceipt.appended.length > 0);
         await watcherB.waitUntil(() => syncCount > before, 15_000, `sync round ${i} never completed`);
@@ -2074,9 +2082,11 @@ test(
 
       // `keyFor` mints a box (X25519) key beside the signing (Ed25519) key (Task 7), so B's own
       // seat now owns TWO files -- still only its own seat's files, never the founder's.
+      const keyFiles = (dir: string, prefix = ""): string[] => readdirSync(dir, { withFileTypes: true })
+        .flatMap((e) => e.isDirectory() ? keyFiles(join(dir, e.name), `${prefix}${e.name}/`) : [`${prefix}${e.name}`]);
       assert.deepEqual(
-        readdirSync(hostB.keysRoot).sort(),
-        ["nik.box.pem", "nik.pem"],
+        keyFiles(hostB.keysRoot).sort(),
+        ["cc/nik.box.pem", "cc/nik.pem"],
         "B's keystore holds ONLY its own seat's keys (signing + box)",
       );
       assert.ok(!existsSync(join(hostB.keysRoot, "julian.pem")), "no key was ever minted under the founder's name on B's host");

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
-import { zettelTools, strangerSeatRefusal, EXCLUDED_SEAT_TOOLS } from "../src/mcp-tools.ts";
+import { zettelTools, strangerSeatRefusal, humanSeatRefusal, EXCLUDED_SEAT_TOOLS } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir } from "../src/doc-io.ts";
 import { hasKeyFor, introduceSeat, introductionOf, keyFor, listIntroductions } from "../src/keystore.ts";
@@ -114,14 +114,21 @@ test("a never-met seat's append and grant are refused with the record untouched;
   assert.equal(readDir(dir).txns.length, before + 2, "grant + append landed");
 });
 
-test("a seat that already holds a key, a bare human seat, and a hired runner seat are never gated", async () => {
+test("a seat that already holds a key and a hired runner seat are never strangers; a bare human seat is refused as the person's, not as a stranger", async () => {
   const h = host(["archivist/claude"]);
   keyFor("cc/veteran", h.keysRoot); // met before this slice existed: no introduction sidecar, just a key
   await toolNamed(h.tools, "zettel_create_record").call({ name: "a", seat: "cc/veteran", clear: true }, h.ctx);
-  await toolNamed(h.tools, "zettel_create_record").call({ name: "b", seat: "julian", clear: true }, h.ctx);
   await toolNamed(h.tools, "zettel_create_record").call({ name: "c", seat: "archivist/claude", clear: true }, h.ctx);
-  assert.ok(existsSync(join(h.held, "a.zettel")) && existsSync(join(h.held, "b.zettel")) && existsSync(join(h.held, "c.zettel")));
+  assert.ok(existsSync(join(h.held, "a.zettel")) && existsSync(join(h.held, "c.zettel")));
   assert.equal(introductionOf("cc/veteran", h.keysRoot), null, "a key alone is enough; no sidecar is invented");
+  // The person's seat has a door of its own (the browser's routes); through MCP it is refused by
+  // the human rule -- never mistaken for a stranger, and nothing is born or minted.
+  await assert.rejects(
+    toolNamed(h.tools, "zettel_create_record").call({ name: "b", seat: "julian", clear: true }, h.ctx),
+    (err: Error) => { assert.equal(err.message, humanSeatRefusal("zettel_create_record", "julian")); return true; },
+  );
+  assert.equal(existsSync(join(h.held, "b.zettel")), false);
+  assert.equal(hasKeyFor("julian", h.keysRoot), false);
 });
 
 test("a host with no keystore, or one that opts out of meeting, gates nothing (every pre-existing fixture stands)", async () => {

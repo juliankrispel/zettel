@@ -38,6 +38,7 @@ test("bootstrap --repo writes the shared zettel agent instructions into AGENTS.m
   assert.doesNotMatch(agents, /agent\/session-7f3a/, "the random-suffix example taught the willy-nilly seat");
   assert.match(agents, /ask the person to confirm the name before your first write/);
   assert.match(agents, /Reuse the same seat in later sessions for the same purpose/);
+  assert.match(agents, /An agent never writes as the person: the person's seat belongs to the browser/);
   assert.match(agents, /refuses a second connection that claims the same seat/);
   assert.match(agents, /one model-facing lifecycle/);
   assert.match(agents, /Do not launch, restart, or monitor lifecycle processes from a document turn/);

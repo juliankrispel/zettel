@@ -367,20 +367,34 @@ export const strangerSeatRefusal = (tool: string, seat: string): string =>
   "propose namespace/purpose (cc/perf, cc/release-notes), confirm it with them, then " +
   "zettel_introduce it with one line on what you are for. Nothing was written.";
 
+// THE PERSON'S SEAT IS NOT AN MCP SEAT (2026-09-14). Guru Board was written by `cc/perf` through
+// `zettel_append` with `seat: julian`: all 88 transactions signed as the person, the agent never
+// having spoken, so it was unmentionable and every owed-work and liveness rule read the agent's
+// turns as the person's. The door had signed whatever seat was named as long as the keystore held
+// its key. Now a BARE human seat (no slash) is refused on every gated write tool, before any key
+// use or disk write. The browser keeps writing as the person through its own doors -- POST /txn
+// and the records routes -- which are not MCP tools, so this is a rule about WHICH DOOR, never
+// about the key. Sealing is untouched: the host still holds the person's key for the browser.
+export const humanSeatRefusal = (tool: string, seat: string): string =>
+  `${tool}: ${seat} is a person's seat. People write through the browser; an agent writes as ` +
+  "itself — use your own introduced seat (namespace/purpose), never the person's. Nothing was written.";
+
 /** What `zettelTools` needs to know to meet a seat: the keystore says who holds a key, and
  *  runners.json says who was hired -- a hired seat was named by the person at the hire. */
 export interface MeetSeats { readonly configDir?: string | null }
 
-// A seat is MET when it is a bare human seat (humans are never introduced), when the keystore
-// already holds its key (every seat working on this host before the gate existed keeps
-// working), or when runners.json hires it. Anyone else is a stranger, and the remedy is the
-// tool's own sentence. The check reads only; the key is minted by `zettel_introduce`, never here.
+// A seat is MET when the keystore already holds its key (every agent seat working on this host
+// before the gate existed keeps working) or when runners.json hires it. Anyone else is a
+// stranger, and the remedy is the tool's own sentence. A bare human seat is neither met nor a
+// stranger: it is refused outright (`humanSeatRefusal`), because the person has a door of their
+// own. The check reads only; the key is minted by `zettel_introduce`, never here.
 const withMetSeat = (tool: McpTool, keysRoot: string, meet: MeetSeats): McpTool => {
   if (!STRANGER_GATED_TOOLS.has(tool.name)) return tool;
   return {
     ...tool,
     call: async (args, ctx) => {
       const seat = args["seat"];
+      if (typeof seat === "string" && seat !== "" && !seat.includes("/")) throw new Error(humanSeatRefusal(tool.name, seat));
       if (typeof seat === "string" && seat.includes("/") && !hasKeyFor(seat, keysRoot)) {
         const runners = readRunnersChecked({ configDir: meet.configDir });
         const hired = runners.kind === "ok" && matchRunner(seat, runners.entries) !== null;
