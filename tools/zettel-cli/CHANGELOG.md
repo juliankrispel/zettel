@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.7 — 2026-09-14
+
+- Editing a link inside a list or todo item starts with its existing URL and applies changes
+  to the linked text. Mark-wrapper selections now resolve to the item instead of its container.
+
 ## 0.138.6 — 2026-09-14
 
 - Hovered link previews keep their Open and Edit controls stable when the desktop webview

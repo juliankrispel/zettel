@@ -3497,6 +3497,7 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await page.mouse.down();
     await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
     await page.mouse.up();
+    await expect(page.getByRole("textbox", { name: "Link URL", exact: true })).toHaveValue("https://example.test/before");
     await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("https://example.test/after");
     await page.getByRole("button", { name: "Apply link", exact: true }).click();
     await expect(page.locator('#editor a')).toHaveAttribute("href", "https://example.test/after");
@@ -3527,6 +3528,29 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(float).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+
+test("editing a todo link prefills its URL and preserves the task text", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-todo-link-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "Links to review.\n\n- [ ] [linked words](https://example.test/before) after.");
+    await zoomReady(page, session);
+    await settled(page);
+    const link = page.locator('#editor a').first();
+    await link.hover();
+    await page.getByRole("button", { name: "Edit link", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Link URL", exact: true });
+    await expect(input).toHaveValue("https://example.test/before");
+    await input.fill("https://example.test/after");
+    await page.getByRole("button", { name: "Apply link", exact: true }).click();
+    await expect(link).toHaveAttribute("href", "https://example.test/after");
+    await expect(link).toHaveText("linked words");
+    await expect(page.locator('#editor')).toContainText("after.");
+    await expect(page.locator('#editor input[type="checkbox"]')).toHaveCount(1);
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
