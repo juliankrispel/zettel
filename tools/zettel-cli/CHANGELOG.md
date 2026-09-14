@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.4 — 2026-09-14
+
+- A first append into a record that still holds only its empty founding headline fills that
+  headline instead of leaving an empty first row above the new text. Both append doors (markdown
+  and `--blocks`) do this; placed appends (`--before`/`--after`) and records with any content are
+  unchanged.
+
 ## 0.138.3 — 2026-09-14
 
 - Colophon previews record links on hover or when the caret is inside them. The popover

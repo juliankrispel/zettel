@@ -388,6 +388,31 @@ export interface InputBlockSpec {
   readonly lang?: string;
 }
 
+// THE FOUNDING HEADLINE IS THE TITLE SLOT, NOT A ROW ABOVE IT. A held record is born with one
+// empty `heading` marker (custody.ts, row 134) so the browser opens on its headline. An agent's
+// first write is a bare append, which lands at the body's end -- AFTER that heading -- so every
+// agent-authored record opened with an empty first row above its real title. When the body still
+// holds exactly that untouched founding heading (one live block, a `heading`, no live content),
+// a bare append takes its place: the marker is removed and the new blocks land at 0. Explicit
+// placement (`at`/`parent`) never comes here, and a record with any content is never touched.
+const founderHeadlinePlacement = (d: Doc): { readonly at: number; readonly deleteCount: number } | null => {
+  const end = bodyEndOffset(d);
+  let off = 0;
+  let heading: number | null = null;
+  for (const r of d.store.runs()) {
+    if (r.deleted === true) continue;
+    if (off >= end) break;
+    if (r.kind === "marker") {
+      if (heading !== null || r.markerType !== "heading") return null;
+      heading = off;
+    } else if (r.kind === "text") {
+      if (r.text.length > 0) return null;
+    } else return null;
+    off += r.kind === "text" ? r.text.length : 1;
+  }
+  return heading === null ? null : { at: heading, deleteCount: 1 };
+};
+
 // `buildAppendOps`'s sibling: same emitter, same single contiguous content run, same mark
 // accumulation -- it differs only in taking already-VALIDATED `InputBlockSpec`s (flat, each
 // carrying its own optional `parent`) instead of a nested `MdBlock[]` tree to walk. Vocabulary,
@@ -399,9 +424,10 @@ const buildBlocksOps = (
   agent: string,
   alloc: Allocator,
   blocks: readonly InputBlockSpec[],
-  opts: { readonly at?: number; readonly parent?: PositionId } = {},
+  opts: { readonly at?: number; readonly deleteCount?: number; readonly parent?: PositionId } = {},
 ): { ops: Op[] } => {
   const base = opts.at ?? bodyEndOffset(doc);
+  const deleteCount = opts.deleteCount ?? 0;
   const emitter = createRunEmitter(alloc, base);
   // Local label -> minted id, built incrementally as blocks are emitted. A block's `parent` may
   // name a label defined earlier in THIS write (resolved here) or a live handle from BEFORE this
@@ -419,7 +445,8 @@ const buildBlocksOps = (
     if (block.id !== undefined) labelIds.set(block.id, id);
   }
 
-  const splice = spliceAt(doc, base, 0, emitter.content);
+  const livenessId = deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+  const splice = spliceAt(doc, base, deleteCount, emitter.content, undefined, undefined, livenessId);
   const postDoc = apply(doc, tx({ origin: "append", agent }, splice));
   const markOps: Op[] = emitter.markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
   return { ops: [splice, ...markOps] };
@@ -887,11 +914,12 @@ export class Client {
           );
         }
       }
+      const headline = at === undefined && parent === undefined ? founderHeadlinePlacement(doc) : null;
       return {
         txn: tx(
           { origin: "append", agent: this.agent },
           ...buildAppendOps(doc, this.agent, alloc, blocks, {
-            ...(at === undefined ? {} : { at }),
+            ...(headline ?? (at === undefined ? {} : { at })),
             ...(parent === undefined ? {} : { parent }),
             ...(unwrapList ? { unwrapList: true } : {}),
           }).ops,
@@ -912,16 +940,19 @@ export class Client {
     door: string,
     time?: number,
   ): TxnFile {
-    return this.commit((doc, alloc) => ({
-      txn: tx(
-        { origin: "append", agent: this.agent },
-        ...buildBlocksOps(doc, this.agent, alloc, blocks, {
-          ...(at === undefined ? {} : { at }),
-          ...(parent === undefined ? {} : { parent }),
-        }).ops,
-      ),
-      extra: null,
-    }), door, time).file;
+    return this.commit((doc, alloc) => {
+      const headline = at === undefined && parent === undefined ? founderHeadlinePlacement(doc) : null;
+      return {
+        txn: tx(
+          { origin: "append", agent: this.agent },
+          ...buildBlocksOps(doc, this.agent, alloc, blocks, {
+            ...(headline ?? (at === undefined ? {} : { at })),
+            ...(parent === undefined ? {} : { parent }),
+          }).ops,
+        ),
+        extra: null,
+      };
+    }, door, time).file;
   }
 
   appendImage(src: string, alt: string, door: string, time?: number): TxnFile {
