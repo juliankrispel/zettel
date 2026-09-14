@@ -175,7 +175,7 @@ const notebookMinter = (heldRoot: string, configDir: string) => (seat: string): 
     return ensureNotebook({
       seat,
       owner: readGlobalSeat()?.seat ?? null,
-      custody: custodyHandlers(heldRoot, { keysRoot }),
+      custody: custodyHandlers(heldRoot, { keysRoot, humanSeat: () => readGlobalSeat()?.seat ?? null }),
       resolveDir: ctx.resolveDir,
       grant: (args) => grantAtDoor(ctx, keysRoot)(args),
     });

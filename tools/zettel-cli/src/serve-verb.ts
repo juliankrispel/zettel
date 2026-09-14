@@ -328,7 +328,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // that turns signing on for the real host: `zettel serve` births, MCP writes and `POST /txn`
   // writes to a signed record all sign with keys from the SAME root from here on.
   const keysRoot = opts.keysRoot ?? defaultKeysRoot(env);
-  const custody = custodyHandlers(heldRoot, { keysRoot });
+  // `humanSeat`: the SAME identity the browser writes as (`readGlobalSeat`, below) -- so a record
+  // an agent births through the MCP door admits the person at birth, and the page never says
+  // Degraded over a record they cannot write in.
+  const custody = custodyHandlers(heldRoot, { keysRoot, humanSeat: () => readGlobalSeat()?.seat ?? null });
   // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
   // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
   // `XDG_DATA_HOME` must resolve the same way everywhere this process reasons about a held
