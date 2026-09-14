@@ -2735,7 +2735,7 @@ test("renudge: SEAT_BEARING_TOOLS is exhaustive -- every real tool declaring a '
   // Sanity: today's two genuine exclusions are really the ones present, so a typo'd key in
   // EXCLUDED_SEAT_TOOLS (matching no real tool name) can't silently launder an unclassified tool
   // past the loop above.
-  assert.deepEqual(Object.keys(EXCLUDED_SEAT_TOOLS).sort(), ["zettel_create_record", "zettel_invite"]);
+  assert.deepEqual(Object.keys(EXCLUDED_SEAT_TOOLS).sort(), ["zettel_create_record", "zettel_introduce", "zettel_invite"]);
 });
 
 // ── Task 9: the regime is a birth flag, and a plaintext export says what it is (spec §0.5, §8.3) ─

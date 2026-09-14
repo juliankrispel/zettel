@@ -93,8 +93,8 @@ export const agentBrief = (opts: RecordToolsOptions & { readonly seat: string })
       : `Invite a Zettel agent session into ${qdir}.`,
     named
       ? `Hold that seat and wait for the next mention: ${watch}`
-      : `Choose the assigned seat for this exact session, or mint a fresh one under the agent's namespace such as agent/session-7f3a. Replace ${seat} with that seat and wait for the next mention: ${watch}`,
-    `Reuse an existing seat only when explicitly resuming that same session; a live seat cannot be claimed twice.`,
+      : `Choose the assigned seat for this exact session, or propose one as namespace/purpose — what the person would call you out loud, such as cc/release-notes, never a random suffix — and confirm it with them before your first write. Replace ${seat} with that seat and wait for the next mention: ${watch}`,
+    `Reuse the same seat in later sessions for the same purpose; a live seat cannot be claimed twice.`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
     `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${seat} answer --server ${qserver} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
     `A wake is the start of a turn: answer acknowledges the mention; it is not completion. If the mention assigns work, do that work in this session after answering and report progress and completion back on the same thread via answer/reply.`,

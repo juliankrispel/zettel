@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.140.0 — 2026-09-14
+
+- A seat is now something the host has to be introduced to. A namespaced seat this host has never
+  met — no key in its keystore, not hired in runners.json — is refused on its first MCP write, by
+  name, and told the remedy: propose `namespace/purpose` (what the person will call you), confirm
+  it with them, then `zettel_introduce` it. Bare human seats and every seat that already holds a
+  key are untouched.
+- New MCP tool `zettel_introduce { seat, purpose }`: mints the seat's key on purpose and records
+  one line saying what it is for, beside the key. Re-introducing updates the line.
+- `zettel staff` lists the seats this host has met but not hired, each with its purpose.
+- The agent instructions (AGENTS.md, `zettel bootstrap`, the invite brief) no longer teach a
+  random-suffix seat; they say to propose a name the person would use, confirm it, and reuse it
+  across sessions for the same purpose. The help example seat is `cc/thesis-reviewer`.
+
 ## 0.138.5 — 2026-09-14
 
 - Colophon popovers fade gently, ignore passing hovers, and allow more time to move between

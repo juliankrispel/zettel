@@ -30,8 +30,9 @@ describe("record tools", () => {
 
     expect(brief).toContain("zettel --agent AGENT-SEAT watch '/tmp/my rec.zettel' --server 'http://127.0.0.1:4321' --next --json");
     expect(brief).toContain("Choose the assigned seat for this exact session");
-    expect(brief).toContain("agent/session-7f3a");
-    expect(brief).toContain("Reuse an existing seat only when explicitly resuming that same session");
+    expect(brief).toContain("cc/release-notes");
+    expect(brief).toContain("confirm it with them before your first write");
+    expect(brief).toContain("Reuse the same seat in later sessions for the same purpose");
     expect(brief).toContain("Use the zettel CLI only");
     expect(brief).toContain("answer --server 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
     expect(brief).toContain("Use the file field from the wake JSON as WAKE-FILE");

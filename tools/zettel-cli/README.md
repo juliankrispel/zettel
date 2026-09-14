@@ -10,7 +10,7 @@ npx zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"
 npx zettel read thesis.zettel --markdown
 npx zettel edit thesis.zettel
 npx zettel watch thesis.zettel --server SERVER-ORIGIN --next --json
-npx zettel attend --agent agent/session-7f3a thesis.zettel --server SERVER-ORIGIN
+npx zettel attend --agent cc/thesis-reviewer thesis.zettel --server SERVER-ORIGIN
 ```
 
 `init` creates a record and asks your name once. `append` writes into it.
