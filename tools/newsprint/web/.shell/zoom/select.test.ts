@@ -10,7 +10,7 @@ import { mountSelectionFloat } from "./select.ts";
 
 registerCommentIsland();
 const cleanups: (() => void)[] = [];
-afterEach(() => { cleanups.splice(0).forEach((fn) => fn()); document.body.replaceChildren(); vi.restoreAllMocks(); });
+afterEach(() => { cleanups.splice(0).forEach((fn) => fn()); document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
 const setup = (prose = "old wording", announceSelection = true) => {
   const host = document.body.appendChild(document.createElement("div"));
   Object.defineProperty(host, "isContentEditable", { value: true });
@@ -182,12 +182,16 @@ test("the link chord works before the first selectionchange paints the toolbar",
 });
 
 test("hover previews a link without moving the caret, then edits the whole link", () => {
+  vi.useFakeTimers();
   const { host, editor, bar } = setup("linked words", false);
   editor.link("https://example.test/before");
   const link = host.querySelector("a")!;
   window.getSelection()!.collapse(link.parentNode!, 0);
   const before = editor.selectionOffsets();
+  vi.advanceTimersByTime(50); // Settle editor notifications before beginning the hover.
   link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  expect(bar.hidden).toBe(true);
+  vi.advanceTimersByTime(140);
   expect(bar.hidden).toBe(false);
   const target = bar.querySelector<HTMLAnchorElement>('[aria-label="Open link in new tab"]')!;
   expect(target.getAttribute("href")).toBe("https://example.test/before");
@@ -237,4 +241,27 @@ test("blocked link URLs have an edit action but no navigable preview target", ()
   expect(bar.querySelector('a')).toBeNull();
   bar.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!.click();
   expect(bar.querySelector<HTMLInputElement>('input')!.value).toBe("javascript:alert(1)");
+});
+
+test("passing over a link stays quiet, leaving allows recovery, and teardown cancels pending previews", () => {
+  vi.useFakeTimers();
+  const { host, editor, bar, float } = setup("linked words", false);
+  editor.link("https://example.test");
+  const link = host.querySelector("a")!;
+  window.getSelection()!.collapse(link.parentNode!, 0);
+  const over = () => link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  const out = () => link.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: host }));
+  over(); vi.advanceTimersByTime(80); out(); vi.advanceTimersByTime(400);
+  expect(bar.hidden).toBe(true);
+  over(); vi.advanceTimersByTime(140);
+  expect(bar.hidden).toBe(false);
+  out(); vi.advanceTimersByTime(300);
+  expect(bar.hidden).toBe(false);
+  bar.dispatchEvent(new MouseEvent("mouseenter")); vi.advanceTimersByTime(400);
+  expect(bar.hidden).toBe(false);
+  bar.dispatchEvent(new MouseEvent("mouseleave")); vi.advanceTimersByTime(360);
+  expect(bar.hidden).toBe(true);
+  expect(bar.inert).toBe(true);
+  over(); float.destroy(); vi.advanceTimersByTime(400);
+  expect(bar.isConnected).toBe(false);
 });

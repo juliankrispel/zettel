@@ -61,7 +61,7 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
   const sheet = page.createElement("div");
   sheet.className = "zoom-record-menu";
   sheet.setAttribute("role", "menu");
-  sheet.hidden = true;
+  sheet.hidden = true; sheet.inert = true;
 
   /** One act, named where it lives, with its key on it — GATE 8's rule, not this file's choice. */
   const itemFor = (id: ShortcutId): HTMLButtonElement => {
@@ -115,14 +115,14 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
 
   const close = (): boolean => {
     if (sheet.hidden) return false;
-    sheet.hidden = true;
+    sheet.hidden = true; sheet.inert = true;
     trigger.setAttribute("aria-expanded", "false");
     return true;
   };
 
   const open = (focus: HTMLButtonElement = archiveAct): void => {
     if (wrap.hidden) return;
-    sheet.hidden = false;
+    sheet.hidden = false; sheet.inert = false;
     trigger.setAttribute("aria-expanded", "true");
     focus.focus();
   };

@@ -3469,6 +3469,11 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await page.waitForTimeout(400);
     await expect(preview).toBeVisible();
     await page.mouse.move(2, 2);
+    const float = page.locator('.zoom-float');
+    await page.waitForFunction(() => (document.querySelector(".zoom-float") as HTMLElement).hidden);
+    // The dismissed surface is already inert, but remains painted long enough to fade.
+    expect(await float.evaluate(el => (el as HTMLElement).inert)).toBe(true);
+    expect(await float.evaluate(el => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0);
     await expect(preview).toBeHidden();
     await link.hover();
     const target = preview.getByRole("link", { name: "Open link in new tab" });
@@ -3506,6 +3511,11 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     await expect(preview).toBeVisible();
     await preview.getByRole("button", { name: "Edit link", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Link URL", exact: true })).toHaveValue("https://example.test/after");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await float.evaluate(el => getComputedStyle(el).transitionDuration.split(",").every(t => parseFloat(t) === 0))).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(float).toBeHidden();
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

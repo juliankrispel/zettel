@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.5 — 2026-09-14
+
+- Colophon popovers fade gently, ignore passing hovers, and allow more time to move between
+  links and their controls. Click and keyboard activation remain immediate; reduced motion
+  skips the fades. Dismissed controls stop accepting input as soon as they close.
+
 ## 0.138.4 — 2026-09-14
 
 - Link previews stay open while the pointer crosses the gap to Open or Edit, including

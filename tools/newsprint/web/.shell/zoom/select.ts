@@ -9,7 +9,7 @@ import { h, render } from "preact";
 import { bindToolbarShortcuts } from "../../shortcuts.ts";
 import { DOCUMENT_FEATURES } from "../../surfaces.ts";
 import { handleMarkdownKeydown, orderedList } from "../../input-rules-wiring.ts";
-import { FloatingToolbar, placeToolbar } from "../../floating-toolbar.tsx";
+import { FloatingToolbar, placeToolbar, LINK_HOVER_DELAY_MS, LINK_LEAVE_GRACE_MS } from "../../floating-toolbar.tsx";
 
 export interface SelectionFloat {
   /** True when the float was open and this call closed it. The Escape handshake reads this. */
@@ -63,7 +63,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
 
   const bar = page.createElement("div");
   bar.className = "zoom-float";
-  bar.hidden = true;
+  bar.hidden = true; bar.inert = true;
 
   page.body.append(bar);
 
@@ -73,6 +73,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   let activeLink: HTMLAnchorElement | null = null;
   let dismissedLink: HTMLAnchorElement | null = null;
   let linkHideTimer: number | undefined;
+  let linkShowTimer: number | undefined;
   let linkValue = "";
   let range: Range | null = null;
   // A CARET CAN SIT WHERE THE MODEL HAS NO BLOCK. `activeMarks` maps the DOM selection through
@@ -92,8 +93,9 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     && dismissed.endContainer === live.endContainer && dismissed.endOffset === live.endOffset;
 
   const hide = (): boolean => {
+    win.clearTimeout(linkShowTimer);
     if (bar.hidden) return false;
-    bar.hidden = true;
+    bar.hidden = true; bar.inert = true;
     bar.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
     win.clearTimeout(linkHideTimer);
     range = null;
@@ -215,7 +217,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       return;
     }
     range = live!.cloneRange();
-    bar.hidden = false;
+    bar.hidden = false; bar.inert = false;
     paint();
     const placement = placeToolbar(rect!, bar.getBoundingClientRect(), {
       width: win.innerWidth || 1024,
@@ -269,6 +271,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     return selection?.isCollapsed ? linkFrom(selection.anchorNode) : null;
   };
   const preview = (link: HTMLAnchorElement): void => {
+    win.clearTimeout(linkShowTimer);
     if (linkOpen || editorHost.hidden || editorHost.inert || !editorHost.isContentEditable || opts.editor()?.isComposing()) return;
     win.clearTimeout(linkHideTimer);
     activeLink = link;
@@ -283,14 +286,20 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     win.clearTimeout(linkHideTimer);
     linkHideTimer = win.setTimeout(() => {
       if (linkPreview && caretLink() !== activeLink && !bar.contains(page.activeElement)) hide();
-    }, 250);
+    }, LINK_LEAVE_GRACE_MS);
   };
   const onLinkOver = (event: MouseEvent): void => {
     if (event.buttons !== 0) return;
     const link = linkFrom(event.target);
-    if (link !== null) { dismissedLink = null; preview(link); }
+    if (link !== null) {
+      win.clearTimeout(linkHideTimer);
+      win.clearTimeout(linkShowTimer);
+      if (link === activeLink) return;
+      linkShowTimer = win.setTimeout(() => { dismissedLink = null; preview(link); }, LINK_HOVER_DELAY_MS);
+    }
   };
   const onLinkOut = (event: MouseEvent): void => {
+    win.clearTimeout(linkShowTimer);
     if (linkFrom(event.target) !== null && linkFrom(event.relatedTarget) !== activeLink) deferLinkHide();
   };
   const onLinkClick = (event: MouseEvent): void => {
@@ -346,6 +355,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     close: hide,
     isOpen: () => !bar.hidden,
     destroy: () => {
+      win.clearTimeout(linkShowTimer);
       win.clearTimeout(linkHideTimer);
       editorHost.removeEventListener("mouseover", onLinkOver);
       editorHost.removeEventListener("mouseout", onLinkOut);
