@@ -160,10 +160,10 @@ test("clicking a row picks it on mousedown, before the field loses its caret", (
   expect(pick).toHaveBeenCalledWith(0, "nik");
 });
 
-test("walk 7: menu chip uses first segment, title retains the complete seat", () => {
+test("walk 7: menu row prints the whole seat, and the title carries it too", () => {
   scene("@arch", ["archivist/claude"]);
   menu!.refresh();
   const name = anchor!.querySelector<HTMLElement>(".zoom-mention-name")!;
-  expect(name.textContent).toBe("@archivist");
+  expect(name.textContent).toBe("@archivist/claude");
   expect(name.title).toBe("archivist/claude");
 });

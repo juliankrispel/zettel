@@ -3138,13 +3138,13 @@ test("walk 7/8/16: computed chips, second-level Reply, sidebar breakpoint and ba
   const css = ["tokens.css", "document.css", "zoom.css"].map(file => readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
   await page.setContent(`<style>${css}</style><div id="zoom-frame"><main id="zoom-page"><div id="zoom-conversation">
     <div id="zoom-back"><button class="zoom-back">← esc</button></div>
-    <article class="zoom-turn"><div class="zoom-turn-body"><span class="mention">@archivist</span></div><button class="zoom-turn-reply">Reply</button></article>
-    <div class="zoom-composer-input"><span class="mention">@archivist</span></div>
-    <div class="zoom-mention-menu"><span class="zoom-mention-name">@archivist</span></div>
+    <article class="zoom-turn"><div class="zoom-turn-body"><span class="mention">@archivist/claude</span></div><button class="zoom-turn-reply">Reply</button></article>
+    <div class="zoom-composer-input"><span class="mention">@archivist/claude</span></div>
+    <div class="zoom-mention-menu"><span class="zoom-mention-name">@archivist/claude</span></div>
     </div></main></div>`);
   for (const selector of [".zoom-turn-body .mention", ".zoom-composer-input .mention", ".zoom-mention-name"]) {
     const chip = page.locator(selector);
-    await expect(chip).toHaveText("@archivist");
+    await expect(chip).toHaveText("@archivist/claude");
     await expect(chip).toHaveCSS("padding", "3px 5px");
     await expect(chip).toHaveCSS("border-radius", "3px");
     const wash = await chip.evaluate(el => getComputedStyle(el).backgroundColor);

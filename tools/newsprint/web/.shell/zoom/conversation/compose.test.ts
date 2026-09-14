@@ -4,7 +4,7 @@ import { buildRecordThread, buildReplyRich, readThreads } from "@zettel/marginal
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReplyBlock } from "@zettel/marginalia";
 import { replyBlocksToDoc } from "../../../reply-doc.ts";
-import { blocksFromDraft, composerOwed, draftIsEmpty } from "./compose.ts";
+import { blocksFromDraft, composerOwed, draftIsEmpty, linkableSeats, mentionVocabulary } from "./compose.ts";
 
 registerCommentIsland();
 
@@ -143,4 +143,28 @@ test("composerOwed is null for a thread that resolves to no row (unknown handle)
   current = apply(current, buildReplyRich(current, nik.agent, nik, opened.handle,
     [{ text: "@julian ping", spans: [] }]));
   expect(composerOwed(current, "julian", "999.bm9ib2R5", () => undefined)).toBeNull();
+});
+
+// ---- the vocabulary: written ∪ granted ∪ roster ∪ working, minus self (2026-09-14) ----------------
+//
+// The doors were widened on 2026-09-13 to link an `@token` against written ∪ granted ∪ roster
+// (row 141). This page's menu kept the three-way union WITHOUT grants, so a seat Julian had just
+// granted in "Guru Board" was unofferable until it spoke -- and a typed `@cc/perf` landed as prose.
+// The menu must never offer what send refuses, and must offer what the door accepts.
+
+test("mentionVocabulary offers a granted seat that has never written and is not connected", () => {
+  const seats = mentionVocabulary({ roster: [], working: [], authors: ["julian"], granted: ["cc/perf"], self: "julian" });
+  expect(seats.map((s) => s.seat)).toEqual(["cc/perf"]);
+  expect(seats[0]!.present, "granted is not the same as here").toBe(false);
+});
+
+test("mentionVocabulary never offers self, even when self is granted and connected", () => {
+  const seats = mentionVocabulary({ roster: ["julian"], working: [], authors: [], granted: ["julian", "nik"], self: "julian" });
+  expect(seats.map((s) => s.seat)).toEqual(["nik"]);
+});
+
+test("linkableSeats is the union the doors use, so a typed @granted-seat links at send", () => {
+  const [block] = blocksFromDraft(draftOf({ text: "over to @cc/perf now", marks: [] }), linkableSeats(["julian"], ["cc/perf"]));
+  expect(block!.text).toBe("over to  now");
+  expect(block!.objects).toEqual([{ offset: 8, seat: "cc/perf" }]);
 });

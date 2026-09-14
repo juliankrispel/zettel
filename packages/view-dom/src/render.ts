@@ -593,7 +593,10 @@ export const captureInline = (
       chip.contentEditable = "false";
       chip.dataset["seat"] = inl.props["seat"];
       chip.title = inl.props["seat"];
-      chip.textContent = `@${inl.props["seat"].split("/")[0]}`;
+      // THE WHOLE SEAT, NOT ITS NAMESPACE. Printing the first segment made `cc/perf` read as `@cc`
+      // -- "the /perf seems to get stripped" (2026-09-14) -- though the object held the full seat.
+      // Under this repo's agent-first grammar the first segment is the least informative part.
+      chip.textContent = `@${inl.props["seat"]}`;
       el.append(chip);
       inlines.push({ node: chip, len: 1 });
       anyText = true; lastText = "";

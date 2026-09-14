@@ -136,7 +136,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       if (entry.present) disc.dataset["present"] = "";
       const name = row.appendChild(doc.createElement("span"));
       name.className = "zoom-mention-name";
-      name.textContent = `@${entry.seat.split("/")[0]}`;
+      name.textContent = `@${entry.seat}`; // the whole seat: `@cc` for `cc/perf` read as stripped
       name.title = entry.seat;
       // `mousedown`, NOT `click`. A click fires after the field has already lost focus to this
       // button, and the caret -- which `pick` needs to splice against -- is gone by then.

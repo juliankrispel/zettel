@@ -107,6 +107,8 @@ export interface ZoomPageOptions {
 export interface ZoomPage {
   readonly mount: CreateEditorMount;
   setPresence(seats: readonly PresenceSeat[]): void;
+  /** The seats the open record has GRANTED (2026-09-14): the `@` menu's third half, from `/doc`. */
+  setGranted(seats: readonly string[]): void;
   /**
    * WIDENED FOR THE CONVERSATION LEVEL (Task 4). `bootShell`'s `onRecordMounted` hands back both
    * the record name and its `Client`; `main.ts` needs the client to build the `doc`/`files`
@@ -346,6 +348,7 @@ export const withZoomPage = (
   });
 
   let present: readonly PresenceSeat[] = [];
+  let granted: readonly string[] = [];
   let name = "";
   let editor: Editor | null = null;
   let host: HTMLElement | null = null;
@@ -424,6 +427,9 @@ export const withZoomPage = (
     composer?.setPresent(
       present.filter((seat) => seat.connected !== false).map((seat) => seat.agent),
       present.filter((seat) => seat.workingThread !== undefined).map((seat) => seat.agent),
+      // The fourth half (2026-09-14): what the record has GRANTED, so a seat may be addressed before
+      // it has spoken -- `/doc` says it, `boot.ts` relays it, the composer merges it with the rest.
+      granted,
     );
     composer?.setThread(composerTarget);
     // AFTER the composer, and reading the SAME doc and the same time lookup: the two halves of the
@@ -572,6 +578,7 @@ export const withZoomPage = (
   return {
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
+    setGranted: (seats) => { granted = seats; repaint(); },
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
     closed: () => { decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },

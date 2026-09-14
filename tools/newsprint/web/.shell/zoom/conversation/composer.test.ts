@@ -579,7 +579,7 @@ test("walk 7: completed draft mention is a chip, keeps its full seat through sen
   composer.insertText("@archivist/claude ");
   const chip = fieldIn().querySelector<HTMLElement>(".mention")!;
   expect(chip).not.toBeNull();
-  expect(chip.textContent).toBe("@archivist");
+  expect(chip.textContent).toBe("@archivist/claude");
   expect(chip.title).toBe("archivist/claude");
   expect(chip.contentEditable).toBe("false");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
@@ -594,7 +594,7 @@ test("walk 7: two chips preserve surrounding text, undo, redo and draft restore"
   composer.setPresent(["archivist/claude", "nik/phone"], []);
   composer.insertText("Hello @archivist/claude ");
   composer.insertText("and @nik/phone ");
-  expect([...fieldIn().querySelectorAll(".mention")].map(el => el.textContent)).toEqual(["@archivist", "@nik"]);
+  expect([...fieldIn().querySelectorAll(".mention")].map(el => el.textContent)).toEqual(["@archivist/claude", "@nik/phone"]);
   const editor = surfaceAt(fieldIn())!.editor()!;
   editor.undo();
   fieldIn().dispatchEvent(new KeyboardEvent("keyup", { key: "z", metaKey: true, bubbles: true }));
@@ -604,7 +604,7 @@ test("walk 7: two chips preserve surrounding text, undo, redo and draft restore"
   expect(fieldIn().querySelectorAll(".mention")).toHaveLength(2);
   composer.setThread(null);
   composer.setThread(at(thread));
-  expect(shownText()).toBe("Hello @archivist and @nik ");
+  expect(shownText()).toBe("Hello @archivist/claude and @nik/phone ");
   expect([...fieldIn().querySelectorAll<HTMLElement>(".mention")].map(el => el.dataset["seat"]))
     .toEqual(["archivist/claude", "nik/phone"]);
 });
@@ -637,4 +637,21 @@ test("Send is clickable, refuses empty drafts, and returns focus after sending",
   expect(shownText()).toBe("");
   expect(send.disabled).toBe(true);
   expect(document.activeElement).toBe(fieldIn());
+});
+
+// A GRANTED SEAT IS MENTIONABLE BEFORE IT SPEAKS (2026-09-14). `setPresent`'s third half is what
+// the record has granted; a typed token for such a seat becomes a chip and keeps its full seat
+// through sending, exactly like a roster seat does.
+test("a granted-but-silent seat completes to a chip and reaches the record as a mention", () => {
+  const { composer, thread, dispatch, getDoc } = setup();
+  composer.setThread(at(thread));
+  composer.setPresent([], [], ["cc/perf"]);
+  composer.insertText("@cc/perf ");
+  const chip = fieldIn().querySelector<HTMLElement>(".mention")!;
+  expect(chip, "the token was lifted into a chip").not.toBeNull();
+  expect(chip.textContent, "the chip prints the whole seat, not its namespace").toBe("@cc/perf");
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const saved = apply(getDoc(), tx({ origin: "test", agent: "julian" }, ...dispatch.mock.calls[0]![0] as Op[]));
+  expect(readThreads(saved).find(t => t.handle === thread)!.replies.at(-1)!.blocks[0]!.objects![0]!.seat).toBe("cc/perf");
 });

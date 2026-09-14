@@ -190,7 +190,9 @@ const buildTurn = (
     for (const chip of body.querySelectorAll<HTMLElement>(".mention")) {
       chip.style.removeProperty("color");
       chip.title = chip.dataset["seat"] ?? "";
-      chip.textContent = `@${displayFormOf(chip.title)}`;
+      // A MENTION prints the whole seat (2026-09-14); `displayFormOf` stays the rule for AUTHOR
+      // names only (spec §5). `@cc` for `cc/perf` read as the seat being stripped.
+      chip.textContent = `@${chip.title}`;
     }
   }
   article.append(body);
