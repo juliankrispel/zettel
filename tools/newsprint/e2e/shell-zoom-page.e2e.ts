@@ -3458,6 +3458,8 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     append(session, "Before [linked words](https://example.test/before) after.");
     await zoomReady(page, session);
     await settled(page);
+    await selectPhrase(page, "after.");
+    await page.keyboard.press("ArrowRight");
     const link = page.locator('#editor a').first();
     await link.hover();
     const preview = page.getByRole("group", { name: "Link preview", exact: true });
@@ -3479,13 +3481,22 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     const target = preview.getByRole("link", { name: "Open link in new tab" });
     await expect(target).toHaveAttribute("href", "https://example.test/before");
     await page.context().route("https://example.test/**", route => route.fulfill({ body: "Link destination" }));
-    const popupPromise = page.waitForEvent("popup");
-    await target.click();
+    const popupPromise = page.waitForEvent("popup", { timeout: 10_000 });
+    const targetBox = (await target.boundingBox())!;
+    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 40 });
+    await page.mouse.down();
+    // WKWebView can deliver selectionchange between press and release with the caret elsewhere.
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    expect(await float.evaluate(el => (el as HTMLElement).hidden)).toBe(false);
+    await page.mouse.up();
     const popup = await popupPromise;
     await expect(popup).toHaveURL("https://example.test/before");
     await popup.close();
     await link.hover();
-    await preview.getByRole("button", { name: "Edit link", exact: true }).click();
+    await preview.getByRole("button", { name: "Edit link", exact: true }).hover();
+    await page.mouse.down();
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    await page.mouse.up();
     await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("https://example.test/after");
     await page.getByRole("button", { name: "Apply link", exact: true }).click();
     await expect(page.locator('#editor a')).toHaveAttribute("href", "https://example.test/after");
