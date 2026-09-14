@@ -159,3 +159,31 @@ test("Backspace preserves the first empty paragraph instead of letting WebKit re
   for (let i = 0; i < 4; i++) expect(fireBackspaceKey().defaultPrevented).toBe(true);
   expect(root.querySelector("p")).toBe(paragraph);
 });
+
+// THE CLASS, NOT THE CELL. 0.137.3 guarded the lone empty PARAGRAPH and the report came back
+// twice more, because a Colophon record begins with a headline: clear it and the last block left
+// is an empty <h1>, which the type check let through. WebKit then removes the element without
+// firing `beforeinput` and the document has no block the model owns.
+//
+// jsdom performs no delete, so this asserts the REFUSAL (defaultPrevented) rather than the
+// survival of the element — that is what stops the browser acting. The gesture itself is gated in
+// a real WebKit at tools/newsprint/e2e/zero-block.e2e.ts.
+test.each([
+  ["heading", "heading"],
+  ["quote", "blockquote"],
+  ["code", "code-block"],
+] as const)("Backspace is refused on a lone empty %s, not only on a paragraph", (_name, markerType) => {
+  const initial = doc(marker(pid("only", 0), markerType));
+  handle = mount(root, initial);
+  const block = root.firstElementChild as HTMLElement;
+  placeCaretAtStart(block);
+  expect(fireBackspaceKey().defaultPrevented).toBe(true);
+  expect(root.firstElementChild).toBe(block);
+});
+
+// A first-position list item is the ONE cell WebKit reports faithfully, and its Backspace is a
+// real structural act (outdent), so the guard excludes it deliberately. That exclusion is NOT
+// gated here: a list fixture must be built through the real toggleList/Enter/Tab gestures to be
+// MARK-parented (see mount.backspace.test.ts's header, and the list Criticals that taught it), and
+// a hand-built one tests a shape the editor never produces. The behaviour is already covered by
+// mount.backspace.test.ts and mount.outdent-children.test.ts, which build it properly.
