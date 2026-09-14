@@ -432,3 +432,25 @@ test("a host that supplies no notebook function at all is the old behaviour, min
   createAgentSupervisor({ stateDir, spawn: sp.spawn }).summon(runner(), wake());
   assert.doesNotMatch(sp.calls[0]!.args.at(-1)!, /notebook/i);
 });
+
+// ---- the runner's own env: the account it answers from (2026-09-14) --------------------------
+
+test("a runner's env block reaches the child, and the host's wake facts still win over it", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-"));
+  const sp = recorder();
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => 0, id: () => "run-env" });
+  supervisor.summon(runner({ env: { CLAUDE_CONFIG_DIR: "/Users/someone/.claude-work", ZETTEL_SEAT: "impostor" } }), wake());
+  assert.equal(sp.calls.length, 1);
+  const env = sp.calls[0]!.opts.env;
+  assert.equal(env.CLAUDE_CONFIG_DIR, "/Users/someone/.claude-work", "the account travels to the child");
+  assert.equal(env.ZETTEL_SEAT, "cc/foo", "a runner env cannot rename the seat the host summoned");
+  assert.equal(env.PATH, process.env.PATH, "the host's own environment is still the base");
+});
+
+test("a runner without an env block spawns exactly as before", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-"));
+  const sp = recorder();
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => 0, id: () => "run-noenv" });
+  supervisor.summon(runner(), wake());
+  assert.equal("CLAUDE_CONFIG_DIR" in sp.calls[0]!.opts.env, "CLAUDE_CONFIG_DIR" in process.env);
+});

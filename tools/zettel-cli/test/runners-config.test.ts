@@ -102,3 +102,31 @@ test("matchRunner: no exact match returns null", () => {
   const runner = entry() as unknown as RunnerEntry;
   assert.equal(matchRunner("nik/bot", [runner]), null);
 });
+
+// ---- env: the account a runner answers from (2026-09-14) -----------------------------------
+
+test("readRunnersChecked: an env block of strings is retained, verbatim", () => {
+  const r = readRunnersChecked({ configDir: write([entry({ env: { CLAUDE_CONFIG_DIR: "/Users/someone/.claude-work" } })]) });
+  assert.equal(r.kind, "ok", r.kind === "unreadable" ? r.reason : "");
+  if (r.kind !== "ok") return;
+  assert.deepEqual(r.entries[0]!.env, { CLAUDE_CONFIG_DIR: "/Users/someone/.claude-work" });
+});
+
+test("readRunnersChecked: an entry without env carries no env key, byte-identical to before", () => {
+  const r = readRunnersChecked({ configDir: write([entry()]) });
+  assert.equal(r.kind, "ok");
+  if (r.kind !== "ok") return;
+  assert.equal("env" in r.entries[0]!, false);
+});
+
+test("readRunnersChecked: an env whose values are not all strings refuses the whole file, naming the path", () => {
+  const dir = write([entry({ env: { CLAUDE_CONFIG_DIR: 42 } })]);
+  const r = readRunnersChecked({ configDir: dir });
+  assert.equal(r.kind, "unreadable");
+  assert.match(r.kind === "unreadable" ? r.reason : "", /invalid runner entry/);
+  assert.match(r.kind === "unreadable" ? r.reason : "", new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const arr = readRunnersChecked({ configDir: write([entry({ env: ["CLAUDE_CONFIG_DIR=/x"] })]) });
+  assert.equal(arr.kind, "unreadable", "an array is not a map");
+  const empty = readRunnersChecked({ configDir: write([entry({ env: { "": "/x" } })]) });
+  assert.equal(empty.kind, "unreadable", "an empty variable name is not a variable");
+});

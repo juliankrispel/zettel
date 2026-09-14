@@ -11,6 +11,8 @@ export interface SupervisorRunner {
   readonly resumeArgv?: readonly string[];
   readonly timeoutMs: number;
   readonly resumeWithinMs: number;
+  /** The runner's own variables (its account, see runners-config.ts `env`); never above the wake facts. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface AgentWake {
@@ -241,8 +243,11 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
         cwd: job.wake.dir,
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
+        // Host environment, then the runner's own block (its account), then the wake facts LAST so
+        // a runner env can never rename the seat or the record it was summoned for.
         env: {
           ...process.env,
+          ...(job.runner.env ?? {}),
           ZETTEL_RECORDID: job.wake.recordId ?? "",
           ZETTEL_RECORD: job.wake.record,
           ZETTEL_SEAT: job.runner.seat,

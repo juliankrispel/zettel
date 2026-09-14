@@ -24,7 +24,7 @@
 // host-specific paths substituted. When that entry and this template disagree, the entry is right
 // and this file is the bug.
 
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { normalizeSeat } from "@zettel/collaboration";
@@ -167,6 +167,73 @@ const claudeArgv = (
   ...tail,
 ];
 
+// ---- accounts: which Claude the staff signs in as ----------------------------------------------
+//
+// A person can run more than one Claude account on one Mac, one config directory each, selected
+// with `CLAUDE_CONFIG_DIR` (Julian's `claude-work` for his other organisation is exactly this). A
+// hired staff used to inherit the host's environment and so always answered from the default
+// account. The account is a fact ABOUT the entry, carried as one variable in its `env` block; the
+// argv is untouched, because "the sheet never edits argv" is row 115's sentence and an account is
+// not a command line.
+
+/** One Claude account on this machine: a config directory and what to call it. */
+export interface Account {
+  /** "default" for the one `claude` runs as with nothing set; otherwise the `~/.claude-<label>` suffix. */
+  readonly label: string;
+  readonly dir: string;
+  /** The account a bare `claude` would use here — a hire into it writes no env block at all. */
+  readonly default: boolean;
+}
+
+/**
+ * THE MARKER IS `.claude.json`, Claude Code's own state file, which every config directory that has
+ * ever run gains on first launch and which no person creates by hand. `settings.json` was the
+ * other candidate and was rejected: it is a file people write, so a directory holding one is a
+ * directory someone prepared, not one Claude has signed in from. Never read; only its presence.
+ */
+const ACCOUNT_MARKER = ".claude.json";
+
+const isAccountDir = (dir: string): boolean => {
+  try { return statSync(dir).isDirectory() && existsSync(join(dir, ACCOUNT_MARKER)); }
+  catch { return false; }
+};
+
+/**
+ * Every Claude account on this machine, the default first.
+ *
+ * The default is what a bare `claude` uses: `$CLAUDE_CONFIG_DIR` when set (absolute), else
+ * `~/.claude`. It is listed whether or not it exists yet, so a fresh Mac still has one thing to
+ * pick. Then every `~/.claude-<label>` sibling that is a real account directory (marker above),
+ * labelled by its suffix — and `~/.claude` itself, labelled "claude", when the default has been
+ * pointed elsewhere. Pure over `home` and `env` so the negative cases are testable on a machine
+ * that has accounts.
+ */
+export const discoverAccounts = (
+  home: string = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): readonly Account[] => {
+  const configured = env["CLAUDE_CONFIG_DIR"];
+  const defaultDir = configured !== undefined && configured !== "" && isAbsolute(configured) ? configured : join(home, ".claude");
+  const accounts: Account[] = [{ label: "default", dir: defaultDir, default: true }];
+  let names: string[] = [];
+  try { names = readdirSync(home); } catch { return accounts; }
+  for (const name of names.sort()) {
+    const dir = join(home, name);
+    if (dir === defaultDir || !isAccountDir(dir)) continue;
+    if (name === ".claude") accounts.push({ label: "claude", dir, default: false });
+    else if (name.startsWith(".claude-") && name.length > ".claude-".length) {
+      accounts.push({ label: name.slice(".claude-".length), dir, default: false });
+    }
+  }
+  return accounts;
+};
+
+/** The account a person named — by label, or by its absolute directory — or the default when they named none. */
+export const accountNamed = (named: string | undefined, accounts: readonly Account[]): Account | null => {
+  if (named === undefined || named === "") return accounts.find((a) => a.default) ?? null;
+  return accounts.find((a) => a.label === named || a.dir === named) ?? null;
+};
+
 export interface HireComposeInput {
   /** The seat, already derived and normalized. */
   readonly seat: string;
@@ -178,6 +245,8 @@ export interface HireComposeInput {
   readonly configDir: string;
   readonly timeoutMs?: number;
   readonly resumeWithinMs?: number;
+  /** Which Claude account the staff answers from. Absent or default: no env block is written. */
+  readonly account?: Account;
 }
 
 export type ComposeResult =
@@ -199,6 +268,10 @@ export const composeEntry = (input: HireComposeInput): ComposeResult => {
   if (!isAbsolute(input.heldRoot)) {
     return { kind: "refused", reason: `the held root must be absolute, not ${JSON.stringify(input.heldRoot)}` };
   }
+  const account = input.account !== undefined && !input.account.default ? input.account : undefined;
+  if (account !== undefined && !isAbsolute(account.dir)) {
+    return { kind: "refused", reason: `the account directory must be absolute, not ${JSON.stringify(account.dir)}` };
+  }
   return {
     kind: "ok",
     entry: {
@@ -211,6 +284,8 @@ export const composeEntry = (input: HireComposeInput): ComposeResult => {
       // "declares", never "has" (row 114's correction): this label confines nothing. The argv
       // above is the boundary, and the held root is the only directory it opens.
       machine: { repos: [input.heldRoot], egress: "none" },
+      // The account rides as ONE variable, never as an argv edit (see the accounts section above).
+      ...(account === undefined ? {} : { env: { CLAUDE_CONFIG_DIR: account.dir } }),
     },
   };
 };

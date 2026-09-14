@@ -123,10 +123,14 @@ export const desktopRename = (win: Window): (() => void) | null => {
  * line a hired staff runs is composed by the CLI from a fixed template and is never passed in
  * from here. Naming a colleague is not naming an executable.
  */
-export const desktopHire = (win: Window): ((name: string, runner: string) => void) | null => {
+export const desktopHire = (win: Window): ((name: string, runner: string, account?: string) => void) | null => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return null;
   const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => unknown } } }).__TAURI__;
   const invoke = bridge?.core?.invoke;
   if (typeof invoke !== "function") return null;
-  return (name: string, runner: string) => { void invoke.call(bridge!.core, "request_hire", { name, runner }); };
+  // The account is a LABEL the CLI resolves (`--account`), and it is omitted rather than sent
+  // empty so a host that predates accounts sees exactly the asking it always saw.
+  return (name: string, runner: string, account?: string) => {
+    void invoke.call(bridge!.core, "request_hire", { name, runner, ...(account === undefined ? {} : { account }) });
+  };
 };

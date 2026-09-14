@@ -22,6 +22,14 @@ export interface RunnerEntry {
     readonly repos: readonly string[];
     readonly egress: "none" | "internet";
   };
+  /**
+   * Variables set for the runner on top of the host's own environment (2026-09-14). This is how a
+   * staff answers from a particular ACCOUNT: `CLAUDE_CONFIG_DIR` names the Claude config directory
+   * it signs in from. The argv stays the enforcement boundary and is never edited by this block;
+   * the supervisor spreads it after `process.env` and BEFORE the `ZETTEL_*` wake facts, so a
+   * runner env can never rename the seat or the record it was summoned for.
+   */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export type RunnersRead =
@@ -39,12 +47,23 @@ const parseArgv = (value: unknown, tokens: readonly string[]): readonly string[]
   return args;
 };
 
+const parseEnv = (value: unknown): Readonly<Record<string, string>> | null | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (key === "" || key.includes("=") || key.includes("\0") || typeof val !== "string" || val.includes("\0")) return null;
+    out[key] = val;
+  }
+  return out;
+};
+
 const parseEntry = (item: unknown): RunnerEntry | null => {
   if (item === null || typeof item !== "object" || Array.isArray(item)) return null;
   const row = item as Record<string, unknown>;
   const {
     seat, argv, sessionIdField = "session_id", resumeArgv,
-    timeoutMs, resumeWithinMs = DEFAULT_RESUME_WITHIN_MS, machine,
+    timeoutMs, resumeWithinMs = DEFAULT_RESUME_WITHIN_MS, machine, env,
   } = row;
   if (typeof seat !== "string" || !isMintableSeat(seat)) return null;
   const args = parseArgv(argv, ["{prompt}"]);
@@ -58,10 +77,13 @@ const parseEntry = (item: unknown): RunnerEntry | null => {
   const policy = machine as Record<string, unknown>;
   if (!Array.isArray(policy.repos) || !policy.repos.every((p) => typeof p === "string" && isAbsolute(p))) return null;
   if (policy.egress !== "none" && policy.egress !== "internet") return null;
+  const runnerEnv = parseEnv(env);
+  if (runnerEnv === null) return null;
   return {
     seat, argv: args, sessionIdField, ...(resumeArgs === undefined ? {} : { resumeArgv: resumeArgs }),
     timeoutMs, resumeWithinMs,
     machine: { repos: policy.repos as string[], egress: policy.egress },
+    ...(runnerEnv === undefined ? {} : { env: runnerEnv }),
   };
 };
 

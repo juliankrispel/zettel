@@ -4,13 +4,13 @@
 // per-field test would pass while the entry this door writes is unusable.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRunnersChecked, runnersPath } from "../src/runners-config.ts";
 import {
   ALLOWED_TOOLS, DEFAULT_TIMEOUT_MS, MCP_CONFIG_NAME, RUNNERS, composeEntry, detectRunners,
-  findRunner, mcpConfigFor, runnerFacts, searchDirs, seatFor,
+  accountNamed, discoverAccounts, findRunner, mcpConfigFor, runnerFacts, searchDirs, seatFor,
 } from "../src/staff-hire.ts";
 
 const HELD = "/Users/someone/.local/share/zettel/held";
@@ -163,4 +163,78 @@ test("the search path covers where these tools install, not only PATH", () => {
 
 test("a relative PATH entry is never searched", () => {
   assert.ok(!searchDirs({ PATH: ".:relative/bin" }, "/Users/someone").some((d) => !d.startsWith("/")));
+});
+
+// ---- the account a staff answers from (2026-09-14) --------------------------------------------
+//
+// Julian runs a second Claude account for another organisation through `CLAUDE_CONFIG_DIR`. A
+// hired staff used to inherit the host's environment and so always answered from the default
+// account. The account is an ENV block on the entry; the argv is untouched, because "the sheet
+// never edits argv" is row 115's sentence and an account is not a command line.
+
+test("composeEntry with a non-default account carries CLAUDE_CONFIG_DIR and leaves the argv alone", () => {
+  const plain = composed();
+  const work = composed({ account: { label: "work", dir: "/Users/someone/.claude-work", default: false } });
+  assert.deepEqual(work.env, { CLAUDE_CONFIG_DIR: "/Users/someone/.claude-work" });
+  assert.deepEqual(work.argv, plain.argv, "the account never edits argv");
+  assert.deepEqual(work.resumeArgv, plain.resumeArgv);
+  const read = roundTrip(work);
+  assert.equal(read.kind, "ok", read.kind === "unreadable" ? read.reason : "");
+  assert.deepEqual(read.kind === "ok" ? read.entries[0] : null, work, "the env block survives the only reader it has");
+});
+
+test("composeEntry with the default account writes no env block at all", () => {
+  const entry = composed({ account: { label: "default", dir: "/Users/someone/.claude", default: true } });
+  assert.equal("env" in entry, false);
+  assert.deepEqual(entry, composed());
+});
+
+test("composeEntry refuses a relative account directory rather than writing it", () => {
+  const result = composeEntry({
+    seat: "archivist/claude", binary: BIN, heldRoot: HELD, configDir: "/cfg",
+    account: { label: "work", dir: ".claude-work", default: false },
+  });
+  assert.equal(result.kind, "refused");
+  assert.match(result.kind === "refused" ? result.reason : "", /account directory must be absolute/);
+});
+
+test("discoverAccounts lists the default first, then every ~/.claude-* directory that is a Claude config dir", () => {
+  const home = mkdtempSync(join(tmpdir(), "staff-accounts-home-"));
+  for (const dir of [".claude", ".claude-work", ".claude-empty"]) mkdirSync(join(home, dir));
+  writeFileSync(join(home, ".claude", ".claude.json"), "{}");
+  writeFileSync(join(home, ".claude-work", ".claude.json"), "{}");
+  // `.claude-empty` has no marker: a directory that merely starts with the name is not an account.
+  writeFileSync(join(home, ".claude-notes.txt"), "not a directory");
+  const accounts = discoverAccounts(home, {});
+  assert.deepEqual(accounts, [
+    { label: "default", dir: join(home, ".claude"), default: true },
+    { label: "work", dir: join(home, ".claude-work"), default: false },
+  ]);
+});
+
+test("discoverAccounts honours CLAUDE_CONFIG_DIR as the default and still lists the others", () => {
+  const home = mkdtempSync(join(tmpdir(), "staff-accounts-home-"));
+  for (const dir of [".claude", ".claude-work"]) {
+    mkdirSync(join(home, dir));
+    writeFileSync(join(home, dir, ".claude.json"), "{}");
+  }
+  const accounts = discoverAccounts(home, { CLAUDE_CONFIG_DIR: join(home, ".claude-work") });
+  assert.deepEqual(accounts.map((a) => [a.label, a.default]), [["default", true], ["claude", false]]);
+  assert.equal(accounts[0]!.dir, join(home, ".claude-work"));
+});
+
+test("discoverAccounts on a home with nothing lists only the default, which need not exist yet", () => {
+  const home = mkdtempSync(join(tmpdir(), "staff-accounts-home-"));
+  assert.deepEqual(discoverAccounts(home, {}), [{ label: "default", dir: join(home, ".claude"), default: true }]);
+});
+
+test("accountNamed resolves a label or an absolute directory, and refuses anything else by name", () => {
+  const accounts = [
+    { label: "default", dir: "/h/.claude", default: true },
+    { label: "work", dir: "/h/.claude-work", default: false },
+  ];
+  assert.deepEqual(accountNamed("work", accounts), accounts[1]);
+  assert.deepEqual(accountNamed("/h/.claude-work", accounts), accounts[1]);
+  assert.deepEqual(accountNamed(undefined, accounts), accounts[0]);
+  assert.equal(accountNamed("play", accounts), null);
 });

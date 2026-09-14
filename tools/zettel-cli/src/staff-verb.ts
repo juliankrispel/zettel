@@ -27,8 +27,8 @@ import { mcpDoorUrl } from "./serve-config.ts";
 import { readRunnersChecked, runnersPath, type RunnerEntry } from "./runners-config.ts";
 import type { NotebookHome } from "./notebooks.ts";
 import {
-  MCP_CONFIG_NAME, composeEntry, findRunner, mcpConfigFor, runnerFacts, searchDirs, seatFor,
-  type RunnerKind, type RunnerSighting,
+  MCP_CONFIG_NAME, accountNamed, composeEntry, discoverAccounts, findRunner, mcpConfigFor, runnerFacts, searchDirs, seatFor,
+  type Account, type RunnerKind, type RunnerSighting,
 } from "./staff-hire.ts";
 import { RUNNERS } from "./staff-hire.ts";
 
@@ -44,12 +44,19 @@ export interface HireDeps {
    * exercised without custody, and so the caller owns the seat/keys wiring it needs.
    */
   readonly notebook?: (seat: string) => NotebookHome;
+  /** Which Claude account the staff answers from — a label or an absolute directory (`--account`). */
+  readonly account?: string;
+  /** Where accounts are discovered from; injected so a test can stand up a home of its own. */
+  readonly home?: string;
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export interface Hired {
   readonly kind: "hired";
   readonly seat: string;
   readonly binary: string;
+  /** The account the entry was composed for (the default when none was named). */
+  readonly account: Account;
   readonly entry: RunnerEntry;
   readonly runnersPath: string;
   readonly mcpConfigPath: string;
@@ -90,8 +97,16 @@ export const performHire = (name: string, kind: RunnerKind, deps: HireDeps): Hir
     return refuse(`${seat} already works here — pick another name, or let them go first.`);
   }
 
+  // The account is resolved BEFORE the first write like every other refusal: an unknown label is
+  // named back with the ones this machine has, so the person can pick rather than guess.
+  const accounts = discoverAccounts(deps.home, deps.env);
+  const account = accountNamed(deps.account, accounts);
+  if (account === null) {
+    return refuse(`no account named ${JSON.stringify(deps.account ?? "")} on this machine — it has ${accounts.map((a) => a.label).join(", ")}.`);
+  }
+
   const composed = composeEntry({
-    seat, binary: found.binary, heldRoot: deps.heldRoot, configDir: deps.configDir,
+    seat, binary: found.binary, heldRoot: deps.heldRoot, configDir: deps.configDir, account,
   });
   if (composed.kind === "refused") return refuse(composed.reason);
 
@@ -122,27 +137,44 @@ export const performHire = (name: string, kind: RunnerKind, deps: HireDeps): Hir
   const notebook = deps.notebook === undefined ? { kind: "not-attempted" as const } : deps.notebook(seat);
 
   return {
-    kind: "hired", seat, binary: found.binary, entry: composed.entry,
+    kind: "hired", seat, binary: found.binary, account, entry: composed.entry,
     runnersPath: path, mcpConfigPath: mcpPath, mcpConfigWritten, notebook,
   };
+};
+
+/** The label of the account an entry answers from, or the directory itself when it is not one this machine lists. */
+export const accountLabelOf = (entry: RunnerEntry, accounts: readonly Account[]): string => {
+  const dir = entry.env?.["CLAUDE_CONFIG_DIR"];
+  if (dir === undefined) return accounts.find((a) => a.default)?.label ?? "default";
+  return accounts.find((a) => a.dir === dir)?.label ?? dir;
 };
 
 /** What `zettel staff` prints: who works here, and which runners this machine has. */
 export interface StaffListing {
   readonly seats: readonly string[];
+  /** Each staff with the account it answers from. */
+  readonly hired: readonly { readonly seat: string; readonly account: string }[];
+  /** The Claude accounts this machine has, the default first. */
+  readonly accounts: readonly Account[];
   readonly runners: readonly RunnerSighting[];
   /** Seats this host has met through `zettel_introduce` and not hired, with what each said it is for. */
   readonly introduced: readonly Introduction[];
 }
 
 export const staffListing = (
-  deps: { readonly configDir?: string; readonly dirs?: readonly string[]; readonly keysRoot?: string } = {},
+  deps: {
+    readonly configDir?: string; readonly dirs?: readonly string[]; readonly keysRoot?: string;
+    readonly home?: string; readonly env?: NodeJS.ProcessEnv;
+  } = {},
 ): StaffListing | { readonly kind: "refused"; readonly reason: string } => {
   const read = readRunnersChecked(deps.configDir === undefined ? {} : { configDir: deps.configDir });
   if (read.kind === "unreadable") return { kind: "refused", reason: read.reason };
   const dirs = deps.dirs ?? searchDirs();
+  const accounts = discoverAccounts(deps.home, deps.env);
   return {
     seats: read.entries.map((entry) => entry.seat),
+    hired: read.entries.map((entry) => ({ seat: entry.seat, account: accountLabelOf(entry, accounts) })),
+    accounts,
     runners: RUNNERS.map((facts) => ({ ...facts, found: findRunner(facts, dirs) })),
     // Seats this host has MET but not hired: sessions that introduced themselves through
     // `zettel_introduce`, each with the one line it gave. A hired seat is listed above instead.
@@ -215,9 +247,9 @@ export const cmdStaff = (
     const listing = staffListing({ configDir, ...(dirs === undefined ? {} : { dirs }), keysRoot: deps?.keysRoot ?? defaultKeysRoot() });
     if ("kind" in listing) throw new Error(listing.reason);
     if (flags.has("json")) { log(JSON.stringify(listing, null, 2)); return; }
-    log(listing.seats.length === 0
+    log(listing.hired.length === 0
       ? "nobody works here yet — 'zettel staff hire <name>' takes someone on."
-      : listing.seats.map((seat) => `  ${seat}`).join("\n"));
+      : listing.hired.map((row) => `  ${row.seat}${row.account === "default" ? "" : `  (answers from: ${row.account})`}`).join("\n"));
     log("");
     for (const runner of listing.runners) {
       // A runner that is missing SAYS SO rather than being left out: "nobody is listed" and "the
@@ -226,6 +258,10 @@ export const cmdStaff = (
       const where = runner.found.kind === "found" ? runner.found.binary : "not installed";
       const note = runner.hireable ? "" : `  (${runner.instead ?? "cannot be hired here"})`;
       log(`  ${runner.label.padEnd(12)} ${where}${note}`);
+    }
+    if (listing.accounts.length > 1) {
+      log("");
+      log(`accounts on this Mac: ${listing.accounts.map((a) => a.label).join(", ")}  ('zettel staff hire <name> --account <label>')`);
     }
     if (listing.introduced.length > 0) {
       log("");
@@ -250,12 +286,14 @@ export const cmdStaff = (
     heldRoot,
     mcpDoor: deps?.mcpDoor ?? mcpDoorUrl({ configDir }),
     ...(dirs === undefined ? {} : { dirs }),
+    ...(options["account"] === undefined ? {} : { account: options["account"] }),
     notebook: deps?.notebook ?? notebookMinter(heldRoot, configDir),
   });
   if (result.kind === "refused") throw new Error(result.reason);
 
   log(`hired ${result.seat}`);
   log(`  runs      ${result.binary}`);
+  if (!result.account.default) log(`  account   ${result.account.label} (${result.account.dir})`);
   log(`  entry     ${result.runnersPath}`);
   log(`  mcp       ${result.mcpConfigPath}${result.mcpConfigWritten ? " (written)" : " (already there, left alone)"}`);
   log(result.notebook.kind === "ready"

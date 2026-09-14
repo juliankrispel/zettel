@@ -562,3 +562,52 @@ test("a completed hire closes the panel instead of leaving it saying Hiring…",
   await vi.waitFor(() => expect(document.querySelector<HTMLElement>(".staff-hire-panel")!.hidden).toBe(true));
   expect(document.querySelector(".staff-hire-note")?.textContent).toBe("");
 });
+
+// ---- the account a staff answers from (2026-09-14) --------------------------------------------
+
+const accounts = [
+  { label: "default", dir: "/Users/someone/.claude", default: true },
+  { label: "work", dir: "/Users/someone/.claude-work", default: false },
+];
+
+test("with more than one account on this Mac, the hire door offers them with the default preselected", async () => {
+  mountHiring({ ...emptyShelf, hiring: { ...hiring, accounts } }, vi.fn());
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const select = document.querySelector<HTMLSelectElement>(".staff-hire-account")!;
+  expect(select).not.toBeNull();
+  expect([...select.options].map((o) => o.textContent)).toEqual(["default", "work"]);
+  expect(select.value).toBe("default");
+});
+
+test("with one account there is nothing to choose, so no account control is drawn", async () => {
+  mountHiring({ ...emptyShelf, hiring: { ...hiring, accounts: accounts.slice(0, 1) } }, vi.fn());
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  expect(document.querySelector(".staff-hire-account")).toBeNull();
+});
+
+test("the chosen account crosses the bridge with the name and the runner", async () => {
+  const hire = vi.fn();
+  mountHiring({ ...emptyShelf, hiring: { ...hiring, accounts } }, hire);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  field.value = "Editor";
+  field.dispatchEvent(new Event("input"));
+  const select = document.querySelector<HTMLSelectElement>(".staff-hire-account")!;
+  select.value = "work";
+  select.dispatchEvent(new Event("change"));
+  document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
+  expect(hire).toHaveBeenCalledWith("Editor", "claude", "work");
+});
+
+test("a staff row says which account it answers from when it is not the default", async () => {
+  const runner = (seat: string, account?: string) =>
+    ({ seat, machine: { repos: [], egress: "none" }, hasResumeArgv: true, ...(account === undefined ? {} : { account }) });
+  mountHiring({ ...emptyShelf, runners: [runner("editor/claude", "work"), runner("archivist/claude")] });
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
+  const rows = [...document.querySelectorAll(".staff-row")].map((el) => el.textContent ?? "");
+  expect(rows[0]).toContain("answers from: work");
+  expect(rows[1]).not.toContain("answers from");
+});

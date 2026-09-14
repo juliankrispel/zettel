@@ -106,6 +106,7 @@ const renderRunner = (doc: Document, runner: StaffRow, snapshot: StaffSnapshot, 
   const machine = `declares ${runner.machine.egress === "none" ? "no internet" : "internet"} · ${runner.machine.repos.length === 0 ? "no declared repositories" : runner.machine.repos.join(" · ")}`;
   details.append(fact(doc, "Machine", machine, "staff-machine"),
     fact(doc, "Resume", runner.hasResumeArgv ? "resume command configured" : "no resume command configured"));
+  if (runner.account !== undefined) details.append(fact(doc, "Account", `answers from: ${runner.account}`, "staff-account"));
   const last = runner.last;
   const lastRun = fact(doc, "Last run", last ? ledgerVoice(last) : "none in the recent ledger window", "staff-last-run");
   if (last) carryRawLedger(lastRun, last);
@@ -132,7 +133,7 @@ const renderRunner = (doc: Document, runner: StaffRow, snapshot: StaffSnapshot, 
 // ---- the hire door ------------------------------------------------------------------------
 
 /** Perform a hire, or null when this surface has no trusted door (a plain browser). */
-export type Hire = ((name: string, runner: string) => void) | null;
+export type Hire = ((name: string, runner: string, account?: string) => void) | null;
 
 /**
  * "Hire someone", and the panel behind it.
@@ -160,11 +161,13 @@ export interface HireState {
   open: boolean;
   name: string;
   runner: string;
+  /** The account label chosen, or "" when this Mac has only one and there is nothing to choose. */
+  account: string;
   status: "idle" | "working" | "refused";
   message: string;
 }
 
-export const freshHireState = (): HireState => ({ open: false, name: "", runner: "", status: "idle", message: "" });
+export const freshHireState = (): HireState => ({ open: false, name: "", runner: "", account: "", status: "idle", message: "" });
 
 const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: HireState): HTMLElement => {
   const section = element(doc, "section", "staff-hire");
@@ -211,6 +214,31 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
     chooser.append(label);
   }
 
+  // WHICH CLAUDE THEY SIGN IN AS. Drawn only when there is a choice: one account on this Mac means
+  // the select would be a control with a single answer. The default is preselected, so a person
+  // who never thinks about accounts gets exactly what a bare `claude` would. The choice crosses
+  // the bridge as a LABEL, never a directory or a command line -- the CLI resolves it.
+  const accounts = snapshot.hiring?.accounts ?? [];
+  let accountSelect: HTMLSelectElement | null = null;
+  if (accounts.length > 1) {
+    if (state.account === "" || !accounts.some((account) => account.label === state.account)) {
+      state.account = accounts.find((account) => account.default)?.label ?? accounts[0]!.label;
+    }
+    accountSelect = doc.createElement("select");
+    accountSelect.className = "staff-hire-account";
+    accountSelect.setAttribute("aria-label", "Which account they answer from");
+    for (const account of accounts) {
+      const option = doc.createElement("option");
+      option.value = account.label;
+      option.textContent = account.label;
+      option.selected = account.label === state.account;
+      accountSelect.append(option);
+    }
+    accountSelect.addEventListener("change", () => { state.account = accountSelect!.value; });
+  } else {
+    state.account = "";
+  }
+
   const act = element(doc, "button", "staff-hire-act", "Hire and say hello");
   act.type = "button";
   const note = element(doc, "p", "staff-hire-note", "");
@@ -237,7 +265,8 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
       if (name === "") return;
       state.status = "working";
       state.message = `Hiring ${name}…`;
-      hire(name, state.runner);
+      if (state.account === "") hire(name, state.runner);
+      else hire(name, state.runner, state.account);
       note.textContent = state.message;
       act.disabled = true;
     });
@@ -246,7 +275,9 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
   // sentence of our own, because they are written for a person to act on.
   if (state.status !== "idle" && state.message !== "") note.textContent = state.message;
 
-  panel.append(field, chooser, seatLine, act, note);
+  const accountRow = accountSelect === null ? null : element(doc, "label", "staff-hire-account-row", "Answers from ");
+  accountRow?.append(accountSelect!);
+  panel.append(field, chooser, ...(accountRow === null ? [] : [accountRow]), seatLine, act, note);
   section.append(panel);
   open.addEventListener("click", () => {
     state.open = !state.open;
@@ -469,6 +500,9 @@ export const mountStaffView = ({
         link.href = hrefForSeat(row.seat);
         const label = element(doc, "span", "staff-row-label");
         label.append(element(doc, "span", "staff-name", row.name), element(doc, "span", "staff-activity", row.activity));
+        // Said in the roster, not only in the card: which Claude a staff signs in as is the kind
+        // of fact a person scanning the list is looking for when two colleagues share a name.
+        if (row.account !== undefined) label.append(element(doc, "span", "staff-account", `answers from: ${row.account}`));
         const chevron = element(doc, "span", "staff-chevron", "›");
         chevron.setAttribute("aria-hidden", "true");
         link.append(disc(doc, row), label, chevron);

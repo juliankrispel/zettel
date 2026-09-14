@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.142.0 — 2026-09-14
+
+- A hired staff can answer from a chosen Claude account. `zettel staff hire <name> --account
+  <label|dir>` and the app's hire door (a select, drawn only when this Mac has more than one
+  account) pick among the config directories Claude has signed in from; the entry carries the
+  choice as `env.CLAUDE_CONFIG_DIR`, the argv is untouched, and the supervisor passes it to the
+  child beneath the host's own wake facts. `zettel staff` and the staff page say which account
+  each staff answers from when it is not the default.
+
 ## 0.141.2 — 2026-09-14
 
 - A mention chip prints the whole seat: `@cc/perf` reads as `@cc/perf` in the editor, in the
