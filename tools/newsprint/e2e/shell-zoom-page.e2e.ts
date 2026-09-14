@@ -3545,6 +3545,8 @@ test("editing a todo link prefills its URL and preserves the task text", async (
     await page.getByRole("button", { name: "Edit link", exact: true }).click();
     const input = page.getByRole("textbox", { name: "Link URL", exact: true });
     await expect(input).toHaveValue("https://example.test/before");
+    await expect(page.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Comment on selection", exact: true })).toHaveCount(0);
     await input.fill("https://example.test/after");
     await page.getByRole("button", { name: "Apply link", exact: true }).click();
     await expect(link).toHaveAttribute("href", "https://example.test/after");

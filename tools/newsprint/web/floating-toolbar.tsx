@@ -306,7 +306,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
           <IconButton label="Edit link" onClick={props.onOpenLink}><Pencil {...iconProps} /></IconButton>
           <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
         </div>
-      ) : (
+      ) : props.linkOpen ? null : (
         <div className="floating-toolbar-buttons">
           {props.features.blocks.size > 0 ? (
             <ToolbarMenu label="Paragraph style" caption={styleLabel}>

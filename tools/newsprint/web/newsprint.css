@@ -1630,8 +1630,6 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 }
 .floating-link-form {
   min-width: min(20rem, calc(100vw - 2rem));
-  padding-left: 3px;
-  border-left: 1px solid rgb(var(--accent-rgb) / 0.18);
 }
 .floating-link-preview {
   min-width: 0;
