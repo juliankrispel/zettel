@@ -181,14 +181,16 @@ test("the link chord works before the first selectionchange paints the toolbar",
   expect(window.prompt).not.toHaveBeenCalled();
 });
 
-test("hover previews a link without moving the caret, then edits the whole link", () => {
+test.each([false, true])("hover previews a link without moving the caret, then edits the whole link (todo: %s)", (todo) => {
   vi.useFakeTimers();
-  const { host, editor, bar } = setup("linked words", false);
+  const { host, editor, bar, float } = setup("linked words", false);
   editor.link("https://example.test/before");
+  if (todo) editor.todoList();
   const link = host.querySelector("a")!;
   window.getSelection()!.collapse(link.parentNode!, 0);
   const before = editor.selectionOffsets();
   vi.advanceTimersByTime(50); // Settle editor notifications before beginning the hover.
+  float.close();
   link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   expect(bar.hidden).toBe(true);
   vi.advanceTimersByTime(140);
@@ -198,7 +200,9 @@ test("hover previews a link without moving the caret, then edits the whole link"
   expect(target.target).toBe("_blank");
   expect(target.rel).toBe("noopener noreferrer");
   expect(editor.selectionOffsets()).toEqual(before);
-  bar.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!.click();
+  const edit = bar.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!;
+  edit.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  edit.click();
   const input = bar.querySelector<HTMLInputElement>('[aria-label="Link URL"]')!;
   expect(input.value).toBe("https://example.test/before");
   input.focus();

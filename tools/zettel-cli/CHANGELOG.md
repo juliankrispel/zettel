@@ -24,6 +24,31 @@ now does what its help already said — visible bug fixes included. When in doub
   random-suffix seat; they say to propose a name the person would use, confirm it, and reuse it
   across sessions for the same purpose. The help example seat is `cc/thesis-reviewer`.
 
+## 0.139.0 — 2026-09-14
+
+- A record born through `zettel_create_record` (or any signed birth at the host) now admits the
+  host's human seat at birth, so the person can write in a record an agent opened for them; before,
+  the creator was the only member and every browser write was refused with "holds no granted key"
+  while the page said Degraded. `solo: true` keeps the creator as the only member. The birth
+  receipt names `members`, creator first.
+
+## 0.138.8 — 2026-09-14
+
+- A first append into a record that still holds only its empty founding headline fills that
+  headline instead of leaving an empty first row above the new text. Both append doors (markdown
+  and `--blocks`) do this; placed appends (`--before`/`--after`) and records with any content are
+  unchanged.
+
+## 0.138.7 — 2026-09-14
+
+- Editing a link inside a list or todo item starts with its existing URL and applies changes
+  to the linked text. Mark-wrapper selections now resolve to the item instead of its container.
+
+## 0.138.6 — 2026-09-14
+
+- Hovered link previews keep their Open and Edit controls stable when the desktop webview
+  sends a selection change during a click, so the action completes instead of dismissing.
+
 ## 0.138.5 — 2026-09-14
 
 - Colophon popovers fade gently, ignore passing hovers, and allow more time to move between

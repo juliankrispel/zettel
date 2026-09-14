@@ -444,6 +444,12 @@ test("editor links reveal their preview without opening, while the preview URL r
   expect(getComputedStyle(open).cursor).toBe("pointer");
   expect(preview.querySelector("button[aria-label='Edit link'] svg.lucide-pencil")).not.toBeNull();
 
+  // A native selectionchange may arrive after pressing a hovered action, before its click.
+  window.getSelection()!.removeAllRanges();
+  open.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(document.querySelector(".floating-link-target")).toBe(open);
+
   preview.querySelector<HTMLButtonElement>("[aria-label='Close link preview']")!.click();
   expect(document.querySelector(".floating-link-preview")).toBeNull();
 

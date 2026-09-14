@@ -282,7 +282,12 @@ export const FloatingToolbar = (props: ToolbarProps) => {
       aria-hidden={props.open ? "false" : "true"}
     >
       {props.linkPreview ? (
-        <div className="floating-link-preview" role="group" aria-label="Link preview">
+        <div className="floating-link-preview" role="group" aria-label="Link preview"
+          onMouseDown={event => {
+            // Keep focus inside the preview through WKWebView's pre-click selectionchange.
+            // mousedown still preserves the editor range; Edit restores the saved link range.
+            (event.target as Element).closest<HTMLElement>("a, button")?.focus({ preventScroll: true });
+          }}>
           {props.linkHref !== null ? (
             <a
               className="floating-link-target"
