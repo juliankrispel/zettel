@@ -23,6 +23,8 @@ import { createLevelRouter, hashFor, levelFromHash, type Level } from "./levels.
 import { mountPassageTravel } from "./travel.ts";
 import { mountShelfIndex } from "./shelf-index.ts";
 import { focusEmptyHeadline } from "./new-record.ts";
+import { mountPageLine, notSavedLine, readOnlyLine } from "./line.ts";
+import { lostDeleteLine } from "./lost-delete-line.ts";
 import { mountRecordTravel } from "./records.ts";
 import { mountStaffView } from "../staff.ts";
 
@@ -40,6 +42,8 @@ const topbarHost = document.getElementById("zoom-topbar")!;
 const footHost = document.getElementById("zoom-foot")!;
 const editorHost = document.getElementById("editor")!;
 const pageHost = document.getElementById("zoom-page")!;
+// The page's one line (row 145): where every refusal is said in words. See zoom/line.ts.
+const line = mountPageLine(document.getElementById("zoom-line")!);
 const staffHost = document.getElementById("zoom-staff")!;
 let staff: ReturnType<typeof mountStaffView> | null = null;
 const hideStaff = () => {
@@ -548,8 +552,25 @@ void bootShell(page.mount, {
   activeAnchor: false,
   onPresence: page.setPresence,
   onGranted: page.setGranted,
+  // REFUSALS ARE SAID IN THE PAGE (2026-09-14). Read-only up front when this seat holds no grant;
+  // a refused write in the door's own words with the unsaved count. Both through the one line.
+  onReadOnly: (state) => {
+    if (state === null) line.clear("read-only");
+    else line.say("read-only", readOnlyLine(seat, state.members));
+  },
+  onWriteFailure: (reason, pending) => line.say("not-saved", notSavedLine(reason, pending)),
+  onWriteHealthy: () => line.clear("not-saved"),
+  // ROW 145: a delete that did not take is said in words; the line goes when a holder writes again.
+  onLostDeletes: (lost, doc) => {
+    if (lost === null) line.clear("lost-delete");
+    else line.say("lost-delete", lostDeleteLine(lost, doc));
+  },
   onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
+    // A closed record takes its conditions with it; the next open says its own.
+    line.clear("read-only");
+    line.clear("not-saved");
+    line.clear("lost-delete");
     hideStaff();
     router.destroy();
     travel.destroy();

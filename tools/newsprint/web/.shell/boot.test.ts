@@ -54,17 +54,24 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 const network = (opts: {
   readonly txns?: readonly { readonly name: string; readonly content: unknown }[];
   readonly posts?: { url: string; body: string }[];
+  /** `/doc`'s `granted` for a signed record; omitted = an unsigned record (no field at all). */
+  readonly granted?: readonly string[];
+  /** What a POST answers: default 201; a `{ status, body }` refuses every write the way the door does. */
+  readonly postAnswer?: { readonly status: number; readonly body: string };
+  /** Transactions `/doc` reports as the record's own (already landed when the page opens). */
+  readonly docTxns?: readonly { readonly name: string; readonly content: unknown }[];
 } = {}): typeof fetch => vi.fn(async (input, init) => {
   const url = String(input);
   if (init?.method === "POST") {
     opts.posts?.push({ url, body: String(init.body) });
+    if (opts.postAnswer !== undefined) return new Response(opts.postAnswer.body, { status: opts.postAnswer.status });
     return new Response("", { status: 201 });
   }
   if (url === "https://example.test/") {
     return json([{ name: "notes/demo", path: "/tmp/notes/demo.zettel", root: "/tmp" }]);
   }
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/doc/.test(url)) {
-    return json({ base: JSON.parse(base), txns: [] });
+    return json({ base: JSON.parse(base), txns: opts.docTxns ?? [], ...(opts.granted === undefined ? {} : { granted: opts.granted }) });
   }
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/backlinks/.test(url)) return json({ backlinks: [] });
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/txns/.test(url)) return json({ txns: opts.txns ?? [] });
@@ -660,4 +667,152 @@ test.each([false, true])("record departure precedes teardown and mounting, but n
   await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
   expect(arrive).toHaveBeenCalledOnce();
   shell!.destroy();
+});
+
+// The real mount makes `#editor` the editing host (view-dom mount.ts:877); the hold under test
+// removes that attribute, so the fake has to set it for the removal to be observable.
+const editable = (): EditorMount => (_record, element) => { element.setAttribute("contenteditable", "true"); return fakeEditor(); };
+
+// ── Refusals are said in the page (row 145's class, widened to the whole record) ─────────────
+//
+// 2026-09-14: a sealed record born by `cc/perf` through MCP had `cc/perf` as its only member.
+// The page let `julian` type; every burst came back 403 "holds no granted key"; the only visible
+// signal was the word "Degraded" in the top bar. A record you cannot write in must read that way
+// before the first keystroke, and a refused write must be said where the reader looks.
+
+test("a signed record whose grant excludes this seat opens read-only and says who can grant it", async () => {
+  const stream = new FakeEvents();
+  const readOnly: ({ members: readonly string[] } | null)[] = [];
+  const shell = await bootShell(() => editable(), {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network({ granted: ["cc/perf"] }),
+    openEventSource: () => stream,
+    onReadOnly: (state) => { readOnly.push(state); },
+  });
+  stream.emit("open");
+  expect(readOnly).toEqual([{ members: ["cc/perf"] }]);
+  // Read-only is the editor's REAL hold: no editing host, and the composer inert.
+  expect(document.getElementById("editor")?.getAttribute("contenteditable")).toBeNull();
+  // Catching up on the stream (which normally releases a hold) does not make it writable.
+  await vi.waitFor(() => expect(document.getElementById("connection")?.dataset["state"]).toBe("connected"));
+  expect(document.getElementById("editor")?.getAttribute("contenteditable")).toBeNull();
+  shell?.destroy();
+});
+
+test("a grant landing for this seat makes the record writable and says so", async () => {
+  const { mintKeypair, signTxnFile } = await import("@zettel/collaboration");
+  const stream = new FakeEvents();
+  const readOnly: ({ members: readonly string[] } | null)[] = [];
+  // The grant is a real signed file: a member's write carrying `grant: { seat: "julian" }`.
+  const member = mintKeypair();
+  const plain = new Client("cc/perf", base).insertText(2, "!", "test/grant");
+  const grant = signTxnFile(plain, { key: member.publicKey, grant: { seat: "julian", keys: [member.publicKey] } }, member.privateKeyPem);
+  const shell = await bootShell(() => editable(), {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network({ granted: ["cc/perf"], txns: [{ name: grant.name, content: JSON.parse(grant.json) }] }),
+    openEventSource: () => stream,
+    onReadOnly: (state) => { readOnly.push(state); },
+  });
+  expect(readOnly).toEqual([{ members: ["cc/perf"] }]);
+  stream.emit("txn", JSON.stringify({ name: grant.name }));
+  await vi.waitFor(() => expect(readOnly).toEqual([{ members: ["cc/perf"] }, null]));
+  expect(document.getElementById("editor")?.getAttribute("contenteditable")).toBe("true");
+  shell?.destroy();
+});
+
+test("an unsigned record is never read-only by this rule, and a member's own record is writable", async () => {
+  const readOnly: unknown[] = [];
+  const shell = await bootShell(() => editable(), {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network(),
+    openEventSource: () => new FakeEvents(),
+    onReadOnly: (state) => { readOnly.push(state); },
+  });
+  expect(readOnly).toEqual([]);
+  expect(document.getElementById("editor")?.getAttribute("contenteditable")).toBe("true");
+  shell?.destroy();
+  setup();
+  const mine: unknown[] = [];
+  const own = await bootShell(() => editable(), {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network({ granted: ["julian", "cc/perf"] }),
+    openEventSource: () => new FakeEvents(),
+    onReadOnly: (state) => { mine.push(state); },
+  });
+  expect(mine).toEqual([]);
+  expect(document.getElementById("editor")?.getAttribute("contenteditable")).toBe("true");
+  own?.destroy();
+});
+
+test("a refused write is reported with the door's sentence and the count, and healing clears it", async () => {
+  const stream = new FakeEvents();
+  const mounted: { callbacks?: Parameters<EditorMount>[2] } = {};
+  const editor = fakeEditor();
+  const failures: [string, number][] = [];
+  let healthy = 0;
+  const shell = await bootShell(() => (_record, element, callbacks) => { element.setAttribute("contenteditable", "true"); mounted.callbacks = callbacks; return editor; }, {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network({ postAnswer: { status: 403, body: "julian holds no granted key in this record; ask a member to zettel_grant one" } }),
+    openEventSource: () => stream,
+    onWriteFailure: (reason, pending) => { failures.push([reason, pending]); },
+    onWriteHealthy: () => { healthy += 1; },
+  });
+  const client = shell!.client;
+  const alloc = (n: number) => Array.from({ length: n }, (_, i) => pid("julian", 1000 + i));
+  mounted.callbacks!.onCommit(
+    tx({ origin: "user", agent: "julian" }, spliceAt(client.doc, positionCount(client.doc), 0, [text(alloc(1)[0]!, "x")])),
+    { door: "editor/commit" },
+  );
+  await vi.waitFor(() => expect(failures).toHaveLength(1));
+  expect(failures[0]![0]).toContain("403");
+  expect(failures[0]![0]).toContain("julian holds no granted key in this record");
+  expect(failures[0]![1]).toBe(1);
+  expect(healthy).toBe(0);
+  shell?.destroy();
+});
+
+test("row 145: a delete that did not take is announced with its holders, and cleared when a holder writes again", async () => {
+  // `julian` appends a sentence and lays a liveness watermark over it (a delete immediately
+  // undone -- the text is untouched, the stamps are julian's for the life of the record).
+  const author = new Client("julian", base);
+  const appended = author.append("the paragraph under test", "test", 1);
+  const struck = author.deleteRange(positionCount(author.doc) - "the paragraph under test".length, "the paragraph under test".length, "test", 2);
+  const undone = author.undo("test", 3);
+  if (undone === null || "barrier" in undone) throw new Error("fixture: the delete must be undoable");
+  const seeded = [appended, struck, undone.file].map((f) => ({ name: f.name, content: JSON.parse(f.json) }));
+  const ids = [...author.doc.store.runs()]
+    .filter((r) => r.kind === "text" && r.startId.agent === "julian")
+    .flatMap((r) => Array.from({ length: r.text.length }, (_, i) => pid("julian", r.startId.counter + i)));
+  expect(ids).toHaveLength("the paragraph under test".length);
+
+  const stream = new FakeEvents();
+  const mounted: { callbacks?: Parameters<EditorMount>[2] } = {};
+  const heard: (readonly { heldBy: string }[] | null)[] = [];
+  const repair = author.insertText(2, "!", "test/repair");
+  const shell = await bootShell(() => (_record, element, callbacks) => { element.setAttribute("contenteditable", "true"); mounted.callbacks = callbacks; return fakeEditor(); }, {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=advisor%2Fclaude"),
+    fetch: network({ docTxns: seeded, txns: [...seeded, { name: repair.name, content: JSON.parse(repair.json) }] }),
+    openEventSource: () => stream,
+    onLostDeletes: (lost) => { heard.push(lost); },
+  });
+  // `advisor/claude` sorts below `julian`, so this delete cannot take; the editor path lands it
+  // anyway (a keystroke cannot afford a refusal) and the client announces the divergence.
+  mounted.callbacks!.onCommit(
+    tx({ origin: "delete", agent: "advisor/claude" }, { op: "splice", deleteIds: ids, livenessId: pid("advisor/claude", 0) }),
+    { door: "editor/commit" },
+  );
+  expect(heard).toHaveLength(1);
+  expect(heard[0]).toHaveLength(ids.length);
+  expect([...new Set(heard[0]!.map((b) => b.heldBy))]).toEqual(["julian"]);
+  // The holder writes again: the region is theirs to repair, and the line goes.
+  stream.emit("txn", JSON.stringify({ name: repair.name }));
+  await vi.waitFor(() => expect(heard).toHaveLength(2));
+  expect(heard[1]).toBeNull();
+  shell?.destroy();
 });

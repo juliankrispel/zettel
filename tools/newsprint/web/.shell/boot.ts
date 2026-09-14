@@ -7,10 +7,10 @@ import {
   parseAnyTxn,
   rangeStart,
   txnOf,
-  type TxnFile,
+  type TxnFile, type BlockedDelete,
 } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
-import type { Allocator } from "@zettel/model";
+import type { Allocator, Doc } from "@zettel/model";
 import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
 import { waitingSentence } from "../shelf-state.ts";
 import { skipCollector } from "../boot.ts";
@@ -85,6 +85,25 @@ export interface ShellBootOptions {
    */
   readonly onGranted?: (seats: readonly string[]) => void;
   /**
+   * READ-ONLY UP FRONT (2026-09-14). The open record is signed and this seat holds no grant in
+   * it, so the editor was mounted held: no editing host, writing controls inert. `members` are the
+   * seats that could grant this one. Called with `null` when a grant for this seat lands and the
+   * record becomes writable. Never called for an unsigned record, which has no grants to hold.
+   */
+  readonly onReadOnly?: (state: { readonly members: readonly string[] } | null) => void;
+  /**
+   * A write the door refused, in the door's own words, with how many edits are not in the record.
+   * Fires on every failing round; `onWriteHealthy` fires once when the next round lands.
+   */
+  readonly onWriteFailure?: (reason: string, pending: number) => void;
+  readonly onWriteHealthy?: () => void;
+  /**
+   * ROW 145. A local delete that did not take -- the record's liveness kept the text under a
+   * higher-sorting seat's stamp -- announced by the client after the edit landed. `null` when the
+   * region is repaired: a later write from a holder arrives. Wiring, not detection.
+   */
+  readonly onLostDeletes?: (lost: readonly BlockedDelete[] | null, doc: Doc) => void;
+  /**
    * Whether to attach the classic-shell anchor hovercard. Threaded straight through to
    * `mountShellLinks`'s `anchorPreview` (links.ts), which documents the default and the reason
    * for the opt-out. Defaults to `true` (undefined is treated the same as `true`) so every
@@ -102,6 +121,14 @@ export interface ShellBootOptions {
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
   txns.map(({ name, content }) => ({ name, json: JSON.stringify(content) }));
+
+/** Does this signed file carry a grant naming `seat`? Read from the envelope field, never guessed. */
+const grantsSeat = (file: TxnFile, seat: string): boolean => {
+  try {
+    const parsed = JSON.parse(file.json) as { grant?: { seat?: unknown } } | null;
+    return parsed?.grant?.seat === seat;
+  } catch { return false; }
+};
 
 const compareOrder = (a: TxnFile, b: TxnFile): number => {
   const ea = parseAnyTxn(a.json), eb = parseAnyTxn(b.json);
@@ -355,6 +382,7 @@ export const bootShell = async (
       : { sendBeacon: win.navigator.sendBeacon.bind(win.navigator) }),
     onFailing: (reason, pending) => {
       writeFailure = true;
+      opts.onWriteFailure?.(reason, pending);
       showNotice(
         `${reason}. ${pending} edit${pending === 1 ? " is" : "s are"} not in the record.`,
         "Not saving",
@@ -374,6 +402,7 @@ export const bootShell = async (
     onHealthy: () => {
       if (!writeFailure) return;
       writeFailure = false;
+      opts.onWriteHealthy?.();
       if (noticeOwner === "write") {
         renderStatusNotice(refusal, null);
         noticeOwner = null;
@@ -391,9 +420,23 @@ export const bootShell = async (
     activeRecordBase = recordBase;
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
+    // Who holds the stamps this seat's deletes lost against, until one of them writes again.
+    const lostHolders = new Set<string>();
+    client.onLostDeletes((lost) => {
+      for (const b of lost) lostHolders.add(b.heldBy);
+      opts.onLostDeletes?.(lost, client.doc);
+    });
     if (mine === 1) opts.onLoadStage?.("replayed");
     paintSealedAbsences(editorHost, files);
     let held = false;
+    // READ-ONLY UP FRONT (2026-09-14). A signed record names who may write; a seat not among them
+    // gets 403 on every burst. Before this the page let the seat type and reported the refusal
+    // nowhere the reader looks -- "none of my changes seem to save (even though I am able to
+    // edit)". So the hold that already exists for catching up and for a stale tab is applied
+    // here too, before the first keystroke, and released only when a grant for this seat lands.
+    let grantedSeats: readonly string[] = record.granted ?? [];
+    let ungranted = Array.isArray(record.granted) && !grantedSeats.includes(seat);
+    const membersOf = (seats: readonly string[]): readonly string[] => seats.filter((s) => s !== seat);
     const scheduler = createCommitScheduler({
       commitLocal: timestampedCommitLocal((txn, door, time) => client.commitLocal(txn, door, time)),
       post: poster.post,
@@ -476,7 +519,7 @@ export const bootShell = async (
     // Removing contenteditable alone does not disable the editor's keydown/beforeinput
     // listeners (including undo and synthetic input). Capture before any writer sees them.
     const blockInput = (event: Event): void => {
-      if ((!held && !stale) || !(event.target instanceof win.Element)) return;
+      if ((!held && !stale && !ungranted) || !(event.target instanceof win.Element)) return;
       if (!event.target.closest(`#editor, ${writingControls}`)) return;
       if (event instanceof win.KeyboardEvent) {
         if (["Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) return;
@@ -489,10 +532,14 @@ export const bootShell = async (
     };
     const inputEvents = ["beforeinput", "keydown", "paste", "cut", "drop", "compositionstart", "compositionend"];
     for (const type of inputEvents) page.addEventListener(type, blockInput, true);
-    const inputObserver = new win.MutationObserver(() => { if (held || stale) holdInput(); });
+    const inputObserver = new win.MutationObserver(() => { if (held || stale || ungranted) holdInput(); });
     inputObserver.observe(page.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["contenteditable", "inert"] });
     const freeze = (): void => { scheduler.stop(); holdInput(); };
     if (stale) freeze();
+    if (ungranted) {
+      holdInput();
+      opts.onReadOnly?.({ members: membersOf(grantedSeats) });
+    }
     const live = createLiveSync({ editor, client, scheduler });
     let composing = false;
     const onCompositionStart = (): void => { composing = true; if (!stale) scheduler.setComposing(true); };
@@ -514,7 +561,27 @@ export const bootShell = async (
           .filter((file) => !known.has(file.name))
           .sort(compareOrder);
         if (mine !== generation) return false;
+        // A GRANT FOR THIS SEAT LANDED. The page needs no second reading of `/doc`: the grant is a
+        // field on the signed file that just arrived (`grant.seat`, identity.ts), the same bytes the
+        // fold reads. Whether the chain is valid is the server's to decide; the page's answer is
+        // that the record now names this seat, so the hold that read-only put on the editor is
+        // released and the reader is told. A revoke is not read here: that is the next open's `/doc`.
+        if (ungranted && fresh.some((file) => grantsSeat(file, seat))) {
+          ungranted = false;
+          grantedSeats = [...grantedSeats, seat];
+          opts.onGranted?.(grantedSeats);
+          opts.onReadOnly?.(null);
+          // `holdInput` marks the editor held; the read-only hold was the only reason it was, so
+          // release it the way a finished catch-up does. A catch-up in flight re-holds nothing --
+          // it restores on its own return -- and a stale tab keeps its own hold regardless.
+          if (!stale) { held = false; restoreInput(); }
+        }
         if (fresh.length === 0 || !client.integrate(fresh)) return true;
+        // A holder wrote again: the region is theirs to repair, and the announcement has served.
+        if (lostHolders.size > 0 && fresh.some((file) => lostHolders.has(parseAnyTxn(file.json).agent))) {
+          lostHolders.clear();
+          opts.onLostDeletes?.(null, client.doc);
+        }
         paintSealedAbsences(editorHost, client.files());
         editor.observeIds(fresh.map((file) => txnOf(clearEnvelopeOf(parseAnyTxn(file.json)))), { resolveAgainst: client.doc });
         live.boundary.peerArrived();
@@ -528,7 +595,7 @@ export const bootShell = async (
     const holdUntilCaughtUp = async (): Promise<void> => {
       const attempt = ++catchUp;
       holdInput();
-      if (await refresh() && attempt === catchUp && mine === generation && !stale) {
+      if (await refresh() && attempt === catchUp && mine === generation && !stale && !ungranted) {
         held = false;
         restoreInput();
       }
