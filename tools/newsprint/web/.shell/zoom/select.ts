@@ -2,6 +2,7 @@
 //
 // Shared document formatting and a comment icon for opening a conversation.
 
+import type { PassageDoor } from "./door.ts";
 import type { Editor } from "@zettel/editor";
 import type { Allocator } from "@zettel/model";
 import { buildComment } from "@zettel/marginalia";
@@ -19,6 +20,7 @@ export interface SelectionFloat {
 }
 
 export interface SelectionFloatOptions {
+  readonly passageDoor?: PassageDoor;
   readonly editorHost: HTMLElement;
   readonly editor: () => Editor | null;
   readonly alloc: Allocator;
@@ -96,6 +98,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     win.clearTimeout(linkShowTimer);
     if (bar.hidden) return false;
     bar.hidden = true; bar.inert = true;
+    opts.passageDoor?.setLinkContext(null, null);
     bar.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(menu => { menu.open = false; });
     win.clearTimeout(linkHideTimer);
     range = null;
@@ -134,6 +137,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   // The shared view owns every control; this page keeps its selection and Escape lifecycle.
   const paint = (): void => {
     render(h(FloatingToolbar, {
+      linkDetails: opts.passageDoor ? h("div", { className: "floating-link-details" }) : null,
       open: true, linkOpen, linkValue, linkPreview, linkHref: activeLink?.getAttribute("href") ?? null,
       placement: { left: 0, top: 0, side },
       features: DOCUMENT_FEATURES, active: marksNow(),
@@ -160,6 +164,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       onApplyLink: () => { format(editor => editor.link(linkValue.trim() || null))(); closeLink(); },
       onRemoveLink: () => { format(editor => editor.link(null))(); closeLink(); },
     }), bar);
+    opts.passageDoor?.setLinkContext(activeLink, linkPreview ? bar.querySelector(".floating-link-details") : null);
   };
 
   /*

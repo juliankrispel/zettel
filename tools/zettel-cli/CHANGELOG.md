@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.138.10 — 2026-09-14
+
+- Discussed links share one popover: the URL and its actions above a conversation row.
+  The row opens the existing discussion and stays hidden while editing the URL.
+
 ## 0.138.9 — 2026-09-14
 
 - Link editing shows only the URL field and its Apply, Remove, and Close actions,

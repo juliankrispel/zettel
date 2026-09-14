@@ -3556,3 +3556,47 @@ test("editing a todo link prefills its URL and preserves the task text", async (
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+for (const count of [1, 2]) test(`a discussed link shares one popover with ${count} conversation(s)`, async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-link-context-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "Before [linked words](https://example.test/context) after.");
+    const block = handleFor(session, "linked words");
+    const first = comment(session, block, "First question.");
+    if (count === 2) comment(session, block, "Another question.");
+    await zoomReady(page, session);
+    await settled(page);
+    await selectPhrase(page, "after.");
+    await page.keyboard.press("ArrowRight");
+    const link = page.locator('#editor a').first();
+    await link.hover();
+    const toolbar = page.locator('.zoom-float');
+    const conversation = toolbar.locator('.zoom-door-sheet');
+    await expect(conversation).toContainText(`${count} conversation`);
+    await expect(page.locator('body > .zoom-door')).toHaveCount(0);
+    await expect(toolbar.getByRole('link', { name: 'Open link in new tab' })).toHaveAttribute('href', 'https://example.test/context');
+    const row = (await conversation.boundingBox())!;
+    const address = (await toolbar.locator('.floating-link-preview').boundingBox())!;
+    expect(row.y).toBeGreaterThanOrEqual(address.y + address.height);
+    await conversation.hover();
+    await page.waitForTimeout(450);
+    await expect(conversation).toBeVisible();
+    await page.screenshot({ path: info.outputPath('combined-link-popover.png') });
+    await toolbar.getByRole('button', { name: 'Edit link', exact: true }).click();
+    await expect(toolbar.getByRole('textbox', { name: 'Link URL' })).toHaveValue('https://example.test/context');
+    await expect(page.locator('.zoom-door')).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.mouse.move(2, 2);
+    await link.hover();
+    await conversation.hover();
+    await page.mouse.down();
+    await page.evaluate(() => document.dispatchEvent(new Event('selectionchange')));
+    await page.mouse.up();
+    await expect.poll(() => new URL(page.url()).hash).toBe(count === 1 ? `#c/${first}` : `#p/${first}`);
+    await expect(toolbar).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

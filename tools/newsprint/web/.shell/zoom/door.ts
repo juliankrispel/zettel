@@ -21,11 +21,9 @@
 // fast path, would SURVIVE on quiet paragraphs and vanish on edited ones. So this is a sibling of
 // `#editor` on `document.body`, `position: fixed`, exactly as `select.ts`'s selection float is.
 //
-// IT CANNOT COLLIDE WITH THE SELECTION FLOAT, BY CONSTRUCTION RATHER THAN BY Z-INDEX (§3A). That
-// float shows on a RANGE; this one shows on a COLLAPSED caret. A selection is never a caret, so
-// the two raise conditions are disjoint states of one Selection -- there is no ordering to get
-// wrong, nothing to suppress anything else, and `door.test.ts` asserts the disjointness rather
-// than leaving it to a stacking context.
+// Link previews and the passage door share one surface: select.ts supplies an inline host while
+// previewing a link, and suppresses the door while its URL is being edited. Ordinary passages
+// retain their standalone door, disjoint from the range-formatting toolbar.
 //
 // IT TAKES NO ESCAPE LISTENER, DELIBERATELY. See `mountPassageDoor`'s own note.
 
@@ -125,6 +123,8 @@ export const doorLabelOf = (model: DoorModel): string => {
 };
 
 export interface PassageDoor {
+  /** A link owns the shared surface; a null host suppresses the row during URL editing. */
+  setLinkContext(link: HTMLAnchorElement | null, host: HTMLElement | null): void;
   /** Re-read the record and re-place the door. Wired to the editor's commit subscription. */
   refresh(): void;
   /** Visible for a test that must know the door is up without measuring a stylesheet. */
@@ -133,6 +133,7 @@ export interface PassageDoor {
 }
 
 export interface PassageDoorOptions {
+  readonly combineLinks?: boolean;
   readonly editorHost: HTMLElement;
   readonly doc: () => Doc;
   /** This seat, for the disc's "you" dress and the owed dot. */
@@ -178,6 +179,8 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   let ground: HTMLElement[] = [];
   /** Set by `pointerover`; the caret wins over it, so both are kept apart. */
   let hovered: readonly string[] = [];
+  let contextLink: HTMLAnchorElement | null = null;
+  let contextHost: HTMLElement | null = null;
 
   const clearGround = (): void => {
     for (const fragment of ground) delete fragment.dataset["doorOpen"];
@@ -190,6 +193,7 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   const lower = (): void => {
     if (box.hidden && raised.length === 0) return;
     box.hidden = true;
+    if (contextHost) contextHost.hidden = true;
     raised = [];
     clearGround();
   };
@@ -225,7 +229,7 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
     }
     const label = page.createElement("span");
     label.className = "zoom-door-label";
-    label.textContent = doorLabelOf(model);
+    label.textContent = contextLink ? `${model.rows.length} conversation${model.rows.length === 1 ? "" : "s"}` : doorLabelOf(model);
     parts.push(label);
     const chevron = page.createElement("span");
     chevron.className = "zoom-door-chevron";
@@ -278,23 +282,14 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
     }
     if (dismissed || editorHost.hidden || editorHost.inert) { lower(); return; }
     const selection = win.getSelection();
-    /*
-     * A CARET, NEVER A RANGE (§3A), AND THE RULE BINDS THE HOVER RAISE TOO.
-     *
-     * This is the mechanism that keeps this door and the selection float apart, so it is written
-     * as one clause rather than as two conditions that happen to agree: while a live RANGE exists
-     * the door is DOWN, whatever the pointer is over. Found by the browser gate, 2026-09-09 --
-     * without this the two floats really were up together, because a drag across a mark ends with
-     * the pointer resting ON that mark, so the hover raise fired under the selection float. A
-     * z-index would have hidden that; counting both is what named it.
-     */
-    // `isCollapsed` ALONE, not `rangeCount > 0 && !isCollapsed`: a Selection with no range at all
-    // reports `isCollapsed: true` (DOM spec), so the second clause can only ever be redundant --
-    // and a redundant clause here reads as if the two could disagree, which is the opposite of
-    // what this line says.
-    if (selection !== null && !selection.isCollapsed) { lower(); return; }
-    const caret = selection === null ? [] : handlesAt(opts.doc(), selection.anchorNode);
-    const wanted = caret.length > 0 ? caret : hovered;
+    // Ordinary passage doors yield to range formatting. A link's shared surface owns its
+    // conversation row regardless of the caret; URL editing temporarily hides that row.
+    if (contextLink && !contextHost) { lower(); return; }
+    if (!contextLink && selection !== null && !selection.isCollapsed) { lower(); return; }
+    const caret = contextLink || selection === null ? [] : handlesAt(opts.doc(), selection.anchorNode);
+    const wanted = contextLink
+      ? [...new Set([contextLink, ...contextLink.querySelectorAll(`.${THREAD_CLASS}`)].flatMap(node => handlesAt(opts.doc(), node)))]
+      : caret.length > 0 ? caret : hovered;
     if (wanted.length === 0) { lower(); return; }
 
     const changed = rebuild || !sameSet(wanted, raised);
@@ -308,7 +303,8 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
 
     const fragments = fragmentsFor(editorHost, wanted);
     box.hidden = false;
-    if (!position(fragments)) { lower(); return; }
+    if (contextHost) contextHost.hidden = false;
+    else if (!position(fragments)) { lower(); return; }
     raised = wanted;
     if (changed) {
       clearGround();
@@ -335,6 +331,11 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   const onPointerOver = (event: Event): void => {
     const target = event.target;
     if (target instanceof Node && box.contains(target)) return;
+    if (contextLink) return;
+    // The link controller waits for a deliberate hover, then supplies the shared surface.
+    if (opts.combineLinks && target instanceof Element && target.closest("a") && editorHost.contains(target)) {
+      hovered = []; lower(); return;
+    }
     const inMark = target instanceof Node
       && (target instanceof Element ? target : target.parentElement)?.closest(`.${THREAD_CLASS}`) !== null
       && editorHost.contains(target);
@@ -345,7 +346,10 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   // A pointerdown that moved focus would collapse the caret before the click ran -- the same
   // reason `select.ts`'s buttons prevent it. Here it also matters because the caret IS one of the
   // two things holding the door up.
-  sheet.addEventListener("pointerdown", (event) => event.preventDefault());
+  sheet.addEventListener("pointerdown", (event) => {
+    if (contextLink) sheet.focus({ preventScroll: true });
+    event.preventDefault();
+  });
   sheet.addEventListener("click", () => {
     const level = destinationFor(opts.doc(), raised);
     if (level === null) { lower(); return; }
@@ -394,6 +398,17 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   win.addEventListener("resize", onScroll);
 
   return {
+    setLinkContext: (link, host) => {
+      if (contextLink === link && contextHost === host) return;
+      const wasLink = contextLink !== null;
+      lower();
+      contextLink = link;
+      contextHost = host;
+      box.classList.toggle("is-link-context", link !== null);
+      (host ?? page.body).append(box);
+      if (link) { dismissed = false; settle(true); }
+      else if (wasLink) { hovered = []; dismissed = true; }
+    },
     refresh: () => settle(true),
     isOpen: () => !box.hidden,
     destroy: () => {

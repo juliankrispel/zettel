@@ -592,9 +592,8 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * a hover trap -- `pointerover` on the paragraph in between lowers the door before the pointer
  * arrives, and a reader who found the door by hovering could never reach it.
  *
- * `z-index: 40` is the selection float's own layer, and the two can never both be up: that one
- * shows on a RANGE and this one on a COLLAPSED caret (§3A). They are ordered by being disjoint,
- * not by stacking.
+ * The standalone door yields to range formatting. For a discussed link it moves inside the
+ * link popover instead, sharing its position and hover region.
  */
 .zoom-door {
   position: fixed;
@@ -2337,3 +2336,23 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 @starting-style {
   :is(.zoom-float, .zoom-record-menu, .zoom-mention-menu, .zoom-suggestion-sheet):not([hidden]) { opacity: 0; }
 }
+
+
+/* A discussed link gets one sheet: URL actions above, conversation navigation below. */
+.floating-toolbar.is-link-preview { flex-direction: column; align-items: stretch; }
+.floating-link-details[hidden] { display: none; }
+.zoom-door.is-link-context {
+  position: static;
+  padding: 4px 0 0;
+  margin-top: 3px;
+  border-top: 1px solid var(--hairline);
+}
+.zoom-door.is-link-context .zoom-door-sheet {
+  width: 100%;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  text-align: left;
+}
+.zoom-door.is-link-context .zoom-door-sheet:hover { background: rgb(var(--accent-rgb) / 0.08); }
+.zoom-door.is-link-context .zoom-door-chevron { margin-left: auto; }

@@ -185,6 +185,7 @@ const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconB
 };
 
 interface ToolbarProps extends ToolbarState {
+  readonly linkDetails?: ComponentChildren;
   readonly features: SurfaceFeatures;
   readonly active: ReturnType<Editor["activeMarks"]>;
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
@@ -371,6 +372,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
           ) : null}
         </div>
       )}
+      {props.linkPreview ? props.linkDetails : null}
       {!props.linkPreview && props.linkOpen ? (
         <form
           className="floating-link-form"

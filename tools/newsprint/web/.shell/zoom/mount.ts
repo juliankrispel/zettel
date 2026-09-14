@@ -488,13 +488,6 @@ export const withZoomPage = (
       sidebar.setEditor(element);
       sidebar.render();
 
-      const float = session.alloc === undefined ? null : mountSelectionFloat({
-        editorHost: element,
-        editor: () => editor,
-        alloc: session.alloc,
-        openConversation: (handle) => opts.go({ kind: "conversation", handle }),
-        onRefusal: callbacks.onRefusal,
-      });
       // THE DOOR NEEDS NO ALLOCATOR, so it has no `session.alloc` guard: it navigates and never
       // writes. `bindMarks` used to stand here -- it is gone, along with the geometry hit test and
       // the `Cmd/Ctrl+Enter` binding that a pseudo-element door required (§3A).
@@ -503,6 +496,15 @@ export const withZoomPage = (
         doc: () => made.doc,
         self: opts.seat,
         go: opts.go,
+        combineLinks: session.alloc !== undefined,
+      });
+      const float = session.alloc === undefined ? null : mountSelectionFloat({
+        passageDoor,
+        editorHost: element,
+        editor: () => editor,
+        alloc: session.alloc,
+        openConversation: (handle) => opts.go({ kind: "conversation", handle }),
+        onRefusal: callbacks.onRefusal,
       });
       door = passageDoor;
       const suggestionMarks = mountSuggestionMarks(element, () => made.doc, opts.go, () => currentClient?.files() ?? []);
