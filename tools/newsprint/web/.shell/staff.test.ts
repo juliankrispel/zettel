@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mountStaff as mount } from "./staff.ts";
+import { mountStaff as mount, type Hire } from "./staff.ts";
 
 const disposals: (() => void)[] = [];
 const mountStaff: typeof mount = options => { const stop = mount(options); disposals.push(stop); return stop; };
@@ -11,7 +11,17 @@ afterEach(() => { disposals.splice(0).forEach(stop => stop()); });
 const shell = resolve(process.cwd(), "tools/newsprint/web/.shell");
 const staffHtml = readFileSync(resolve(shell, "staff.html"), "utf8");
 const staffJs = readFileSync(resolve(shell, "staff.ts"), "utf8");
-const sources = ["staff.html", "staff.ts", "staff.css"].map((name) => readFileSync(resolve(shell, name), "utf8")).join("\n");
+// A GATE THAT GREPS SOURCE IS FOOLED BY ITS OWN SUBJECT. These fences are about what the page
+// SAYS to a reader, not about what its authors wrote to each other: a comment explaining why the
+// hire door does not work like rename would trip a fence on the word "rename" and teach the next
+// author to stop explaining things. Comments are stripped before the copy fences run; the token
+// and storage fences below still read the whole file, because an import or a localStorage call
+// inside a comment is dead either way.
+const codeOf = (src: string): string =>
+  src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+const readShell = (name: string) => readFileSync(resolve(shell, name), "utf8");
+const sources = ["staff.html", "staff.ts", "staff.css"].map(readShell).join("\n");
+const sourceCode = ["staff.html", "staff.ts", "staff.css"].map((name) => codeOf(readShell(name))).join("\n");
 
 const snapshot = {
   runners: [
@@ -279,7 +289,7 @@ test("a missing seat refuses before any read", () => {
   expect(document.getElementById("staff-refusal")?.textContent).toContain("?as=");
 });
 
-test("an empty staff reading says where runners are configured", async () => {
+test("an empty staff reading says nobody works here, and offers the door", async () => {
   mountStaff({
     doc: document,
     location: { href: "http://127.0.0.1/notes/staff.html?as=julian" },
@@ -287,7 +297,7 @@ test("an empty staff reading says where runners are configured", async () => {
     every: () => 1,
   });
   await vi.waitFor(() => expect(document.querySelector(".staff-empty")?.textContent).toBe(
-    "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset).",
+    "Nobody works here yet.",
   ));
   expect(document.getElementById("staff-count")).toBeNull();
 });
@@ -304,10 +314,16 @@ test("an invalid row refuses the whole reading instead of rendering a partial ro
 });
 
 test("staff sources stay inside the read-only and token fences", () => {
-  expect(sources).not.toMatch(/\b(?:New agent|Stop|brief|notebook|rename|Hire someone|Let go|Summon|people behind the records)\b/i);
+  // "Hire someone" LEFT this list on 2026-09-13 because it was built (row 115), and that is the
+  // only way a word may leave it. The rest stay: they name surfaces this page still does not have
+  // ("Let go" is row 114's other half, "Summon" was retired in favour of naming someone in a
+  // document) or copy that was retired as false ("the people behind the records").
+  expect(sourceCode).not.toMatch(/\b(?:New agent|Stop|brief|notebook|Let go|Summon|people behind the records)\b/i);
   expect(staffJs).not.toMatch(/\b(?:localStorage|sessionStorage|indexedDB)\b/);
-  expect(sources).not.toMatch(/\bargv\b/i);
-  expect(sources).not.toMatch(/\b(?:awaiting response|your turn|action required|pending on you|you owe|blocked on you)\b/i);
+  // The page may OPEN a hire, and must never spell what it runs: the command line is composed by
+  // the CLI from a fixed template, and row 130's law is that the trusted door owns it.
+  expect(sourceCode).not.toMatch(/\bargv\b/i);
+  expect(sourceCode).not.toMatch(/\b(?:awaiting response|your turn|action required|pending on you|you owe|blocked on you)\b/i);
 
   expect(staffHtml).toContain('<script type="module" src="./dist/staff.js"></script>');
   const preflight = staffHtml.indexOf('localStorage.getItem("newsprint:theme")');
@@ -403,4 +419,150 @@ test("the machine line says what it is — a declaration, not a confinement", as
   // the boundary. "no internet" beside a staff's name would read as a guarantee this host has not
   // made, which is the false-copy class row 114 exists to retire.
   expect(document.querySelector(".staff-machine")?.textContent).toContain("declares no internet");
+});
+
+// ---- the hire door (row 115) ---------------------------------------------------------------
+
+const hiring = {
+  runners: [
+    { kind: "claude", label: "Claude Code", installed: true, hireable: true },
+    { kind: "codex", label: "Codex", installed: true, hireable: false, instead: "Codex runs as a hosted session (zettel attend)." },
+  ],
+};
+const emptyShelf = { runners: [], running: [], runs: [], records: [], hiring };
+
+const mountHiring = (body: unknown, hire?: Hire) => {
+  const fetcher = vi.fn(() => response(body));
+  mountStaff({
+    doc: document, location: { href: "http://127.0.0.1/notes/staff.html?as=julian" }, fetcher,
+    every: () => 7, cancel: vi.fn(), now: () => Date.parse("2026-09-03T12:00:00Z"),
+    ...(hire === undefined ? {} : { hire }),
+  });
+  return fetcher;
+};
+
+test("an empty shelf offers a door instead of naming a config file to edit by hand", async () => {
+  mountHiring(emptyShelf, null);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  expect(document.body.textContent).toContain("Nobody works here yet.");
+  // The sentence this replaces named a file, a path and an environment variable, and left the
+  // person to compose an absolute command line by hand.
+  expect(document.body.textContent).not.toContain("runners.json");
+  expect(document.body.textContent).not.toContain("XDG_CONFIG_HOME");
+});
+
+test("the door is offered beside an existing roster too, not only when nobody works here", async () => {
+  mountHiring({ ...snapshot, hiring });
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
+  expect(document.querySelector(".staff-hire-open")).not.toBeNull();
+});
+
+test("a runner that is not installed is shown and refused, never silently omitted", async () => {
+  mountHiring({ ...emptyShelf, hiring: { runners: [
+    { kind: "claude", label: "Claude Code", installed: false, hireable: true },
+    ...hiring.runners.slice(1),
+  ] } }, null);
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-hire-runner")).toHaveLength(2));
+  const labels = [...document.querySelectorAll(".staff-hire-runner")].map((el) => el.textContent);
+  expect(labels[0]).toContain("not installed on this Mac");
+  expect(labels[1]).toContain("hosted session");
+  // "Nobody is listed" and "the tool is missing" are different problems with different fixes.
+  expect([...document.querySelectorAll<HTMLInputElement>(".staff-hire-runner input")].every((r) => r.disabled)).toBe(true);
+});
+
+test("the permanent seat is shown before the act, not reported after it", async () => {
+  mountHiring(emptyShelf, vi.fn());
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  field.value = "The Archivist";
+  field.dispatchEvent(new Event("input"));
+  expect(document.querySelector(".staff-hire-seat")?.textContent)
+    .toBe("Their seat will be the-archivist/claude, permanently.");
+});
+
+test("the act crosses the bridge with the name and the runner", async () => {
+  const hire = vi.fn();
+  mountHiring(emptyShelf, hire);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  field.value = "Archivist";
+  field.dispatchEvent(new Event("input"));
+  document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
+  expect(hire).toHaveBeenCalledWith("Archivist", "claude");
+});
+
+test("a nameless hire cannot be performed", async () => {
+  const hire = vi.fn();
+  mountHiring(emptyShelf, hire);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  expect(document.querySelector<HTMLButtonElement>(".staff-hire-act")!.disabled).toBe(true);
+  document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
+  expect(hire).not.toHaveBeenCalled();
+});
+
+// A browser has no trusted door. A control that looks live and does nothing is worse than one
+// that says why it cannot act and names what does.
+test("in a browser the act is refused in words, and names the command that works", async () => {
+  mountHiring(emptyShelf, null);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  field.value = "Archivist";
+  field.dispatchEvent(new Event("input"));
+  expect(document.querySelector<HTMLButtonElement>(".staff-hire-act")!.disabled).toBe(true);
+  expect(document.querySelector(".staff-hire-note")?.textContent).toContain("zettel staff hire <name>");
+});
+
+// An older host sends no hiring offer. The page must say what is missing rather than draw a door
+// that cannot open, and must not blank the roster over a field it does not have.
+test("a host too old to offer hiring says so, and the roster still renders", async () => {
+  mountHiring(snapshot);
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
+  expect(document.querySelector(".staff-hire-open")).toBeNull();
+  expect(document.querySelector(".staff-hire-unavailable")?.textContent).toContain("zettel staff hire <name>");
+});
+
+test("the panel keeps what was typed when the roster repaints underneath it", async () => {
+  const hire = vi.fn();
+  mountHiring(emptyShelf, hire);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  field.value = "Half typed na";
+  field.dispatchEvent(new Event("input"));
+
+  // A repaint happens whenever the reading changes — an unrelated staff finishing a run is enough.
+  window.dispatchEvent(new CustomEvent("colophon:hire-refused", { detail: { reason: "x" } }));
+  const again = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  expect(again.value).toBe("Half typed na");
+  expect(document.querySelector<HTMLElement>(".staff-hire-panel")!.hidden).toBe(false);
+});
+
+test("a refusal from the trusted door is shown on the page, in its own words", async () => {
+  mountHiring(emptyShelf, vi.fn());
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  window.dispatchEvent(new CustomEvent("colophon:hire-refused",
+    { detail: { reason: "archivist/claude already works here — pick another name." } }));
+  expect(document.querySelector(".staff-hire-note")?.textContent)
+    .toBe("archivist/claude already works here — pick another name.");
+});
+
+test("a completed hire closes the panel instead of leaving it saying Hiring…", async () => {
+  const hire = vi.fn();
+  mountHiring(emptyShelf, hire);
+  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
+  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
+  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  field.value = "Archivist";
+  field.dispatchEvent(new Event("input"));
+  document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
+  expect(document.querySelector(".staff-hire-note")?.textContent).toContain("Hiring Archivist…");
+
+  window.dispatchEvent(new CustomEvent("colophon:hired", { detail: { name: "Archivist" } }));
+  await vi.waitFor(() => expect(document.querySelector<HTMLElement>(".staff-hire-panel")!.hidden).toBe(true));
+  expect(document.querySelector(".staff-hire-note")?.textContent).toBe("");
 });

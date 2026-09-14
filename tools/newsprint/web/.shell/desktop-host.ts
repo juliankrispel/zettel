@@ -108,3 +108,25 @@ export const desktopRename = (win: Window): (() => void) | null => {
   if (typeof invoke !== "function") return null;
   return () => { void invoke.call(bridge!.core, "request_rename"); };
 };
+
+/**
+ * The native hire door, or null in a browser.
+ *
+ * NULL RATHER THAN A NO-OP, for the same reason `desktopRename` answers null: a browser has no
+ * trusted door, and a control that looks live and does nothing is worse than one that says why it
+ * cannot act. The staff page draws the act disabled and names `zettel staff hire` instead.
+ *
+ * WHAT CROSSES THE BRIDGE: the name and the runner — the ASKING, never the act. That is row 147's
+ * ruling applied to hiring: "the sheet is required only for the MOVE, never for the ASKING", after
+ * the owner asked for controls "entirely in app" that "don't feel disjointed". It does not weaken
+ * row 130's law, which is about EXECUTING a command line against a person's files: the command
+ * line a hired staff runs is composed by the CLI from a fixed template and is never passed in
+ * from here. Naming a colleague is not naming an executable.
+ */
+export const desktopHire = (win: Window): ((name: string, runner: string) => void) | null => {
+  if (win.document.documentElement.dataset["host"] !== "desktop") return null;
+  const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => unknown } } }).__TAURI__;
+  const invoke = bridge?.core?.invoke;
+  if (typeof invoke !== "function") return null;
+  return (name: string, runner: string) => { void invoke.call(bridge!.core, "request_hire", { name, runner }); };
+};

@@ -39,6 +39,7 @@ import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
+import { detectRunners } from "./staff-hire.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
 import { branchRootFor } from "./branch-root.ts";
 import { wakeContextFromFile } from "./wake-context.ts";
@@ -937,6 +938,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         running: supervisor.running(),
         runs,
         records: staffRecords(shelf.docs),
+        // WHO COULD BE HIRED, not merely who is. A page that can only see the configured staff
+        // has no way to tell "nobody works here" from "the tool is not installed", which are
+        // different problems with different fixes -- so the sighting travels with the roster.
+        //
+        // Recomputed per request rather than cached at start, so installing Claude Code shows up
+        // on the next poll instead of after a restart. The cost is one `access` per candidate
+        // directory per runner -- tens of syscalls on a route that already re-reads runners.json
+        // every time -- and staleness here would be a lie about the machine.
+        hiring: {
+          runners: detectRunners().map(({ kind, label, hireable, instead, found }) => ({
+            kind, label, hireable, ...(instead === undefined ? {} : { instead }),
+            installed: found.kind === "found",
+          })),
+        },
       };
     },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name

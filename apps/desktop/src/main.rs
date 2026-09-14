@@ -29,6 +29,7 @@ struct State {
     ownership: AsyncMutex<Ownership>,
     config: Mutex<Option<Config>>,
     renaming: AtomicBool,
+    hiring: AtomicBool,
     host: Mutex<Option<Host>>,
     reading: Mutex<tray::Reading>,
     refresh: Arc<Notify>,
@@ -392,6 +393,81 @@ fn request_rename(app: tauri::AppHandle, name: Option<String>) {
     open_rename(&app, name);
 }
 
+/// Hire a staff, on behalf of the reading page's own panel.
+///
+/// THE PAGE ASKS; THIS SIDE ACTS. Row 115 drew the whole sheet native, name field included. Row
+/// 147 then ruled the other way for rename, after Julian asked for controls "entirely in app" that
+/// "don't feel disjointed", and the same reasoning applies here more strongly: what a hired staff
+/// EXECUTES is composed by the CLI from a fixed template and is never passed in from anywhere.
+/// Naming a colleague is not naming an executable, so row 130's law — the desktop process is the
+/// trusted door — is untouched by letting the page collect the name.
+///
+/// WHY THE DESKTOP SIDE AT ALL, THEN: this writes `runners.json` and the MCP config, and the
+/// browser must never be able to. The capability in `capabilities/desktop-titlebar.json` admits
+/// only the loopback library window; any other origin is refused by Tauri before this runs.
+///
+/// ONE CLI CALL, DELIBERATELY. `zettel staff hire` writes the runner entry, the MCP config and the
+/// notebook itself, and refuses before writing anything when it cannot do all of it. That is what
+/// spares this function the rollback `first_run::save` has to perform by hand — "Two CLI verbs
+/// aren't a transaction."
+#[tauri::command]
+fn request_hire(app: tauri::AppHandle, name: String, runner: String) {
+    open_hire(&app, name, runner);
+}
+
+fn open_hire(app: &tauri::AppHandle, name: String, runner: String) {
+    let state = app.state::<State>();
+    // One hire at a time: two concurrent writes to runners.json would race, and the second would
+    // read the file before the first appended to it and drop that entry.
+    if state.hiring.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<State>();
+        let outcome = (|| -> std::result::Result<String, String> {
+            let cfg = state
+                .config
+                .lock()
+                .expect("config lock")
+                .clone()
+                .ok_or_else(|| "Colophon is still starting up.".to_string())?;
+            // The CLI's refusals are written for a person to act on; keep them verbatim rather
+            // than wrapping them in a sentence of our own.
+            cfg.sidecar
+                .run(&cfg.baseline, &["staff", "hire", "--runner", &runner, "--", &name])
+                .map_err(|err| err.to_string())?;
+            Ok(name.clone())
+        })();
+
+        match outcome {
+            Ok(hired) => {
+                // The staff page re-reads its roster every five seconds, so nothing here has to
+                // repaint it. The event exists so the panel can close and stop saying "Hiring…".
+                if let Some(win) = app.get_webview_window("library") {
+                    let detail = serde_json::json!({ "name": hired });
+                    let _ = win.eval(&format!(
+                        "dispatchEvent(new CustomEvent('colophon:hired', {{detail: {detail}}}))"
+                    ));
+                }
+            }
+            Err(message) => {
+                let shown = message.clone();
+                let _ = app.run_on_main_thread(move || {
+                    alert(&shown, false);
+                });
+                if let Some(win) = app.get_webview_window("library") {
+                    let detail = serde_json::json!({ "reason": message });
+                    let _ = win.eval(&format!(
+                        "dispatchEvent(new CustomEvent('colophon:hire-refused', {{detail: {detail}}}))"
+                    ));
+                }
+            }
+        }
+        state.hiring.store(false, Ordering::SeqCst);
+    });
+}
+
 /// `chosen` is the name the READING PAGE already collected, or `None` for the tray's own item,
 /// which still asks in a native sheet. The page may now name the destination — ruled by Julian on
 /// 2026-09-13 ("I'd prefer controls that are entirely in app and don't feel disjointed") — and
@@ -737,6 +813,7 @@ fn main() {
     let state = Arc::new(State {
         config: Mutex::new(None),
         renaming: AtomicBool::new(false),
+        hiring: AtomicBool::new(false),
         ownership: AsyncMutex::new(Ownership::None("starting".into())),
         host: Mutex::new(None),
         reading: Mutex::new(tray::Reading::failed(None)),
@@ -747,7 +824,7 @@ fn main() {
     });
     tauri::Builder::default()
         .manage(state.clone())
-        .invoke_handler(tauri::generate_handler![request_rename])
+        .invoke_handler(tauri::generate_handler![request_rename, request_hire])
         .on_menu_event(|app, event| {
             if matches!(
                 event.id.as_ref(),

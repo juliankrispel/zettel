@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.138.0 — 2026-09-13
+## 0.138.0 — 2026-09-14
 
 - `zettel staff` says who works on this machine and which runners it has — a runner that is
   not installed says so rather than being left out, because "nobody is listed" and "the tool
@@ -27,6 +27,13 @@ now does what its help already said — visible bug fixes included. When in doub
   mintable seat, a `runners.json` this host cannot parse, or a seat already at work. Codex is
   named as detected-but-not-hireable rather than given a guessed command line, because it runs
   as a hosted session (`zettel attend`) with no prompt slot to fill.
+- The Staff page has a **Hire someone** door. It asks for the name and the runner in the page
+  and hands both to the app, which performs the hire — the same division row 147 ruled for
+  rename, because what a staff executes is composed by the CLI from a fixed template and is
+  never named by the page. A runner that is not installed is shown and refused rather than
+  omitted. In a browser the act says so and names `zettel staff hire <name>` instead.
+- The staff page no longer tells anyone to edit `runners.json` by hand. Where that sentence was,
+  it now says "Nobody works here yet" and offers the door.
 
 ## 0.137.3 — 2026-09-13
 

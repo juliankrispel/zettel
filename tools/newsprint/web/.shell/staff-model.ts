@@ -25,11 +25,28 @@ export interface SignedRecord {
   readonly revoked: readonly string[];
   readonly regime?: "sealed" | "clear";
 }
+/** A runner this machine could hire from, as the host found it. */
+export interface HireableRunner {
+  readonly kind: string;
+  readonly label: string;
+  /** Present on this machine. */
+  readonly installed: boolean;
+  /** This host can write a runner entry for it. */
+  readonly hireable: boolean;
+  /** When `hireable` is false, what to do instead. */
+  readonly instead?: string;
+}
 export interface StaffSnapshot {
   readonly runners: readonly Runner[];
   readonly running: readonly { seat: string; pid: number | null; record: string; started: string }[];
   readonly runs: readonly LedgerRow[];
   readonly records: readonly (SignedRecord | { name: string; signed: false } | { name: string; signed: true; error: string })[];
+  /**
+   * Who could be hired. OPTIONAL, deliberately: a page served by a host that predates this field
+   * must degrade to "no hire door" rather than throw "the staff reading has the wrong shape",
+   * which would blank the whole staff page over a capability it simply does not have.
+   */
+  readonly hiring?: { readonly runners: readonly HireableRunner[] };
 }
 
 export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -62,6 +79,15 @@ export const snapshotOf = (value: unknown): StaffSnapshot => {
       || (typeof record.founder === "string" && stringArray(record.granted) && stringArray(record.revoked)
         && (record.regime === undefined || record.regime === "sealed" || record.regime === "clear"))))) {
     throw new Error("the staff reading contains an invalid record grant");
+  }
+  if (value.hiring !== undefined) {
+    if (!object(value.hiring) || !Array.isArray(value.hiring.runners)
+      || !value.hiring.runners.every((runner) => object(runner) && typeof runner.kind === "string"
+        && typeof runner.label === "string" && typeof runner.installed === "boolean"
+        && typeof runner.hireable === "boolean"
+        && (runner.instead === undefined || typeof runner.instead === "string"))) {
+      throw new Error("the staff reading contains an invalid hiring offer");
+    }
   }
   return value as unknown as StaffSnapshot;
 };
