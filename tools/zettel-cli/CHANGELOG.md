@@ -19,6 +19,11 @@ now does what its help already said — visible bug fixes included. When in doub
   nothing saved, because every keystroke after that landed in DOM the model does not describe.
   The guard now covers every block type that can be last, not just the one that was reported.
 
+## 0.138.1 — 2026-09-14
+
+- Colophon’s app icon uses a dark green mark on a light mint tile so it is easier to find
+  in the Dock and app switcher, retaining the existing mark and native icon margins.
+
 ## 0.138.0 — 2026-09-14
 
 - `zettel staff` says who works on this machine and which runners it has — a runner that is

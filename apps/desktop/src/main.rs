@@ -83,6 +83,20 @@ fn install_native_quit(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error:
     }
     Ok(())
 }
+/// The one place that names what `main` actually manages.
+///
+/// `.manage(state.clone())` stores an `Arc<State>`, so `app.state::<State>()` — the spelling a
+/// reader reaches for first — finds NOTHING and Tauri panics, which aborts the process. It is not
+/// a type error: `Manager::state::<T>()` is generic over any `T`, so it compiles cleanly and dies
+/// on the first line of the command at runtime. That is exactly what shipped in `request_hire` on
+/// 2026-09-14 and crashed the app the first time anyone pressed Hire.
+///
+/// Naming the managed type once makes the wrong spelling unspellable rather than merely corrected
+/// in the two places it happened to appear.
+fn app_state(app: &tauri::AppHandle) -> Arc<State> {
+    app.state::<Arc<State>>().inner().clone()
+}
+
 fn alert(message: &str, confirm: bool) -> bool {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSAlert;
@@ -416,7 +430,7 @@ fn request_hire(app: tauri::AppHandle, name: String, runner: String) {
 }
 
 fn open_hire(app: &tauri::AppHandle, name: String, runner: String) {
-    let state = app.state::<State>();
+    let state = app_state(app);
     // One hire at a time: two concurrent writes to runners.json would race, and the second would
     // read the file before the first appended to it and drop that entry.
     if state.hiring.swap(true, Ordering::SeqCst) {
@@ -424,7 +438,7 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let state = app.state::<State>();
+        let state = app_state(&app);
         let outcome = (|| -> std::result::Result<String, String> {
             let cfg = state
                 .config
@@ -475,7 +489,7 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String) {
 /// existing folder, anything outside the held root, and the device/inode is still re-checked
 /// against the one inspected before the move. What the page gained is the asking, not authority.
 fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
-    let state = app.state::<Arc<State>>().inner().clone();
+    let state = app_state(app);
     if state.renaming.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -582,7 +596,7 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
     });
 }
 fn request_quit(app: &tauri::AppHandle) {
-    let state = app.state::<Arc<State>>().inner().clone();
+    let state = app_state(app);
     if state.quitting.swap(true, Ordering::SeqCst) {
         return;
     }

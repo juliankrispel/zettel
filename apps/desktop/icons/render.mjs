@@ -15,7 +15,7 @@ for (const [name, dot] of [['rest', false], ['owed', true]]) {
   await page.screenshot({path:new URL(`${name}.png`,import.meta.url).pathname, omitBackground:true});
 }
 await page.setViewportSize({width:512,height:512});
-const appMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#173d32"/><g fill="#c6e3d5">${paths}</g></svg>`;
+const appMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#c6e3d5"/><g fill="#173d32">${paths}</g></svg>`;
 // A native macOS tile occupies 824px of its 1024px canvas; the outer 100px is transparent.
 await page.setContent(`<body style="margin:0"><div style="position:absolute;inset:9.765625%;border-radius:22%;overflow:hidden">${appMark}</div></body>`);
 await page.screenshot({path:new URL('icon.png',import.meta.url).pathname,omitBackground:true});
