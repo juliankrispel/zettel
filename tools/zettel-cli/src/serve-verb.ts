@@ -39,7 +39,8 @@ import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
-import { detectRunners } from "./staff-hire.ts";
+import { detectRunners, discoverAccounts } from "./staff-hire.ts";
+import { accountLabelOf } from "./staff-verb.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
 import { branchRootFor } from "./branch-root.ts";
 import { wakeContextFromFile } from "./wake-context.ts";
@@ -946,9 +947,13 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         return row;
       });
 
+      const accounts = discoverAccounts();
       return {
-        runners: freshRunners.entries.map(({ seat, machine, resumeArgv }) => ({
-          seat, machine, hasResumeArgv: resumeArgv !== undefined,
+        runners: freshRunners.entries.map((entry) => ({
+          seat: entry.seat, machine: entry.machine, hasResumeArgv: entry.resumeArgv !== undefined,
+          // The account it answers from, by label, only when it is not the default -- so an older
+          // page that never heard of accounts sees exactly the fields it did before.
+          ...(entry.env?.["CLAUDE_CONFIG_DIR"] === undefined ? {} : { account: accountLabelOf(entry, accounts) }),
         })),
         running: supervisor.running(),
         runs,
@@ -966,6 +971,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
             kind, label, hireable, ...(instead === undefined ? {} : { instead }),
             installed: found.kind === "found",
           })),
+          // The Claude accounts a hire may choose from, the default first (staff-hire.ts).
+          accounts,
         },
       };
     },

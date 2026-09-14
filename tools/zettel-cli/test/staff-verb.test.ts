@@ -2,7 +2,7 @@
 // the result back through `readRunnersChecked` — the only reader `runners.json` ever has.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRunnersChecked, runnersPath } from "../src/runners-config.ts";
@@ -186,4 +186,56 @@ test("an unwritable config directory surfaces the failure rather than reporting 
   } finally {
     chmodSync(s.configDir, 0o700);
   }
+});
+
+// ---- the account a staff answers from (2026-09-14) --------------------------------------------
+
+/** A temp home with a default account and a `work` one, as `discoverAccounts` sees them. */
+const homeWithAccounts = () => {
+  const home = mkdtempSync(join(tmpdir(), "staff-verb-home-"));
+  for (const dir of [".claude", ".claude-work"]) {
+    mkdirSync(join(home, dir));
+    writeFileSync(join(home, dir, ".claude.json"), "{}");
+  }
+  return home;
+};
+
+test("a hire with --account writes the env block; the argv is the same as a default hire", () => {
+  const s = scene();
+  const home = homeWithAccounts();
+  const plain = hire("Archivist", s, { home, env: {} });
+  const work = hire("Editor", s, { home, env: {}, account: "work" });
+  assert.equal(work.kind, "hired", work.kind === "refused" ? work.reason : "");
+  const read = readRunnersChecked({ configDir: s.configDir });
+  assert.equal(read.kind, "ok", read.kind === "unreadable" ? read.reason : "");
+  if (read.kind !== "ok" || plain.kind !== "hired" || work.kind !== "hired") return;
+  const [a, e] = read.entries;
+  assert.equal("env" in a!, false);
+  assert.deepEqual(e!.env, { CLAUDE_CONFIG_DIR: join(home, ".claude-work") });
+  assert.deepEqual(e!.argv.slice(1), a!.argv.slice(1), "the account never edits argv");
+  assert.equal(work.account?.label, "work");
+});
+
+test("a hire naming an account this machine does not have refuses by name, and writes nothing", () => {
+  const s = scene();
+  const result = hire("Archivist", s, { home: homeWithAccounts(), env: {}, account: "play" });
+  assert.equal(result.kind, "refused");
+  assert.match(result.kind === "refused" ? result.reason : "", /no account named "play"/);
+  assert.match(result.kind === "refused" ? result.reason : "", /default, work/);
+  assert.deepEqual(readRunnersChecked({ configDir: s.configDir }), { kind: "ok", entries: [] });
+});
+
+test("the listing names the accounts this machine has, and which one each staff answers from", () => {
+  const s = scene();
+  const home = homeWithAccounts();
+  hire("Archivist", s, { home, env: {} });
+  hire("Editor", s, { home, env: {}, account: "work" });
+  const listing = staffListing({ configDir: s.configDir, dirs: s.dirs, home, env: {} });
+  assert.ok(!("kind" in listing));
+  if ("kind" in listing) return;
+  assert.deepEqual(listing.accounts.map((a) => a.label), ["default", "work"]);
+  assert.deepEqual(listing.hired, [
+    { seat: "archivist/claude", account: "default" },
+    { seat: "editor/claude", account: "work" },
+  ]);
 });

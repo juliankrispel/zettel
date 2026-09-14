@@ -4,6 +4,8 @@ export interface Runner {
   readonly seat: string;
   readonly hasResumeArgv: boolean;
   readonly machine: { readonly repos: readonly string[]; readonly egress: "none" | "internet" };
+  /** The Claude account it answers from, by label, only when it is not the default. */
+  readonly account?: string;
 }
 export interface LedgerRow {
   readonly seat: string;
@@ -36,6 +38,12 @@ export interface HireableRunner {
   /** When `hireable` is false, what to do instead. */
   readonly instead?: string;
 }
+/** A Claude account a hire may choose from (staff-hire.ts `Account`). */
+export interface HireableAccount {
+  readonly label: string;
+  readonly dir: string;
+  readonly default: boolean;
+}
 export interface StaffSnapshot {
   readonly runners: readonly Runner[];
   readonly running: readonly { seat: string; pid: number | null; record: string; started: string }[];
@@ -46,7 +54,7 @@ export interface StaffSnapshot {
    * must degrade to "no hire door" rather than throw "the staff reading has the wrong shape",
    * which would blank the whole staff page over a capability it simply does not have.
    */
-  readonly hiring?: { readonly runners: readonly HireableRunner[] };
+  readonly hiring?: { readonly runners: readonly HireableRunner[]; readonly accounts?: readonly HireableAccount[] };
 }
 
 export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -57,7 +65,8 @@ export const snapshotOf = (value: unknown): StaffSnapshot => {
     || !Array.isArray(value.runs) || !Array.isArray(value.records)) throw new Error("the staff reading has the wrong shape");
   if (!value.runners.every((runner) => object(runner) && typeof runner.seat === "string"
     && typeof runner.hasResumeArgv === "boolean" && object(runner.machine)
-    && stringArray(runner.machine.repos) && (runner.machine.egress === "none" || runner.machine.egress === "internet"))) {
+    && stringArray(runner.machine.repos) && (runner.machine.egress === "none" || runner.machine.egress === "internet")
+    && (runner.account === undefined || typeof runner.account === "string"))) {
     throw new Error("the staff reading contains an invalid runner");
   }
   if (!value.running.every((run) => object(run) && typeof run.seat === "string"
@@ -87,6 +96,11 @@ export const snapshotOf = (value: unknown): StaffSnapshot => {
         && typeof runner.hireable === "boolean"
         && (runner.instead === undefined || typeof runner.instead === "string"))) {
       throw new Error("the staff reading contains an invalid hiring offer");
+    }
+    if (value.hiring.accounts !== undefined && (!Array.isArray(value.hiring.accounts)
+      || !value.hiring.accounts.every((account) => object(account) && typeof account.label === "string"
+        && typeof account.dir === "string" && typeof account.default === "boolean"))) {
+      throw new Error("the staff reading contains an invalid account");
     }
   }
   return value as unknown as StaffSnapshot;

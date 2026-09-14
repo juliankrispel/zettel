@@ -678,7 +678,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "can inspect is a registry nobody trusts.",
   },
   staff: {
-    usage: "zettel staff [hire <name>] [--runner <claude>] [--json] [--config-dir <dir>]",
+    usage: "zettel staff [hire <name>] [--runner <claude>] [--account <label|dir>] [--json] [--config-dir <dir>]",
     example: "zettel staff",
     additionalExamples: ["zettel staff --json"],
     prose:
@@ -692,6 +692,12 @@ export const VERBS: Record<string, VerbHelp> = {
       "reads, and the staff's notebook. The seat is derived as <name>/<runner> and is\n" +
       "permanent -- it is what every transaction that staff ever writes is attributed to,\n" +
       "so a renamed seat would orphan that attribution. The name is a label over it.\n" +
+      "\n" +
+      "--account <label|dir> picks which Claude account the staff answers from, when this\n" +
+      "Mac has more than one: 'default' is what a bare claude uses, and every ~/.claude-<label>\n" +
+      "directory Claude has signed in from is offered by its suffix. The listing prints them.\n" +
+      "The choice rides as one variable on the entry -- the config directory Claude reads\n" +
+      "-- never as an argv edit; the command line stays the host's.\n" +
       "\n" +
       "THE COMMAND LINE IS NOT YOURS TO PASS. What executes is composed here from a\n" +
       "template, pointed at the held root and at this host's MCP door, and permitted the\n" +
