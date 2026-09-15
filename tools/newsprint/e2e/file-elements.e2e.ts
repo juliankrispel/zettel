@@ -62,8 +62,12 @@ for (const surface of ["zoom", "legacy"]) {
       await expect(saved).toHaveCount(1);
       await download(page, saved);
       await page.reload();
-      await waitUntilReady(page);
-      if (surface === "legacy") await openThreadFromComments(page, thread.handle);
+      // WebKit treats the hidden record editor as non-editable on a conversation page.
+      // Wait for the visible surface we are actually verifying.
+      if (surface === "legacy") {
+        await waitUntilReady(page);
+        await openThreadFromComments(page, thread.handle);
+      } else await expect(page.locator(".zoom-composer-input")).toBeVisible();
       await expect(saved).toContainText(payload.name);
       await download(page, saved);
       await page.screenshot({ path: `/tmp/file-elements-${surface}.png`, fullPage: true });
