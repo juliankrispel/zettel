@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
@@ -27,8 +27,8 @@ import { relayClient } from "../src/relay-client.ts";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
-import { listBindings } from "../src/sync-state.ts";
-import type { SyncReport } from "../src/sync-engine.ts";
+import { loadBinding, listBindings, saveBinding } from "../src/sync-state.ts";
+import { syncOnce, type SyncReport } from "../src/sync-engine.ts";
 
 // The harness normally registers this at CLI dispatch time (index.ts's own module-scope
 // `registerCommentIsland()`); this test file never imports index.ts (its own module-scope CLI
@@ -3208,4 +3208,109 @@ test("zettel_create_record admits the host's human seat by default and names the
   assert.deepEqual(solo.members, ["cc/mcp"]);
   const soloCls = classifyRecord(readDir(join(held, "solo.zettel")).txns);
   assert.ok(soloCls.kind === "signed" && !soloCls.authorized.has("julian"), "solo keeps the creator alone");
+});
+
+
+test("record ID collision: share, invite, join and binding lookup refuse without changing either record", async () => {
+  const held = tmp("tools-id-collision-");
+  const keysRoot = tmp("tools-id-collision-keys-");
+  const syncRoot = tmp("tools-id-collision-sync-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("first", "julian", { clear: true });
+  const first = join(held, "first.zettel");
+  const second = join(held, "second.zettel");
+  const relay = await startRelay("tools-id-collision-relay-");
+  try {
+    const { recordId } = JSON.parse(await toolNamed(tools, "zettel_share").call(
+      { record: "first", relay: relay.origin }, ctx));
+    const { blob } = JSON.parse(await toolNamed(tools, "zettel_invite").call(
+      { record: "first", seat: "nik" }, ctx));
+    const standing = listBindings(syncRoot)[0]!;
+    const alias = join(tmp("tools-id-alias-"), "first.zettel");
+    symlinkSync(first, alias);
+    assert.deepEqual(loadBinding(syncRoot, recordId, [first, alias], alias), standing, "a symlink is one directory");
+    // Joining on a host that already holds one copy must not create a second copy or steal its binding.
+    await assert.rejects(toolNamed(tools, "zettel_join").call({ blob, name: "third" }, ctx), /refused.*record ID/);
+    assert.equal(existsSync(join(held, "third.zettel")), false);
+    custody.birth("second", "julian", { clear: true });
+    assert.equal(recordIdOf(readDir(second).txns), recordId, "two real clear births reproduce the identity collision");
+    const before = { first: readDir(first), second: readDir(second), bindings: listBindings(syncRoot),
+      manifest: await relayClient(relay.origin).manifest(recordId) };
+    const refusesBoth = (err: unknown): boolean => {
+      assert.ok(err instanceof Error);
+      assert.ok(err.message.includes(recordId), err.message);
+      assert.ok(err.message.includes(first), err.message);
+      assert.ok(err.message.includes(second), err.message);
+      assert.match(err.message, /refused.*record ID/);
+      return true;
+    };
+    for (const record of ["first", "second"]) {
+      await assert.rejects(toolNamed(tools, "zettel_share").call({ record, relay: relay.origin }, ctx), refusesBoth);
+      await assert.rejects(toolNamed(tools, "zettel_invite").call({ record, seat: "alex" }, ctx), refusesBoth);
+    }
+    await assert.rejects(toolNamed(tools, "zettel_join").call({ blob, name: "third" }, ctx), refusesBoth);
+    assert.throws(() => loadBinding(syncRoot, recordId, [first, second]), refusesBoth);
+    assert.throws(() => loadBinding(syncRoot, recordId, [second], second), refusesBoth, "standing bindings count even off shelf");
+    assert.throws(() => saveBinding(syncRoot, { ...standing, dir: second }), refusesBoth);
+    await assert.rejects(syncOnce({ binding: standing, client: relayClient(relay.origin), keysRoot, syncRoot,
+      recordDirs: () => ctx.list().map((e) => e.dir) }), refusesBoth);
+    const listed = JSON.parse(await toolNamed(tools, "zettel_list_records").call({}, ctx));
+    assert.equal(listed.length, 2, "colliding records remain readable on the shelf");
+    for (const row of listed) assert.match(row.sync.collisions[0], /refused.*record ID/);
+    assert.equal(existsSync(join(held, "third.zettel")), false);
+    assert.deepEqual({ first: readDir(first), second: readDir(second), bindings: listBindings(syncRoot),
+      manifest: await relayClient(relay.origin).manifest(recordId) }, before);
+  } finally { await relay.stop(); }
+});
+
+test("record ID collision: an unbound pair refuses before contacting the relay", async () => {
+  const held = tmp("tools-id-unbound-");
+  const keysRoot = tmp("tools-id-unbound-keys-");
+  const syncRoot = tmp("tools-id-unbound-sync-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("first", "julian", { clear: true });
+  custody.birth("second", "julian", { clear: true });
+  await assert.rejects(toolNamed(tools, "zettel_share").call(
+    { record: "second", relay: "http://127.0.0.1:1" }, ctx), /refused.*record ID/);
+  assert.deepEqual(listBindings(syncRoot), []);
+});
+
+
+test("record ID collision: concurrent joins land only one copy and preserve its binding", async () => {
+  const held = tmp("tools-id-join-source-");
+  const keysRoot = tmp("tools-id-join-source-keys-");
+  const syncRoot = tmp("tools-id-join-source-sync-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("first", "julian", { clear: true });
+  const relay = await startRelay("tools-id-join-relay-");
+  try {
+    await toolNamed(tools, "zettel_share").call({ record: "first", relay: relay.origin }, ctx);
+    const { blob } = JSON.parse(await toolNamed(tools, "zettel_invite").call({ record: "first", seat: "nik" }, ctx));
+    for (const names of [["one", "two"], ["same", "same"]]) {
+      const joined = tmp("tools-id-join-dest-");
+      const joinedKeys = tmp("tools-id-join-keys-");
+      const joinedSync = tmp("tools-id-join-sync-");
+      const joinTools = zettelTools(custodyHandlers(joined, { keysRoot: joinedKeys }),
+        { keysRoot: joinedKeys }, { syncRoot: joinedSync });
+      const joinCtx = ctxOver(joined);
+      const results = await Promise.allSettled(names.map((name) =>
+        toolNamed(joinTools, "zettel_join").call({ blob, name }, joinCtx)));
+      assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+      const refused = results.find((r) => r.status === "rejected");
+      assert.ok(refused && refused.status === "rejected");
+      assert.match(refused.reason.message, /refused.*record ID|already lives at/);
+      const records = joinCtx.list();
+      assert.equal(records.length, 1);
+      const bindings = listBindings(joinedSync);
+      assert.equal(bindings.length, 1);
+      assert.equal(bindings[0]!.dir, records[0]!.dir);
+      assert.equal(recordIdOf(readDir(records[0]!.dir).txns), bindings[0]!.recordId);
+    }
+  } finally { await relay.stop(); }
 });

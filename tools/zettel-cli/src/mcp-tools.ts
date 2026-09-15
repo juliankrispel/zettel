@@ -30,7 +30,7 @@ import { branchRootFor } from "./branch-root.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
 import { acceptTxn } from "./txn-door.ts";
-import { loadBinding, saveBinding, type SyncBinding } from "./sync-state.ts";
+import { loadBinding, saveBinding, RecordIdCollision, type SyncBinding } from "./sync-state.ts";
 import {
   joinHeldDir, mintInvite, parseInvite, pendingSeatsFor, redeemPayload,
 } from "./invite.ts";
@@ -285,7 +285,7 @@ export const alreadySharedElsewhereRefusal = (existingRelay: string): string =>
 // shape a few lines below). `pending` stays `[]` until Task 6 fills it in; the field ships now so
 // its shape never has to change out from under a caller who already reads it.
 const syncBlockFor = (
-  dir: string, sync: { readonly syncRoot: string } | undefined,
+  dir: string, sync: { readonly syncRoot: string } | undefined, dirs: readonly string[],
 ): { readonly relay: string; readonly recordId: string; readonly pending: readonly string[]; readonly collisions: readonly string[] } | undefined => {
   if (sync === undefined) return undefined;
   const { txns } = readDir(dir);
@@ -293,6 +293,13 @@ const syncBlockFor = (
   if (recordId === null) return undefined;
   const binding = loadBinding(sync.syncRoot, recordId);
   if (binding === null) return undefined;
+  try {
+    loadBinding(sync.syncRoot, recordId, dirs, dir);
+  } catch (err) {
+    if (!(err instanceof RecordIdCollision)) throw err;
+    // Keep the shelf readable, with the refusal in its existing sync-collision field.
+    return { relay: binding.relay, recordId, pending: [], collisions: [err.message] };
+  }
   return {
     relay: binding.relay, recordId: binding.recordId,
     pending: pendingSeatsFor(txns, binding.pendingInvites), collisions: binding.collisions.map((c) => c.name),
@@ -577,7 +584,7 @@ export const zettelTools = (
       const base = e.custody === "held"
         ? { name: e.name, custody: e.custody, signed, ...regime }
         : { name: e.name, custody: e.custody, dir: e.dir, signed, ...regime };
-      const syncBlock = syncBlockFor(e.dir, sync);
+      const syncBlock = syncBlockFor(e.dir, sync, ctx.list().map((entry) => entry.dir));
       return syncBlock === undefined ? base : { ...base, sync: syncBlock };
     })),
   },
@@ -1508,9 +1515,9 @@ export const zettelTools = (
         if (sync !== undefined) {
           const { txns } = readDir(entry.dir);
           const recordId = recordIdOf(txns);
-          const binding = recordId === null ? null : loadBinding(sync.syncRoot, recordId);
+          const binding = recordId === null ? null : loadBinding(sync.syncRoot, recordId, ctx.list().map((e) => e.dir), entry.dir);
           if (binding !== null) {
-            await syncOnce({ binding, client: relayClient(binding.relay), keysRoot: identity.keysRoot, syncRoot: sync.syncRoot });
+            await syncOnce({ binding, client: relayClient(binding.relay), keysRoot: identity.keysRoot, syncRoot: sync.syncRoot, recordDirs: () => ctx.list().map((e) => e.dir) });
           }
         }
 
@@ -1560,7 +1567,7 @@ export const zettelTools = (
         // IDEMPOTENT RE-SHARE: bindings key on `recordId`, one file per id (sync-state.ts), so a
         // second `zettel_share` for the same record finds its own binding and mints nothing new
         // -- `onShared` fires ONLY the first time, when a binding is actually born.
-        let binding = loadBinding(sync.syncRoot, recordId);
+        let binding = loadBinding(sync.syncRoot, recordId, ctx.list().map((e) => e.dir), dir);
         // ONE RECORD, ONE RELAY (fix round 1, MEDIUM). Checked BEFORE anything below runs: a
         // caller who typed (or was given) a different relay for an already-bound record must
         // never reach `syncOnce` against a mailbox that was never created there -- that surfaced
@@ -1580,12 +1587,13 @@ export const zettelTools = (
               (body.error ?? JSON.stringify(created.body)),
             );
           }
+          loadBinding(sync.syncRoot, recordId, ctx.list().map((e) => e.dir), dir);
           binding = { recordId, relay, dir, collisions: [], pendingInvites: [] };
           saveBinding(sync.syncRoot, binding);
           sync.onShared?.(binding);
         }
 
-        const report = await syncOnce({ binding, client, keysRoot: identity.keysRoot, syncRoot: sync.syncRoot });
+        const report = await syncOnce({ binding, client, keysRoot: identity.keysRoot, syncRoot: sync.syncRoot, recordDirs: () => ctx.list().map((e) => e.dir) });
         // A SHARE CARRIES THE REGIME THE RECORD WAS BORN UNDER (spec §0.5 ruling 5, §8.3): there
         // is no flag here, because there is no choice here — the founding transaction settled it.
         // The receipt names it so the caller learns what the relay is now holding.
@@ -1619,7 +1627,7 @@ export const zettelTools = (
         if (recordId === null) {
           throw new Error(`invite: ${JSON.stringify(args["record"])} carries no live signed founding self-grant to invite into.`);
         }
-        const binding = loadBinding(sync.syncRoot, recordId);
+        const binding = loadBinding(sync.syncRoot, recordId, ctx.list().map((e) => e.dir), dir);
         if (binding === null) {
           throw new Error(`invite: ${JSON.stringify(args["record"])} is not shared yet; zettel_share it to a relay first`);
         }
@@ -1672,6 +1680,8 @@ export const zettelTools = (
       const heldName = typeof nameArg === "string" && nameArg !== "" ? nameArg : slugify(invite.seat);
       if (ctx.resolveDir(heldName) !== null) throw new Error(`a record named ${JSON.stringify(heldName)} is already on this shelf`);
 
+      const dir = joinHeldDir(custody.heldRoot, heldName);
+      loadBinding(sync.syncRoot, invite.recordId, ctx.list().map((e) => e.dir), dir);
       const client = relayClient(invite.relay);
       const baseRes = await client.base(invite.recordId);
       if (baseRes.status !== 200) throw new Error(`join: the relay has no record ${invite.recordId} (${baseRes.status})`);
@@ -1697,7 +1707,9 @@ export const zettelTools = (
       // door's full chain-validity fold, in an order (sorted by `seq`, the Lamport counter every
       // txn in this codebase already carries) that lets a dependent grant find its own
       // prerequisite already on disk.
-      const dir = joinHeldDir(custody.heldRoot, heldName);
+      // Recheck after the fetch: another join or birth may have arrived while awaiting the relay.
+      joinHeldDir(custody.heldRoot, heldName);
+      loadBinding(sync.syncRoot, invite.recordId, ctx.list().map((e) => e.dir), dir);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "base.json"), base);
       mkdirSync(join(dir, "txns"), { recursive: true });
@@ -1740,6 +1752,7 @@ export const zettelTools = (
         recordId: invite.recordId, relay: invite.relay, dir, collisions: [],
         pendingInvites: [{ seat: invite.seat, secret: invite.secret }],
       };
+      loadBinding(sync.syncRoot, invite.recordId, ctx.list().map((e) => e.dir), dir);
       saveBinding(sync.syncRoot, binding);
       sync.onShared?.(binding);
 

@@ -41,6 +41,8 @@ export interface SyncOnceOpts {
   readonly client: RelayClient;
   readonly keysRoot: string;
   readonly syncRoot: string;
+  /** Current shelf, re-read at each sync boundary; standalone callers know only their binding. */
+  readonly recordDirs?: () => readonly string[];
   /** Injected for tests; defaults to `console.warn`. Fires once per outstanding collision, every
    *  sync round (spec §4: "warned loudly on every sync"), with the verbatim remedy sentence —
    *  never only on the round a collision first appears, since a collision the protocol never
@@ -60,6 +62,8 @@ export const syncOnce = async (opts: SyncOnceOpts): Promise<SyncReport> => {
   const { binding, client, keysRoot, syncRoot } = opts;
   const warn = opts.warn ?? ((line: string) => console.warn(line));
   const dir = binding.dir;
+  const checkedBinding = (): SyncBinding | null => loadBinding(syncRoot, binding.recordId, opts.recordDirs?.() ?? [], dir);
+  checkedBinding();
 
   const { txns } = readDir(dir);
   const byName = new Map(txns.map((t) => [t.name, t]));
@@ -82,6 +86,7 @@ export const syncOnce = async (opts: SyncOnceOpts): Promise<SyncReport> => {
 
   // PUSH: every local name the relay lacks.
   for (const name of diff.missingThere) {
+    checkedBinding();
     const file = byName.get(name);
     if (file === undefined) continue; // defensive only — `diff` is derived FROM `hereManifest`
     const res = await client.postTxn(binding.recordId, { name: file.name, json: file.json });
@@ -109,6 +114,7 @@ export const syncOnce = async (opts: SyncOnceOpts): Promise<SyncReport> => {
       continue;
     }
     const { json } = got.body as { readonly json: string };
+    checkedBinding();
     const decision = door(dir, name, json);
     if (!decision.ok) {
       refused.push({ name, reason: decision.refusal });
@@ -132,7 +138,7 @@ export const syncOnce = async (opts: SyncOnceOpts): Promise<SyncReport> => {
   // concurrently), silently reverting it the next time this round's save landed. Only `collisions`
   // is this function's own field to own; every other field is read fresh and passed through
   // unmodified, so a concurrent write to a field `syncOnce` never touches always survives.
-  saveBinding(syncRoot, { ...(loadBinding(syncRoot, binding.recordId) ?? binding), collisions });
+  saveBinding(syncRoot, { ...(checkedBinding() ?? binding), collisions });
 
   return { pushed, fetched, refused, collisions };
 };

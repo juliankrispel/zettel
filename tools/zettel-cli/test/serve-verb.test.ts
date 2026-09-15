@@ -491,5 +491,18 @@ test("record lists reuse unchanged transaction reads and refresh nested landings
     saveBinding(syncRoot, { ...binding, relay: "http://localhost:2" });
     assert.equal((await list())[0]!.sync?.relay, "http://localhost:2", "bindings change independently of record transactions");
     assert.equal(recordReads, 0);
+
+    // A second directory with that founding must not make the shelf endpoint fail.
+    const copy = join(root, "copy.zettel");
+    mkdirSync(join(copy, "txns"), { recursive: true });
+    writeFileSync(join(copy, "base.json"), readDir(dir).baseJson);
+    writeTxn(copy, files[0]!);
+    const colliding = await list() as { sync?: { collisions: string[] } }[];
+    assert.equal(colliding.length, 2);
+    for (const entry of colliding) {
+      assert.match(entry.sync!.collisions[0]!, /refused.*record ID/);
+      assert.ok(entry.sync!.collisions[0]!.includes(dir));
+      assert.ok(entry.sync!.collisions[0]!.includes(copy));
+    }
   } finally { await stop(); }
 });
