@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.146.3 — 2026-09-15
+
+- Refuse share, invite, join, and sync when a record ID names multiple local
+  directories, naming the conflicting paths. Joining cannot replace another
+  directory's sync binding; concurrent joins preserve one copy. Shelf listings
+  keep records readable and report the collision in their existing sync details.
+
 ## 0.146.2 — 2026-09-15
 
 - The thread mention picker stays within the available space at high zoom. Staff

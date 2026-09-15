@@ -36,7 +36,7 @@ import { BUILD_SHA, BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./p
 import { version, versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
-import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
+import { listBindings, loadBinding, saveBinding, syncRootDefault, RecordIdCollision, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { detectRunners, discoverAccounts } from "./staff-hire.ts";
@@ -352,6 +352,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // `onShared` hook — task 5 — can be wired straight to `subscribeSse` below: a record shared
   // MID-RUN gains its live receive subscription immediately, not only on the next boot.
   const syncRoot = opts.syncRoot ?? syncRootDefault;
+  const recordDirs = (): readonly string[] => {
+    const current = readRootsChecked(opts);
+    if (current.kind === "unreadable") throw new Error(current.reason);
+    return scan([...current.roots, heldRootReal]).docs;
+  };
   const agentStateDir = opts.stateDir ?? defaultStateDir(env);
 
   // THE COUNTERSIGN LOOP (spec §6): "the inviter's host, on seeing the join-request (SSE while
@@ -378,9 +383,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const runCountersign = async (binding: SyncBinding): Promise<void> => {
     if (binding.pendingInvites.length === 0) return;
     try {
+      loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir);
       const client = relayClient(binding.relay);
       const res = await client.listJoins(binding.recordId);
       if (res.status !== 200) return;
+      loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir);
       const { joins } = res.body as { readonly joins: readonly { readonly body: unknown }[] };
 
       const { txns } = readDir(binding.dir);
@@ -459,7 +466,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // removing ONLY the secrets this round itself discarded (never overwriting the whole
         // array with this round's own stale snapshot) means that concurrent addition survives.
         const discarded = new Set(discardedSecrets);
-        const latest = loadBinding(syncRoot, binding.recordId) ?? binding;
+        const latest = loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir) ?? binding;
         const mergedPending = latest.pendingInvites.filter((p) => !discarded.has(p.secret));
         saveBinding(syncRoot, { ...latest, pendingInvites: mergedPending });
         // PUSH THE NEWLY-LANDED GRANT(S) immediately, rather than waiting for the next doorbell/
@@ -467,7 +474,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // `runSync`, which would re-enter this function for no reason: `mergedPending` already
         // reflects every discard this round).
         const report = await syncOnce({
-          binding: { ...latest, pendingInvites: mergedPending }, client, keysRoot, syncRoot,
+          binding: { ...latest, pendingInvites: mergedPending }, client, keysRoot, syncRoot, recordDirs,
         });
         opts.onSyncDone?.(binding.dir, report);
       }
@@ -486,19 +493,19 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // reload fresh (doc comment below), so this is a no-op re-read there and the ONLY fix where it
   // actually matters.
   const runSync = async (binding: SyncBinding): Promise<void> => {
-    const fresh = loadBinding(syncRoot, binding.recordId) ?? binding;
     try {
-      const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot });
+      const fresh = loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir) ?? binding;
+      const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot, recordDirs });
       opts.onSyncDone?.(fresh.dir, report);
       // PRODUCER 2 (task 6, spec §6): a file this round FETCHED (never minted at this door — see
       // sync-engine.ts's own door comment) rings the SAME `onLanded` bell a door write rings,
       // provenance `"sync"` — only when something actually landed, so an empty round (nothing new
       // either direction) stays silent, exactly like an empty push never rang the old `onWrote`.
       if (report.fetched.length > 0) onLanded(fresh.dir, report.fetched, "sync");
+      await runCountersign(fresh);
     } catch (err) {
-      log(`sync: ${fresh.recordId} — ${(err as Error).message}`);
+      log(`sync: ${binding.recordId} — ${(err as Error).message}`);
     }
-    await runCountersign(fresh);
   };
   // Bindings are looked up FRESH on every write, never cached at boot — a binding created after
   // this process started (a `zettel_share` mid-run, task 5) must still push on its very next
@@ -914,6 +921,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       if (recordId === null) return null;
       const binding = loadBinding(syncRoot, recordId);
       if (binding === null) return null;
+      try {
+        loadBinding(syncRoot, recordId, recordDirs(), dir);
+      } catch (err) {
+        if (!(err instanceof RecordIdCollision)) throw err;
+        return { relay: binding.relay, recordId, pending: [], collisions: [err.message] };
+      }
       return {
         relay: binding.relay, recordId: binding.recordId,
         pending: pendingSeatsFor(txns, binding.pendingInvites), collisions: binding.collisions.map((c) => c.name),
