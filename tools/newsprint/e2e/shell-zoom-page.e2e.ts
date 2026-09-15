@@ -3486,6 +3486,9 @@ test("record links preview on hover and keyboard caret, open a tab, and edit in 
     const popupPromise = page.waitForEvent("popup", { timeout: 10_000 });
     const targetBox = (await target.boundingBox())!;
     await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 40 });
+    // The native trace closes the preview on selectionchange BEFORE pointerdown arrives.
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    expect(await float.evaluate(el => (el as HTMLElement).hidden)).toBe(false);
     // Native WebKit may update selection after pointerdown, before compatibility mousedown.
     await page.evaluate(() => document.addEventListener('pointerdown', () => {
       queueMicrotask(() => document.dispatchEvent(new Event('selectionchange')));

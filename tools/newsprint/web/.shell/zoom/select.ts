@@ -315,6 +315,8 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     preview(link);
   };
   const onSelectionChange = (): void => {
+    // WKWebView can change selection before pointerdown; preserve the hovered click target.
+    if (linkPreview && bar.matches(":hover")) return;
     // Keep keyboard focus in the URL editor or its actions.
     if (page.activeElement !== null && bar.contains(page.activeElement)) return;
     const link = caretLink();

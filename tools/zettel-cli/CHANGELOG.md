@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.144.1 — 2026-09-15
+
+- Hovered link previews stay clickable when native WebKit changes the selection before
+  pointer-down. Keep the URL actions open while the pointer is over the preview, in both
+  the record and shared editor toolbars.
+
 ## 0.144.0 — 2026-09-15
 
 - A person grants a seat that is not staff, from the app (row 139). In the zoom composer's `@`

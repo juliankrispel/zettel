@@ -602,6 +602,8 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
   const refresh = (): void => {
     if (disposed) return;
+    // WKWebView can change selection before pointerdown; preserve the hovered click target.
+    if (state.linkPreview && shell.matches(":hover")) return;
     if (document.activeElement && shell.contains(document.activeElement)) return;
 
     const next = readSnapshot();
