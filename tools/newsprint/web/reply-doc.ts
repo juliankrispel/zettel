@@ -1,3 +1,4 @@
+import { isImageWidth } from "@zettel/island-figure";
 import {
   addMark, attributesAt, createAllocator, doc, inlineObject, island, marker, offsetOf, text, requireIsland,
   type Doc, type MarkOp, type PositionId, type Run,
@@ -109,6 +110,7 @@ export const replyBlocksFromDoc = (draft: Doc): ReplyInputBlock[] => {
       const caption = saved.slots["caption"] === undefined ? [] : replyBlocksFromDoc(saved.slots["caption"]);
       out.push({
         text: "", spans: [], kind: "image",
+        ...(isImageWidth(saved.props["width"]) ? { width: saved.props["width"] } : {}),
         ...(typeof saved.props["asset"] === "string" ? { asset: saved.props["asset"] } : {}),
         alt: typeof saved.props["alt"] === "string" ? saved.props["alt"] : "",
         ...(caption.every(b => b.kind === "paragraph" && b.text === "" && b.spans.length === 0
@@ -218,7 +220,7 @@ const blocksToDoc = (blocks: readonly ReplyBlock[], alloc: ReturnType<typeof cre
       marks.push({ from: markerOffset, to: markerOffset + 1, type: "ordinal", value: block.ordinal });
     }
     if (block.kind === "image") {
-      runs.push(island(alloc.alloc(1)[0]!, "figure", { asset: block.asset, alt: block.alt ?? "" }, {
+      runs.push(island(alloc.alloc(1)[0]!, "figure", { asset: block.asset, alt: block.alt ?? "", ...(block.width === undefined ? {} : { width: block.width }) }, {
         caption: blocksToDoc(block.caption ?? [{ kind: "paragraph", text: "", marks: [] }], alloc),
       }));
       offset += 1;

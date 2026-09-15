@@ -151,6 +151,7 @@ const messageOf = (error: unknown): string => error instanceof Error ? error.mes
 const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
   readonly regime?: "sealed" | "clear";
   readonly granted?: readonly string[];
+  readonly founder?: string;
   readonly base: unknown;
   readonly txns: readonly { readonly name: string; readonly content: unknown }[];
 }> => {
@@ -158,6 +159,7 @@ const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
   if (!response.ok) throw new Error(`${base}/doc answered ${response.status}`);
   const body = await response.json() as unknown;
   if (typeof body !== "object" || body === null || !("base" in body) || !("txns" in body)
+    || ("founder" in body && typeof body.founder !== "string")
     || !Array.isArray(body.txns)
     || !body.txns.every((txn) => typeof txn === "object" && txn !== null
       && typeof (txn as { name?: unknown }).name === "string" && "content" in txn)) {
@@ -166,6 +168,7 @@ const readRecord = async (base: string, doFetch: typeof fetch): Promise<{
   return body as {
     readonly regime?: "sealed" | "clear";
     readonly granted?: readonly string[];
+    readonly founder?: string;
     readonly base: unknown;
     readonly txns: readonly { readonly name: string; readonly content: unknown }[];
   };
@@ -444,6 +447,7 @@ export const bootShell = async (
     const alloc = seatAllocator(seat, files.map((file) => file.name));
     const mount = createMount({
       agent: seat,
+      founder: record.founder,
       alloc,
       activeAnchor: opts.activeAnchor,
       shelf: () => shelfIndex?.error === undefined ? shelfFromEntries(shelfIndex?.docs ?? []) : null,

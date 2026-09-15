@@ -123,6 +123,25 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
     if (entry !== undefined && from >= 0) opts.pick(from, entry.seat, entry.grant !== undefined);
   };
 
+  const position = (): void => {
+    if (list.hidden) return;
+    const box = opts.anchor.getBoundingClientRect();
+    const viewHeight = doc.defaultView?.innerHeight ?? 0;
+    const top = (doc.getElementById("zoom-topbar")?.getBoundingClientRect().bottom ?? 0) + 8;
+    const bottom = viewHeight - 8;
+    list.style.maxHeight = "";
+    const place = menuPlacement(box.top - top, box.bottom - top,
+      list.getBoundingClientRect().height, bottom - top);
+    list.dataset["place"] = place;
+    const available = place === "above" ? box.top - top - 4 : bottom - box.bottom - 4;
+    list.style.maxHeight = `${Math.max(0, Math.min(220, viewHeight * 0.4, available))}px`;
+  };
+  const onScroll = (event: Event): void => {
+    if (!list.contains(event.target as Node)) position();
+  };
+  doc.defaultView?.addEventListener("resize", position);
+  doc.addEventListener("scroll", onScroll, true);
+
   /** The one non-selectable row: a namespaced name the host has never met. */
   const paintStranger = (name: string): void => {
     const line = doc.createElement("div");
@@ -131,6 +150,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
     line.textContent = strangerLine(name);
     list.replaceChildren(line);
     list.hidden = false; list.inert = false;
+    position();
   };
 
   const paint = (): void => {
@@ -158,6 +178,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
         const purpose = row.appendChild(doc.createElement("span"));
         purpose.className = "zoom-mention-purpose";
         purpose.textContent = `— ${entry.grant}`;
+        purpose.title = entry.grant;
       } else {
         name.textContent = `@${entry.seat}`; // the whole seat: `@cc` for `cc/perf` read as stripped
       }
@@ -171,14 +192,15 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       return row;
     }));
     list.hidden = false; list.inert = false;
-    // Above or below, decided by `menuPlacement` -- the same arithmetic the classic menu uses, so
-    // the two surfaces cannot disagree about which way a menu opens near a viewport edge.
-    const fieldBox = opts.field.getBoundingClientRect();
-    const view = doc.defaultView;
-    const place = menuPlacement(
-      fieldBox.top, fieldBox.bottom, list.getBoundingClientRect().height, view?.innerHeight ?? 0,
-    );
-    list.dataset["place"] = place;
+    position();
+    // Scroll only the list, never the conversation or its sticky composer.
+    const selected = list.children[active] as HTMLElement | undefined;
+    if (selected !== undefined) {
+      const row = selected.getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      if (row.bottom > bounds.bottom - 4) list.scrollTop += row.bottom - bounds.bottom + 4;
+      else if (row.top < bounds.top + 4) list.scrollTop -= bounds.top + 4 - row.top;
+    }
   };
 
   const refresh = (): boolean => {
@@ -252,6 +274,8 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
     close,
     destroy: () => {
       close();
+      doc.defaultView?.removeEventListener("resize", position);
+      doc.removeEventListener("scroll", onScroll, true);
       list.remove();
     },
   };

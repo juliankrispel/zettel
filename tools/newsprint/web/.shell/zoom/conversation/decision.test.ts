@@ -128,9 +128,10 @@ test("the spine's second level previews on focus and hover, and one press opens 
   try {
     mark.dispatchEvent(new Event("pointerenter"));
     expect(sheet.hidden).toBe(true);
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(300);
     expect(sheet.hidden).toBe(false);
     mark.dispatchEvent(new Event("pointerleave"));
+    vi.advanceTimersByTime(360);
     expect(sheet.hidden).toBe(true);
     // A POINTER THAT LEAVES BEFORE THE WAIT IS UP LEAVES NOTHING BEHIND — the abandoned wait
     // must not fire later over a paragraph the reader has moved on from.

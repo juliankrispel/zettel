@@ -8,7 +8,7 @@
 //   2. PIN A -- the humane ￼ fallback: an UNKNOWN island type never crashes mount/render.
 //   3. PIN B -- idempotent registration: calling registerTableIsland() twice is a safe no-op.
 import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, type Doc } from "@zettel/model";
+import { doc, marker, text, island, pid, requireIsland, type Doc } from "@zettel/model";
 import { tableIsland, cellKey, registerTableIsland } from "@zettel/island-table";
 import { createEditor } from "./index.js";
 
@@ -73,4 +73,26 @@ test("PIN B: registerTableIsland() is idempotent -- calling it twice doesn't thr
   expect(table).not.toBeNull();
   expect(el.querySelector("td")?.textContent).toBe("A");
   el.remove();
+});
+
+
+test("resizing a nested image dispatches into its caption and undo restores it", () => {
+  const outer = pid("image", 1), inner = pid("image", 3);
+  const asset = `assets/${"a".repeat(64)}.png`;
+  const nested = doc(marker(pid("image", 2), "paragraph"), island(inner, "figure", { asset }, {}));
+  const seed = doc(marker(pid("image", 0), "paragraph"), island(outer, "figure", { asset }, { caption: nested }));
+  const el = document.createElement("div");
+  document.body.append(el);
+  const editor = createEditor({ doc: seed }).mount(el);
+  try {
+    const figure = el.querySelector<HTMLElement>("figcaption figure")!;
+    Object.defineProperty(figure, "clientWidth", { value: 600 });
+    figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
+    figure.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    const caption = () => requireIsland(editor.doc, outer).island.slots["caption"]!;
+    expect(requireIsland(caption(), inner).island.props["width"]).toBe(190);
+    expect(requireIsland(editor.doc, outer).island.props["width"]).toBeUndefined();
+    editor.undo();
+    expect(requireIsland(caption(), inner).island.props["width"]).toBeNull();
+  } finally { editor.destroy(); el.remove(); }
 });

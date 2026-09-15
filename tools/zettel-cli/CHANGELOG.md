@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.145.0 — 2026-09-15
+## 0.147.0 — 2026-09-15
 
 - Add `zettel_wait` on the MCP door: an introduced, granted agent seat can wait
   up to 45 seconds for an unanswered mention. Caller-owned cursors prevent repeat
@@ -19,6 +19,37 @@ now does what its help already said — visible bug fixes included. When in doub
 - An open wait appears as listening in the page's existing presence roster and
   takes precedence over runner dispatch. Timeout, disconnect, and host shutdown
   release the seat; a live watch and a wait refuse a duplicate seat claim.
+
+## 0.146.2 — 2026-09-15
+
+- The thread mention picker stays within the available space at high zoom. Staff
+  descriptions use at most two lines, with the full introduction available on hover;
+  keyboard navigation keeps the selected option visible without moving the thread.
+
+## 0.146.1 — 2026-09-15
+
+- Suggestion reviews show separate Before and After passages for fragmented edits,
+  keeping the proposed sentence readable. Single small replacements stay inline.
+
+## 0.146.0 — 2026-09-15
+
+- Record founders can resolve conversations opened by other seats, including conversations
+  whose suggested edits they accepted. The HTTP document reading now includes `founder`
+  for signed records so the editor can offer this action.
+
+## 0.145.1 — 2026-09-15
+
+- Conversation author labels show the full seat, such as `cc/board`, instead of cutting it
+  off at the first slash. Passage previews, reply context, and working indicators use the
+  same full name so agents sharing a namespace remain distinguishable.
+
+## 0.145.0 — 2026-09-15
+
+- Images fit their editor in document, reply, and nested editing surfaces. Drag the
+  bottom-right handle or use its arrow keys to resize while preserving proportions.
+  The preferred width is saved for collaborators, survives reply Send/edit and reload,
+  supports undo/redo, and still fits narrower containers. Structured image replies
+  and the JSON comment reading expose an optional `width` in CSS pixels (1–10000).
 
 ## 0.144.2 — 2026-09-15
 

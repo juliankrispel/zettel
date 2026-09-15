@@ -541,6 +541,7 @@ export const withZoomPage = (
         editor: () => editor,
         alloc: session.alloc,
         self: opts.seat,
+        founder: session.founder,
         onRefusal: callbacks.onRefusal,
       });
       convoFoot = footInstance;

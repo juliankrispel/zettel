@@ -2,7 +2,7 @@
 // The figure island — the SECOND reference module for the defineIsland* seam, and the
 // proof it is not table-shaped. Read top-to-bottom it is the whole extension: a fixed
 // TWO-slot shape (a read-only `media` slot + an editable `caption` slot), NO grid, and
-// NO structural op vocabulary — the structural opposite of table.ts. The registration
+// one width operation. The registration
 // call at the bottom wires all three facets (model/projection/view) into the SAME
 // registries table uses, so caption editing "just works" through the UNCHANGED
 // mount/createBinding host-discovery: mount only ever asks the view facet's
@@ -13,21 +13,31 @@
 // never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less
 // upstream program (model/projection/fuzz) via `@zettel/test-islands`.
-import { arrayStore, defineIslandModel } from "@zettel/model";
+import { arrayStore, defineIslandModel, pidCompare } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
 import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
+export const isImageWidth = (width: unknown): width is number =>
+  typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
+
+interface WidthChange { readonly kind: "setWidth"; readonly width: number | null; readonly id: PositionId }
+const widthChange = (change: unknown): WidthChange | null => {
+  const c = change as Partial<WidthChange> | null;
+  return c?.kind === "setWidth" && (c.width === null || isImageWidth(c.width))
+    && typeof c.id?.agent === "string" && Number.isSafeInteger(c.id.counter) && c.id.counter >= 0
+    ? c as WidthChange : null;
+};
+
 // A figure has exactly two named slots — neither is a grid cell. `media` is read-only
 // (rendered but never bound as an editing host); `caption` is the single editable host.
 const MEDIA: SlotId = "media";
 const CAPTION: SlotId = "caption";
 
-// A figure island: a read-only `media` doc + an editable `caption` doc. `props` is empty —
-// a figure carries NO structural state (contrast table's rowIds/colIds), so there is
-// nothing for a structural op to write.
+// A figure has a read-only media doc and an editable caption. Asset figures may
+// also carry a saved width.
 export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRun => ({
   kind: "island",
   id,
@@ -85,6 +95,8 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   figure.setAttribute("data-z-island", islandZid);
   figure.setAttribute("contenteditable", "false");
   figure.tabIndex = 0;
+  figure.style.marginInline = "0";
+  figure.style.maxWidth = "100%";
 
   const media = document.createElement("div");
   media.className = "fig-media";
@@ -95,12 +107,18 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     image.src = asset;
     image.alt = typeof node.props["alt"] === "string" ? node.props["alt"] : "";
     image.loading = "lazy";
+    // Containment belongs to the shared renderer, including reply and nested editors.
+    image.style.cssText = "display:block;max-width:100%;height:auto";
+    media.style.cssText = "position:relative;width:fit-content;max-width:100%";
+    if (isImageWidth(node.props["width"])) image.style.width = `${node.props["width"]}px`;
+
     const failure = document.createElement("span");
     failure.hidden = true;
     failure.textContent = `Image unavailable: ${asset}`;
     image.addEventListener("error", () => {
       image.hidden = true;
       image.remove();
+      media.querySelector(".figure-resize")?.remove();
       failure.hidden = false;
       failure.setAttribute("role", "alert");
     });
@@ -131,6 +149,64 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     selectFigure();
   });
   media.addEventListener("click", selectFigure);
+
+  const image = media.querySelector("img");
+  if (image !== null) {
+    const resize = document.createElement("button");
+    resize.type = "button";
+    resize.className = "figure-resize";
+    resize.setAttribute("aria-label", "Resize image");
+    resize.title = "Drag to resize; arrow keys adjust width";
+    resize.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown");
+    resize.textContent = "↘";
+    resize.style.cssText = "position:absolute;right:0;bottom:0;width:24px;height:24px;padding:0;cursor:nwse-resize;touch-action:none;border:1px solid currentColor;border-radius:3px;background:var(--paper,white);color:var(--action,currentColor)";
+    const commit = (width: number): void => {
+      if (!figure.isConnected) return;
+      const root = figure.parentElement;
+      selectFigure();
+      figure.dispatchEvent(new CustomEvent("zettel-image-resize", {
+        bubbles: true, detail: { islandId: node.id, width },
+      }));
+      // A props change rebuilds the shell; keyboard resizing keeps its focus.
+      for (const next of root?.querySelectorAll<HTMLElement>("figure[data-z-island]") ?? []) {
+        if (next.dataset["zIsland"] === islandZid) next.querySelector<HTMLElement>(".figure-resize")?.focus();
+      }
+    };
+    let drag: { x: number; width: number; previous: string } | null = null;
+    const clamp = (width: number): number => Math.max(1, Math.min(10000, Math.round(width), figure.clientWidth));
+    resize.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      drag = { x: event.clientX, width: image.getBoundingClientRect().width, previous: image.style.width };
+      resize.setPointerCapture(event.pointerId);
+    });
+    resize.addEventListener("pointermove", event => {
+      if (drag !== null) image.style.width = `${clamp(drag.width + event.clientX - drag.x)}px`;
+    });
+    resize.addEventListener("pointerup", event => {
+      if (drag === null) return;
+      const width = clamp(drag.width + event.clientX - drag.x);
+      image.style.width = drag.previous;
+      drag = null;
+      resize.releasePointerCapture(event.pointerId);
+      commit(width);
+    });
+    resize.addEventListener("lostpointercapture", () => {
+      if (drag !== null) image.style.width = drag.previous;
+      drag = null;
+    });
+    resize.addEventListener("click", event => event.stopPropagation());
+    resize.addEventListener("keydown", event => {
+      const direction = event.key === "ArrowLeft" || event.key === "ArrowDown" ? -1
+        : event.key === "ArrowRight" || event.key === "ArrowUp" ? 1 : 0;
+      if (direction === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      commit(clamp(image.getBoundingClientRect().width + direction * (event.shiftKey ? 50 : 10)));
+    });
+    media.append(resize);
+  }
 
   const caption = document.createElement("figcaption");
   caption.setAttribute("contenteditable", "true");
@@ -176,9 +252,20 @@ const enumerateFigureHosts = (islandEl: HTMLElement, islandId: PositionId): { ho
 // test setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerFigureIsland = (): void => {
   defineIslandModel("figure", {
-    // fixed 2-slot shape, no structural op vocabulary -- applyChange is identity.
-    applyChange: (island) => island,
-    fieldTouches: {},
+    applyChange: (island, change) => {
+      const c = widthChange(change);
+      const previous = island.props["widthId"] as PositionId | undefined;
+      if (c === null || (previous && pidCompare(c.id, previous) <= 0)) return island;
+      return { ...island, props: { ...island.props, width: c.width, widthId: c.id } };
+    },
+    fieldTouches: { setWidth: ["width", "widthId"] },
+    invertChange: (island, change, alloc) => widthChange(change) === null ? null : ({
+      kind: "setWidth", width: isImageWidth(island.props["width"]) ? island.props["width"] : null,
+      id: alloc.alloc(1)[0]!,
+    }),
+    idsInChange: change => { const c = widthChange(change); return c === null ? [] : [c.id]; },
+    mintedIdsInChange: change => { const c = widthChange(change); return c === null ? [] : [c.id]; },
+    idsInProps: props => props["widthId"] === undefined ? [] : [props["widthId"] as PositionId],
   });
   defineIslandProjection("figure", {
     project: (island, projectSlot) => projectFigure(island, projectSlot),

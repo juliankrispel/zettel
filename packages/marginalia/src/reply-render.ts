@@ -1,3 +1,4 @@
+import { isImageWidth } from "@zettel/island-figure";
 import type { ReplyBlock, ReplyMarkSpan, ReplyListFamily } from "./comments.js";
 import { REPLY_LIST_FAMILY, isReplyImageAsset } from "./comments.js";
 import { agentColor } from "./agent-color.js";
@@ -164,9 +165,9 @@ export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOp
     }
     if (b.kind === "image") {
       const media = isReplyImageAsset(b.asset)
-        ? `<img src="${b.asset}" alt="${escapeHtml(b.alt ?? "")}" loading="lazy" style="max-width:100%;height:auto"><span class="reply-image-error" hidden>Image unavailable: ${escapeHtml(b.asset)}</span>`
+        ? `<img src="${b.asset}" alt="${escapeHtml(b.alt ?? "")}" loading="lazy" style="display:block;max-width:100%;height:auto${isImageWidth(b.width) ? `;width:${b.width}px` : ""}"><span class="reply-image-error" hidden>Image unavailable: ${escapeHtml(b.asset)}</span>`
         : `<span class="reply-image-error">Image unavailable: invalid asset reference</span>`;
-      out += `<figure class="turn-body reply-image"><div class="fig-media">${media}</div>${b.caption === undefined ? "" : `<figcaption>${blocksToHtml(b.caption, opts)}</figcaption>`}</figure>`;
+      out += `<figure class="turn-body reply-image" style="margin-inline:0;max-width:100%"><div class="fig-media">${media}</div>${b.caption === undefined ? "" : `<figcaption>${blocksToHtml(b.caption, opts)}</figcaption>`}</figure>`;
       continue;
     }
     if (b.kind === "blockquote") { out += `<blockquote class="turn-body">${blockToHtml(b, opts)}</blockquote>`; continue; }

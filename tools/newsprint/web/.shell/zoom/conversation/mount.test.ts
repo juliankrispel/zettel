@@ -605,18 +605,18 @@ test("working claims land at the main-list or branch end, name the closed branch
   page.show(a);
   const original = host.querySelector(".zoom-turn");
   expect([...host.querySelectorAll(".zoom-working")].map((row) => row.textContent)).toEqual([
-    "Aarchivist is working on a reply…", "Aadvisor is working on a reply…",
+    "Aarchivist/claude is working on a reply…", "Aadvisor/claude is working on a reply…",
   ]);
   expect(host.lastElementChild?.className).toBe("zoom-working");
   expect(host.querySelector('.zoom-working .zoom-disc')?.getAttribute("aria-label")).toBe("archivist/claude");
   const door = host.querySelector<HTMLButtonElement>(".zoom-turn-replies")!;
-  expect(door.textContent).toBe("1 reply · reviewer is working on a reply… ›");
+  expect(door.textContent).toBe("1 reply · reviewer/claude is working on a reply… ›");
   page.refresh();
   expect(host.querySelector(".zoom-turn")).toBe(original);
   expect(host.querySelector(".zoom-turn-replies")).toBe(door);
   page.showTurn(root);
   expect(host.querySelectorAll(".zoom-working")).toHaveLength(1);
-  expect(host.lastElementChild?.textContent).toBe("Rreviewer is working on a reply…");
+  expect(host.lastElementChild?.textContent).toBe("Rreviewer/claude is working on a reply…");
   expect(host.querySelector('[data-head] .zoom-turn-replies')).toBeNull();
   claims = [];
   page.refresh();

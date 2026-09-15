@@ -710,6 +710,8 @@ test("staff: fresh config, live process, ledger rows, and record grants share on
     const active = await fetch(`${host.origin}/.well-known/zettel/staff`);
     assert.equal(active.status, 200);
     const snapshot = await active.json() as Record<string, unknown>;
+    const documentView = await (await fetch(`${host.origin}/dispatch/doc`)).json() as { founder: string };
+    assert.equal(documentView.founder, "julian");
     assert.deepEqual(snapshot.runners, [{
       seat: "cc/foo",
       machine: { repos: ["/tmp/scratch-only"], egress: "none" },

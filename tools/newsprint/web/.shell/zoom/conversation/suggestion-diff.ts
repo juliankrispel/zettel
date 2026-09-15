@@ -4,7 +4,9 @@ import { textDiffHunks } from "@zettel/text-diff";
 /** Compare the clean wordings, independent of how the proposal atoms were stored. */
 export const renderSuggestionDiff = (doc: Document, { original, proposed }: { original: string; proposed: string }): HTMLElement => {
   const quote = doc.createElement("blockquote");
-  if (isRewrite(original, proposed)) {
+  const hunks = textDiffHunks(original, proposed, "word");
+  // Several interleaved replacements obscure the new sentence, even in a mostly unchanged paragraph.
+  if (hunks.length > 1 || isRewrite(original, proposed)) {
     for (const [label, wording] of [["Before", original], ["After", proposed]] as const) {
       const p = doc.createElement("p");
       p.className = `zoom-suggestion-${label.toLowerCase()}`;
@@ -17,7 +19,7 @@ export const renderSuggestionDiff = (doc: Document, { original, proposed }: { or
   } else {
     const p = doc.createElement("p");
     let at = 0;
-    for (const h of textDiffHunks(original, proposed, "word")) {
+    for (const h of hunks) {
       p.append(original.slice(at, h.oldStart));
       for (const [tag, wording] of [["del", original.slice(h.oldStart, h.oldStart + h.deleteCount)], ["ins", h.insertText]] as const) {
         if (!wording) continue;

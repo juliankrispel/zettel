@@ -3,14 +3,9 @@ import { expect, test } from "vitest";
 import { displayFormOf, renderConversation, type ConversationModel } from "./view.ts";
 import type { Turn } from "./turns.ts";
 
-// Spec §5 line 110: the display form is the seat's FIRST segment ("archivist"); the full seat is
-// the title. Last-segment was the bug -- `advisor/claude` and `julian/claude` both print "claude",
-// silently merging two different participants into one printed name. First-segment prints
-// "advisor" and "julian": distinct.
-test("displayFormOf is the seat's first path segment", () => {
-  expect(displayFormOf("julian")).toBe("julian");
-  expect(displayFormOf("agent/session-margin-b71c")).toBe("agent");
-  expect(displayFormOf("cc/zoom/conversation")).toBe("cc");
+test("displayFormOf preserves the complete seat", () => {
+  for (const seat of ["julian", "cc/board", "cc/zoom/conversation", "agent/session-margin-b71c"])
+    expect(displayFormOf(seat)).toBe(seat);
 });
 
 const turn = (author: string, text: string, over: Partial<Turn> = {}): Turn => ({
@@ -70,21 +65,14 @@ test("a returning speaker gets its name again, every time, not just a disc", () 
   expect(turns.every((t) => t.querySelector(".zoom-disc") !== null)).toBe(true);
 });
 
-// Spec §5: the display form is the seat's first segment; the full seat is the title, not the
-// printed text.
-test("a namespaced seat prints its first segment, and carries the full seat as the title", () => {
+test("authors in the same namespace print their full distinct names", () => {
   const host = document.createElement("div");
-  renderConversation(host, model([turn("agent/session-margin-b71c", "hi")]));
-  const name = host.querySelector(".zoom-turn-name")!;
-  expect(name.textContent).toBe("agent");
-  expect((name as HTMLElement).title).toBe("agent/session-margin-b71c");
+  renderConversation(host, model([turn("cc/board", "hi"), turn("cc/perf", "hello")]));
+  const names = [...host.querySelectorAll<HTMLElement>(".zoom-turn-name")];
+  expect(names.map(name => name.textContent)).toEqual(["cc/board", "cc/perf"]);
+  expect(names.map(name => name.title)).toEqual(["cc/board", "cc/perf"]);
 });
 
-// The decisive case: two DIFFERENT participants under DIFFERENT namespaces but the SAME final
-// segment ("claude") must print as two DIFFERENT names. Last-segment rendering merged these --
-// verified live: six consecutive turns by `advisor/claude` all printed "claude". First-segment
-// rendering, and a disc initial derived from it (not from `initialOf`, which still keys off the
-// last segment), keeps them apart and keeps the disc's letter agreeing with the printed name.
 test("two seats that share a last segment but differ in namespace print distinct names and discs", () => {
   const host = document.createElement("div");
   renderConversation(host, model([
@@ -92,7 +80,7 @@ test("two seats that share a last segment but differ in namespace print distinct
     turn("julian/claude", "two"),
   ], "nik"));
   const turns = [...host.querySelectorAll(".zoom-turn")];
-  expect(turns.map((t) => t.querySelector(".zoom-turn-name")!.textContent)).toEqual(["advisor", "julian"]);
+  expect(turns.map((t) => t.querySelector(".zoom-turn-name")!.textContent)).toEqual(["advisor/claude", "julian/claude"]);
   expect(turns.map((t) => t.querySelector(".zoom-disc")!.textContent)).toEqual(["A", "J"]);
 });
 

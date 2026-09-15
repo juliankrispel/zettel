@@ -12,5 +12,5 @@ test("lost delete: counts words, names who wrote them by display form, and who c
   expect(lostDeleteLine(two, d)).toBe("1 word nik wrote stays — you can't remove it here; nik can.");
   // A namespaced holder prints by display form, as every name on the zoom page does.
   const agent = [5, 6, 7].map((i) => ({ id: pid("nik", i), heldBy: "advisor/claude" }));
-  expect(lostDeleteLine(agent, d)).toBe("1 word advisor wrote stays — you can't remove it here; advisor can.");
+  expect(lostDeleteLine(agent, d)).toBe("1 word advisor/claude wrote stays — you can't remove it here; advisor/claude can.");
 });

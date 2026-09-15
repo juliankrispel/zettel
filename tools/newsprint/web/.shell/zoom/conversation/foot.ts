@@ -39,16 +39,17 @@ export interface ConversationFootOptions {
   readonly editor: () => Editor | null;
   readonly alloc: Allocator;
   readonly self: string;
+  readonly founder?: string;
   readonly onRefusal: (reason?: string) => void;
   readonly onResolved?: () => void;
 }
 
-/** Only the opener and the last turn's named seats can finish an unresolved conversation. */
-const canResolve = (doc: Doc, handle: string, self: string): boolean => {
+/** The record founder, opener, and last turn's named seats may finish a conversation. */
+const canResolve = (doc: Doc, handle: string, self: string, founder?: string): boolean => {
   const thread = readThreads(doc).find((thread) => thread.handle === handle);
   if (thread === undefined || thread.resolved || thread.deleted) return false;
   const last = thread.replies.filter(reply => !reply.deleted).at(-1);
-  return parsePositionId(thread.handle).agent === self || (last !== undefined && mentionsIn(last, self));
+  return self === founder || parsePositionId(thread.handle).agent === self || (last !== undefined && mentionsIn(last, self));
 };
 
 export const mountConversationFoot = (opts: ConversationFootOptions): ConversationFoot => {
@@ -89,7 +90,7 @@ export const mountConversationFoot = (opts: ConversationFootOptions): Conversati
 
   const onResolve = (): void => {
     const ed = opts.editor();
-    if (ed === null || target === null || !canResolve(ed.doc, target.thread, opts.self)) return;
+    if (ed === null || target === null || !canResolve(ed.doc, target.thread, opts.self, opts.founder)) return;
     try {
       // A BARE `Transaction`, NOT `{ txn, handle }` -- checked at comments.ts:689 before it was
       // used here. `buildReplyRich` beside it returns the pair, so `.ops` on the wrong one of the
@@ -125,7 +126,7 @@ export const mountConversationFoot = (opts: ConversationFootOptions): Conversati
         owed.setAttribute("aria-label", `waiting on you — ${state.reason}`);
       }
 
-      resolve.hidden = !canResolve(currentDoc, next.thread, opts.self);
+      resolve.hidden = !canResolve(currentDoc, next.thread, opts.self, opts.founder);
       resolve.setAttribute("aria-label", "Resolve this conversation");
     },
     destroy: () => {

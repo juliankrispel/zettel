@@ -2195,6 +2195,7 @@ test("a supplied suggestion can still be reviewed and accepted", async ({ page }
     await page.setViewportSize({ width: 1200, height: 900 });
     expect(append(session, "A sentence with old wording in it.")).toBe(1);
     const before = txnNames(session.rec).length;
+    await staffTool(session, "zettel_introduce", { seat: "archivist/claude", purpose: "Suggestion review test fixture" });
     const suggestion = await staffTool(session, "zettel_suggest", {
       handle: handleFor(session, "A sentence with old wording in it."),
       text: "A sentence with new wording in it.", seat: "archivist/claude",
@@ -2220,7 +2221,7 @@ test("a supplied suggestion can still be reviewed and accepted", async ({ page }
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await decision.getByRole("button", { name: "Accept", exact: true }).click();
     // A decided suggestion names its author as well as its decider (0.116.0, row 105).
-    await expect(decision).toHaveText(`suggested by ${session.seat} · accepted by ${session.seat}`);
+    await expect(decision).toHaveText(`suggested by archivist/claude · accepted by ${session.seat}`);
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 2);
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");
@@ -3614,5 +3615,71 @@ for (const count of [1, 2]) test(`a discussed link shares one popover with ${cou
     await expect.poll(() => new URL(page.url()).hash).toBe(count === 1 ? `#c/${first}` : `#p/${first}`);
     await expect(toolbar).toBeHidden();
     quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+
+test("a fragmented suggested ending renders readable Before and After passages", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-readable-diff-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    const prefix = "guru-ui#14236 — editor entity batching, refactored to in-store batchEntityUpserts (651KB conversion ~16.5s → 3.5s); plugins untouched, CI green, ";
+    const original = prefix + "back to draft for Julian's pass.";
+    const proposed = prefix + "ready for review again (no longer draft).";
+    append(session, original);
+    await staffTool(session, "zettel_introduce", { seat: "cc/diff-test", purpose: "Readable suggestion test fixture" });
+    const suggestion = await staffTool(session, "zettel_suggest", {
+      handle: handleFor(session, original), text: proposed, seat: "cc/diff-test",
+    });
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${suggestion.thread}`);
+    const decision = page.locator(".zoom-decision");
+    await expect(decision.locator(".zoom-suggestion-before")).toHaveText("Before" + original);
+    await expect(decision.locator(".zoom-suggestion-after")).toHaveText("After" + proposed);
+    await expect(decision.locator("del, ins")).toHaveCount(0);
+    await settled(page);
+    await page.screenshot({ path: info.outputPath("readable-suggestion-diff.png") });
+    await decision.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(decision).toContainText("accepted by");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#editor")).toContainText(proposed);
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+test("mention picker stays compact in a zoomed thread with long staff descriptions", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-compact-mentions-", seat: "agent" });
+  try {
+    // A 1860×1150 window at 250% zoom has this CSS viewport.
+    await page.setViewportSize({ width: 744, height: 460 });
+    append(session, "A passage to discuss.");
+    const thread = comment(session, handleFor(session, "A passage to discuss."), "A first turn.");
+    const purpose = "Payments, VAT and Stripe reconciliation — builds the code, runs the read-only checks against production, and explains everything that needs attention.";
+    for (let i = 0; i < 8; i++) {
+      await staffTool(session, "zettel_introduce", { seat: `cc/payments-${i}`, purpose });
+    }
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+    await settled(page);
+    await page.locator(".zoom-composer-input").click();
+    await page.keyboard.type("@");
+    const menu = page.getByRole("listbox", { name: "Mention a seat" });
+    await expect(menu.getByRole("option")).toHaveCount(8);
+    const bounds = await menu.boundingBox();
+    expect(bounds!.height).toBeLessThanOrEqual(460 * 0.4 + 1);
+    expect(bounds!.y).toBeGreaterThanOrEqual(8);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(744 - 8);
+    expect(await menu.locator(".zoom-mention-purpose").first().evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+    await expect(menu).toHaveCSS("opacity", "1");
+    await page.screenshot({ path: info.outputPath("compact-mentions.png") });
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown");
+    const active = menu.locator('[aria-selected="true"]');
+    const activeBox = await active.boundingBox();
+    const menuBox = await menu.boundingBox();
+    expect(activeBox!.y).toBeGreaterThanOrEqual(menuBox!.y);
+    expect(activeBox!.y + activeBox!.height).toBeLessThanOrEqual(menuBox!.y + menuBox!.height);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".zoom-composer-input")).toContainText("@cc/payments-7");
+    await expect(menu).toBeHidden();
   } finally { await session.stop(); }
 });

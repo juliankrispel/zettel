@@ -8,6 +8,7 @@
   "peerDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/island-comment": "workspace:*",
+    "@zettel/island-figure": "workspace:*",
     "@zettel/markdown": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/text-diff": "workspace:*"
@@ -15,6 +16,7 @@
   "devDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/island-comment": "workspace:*",
+    "@zettel/island-figure": "workspace:*",
     "@zettel/markdown": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/text-diff": "workspace:*"
