@@ -1,6 +1,6 @@
 [package]
 name = "colophon-desktop"
-version = "0.5.35"
+version = "0.5.36"
 edition = "2021"
 publish = false
 

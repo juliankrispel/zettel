@@ -25,12 +25,24 @@ const card = (original: string, proposed: string, character = false) => {
   return { node: renderDecision(document, thread, readProposalVersions(record, [thread]).get(thread.handle)!), suggestion };
 };
 
-test("two changed words share one paragraph with only those words marked", () => {
-  const { node } = card("The quick brown fox crosses the quiet yard.", "The swift brown fox crosses the wide yard.");
-  expect(node.querySelectorAll("blockquote p")).toHaveLength(1);
-  expect([...node.querySelectorAll("del")].map(n => n.textContent)).toEqual(["quick", "quiet"]);
-  expect([...node.querySelectorAll("ins")].map(n => n.textContent)).toEqual(["swift", "wide"]);
-  expect(node.querySelector("blockquote p")?.textContent).toBe("The quickswift brown fox crosses the quietwide yard.");
+test("separate edits show two readable wordings rather than interleaving them", () => {
+  const original = "The quick brown fox crosses the quiet yard.";
+  const proposed = "The swift brown fox crosses the wide yard.";
+  const { node } = card(original, proposed);
+  expect([...node.querySelectorAll("blockquote p")].map(n => n.textContent)).toEqual([
+    `Before${original}`, `After${proposed}`,
+  ]);
+});
+
+test("a rewritten ending stays readable even after a long unchanged introduction", () => {
+  const prefix = "guru-ui#14236 — editor entity batching, refactored to in-store batchEntityUpserts (651KB conversion ~16.5s → 3.5s); plugins untouched, CI green, ";
+  const original = prefix + "back to draft for Julian's pass.";
+  const proposed = prefix + "ready for review again (no longer draft).";
+  const { node } = card(original, proposed);
+  expect([...node.querySelectorAll("blockquote p")].map(n => n.textContent)).toEqual([
+    `Before${original}`, `After${proposed}`,
+  ]);
+  expect(node.querySelector("del, ins")).toBeNull();
 });
 
 const LONG_BEFORE = "The old account describes nothing useful about how the pancreas keeps blood sugar level.";
@@ -44,19 +56,11 @@ test("more than a third of word occurrences changed shows clean Before and After
   expect(node.querySelector("del, ins")).toBeNull();
 });
 
-// A SHORT BLOCK IS NEVER A WALL. Before/After exists for a rewritten paragraph read as interleaved
-// strike-through; the fraction is most brutal exactly where that cannot happen -- replacing the only
-// word of a one-word block scores 100%. Under 12 words (about a line of the reading column) the
-// inline diff is both readable and more precise, whatever the fraction says.
-test("a short block keeps its inline diff however much of it changed", () => {
+test("short fragmented replacements also show clean Before and After wording", () => {
   const { node } = card("old wording", "entirely different phrasing");
-  expect(node.querySelectorAll("blockquote p")).toHaveLength(1);
-  // The marks' internal splitting is the differ's business; what this rule promises is ONE paragraph
-  // with both wordings marked in place, rather than two clean paragraphs.
-  expect(node.querySelector("blockquote p")?.textContent).toBe("oldentirely different wordingphrasing");
-  expect(node.querySelectorAll("del").length).toBeGreaterThan(0);
-  expect(node.querySelectorAll("ins").length).toBeGreaterThan(0);
-  expect(node.querySelector(".zoom-suggestion-label")).toBeNull();
+  expect([...node.querySelectorAll("blockquote p")].map(n => n.textContent)).toEqual([
+    "Beforeold wording", "Afterentirely different phrasing",
+  ]);
 });
 
 test("exactly a third of the word occurrences changed still uses an inline diff", () => {

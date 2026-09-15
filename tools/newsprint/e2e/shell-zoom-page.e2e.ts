@@ -2195,6 +2195,7 @@ test("a supplied suggestion can still be reviewed and accepted", async ({ page }
     await page.setViewportSize({ width: 1200, height: 900 });
     expect(append(session, "A sentence with old wording in it.")).toBe(1);
     const before = txnNames(session.rec).length;
+    await staffTool(session, "zettel_introduce", { seat: "archivist/claude", purpose: "Suggestion review test fixture" });
     const suggestion = await staffTool(session, "zettel_suggest", {
       handle: handleFor(session, "A sentence with old wording in it."),
       text: "A sentence with new wording in it.", seat: "archivist/claude",
@@ -2220,7 +2221,7 @@ test("a supplied suggestion can still be reviewed and accepted", async ({ page }
     await expect(decision.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     await decision.getByRole("button", { name: "Accept", exact: true }).click();
     // A decided suggestion names its author as well as its decider (0.116.0, row 105).
-    await expect(decision).toHaveText(`suggested by ${session.seat} · accepted by ${session.seat}`);
+    await expect(decision).toHaveText(`suggested by archivist/claude · accepted by ${session.seat}`);
     await expect.poll(() => txnNames(session.rec).length).toBe(before + 2);
     await page.keyboard.press("Escape");
     await expect(page.locator("#editor")).toContainText("A sentence with new wording in it.");
@@ -3613,6 +3614,35 @@ for (const count of [1, 2]) test(`a discussed link shares one popover with ${cou
     await page.mouse.up();
     await expect.poll(() => new URL(page.url()).hash).toBe(count === 1 ? `#c/${first}` : `#p/${first}`);
     await expect(toolbar).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+
+test("a fragmented suggested ending renders readable Before and After passages", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-readable-diff-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    const prefix = "guru-ui#14236 — editor entity batching, refactored to in-store batchEntityUpserts (651KB conversion ~16.5s → 3.5s); plugins untouched, CI green, ";
+    const original = prefix + "back to draft for Julian's pass.";
+    const proposed = prefix + "ready for review again (no longer draft).";
+    append(session, original);
+    await staffTool(session, "zettel_introduce", { seat: "cc/diff-test", purpose: "Readable suggestion test fixture" });
+    const suggestion = await staffTool(session, "zettel_suggest", {
+      handle: handleFor(session, original), text: proposed, seat: "cc/diff-test",
+    });
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${suggestion.thread}`);
+    const decision = page.locator(".zoom-decision");
+    await expect(decision.locator(".zoom-suggestion-before")).toHaveText("Before" + original);
+    await expect(decision.locator(".zoom-suggestion-after")).toHaveText("After" + proposed);
+    await expect(decision.locator("del, ins")).toHaveCount(0);
+    await settled(page);
+    await page.screenshot({ path: info.outputPath("readable-suggestion-diff.png") });
+    await decision.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(decision).toContainText("accepted by");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#editor")).toContainText(proposed);
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
