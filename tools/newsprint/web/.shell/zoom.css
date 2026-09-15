@@ -333,6 +333,8 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   white-space: nowrap;
 }
 
+.zoom-presence-seat { display: inline-flex; align-items: center; gap: 6px; }
+.zoom-presence-status { font-size: 12px; color: var(--ink-faint); }
 .zoom-bar-right {
   display: flex;
   align-items: center;

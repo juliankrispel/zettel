@@ -19,10 +19,14 @@ import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import {
   grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded, type WriteReceipt,
 } from "./identity-door.ts";
-import { viewsOf } from "./epoch-keys.ts";
+import { membersOf, viewsOf } from "./epoch-keys.ts";
 import { hasKeyFor, introduceSeat, keyFor } from "./keystore.ts";
 import { matchRunner, readRunnersChecked } from "./runners-config.ts";
 import { readRecord } from "./read-record.ts";
+import { unansweredFor } from "./unanswered.ts";
+import { landedStateOf } from "./landed-state.ts";
+import type { Waiters, WaitEvent } from "./mcp-wait.ts";
+import { branchRootFor } from "./branch-root.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
 import { acceptTxn } from "./txn-door.ts";
@@ -345,6 +349,7 @@ export const SEAT_BEARING_TOOLS = new Set([
 ]);
 
 export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
+  zettel_wait: "a bounded reading of owed mentions; its event and cursor are the whole receipt",
   zettel_invite:
     "seat names the invitee, not the acting caller -- a notice here would leak the invitee's " +
     "owed work to the inviter",
@@ -473,6 +478,7 @@ export const zettelTools = (
      *  MCP write now rings the identical bell a raw wire write always has. */
     readonly onLanded?: OnLanded;
   },
+  waits?: Waiters,
 ): readonly McpTool[] => {
   // THE DEBT RECEIPT'S CHANNEL (E2EE spec §4.4). A write into a sealed record can come back
   // carrying one sentence — "sealed under epoch X; a heal is owed and Y can mint it" — which is
@@ -508,6 +514,55 @@ export const zettelTools = (
   };
 
   const tools: readonly McpTool[] = [
+  {
+    name: "zettel_wait",
+    description:
+      "Wait up to 45 seconds for an unanswered mention of your introduced, granted agent seat. " +
+      "Returns {event, cursor}; event names the thread, passage and exact last turn, or null at the bound. " +
+      "Pass the returned cursor as since on the next call; retry the SAME cursor if a call disconnects. " +
+      "Omit since to recover all still-outstanding mentions, including after a restart. " +
+      "Listening is presence and takes precedence over a hired runner. Delivery acknowledges nothing: " +
+      "read the thread, answer with zettel_reply (handle=event.thread, plus replyTo when supplied), " +
+      "do assigned work, then wait again.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" }, seat: { type: "string" }, since: { type: "string" },
+        maxSeconds: { type: "number", minimum: 0, maximum: 45, default: 45 },
+      },
+      required: ["record", "seat"],
+    },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const seat = asString(args, "seat");
+      if (!seat.includes("/")) throw new Error(humanSeatRefusal("zettel_wait", seat));
+      if (identity === undefined || !hasKeyFor(seat, identity.keysRoot)) throw new Error(strangerSeatRefusal("zettel_wait", seat));
+      if (waits === undefined) throw new Error("zettel_wait: this host has no listening surface");
+      if (ctx.seatsHere?.(dir).includes(seat)) throw new Error(`zettel_wait: ${seat} is already claimed by a live connection or running staff`);
+      let landed = -Infinity;
+      let owed: readonly WaitEvent[] = [];
+      const read = () => {
+        const current = landedStateOf(dir);
+        if (landed === current) return owed;
+        const { doc, cls } = readRecord(dir, { keysRoot: identity.keysRoot });
+        // `authorized` retains revoked keys to verify history; only current members may listen.
+        if (cls.kind !== "unsigned" && (cls.kind !== "signed" || !membersOf(cls).includes(seat))) {
+          throw new Error(`zettel_wait: ${seat} has no grant in this record; ask a member to grant this seat before listening`);
+        }
+        owed = unansweredFor(doc, seat).map((row) => {
+          const root = branchRootFor(doc, row.thread, row.lastReply);
+          return root === null || root === row.lastReply ? row : { ...row, replyTo: root };
+        });
+        landed = current;
+        return owed;
+      };
+      read(); // A refused reading must never claim presence or suppress a runner.
+      return JSON.stringify(await waits.wait({
+        dir, seat, read, since: args["since"], maxSeconds: args["maxSeconds"],
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      }));
+    },
+  },
   {
     name: "zettel_list_records",
     description:

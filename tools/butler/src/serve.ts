@@ -979,7 +979,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         return sendJson(res, 503, JSON.stringify({ error: "this server was started without an MCP surface" }));
       }
       // THE CTX IS THE ROUTER'S OWN SHELF — one resolver, not a second one growing in the tools.
+      const disconnected = new AbortController();
+      const onClose = (): void => { if (!res.writableEnded) disconnected.abort(); };
+      res.once("close", onClose);
       const ctxNow: McpCtx = {
+        signal: disconnected.signal,
+        seatsHere: (dir) => [...new Set([
+          ...(records.get(dir)?.seatsHere() ?? []),
+          ...(opts.supervisedWork?.read(dir) ?? []).map((claim) => claim.seat),
+        ])],
         list: () => refreshed().docs.map((doc) => ({ name: doc.name, dir: doc.path, custody: custodyOf(doc.path) })),
         resolveDir: (name: string) => {
           const found = lookUp(name);
@@ -992,7 +1000,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         const reply = await mcp(body, ctxNow);
         if (reply.body === null) { res.writeHead(reply.status); return void res.end(); }
         sendJson(res, reply.status, reply.body);
-      }).catch((err: Error) => refuseBody(req, res, err));
+      }).catch((err: Error) => refuseBody(req, res, err))
+        .finally(() => res.off("close", onClose));
       return;
     }
 

@@ -222,7 +222,7 @@ const handlePostAsset = async (
   sendJson(res, 201, JSON.stringify({ path: relative, mime, bytes: body.length }));
 };
 
-type Seat = { agent: string; since: number };
+type Seat = { agent: string; since: number; status?: "listening" };
 // `branch` is optional and string-or-absent, never `null` on the wire (reply-branches slice, Task
 // 10): an older CLI's POST body simply never carries the key, and JSON.stringify already drops an
 // `undefined` property -- so the spread-when-present pattern in `handlePostWorking` is what keeps
@@ -330,6 +330,10 @@ export interface RecordOptions {
   /** Host-owned runs join the existing working stream without pretending to be watch clients. */
   readonly supervisedWork?: {
     read(dir: string): readonly WorkingClaim[];
+    subscribe(dir: string, listener: () => void): () => void;
+  };
+  readonly listeningPresence?: {
+    read(dir: string): readonly Seat[];
     subscribe(dir: string, listener: () => void): () => void;
   };
   readonly eventSweepMs?: number;
@@ -975,6 +979,10 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   const rosterJson = (): string => {
     const out: Seat[] = [];
     for (const agent of rosterSeats(book)) out.push({ agent, since: book.since.get(agent) ?? 0 });
+    for (const seat of opts.listeningPresence?.read(docDir) ?? []) {
+      const existing = out.findIndex((row) => row.agent === seat.agent);
+      if (existing === -1) out.push(seat); else out[existing] = seat;
+    }
     out.sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
     return JSON.stringify(out);
   };
@@ -1205,6 +1213,11 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
         );
         return true;
       }
+      const as = url.searchParams.get("as");
+      if (opts.listeningPresence?.read(docDir).some((seat) => seat.agent === as)) {
+        sendError(res, 423, `seat ${JSON.stringify(as)} is already claimed by a listening session`);
+        return true;
+      }
       handleEvents(
         req,
         res,
@@ -1267,14 +1280,16 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   };
 
   const stopWorking = opts.supervisedWork?.subscribe(docDir, broadcastWorking);
+  const stopListening = opts.listeningPresence?.subscribe(docDir, () => broadcastPresence());
 
   return {
     handle,
     close: () => {
       stopWorking?.();
+      stopListening?.();
       eventWatcher?.close();
       if (eventTimer) clearInterval(eventTimer);
     },
-    seatsHere: () => rosterSeats(book),
+    seatsHere: () => [...new Set([...rosterSeats(book), ...(opts.listeningPresence?.read(docDir) ?? []).map((seat) => seat.agent)])],
   };
 };

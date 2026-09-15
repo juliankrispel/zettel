@@ -17,6 +17,7 @@ export interface DispatchCtx {
   readonly signed: boolean;
   readonly granted: (seat: string) => boolean;
   readonly runners: readonly RunnerEntry[];
+  readonly listening?: (seat: string) => boolean;
 }
 
 export interface Dispatch {
@@ -27,7 +28,7 @@ export interface Dispatch {
 
 export interface DispatchRefusal {
   readonly seat: string;
-  readonly reason: "no thread" | "author-skip" | "no runner" | "no grant";
+  readonly reason: "no thread" | "author-skip" | "no runner" | "no grant" | "listening";
 }
 
 export interface DispatchDecision {
@@ -48,6 +49,7 @@ export const decideDispatch = (env: unknown, ctx: DispatchCtx): DispatchDecision
   const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : null;
   for (const seat of mentioned) {
     if (seat === author) { refusals.push({ seat, reason: "author-skip" }); continue; }
+    if (ctx.listening?.(seat)) { refusals.push({ seat, reason: "listening" }); continue; }
     const runner = matchRunner(seat, ctx.runners);
     if (runner === null) { refusals.push({ seat, reason: "no runner" }); continue; }
     if (ctx.signed && !ctx.granted(seat)) { refusals.push({ seat, reason: "no grant" }); continue; }
