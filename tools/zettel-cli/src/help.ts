@@ -678,7 +678,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "can inspect is a registry nobody trusts.",
   },
   staff: {
-    usage: "zettel staff [hire <name>] [--runner <claude>] [--account <label|dir>] [--json] [--config-dir <dir>]",
+    usage: "zettel staff [hire <name>] [--seat <namespace/purpose>] [--runner <claude>] [--account <label|dir>] [--json] [--config-dir <dir>]",
     example: "zettel staff",
     additionalExamples: ["zettel staff --json"],
     prose:
@@ -692,6 +692,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "reads, and the staff's notebook. The seat is derived as <name>/<runner> and is\n" +
       "permanent -- it is what every transaction that staff ever writes is attributed to,\n" +
       "so a renamed seat would orphan that attribution. The name is a label over it.\n" +
+      "--seat <namespace/purpose> staffs that exact agent seat instead of deriving one.\n" +
       "\n" +
       "--account <label|dir> picks which Claude account the staff answers from, when this\n" +
       "Mac has more than one: 'default' is what a bare claude uses, and every ~/.claude-<label>\n" +

@@ -239,3 +239,17 @@ test("the listing names the accounts this machine has, and which one each staff 
     { seat: "editor/claude", account: "work" },
   ]);
 });
+
+
+test("staffing an exact seat preserves attribution and refuses malformed or human seats before writing", () => {
+  const s = scene();
+  const result = hire("Advisor", s, { seat: "cc/perf" });
+  assert.equal(result.kind, "hired");
+  assert.equal(result.kind === "hired" && result.seat, "cc/perf");
+  const saved = readFileSync(runnersPath(s), "utf8");
+  assert.deepEqual(JSON.parse(saved).map((entry: { seat: string }) => entry.seat), ["cc/perf"]);
+  for (const seat of ["julian", "CC/Perf", "cc/perf ", "cc/../../evil", "cc/perf"]) {
+    assert.equal(hire("Advisor", s, { seat }).kind, "refused", seat);
+    assert.equal(readFileSync(runnersPath(s), "utf8"), saved);
+  }
+});

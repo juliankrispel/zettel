@@ -143,6 +143,7 @@ export interface ZoomPage {
    * turn -- targeting a field the reader then has to click into is half a gesture.
    */
   focusComposer(): void;
+  askHere(seat?: string): void;
   decide(handle: string, verb: "accept" | "reject"): void;
   destroy(): void;
 }
@@ -592,6 +593,7 @@ export const withZoomPage = (
     setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; repaint(); },
     focusComposer: () => composer?.focus(),
+    askHere: (seat?: string) => composer?.insertText(seat === undefined ? "@" : `@${seat} `),
     decide: (handle, verb) => decide?.(handle, verb),
     destroy: () => {
       archiveDisposed = true;

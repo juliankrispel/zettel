@@ -2,7 +2,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mountStaff as mount, type Hire } from "./staff.ts";
+import { desktopHire } from "./desktop-host.ts";
+import { parseAvailability } from "./seat-availability.ts";
+import { mountStaff as mount, mountStaffView, type Hire } from "./staff.ts";
 
 const disposals: (() => void)[] = [];
 const mountStaff: typeof mount = options => { const stop = mount(options); disposals.push(stop); return stop; };
@@ -106,7 +108,8 @@ test("the two staff pages render one snapshot safely, with hash routes and GET r
   expect(document.querySelector(".staff-details")?.textContent).toContain("no resume command configured");
   location.href = location.href.split("#")[0]! + "#missing%2Fseat";
   window.dispatchEvent(new HashChangeEvent("hashchange"));
-  expect(document.querySelector("#staff-refusal")?.textContent).toBe("Staff unavailable: no runner named missing/seat.");
+  expect(document.querySelector(".staff-availability")?.textContent).toBe("No runner is configured for this seat.");
+  expect(document.querySelector("#staff-refusal")?.hasAttribute("hidden")).toBe(true);
   expect(document.querySelector(".staff-card")).toBeNull();
   location.href = location.href.split("#")[0]!;
   window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -360,8 +363,8 @@ test.each(["cc/fresh", "missing/seat"])("a direct hash opens or refuses the name
     expect(document.querySelector(".staff-seat")?.textContent).toBe(seat);
     expect(document.querySelector("#staff-crumb")?.textContent).toBe("Staff›Cc");
   } else {
-    await vi.waitFor(() => expect(document.getElementById("staff-refusal")?.hidden).toBe(false));
-    expect(document.getElementById("staff-refusal")?.textContent).toContain(seat);
+    await vi.waitFor(() => expect(document.querySelector("h1")?.textContent).toBe(seat));
+    expect(document.querySelector(".staff-availability")?.textContent).toContain("No runner is configured");
     expect(document.querySelector(".staff-card")).toBeNull();
   }
 });
@@ -501,7 +504,7 @@ test("a nameless hire cannot be performed", async () => {
 
 // A browser has no trusted door. A control that looks live and does nothing is worse than one
 // that says why it cannot act and names what does.
-test("in a browser the act is refused in words, and names the command that works", async () => {
+test("in a browser the act points to the native app", async () => {
   mountHiring(emptyShelf, null);
   await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
   document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
@@ -509,7 +512,7 @@ test("in a browser the act is refused in words, and names the command that works
   field.value = "Archivist";
   field.dispatchEvent(new Event("input"));
   expect(document.querySelector<HTMLButtonElement>(".staff-hire-act")!.disabled).toBe(true);
-  expect(document.querySelector(".staff-hire-note")?.textContent).toContain("zettel staff hire <name>");
+  expect(document.querySelector(".staff-hire-note")?.textContent).toContain("Colophon app");
 });
 
 // An older host sends no hiring offer. The page must say what is missing rather than draw a door
@@ -518,7 +521,7 @@ test("a host too old to offer hiring says so, and the roster still renders", asy
   mountHiring(snapshot);
   await vi.waitFor(() => expect(document.querySelectorAll(".staff-row")).toHaveLength(2));
   expect(document.querySelector(".staff-hire-open")).toBeNull();
-  expect(document.querySelector(".staff-hire-unavailable")?.textContent).toContain("zettel staff hire <name>");
+  expect(document.querySelector(".staff-hire-unavailable")?.textContent).toContain("Update Colophon");
 });
 
 test("the panel keeps what was typed when the roster repaints underneath it", async () => {
@@ -610,4 +613,48 @@ test("a staff row says which account it answers from when it is not the default"
   const rows = [...document.querySelectorAll(".staff-row")].map((el) => el.textContent ?? "");
   expect(rows[0]).toContain("answers from: work");
   expect(rows[1]).not.toContain("answers from");
+});
+
+
+test("an absent seat offers exact-seat hiring, reconnect status, and a return to ask here", async () => {
+  const hire = vi.fn();
+  const askHere = vi.fn();
+  let availability = [{ seat: "cc/perf", available: false, lastListening: 1_700_000_000_000 }];
+  const view = mountStaffView({
+    list: document.getElementById("staff-list")!, refusal: document.getElementById("staff-refusal")!,
+    viewer: "julian", selectedSeat: () => "cc/perf", hrefForSeat: seat => `#${seat}`, setTrail: vi.fn(),
+    availability: () => availability, askHere, hire,
+    fetcher: () => response({ runners: [], running: [], runs: [], records: [],
+      hiring: { runners: [{ kind: "claude", label: "Claude Code", installed: true, hireable: true }] } }),
+    every: () => 1, cancel: () => {},
+  });
+  disposals.push(view.destroy);
+  await vi.waitFor(() => expect(document.querySelector(".staff-availability")?.textContent).toContain("Away · last listening"));
+  const open = document.querySelector<HTMLButtonElement>(".staff-hire-open")!;
+  expect(open.textContent).toBe("Staff this seat");
+  open.click();
+  expect(document.querySelector<HTMLInputElement>(".staff-hire-name")!.readOnly).toBe(true);
+  expect(document.querySelector(".staff-hire-seat")!.textContent).toBe("Their seat stays cc/perf.");
+  document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
+  expect(hire).toHaveBeenCalledWith("cc/perf", "claude", undefined, "cc/perf");
+  document.querySelector<HTMLButtonElement>(".staff-ask-here")!.click();
+  expect(askHere).toHaveBeenCalledWith();
+  availability = [{ ...availability[0]!, available: true }];
+  view.render();
+  expect(document.querySelector(".staff-availability")?.textContent).toBe("cc/perf is available.");
+  expect(document.body.textContent).not.toContain("zettel staff hire");
+});
+
+
+test("the native hire request carries the exact seat and availability rejects malformed frames", () => {
+  const invoke = vi.fn();
+  const win = { document: { documentElement: { dataset: { host: "desktop" } } }, __TAURI__: { core: { invoke } } } as unknown as Window;
+  desktopHire(win)!("Advisor", "claude", "work", "cc/perf");
+  expect(invoke).toHaveBeenCalledWith("request_hire", { name: "Advisor", runner: "claude", account: "work", seat: "cc/perf" });
+  expect(parseAvailability('[{"seat":"cc/perf","available":false,"lastListening":123}]')).toEqual([
+    { seat: "cc/perf", available: false, lastListening: 123 },
+  ]);
+  for (const malformed of ["null", "{}", "[null]", '[{"seat":"cc/perf","available":"yes"}]', '[{"seat":"cc/perf","available":false,"lastListening":1e999}]']) {
+    expect(parseAvailability(malformed)).toBeNull();
+  }
 });

@@ -17,12 +17,18 @@ const digest = (value: unknown): string => createHash("sha256").update(JSON.stri
 /** Caller-owned receipts, never an acknowledgement or a second record of work owed. */
 export const createWaiters = () => {
   const active = new Map<string, Map<string, { since: number; check(): void; stop(): void }>>();
+  // ponytail: host-lifetime history, like presence; a restarted host has no listening history.
+  const history = new Map<string, Map<string, { lastListening: number; awayAt: number; timer?: ReturnType<typeof setTimeout> }>>();
   const listeners = new Map<string, Set<() => void>>();
   const broadcast = (dir: string): void => { for (const listener of listeners.get(dir) ?? []) listener(); };
   let closed = false;
   return {
     read: (dir: string) => [...(active.get(dir) ?? [])].map(([agent, claim]) => ({
       agent, since: claim.since, status: "listening" as const,
+    })),
+    availability: (dir: string) => [...(history.get(dir) ?? [])].map(([seat, last]) => ({
+      seat, lastListening: last.lastListening,
+      available: (active.get(dir)?.has(seat) ?? false) || Date.now() < last.awayAt,
     })),
     listening: (dir: string, seat: string): boolean => active.get(dir)?.has(seat) ?? false,
     subscribe: (dir: string, listener: () => void): (() => void) => {
@@ -37,6 +43,7 @@ export const createWaiters = () => {
     close: (): void => {
       closed = true;
       for (const seats of [...active.values()]) for (const claim of [...seats.values()]) claim.stop();
+      for (const seats of history.values()) for (const last of seats.values()) clearTimeout(last.timer);
     },
     wait: async (args: WaitArgs): Promise<WaitResult> => {
       if (closed) throw new Error("zettel_wait: this host stopped");
@@ -72,6 +79,10 @@ export const createWaiters = () => {
           clearInterval(poll);
           clearTimeout(deadline);
           args.signal?.removeEventListener("abort", abort);
+          const last = history.get(args.dir)!.get(args.seat)!;
+          last.lastListening = Date.now();
+          last.timer = setTimeout(() => broadcast(args.dir), Math.max(0, last.awayAt - Date.now()));
+          last.timer.unref?.();
           seats.delete(args.seat);
           if (seats.size === 0) active.delete(args.dir);
           broadcast(args.dir);
@@ -95,7 +106,12 @@ export const createWaiters = () => {
         // share a directory watcher if many simultaneous readers make scans measurable.
         const poll = setInterval(check, 1000);
         const deadline = setTimeout(() => check(true), seconds * 1000);
-        seats.set(args.seat, { since: Date.now(), check, stop: () => finish(new Error("zettel_wait: this host stopped")) });
+        const started = Date.now();
+        const past = history.get(args.dir) ?? new Map();
+        clearTimeout(past.get(args.seat)?.timer);
+        past.set(args.seat, { lastListening: started, awayAt: started + seconds * 2000 });
+        history.set(args.dir, past);
+        seats.set(args.seat, { since: started, check, stop: () => finish(new Error("zettel_wait: this host stopped")) });
         args.signal?.addEventListener("abort", abort, { once: true });
         broadcast(args.dir);
         check(seconds === 0);

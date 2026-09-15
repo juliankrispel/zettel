@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.149.0 — 2026-09-15
+
+- Unanswered mentions in the zoom conversation explain when an agent is away,
+  with its last listening time, or when nobody holds the seat. Renewed waits and
+  configured runners clear absence; listening history lasts for this host process.
+- The seat page offers **Staff this seat** through the native hire door and a
+  return to the conversation to ask someone. `staff hire --seat <namespace/purpose>`
+  preserves the exact agent identity instead of deriving a different seat.
+
 ## 0.147.0 — 2026-09-15
 
 - Add `zettel_wait` on the MCP door: an introduced, granted agent seat can wait

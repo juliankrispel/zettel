@@ -40,6 +40,8 @@ export interface ConversationModel {
   readonly turns: readonly Turn[];
   readonly suggestions?: ReadonlyMap<string, readonly AttachedSuggestion[]>;
   readonly decide?: (handle: string, verb: "accept" | "reject") => void;
+  readonly absences?: ReadonlyMap<string, readonly { seat: string; label: string }[]>;
+  readonly staffSeat?: (seat: string) => void;
   readonly working?: readonly AgentWorkClaim[];
   readonly self: string;
   /**
@@ -225,6 +227,14 @@ const buildTurn = (
     article.append(row);
   }
 
+  for (const absent of model.absences?.get(reply.handle) ?? []) {
+    const door = doc.createElement("button");
+    door.type = "button";
+    door.className = "zoom-turn-absence";
+    door.append(buildDisc(doc, absent.seat, self), doc.createTextNode(`${absent.seat} · ${absent.label} ›`));
+    door.addEventListener("click", () => model.staffSeat?.(absent.seat));
+    article.append(door);
+  }
   return article;
 };
 

@@ -1,3 +1,4 @@
+import type { SeatAvailability } from "../seat-availability.ts";
 import type { AgentWorkClaim } from "../../agent-work.ts";
 // The zoom shell's entry. A level shows its children and nothing else; this slice renders
 // Level 0 -- the page -- and routes the rest so the levels above it are reachable and testable
@@ -166,6 +167,8 @@ footRowHost.hidden = true;
  */
 let client: Client | null = null;
 let working: readonly AgentWorkClaim[] = [];
+let availability: readonly SeatAvailability[] | null = null;
+let returnFromSeat: Level | null = null;
 const conversation = mountConversationPage({
   host: convoBodyHost,
   header: passageHeader,
@@ -173,6 +176,8 @@ const conversation = mountConversationPage({
   files: () => client!.files(),
   self: seat,
   working: () => working,
+  availability: () => availability,
+  staffSeat: (seat) => { returnFromSeat = router.current(); router.go({ kind: "staff", seat }); },
   decide: (handle, verb) => page.decide(handle, verb),
   // "N replies ›" under a turn is a door down (board 22W-0). The page it opens is this same page
   // at a different node -- `#t/<handle>` -- so it goes through the router like every other zoom-in
@@ -376,6 +381,11 @@ const paint = (level: Level): void => {
         },
         hrefForSeat: seat => hashFor({ kind: "staff", seat }),
         setTrail: trail => page.setTrail(trail, "staff"),
+        availability: () => availability,
+        askHere: returnFromSeat === null ? undefined : (seat) => {
+          const target = returnFromSeat;
+          if (target) { router.go(target); page.askHere(seat); }
+        },
       });
     } else staff.render();
     return;
@@ -551,6 +561,7 @@ void bootShell(page.mount, {
   // `activeAnchor` doc for the full reasoning; the classic page keeps the default (`true`).
   activeAnchor: false,
   onPresence: page.setPresence,
+  onAvailability: rows => { availability = rows; conversation.refresh(); staff?.render(); },
   onGranted: page.setGranted,
   // REFUSALS ARE SAID IN THE PAGE (2026-09-14). Read-only up front when this seat holds no grant;
   // a refused write in the door's own words with the unsaved count. Both through the one line.
@@ -567,6 +578,7 @@ void bootShell(page.mount, {
   },
   onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
+    availability = null; returnFromSeat = null;
     // A closed record takes its conditions with it; the next open says its own.
     line.clear("read-only");
     line.clear("not-saved");

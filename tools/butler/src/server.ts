@@ -335,6 +335,7 @@ export interface RecordOptions {
   };
   readonly listeningPresence?: {
     read(dir: string): readonly Seat[];
+    availability?(dir: string): readonly { seat: string; available: boolean; lastListening?: number }[];
     subscribe(dir: string, listener: () => void): () => void;
   };
   readonly eventSweepMs?: number;
@@ -952,6 +953,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   let eventWatcher: FSWatcher | undefined;
   let eventTimer: ReturnType<typeof setInterval> | undefined;
   const sweepEvents = (): void => {
+    broadcastAvailability();
     const fresh = listTxnFiles(txnsDir).filter((name) => !seenEvents.has(name));
     if (fresh.length === 0) return;
     refreshEventView();
@@ -1004,7 +1006,26 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   // the same kind of socket (a dead one whose `close` event hasn't fired yet throws on write),
   // so both are guarded the same way — that is ordinary here, not a bug to log, and must never
   // stop the frame reaching anyone else.
+  let lastAvailability = "";
+  const broadcastAvailability = (only?: ServerResponse): void => {
+    if (!opts.listeningPresence?.availability) return;
+    let rows;
+    try { rows = new Map(opts.listeningPresence.availability(docDir).map(row => [row.seat, row])); }
+    catch { return; } // Keep the last reading if runner configuration cannot be read.
+    for (const seat of [...rosterSeats(book), ...(opts.listeningPresence.read(docDir)).map(row => row.agent),
+      ...[...working.values()].map(claim => claim.seat), ...(opts.supervisedWork?.read(docDir) ?? []).map(claim => claim.seat)]) {
+      rows.set(seat, { ...rows.get(seat), seat, available: true });
+    }
+    const json = JSON.stringify([...rows.values()].sort((a, b) => a.seat.localeCompare(b.seat)));
+    if (only === undefined && json === lastAvailability) return;
+    if (only === undefined) lastAvailability = json;
+    for (const client of only === undefined ? book.clients : [only]) {
+      try { client.write(`event: availability\ndata: ${json}\n\n`); } catch { /* closed socket */ }
+    }
+  };
+
   const broadcastPresence = (only?: ServerResponse): void => {
+    broadcastAvailability(only);
     const json = rosterJson();
     if (only !== undefined) {
       try {
@@ -1026,6 +1047,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   };
 
   const broadcastWorking = (only?: ServerResponse): void => {
+    broadcastAvailability(only);
     const json = workingJson();
     if (only !== undefined) {
       try {

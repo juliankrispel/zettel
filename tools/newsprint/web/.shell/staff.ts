@@ -1,3 +1,4 @@
+import { absenceLabel, type SeatAvailability } from "./seat-availability.ts";
 import { desktopHire, mountDesktopTitlebar } from "./desktop-host.ts";
 import { bindDismissible } from "./transient.js";
 import { object, snapshotOf, staffRows, recordRows, type LedgerRow, type StaffSnapshot, type StaffRow, type SignedRecord } from "./staff-model.ts";
@@ -133,7 +134,7 @@ const renderRunner = (doc: Document, runner: StaffRow, snapshot: StaffSnapshot, 
 // ---- the hire door ------------------------------------------------------------------------
 
 /** Perform a hire, or null when this surface has no trusted door (a plain browser). */
-export type Hire = ((name: string, runner: string, account?: string) => void) | null;
+export type Hire = ((name: string, runner: string, account?: string, seat?: string) => void) | null;
 
 /**
  * "Hire someone", and the panel behind it.
@@ -169,18 +170,18 @@ export interface HireState {
 
 export const freshHireState = (): HireState => ({ open: false, name: "", runner: "", account: "", status: "idle", message: "" });
 
-const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: HireState): HTMLElement => {
+const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: HireState, seat?: string): HTMLElement => {
   const section = element(doc, "section", "staff-hire");
   const offered = snapshot.hiring?.runners ?? [];
   // An older host sends no hiring offer at all. Say what is missing rather than drawing a door
   // that cannot open — the absence is the host's age, not the person's mistake.
   if (offered.length === 0) {
     section.append(element(doc, "p", "staff-hire-unavailable",
-      "This host does not offer hiring yet. Update it, or run: zettel staff hire <name>"));
+      "This host does not offer hiring yet. Update Colophon to staff this seat."));
     return section;
   }
 
-  const open = element(doc, "button", "staff-hire-open", "Hire someone");
+  const open = element(doc, "button", "staff-hire-open", seat === undefined ? "Hire someone" : "Staff this seat");
   open.type = "button";
   section.append(open);
 
@@ -196,7 +197,9 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
   field.className = "staff-hire-name";
   field.setAttribute("aria-label", "Their name");
   field.placeholder = "Their name";
-  field.value = state.name;
+  field.value = seat ?? state.name;
+  field.readOnly = seat !== undefined;
+  if (seat !== undefined) field.setAttribute("aria-label", "Seat to staff");
 
   const chooser = element(doc, "div", "staff-hire-runners");
   for (const runner of offered) {
@@ -249,7 +252,7 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
   const refreshSeat = () => {
     state.name = field.value;
     const slug = state.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-    seatLine.textContent = slug === "" || state.runner === ""
+    seatLine.textContent = seat !== undefined ? `Their seat stays ${seat}.` : slug === "" || state.runner === ""
       ? "" : `Their seat will be ${slug}/${state.runner}, permanently.`;
     act.disabled = slug === "" || state.runner === "" || hire === null || state.status === "working";
   };
@@ -257,15 +260,15 @@ const hireDoor = (doc: Document, snapshot: StaffSnapshot, hire: Hire, state: Hir
   chooser.addEventListener("change", refreshSeat);
 
   if (hire === null) {
-    note.textContent = "Hiring happens in the Colophon app, which is the trusted door on this Mac. "
-      + "At a terminal: zettel staff hire <name>";
+    note.textContent = "Open this record in the Colophon app to staff this seat on your Mac.";
   } else {
     act.addEventListener("click", () => {
       const name = field.value.trim();
       if (name === "") return;
       state.status = "working";
       state.message = `Hiring ${name}…`;
-      if (state.account === "") hire(name, state.runner);
+      if (seat !== undefined) hire(name, state.runner, state.account || undefined, seat);
+      else if (state.account === "") hire(name, state.runner);
       else hire(name, state.runner, state.account);
       note.textContent = state.message;
       act.disabled = true;
@@ -381,7 +384,7 @@ export const mountStaff = ({
 
 /** The shared staff reading; its caller owns the address and the surrounding chrome. */
 export const mountStaffView = ({
-  list, refusal, viewer, selectedSeat, hrefForSeat, setTrail,
+  list, refusal, viewer, selectedSeat, hrefForSeat, setTrail, availability, askHere,
   hire = desktopHire(window),
   fetcher = window.fetch.bind(window),
   every = window.setInterval.bind(window),
@@ -392,6 +395,8 @@ export const mountStaffView = ({
   refusal: HTMLElement;
   viewer: string;
   selectedSeat: () => string;
+  availability?: () => readonly SeatAvailability[] | null;
+  askHere?: (seat?: string) => void;
   hrefForSeat: (seat: string) => string;
   setTrail: (trail: readonly string[]) => void;
   /** The trusted door, or null in a browser — see `desktopHire`. */
@@ -482,14 +487,31 @@ export const mountStaffView = ({
     const rows = staffRows(snapshot, now());
     const seat = selectedSeat();
     const runner = rows.find(row => row.seat === seat);
-    setTrail(runner ? ["Staff", runner.name] : ["Staff"]);
+    setTrail(seat ? ["Staff", runner?.name ?? seat] : ["Staff"]);
     list.replaceChildren();
     refusal.hidden = true;
     if (seat && !runner) {
-      refusal.textContent = `Staff unavailable: no runner named ${seat}.`;
-      refusal.hidden = false;
+      const rows = availability?.();
+      const state = rows?.find(row => row.seat === seat);
+      list.append(element(doc, "h1", "", seat), element(doc, "p", "staff-availability",
+        state?.available ? `${seat} is available.` : rows == null ? "No runner is configured for this seat."
+          : `${absenceLabel(state)}. No runner is configured to answer for ${seat}.`));
+      if (seat.includes("/")) list.append(hireDoor(doc, snapshot, hire, hireState, seat));
+      if (askHere) {
+        const ask = element(doc, "button", "staff-ask-here", "Ask someone who is here");
+        ask.type = "button";
+        ask.addEventListener("click", () => askHere());
+        list.append(ask);
+      }
     } else if (runner) {
       list.append(renderRunner(doc, runner, snapshot, viewer, confirm));
+      if (askHere) {
+        list.append(element(doc, "p", "staff-intro", "Ready for a new mention in this document."));
+        const ask = element(doc, "button", "staff-ask-seat", `Ask ${seat}`);
+        ask.type = "button";
+        ask.addEventListener("click", () => askHere(seat));
+        list.append(ask);
+      }
     } else {
       const header = element(doc, "header", "staff-heading");
       header.append(element(doc, "h1", "", "Staff"));

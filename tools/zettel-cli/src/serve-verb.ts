@@ -867,7 +867,18 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
 
   const server = serveRoots(() => readRootsChecked(opts), {
-    listeningPresence: waits,
+    listeningPresence: {
+      ...waits,
+      availability: (dir) => {
+        const runners = readRunnersChecked({ configDir: opts.configDir }, env);
+        if (runners.kind === "unreadable") throw new Error(runners.reason);
+        const rows = new Map<string, { seat: string; available: boolean; lastListening?: number }>(waits.availability(dir).map(row => [row.seat, row]));
+        for (const runner of runners.entries) rows.set(runner.seat, {
+          ...rows.get(runner.seat), seat: runner.seat, available: true,
+        });
+        return [...rows.values()];
+      },
+    },
     supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,

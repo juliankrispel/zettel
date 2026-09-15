@@ -1,3 +1,4 @@
+import { parseAvailability, type SeatAvailability } from "./seat-availability.ts";
 import { mountDesktopRename } from "./desktop-host.ts";
 import { paintSealedAbsences } from "../sealed-reading.ts";
 import {
@@ -78,6 +79,7 @@ export interface ShellBootOptions {
    *
    * Read from the stream this boot already owns; a presence consumer needs no second claim.
    */
+  readonly onAvailability?: (seats: readonly SeatAvailability[] | null) => void;
   readonly onPresence?: (seats: readonly PresenceSeat[]) => void;
   /**
    * The seats the open record has GRANTED, as `/doc` reports them (2026-09-14) -- the `@` menu's
@@ -625,6 +627,7 @@ export const bootShell = async (
       stream.addEventListener("error", () => {
         if (mine !== generation) return;
         opts.onWorking?.([]);
+        opts.onAvailability?.(null);
         refuse(
           "Reconnecting automatically. If this persists, check that the record server is reachable, and that no non-browser session (an agent, a watcher) is holding this seat.",
           "Live updates interrupted",
@@ -637,6 +640,11 @@ export const bootShell = async (
       stream.addEventListener("working", (event) => {
         if (mine !== generation) return;
         opts.onWorking?.(parseWorkingClaims((event as MessageEvent<string>).data));
+      });
+      stream.addEventListener("availability", (event) => {
+        if (mine !== generation) return;
+        const rows = parseAvailability((event as MessageEvent<string>).data);
+        if (rows !== null) opts.onAvailability?.(rows);
       });
       stream.addEventListener("presence", (event) => {
         if (mine !== generation) return;
@@ -673,6 +681,7 @@ export const bootShell = async (
         restoreInput();
         stream?.close();
         opts.onWorking?.([]);
+        opts.onAvailability?.(null);
         editorHost.removeEventListener("compositionstart", onCompositionStart);
         editorHost.removeEventListener("compositionend", onCompositionEnd);
         links.destroy();

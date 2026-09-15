@@ -806,3 +806,52 @@ test("dispatch publishes branch working snapshots to existing and reconnecting e
     await host.stop();
   }
 });
+
+
+test("availability stream remembers an unstaffed listener and notices staffing without a restart", { timeout: 15_000 }, async () => {
+  const { host, heldRoot, keysRoot, configDir } = await bootDispatchHost("seat-availability-", []);
+  const record = "availability";
+  const seat = "cc/advisor";
+  const observer = new AbortController();
+  let observed = "";
+  let drain: Promise<void> | undefined;
+  const latest = (): { seat: string; available: boolean; lastListening?: number }[] | undefined => {
+    const frames = [...observed.matchAll(/event: availability\ndata: ([^\n]+)\n\n/g)];
+    return frames.length === 0 ? undefined : JSON.parse(frames.at(-1)![1]!);
+  };
+  try {
+    birthAsPerson(heldRoot, keysRoot, record, "julian");
+    introduceSeat(seat, "Answer test mentions", keysRoot);
+    await grantAsPerson(host.origin, record, "julian", seat);
+    const events = await fetch(`${host.origin}/${record}/events`, { signal: observer.signal });
+    drain = (async () => {
+      const reader = events.body!.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        observed += decoder.decode(value, { stream: true });
+      }
+    })().catch(err => { if (!observer.signal.aborted) throw err; });
+    await waitFor(() => latest() !== undefined, 1000, "missing initial availability");
+    assert.deepEqual(latest(), []);
+    const before = readDir(join(heldRoot, `${record}.zettel`)).txns.length;
+    await mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 0.02 });
+    await waitFor(() => latest()?.some(row => row.seat === seat && !row.available) ?? false,
+      1000, "expiry did not explain the absent listener");
+    assert.equal(typeof latest()?.[0]?.lastListening, "number");
+    assert.deepEqual(await (await fetch(`${host.origin}/${record}/roster`)).json(), [], "away never claims live presence");
+    const renewed = mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 0.2 });
+    await waitFor(() => latest()?.some(row => row.seat === seat && row.available) ?? false, 1000, "renewal left stale absence");
+    await renewed;
+    await waitFor(() => latest()?.some(row => !row.available) ?? false, 1000, "renewed wait never expired");
+    writeRunners(configDir, [runner(seat)]);
+    await waitFor(() => latest()?.some(row => row.seat === seat && row.available) ?? false,
+      3000, "hired runner still shown away");
+    assert.equal(readDir(join(heldRoot, `${record}.zettel`)).txns.length, before, "availability writes no record history");
+  } finally {
+    observer.abort();
+    await drain;
+    await host.stop();
+  }
+});

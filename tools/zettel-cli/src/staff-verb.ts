@@ -15,7 +15,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { join } from "node:path";
-import { SEAT_GRAMMAR } from "@zettel/collaboration";
+import { SEAT_GRAMMAR, normalizeSeat } from "@zettel/collaboration";
 import { defaultConfigDir, readGlobalSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, listIntroductions, type Introduction } from "./keystore.ts";
@@ -33,6 +33,7 @@ import {
 import { RUNNERS } from "./staff-hire.ts";
 
 export interface HireDeps {
+  readonly seat?: string;
   readonly configDir: string;
   readonly heldRoot: string;
   /** This host's MCP door URL, written into the config the runner reads (see `mcpDoorUrl`). */
@@ -86,7 +87,10 @@ export const performHire = (name: string, kind: RunnerKind, deps: HireDeps): Hir
     return refuse(`${facts.label} is not installed — no ${facts.binaries.join(" or ")} on PATH or in the usual places.`);
   }
 
-  const seat = seatFor(name, kind);
+  if (deps.seat !== undefined && (normalizeSeat(deps.seat) !== deps.seat || !deps.seat.includes("/"))) {
+    return refuse(`staffing requires an exact namespaced seat; ${SEAT_GRAMMAR}`);
+  }
+  const seat = deps.seat ?? seatFor(name, kind);
   if (seat === null) return refuse(`${JSON.stringify(name)} leaves no seat that can be minted; ${SEAT_GRAMMAR}`);
 
   // A file we cannot parse is a file we must not rewrite: it holds runner entries somebody wrote
@@ -286,6 +290,7 @@ export const cmdStaff = (
     heldRoot,
     mcpDoor: deps?.mcpDoor ?? mcpDoorUrl({ configDir }),
     ...(dirs === undefined ? {} : { dirs }),
+    ...(options["seat"] === undefined ? {} : { seat: options["seat"] }),
     ...(options["account"] === undefined ? {} : { account: options["account"] }),
     notebook: deps?.notebook ?? notebookMinter(heldRoot, configDir),
   });

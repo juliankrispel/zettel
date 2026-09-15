@@ -74,3 +74,27 @@ test("filesystem fallback checks new work; a failed reading releases its seat", 
     assert.deepEqual(waits.read("/scratch"), []);
   } finally { waits.close(); }
 });
+
+
+test("absence remembers the last listener, expires within two bounds, and clears on renewal", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1000 });
+  const waits = createWaiters();
+  const args = { dir: "/record", seat: "cc/advisor", maxSeconds: 45, read: () => [] };
+  assert.deepEqual(waits.availability(args.dir), []);
+  const pending = waits.wait(args);
+  t.mock.timers.tick(45_000);
+  await pending;
+  assert.deepEqual(waits.read(args.dir), [], "history never holds a live seat");
+  assert.deepEqual(waits.availability(args.dir), [{ seat: args.seat, lastListening: 46_000, available: true }]);
+  t.mock.timers.tick(45_000);
+  assert.equal(waits.availability(args.dir)[0]?.available, false);
+  assert.deepEqual(waits.availability("/another"), [], "history is record-local");
+  const controller = new AbortController();
+  const renewed = waits.wait({ ...args, signal: controller.signal });
+  assert.equal(waits.availability(args.dir)[0]?.available, true);
+  controller.abort();
+  await assert.rejects(renewed, /disconnected/);
+  t.mock.timers.tick(90_000);
+  assert.equal(waits.availability(args.dir)[0]?.available, false);
+  waits.close();
+});

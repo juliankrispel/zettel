@@ -641,3 +641,41 @@ for (const branch of [false, true]) test(`walk 6: mounted level ${branch ? 3 : 2
   if (branch) expect(host.querySelector(".zoom-branch-rule")?.textContent).toMatch(/^3 replies · /);
   else expect(host.querySelector(".zoom-branch-rule")).toBeNull();
 });
+
+
+test("only unanswered mentions explain absence; reconnect, staffing, answers and resolution clear it", () => {
+  const { client, a, page: unused } = setup();
+  unused.destroy();
+  const { header } = mountHeader();
+  const host = document.createElement("div");
+  let availability: { seat: string; available: boolean; lastListening?: number }[] | null = null;
+  const staffSeat = vi.fn();
+  const page = mountConversationPage({ host, header, doc: () => client.doc, files: () => client.files(),
+    self: "julian", open: vi.fn(), answered: vi.fn(), availability: () => availability, staffSeat });
+  pages.push(page);
+  client.replyMarkdown(a, "@cc/perf please answer", "julian", T0 + 4);
+  page.show(a);
+  expect(host.querySelector(".zoom-turn-absence")).toBeNull(); // No host reading yet.
+  availability = [];
+  page.refresh();
+  const missing = host.querySelector<HTMLButtonElement>(".zoom-turn-absence")!;
+  expect(missing.textContent).toContain("cc/perf · Nobody holds this seat");
+  missing.click();
+  expect(staffSeat).toHaveBeenCalledWith("cc/perf");
+  availability = [{ seat: "cc/perf", available: false, lastListening: T0 }];
+  page.refresh();
+  expect(host.querySelector(".zoom-turn-absence")?.textContent).toContain("Away · last listening");
+  availability[0]!.available = true; // A renewed wait or configured runner.
+  page.refresh();
+  expect(host.querySelector(".zoom-turn-absence")).toBeNull();
+  availability[0]!.available = false;
+  client.replyMarkdown(a, "Here is the answer", "cc/perf", T0 + 5);
+  page.refresh();
+  expect(host.querySelector(".zoom-turn-absence")).toBeNull();
+  client.replyMarkdown(a, "@cc/perf another question", "julian", T0 + 6);
+  page.refresh();
+  expect(host.querySelectorAll(".zoom-turn-absence")).toHaveLength(1);
+  client.resolve(a, "julian", T0 + 7);
+  page.refresh();
+  expect(host.querySelector(".zoom-turn-absence")).toBeNull();
+});

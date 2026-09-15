@@ -425,14 +425,14 @@ fn request_rename(app: tauri::AppHandle, name: Option<String>) {
 /// spares this function the rollback `first_run::save` has to perform by hand — "Two CLI verbs
 /// aren't a transaction."
 #[tauri::command]
-fn request_hire(app: tauri::AppHandle, name: String, runner: String, account: Option<String>) {
-    open_hire(&app, name, runner, account);
+fn request_hire(app: tauri::AppHandle, name: String, runner: String, account: Option<String>, seat: Option<String>) {
+    open_hire(&app, name, runner, account, seat);
 }
 
 /// `account` is a LABEL (`--account work`), resolved by the CLI against the config directories
 /// on this Mac; the page never names a directory or a command line. Absent or empty means the
 /// default account, exactly what a hire asked for before accounts existed.
-fn open_hire(app: &tauri::AppHandle, name: String, runner: String, account: Option<String>) {
+fn open_hire(app: &tauri::AppHandle, name: String, runner: String, account: Option<String>, seat: Option<String>) {
     let state = app_state(app);
     // One hire at a time: two concurrent writes to runners.json would race, and the second would
     // read the file before the first appended to it and drop that entry.
@@ -455,6 +455,10 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, account: Opti
             if let Some(label) = account.as_deref().filter(|label| !label.is_empty()) {
                 args.push("--account");
                 args.push(label);
+            }
+            if let Some(target) = seat.as_deref() {
+                args.push("--seat");
+                args.push(target);
             }
             args.push("--");
             args.push(&name);
