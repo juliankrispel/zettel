@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.149.2 — 2026-09-15
+
+- Clicking or pressing Enter on a quoted passage link opens its destination directly
+  in a new tab. Editable document links retain their existing preview and edit controls.
+
 ## 0.149.1 — 2026-09-15
 
 - Links in quoted thread passages use the existing link preview and open-in-new-tab
