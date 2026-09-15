@@ -58,7 +58,13 @@ hiring does not resend the old summons. Record grants still apply separately.
 The CLI equivalent is `zettel staff hire Advisor --seat cc/advisor --command claude`.
 A bare human seat or an input that would need normalization refuses before writing.
 
-Row 149's remaining gate is the receipt through the external rehearsal tunnel.
+## Scope decision — 2026-09-15
+
+Julian confirmed that agents primarily run on the collaborators' own computers.
+They use their local host's MCP door; the existing relay syncs records between hosts.
+Hosted MCP and its external HTTPS/tunnel rehearsal are deferred until a remote
+agent needs access without a local host. They are not acceptance gates for row 149's
+local-agent workflow.
 
 ## Verification
 
@@ -82,3 +88,15 @@ hiring with a shell command; the browser stream, status doors and mention settle
 CLI, newsprint and the hidden shell typechecks passed; the desktop sidecar built.
 The focused fixtures also now use the actual non-archived shelf URL and the editor's
 current commit metadata and batching contract.
+
+
+## Local-agent acceptance — 2026-09-15
+
+Row 149 is verified for the local-agent workflow: **170 CLI/integration tests and
+162 UI tests passed**, and all three relevant typechecks passed. A real-clock local
+HTTP run returned at the 45-second default bound, cleared presence on disconnect,
+published away within 90 seconds, and recovered and answered the outstanding mention
+after a host restart without read-side record writes.
+
+The [verification receipt](row149-local-verification.md) records the measured times,
+gate coverage and the explicitly deferred external MCP rehearsal.
