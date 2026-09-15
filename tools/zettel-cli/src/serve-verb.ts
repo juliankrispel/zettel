@@ -3,7 +3,7 @@ import { createWaiters } from "./mcp-wait.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, join, resolve as resolvePath } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -37,7 +37,7 @@ import { BUILD_SHA, BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./p
 import { version, versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
-import { listBindings, loadBinding, saveBinding, syncRootDefault, RecordIdCollision, type SyncBinding } from "./sync-state.ts";
+import { canonicalDir, listBindings, loadBinding, saveBinding, syncRootDefault, RecordIdCollision, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { detectRunners, discoverAccounts } from "./staff-hire.ts";
@@ -512,8 +512,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // this process started (a `zettel_share` mid-run, task 5) must still push on its very next
   // local write, not only after a restart.
   const bindingForDir = (dir: string): SyncBinding | null => {
-    const target = resolvePath(dir);
-    return listBindings(syncRoot).find((b) => resolvePath(b.dir) === target) ?? null;
+    const target = canonicalDir(dir);
+    return listBindings(syncRoot).find((b) => canonicalDir(b.dir) === target) ?? null;
   };
   // THE HELD RECORD NAME FOR A DIRECTORY (task 7) -- the same shelf `grantCtx.resolveDir` below
   // walks, in the other direction: given a `dir` that just landed a write, find the `Shelved` it
@@ -525,8 +525,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // directory the shelf cannot see at all, so dispatch still has SOME name to put in the wake
   // rather than silently dropping it.
   const recordNameFor = (dir: string): string => {
-    const target = resolvePath(dir);
-    const found = shelve(scan([...roots, heldRootReal]).docs).docs.find((d) => resolvePath(d.path) === target);
+    const target = canonicalDir(dir);
+    const found = shelve(scan([...roots, heldRootReal]).docs).docs.find((d) => canonicalDir(d.path) === target);
     return found?.name ?? basename(dir).replace(/\.zettel$/u, "");
   };
   const postTimeout = (wake: AgentWake): void => {

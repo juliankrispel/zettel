@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.43 (development)
+
+- Bundle the sync fix for records stored under symlinked paths, so local edits and replies keep uploading to the relay.
+
 ## 0.5.42 (development)
 
 - File attachments download to the native Downloads folder with their original filenames. Existing files are kept; repeated downloads receive a numbered name.

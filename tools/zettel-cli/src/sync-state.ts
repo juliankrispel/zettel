@@ -46,7 +46,7 @@ const bindingPath = (syncRoot: string, recordId: string): string => {
 
 export class RecordIdCollision extends Error {}
 
-const canonicalDir = (dir: string): string => existsSync(dir) ? realpathSync(dir) : resolvePath(dir);
+export const canonicalDir = (dir: string): string => existsSync(dir) ? realpathSync(dir) : resolvePath(dir);
 
 /** Check the shelf even when no binding exists. Known directories include the standing binding
  *  and the requested destination (which need not exist yet when joining).

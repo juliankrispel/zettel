@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.151.1 — 2026-09-15
+
+- Keep live sync uploading when a record or data directory is reached through a symlink, including macOS `/var` and `/private/var` aliases.
+
 ## 0.151.0
 
 - Attach files in the record editor and reply drafts. File elements preserve the original filename and size and offer a download, including after a reply is sent or edited. Uploads use record-local assets with a 25 MiB limit; arbitrary files are served as downloads.

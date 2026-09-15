@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { readRecord } from "../src/read-record.ts";
 import { viewsOf } from "../src/epoch-keys.ts";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
+import { loadBinding, saveBinding } from "../src/sync-state.ts";
 import { birthAsPerson } from "./person-doors.ts";
 
 // TASK 8 (spec §1, §9): the adversarial tracer. The spec's own scene, end to end against a real
@@ -693,3 +694,34 @@ test(
     }
   },
 );
+
+
+test("a local write pushes when the saved binding uses a symlink alias", { timeout: 15_000 }, async () => {
+  const relay = await startRelay("tracer-alias-relay-");
+  const home = tmp("tracer-alias-host-");
+  const heldRoot = join(home, "held"), syncRoot = join(home, "sync");
+  const configDir = join(home, "config");
+  mkdirSync(heldRoot);
+  addRoot(heldRoot, { configDir });
+  const alias = join(home, "alias");
+  symlinkSync(heldRoot, alias, "dir");
+  let pushed = 0;
+  const host = await cmdServe({ configDir, stateDir: join(home, "state"),
+    heldRoot, keysRoot: join(home, "keys"), syncRoot, noBrowser: true, port: 0,
+    log: () => {}, onPushObserved: () => pushed++,
+  });
+  try {
+    const seat = "fixture/alias";
+    await mcpTool(host.origin, "zettel_introduce", { seat, purpose: "Synthetic path-alias fixture" });
+    await mcpTool(host.origin, "zettel_create_record", { name: "alias", seat, solo: true });
+    const { recordId } = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "alias", relay: relay.origin }));
+    const binding = loadBinding(syncRoot, recordId)!;
+    saveBinding(syncRoot, { ...binding, dir: join(alias, "alias.zettel") });
+    pushed = 0;
+    await mcpTool(host.origin, "zettel_append", { record: "alias", seat, markdown: "Must push without an incoming event." });
+    assert.equal(pushed, 1, "the door must match the aliased binding and queue its outbound sync");
+  } finally {
+    await host.stop();
+    await relay.stop();
+  }
+});
