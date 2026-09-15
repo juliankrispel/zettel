@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.146.0 — 2026-09-15
+
+- Record founders can resolve conversations opened by other seats, including conversations
+  whose suggested edits they accepted. The HTTP document reading now includes `founder`
+  for signed records so the editor can offer this action.
+
 ## 0.145.1 — 2026-09-15
 
 - Conversation author labels show the full seat, such as `cc/board`, instead of cutting it

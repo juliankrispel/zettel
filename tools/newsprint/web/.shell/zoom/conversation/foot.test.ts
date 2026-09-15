@@ -32,7 +32,7 @@ const seeded = () => {
 let host: HTMLElement;
 afterEach(() => { host?.remove(); });
 
-const setup = () => {
+const setup = (founder?: string) => {
   host = document.body.appendChild(document.createElement("div"));
   const { client, thread } = seeded();
   const dispatch = vi.fn((_ops: unknown) => { /* asserted per test; nothing is applied */ });
@@ -43,6 +43,7 @@ const setup = () => {
     editor: () => editor,
     alloc: createAllocator("julian", 900),
     self: "julian",
+    founder,
     onRefusal,
   });
   const render = (target: ComposerTarget | null): void =>
@@ -51,6 +52,20 @@ const setup = () => {
 };
 
 const el = (selector: string): HTMLElement => host.querySelector<HTMLElement>(selector)!;
+
+test("the record founder can resolve another seat's unaddressed conversation", () => {
+  const { foot, render, client, thread, dispatch } = setup("julian");
+  client.replyMarkdown(thread, "The suggested wording is accepted.", "test", T0 + 5);
+  render(at(thread));
+  expect(el(".zoom-foot-resolve").hidden).toBe(false);
+  el(".zoom-foot-resolve").click();
+  expect(dispatch).toHaveBeenCalledOnce();
+  const emitted = dispatch.mock.calls[0]![0] as readonly Op[];
+  const resolved = apply(client.doc, tx({ origin: "resolve", agent: "julian" }, ...emitted));
+  expect(readThreads(resolved).find(t => t.handle === thread)?.resolved).toBe(true);
+  foot.render(at(thread), resolved, () => undefined);
+  expect(el(".zoom-foot-resolve").hidden).toBe(true);
+});
 
 test("no conversation, no row at all", () => {
   const { render } = setup();
@@ -179,9 +194,11 @@ test("destroy empties the host and stops listening", () => {
 
 
 test("walk 9a: an unrelated viewer cannot Resolve", () => {
-  const { render, thread } = setup();
+  const { render, thread, dispatch } = setup("nik");
   render(at(thread));
   expect(el(".zoom-foot-resolve").hidden).toBe(true);
+  el(".zoom-foot-resolve").click();
+  expect(dispatch).not.toHaveBeenCalled();
 });
 
 

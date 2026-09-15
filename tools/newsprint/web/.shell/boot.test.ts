@@ -56,6 +56,7 @@ const network = (opts: {
   readonly posts?: { url: string; body: string }[];
   /** `/doc`'s `granted` for a signed record; omitted = an unsigned record (no field at all). */
   readonly granted?: readonly string[];
+  readonly founder?: string;
   /** What a POST answers: default 201; a `{ status, body }` refuses every write the way the door does. */
   readonly postAnswer?: { readonly status: number; readonly body: string };
   /** Transactions `/doc` reports as the record's own (already landed when the page opens). */
@@ -71,7 +72,7 @@ const network = (opts: {
     return json([{ name: "notes/demo", path: "/tmp/notes/demo.zettel", root: "/tmp" }]);
   }
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/doc/.test(url)) {
-    return json({ base: JSON.parse(base), txns: opts.docTxns ?? [], ...(opts.granted === undefined ? {} : { granted: opts.granted }) });
+    return json({ base: JSON.parse(base), txns: opts.docTxns ?? [], ...(opts.founder === undefined ? {} : { founder: opts.founder }), ...(opts.granted === undefined ? {} : { granted: opts.granted }) });
   }
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/backlinks/.test(url)) return json({ backlinks: [] });
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/txns/.test(url)) return json({ txns: opts.txns ?? [] });
@@ -132,7 +133,7 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
     return mount;
   });
 
-  const doFetch = network({ posts });
+  const doFetch = network({ posts, founder: "nik" });
   const shell = await bootShell(createMount, {
     document,
     url: new URL("https://example.test/notes/demo/?as=cc%2Fshell"),
@@ -142,6 +143,7 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
 
   expect(createMount).toHaveBeenCalledOnce();
   expect(session?.agent).toBe("cc/shell");
+  expect(session?.founder).toBe("nik");
   expect(mount).toHaveBeenCalledOnce();
   expect(mounted.record).toBe(shell?.client.doc);
   expect(mounted.element).toBe(document.getElementById("editor"));

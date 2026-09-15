@@ -130,12 +130,13 @@ action. Decided, it collapses to one faint line.
 you** beside it, with the reason ("nik named you 2h ago") as its second level. Sending in a
 branch never mentions anyone by itself.
 
-### Resolve — the end of an ask, not a lifecycle (amended 2026-09-11)
+### Resolve — the end of an ask, not a lifecycle (amended 2026-09-15)
 
 Resolve returns, narrowly. It is a quiet text action on the conversation page only, shown only to
-the two people who can honestly say the matter is done: whoever the last turn names, and whoever
-opened the conversation. It writes the existing resolved flag; the mark leaves the text (as
-resolved marks already do); the conversation stays reachable from the passage's Level 1 heads and
+the record founder, whoever the last turn names, and whoever opened the conversation. The founder
+may finish agent-opened conversations even after accepting their suggested edits. It writes the
+existing resolved flag; the mark leaves the text (as resolved marks already do); the conversation
+stays reachable from the passage's Level 1 heads and
 the foot count. Nothing is lost and nothing is hidden.
 
 It exists for two cases the mention-only rule does not clear by itself: an ask satisfied by an act

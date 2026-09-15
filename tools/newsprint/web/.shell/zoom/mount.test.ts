@@ -273,7 +273,7 @@ const owedFixture = () => {
 };
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
-const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void }) => {
+const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void }) => {
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -314,7 +314,7 @@ const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () =>
     const editorHost = document.body.appendChild(document.createElement("div"));
     // `session.alloc` is the ONLY thing that decides whether a composer exists at all, exactly as
     // it decides whether the selection float does (mount.ts's own `alloc === undefined ? null`).
-    const session = opts.alloc ? { alloc: createAllocator("julian", 900) } : {};
+    const session = opts.alloc ? { alloc: createAllocator("julian", 900), founder: opts.founder } : {};
     page.mount(session as never)(client.doc, editorHost, {
       onCommit: () => {},
       onPassageArrival: () => {},
@@ -329,6 +329,13 @@ test("setComposerTarget before any editor mount is a no-op, not a throw", () => 
   const { page, composerHost } = setup();
   expect(() => page.setComposerTarget({ thread: "1.anVsaWFu", replyTo: null, answering: null })).not.toThrow();
   expect(composerHost.children, "no editor, so no composer to build into the host").toHaveLength(0);
+});
+
+test("the record founder reaches the conversation Resolve control", () => {
+  const { page, thread, mount } = composerPage({ alloc: true, founder: "julian" });
+  mount();
+  page.setComposerTarget({ thread, replyTo: null, answering: null });
+  expect(document.querySelector<HTMLElement>(".zoom-foot-resolve")!.hidden).toBe(false);
 });
 
 test("setComposerTarget(handle) shows the composer under a mounted editor, and null hides it", () => {

@@ -7,12 +7,12 @@ type ConversationOptions = Parameters<typeof mountConversation>[0];
 export type EditorMountSession = Omit<
   ConversationOptions,
   "doc" | "editorHost" | "shelf"
-> & { readonly shelf: () => Shelf | null };
+> & { readonly founder?: string; readonly shelf: () => Shelf | null };
 
 // Importing this module runs boot.ts's island registrations and nothing page-specific. DOM,
 // network and listener work begins only when the returned mount is called.
 export const createEditorMount = (session: EditorMountSession): EditorMount => {
-  const { shelf, ...options } = session;
+  const { shelf, founder: _founder, ...options } = session;
   return (record, element, callbacks) => {
     const editor = mountConversation({
       ...options,

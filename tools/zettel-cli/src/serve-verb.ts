@@ -902,7 +902,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       const meta = metadataOf(dir);
       if (!meta.signed) return view;
       const cls = classifyRecord(meta.txns);
-      return { ...view, granted: cls.kind === "signed" ? [...cls.authorized.keys()].sort() : [] };
+      return { ...view, granted: cls.kind === "signed" ? [...cls.authorized.keys()].sort() : [],
+        ...(cls.kind === "signed" ? { founder: cls.founder } : {}) };
     },
     // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s
     // type-only injection — the SAME shape `zettel_list_records`'s own `syncBlockFor`
