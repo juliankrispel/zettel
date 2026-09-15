@@ -65,3 +65,20 @@ test("H4-H6 refuse rather than being silently promoted to H1", () => {
     expect(c.files()).toEqual(before);
   }
 });
+
+
+test("image width survives filing, editing, and replay; invalid widths refuse", () => {
+  const c = new Client("writer", corpus("hello-world"), []);
+  const { handle } = c.comment(1, 6, "test", 1);
+  c.replyBlocks(handle, [{ kind: "image", text: "", spans: [], asset, width: 320 }], "test", 2);
+  const reply = readThreads(c.doc)[0]!.replies[0]!;
+  expect(reply.blocks[0]!.width).toBe(320);
+  c.editReplyBlocks(handle, reply.handle, reply.blocks.map(({ marks, caption: _caption, ...b }) => ({ ...b, spans: marks, width: 240 })), "test", 3);
+  const replay = new Client("reader", corpus("hello-world"), c.files());
+  expect(readThreads(replay.doc)[0]!.replies[0]!.blocks[0]!.width).toBe(240);
+  for (const width of [0, -1, NaN, Infinity, 1.5, 10001, "320"] as const) {
+    const before = c.files();
+    expect(() => c.replyBlocks(handle, [{ kind: "image", text: "", spans: [], asset, width: width as number }], "test", 4)).toThrow(/width/);
+    expect(c.files()).toEqual(before);
+  }
+});

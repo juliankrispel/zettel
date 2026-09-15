@@ -1,8 +1,8 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type QuestionTarget } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
-import { registerFigureIsland } from "@zettel/island-figure";
+import { isImageWidth, registerFigureIsland } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -368,6 +368,7 @@ export const createEditor = (opts?: {
     registerFigureIsland();
   }
   const agent = opts?.agent ?? genAgent();
+  const alloc = opts?.alloc ?? createAllocator(agent, 1);
   const seed: Doc = opts?.doc ?? emptyDocFor(agent);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
@@ -419,6 +420,17 @@ export const createEditor = (opts?: {
     return out;
   };
 
+  const resizeImage = (event: Event): void => {
+    const { islandId, width } = (event as CustomEvent).detail ?? {};
+    if (!isImageWidth(width) || !islandId) return;
+    const path = need().activeSelection()?.path;
+    const hit = findIslandAt(need().getDoc(), path, islandId);
+    if (hit?.island.islandType !== "figure") return;
+    need().dispatchRoot({ op: "island", islandId, ...(path === undefined ? {} : { path }),
+      change: { kind: "setWidth", width, id: alloc.alloc(1)[0]! } });
+    rootEl?.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
   const editor: Editor = {
     get agent() { return agent; },
     get doc() { return handle ? handle.getDoc() : seed; },
@@ -445,7 +457,7 @@ export const createEditor = (opts?: {
         ) => void;
         onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
       } = { agent, decorations };
-      if (opts?.alloc !== undefined) mountOpts.alloc = opts.alloc;
+      mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
@@ -454,6 +466,7 @@ export const createEditor = (opts?: {
       if (opts?.onQuestionOther !== undefined) mountOpts.onQuestionOther = opts.onQuestionOther;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
+      el.addEventListener("zettel-image-resize", resizeImage);
       return editor;
     },
     type(text) { need().insertText(text); },
@@ -521,7 +534,7 @@ export const createEditor = (opts?: {
     resolveBlockHandle(token) {
       return resolveBlock(need().getDoc(), parsePositionId(token));
     },
-    destroy() { handle?.destroy(); handle = null; },
+    destroy() { rootEl?.removeEventListener("zettel-image-resize", resizeImage); handle?.destroy(); handle = null; },
     decorate(blockType, tokenize) { tokenizers.set(blockType, tokenize); },
     retokenized() { return retokenizedCount; },
     escapes() { return need().escapes(); },

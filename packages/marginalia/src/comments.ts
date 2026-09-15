@@ -1,3 +1,4 @@
+import { isImageWidth } from "@zettel/island-figure";
 import { scopedReading, materializeRange, type ReadingScope } from "@zettel/model";
 import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
@@ -441,6 +442,7 @@ export interface ReplyInputBlock {
   // The public doors accept an open string so the canonical builder can refuse unsupported
   // vocabulary at runtime. Narrowing this at an adapter would recreate adapter-owned policy.
   readonly kind?: string;
+  readonly width?: number; // preferred image width in CSS pixels; clamped by its container
   readonly asset?: string;       // `image`: record-relative assets/<sha256>.<ext>
   readonly alt?: string;         // `image`: accessibility text, never Markdown
   readonly caption?: readonly ReplyInputBlock[]; // figure caption slot; flat blocks
@@ -501,8 +503,9 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
       if (para.text !== "" || para.spans.length > 0 || (para.objects?.length ?? 0) > 0) {
         throw new Error("reply: image content belongs in its caption. Nothing was written.");
       }
+      if (para.width !== undefined && !isImageWidth(para.width)) throw new Error("reply: invalid image width. Nothing was written.");
       if (para.caption !== undefined) validateReplyBlocks(para.caption);
-    } else if (para.asset !== undefined || para.alt !== undefined || para.caption !== undefined) {
+    } else if (para.width !== undefined || para.asset !== undefined || para.alt !== undefined || para.caption !== undefined) {
       throw new Error(`reply: block ${index + 1} has image metadata on '${kind}'. Nothing was written.`);
     }
     let previousOffset = -1;
@@ -593,7 +596,7 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
 const appendInlineRuns = (content: Run[], para: InlinePara, alloc: Allocator): number => {
   if (para.kind === "image") {
     // The document's figure shape, inside this reply block. Bytes stay beside the record.
-    content.push(island(alloc.alloc(1)[0]!, "figure", { asset: para.asset, alt: para.alt ?? "" }, {
+    content.push(island(alloc.alloc(1)[0]!, "figure", { asset: para.asset, alt: para.alt ?? "", ...(para.width === undefined ? {} : { width: para.width }) }, {
       caption: replyCaptionDoc(para.caption ?? [], alloc),
     }));
     return 1;
@@ -1143,6 +1146,7 @@ export interface ReplyMarkSpan { readonly type: string; readonly from: number; r
 // `objects` is present only when the block holds at least one inline object. `text` contains
 // characters only; object and mark offsets are in content space (characters plus objects).
 export interface ReplyBlock {
+  readonly width?: number; // preferred image width in CSS pixels; clamped by its container
   readonly asset?: string;
   readonly alt?: string;
   readonly caption?: readonly ReplyBlock[];
@@ -1540,7 +1544,7 @@ const readReplies = (
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
     // `markerOffset` is `null` for a TOMBSTONED marker — see `blockClaims`.
-    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null; image?: Pick<ReplyBlock, "asset" | "alt" | "caption"> }[];
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null; image?: Pick<ReplyBlock, "asset" | "alt" | "caption" | "width"> }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
 
@@ -1715,6 +1719,7 @@ const readReplies = (
           const caption = captionReplies.flatMap(reply => reply.blocks);
           current!.text += captionReplies.map(reply => reply.text).join("\n");
           block.image = {
+            ...(isImageWidth(r.props["width"]) ? { width: r.props["width"] } : {}),
             ...(typeof r.props["asset"] === "string" ? { asset: r.props["asset"] } : {}),
             alt: typeof r.props["alt"] === "string" ? r.props["alt"] : "",
             ...(caption.some(b => b.text !== "" || b.objects?.length || b.kind !== "paragraph") ? { caption } : {}),

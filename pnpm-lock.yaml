@@ -144,6 +144,9 @@ importers:
       '@zettel/island-comment':
         specifier: workspace:*
         version: link:../island-comment
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
       '@zettel/markdown':
         specifier: workspace:*
         version: link:../markdown
