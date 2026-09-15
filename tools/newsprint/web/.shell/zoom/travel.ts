@@ -84,6 +84,16 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   let running: Animation | null = null;
   let frame = 0;
   let aperture: { document: Box; passage: Box; crop: Box; scale: number } | null = null;
+  // Only links escape the inert document: transparent native anchors over its visible ink.
+  // Keep targets across remeasurement so a pinned link retains keyboard focus.
+  const links = editor.ownerDocument.createElement("div");
+  links.className = "zoom-passage-links";
+  links.setAttribute("role", "group");
+  links.setAttribute("aria-label", "Quoted passage links");
+  links.hidden = true;
+  editor.ownerDocument.body.append(links);
+  let linkBoxes: { target: HTMLAnchorElement; box: Box }[] = [];
+  const targets = new Map<HTMLAnchorElement, HTMLAnchorElement[]>();
   // THE WINDOW FOLLOWS THE COLUMN WHEN THE COLUMN MOVES, AND ONLY THEN. The window is
   // `position: fixed`, so nothing carries it when the sidebar pushes the frame over: the
   // conversation slid and the passage stayed behind (130px adrift after one toggle, measured live
@@ -160,6 +170,10 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
   const release = (): void => {
     for (const el of editor.querySelectorAll<HTMLElement>("[data-aperture-subject]")) delete el.dataset["apertureSubject"];
     aperture = null;
+    links.hidden = true;
+    links.replaceChildren();
+    targets.clear();
+    linkBoxes = [];
     delete editor.dataset["aperture"];
     for (const name of ["--aperture-left", "--aperture-top", "--aperture-width", "clip-path", "transform", "transform-origin", "--aperture-focus"]) {
       editor.style.removeProperty(name);
@@ -170,10 +184,12 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     if (still() || duration === 0) { finish(); return; }
     const animation = element.animate([from, to], { duration, easing: opts.easing() });
     running = animation;
+    links.hidden = true;
     animation.addEventListener("finish", () => {
       if (running !== animation) return;
       running = null;
       finish();
+      pin();
     }, { once: true });
   };
   const pin = (): void => {
@@ -189,6 +205,13 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     // slides straight up into the header. At scale 1 that horizontal term is exactly zero.
     const dx = frameMoved ? columnShift() : 0;
     editor.style.transform = `translate(${p.left * (1 - scale) + dx}px, ${slot.top - box.top - p.top * scale}px) scale(${scale})`;
+    links.hidden = running !== null;
+    for (const { target, box: rect } of linkBoxes) {
+      target.style.left = `${box.left + p.left + dx + rect.left * scale}px`;
+      target.style.top = `${slot.top + rect.top * scale}px`;
+      target.style.width = `${rect.width * scale}px`;
+      target.style.height = `${rect.height * scale}px`;
+    }
   };
   const close = (level: ConversationLevel | PassageLevel): Box | null => {
     const header = opts.headerOf();
@@ -233,6 +256,36 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
       Number.parseFloat(style.getPropertyValue("--aperture-scale")) || 1,
       box.width / crop.width,
     );
+    linkBoxes = [];
+    const visible = new Set<HTMLAnchorElement>();
+    for (const source of new Set(blocks.flatMap(block => [...block.querySelectorAll<HTMLAnchorElement>("a[href]")]))) {
+      const held = targets.get(source) ?? [];
+      let count = 0;
+      for (const rect of source.getClientRects()) {
+        const left = Math.max(rect.left - box.left, crop.left);
+        const right = Math.min(rect.right - box.left, crop.left + crop.width);
+        const top = Math.max(rect.top - box.top, crop.top);
+        const bottom = Math.min(rect.bottom - box.top, crop.top + crop.height);
+        if (right <= left || bottom <= top) continue;
+        const target = held[count] ?? editor.ownerDocument.createElement("a");
+        target.href = source.href;
+        target.target = "_blank";
+        target.rel = "noopener noreferrer";
+        target.setAttribute("aria-label", source.textContent || source.href);
+        // Wrapped links get a hit target per line, but only one keyboard stop.
+        target.tabIndex = count === 0 ? 0 : -1;
+        if (!target.isConnected) links.append(target);
+        held[count++] = target;
+        visible.add(source);
+        linkBoxes.push({ target, box: { left: left - crop.left, top: top - crop.top, width: right - left, height: bottom - top } });
+      }
+      held.splice(count).forEach(target => target.remove());
+      targets.set(source, held);
+    }
+    for (const [source, held] of targets) if (!visible.has(source)) {
+      held.forEach(target => target.remove());
+      targets.delete(source);
+    }
     aperture = { document: box, passage: p, crop, scale };
     subject(level);
     editor.style.setProperty("--aperture-focus", "1");
@@ -379,6 +432,7 @@ export const mountPassageTravel = (opts: TravelOptions): Travel => {
     destroy() {
       cancel();
       release();
+      links.remove();
       resize?.disconnect();
       win.removeEventListener("scroll", pin);
       win.removeEventListener("resize", refresh);

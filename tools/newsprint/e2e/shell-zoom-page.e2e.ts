@@ -3726,3 +3726,72 @@ test("thread quotes keep their rule and compact inset while drafting and after S
     }
   } finally { await session.stop(); }
 });
+
+
+test("quoted passage links reuse the read-only link preview", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-passage-link-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    append(session, "Before [linked words](https://example.test/quoted) after. [A longer linked passage that wraps onto several lines when the reading column is narrow](https://example.test/wrapped)\n\n[Outside the passage](https://example.test/outside)");
+    const thread = comment(session, handleFor(session, "linked words"), "Discuss this link.");
+    const before = txnNames(session.rec);
+    await ready(page, `${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+    await expect(page.locator(".zoom-composer-input")).toBeVisible();
+    await settled(page);
+    const source = page.locator("#editor a").first();
+    const box = (await source.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const preview = page.getByRole("group", { name: "Link preview", exact: true });
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole("button", { name: "Edit link", exact: true })).toHaveCount(0);
+    expect(await page.locator("#editor").evaluate(el => (el as HTMLElement).inert)).toBe(true);
+    const target = preview.getByRole("link", { name: "Open link in new tab" });
+    await expect(target).toHaveAttribute("href", "https://example.test/quoted");
+    await page.screenshot({ path: info.outputPath("passage-link-preview.png") });
+    await page.context().route("https://example.test/**", route => route.fulfill({ body: "Link destination" }));
+    const opened = page.waitForEvent("popup");
+    await target.click();
+    const popup = await opened;
+    await expect(popup).toHaveURL("https://example.test/quoted");
+    await popup.close();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`#c/${thread}$`));
+    const hit = page.locator(".zoom-passage-links a").first();
+    await expect(page.locator(".zoom-passage-links a[href='https://example.test/outside']")).toHaveCount(0);
+    await hit.focus();
+    await page.keyboard.press("Enter");
+    await expect(preview).toBeVisible();
+    await expect(target).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    await expect(hit).toBeFocused();
+    await page.mouse.move(2, 2);
+    await hit.hover();
+    await expect(preview).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    await page.setViewportSize({ width: 600, height: 360 });
+    await settled(page);
+    await page.evaluate(() => window.scrollTo(0, 1000));
+    const wrapped = page.locator(".zoom-passage-links a[href='https://example.test/wrapped']");
+    await expect.poll(() => wrapped.count()).toBeGreaterThan(1);
+    const lastLine = (await page.locator('#editor a[href="https://example.test/wrapped"]').evaluate(el => {
+      const rect = [...el.getClientRects()].at(-1)!;
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    }));
+    await page.mouse.click(lastLine.x + lastLine.width / 2, lastLine.y + lastLine.height / 2);
+    await expect(preview).toBeVisible();
+    await expect(target).toHaveAttribute("href", "https://example.test/wrapped");
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    expect(txnNames(session.rec)).toEqual(before);
+    await page.locator(".zoom-crumb-record").click();
+    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r");
+    await settled(page);
+    await expect(page.locator(".zoom-passage-links a")).toHaveCount(0);
+    await source.hover();
+    await expect(preview.getByRole("button", { name: "Edit link", exact: true })).toBeVisible();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

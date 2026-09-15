@@ -185,6 +185,7 @@ const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconB
 };
 
 interface ToolbarProps extends ToolbarState {
+  readonly readOnly?: boolean;
   readonly linkDetails?: ComponentChildren;
   readonly features: SurfaceFeatures;
   readonly active: ReturnType<Editor["activeMarks"]>;
@@ -307,7 +308,7 @@ export const FloatingToolbar = (props: ToolbarProps) => {
           ) : (
             <span className="floating-link-target" title={props.linkValue}>{props.linkValue}</span>
           )}
-          <IconButton label="Edit link" onClick={props.onOpenLink}><Pencil {...iconProps} /></IconButton>
+          {!props.readOnly && <IconButton label="Edit link" onClick={props.onOpenLink}><Pencil {...iconProps} /></IconButton>}
           <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
         </div>
       ) : props.linkOpen ? null : (

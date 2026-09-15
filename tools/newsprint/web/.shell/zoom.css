@@ -2429,3 +2429,8 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   font-size: 12px; text-align: left; cursor: pointer; }
 .zoom-turn-absence .zoom-disc { opacity: .4; flex-shrink: 0; }
 .zoom-turn-absence:hover { text-decoration: underline; }
+
+/* The passage's ink stays inert; only its visible links receive input. */
+.zoom-passage-links { position: fixed; inset: 0; z-index: 22; pointer-events: none; }
+.zoom-passage-links a { position: absolute; pointer-events: auto; }
+.zoom-passage-links a:focus-visible { outline: 2px solid var(--action); }
