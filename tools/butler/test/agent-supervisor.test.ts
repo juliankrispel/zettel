@@ -363,6 +363,8 @@ for (const [label, reply, branch, placement] of [
     const brief = sp.calls[0]!.args.at(-1)!;
     assert.match(brief, /answer in ONE reply with zettel_reply/);
     assert.match(brief, placement);
+    assert.match(brief, /one reply may contain multiple paragraphs and lists/);
+    assert.doesNotMatch(brief, /three plain sentences|no bullets|no bold/);
     assert.match(brief, /exact turn asking is ask/);
     assert.match(brief, /After writing your answer.*attach on every zettel_suggest/);
     assert.match(brief, /Do not pass note or replyTo/);

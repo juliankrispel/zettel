@@ -19,6 +19,12 @@ now does what its help already said — visible bug fixes included. When in doub
   return to the conversation to ask someone. `staff hire <name> --seat <namespace/purpose>`
   preserves the exact agent identity instead of deriving a different seat.
 
+## 0.148.2 — 2026-09-15
+
+- Agent briefings encourage structured, task-appropriate replies with paragraphs,
+  lists, code formatting, and clearly separated decisions. One answer still stays
+  in one reply; the restrictive three-sentence, no-formatting guidance is removed.
+
 ## 0.148.1 — 2026-09-15
 
 - Thread blockquotes use a muted rule and compact spacing in both reply drafts
