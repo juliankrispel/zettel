@@ -3683,3 +3683,46 @@ test("mention picker stays compact in a zoomed thread with long staff descriptio
     await expect(menu).toBeHidden();
   } finally { await session.stop(); }
 });
+
+
+test("thread quotes keep their rule and compact inset while drafting and after Send", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-thread-quotes-", seat: "agent" });
+  try {
+    const prose = "A passage with a quoted reply.";
+    append(session, prose);
+    const thread = comment(session, handleFor(session, prose), "Explain this passage.");
+    await ready(page, `${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+    const field = page.locator(".zoom-composer-input");
+    await expect(field).toBeVisible();
+    await field.click();
+    await page.keyboard.type("> pruning also applies to non-terminal draft saves");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("what does that mean?");
+    const draft = field.locator("blockquote");
+    await expect(draft).toHaveText("pruning also applies to non-terminal draft saves");
+    await page.screenshot({ path: info.outputPath("quote-draft.png") });
+    await expect(draft).toHaveCSS("border-left-style", "solid");
+    await expect(draft).toHaveCSS("border-left-width", "2px");
+    await expect(draft).toHaveCSS("margin-left", "0px");
+    await expect(draft).toHaveCSS("margin-right", "0px");
+    await expect(draft).toHaveCSS("margin-top", "0px");
+    await field.press("ControlOrMeta+Enter");
+    const sent = page.locator(".zoom-turn-body blockquote");
+    await expect(sent).toHaveText("pruning also applies to non-terminal draft saves");
+    await expect(sent).toHaveCSS("border-left-style", "solid");
+    await expect(sent).toHaveCSS("border-left-width", "2px");
+    await expect(sent).toHaveCSS("margin-left", "0px");
+    await expect(sent).toHaveCSS("margin-right", "0px");
+    for (const [width, theme] of [[1440, "light"], [600, "dark"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((theme) => { document.documentElement.dataset["colorScheme"] = theme; }, theme);
+      await settled(page);
+      const quote = await sent.boundingBox();
+      const body = await sent.locator("..").boundingBox();
+      expect(quote!.x).toBeGreaterThanOrEqual(body!.x);
+      expect(quote!.x + quote!.width).toBeLessThanOrEqual(body!.x + body!.width);
+      await page.screenshot({ path: info.outputPath(`quote-sent-${theme}.png`) });
+    }
+  } finally { await session.stop(); }
+});

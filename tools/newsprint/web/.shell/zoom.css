@@ -906,6 +906,19 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   font: 14px/22px var(--font-talk);
 }
 
+/* Quotes carry the same rule in a reply draft and in the sent turn. */
+:is(.zoom-composer-input, .zoom-turn-body) blockquote {
+  margin: 0.5em 0;
+  padding-inline-start: 0.9em;
+  border-inline-start: 2px solid color-mix(in srgb, var(--action) 30%, transparent);
+  color: var(--ink-soft);
+}
+
+:is(.zoom-composer-input, .zoom-turn-body) blockquote:first-child,
+:is(.zoom-composer-input, .zoom-turn-body) blockquote > :first-child { margin-block-start: 0; }
+:is(.zoom-composer-input, .zoom-turn-body) blockquote:last-child,
+:is(.zoom-composer-input, .zoom-turn-body) blockquote > :last-child { margin-block-end: 0; }
+
 /* Spec §5: "One hue; the difference is shape, never a palette" -- the same law the discs
  * follow. `chipHtml`'s per-agent inline colour is stripped by view.ts before this ever applies;
  * this rule is what fills the resulting gap. */

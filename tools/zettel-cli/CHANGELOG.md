@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.148.1 — 2026-09-15
+
+- Thread blockquotes use a muted rule and compact spacing in both reply drafts
+  and sent replies, replacing the browser's wide default indent.
+
 ## 0.148.0 — 2026-09-15
 
 - Hire an agent with the terminal command you already use. The app's Command field
