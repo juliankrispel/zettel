@@ -453,17 +453,17 @@ test("the door is offered beside an existing roster too, not only when nobody wo
   expect(document.querySelector(".staff-hire-open")).not.toBeNull();
 });
 
-test("a runner that is not installed is shown and refused, never silently omitted", async () => {
+test("a custom command is allowed when the default executable was not detected", async () => {
   mountHiring({ ...emptyShelf, hiring: { runners: [
     { kind: "claude", label: "Claude Code", installed: false, hireable: true },
     ...hiring.runners.slice(1),
   ] } }, null);
   await vi.waitFor(() => expect(document.querySelectorAll(".staff-hire-runner")).toHaveLength(2));
   const labels = [...document.querySelectorAll(".staff-hire-runner")].map((el) => el.textContent);
-  expect(labels[0]).toContain("not installed on this Mac");
-  expect(labels[1]).toContain("hosted session");
+  expect(labels[0]).toBe("Claude Code");
+  expect(labels[1]).toContain("not available yet");
   // "Nobody is listed" and "the tool is missing" are different problems with different fixes.
-  expect([...document.querySelectorAll<HTMLInputElement>(".staff-hire-runner input")].every((r) => r.disabled)).toBe(true);
+  expect([...document.querySelectorAll<HTMLInputElement>(".staff-hire-runner input")].map(r => r.disabled)).toEqual([false, true]);
 });
 
 test("the permanent seat is shown before the act, not reported after it", async () => {
@@ -486,7 +486,7 @@ test("the act crosses the bridge with the name and the runner", async () => {
   field.value = "Archivist";
   field.dispatchEvent(new Event("input"));
   document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
-  expect(hire).toHaveBeenCalledWith("Archivist", "claude");
+  expect(hire).toHaveBeenCalledWith("Archivist", "claude", "claude");
 });
 
 test("a nameless hire cannot be performed", async () => {
@@ -570,36 +570,21 @@ const accounts = [
   { label: "work", dir: "/Users/someone/.claude-work", default: false },
 ];
 
-test("with more than one account on this Mac, the hire door offers them with the default preselected", async () => {
-  mountHiring({ ...emptyShelf, hiring: { ...hiring, accounts } }, vi.fn());
-  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
-  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
-  const select = document.querySelector<HTMLSelectElement>(".staff-hire-account")!;
-  expect(select).not.toBeNull();
-  expect([...select.options].map((o) => o.textContent)).toEqual(["default", "work"]);
-  expect(select.value).toBe("default");
-});
-
-test("with one account there is nothing to choose, so no account control is drawn", async () => {
-  mountHiring({ ...emptyShelf, hiring: { ...hiring, accounts: accounts.slice(0, 1) } }, vi.fn());
-  await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
-  document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
-  expect(document.querySelector(".staff-hire-account")).toBeNull();
-});
-
-test("the chosen account crosses the bridge with the name and the runner", async () => {
+test("hiring uses a terminal command instead of discovered account directories", async () => {
   const hire = vi.fn();
   mountHiring({ ...emptyShelf, hiring: { ...hiring, accounts } }, hire);
   await vi.waitFor(() => expect(document.querySelector(".staff-hire-open")).not.toBeNull());
   document.querySelector<HTMLButtonElement>(".staff-hire-open")!.click();
-  const field = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
-  field.value = "Editor";
-  field.dispatchEvent(new Event("input"));
-  const select = document.querySelector<HTMLSelectElement>(".staff-hire-account")!;
-  select.value = "work";
-  select.dispatchEvent(new Event("change"));
+  expect(document.querySelector(".staff-hire-account")).toBeNull();
+  const command = document.querySelector<HTMLInputElement>(".staff-hire-command")!;
+  expect(command.value).toBe("claude");
+  command.value = "claude-work";
+  command.dispatchEvent(new Event("input"));
+  const name = document.querySelector<HTMLInputElement>(".staff-hire-name")!;
+  name.value = "Editor";
+  name.dispatchEvent(new Event("input"));
   document.querySelector<HTMLButtonElement>(".staff-hire-act")!.click();
-  expect(hire).toHaveBeenCalledWith("Editor", "claude", "work");
+  expect(hire).toHaveBeenCalledWith("Editor", "claude", "claude-work");
 });
 
 test("a staff row says which account it answers from when it is not the default", async () => {

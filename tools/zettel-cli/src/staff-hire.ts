@@ -1,3 +1,4 @@
+import { validRunnerCommand, type RunnerCommand } from "../../butler/src/runner-command.ts";
 // HIRING A STAFF — composing the runner entry, and nothing else.
 //
 // Row 115's rule is that the runner's ARGV is the enforcement boundary: it is the command line
@@ -6,13 +7,10 @@
 // place, from a template that is known to run, rather than typed into a JSON file by hand or
 // assembled by a browser.
 //
-// TWO REFUSALS THIS FILE MAKES ON PURPOSE.
+// The person may choose one terminal command name. The host still composes every argument,
+// including the prompt as data; callers cannot supply shell expressions or arbitrary argv.
 //
-// 1. It never accepts an argv from its caller. The sheet names a person and picks a runner; it
-//    does not get to say what executes. "The sheet never edits argv" is row 115's own sentence,
-//    and the only way to keep it true is for the sheet to have no argv to pass.
-//
-// 2. It refuses a runner it cannot compose a WORKING command line for, by name, rather than
+// It refuses a runner it cannot compose a WORKING command line for, by name, rather than
 //    writing a plausible one. See RUNNERS below: Codex is real on this machine and is hosted
 //    through `zettel attend` (codex-app-server.ts), which is a different shape from a runners.json
 //    argv entry — it has no `{prompt}` slot to fill. Writing a guessed Codex argv would produce a
@@ -235,6 +233,7 @@ export const accountNamed = (named: string | undefined, accounts: readonly Accou
 };
 
 export interface HireComposeInput {
+  readonly command?: RunnerCommand;
   /** The seat, already derived and normalized. */
   readonly seat: string;
   /** Absolute path to the runner executable, as `which` found it. */
@@ -262,7 +261,10 @@ export type ComposeResult =
  * contract, and the gate for this file asserts it by ROUND TRIP rather than by field.
  */
 export const composeEntry = (input: HireComposeInput): ComposeResult => {
-  if (!isAbsolute(input.binary)) {
+  if (input.command !== undefined && (!validRunnerCommand(input.command) || input.binary !== input.command.name)) {
+    return { kind: "refused", reason: "Use a single command name with a zsh or bash login shell." };
+  }
+  if (input.command === undefined && !isAbsolute(input.binary)) {
     return { kind: "refused", reason: `the runner path must be absolute, not ${JSON.stringify(input.binary)}` };
   }
   if (!isAbsolute(input.heldRoot)) {
@@ -276,6 +278,7 @@ export const composeEntry = (input: HireComposeInput): ComposeResult => {
     kind: "ok",
     entry: {
       seat: input.seat,
+      ...(input.command === undefined ? {} : { command: input.command }),
       argv: claudeArgv(input.binary, input.heldRoot, input.configDir, ["{prompt}"]),
       sessionIdField: "session_id",
       resumeArgv: claudeArgv(input.binary, input.heldRoot, input.configDir, ["--resume", "{session}", "{prompt}"]),

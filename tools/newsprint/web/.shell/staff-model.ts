@@ -6,6 +6,7 @@ export interface Runner {
   readonly machine: { readonly repos: readonly string[]; readonly egress: "none" | "internet" };
   /** The Claude account it answers from, by label, only when it is not the default. */
   readonly account?: string;
+  readonly command?: string;
 }
 export interface LedgerRow {
   readonly seat: string;
@@ -72,6 +73,7 @@ export const snapshotOf = (value: unknown): StaffSnapshot => {
   if (!value.runners.every((runner) => object(runner) && typeof runner.seat === "string"
     && typeof runner.hasResumeArgv === "boolean" && object(runner.machine)
     && stringArray(runner.machine.repos) && (runner.machine.egress === "none" || runner.machine.egress === "internet")
+    && (runner.command === undefined || typeof runner.command === "string")
     && (runner.account === undefined || typeof runner.account === "string"))) {
     throw new Error("the staff reading contains an invalid runner");
   }

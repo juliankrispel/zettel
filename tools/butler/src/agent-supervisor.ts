@@ -1,3 +1,4 @@
+import { commandArgv, type RunnerCommand } from "./runner-command.ts";
 import { spawn as nodeSpawn } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -5,6 +6,7 @@ import type { Readable } from "node:stream";
 import type { WorkingClaim } from "./server.ts";
 
 export interface SupervisorRunner {
+  readonly command?: RunnerCommand;
   readonly seat: string;
   readonly argv: readonly string[];
   readonly sessionIdField: string;
@@ -50,6 +52,7 @@ interface SpawnOptions {
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly shell: false;
+  readonly detached?: boolean;
   readonly stdio: ["ignore", "pipe", "pipe"];
 }
 
@@ -91,8 +94,17 @@ interface Active {
   finished: boolean;
 }
 
-const defaultSpawn: SpawnFn = (command, args, options) =>
-  nodeSpawn(command, [...args], options) as unknown as ChildLike;
+const defaultSpawn: SpawnFn = (command, args, options) => {
+  const child = nodeSpawn(command, [...args], options);
+  if (options.detached) {
+    // A shell function can spawn Claude as a child: stopping the staff must stop both.
+    child.kill = (signal = "SIGTERM") => {
+      try { if (child.pid !== undefined) process.kill(-child.pid, signal); return true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; throw error; }
+    };
+  }
+  return child as unknown as ChildLike;
+};
 const sessionKey = (wake: AgentWake): string => JSON.stringify([wake.recordId ?? wake.record, wake.seat, wake.thread]);
 const conversationKey = (wake: AgentWake): string => JSON.stringify([wake.recordId ?? wake.record, wake.thread]);
 
@@ -239,7 +251,9 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     const started = now();
     let child: ChildLike;
     try {
-      child = spawn(argv[0]!, argv.slice(1), {
+      const invocation = job.runner.command === undefined ? argv : commandArgv(job.runner.command, argv.slice(1));
+      child = spawn(invocation[0]!, invocation.slice(1), {
+        ...(job.runner.command === undefined ? {} : { detached: true }),
         cwd: job.wake.dir,
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],

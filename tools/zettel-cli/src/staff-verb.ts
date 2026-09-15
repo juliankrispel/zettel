@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { userInfo } from "node:os";
+import { commandArgv, validRunnerCommand, type RunnerCommand } from "../../butler/src/runner-command.ts";
 // `zettel staff` and `zettel staff hire` — the trusted door row 115 rules.
 //
 // WHY THIS IS ONE VERB AND NOT THREE CALLS FROM THE APP. The desktop side already learned this
@@ -8,9 +11,8 @@
 // verb it needs none: everything that can refuse is checked BEFORE anything is written, and the
 // one step that can still fail afterwards (the notebook) is not fatal by design, below.
 //
-// NOTHING HERE TAKES AN ARGV FROM ITS CALLER. The app names a person and picks a runner. What
-// executes is composed in `staff-hire.ts` from a template known to run. That is row 115's
-// sentence — "the sheet never edits argv" — kept true by giving the sheet no argv to pass.
+// The person chooses a runner and optionally a command name. The CLI validates that name;
+// staff-hire.ts supplies the arguments and the supervisor keeps prompts out of shell source.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -33,6 +35,7 @@ import {
 import { RUNNERS } from "./staff-hire.ts";
 
 export interface HireDeps {
+  readonly command?: string;
   readonly configDir: string;
   readonly heldRoot: string;
   /** This host's MCP door URL, written into the config the runner reads (see `mcpDoorUrl`). */
@@ -80,9 +83,24 @@ export const performHire = (name: string, kind: RunnerKind, deps: HireDeps): Hir
   const facts = runnerFacts(kind);
   if (!facts.hireable) return refuse(facts.instead ?? `${facts.label} cannot be hired through this door.`);
 
-  const dirs = deps.dirs ?? searchDirs();
-  const found = findRunner(facts, dirs);
-  if (found.kind === "not-installed") {
+  let command: RunnerCommand | undefined;
+  if (deps.command !== undefined) {
+    if (deps.account !== undefined) return refuse("Choose a command or an account, not both.");
+    command = { name: deps.command.trim(), shell: (deps.env ?? process.env)["SHELL"] ?? userInfo().shell ?? "/bin/zsh" };
+    if (!validRunnerCommand(command)) return refuse("Enter a single command name, such as claude or claude-work. Shell aliases and functions require zsh or bash.");
+    const probe = commandArgv(command, ["--version"]);
+    const check = spawnSync(probe[0]!, probe.slice(1), {
+      cwd: deps.heldRoot, env: deps.env ?? process.env, encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024,
+    });
+    if (check.error !== undefined || check.status !== 0) {
+      const reason = check.error?.message ?? check.stderr.trim() ?? "";
+      return refuse(`${command.name} could not start from the records folder. ${reason.slice(0, 500) || "Check that it works in a new terminal, then try again."}`);
+    }
+    if (!check.stdout.includes("Claude Code")) return refuse(`${command.name} did not identify itself as Claude Code. Choose the command you use to start Claude Code.`);
+  }
+  const found = command === undefined ? findRunner(facts, deps.dirs ?? searchDirs())
+    : { kind: "found" as const, binary: command.name };
+  if (found.kind !== "found") {
     return refuse(`${facts.label} is not installed — no ${facts.binaries.join(" or ")} on PATH or in the usual places.`);
   }
 
@@ -106,6 +124,7 @@ export const performHire = (name: string, kind: RunnerKind, deps: HireDeps): Hir
   }
 
   const composed = composeEntry({
+    ...(command === undefined ? {} : { command }),
     seat, binary: found.binary, heldRoot: deps.heldRoot, configDir: deps.configDir, account,
   });
   if (composed.kind === "refused") return refuse(composed.reason);
@@ -153,7 +172,7 @@ export const accountLabelOf = (entry: RunnerEntry, accounts: readonly Account[])
 export interface StaffListing {
   readonly seats: readonly string[];
   /** Each staff with the account it answers from. */
-  readonly hired: readonly { readonly seat: string; readonly account: string }[];
+  readonly hired: readonly { readonly seat: string; readonly account: string; readonly command?: string }[];
   /** The Claude accounts this machine has, the default first. */
   readonly accounts: readonly Account[];
   readonly runners: readonly RunnerSighting[];
@@ -173,7 +192,7 @@ export const staffListing = (
   const accounts = discoverAccounts(deps.home, deps.env);
   return {
     seats: read.entries.map((entry) => entry.seat),
-    hired: read.entries.map((entry) => ({ seat: entry.seat, account: accountLabelOf(entry, accounts) })),
+    hired: read.entries.map((entry) => ({ seat: entry.seat, account: accountLabelOf(entry, accounts), ...(entry.command === undefined ? {} : { command: entry.command.name }) })),
     accounts,
     runners: RUNNERS.map((facts) => ({ ...facts, found: findRunner(facts, dirs) })),
     // Seats this host has MET but not hired: sessions that introduced themselves through
@@ -249,7 +268,7 @@ export const cmdStaff = (
     if (flags.has("json")) { log(JSON.stringify(listing, null, 2)); return; }
     log(listing.hired.length === 0
       ? "nobody works here yet — 'zettel staff hire <name>' takes someone on."
-      : listing.hired.map((row) => `  ${row.seat}${row.account === "default" ? "" : `  (answers from: ${row.account})`}`).join("\n"));
+      : listing.hired.map((row) => `  ${row.seat}${row.command !== undefined ? `  (command: ${row.command})` : row.account === "default" ? "" : `  (answers from: ${row.account})`}`).join("\n"));
     log("");
     for (const runner of listing.runners) {
       // A runner that is missing SAYS SO rather than being left out: "nobody is listed" and "the
@@ -286,6 +305,7 @@ export const cmdStaff = (
     heldRoot,
     mcpDoor: deps?.mcpDoor ?? mcpDoorUrl({ configDir }),
     ...(dirs === undefined ? {} : { dirs }),
+    ...(options["command"] === undefined ? {} : { command: options["command"] }),
     ...(options["account"] === undefined ? {} : { account: options["account"] }),
     notebook: deps?.notebook ?? notebookMinter(heldRoot, configDir),
   });

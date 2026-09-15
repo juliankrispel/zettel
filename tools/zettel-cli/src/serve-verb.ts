@@ -961,6 +961,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       const accounts = discoverAccounts();
       return {
         runners: freshRunners.entries.map((entry) => ({
+          ...(entry.command === undefined ? {} : { command: entry.command.name }),
           seat: entry.seat, machine: entry.machine, hasResumeArgv: entry.resumeArgv !== undefined,
           // The account it answers from, by label, only when it is not the default -- so an older
           // page that never heard of accounts sees exactly the fields it did before.

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -453,4 +453,52 @@ test("a runner without an env block spawns exactly as before", () => {
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => 0, id: () => "run-noenv" });
   supervisor.summon(runner(), wake());
   assert.equal("CLAUDE_CONFIG_DIR" in sp.calls[0]!.opts.env, "CLAUDE_CONFIG_DIR" in process.env);
+});
+
+
+test("a chosen command receives cold and resume arguments as data in its shell", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-command-"));
+  const sp = recorder();
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `command-${sp.calls.length}` });
+  const selected = runner({ command: { name: "claude-work", shell: "/bin/zsh" } });
+  supervisor.summon(selected, wake());
+  const cold = sp.calls[0]!;
+  assert.equal(cold.cmd, "/bin/zsh");
+  assert.equal(cold.opts.detached, true);
+  assert.equal(cold.args[1], 'set +m\nclaude-work "$@"');
+  assert.equal(cold.args[3], "-p");
+  cold.child.stdout.write(JSON.stringify({ session_id: "resume-me" }) + "\n");
+  cold.child.close();
+  supervisor.summon(selected, wake({ file: "julian.2.json" }));
+  assert.ok(sp.calls[1]!.args.includes("resume-me"));
+  assert.equal(sp.calls[1]!.cmd, "/bin/zsh");
+  supervisor.stop();
+});
+
+
+test("stopping a shell command also terminates its child process", { skip: !existsSync("/bin/zsh") }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-command-stop-"));
+  const pidFile = join(dir, "child-pid");
+  writeFileSync(join(dir, ".zshrc"), 'claude-work() { sleep 60 & echo $! > "$CHILD_PID_FILE"; wait; }\n');
+  const supervisor = createAgentSupervisor({ stateDir: dir });
+  let pid: number | undefined;
+  try {
+    supervisor.summon(runner({ command: { name: "claude-work", shell: "/bin/zsh" },
+      env: { ZDOTDIR: dir, CHILD_PID_FILE: pidFile } }), wake({ dir }));
+    const until = Date.now() + 3000;
+    while (!existsSync(pidFile) && Date.now() < until) await new Promise(r => setTimeout(r, 20));
+    assert.ok(existsSync(pidFile));
+    pid = Number(readFileSync(pidFile, "utf8").trim());
+    process.kill(pid, 0);
+    supervisor.stop();
+    let alive = true;
+    while (Date.now() < until) {
+      try { process.kill(pid, 0); } catch { alive = false; break; }
+      await new Promise(r => setTimeout(r, 20));
+    }
+    assert.equal(alive, false, "the function's child must not survive stopping the agent");
+  } finally {
+    supervisor.stop();
+    if (pid !== undefined) { try { process.kill(pid, "SIGKILL"); } catch {} }
+  }
 });

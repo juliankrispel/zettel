@@ -1,3 +1,4 @@
+import { validRunnerCommand, type RunnerCommand } from "../../butler/src/runner-command.ts";
 import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { isMintableSeat } from "@zettel/collaboration";
@@ -6,6 +7,7 @@ import { defaultConfigDir } from "./seat.ts";
 export const DEFAULT_RESUME_WITHIN_MS = 30 * 60_000;
 
 export interface RunnerEntry {
+  readonly command?: RunnerCommand;
   readonly seat: string;
   readonly argv: readonly string[];
   readonly sessionIdField: string;
@@ -38,10 +40,12 @@ export type RunnersRead =
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe"]);
 const positiveSafeInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
-const parseArgv = (value: unknown, tokens: readonly string[]): readonly string[] | null => {
+const parseArgv = (value: unknown, tokens: readonly string[], command?: RunnerCommand): readonly string[] | null => {
   if (!Array.isArray(value) || value.length === 0 || !value.every((a) => typeof a === "string" && a.length > 0 && !a.includes("\0"))) return null;
   const args = value as string[];
-  if (!isAbsolute(args[0]!) || SHELLS.has(basename(args[0]!).toLowerCase())) return null;
+  if (command === undefined
+    ? !isAbsolute(args[0]!) || SHELLS.has(basename(args[0]!).toLowerCase())
+    : args[0] !== command.name) return null;
   if (tokens.some((token) => args.filter((arg) => arg === token).length !== 1)) return null;
   if (args.some((arg) => !tokens.includes(arg) && (arg.includes("{") || arg.includes("}")))) return null;
   return args;
@@ -66,11 +70,13 @@ const parseEntry = (item: unknown): RunnerEntry | null => {
     timeoutMs, resumeWithinMs = DEFAULT_RESUME_WITHIN_MS, machine, env,
   } = row;
   if (typeof seat !== "string" || !isMintableSeat(seat)) return null;
-  const args = parseArgv(argv, ["{prompt}"]);
+  if (row["command"] !== undefined && !validRunnerCommand(row["command"])) return null;
+  const command = row["command"] as RunnerCommand | undefined;
+  const args = parseArgv(argv, ["{prompt}"], command);
   if (args === null) return null;
   if (args.some((a) => a === "--resume" || a.startsWith("--resume="))) return null;
   if (typeof sessionIdField !== "string" || sessionIdField.length === 0) return null;
-  const resumeArgs = resumeArgv === undefined ? undefined : parseArgv(resumeArgv, ["{session}", "{prompt}"]);
+  const resumeArgs = resumeArgv === undefined ? undefined : parseArgv(resumeArgv, ["{session}", "{prompt}"], command);
   if (resumeArgs === null) return null;
   if (!positiveSafeInt(timeoutMs) || !positiveSafeInt(resumeWithinMs)) return null;
   if (machine === null || typeof machine !== "object" || Array.isArray(machine)) return null;
@@ -80,7 +86,7 @@ const parseEntry = (item: unknown): RunnerEntry | null => {
   const runnerEnv = parseEnv(env);
   if (runnerEnv === null) return null;
   return {
-    seat, argv: args, sessionIdField, ...(resumeArgs === undefined ? {} : { resumeArgv: resumeArgs }),
+    seat, argv: args, sessionIdField, ...(command === undefined ? {} : { command }), ...(resumeArgs === undefined ? {} : { resumeArgv: resumeArgs }),
     timeoutMs, resumeWithinMs,
     machine: { repos: policy.repos as string[], egress: policy.egress },
     ...(runnerEnv === undefined ? {} : { env: runnerEnv }),

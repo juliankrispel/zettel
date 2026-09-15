@@ -678,7 +678,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "can inspect is a registry nobody trusts.",
   },
   staff: {
-    usage: "zettel staff [hire <name>] [--runner <claude>] [--account <label|dir>] [--json] [--config-dir <dir>]",
+    usage: "zettel staff [hire <name>] [--runner <claude>] [--command <name>] [--account <label|dir>] [--json] [--config-dir <dir>]",
     example: "zettel staff",
     additionalExamples: ["zettel staff --json"],
     prose:
@@ -693,18 +693,23 @@ export const VERBS: Record<string, VerbHelp> = {
       "permanent -- it is what every transaction that staff ever writes is attributed to,\n" +
       "so a renamed seat would orphan that attribution. The name is a label over it.\n" +
       "\n" +
+      "--command <name> uses your terminal command, alias or function, such as claude-work.\n" +
+      "It is checked in your zsh or bash login shell, from the records folder, before hiring.\n" +
+      "Supply one name, not\n" +
+      "arguments or a shell expression. Colophon supplies the record tools and prompt.\n" +
+      "Use either --command or --account; existing hires retain their configuration.\n" +
+      "\n" +
       "--account <label|dir> picks which Claude account the staff answers from, when this\n" +
       "Mac has more than one: 'default' is what a bare claude uses, and every ~/.claude-<label>\n" +
       "directory Claude has signed in from is offered by its suffix. The listing prints them.\n" +
       "The choice rides as one variable on the entry -- the config directory Claude reads\n" +
       "-- never as an argv edit; the command line stays the host's.\n" +
       "\n" +
-      "THE COMMAND LINE IS NOT YOURS TO PASS. What executes is composed here from a\n" +
+      "The remaining command arguments are composed here from a\n" +
       "template, pointed at the held root and at this host's MCP door, and permitted the\n" +
       "record tools plus Read, Grep and Glob -- no Write, no Edit, no Bash, because a\n" +
       "staff changes records THROUGH the door where the append-only covenant and the\n" +
-      "grant set apply. That argv is the enforcement boundary; nothing that calls this\n" +
-      "verb, the desktop app included, gets to spell it.\n" +
+      "grant set apply. Your command receives these arguments unchanged.\n" +
       "\n" +
       "Every refusal happens before anything is written: an unknown or uninstalled\n" +
       "runner, a name that leaves no mintable seat, a runners.json this host cannot\n" +

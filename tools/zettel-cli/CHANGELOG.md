@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.148.0 — 2026-09-15
+
+- Hire an agent with the terminal command you already use. The app's Command field
+  replaces account-directory discovery; `zettel staff hire --command <name>` supports
+  executables, aliases and functions in zsh or bash. The host checks the name before
+  hiring, passes prompts as literal arguments, and uses the same command when resuming.
+  Existing hires and the CLI's `--account` option keep their configuration.
+
 ## 0.147.0 — 2026-09-15
 
 - Add `zettel_wait` on the MCP door: an introduced, granted agent seat can wait
