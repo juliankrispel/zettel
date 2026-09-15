@@ -276,6 +276,128 @@ const runner = (seat = "cc/foo", label = "configured", timeoutMs = 60_000): Runn
   machine: { repos: ["/tmp/scratch-only"], egress: "none" },
 });
 
+test("MCP wait: real HTTP presence, delivery, answer, cancellation and runner fallback", { timeout: 30_000 }, async () => {
+  const processes = processRecorder();
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("mcp-wait-", [runner()], { agentSpawn: processes.spawn });
+  const record = "listening";
+  const seat = "cc/foo";
+  const observer = new AbortController();
+  let observed = "";
+  let drain: Promise<void> | undefined;
+  const dir = join(heldRoot, `${record}.zettel`);
+  const roster = async (): Promise<{ agent: string; status?: string }[]> =>
+    (await fetch(`${host.origin}/${record}/roster`)).json();
+  const waitForPresence = async (expected: boolean) => {
+    for (let n = 0; n < 100; n++) {
+      if ((await roster()).some((row) => row.agent === seat && row.status === "listening") === expected) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail(`listening presence never became ${expected}`);
+  };
+  try {
+    birthAsPerson(heldRoot, keysRoot, record, "julian"); // SEALED, like the actual collaboration loop.
+    introduceSeat(seat, "Answer test mentions", keysRoot);
+    const refused = await mcpCall(host.origin, "tools/call", {
+      name: "zettel_wait", arguments: { record, seat, maxSeconds: 0 },
+    });
+    assert.equal(refused["isError"], true);
+    assert.match(JSON.stringify(refused), /no grant/);
+    assert.deepEqual(await roster(), []);
+    await grantAsPerson(host.origin, record, "julian", seat);
+    const events = await fetch(`${host.origin}/${record}/events`, { signal: observer.signal });
+    drain = (async () => {
+      const reader = events.body!.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        observed += decoder.decode(value, { stream: true });
+      }
+    })().catch((err) => { if (!observer.signal.aborted) throw err; });
+    const before = readDir(dir).txns.length;
+    const waiting = mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 3 });
+    await waitForPresence(true);
+    await waitFor(() => observed.includes('"status":"listening"'), 1000, "the browser's existing stream never announced listening");
+    const collision = await fetch(`${host.origin}/${record}/events?as=${encodeURIComponent(seat)}`);
+    assert.equal(collision.status, 423, "watch cannot steal a listening seat");
+    await collision.text();
+    assert.equal(readDir(dir).txns.length, before, "listening writes nothing");
+    const c = clientAsPerson(dir, keysRoot, "julian");
+    const block = bodyReadings(c.doc)[0]!;
+    const { file: comment, handle: thread } = c.comment(block.from, block.to, "test/wait");
+    await postAsPerson(host.origin, record, comment);
+    await postAsPerson(host.origin, record, c.replyMarkdown(thread, "@cc/foo please answer", "test/wait", Date.now(), [seat]));
+    const result = JSON.parse(await waiting);
+    assert.equal(result.event.thread, thread);
+    assert.equal(result.event.lastText, "@cc/foo please answer");
+    assert.equal(processes.calls.length, 0, "the listener takes precedence over its hired runner");
+    await waitForPresence(false);
+    await waitFor(() => observed.lastIndexOf("event: presence\ndata: []") > observed.indexOf('"status":"listening"'),
+      1000, "the browser's stream left stale listening presence");
+    const empty = JSON.parse(await mcpTool(host.origin, "zettel_wait", { record, seat, since: result.cursor, maxSeconds: 0.02 }));
+    assert.deepEqual(empty, { event: null, cursor: result.cursor });
+    const recovered = JSON.parse(await mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 0 }));
+    assert.deepEqual(recovered.event, result.event, "a fresh session recovers unanswered work");
+    await mcpTool(host.origin, "zettel_reply", { record, seat, handle: thread, markdown: "Answered." });
+    const answered = JSON.parse(await mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 0 }));
+    assert.equal(answered.event, null, "the actual reply clears what is owed");
+
+    const branchWait = mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 3 });
+    await waitForPresence(true);
+    const inBranch = clientAsPerson(dir, keysRoot, "julian");
+    await postAsPerson(host.origin, record, inBranch.replyMarkdown(thread, "@cc/foo a branch question", "test/wait",
+      Date.now(), [seat], result.event.lastReply));
+    const branched = JSON.parse(await branchWait);
+    assert.equal(branched.event.replyTo, result.event.lastReply, "the answer belongs under the branch root");
+    await mcpTool(host.origin, "zettel_reply", {
+      record, seat, handle: branched.event.thread, replyTo: branched.event.replyTo, markdown: "Answered in the branch.",
+    });
+    assert.equal(processes.calls.length, 0);
+
+    const watchAbort = new AbortController();
+    const watched = await fetch(`${host.origin}/${record}/events?as=${encodeURIComponent(seat)}`, { signal: watchAbort.signal });
+    assert.equal(watched.status, 200);
+    const duplicate = await mcpCall(host.origin, "tools/call", { name: "zettel_wait", arguments: { record, seat, maxSeconds: 0 } });
+    assert.equal(duplicate["isError"], true);
+    assert.match(JSON.stringify(duplicate), /already claimed/);
+    watchAbort.abort();
+    for (let n = 0; n < 100 && (await roster()).some((row) => row.agent === seat); n++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(await roster(), []);
+
+    const abort = new AbortController();
+    const request = fetch(`${host.origin}${MCP_PATH}`, {
+      method: "POST", signal: abort.signal,
+      body: JSON.stringify({ jsonrpc: "2.0", id: "disconnect", method: "tools/call",
+        params: { name: "zettel_wait", arguments: { record, seat } } }),
+    });
+    const rejected = assert.rejects(request, /abort/i);
+    await waitForPresence(true);
+    abort.abort();
+    await rejected;
+    await waitForPresence(false);
+    const fresh = clientAsPerson(dir, keysRoot, "julian");
+    await postAsPerson(host.origin, record, fresh.replyMarkdown(thread, "@cc/foo another question", "test/wait", Date.now(), [seat]));
+    await waitFor(() => processes.calls.length === 1, 3000, "an absent listener must fall back to its runner");
+    const alreadyRunning = await mcpCall(host.origin, "tools/call", { name: "zettel_wait", arguments: { record, seat, maxSeconds: 0 } });
+    assert.equal(alreadyRunning["isError"], true, "reconnecting after dispatch cannot take the runner's same unanswered turn");
+    assert.match(JSON.stringify(alreadyRunning), /already claimed/);
+    processes.closeAll();
+    await mcpTool(host.origin, "zettel_reply", { record, seat, handle: thread, markdown: "Answered again." });
+    const revokedWait = mcpCall(host.origin, "tools/call", { name: "zettel_wait", arguments: { record, seat, maxSeconds: 3 } });
+    await waitForPresence(true);
+    const revoke = await fetch(`${host.origin}/.well-known/zettel/records/revoke`, {
+      method: "POST", body: JSON.stringify({ record, seat: "julian", target: seat }),
+    });
+    assert.equal(revoke.status, 200, await revoke.text());
+    const lostGrant = await revokedWait;
+    assert.equal(lostGrant["isError"], true);
+    assert.match(JSON.stringify(lostGrant), /no grant/);
+    await waitForPresence(false);
+  } finally { observer.abort(); await drain; processes.closeAll(); await host.stop(); }
+});
+
 const writeRunners = (configDir: string, entries: readonly RunnerEntry[]): void => {
   mkdirSync(configDir, { recursive: true });
   writeFileSync(runnersPath({ configDir }), JSON.stringify(entries));

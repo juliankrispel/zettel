@@ -1,4 +1,5 @@
 import { readRecord } from "./read-record.ts";
+import { createWaiters } from "./mcp-wait.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
@@ -553,6 +554,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     log,
   });
   const staffRecords = createStaffRecordReader();
+  const waits = createWaiters();
 
   // THE DISPATCH CONSUMER (task 7, spec §4/§6). Wired into `onLanded` below for BOTH arms -- a
   // mention summons its runner whether it arrived through this host's own door or through a
@@ -607,6 +609,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         signed: cls.kind !== "unsigned",
         granted: (seat: string): boolean => cls.kind === "signed" && (cls.authorized.get(seat)?.length ?? 0) > 0,
         runners,
+        listening: (seat: string) => waits.listening(dir, seat),
       };
       const decision = decideDispatch(env0, ctx);
       report(
@@ -665,7 +668,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // by the time this runs the file is guaranteed present -- true for the sync arm and for
     // `writeAtDoor`/`grantAtDoor` (both write-then-ring already) too, so this is a no-op timing
     // change for every OTHER call site.
-    queueMicrotask(() => dispatchLanded(dir, files));
+    queueMicrotask(() => {
+      // Dispatch observes the open wait BEFORE delivery releases it.
+      dispatchLanded(dir, files);
+      waits.changed(dir);
+    });
     // Observable via the test hook below so a test can prove both arms ring without reaching
     // into private state.
     opts.onLandedObserved?.(dir, files, provenance);
@@ -800,7 +807,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
 
   // `meet`: the stranger gate is ON for the served door (mcp-tools.ts `withMetSeat`); the same
   // configDir whose runners.json `runnersNow` reads names the hired seats the gate lets through.
-  const tools = zettelTools(custody, { keysRoot, meet: { configDir: opts.configDir } }, { syncRoot, onShared: subscribeSse, onLanded });
+  const tools = zettelTools(custody, { keysRoot, meet: { configDir: opts.configDir } }, { syncRoot, onShared: subscribeSse, onLanded }, waits);
   // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
   // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
   // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its
@@ -867,6 +874,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
 
   const server = serveRoots(() => readRootsChecked(opts), {
+    listeningPresence: waits,
     supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
@@ -1105,6 +1113,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const stop = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
+    waits.close();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     supervisor.stop();

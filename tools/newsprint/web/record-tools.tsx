@@ -14,6 +14,7 @@ export interface RecordToolsOptions {
 }
 
 export interface PresenceSeat {
+  readonly status?: "listening";
   readonly agent: string;
   readonly since: number;
   /** False when this seat is represented by a work claim but is not in the live roster. */

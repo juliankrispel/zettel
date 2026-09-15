@@ -35,6 +35,19 @@ const setup = () => {
   return { host, bar, opened, backs, steps };
 };
 
+test("a waiting agent uses the same disc and says listening; a work claim says answering", () => {
+  const { host, bar } = setup();
+  const seat = { agent: "cc/test", since: 1, status: "listening" as const };
+  bar.render(model({ present: [seat] }));
+  expect(host.querySelectorAll(".zoom-disc-staff")).toHaveLength(1);
+  expect(host.querySelector(".zoom-presence-status")?.textContent).toBe("listening");
+  expect(host.querySelector(".zoom-disc")?.getAttribute("aria-label")).toBe("cc/test · listening");
+  bar.render(model({ present: [{ ...seat, workingThread: "julian,1" }] }));
+  expect(host.querySelector(".zoom-presence-status")?.textContent).toBe("answering");
+  bar.render(model());
+  expect(host.querySelectorAll(".zoom-disc")).toHaveLength(0);
+});
+
 test("the crumb starts at the record, with no preceding link", () => {
   const { host, bar } = setup();
   bar.render(model());

@@ -315,8 +315,17 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
         const disc = el("span", `zoom-disc zoom-disc-${kind}`);
         disc.textContent = initialOf(seat.agent);
         // The seat is the disc's second level -- the initial alone names nobody.
-        disc.title = seat.agent;
-        disc.setAttribute("aria-label", kind === "you" ? `You, ${seat.agent}` : seat.agent);
+        const status = seat.workingThread !== undefined ? "answering" : seat.status;
+        const label = `${seat.agent}${status === undefined ? "" : ` · ${status}`}`;
+        disc.title = label;
+        disc.setAttribute("aria-label", kind === "you" ? `You, ${label}` : label);
+        if (status !== undefined) {
+          const word = el("span", "zoom-presence-status");
+          word.textContent = status;
+          const group = el("span", "zoom-presence-seat");
+          group.append(disc, word);
+          return group;
+        }
         return disc;
       }));
     },

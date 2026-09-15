@@ -7,6 +7,10 @@ import { PKG_VERSION } from "./paths.ts";
 
 export interface McpRecordEntry { readonly name: string; readonly dir: string; readonly custody: "held" | "file" }
 export interface McpCtx {
+  /** The HTTP response closed before the tool finished. Long reads must release presence. */
+  readonly signal?: AbortSignal;
+  /** Live listeners and running staff; a wait must not duplicate work already handed out. */
+  readonly seatsHere?: (dir: string) => readonly string[];
   readonly list: () => readonly McpRecordEntry[];
   readonly resolveDir: (name: string) => McpRecordEntry | null;
 }

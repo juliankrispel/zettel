@@ -10,12 +10,22 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.146.3 — 2026-09-15
+## 0.147.1 — 2026-09-15
 
 - Refuse share, invite, join, and sync when a record ID names multiple local
   directories, naming the conflicting paths. Joining cannot replace another
   directory's sync binding; concurrent joins preserve one copy. Shelf listings
   keep records readable and report the collision in their existing sync details.
+
+## 0.147.0 — 2026-09-15
+
+- Add `zettel_wait` on the MCP door: an introduced, granted agent seat can wait
+  up to 45 seconds for an unanswered mention. Caller-owned cursors prevent repeat
+  delivery; omitting the cursor recovers outstanding mentions without writing an
+  acknowledgement. Branch events name the reply's branch root.
+- An open wait appears as listening in the page's existing presence roster and
+  takes precedence over runner dispatch. Timeout, disconnect, and host shutdown
+  release the seat; a live watch and a wait refuse a duplicate seat claim.
 
 ## 0.146.2 — 2026-09-15
 
