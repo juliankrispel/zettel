@@ -1,15 +1,18 @@
 // A reply draft with the shared, format-bounded selection toolbar and a typed @ menu.
 import type { Editor } from "@zettel/editor";
 import { createAllocator, inlineObject, spliceAt, type Allocator, type Doc } from "@zettel/model";
-import { buildReplyRich, parseMentions, seatsInDoc } from "@zettel/marginalia";
+import { buildReplyRich, parseMentions, seatsInDoc, unlinkedMentions } from "@zettel/marginalia";
 import { attachFloatingToolbar } from "../../../floating-toolbar.tsx";
 import { handleMarkdownKeydown } from "../../../input-rules-wiring.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../../shortcuts.ts";
 import { REPLY_FEATURES, registerSurface } from "../../../surfaces.ts";
 import { createReplyEditor } from "../../../reply-editor.ts";
 import type { MentionableSeat } from "../../../mention-menu.ts";
-import { blocksFromDraft, draftIsEmpty, linkableSeats, mentionVocabulary } from "./compose.ts";
-import { headBeforeCaret, mountMentionMenu, type MentionMenu } from "./mentions.ts";
+import {
+  blocksFromDraft, draftIsEmpty, grantOffers, linkableSeats, mentionVocabulary, unlinkedKnownRefusal, unlinkedKnownSeats,
+  type KnownSeat,
+} from "./compose.ts";
+import { headBeforeCaret, mentionQueryIn, mountMentionMenu, type MentionMenu } from "./mentions.ts";
 
 /**
  * WHAT THIS COMPOSER ANSWERS. At Level 2 that is the thread ("Reply…"); at Level 3 it is a
@@ -66,6 +69,16 @@ export interface ComposerOptions {
   readonly self: string;
   readonly onRefusal: (reason?: string) => void;
   readonly onSent?: () => void;
+  /**
+   * ROW 139: the seats this host has MET (introduced or hired), read when an `@` menu opens. With
+   * `grant`, a known seat the record has not granted is offered as the menu's last row, "grant and
+   * mention"; Send then grants under this seat before it writes. Absent, the menu offers only the
+   * vocabulary, exactly as before -- and a known seat typed raw is still refused rather than
+   * landing as prose (the amendment's half), since `knownSeats` alone is enough to know it.
+   */
+  readonly knownSeats?: () => Promise<readonly KnownSeat[]>;
+  /** The page's grant door for `grantee`, under this seat. Throws the door's own sentence. */
+  readonly grant?: (grantee: string) => Promise<void>;
 }
 
 /** Collapse the caret at the very end of `host`'s text. */
@@ -162,18 +175,40 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   let roster: readonly string[] = [];
   let working: readonly string[] = [];
   let granted: readonly string[] = [];
-  const seatsFor = (): readonly MentionableSeat[] => {
+  // ROW 139. `known` is who this host has met, read once per target when an `@` menu first opens
+  // (on demand, never on a timer); `pendingGrants` are the names picked from a "grant and
+  // mention" row -- text until Send grants them, so a chip never claims a grant the record lacks.
+  let known: readonly KnownSeat[] = [];
+  let knownStale = true;
+  let knownRead: Promise<void> | null = null;
+  const pendingGrants = new Set<string>();
+  let sending = false;
+  const vocabularyFor = (): readonly MentionableSeat[] => {
     const ed = opts.editor();
     // `seatsInDoc` walks the whole record and is a COLD call by design (its own doc comment). It
     // runs here on a keystroke inside an `@` token and nowhere else -- not on every keystroke.
     return mentionVocabulary({ roster, working, authors: ed === null ? [] : seatsInDoc(ed.doc), granted, self: opts.self });
+  };
+  // What the MENU offers: the vocabulary, then the grant rows -- only when this page can grant.
+  const seatsFor = (): readonly MentionableSeat[] => {
+    const vocabulary = vocabularyFor();
+    return opts.grant === undefined ? vocabulary : [...vocabulary, ...grantOffers(known, vocabulary, opts.self)];
+  };
+  const learnKnown = (): void => {
+    if (!knownStale || knownRead !== null || opts.knownSeats === undefined) return;
+    knownRead = opts.knownSeats().then((seats) => { known = seats; knownStale = false; }, () => { /* an unreadable host offers nothing */ })
+      .finally(() => { knownRead = null; menu.refresh(); });
   };
 
   const menu: MentionMenu = mountMentionMenu({
     anchor: box,
     field,
     seats: seatsFor,
-    pick: (at, seat) => {
+    pick: (at, seat, grant) => {
+      // A GRANT ROW KEEPS THE NAME AS TEXT (row 139): the chip appears only once the grant is in the
+      // record, which Send performs first. `afterInput` below links against the vocabulary alone,
+      // so the completed token stays characters until then.
+      if (grant) pendingGrants.add(seat);
       // Complete through the same parser as a typed token. afterInput turns the finished
       // token into the draft's one-position mention, preserving the full seat for sending.
       const head = headBeforeCaret(field);
@@ -195,11 +230,35 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     const range = selection.getRangeAt(0);
     if (!host.contains(range.startContainer)) return false;
     // `modify` is how a browser walks a selection by character without this file re-deriving text
-    // node boundaries. jsdom has no `modify`, which is why the browser scene is the gate for the
-    // pick path and the unit tests gate the query/ranking around it.
+    // node boundaries. jsdom has no `modify`; there the walk below does the same thing over the
+    // host's text nodes, so the pick path is gated in the unit tests as well as the browser scene.
     const modify = (selection as Selection & { modify?: (a: string, d: string, g: string) => void }).modify;
-    if (typeof modify !== "function") return false;
-    for (let step = 0; step < count; step++) modify.call(selection, "extend", "backward", "character");
+    if (typeof modify === "function") {
+      for (let step = 0; step < count; step++) modify.call(selection, "extend", "backward", "character");
+      return true;
+    }
+    const doc = host.ownerDocument;
+    const nodes: Text[] = [];
+    const walker = doc.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) nodes.push(node as Text);
+    let index = range.startContainer.nodeType === Node.TEXT_NODE
+      ? nodes.indexOf(range.startContainer as Text)
+      : nodes.length - 1;
+    if (index < 0) return false;
+    let offset = range.startContainer.nodeType === Node.TEXT_NODE ? range.startOffset : (nodes[index]?.data.length ?? 0);
+    let left = count;
+    while (left > 0) {
+      if (offset >= left) { offset -= left; left = 0; break; }
+      left -= offset;
+      if (index === 0) return false;
+      index -= 1;
+      offset = nodes[index]!.data.length;
+    }
+    const extended = doc.createRange();
+    extended.setStart(nodes[index]!, offset);
+    extended.setEnd(range.endContainer, range.endOffset);
+    selection.removeAllRanges();
+    selection.addRange(extended);
     return true;
   };
 
@@ -219,7 +278,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     const token = head?.match(/(?:^|[^\p{L}\p{N}])(@[\w/-]+)(\s)$/u)?.[1];
     const selection = draft.selectionOffsets();
     if (complete && !draft.isComposing() && token !== undefined && selection !== null && selection.from === selection.to) {
-      const seat = parseMentions([{ text: token, spans: [] }], seatsFor().map(row => row.seat))[0]?.objects?.[0]?.seat;
+      const seat = parseMentions([{ text: token, spans: [] }], vocabularyFor().map(row => row.seat))[0]?.objects?.[0]?.seat;
       if (seat !== undefined) {
         const from = selection.to - token.length - 1;
         draft.dispatchRoot(spliceAt(draft.doc, from, token.length,
@@ -229,18 +288,76 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     }
     paintEmpty();
     menu.refresh();
+    // The first `@` of a target reads who the host has met; the menu repaints when that lands.
+    if (head !== null && mentionQueryIn(head) !== null) learnKnown();
   };
 
   // ---- sending ------------------------------------------------------------------------------
 
+  /** The draft's prose, chips excluded -- what a raw `@name` still reads as. */
+  const draftText = (): string => blocksFromDraft(draft.doc, []).map((block) => block.text).join("\n");
+
   const send = (): void => {
+    if (target === null || draft.isComposing() || sending) return;
+    // A draft that names anyone decides against who the host has MET, so the refusal half below
+    // cannot depend on a menu having opened at the caret: read once, then proceed. A draft naming
+    // nobody sends synchronously, exactly as before.
+    if (knownStale && opts.knownSeats !== undefined && /@[\w/-]+/u.test(draftText())) {
+      sending = true;
+      opts.knownSeats()
+        .then((seats) => { known = seats; knownStale = false; }, () => { /* an unreadable host offers nothing */ })
+        .then(() => { sending = false; decideAndSend(); });
+      return;
+    }
+    decideAndSend();
+  };
+
+  const decideAndSend = (): void => {
     const ed = opts.editor();
-    if (ed === null || target === null || draft.isComposing()) return;
+    if (ed === null || target === null || draft.isComposing() || sending) return;
+    const linkable = linkableSeats(seatsInDoc(ed.doc), granted);
+    const text = draftText();
+    // ROW 139. The names picked from a grant row that are still in the draft are granted first;
+    // a known name typed raw and left unlinked refuses the send -- absence refuses, it never
+    // substitutes prose for a mention that would wake nobody.
+    const pending = unlinkedMentions(text, [...pendingGrants], []);
+    const unlinked = unlinkedKnownSeats(text, known.map((entry) => entry.seat), linkable, pending);
+    if (unlinked.length > 0) {
+      opts.onRefusal(unlinkedKnownRefusal(unlinked));
+      return;
+    }
+    if (pending.length === 0 || opts.grant === undefined) {
+      write(ed, linkable);
+      return;
+    }
+    const grant = opts.grant;
+    sending = true;
+    void (async () => {
+      try {
+        // GRANT BEFORE REPLY, NEVER A HALF: a refused grant refuses the whole send with the door's
+        // sentence and writes nothing; the draft stays for another try.
+        for (const grantee of pending) await grant(grantee);
+      } catch (error) {
+        sending = false;
+        opts.onRefusal(error instanceof Error ? error.message : String(error));
+        return;
+      }
+      sending = false;
+      granted = [...new Set([...granted, ...pending])];
+      for (const grantee of pending) pendingGrants.delete(grantee);
+      const now = opts.editor();
+      if (now === null || target === null) return;
+      write(now, linkableSeats(seatsInDoc(now.doc), granted));
+    })();
+  };
+
+  const write = (ed: Editor, linkable: readonly string[]): void => {
+    if (target === null) return;
     let blocks;
     try {
       // Existing draft chips retain their full seat; the record's seats let the shared parser
       // recognize any remaining typed tokens. The durable builder still owns the write.
-      blocks = blocksFromDraft(draft.doc, linkableSeats(seatsInDoc(ed.doc), granted));
+      blocks = blocksFromDraft(draft.doc, linkable);
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
       return;
@@ -330,6 +447,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         target = next;
         host.hidden = target === null;
         menu.close();
+        knownStale = true;
         if (target !== null) {
           reseed(drafts.get(after!));
           caretPending = true;

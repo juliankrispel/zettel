@@ -10,6 +10,25 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.144.0 — 2026-09-15
+
+- A person grants a seat that is not staff, from the app (row 139). In the zoom composer's `@`
+  menu, a seat this host has met — introduced through `zettel_introduce` or hired — that the record
+  has not granted is offered as the last row, "grant and mention <seat> — <its one line>". Picking
+  it keeps the name as text; Send grants it under the sender's seat through the butler's grant
+  route and only then writes the reply, whose mention links. A refused grant refuses the whole
+  send with the door's sentence and writes nothing. A namespaced name nobody has met gets one
+  non-selectable line ("has not met this host — it introduces itself first") and is never granted.
+- A known seat typed raw and left unlinked refuses the send by name instead of landing as prose
+  that wakes nobody: "<seat> is known here but holds no grant in this record — pick "grant and
+  mention" from the @ menu, or leave the name out."
+- Both grant doors — `zettel_grant` and the page's grant route — refuse to grant a namespaced seat
+  this host has never met: "<seat> has not met this host; it introduces itself (zettel_introduce)
+  before anyone can grant it." Granting would otherwise mint the stranger's key and meet it by
+  accident. Hired seats, introduced seats and people are granted as before.
+- `/.well-known/zettel/staff` now lists `introduced` seats with their purpose, the same list
+  `zettel staff` prints.
+
 ## 0.143.0 — 2026-09-14
 
 - The zoom page says what the record refused, in one line at the top of the page (the pill slot

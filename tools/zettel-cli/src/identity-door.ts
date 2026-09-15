@@ -7,7 +7,8 @@ import {
 } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { heldEpochsFor, membersOf } from "./epoch-keys.ts";
-import { keyFor, type SeatKey } from "./keystore.ts";
+import { hasKeyFor, keyFor, type SeatKey } from "./keystore.ts";
+import { matchRunner, readRunnersChecked } from "./runners-config.ts";
 import { loadBinding } from "./sync-state.ts";
 
 // KASTEN SIGNS AT THE DOOR (spec §4, §5, §7). `writeAtDoor` is the one place mcp-tools.ts's
@@ -456,6 +457,10 @@ export const noEpochToWrapSentence = (granter: string, grantee: string): string 
 // THE GRANT DOOR (spec §3a, §7). Curried on (ctx, keysRoot) so the returned function is exactly
 // the `(args) => { ok, ... }` shape `ServeOptions.grantAtDoor` wants (Task 7) — `zettel_grant`'s
 // MCP tool and the HTTP grant route call the IDENTICAL function.
+/** What the grant doors say about a namespaced grantee this host has never met (row 139). */
+export const unmetGranteeRefusal = (grantee: string): string =>
+  `${grantee} has not met this host; it introduces itself (zettel_introduce) before anyone can grant it.`;
+
 export const grantAtDoor = (
   ctx: { readonly resolveDir: (name: string) => { readonly dir: string } | null },
   keysRoot: string,
@@ -465,7 +470,21 @@ export const grantAtDoor = (
   // restart happened. Optional and additive, exactly like `writeAtDoor`'s own `sync` param: every
   // caller that passes none (every pre-existing test, and any grant door with no sync root
   // configured) sees byte-identical behavior to before this fix.
-  sync?: { readonly onLanded?: OnLanded },
+  sync?: {
+    readonly onLanded?: OnLanded;
+    /**
+     * THE STRANGER RULE, AT THE GRANT DOORS (row 139, 2026-09-14). `keyFor` below MINTS a grantee's
+     * key when the keystore has none -- so granting a namespaced seat this host has never met would
+     * hand it a key, and a key is exactly what the stranger gate (`withMetSeat`, mcp-tools.ts) reads
+     * as "met". The `@` menu's "grant and mention" row would then be a back door into the rule it
+     * was built beside. With `meet` present -- `zettel serve` passes it to both doors, the grant
+     * route and `zettel_grant` -- a namespaced grantee with no key and no runners.json entry is
+     * refused before any key use. Absent (every pre-existing fixture, the birth admitting the host's
+     * human, the join countersign that carries the key it binds), nothing changes. A bare human
+     * grantee is never checked: a person's key is minted on their first act, as it always was.
+     */
+    readonly meet?: { readonly configDir?: string | null };
+  },
 ) => (args: GrantArgs): GrantResult => {
   const entry = ctx.resolveDir(args.record);
   if (entry === null) return { ok: false, refusal: `no record named ${JSON.stringify(args.record)} on this shelf` };
@@ -511,6 +530,12 @@ export const grantAtDoor = (
   const granterKey = keyFor(granter, keysRoot);
   if (!granterKeys.includes(granterKey.publicKey)) {
     return { ok: false, refusal: noKeySentence(granter) };
+  }
+
+  if (sync?.meet !== undefined && args.key === undefined && grantee.includes("/") && !hasKeyFor(grantee, keysRoot)) {
+    const runners = readRunnersChecked({ configDir: sync.meet.configDir });
+    const hired = runners.kind === "ok" && matchRunner(grantee, runners.entries) !== null;
+    if (!hired) return { ok: false, refusal: unmetGranteeRefusal(grantee) };
   }
 
   const key = args.key ?? keyFor(grantee, keysRoot).publicKey;

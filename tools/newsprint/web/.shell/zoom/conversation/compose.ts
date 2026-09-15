@@ -2,7 +2,7 @@
 // record writes -- `composer.ts` owns both.
 
 import type { Doc } from "@zettel/model";
-import { parseMentions, type ReplyInputBlock } from "@zettel/marginalia";
+import { parseMentions, unlinkedMentions, type ReplyInputBlock } from "@zettel/marginalia";
 import { replyBlocksAreEmpty, replyBlocksFromDoc } from "../../../reply-doc.ts";
 import { unansweredFor } from "../../../../../zettel-cli/src/unanswered.ts";
 import { displayFormOf } from "./view.ts";
@@ -61,6 +61,50 @@ export const mentionVocabulary = (parts: {
  */
 export const linkableSeats = (authors: readonly string[], granted: readonly string[]): readonly string[] =>
   [...new Set([...authors, ...granted])];
+
+/** A seat this host has MET: introduced through `zettel_introduce`, or hired. With its one line. */
+export interface KnownSeat {
+  readonly seat: string;
+  readonly purpose: string;
+}
+
+/**
+ * ROW 139: THE `@` MENU'S LAST ROW. A seat the host knows but this record has not granted is
+ * offered as "grant and mention" -- never arbitrary text, because a mention spawns a process with
+ * a person's files in scope and a text-matched summons would let anyone who can type into a record
+ * start one. Rows the vocabulary already holds (written, granted, connected, working) are not
+ * repeated, and self is never offered anything.
+ */
+export const grantOffers = (
+  known: readonly KnownSeat[],
+  vocabulary: readonly MentionableSeat[],
+  self: string,
+): readonly MentionableSeat[] => {
+  const offered = new Set(vocabulary.map((entry) => entry.seat));
+  return known
+    .filter((entry) => entry.seat !== self && !offered.has(entry.seat))
+    .map((entry) => ({ seat: entry.seat, present: false, grant: entry.purpose }));
+};
+
+/**
+ * THE REFUSAL HALF (row 139's amendment): a known seat typed raw -- the row dismissed, the name
+ * left as characters -- must not land as prose that wakes nobody. `unlinkedMentions` is the
+ * doors' own check for exactly this and is reused, asked only about seats the host knows that
+ * this record cannot link and that no grant is pending for. `@nobody` is ordinary prose.
+ */
+export const unlinkedKnownSeats = (
+  text: string,
+  known: readonly string[],
+  linkable: readonly string[],
+  pending: readonly string[],
+): readonly string[] => {
+  const excluded = new Set([...linkable, ...pending]);
+  return unlinkedMentions(text, known.filter((seat) => !excluded.has(seat)), []);
+};
+
+export const unlinkedKnownRefusal = (seats: readonly string[]): string =>
+  `${seats.join(", ")} ${seats.length === 1 ? "is" : "are"} known here but ${seats.length === 1 ? "holds" : "hold"} ` +
+  'no grant in this record — pick "grant and mention" from the @ menu, or leave the name out.';
 
 /**
  * Is there anything here to send?

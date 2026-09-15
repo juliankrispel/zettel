@@ -9,7 +9,7 @@ import type { Server } from "node:http";
 import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
-import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
+import { defaultKeysRoot, hasKeyFor, listIntroductions } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { ensureNotebook } from "./notebooks.ts";
 import { archiveRecord } from "./archive-verb.ts";
@@ -878,7 +878,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     acceptTxn: wrappedAcceptTxn,
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
-    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onLanded }),
+    // ...and it meets seats the way the MCP door does (row 139): a never-met grantee is refused
+    // at this door too, so the page's "grant and mention" row cannot mint a stranger's key.
+    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onLanded, meet: { configDir: opts.configDir } }),
     // THE REVOKE DOOR (2026-09-14): the grant door's mirror, for the staff page -- which revokes
     // under the person's seat and can no longer do so through MCP (`humanSeatRefusal`).
     revokeAtDoor: revokeAtDoor(grantCtx, keysRoot, { onLanded }),
@@ -958,6 +960,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         running: supervisor.running(),
         runs,
         records: staffRecords(shelf.docs),
+        // SEATS THIS HOST HAS MET BUT NOT HIRED (row 139): what the zoom composer's `@` menu offers
+        // as "grant and mention", each with the one line it gave `zettel_introduce`. The same
+        // list `zettel staff` prints; a hired seat is a runner above, not repeated here.
+        introduced: listIntroductions(keysRoot)
+          .filter((i) => !freshRunners.entries.some((e) => e.seat === i.seat))
+          .map((i) => ({ seat: i.seat, purpose: i.purpose })),
         // WHO COULD BE HIRED, not merely who is. A page that can only see the configured staff
         // has no way to tell "nobody works here" from "the tool is not installed", which are
         // different problems with different fixes -- so the sighting travels with the roster.

@@ -1396,7 +1396,12 @@ export const zettelTools = (
       // through `found`), so that branch is reachable there and merely redundant, never wrong, here.
       const entry = found(ctx, record);
       return withLock(entry.dir, () => {
-        const result = grantAtDoor(ctx, identity.keysRoot, sync && { onLanded: sync.onLanded })({ record, seat, grantee, key: keyArg });
+        // The door gets the SAME `meet` the stranger gate reads (row 139): a grantee this host has
+        // never met is refused here too, or the grant would mint its key and meet it by accident.
+        const result = grantAtDoor(ctx, identity.keysRoot, {
+          ...(sync === undefined ? {} : { onLanded: sync.onLanded }),
+          ...(identity.meet === undefined ? {} : { meet: identity.meet }),
+        })({ record, seat, grantee, key: keyArg });
         if (!result.ok) throw new Error(result.refusal);
         return result.receipt;
       });
