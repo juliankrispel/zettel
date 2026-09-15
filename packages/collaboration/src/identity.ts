@@ -23,6 +23,7 @@ export interface TxnEnvelopeV1 extends Omit<TxnEnvelope, "tv"> {
   readonly key: string;
   readonly grant?: Grant;
   readonly revoke?: Revoke;
+  readonly mint?: Mint;
   readonly sig?: string;
 }
 
@@ -35,6 +36,7 @@ export interface TxnEnvelopeV1 extends Omit<TxnEnvelope, "tv"> {
 // identity is a transaction, never a counter). `salt` rides on the founding transaction only
 // (§2.3: every info string binds to it, and the record id cannot be it because the id is the hash
 // of the founding bytes). `wraps` carry that epoch key to one seat each (§3.3).
+// Clear foundings reuse this shape for identity uniqueness, without creating an encryption epoch.
 export interface Mint { readonly parents: readonly string[]; readonly salt?: string }
 // The grantee's X25519 box public key (spec §3.1), published in the clear beside the signing key.
 // Optional in the TYPE because tv:1 grants have none; REQUIRED in a sealed record, where a grant
@@ -95,14 +97,15 @@ export const txnToJsonV1 = (env: Omit<TxnEnvelopeV1, "tv">): string =>
     key: env.key,
     ...(env.grant !== undefined ? { grant: env.grant } : {}),
     ...(env.revoke !== undefined ? { revoke: env.revoke } : {}),
+    ...(env.mint !== undefined ? { mint: env.mint } : {}),
     ...(env.sig !== undefined ? { sig: env.sig } : {}),
   });
 
-// The exact tv:1 top-level field set (ADR 027, amended 2026-08-29 to add `revoke` — spec §5).
+// The exact tv:1 top-level field set (ADR 027: revoke amendment, then founding mint in row 143b).
 // Strict-reject anything else (ADR 014 strict-parse precedent: reject, never normalize) — a lossy
 // parse that silently drops unrecognized fields would let `verifySignature`'s re-canonicalization
 // launder a junk field the signer never saw.
-const TV1_FIELDS = new Set(["tv", "agent", "range", "seq", "meta", "ops", "key", "grant", "revoke", "sig"]);
+const TV1_FIELDS = new Set(["tv", "agent", "range", "seq", "meta", "ops", "key", "grant", "revoke", "mint", "sig"]);
 
 // The exact tv:2 top-level field set (spec §2.1). `pack` and `snapshot` are RESERVED for the two
 // riders designed in §9 and built in neither slice — their absence here is the refusal: the
@@ -186,6 +189,28 @@ const checkSigShape = (o: Record<string, unknown>, tv: 1 | 2): string | undefine
   return o["sig"];
 };
 
+// Both signed dialects carry the same mint shape; never drop a signed nested field.
+const checkMintShape = (o: Record<string, unknown>, tv: 1 | 2): Mint | undefined => {
+  let mint: Mint | undefined;
+  if (o["mint"] !== undefined) {
+    const m = o["mint"] as Record<string, unknown> | null;
+    if (
+      m === null || typeof m !== "object" ||
+      !Array.isArray(m["parents"]) || !(m["parents"] as unknown[]).every((x) => typeof x === "string") ||
+      (m["salt"] !== undefined && typeof m["salt"] !== "string") ||
+      Object.keys(m).some((k) => k !== "parents" && k !== "salt")
+    )
+      throw new Error(
+        `identity: tv:${tv} envelope \`mint\` must be \`{ parents: string[], salt?: string }\` with no extra keys`,
+      );
+    mint = {
+      parents: m["parents"] as readonly string[],
+      ...(m["salt"] === undefined ? {} : { salt: m["salt"] as string }),
+    };
+  }
+  return mint;
+};
+
 // The SEALED dialect's parse (spec §2.1). Mirrors the tv:1 arm field for field: strict allowlist
 // first, then every clear field checked by shape. Nothing here decrypts: `enc` is an opaque
 // base64url string to this module, exactly as it is to the relay.
@@ -202,23 +227,7 @@ const parseV2 = (o: Record<string, unknown>): TxnEnvelopeV2 => {
   const grant = checkGrantShape(o, 2);
   const revoke = checkRevokeShape(o, 2);
 
-  let mint: Mint | undefined;
-  if (o["mint"] !== undefined) {
-    const m = o["mint"] as Record<string, unknown> | null;
-    if (
-      m === null || typeof m !== "object" ||
-      !Array.isArray(m["parents"]) || !(m["parents"] as unknown[]).every((x) => typeof x === "string") ||
-      (m["salt"] !== undefined && typeof m["salt"] !== "string") ||
-      Object.keys(m).some((k) => k !== "parents" && k !== "salt")
-    )
-      throw new Error(
-        "identity: tv:2 envelope `mint` must be `{ parents: string[], salt?: string }` with no extra keys",
-      );
-    mint = {
-      parents: m["parents"] as readonly string[],
-      ...(m["salt"] === undefined ? {} : { salt: m["salt"] as string }),
-    };
-  }
+  const mint = checkMintShape(o, 2);
 
   let wraps: readonly Wrap[] | undefined;
   if (o["wraps"] !== undefined) {
@@ -276,6 +285,7 @@ export const parseAnyTxn = (json: string): AnyEnvelope => {
 
   const grant = checkGrantShape(o, 1);
   const revoke = checkRevokeShape(o, 1);
+  const mint = checkMintShape(o, 1);
   const sig = checkSigShape(o, 1);
 
   return {
@@ -288,6 +298,7 @@ export const parseAnyTxn = (json: string): AnyEnvelope => {
     key: o["key"],
     ...(grant !== undefined ? { grant } : {}),
     ...(revoke !== undefined ? { revoke } : {}),
+    ...(mint !== undefined ? { mint } : {}),
     ...(sig !== undefined ? { sig } : {}),
   };
 };
@@ -334,7 +345,7 @@ export const verifySignature = (
 // construction (the fixed point ADR 027 names).
 export const signTxnFile = (
   file: { name: string; json: string },
-  opts: { key: string; grant?: Grant; revoke?: Revoke },
+  opts: { key: string; grant?: Grant; revoke?: Revoke; mint?: Mint },
   signWith: string,
 ): { name: string; json: string } => {
   // A sealed transaction is signed by `signSealedTxnFile`, never here: this writer re-emits
@@ -349,6 +360,7 @@ export const signTxnFile = (
     key: opts.key,
     ...(opts.grant !== undefined ? { grant: opts.grant } : {}),
     ...(opts.revoke !== undefined ? { revoke: opts.revoke } : {}),
+    ...(opts.mint !== undefined ? { mint: opts.mint } : {}),
   };
   const payload = txnToJsonV1(unsigned);
   const sig = b64url(edSign(null, Buffer.from(payload, "utf8"), createPrivateKey(signWith)));
@@ -401,9 +413,8 @@ export type RecordClass =
       readonly quarantined: readonly { readonly name: string; readonly reason: string }[];
       readonly revoked: ReadonlyMap<string, RevokeInfo>;
       // Regime and salt are BIRTH properties, read off the founding transaction (spec §2.5,
-      // §2.3): `sealed` iff that transaction is tv:2, and then `salt` is the record's binding
-      // token, which every seal and every wrap in the record derives from. `null` for a clear
-      // record, which has nothing to bind.
+      // §2.3): `sealed` iff that transaction is tv:2. Both signed regimes carry a birth salt;
+      // sealed records also bind encryption to it. Legacy clear records have no salt (`null`).
       readonly regime: Regime;
       readonly salt: string | null;
     }
@@ -525,6 +536,9 @@ const isFoundingSelfGrant = (p: Parsed): boolean => {
   const e = p.env;
   if (e.grant === undefined) return false;
   if (e.grant.seat !== e.agent || e.grant.keys.length !== 1 || e.grant.keys[0] !== e.key) return false;
+  // Legacy clear births have no mint; a supplied mint must have the founding shape.
+  if (e.tv === 1 && e.mint !== undefined
+    && (e.mint.parents.length !== 0 || typeof e.mint.salt !== "string")) return false;
   // A SEALED founding transaction carries three things nothing else can supply (spec §4.2's
   // founding row, §2.3, §3.1): the founder's box key, so a member exists who can be wrapped; the
   // record salt, which every derivation in the record binds to; and epoch zero — minted with no
@@ -673,10 +687,10 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   // Spec §2.5: the founding transaction's `tv` fixes the regime for life, and every other file
   // must speak the same dialect. `regimeTv` is that dialect as a number, so the one comparison
   // below reads the same in both directions. `isFoundingSelfGrant` has already proved a sealed
-  // birth carries `mint.salt`, so the salt is present exactly when the regime is sealed.
+  // birth carries `mint.salt`; new clear births carry it too, while legacy clear births do not.
   const regime: Regime = first.env.tv === 2 ? "sealed" : "clear";
   const regimeTv = first.env.tv === 2 ? 2 : 1;
-  const recordSalt = first.env.tv === 2 ? first.env.mint?.salt ?? null : null;
+  const recordSalt = first.env.mint?.salt ?? null;
 
   interface Candidate { readonly name: string; readonly key: string; readonly position: number }
 

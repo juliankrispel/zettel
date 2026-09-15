@@ -201,13 +201,14 @@ export const custodyHandlers = (
     const keyNote =
       `your key lives at ${seatKey.path}; if you lose it and you're the only member, ` +
       "this record becomes read-only.";
+    const recordSalt = mintRecordSalt();
     if (regime === "clear") {
       // Signed birth (spec §5): the founding self-grant is the seat granting ITSELF its own
       // keystore key — `isFoundingSelfGrant` (identity.ts) requires exactly this shape.
       writeFileSync(join(dir, "base.json"), base);
       writeTxn(dir, signTxnFile(
         minted,
-        { key: seatKey.publicKey, grant: { seat, keys: [seatKey.publicKey] } },
+        { key: seatKey.publicKey, grant: { seat, keys: [seatKey.publicKey] }, mint: { parents: [], salt: recordSalt } },
         seatKey.privateKeyPem,
       ));
       return { name, regime, keyPath: seatKey.path, keyNote, ...admitHuman(dir, name, seat, opts!.keysRoot!, birthOpts?.solo) };
@@ -219,7 +220,6 @@ export const custodyHandlers = (
     // file missing any of them, and the record then reads as a tampered birth rather than as a
     // sealed record nobody holds a key to.
     const epochName = minted.name;
-    const recordSalt = mintRecordSalt();
     const epochKey = mintEpochKey();
     const env = clearEnvelopeOf(parseAnyTxn(minted.json));
     const enc = sealContent({

@@ -24,9 +24,17 @@ forever. Plus three adversarial arms (§9).
 
 - **`recordId = sha256(founding self-grant file bytes)`, base64url.** Self-certifying,
   like a git commit: any peer verifies "these files ARE record X" offline, with no naming
-  authority anywhere. The founder's Ed25519 public key — 32 random bytes inside the signed
-  founding txn — is what gives the id its entropy; the id is unguessable because the key
-  is.
+  authority anywhere. Every new signed founding carries `mint: {parents: [], salt}`:
+  a fresh 16-byte random base64url salt, using the same shape in clear and sealed records.
+  The salt is signed and hashed as part of the founding bytes. A seat reuses its Ed25519
+  key across records, so the key alone cannot distinguish two births (row 143b).
+  Clear records carry no encryption epoch; their `mint` only gives the founding its salt.
+- **Existing identities do not change.** Legacy clear foundings without `mint` still parse
+  and hash to their original IDs. Refusing unsalted sharing is the separate row 143c;
+  this format addition neither migrates nor re-signs existing records.
+- Readers and relays must understand the clear `mint` field before accepting these new
+  births. Older strict tv:1 readers reject the field by name; they cannot safely read
+  or share a newly salted clear record.
 - Local directory names (`scratch.zettel`) stay human-friendly aliases; the id is what
   travels. The host keeps the mapping in its own sync state (§6), never inside the record.
 - **Only signed records sync.** An unsigned record has no founding txn to hash and no

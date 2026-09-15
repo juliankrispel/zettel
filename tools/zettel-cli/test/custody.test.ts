@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
 import {
-  Client, classifyRecord, docDigest, loadDoc, parseAnyTxn, parseSealedBase, sealContent,
+  Client, classifyRecord, docDigest, loadDoc, recordIdOf, parseAnyTxn, parseSealedBase, sealContent,
   sealedHalfOf, signSealedTxnFile, unsealBase, PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
 import { bodyReadings } from "../src/reading.ts";
@@ -531,4 +531,32 @@ test("an unsigned birth has no grants, so it admits nobody and names no members"
   assert.equal(receipt.members, undefined);
   assert.equal(readDir(join(held, "plain.zettel")).txns.length, 1);
   assert.ok(!existsSync(join(keysRoot, "julian.pem")), "unsigned touches no keystore");
+});
+
+
+test("one seat births 1000 clear records with distinct signed identities", () => {
+  const held = tmp("custody-clear-unique-");
+  const keysRoot = tmp("custody-clear-unique-keys-");
+  try {
+    const custody = custodyHandlers(held, { keysRoot });
+    const ids = new Set<string>();
+    for (let i = 0; i < 1000; i++) {
+      custody.birth(`record-${i}`, "julian", { clear: true });
+      const { txns } = readDir(join(held, `record-${i}.zettel`));
+      const id = recordIdOf(txns);
+      assert.ok(id);
+      assert.ok(!ids.has(id), `birth ${i} reused a record ID`);
+      ids.add(id);
+      const cls = classifyRecord(txns);
+      assert.equal(cls.kind, "signed");
+      if (cls.kind !== "signed") throw new Error("expected signed birth");
+      assert.equal(cls.regime, "clear");
+      assert.equal(Buffer.from(cls.salt ?? "", "base64url").length, 16);
+      assert.equal(cls.quarantined.length, 0);
+    }
+    assert.equal(ids.size, 1000);
+  } finally {
+    rmSync(held, { recursive: true, force: true });
+    rmSync(keysRoot, { recursive: true, force: true });
+  }
 });

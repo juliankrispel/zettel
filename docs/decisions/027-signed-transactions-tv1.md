@@ -20,8 +20,8 @@ record that travels must prove itself.
 
 ### The envelope
 
-`tv:1` is `tv:0` plus four optional-by-position, mandatory-by-context fields (`revoke` added by
-the 2026-08-29 amendment below):
+`tv:1` is `tv:0` plus five optional-by-position, mandatory-by-context fields (`revoke` added by
+the 2026-08-29 amendment and founding `mint` by the 2026-09-15 amendment below):
 
 ```
 {
@@ -34,6 +34,7 @@ the 2026-08-29 amendment below):
   "key": <pubkey>,               — the SIGNER's Ed25519 public key, base64url, 32 bytes decoded
   "grant": { "seat": <name>, "keys": [<pubkey>] },   — present on grant txns only
   "revoke": { "grant": <filename>, "frontier": <n> },— present on revoke txns only (§ amendment)
+  "mint": { "parents": [], "salt": <base64url> },  — present on new clear foundings (§ amendment)
   "sig": <signature>             — base64url Ed25519. Field ORDER in the stored bytes is
                                    canonicalJson's alphabetical order (so `sig` precedes
                                    `tv`, not the reverse) — the invariant that matters is
@@ -169,3 +170,20 @@ one that would invalidate itself through the frontier it declares — is determi
 record reads as if that revoke instrument were never written, chosen over letting the fold
 oscillate forever the same way canonical-first is chosen over a tie, and by the identical
 discipline — a pure function of the set, never of arrival order.
+
+
+## Amendment — 2026-09-15: a salt in clear founding bytes (row 143b)
+
+The tv:1 allowlist gains `mint`, with the same `{ parents: string[], salt?: string }`
+shape and strict parser used by tv:2. New clear foundings carry `mint: { parents: [],
+salt: <fresh 16-byte base64url salt> }`. When a clear founding carries a mint, it must
+have a salt and no parents. It creates no encryption epoch.
+
+The canonical serializer and signature include `mint`; changing or removing it fails
+signature verification. `recordIdOf` stays the SHA-256 hash of the founding file bytes.
+A seat's reused signing key no longer makes two new clear births byte-identical.
+
+Legacy clear foundings omit `mint`, still verify, and keep their IDs. Nothing rewrites
+stored transactions. Row 143c separately rules refusal of sharing unsalted records.
+Older strict readers reject the new field by name; update hosts and relays before
+using newly salted clear records with them.

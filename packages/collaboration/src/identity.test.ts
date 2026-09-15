@@ -2,8 +2,11 @@ import { expect, test } from "vitest";
 import { Client } from "./client-core.js";
 import { serialize, doc as emptyDocOf } from "@zettel/model";
 import {
-  mintKeypair, parseAnyTxn, signTxnFile, txnToJsonV1, verifySignature,
+  classifyRecord, mintKeypair, parseAnyTxn, signTxnFile, txnToJsonV1, verifySignature,
 } from "./identity.js";
+
+import { mintRecordSalt } from "./seal.ts";
+import { hashOf, recordIdOf } from "./sync-manifest.ts";
 
 const base = serialize(emptyDocOf());
 const someTxn = () => new Client("julian", base).birth("test/identity", 0);
@@ -131,3 +134,51 @@ test("the old unknown-field rejection still fires for `bogus: true` at the top l
   const tampered = signed.json.replace('"agent":', '"bogus":true,"agent":');
   expect(() => parseAnyTxn(tampered)).toThrow(/bogus/);
 });
+
+
+test("a clear founding salt survives the signed fixed point and cannot be changed or stripped", () => {
+  const key = mintKeypair();
+  const salt = mintRecordSalt();
+  const signed = signTxnFile(someTxn(), {
+    key: key.publicKey, grant: { seat: "julian", keys: [key.publicKey] }, mint: { parents: [], salt },
+  }, key.privateKeyPem);
+  const env = parseAnyTxn(signed.json);
+  expect(env.tv).toBe(1);
+  if (env.tv !== 1) throw new Error("expected clear birth");
+  expect(env.mint).toEqual({ parents: [], salt });
+  expect(txnToJsonV1(env)).toBe(signed.json);
+  expect(verifySignature(signed.json).ok).toBe(true);
+  expect(recordIdOf([signed])).toBe(hashOf(signed.json));
+  expect(classifyRecord([signed])).toMatchObject({ kind: "signed", regime: "clear", salt });
+  expect(verifySignature(txnToJsonV1({ ...env, mint: { parents: [], salt: mintRecordSalt() } })).ok).toBe(false);
+  expect(verifySignature(txnToJsonV1({ ...env, mint: undefined })).ok).toBe(false);
+});
+
+test("legacy unsalted clear bytes keep their identity and remain readable", () => {
+  const key = mintKeypair();
+  const legacy = signTxnFile(someTxn(), { key: key.publicKey, grant: { seat: "julian", keys: [key.publicKey] } }, key.privateKeyPem);
+  const id = hashOf(legacy.json);
+  const env = parseAnyTxn(legacy.json);
+  if (env.tv !== 1) throw new Error("expected clear birth");
+  expect(env.mint).toBeUndefined();
+  expect(txnToJsonV1(env)).toBe(legacy.json);
+  expect(verifySignature(legacy.json).ok).toBe(true);
+  expect(classifyRecord([legacy])).toMatchObject({ kind: "signed", regime: "clear", salt: null });
+  expect(recordIdOf([legacy])).toBe(id);
+});
+
+test.each([null, {}, { parents: [1] }, { parents: [], salt: 1 }, { parents: [], extra: true }])(
+  "clear mint parsing rejects malformed or extra signed fields: %j", mint => {
+    const json = JSON.parse(someTxn().json);
+    expect(() => parseAnyTxn(JSON.stringify({ ...json, tv: 1, key: "key", mint }))).toThrow(/mint/);
+  },
+);
+
+test.each([{ parents: [] }, { parents: ["other.0.json"], salt: mintRecordSalt() }])(
+  "a clear founding with a mint needs a salt and no parents: %j", mint => {
+    const key = mintKeypair();
+    const file = signTxnFile(someTxn(), { key: key.publicKey, grant: { seat: "julian", keys: [key.publicKey] }, mint }, key.privateKeyPem);
+    expect(recordIdOf([file])).toBeNull();
+    expect(classifyRecord([file]).kind).toBe("malformed-signed");
+  },
+);

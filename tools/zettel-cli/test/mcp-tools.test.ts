@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import {
-  Client, classifyRecord, loadDoc, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
+  Client, classifyRecord, loadDoc, manifestOf, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
   PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
 import { mentionedSeats, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
@@ -3234,8 +3234,8 @@ test("record ID collision: share, invite, join and binding lookup refuse without
     // Joining on a host that already holds one copy must not create a second copy or steal its binding.
     await assert.rejects(toolNamed(tools, "zettel_join").call({ blob, name: "third" }, ctx), /refused.*record ID/);
     assert.equal(existsSync(join(held, "third.zettel")), false);
-    custody.birth("second", "julian", { clear: true });
-    assert.equal(recordIdOf(readDir(second).txns), recordId, "two real clear births reproduce the identity collision");
+    cpSync(first, second, { recursive: true });
+    assert.equal(recordIdOf(readDir(second).txns), recordId, "a copied record still has the same identity");
     const before = { first: readDir(first), second: readDir(second), bindings: listBindings(syncRoot),
       manifest: await relayClient(relay.origin).manifest(recordId) };
     const refusesBoth = (err: unknown): boolean => {
@@ -3273,7 +3273,7 @@ test("record ID collision: an unbound pair refuses before contacting the relay",
   const tools = zettelTools(custody, { keysRoot }, { syncRoot });
   const ctx = ctxOver(held);
   custody.birth("first", "julian", { clear: true });
-  custody.birth("second", "julian", { clear: true });
+  cpSync(join(held, "first.zettel"), join(held, "second.zettel"), { recursive: true });
   await assert.rejects(toolNamed(tools, "zettel_share").call(
     { record: "second", relay: "http://127.0.0.1:1" }, ctx), /refused.*record ID/);
   assert.deepEqual(listBindings(syncRoot), []);
@@ -3312,5 +3312,35 @@ test("record ID collision: concurrent joins land only one copy and preserve its 
       assert.equal(bindings[0]!.dir, records[0]!.dir);
       assert.equal(recordIdOf(readDir(records[0]!.dir).txns), bindings[0]!.recordId);
     }
+  } finally { await relay.stop(); }
+});
+
+
+test("two clear records born by one seat share to independent bindings and mailboxes", async () => {
+  const held = tmp("tools-clear-unique-");
+  const keysRoot = tmp("tools-clear-unique-keys-");
+  const syncRoot = tmp("tools-clear-unique-sync-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("first", "julian", { clear: true });
+  custody.birth("second", "julian", { clear: true });
+  const relay = await startRelay("tools-clear-unique-relay-");
+  try {
+    const ids: string[] = [];
+    for (const record of ["first", "second"]) {
+      const { recordId } = JSON.parse(await toolNamed(tools, "zettel_share").call({ record, relay: relay.origin }, ctx));
+      ids.push(recordId);
+      const dir = join(held, `${record}.zettel`);
+      const expectedId = recordIdOf(readDir(dir).txns);
+      assert.ok(expectedId);
+      assert.equal(recordId, expectedId);
+      assert.equal(loadBinding(syncRoot, recordId)?.dir, dir);
+      const manifest = await relayClient(relay.origin).manifest(recordId);
+      assert.equal(manifest.status, 200);
+      assert.deepEqual((manifest.body as { manifest: unknown }).manifest, manifestOf(readDir(dir).txns));
+    }
+    assert.notEqual(ids[0], ids[1]);
+    assert.equal(listBindings(syncRoot).length, 2);
   } finally { await relay.stop(); }
 });

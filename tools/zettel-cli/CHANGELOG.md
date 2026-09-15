@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.149.3 — 2026-09-15
+
+- New clear records carry a fresh signed `mint.salt` in their founding transaction,
+  preventing records born by the same seat from sharing an ID or sync binding.
+  Existing record bytes and IDs stay unchanged. Hosts and relays need this version
+  to read newly salted clear records; older strict readers reject the new field.
+
 ## 0.149.2 — 2026-09-15
 
 - Clicking or pressing Enter on a quoted passage link opens its destination directly
