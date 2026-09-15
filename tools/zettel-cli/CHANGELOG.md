@@ -16,8 +16,28 @@ now does what its help already said — visible bug fixes included. When in doub
   with its last listening time, or when nobody holds the seat. Renewed waits and
   configured runners clear absence; listening history lasts for this host process.
 - The seat page offers **Staff this seat** through the native hire door and a
-  return to the conversation to ask someone. `staff hire --seat <namespace/purpose>`
+  return to the conversation to ask someone. `staff hire <name> --seat <namespace/purpose>`
   preserves the exact agent identity instead of deriving a different seat.
+
+## 0.148.1 — 2026-09-15
+
+- Thread blockquotes use a muted rule and compact spacing in both reply drafts
+  and sent replies, replacing the browser's wide default indent.
+
+## 0.148.0 — 2026-09-15
+
+- Hire an agent with the terminal command you already use. The app's Command field
+  replaces account-directory discovery; `zettel staff hire --command <name>` supports
+  executables, aliases and functions in zsh or bash. The host checks the name before
+  hiring, passes prompts as literal arguments, and uses the same command when resuming.
+  Existing hires and the CLI's `--account` option keep their configuration.
+
+## 0.147.1 — 2026-09-15
+
+- Refuse share, invite, join, and sync when a record ID names multiple local
+  directories, naming the conflicting paths. Joining cannot replace another
+  directory's sync binding; concurrent joins preserve one copy. Shelf listings
+  keep records readable and report the collision in their existing sync details.
 
 ## 0.147.0 — 2026-09-15
 

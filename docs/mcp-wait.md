@@ -37,9 +37,28 @@ An already-running staff also holds its seat: reconnecting after dispatch
 refuses rather than handing the same unanswered turn to a second worker.
 Revoking a grant ends an open wait with a refusal and clears presence.
 
-This is row 149's first slice. Remaining: last-listening history and the
-**away / nobody holds this seat** explanation under an unanswered turn, its
-seat-page staffing doors, and a receipt through the external rehearsal tunnel.
+## When a seat is absent
+
+An unanswered mention in the zoom conversation shows **Away · last listening…**
+when its wait has not renewed within two requested bounds. A seat with no listening
+history shows **Nobody holds this seat**. The live roster clears as soon as the
+request ends; the short renewal allowance never holds a roster seat or delays
+runner dispatch. Reconnecting clears the absence explanation immediately.
+
+Availability travels on the record's existing event stream. Open connections,
+work claims and configured runners count as available. Runner changes are read by
+the existing record sweeper; they need no host restart. Listening history belongs
+to this host process and this record, not to a transaction: restarting the host
+loses the last-listening time. A lost browser connection clears the advisory reading.
+
+The explanation opens the seat page. **Staff this seat** uses the native hire flow,
+preserving the exact seat and the chosen command. **Ask someone who is here** returns
+to the conversation's mention picker. After hiring, **Ask [seat]** drafts a new mention;
+hiring does not resend the old summons. Record grants still apply separately.
+The CLI equivalent is `zettel staff hire Advisor --seat cc/advisor --command claude`.
+A bare human seat or an input that would need normalization refuses before writing.
+
+Row 149's remaining gate is the receipt through the external rehearsal tunnel.
 
 ## Verification
 
@@ -54,3 +73,12 @@ UI tests; CLI and newsprint typechecks; the CLI package build. Seven mutations
 went red: cursor deduplication, runner precedence, dispatch-before-delivery,
 disconnect cleanup, live presence broadcasts, current membership, and runner
 ownership during reconnect.
+
+
+Second-slice checks (2026-09-15): 152 CLI/butler tests, 133 UI tests and 33 desktop
+unit tests passed (the packaged-app live smoke test remains ignored). These include
+real HTTP absence expiry, renewal, live staffing and no record writes; exact-seat
+hiring with a shell command; the browser stream, status doors and mention settlement.
+CLI, newsprint and the hidden shell typechecks passed; the desktop sidecar built.
+The focused fixtures also now use the actual non-archived shelf URL and the editor's
+current commit metadata and batching contract.

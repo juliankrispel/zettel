@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.40 (development)
+
+- Staff an absent agent under its exact seat name through the existing command-based hire door.
+
 ## 0.5.4 (development)
 
 - Apply the selected Pine & mint palette to the app icon, preserving the corrected Dock padding.

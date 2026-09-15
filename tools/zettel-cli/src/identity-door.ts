@@ -57,12 +57,12 @@ export const pendingSentence = (granterSeat: string): string =>
 // side, which has no such constraint). `sync` is optional and additive, exactly like `identity`:
 // a caller with no sync root gets today's bare `noKeySentence`, byte-identical to before.
 const pendingSentenceIfJoined = (
-  cls: SignedRecordClass, seat: string, txns: readonly TxnFile[], sync?: { readonly syncRoot: string },
+  dir: string, cls: SignedRecordClass, seat: string, txns: readonly TxnFile[], sync?: { readonly syncRoot: string },
 ): string | undefined => {
   if (sync === undefined) return undefined;
   const recordId = recordIdOf(txns);
   if (recordId === null) return undefined;
-  const binding = loadBinding(sync.syncRoot, recordId);
+  const binding = loadBinding(sync.syncRoot, recordId, [], dir);
   if (binding === null) return undefined;
   if ((cls.authorized.get(seat) ?? []).length > 0) return undefined; // already granted -- not pending
   if (!binding.pendingInvites.some((p) => p.seat === seat)) return undefined;
@@ -290,7 +290,7 @@ export const writeAtDoor = (
   const seatKey = identity === undefined ? null : keyFor(seat, identity.keysRoot);
   const authorizedKeys = authorizedKeysFor(cls, seat);
   if (seatKey === null || !authorizedKeys.includes(seatKey.publicKey)) {
-    const pending = cls.kind === "signed" ? pendingSentenceIfJoined(cls, seat, txns, sync) : undefined;
+    const pending = cls.kind === "signed" ? pendingSentenceIfJoined(dir, cls, seat, txns, sync) : undefined;
     throw new Error(pending ?? noKeySentence(seat));
   }
   // SEALING SITS BESIDE SIGNING AT THE SAME DOOR (spec §8.1). Which of the two happens is a

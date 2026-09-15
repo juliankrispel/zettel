@@ -123,3 +123,30 @@ test("Staff stays inside the reader, keeps ⌘P, and stops its poll when the rea
     await expect(page.locator("#zoom-staff")).toBeHidden();
   } finally { await session.stop(); }
 });
+
+test("the hire form sends a terminal command through the desktop bridge", async ({ page }, info) => {
+  const session = await startSession({ prefix: "staff-command-form-", seat: "agent" });
+  try {
+    await page.goto(`${session.origin}/r/zoom/?as=${session.seat}`);
+    await expect(page.locator("#boot-status")).toBeHidden();
+    await page.evaluate(() => {
+      document.documentElement.dataset.host = "desktop";
+      Reflect.set(window, "hireCalls", []);
+      Reflect.set(window, "__TAURI__", { core: { invoke: (command: string, args: unknown) => {
+        Reflect.get(window, "hireCalls").push({ command, args });
+        return Promise.resolve();
+      } } });
+    });
+    await page.goto(`${session.origin}/r/zoom/?as=${session.seat}#staff`);
+    await page.getByRole("button", { name: "Hire someone", exact: true }).click();
+    await expect(page.locator(".staff-hire-account")).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Command", exact: true })).toHaveValue("claude");
+    await page.getByRole("textbox", { name: "Their name", exact: true }).fill("Editor");
+    await page.getByRole("textbox", { name: "Command", exact: true }).fill("claude-work");
+    await page.screenshot({ path: info.outputPath("command-hire.png") });
+    await page.getByRole("button", { name: "Hire and say hello", exact: true }).click();
+    expect(await page.evaluate(() => Reflect.get(window, "hireCalls"))).toEqual([
+      { command: "request_hire", args: { name: "Editor", runner: "claude", command: "claude-work" } },
+    ]);
+  } finally { await session.stop(); }
+});

@@ -96,10 +96,8 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
  * the caller gets to SAY so — the record menu draws the act disabled and explains why. A function
  * that silently did nothing would leave a control that looks live and is not.
  *
- * WHAT CROSSES THE BRIDGE: nothing. The command takes no arguments, and the sheet it opens is the
- * same one the tray item opens, confirmed by the person in a native dialog. The page cannot name
- * the destination and cannot skip the confirmation, which is what keeps board row 130's law —
- * the desktop process is the trusted door — true while the CONTROL lives where a reader expects.
+ * The native process validates the command and staffs the named seat. An explicit seat
+ * preserves an existing identity; omitting it retains ordinary name-based hiring.
  */
 export const desktopRename = (win: Window): (() => void) | null => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return null;
@@ -114,7 +112,7 @@ export const desktopRename = (win: Window): (() => void) | null => {
  *
  * NULL RATHER THAN A NO-OP, for the same reason `desktopRename` answers null: a browser has no
  * trusted door, and a control that looks live and does nothing is worse than one that says why it
- * cannot act. The staff page draws the act disabled and names `zettel staff hire` instead.
+ * cannot act. The staff page draws the act disabled and points to the app.
  *
  * WHAT CROSSES THE BRIDGE: the name and the runner — the ASKING, never the act. That is row 147's
  * ruling applied to hiring: "the sheet is required only for the MOVE, never for the ASKING", after
@@ -123,14 +121,13 @@ export const desktopRename = (win: Window): (() => void) | null => {
  * line a hired staff runs is composed by the CLI from a fixed template and is never passed in
  * from here. Naming a colleague is not naming an executable.
  */
-export const desktopHire = (win: Window): ((name: string, runner: string, account?: string, seat?: string) => void) | null => {
+export const desktopHire = (win: Window): ((name: string, runner: string, command?: string, seat?: string) => void) | null => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return null;
   const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => unknown } } }).__TAURI__;
   const invoke = bridge?.core?.invoke;
   if (typeof invoke !== "function") return null;
-  // The account is a LABEL the CLI resolves (`--account`), and it is omitted rather than sent
-  // empty so a host that predates accounts sees exactly the asking it always saw.
-  return (name: string, runner: string, account?: string, seat?: string) => {
-    void invoke.call(bridge!.core, "request_hire", { name, runner, ...(account === undefined ? {} : { account }), ...(seat === undefined ? {} : { seat }) });
+  // The CLI validates the supplied command name before creating the runner.
+  return (name: string, runner: string, command?: string, seat?: string) => {
+    void invoke.call(bridge!.core, "request_hire", { name, runner, ...(command === undefined ? {} : { command }), ...(seat === undefined ? {} : { seat }) });
   };
 };

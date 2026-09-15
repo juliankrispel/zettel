@@ -53,7 +53,7 @@ test("Staff keeps the actual shell mounted, routes the finder, and stops reading
   const staffRead = vi.fn(() => nextReading ?? Promise.resolve(new Response(JSON.stringify(snapshot), { headers: { etag: '"staff"' } })));
   vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => {
     if (String(url).endsWith("/staff")) return staffRead();
-    return Promise.resolve(new Response(JSON.stringify(String(url).endsWith("/")
+    return Promise.resolve(new Response(JSON.stringify(new URL(String(url), location.href).pathname === "/"
       ? [{ name: "r", path: "/r.zettel", root: "/" }] : { states: [] })));
   }));
   await import("./main.ts");

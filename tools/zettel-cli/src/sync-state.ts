@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
+import { recordIdOf } from "@zettel/collaboration";
+import { readDir } from "./doc-io.ts";
 
 // HOST SYNC STATE (spec §4): relay URL, recordId <-> local dir binding, collisions, pending
 // invites — lives OUTSIDE the record, one JSON file per recordId under a sync-state root. Never
@@ -42,13 +44,41 @@ const bindingPath = (syncRoot: string, recordId: string): string => {
   return target;
 };
 
-export const loadBinding = (syncRoot: string, recordId: string): SyncBinding | null => {
+export class RecordIdCollision extends Error {}
+
+const canonicalDir = (dir: string): string => existsSync(dir) ? realpathSync(dir) : resolvePath(dir);
+
+/** Check the shelf even when no binding exists. Known directories include the standing binding
+ *  and the requested destination (which need not exist yet when joining).
+ *  ponytail: reads the shelf's records per sync operation; index founding identities if shelf size makes this costly. */
+const requireUniqueRecordId = (recordId: string, dirs: readonly string[], known: readonly string[]): void => {
+  const matches = new Set(known.map(canonicalDir));
+  for (const dir of new Set(dirs.map(canonicalDir))) {
+    if (!matches.has(dir) && recordIdOf(readDir(dir).txns) === recordId) matches.add(dir);
+  }
+  if (matches.size > 1) {
+    throw new RecordIdCollision(
+      `refused: record ID ${recordId} names multiple directories: ${[...matches].sort().map((d) => JSON.stringify(d)).join(", ")}; ` +
+      "sharing and sync cannot choose between them. Use one local directory for this ID, keeping any existing sync binding pointed at that directory.",
+    );
+  }
+};
+
+/** dirs is the current host shelf; dir is the record being addressed, or a proposed join
+ *  destination. Omit both only for a raw host-state read without a record context. */
+export const loadBinding = (
+  syncRoot: string, recordId: string, dirs: readonly string[] = [], dir?: string,
+): SyncBinding | null => {
   const p = bindingPath(syncRoot, recordId);
-  if (!existsSync(p)) return null;
-  return JSON.parse(readFileSync(p, "utf8")) as SyncBinding;
+  const binding = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) as SyncBinding : null;
+  requireUniqueRecordId(recordId, dirs, [
+    ...(binding === null ? [] : [binding.dir]), ...(dir === undefined ? [] : [dir]),
+  ]);
+  return binding;
 };
 
 export const saveBinding = (syncRoot: string, binding: SyncBinding): void => {
+  loadBinding(syncRoot, binding.recordId, [], binding.dir);
   const p = bindingPath(syncRoot, binding.recordId);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, JSON.stringify(binding, null, 2), "utf8");

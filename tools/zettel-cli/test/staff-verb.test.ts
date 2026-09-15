@@ -2,7 +2,7 @@
 // the result back through `readRunnersChecked` — the only reader `runners.json` ever has.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRunnersChecked, runnersPath } from "../src/runners-config.ts";
@@ -240,6 +240,29 @@ test("the listing names the accounts this machine has, and which one each staff 
   ]);
 });
 
+
+test("a shell function can be hired, survives config reading, and missing commands write nothing", { skip: !existsSync("/bin/zsh") }, () => {
+  const s = scene();
+  const home = mkdtempSync(join(tmpdir(), "staff-command-shell-"));
+  writeFileSync(join(home, ".zshrc"), 'claude-work() { printf "Test (Claude Code)\\n"; }\n');
+  writeFileSync(join(home, ".zshrc"), readFileSync(join(home, ".zshrc"), "utf8") + 'restricted-claude() { echo "Wrong working folder" >&2; return 1; }\n');
+  const env = { ...process.env, SHELL: "/bin/zsh", ZDOTDIR: home };
+  const result = hire("Editor", s, { command: "claude-work", env, heldRoot: home, seat: "cc/perf" });
+  assert.equal(result.kind, "hired", result.kind === "refused" ? result.reason : "");
+  const read = readRunnersChecked({ configDir: s.configDir });
+  assert.equal(read.kind, "ok");
+  if (read.kind === "ok") {
+    assert.equal(read.entries[0]!.seat, "cc/perf");
+    assert.deepEqual(read.entries[0]!.command, { name: "claude-work", shell: "/bin/zsh" });
+    assert.equal(read.entries[0]!.argv[0], "claude-work");
+    assert.equal(read.entries[0]!.resumeArgv![0], "claude-work");
+  }
+  for (const command of ["colophon-command-does-not-exist", "claude; echo bad", "restricted-claude"]) {
+    const fresh = scene();
+    assert.equal(hire("Editor", fresh, { command, env, heldRoot: home }).kind, "refused");
+    assert.equal(existsSync(runnersPath({ configDir: fresh.configDir })), false);
+  }
+});
 
 test("staffing an exact seat preserves attribution and refuses malformed or human seats before writing", () => {
   const s = scene();

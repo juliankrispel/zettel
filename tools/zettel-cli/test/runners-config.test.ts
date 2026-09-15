@@ -59,6 +59,7 @@ for (const [name, bad] of [
   ["two prompts", entry({ argv: ["/usr/local/bin/claude", "{prompt}", "{prompt}"] })],
   ["embedded prompt", entry({ argv: ["/usr/local/bin/claude", "answer {prompt}"] })],
   ["configured resume", entry({ argv: ["/usr/local/bin/claude", "--resume", "old", "{prompt}"] })],
+  ["invalid command", entry({ command: { name: "claude;bad", shell: "/bin/zsh" } })],
   ["shell executable", entry({ argv: ["/bin/sh", "-c", "{prompt}"] })],
   ["empty session id field", entry({ sessionIdField: "" })],
   ["non-string session id field", entry({ sessionIdField: 1 })],

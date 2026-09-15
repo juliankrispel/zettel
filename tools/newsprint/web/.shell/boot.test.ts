@@ -768,7 +768,7 @@ test("a refused write is reported with the door's sentence and the count, and he
   const alloc = (n: number) => Array.from({ length: n }, (_, i) => pid("julian", 1000 + i));
   mounted.callbacks!.onCommit(
     tx({ origin: "user", agent: "julian" }, spliceAt(client.doc, positionCount(client.doc), 0, [text(alloc(1)[0]!, "x")])),
-    { door: "editor/commit" },
+    { origin: "edit" },
   );
   await vi.waitFor(() => expect(failures).toHaveLength(1));
   expect(failures[0]![0]).toContain("403");
@@ -788,8 +788,8 @@ test("row 145: a delete that did not take is announced with its holders, and cle
   if (undone === null || "barrier" in undone) throw new Error("fixture: the delete must be undoable");
   const seeded = [appended, struck, undone.file].map((f) => ({ name: f.name, content: JSON.parse(f.json) }));
   const ids = [...author.doc.store.runs()]
-    .filter((r) => r.kind === "text" && r.startId.agent === "julian")
-    .flatMap((r) => Array.from({ length: r.text.length }, (_, i) => pid("julian", r.startId.counter + i)));
+    .flatMap((r) => r.kind === "text" && r.startId.agent === "julian"
+      ? Array.from({ length: r.text.length }, (_, i) => pid("julian", r.startId.counter + i)) : []);
   expect(ids).toHaveLength("the paragraph under test".length);
 
   const stream = new FakeEvents();
@@ -807,14 +807,32 @@ test("row 145: a delete that did not take is announced with its holders, and cle
   // anyway (a keystroke cannot afford a refusal) and the client announces the divergence.
   mounted.callbacks!.onCommit(
     tx({ origin: "delete", agent: "advisor/claude" }, { op: "splice", deleteIds: ids, livenessId: pid("advisor/claude", 0) }),
-    { door: "editor/commit" },
+    { origin: "edit" },
   );
-  expect(heard).toHaveLength(1);
+  await vi.waitFor(() => expect(heard).toHaveLength(1));
   expect(heard[0]).toHaveLength(ids.length);
   expect([...new Set(heard[0]!.map((b) => b.heldBy))]).toEqual(["julian"]);
   // The holder writes again: the region is theirs to repair, and the line goes.
   stream.emit("txn", JSON.stringify({ name: repair.name }));
   await vi.waitFor(() => expect(heard).toHaveLength(2));
   expect(heard[1]).toBeNull();
+  shell?.destroy();
+});
+
+
+test("availability follows the record stream and is cleared when the connection is lost", async () => {
+  const stream = new FakeEvents();
+  const heard = vi.fn();
+  const shell = await bootShell(() => () => fakeEditor(), {
+    document, url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network(), openEventSource: () => stream, onAvailability: heard,
+  });
+  const rows = [{ seat: "cc/advisor", available: false, lastListening: 123 }];
+  stream.emit("availability", JSON.stringify(rows));
+  expect(heard).toHaveBeenLastCalledWith(rows);
+  stream.emit("availability", "not json");
+  expect(heard).toHaveBeenCalledTimes(1);
+  stream.emit("error");
+  expect(heard).toHaveBeenLastCalledWith(null);
   shell?.destroy();
 });
