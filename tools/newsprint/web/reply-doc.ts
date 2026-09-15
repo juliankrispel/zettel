@@ -1,4 +1,4 @@
-import { isImageWidth } from "@zettel/island-figure";
+import { isImageWidth, isFileProps } from "@zettel/island-figure";
 import {
   addMark, attributesAt, createAllocator, doc, inlineObject, island, marker, offsetOf, text, requireIsland,
   type Doc, type MarkOp, type PositionId, type Run,
@@ -105,6 +105,14 @@ export const replyBlocksFromDoc = (draft: Doc): ReplyInputBlock[] => {
 
   const emitBlock = (block: BlockNode, family: ReplyListFamily | null, nested: boolean): void => {
     const figure = block.inline.length === 1 ? block.inline[0] : undefined;
+    if (figure?.kind === "island" && figure.islandType === "file") {
+      const props = figure.props;
+      out.push({ kind: "file", text: "", spans: [],
+        ...(isFileProps(props) ? { asset: props.asset, name: props.name, bytes: props.bytes } : { unsupported: "file metadata" }),
+        ...(nested || family !== null || block.children.length > 0 ? { nested: true } : {}),
+      });
+      return;
+    }
     if (figure?.kind === "island" && figure.islandType === "figure") {
       const saved = requireIsland(draft, figure.id).island;
       const caption = saved.slots["caption"] === undefined ? [] : replyBlocksFromDoc(saved.slots["caption"]);
@@ -200,7 +208,7 @@ const blocksToDoc = (blocks: readonly ReplyBlock[], alloc: ReturnType<typeof cre
     }
 
     const markerId = alloc.alloc(1)[0]!;
-    const markerType = nextFamily === null ? (block.kind === "image" ? "paragraph" : block.kind) : "list-item";
+    const markerType = nextFamily === null ? ((block.kind === "image" || block.kind === "file") ? "paragraph" : block.kind) : "list-item";
     runs.push(containerId === null ? marker(markerId, markerType) : marker(markerId, markerType, {}, containerId));
     const markerOffset = offset;
     offset += 1;
@@ -218,6 +226,11 @@ const blocksToDoc = (blocks: readonly ReplyBlock[], alloc: ReturnType<typeof cre
     }
     if (block.kind === "ruling" && block.ordinal !== undefined) {
       marks.push({ from: markerOffset, to: markerOffset + 1, type: "ordinal", value: block.ordinal });
+    }
+    if (block.kind === "file") {
+      runs.push(island(alloc.alloc(1)[0]!, "file", { asset: block.asset, name: block.name, bytes: block.bytes }, {}));
+      offset += 1;
+      continue;
     }
     if (block.kind === "image") {
       runs.push(island(alloc.alloc(1)[0]!, "figure", { asset: block.asset, alt: block.alt ?? "", ...(block.width === undefined ? {} : { width: block.width }) }, {
@@ -252,4 +265,4 @@ export const replyBlocksText = (blocks: readonly ReplyInputBlock[]): string => b
 }).join("\n");
 
 export const replyBlocksAreEmpty = (blocks: readonly ReplyInputBlock[]): boolean =>
-  blocks.every((block) => block.kind !== "image" && block.text.trim() === "" && (block.objects?.length ?? 0) === 0);
+  blocks.every((block) => block.kind !== "image" && block.kind !== "file" && block.text.trim() === "" && (block.objects?.length ?? 0) === 0);

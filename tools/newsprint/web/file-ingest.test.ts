@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { afterEach, expect, test, vi } from "vitest";
+import { createReplyEditor } from "./reply-editor.ts";
+import { replyBlocksAreEmpty, replyBlocksFromDoc, replyBlocksToDoc } from "./reply-doc.ts";
+import { Client } from "@zettel/collaboration";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { fileCardHtml } from "@zettel/island-figure";
+import { readThreads, blocksToHtml } from "@zettel/marginalia";
+import { doc, marker, text, serialize } from "@zettel/model";
+import { uploadFile } from "./file-ingest.ts";
+
+const asset = `assets/${"b".repeat(64)}.bin`;
+const editors: ReturnType<typeof createReplyEditor>[] = [];
+afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+const draft = () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const editor = createReplyEditor(host); editors.push(editor);
+  return { host, editor };
+};
+const choose = (host: HTMLElement, files: File[]) => {
+  const input = host.nextElementSibling!.querySelector("input")!;
+  Object.defineProperty(input, "files", { value: files, configurable: true });
+  input.dispatchEvent(new Event("change"));
+};
+
+test("file-only replies upload, send, reopen for editing, and retain download metadata", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ path: asset, bytes: 3 }), { status: 201 })));
+  const { host, editor } = draft();
+  choose(host, [new File(["pdf"], 'Résumé & "plan".pdf')]);
+  await vi.waitFor(() => expect(host.querySelector("a[download]")).not.toBeNull());
+  const blocks = replyBlocksFromDoc(editor.doc).filter(b => b.kind === "file");
+  expect(blocks).toEqual([{ kind: "file", text: "", spans: [], asset, name: 'Résumé & "plan".pdf', bytes: 3 }]);
+  expect(replyBlocksAreEmpty(blocks)).toBe(false);
+  registerCommentIsland();
+  const client = new Client("test", serialize(doc(marker({ agent: "seed", counter: 0 }, "paragraph"), text({ agent: "seed", counter: 1 }, "body"))));
+  const { handle } = client.comment(1, 5, "test");
+  const before = client.files().length;
+  for (const invalid of [{ asset: "../secret" }, { name: "../secret" }, { bytes: -1 }, { text: "hidden content" }]) {
+    expect(() => client.replyBlocks(handle, [{ ...blocks[0]!, ...invalid }], "test")).toThrow();
+    expect(client.files()).toHaveLength(before);
+  }
+  client.replyBlocks(handle, blocks, "test");
+  const saved = readThreads(client.doc)[0]!.replies[0]!;
+  expect(saved.blocks[0]).toMatchObject({ kind: "file", asset, name: blocks[0]!.name, bytes: 3 });
+  expect(replyBlocksFromDoc(replyBlocksToDoc(saved.blocks))).toEqual(blocks);
+  const rendered = document.createElement("div"); rendered.innerHTML = blocksToHtml(saved.blocks);
+  expect(rendered.querySelector("a")!.download).toBe(blocks[0]!.name);
+  client.editReplyBlocks(handle, saved.handle, blocks, "test");
+  expect(readThreads(client.doc)[0]!.replies[0]!.blocks[0]).toMatchObject({ kind: "file", asset, bytes: 3 });
+  host.querySelector<HTMLElement>(".file-element")!.focus();
+  editor.undo();
+  expect(host.querySelector("a[download]")).toBeNull();
+  editor.redo();
+  expect(host.querySelector("a[download]")).not.toBeNull();
+});
+
+test("late uploads cannot write into a replacement draft", async () => {
+  let finish!: (r: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(r => { finish = r; })));
+  const { host, editor } = draft();
+  choose(host, [new File(["abc"], "old.txt")]);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  editor.destroy(); editors.splice(editors.indexOf(editor), 1); host.replaceChildren();
+  const next = createReplyEditor(host); editors.push(next);
+  finish(new Response(JSON.stringify({ path: asset, bytes: 3 }), { status: 201 }));
+  await new Promise(r => setTimeout(r, 0));
+  expect(replyBlocksAreEmpty(replyBlocksFromDoc(next.doc))).toBe(true);
+});
+
+test("invalid receipts and oversized files never become elements; failures remain visible", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ path: "../secret", bytes: 3 }), { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { host, editor } = draft(); choose(host, [new File(["abc"], "bad.txt")]);
+  await vi.waitFor(() => expect(host.nextElementSibling!.querySelector('[role="alert"]')?.textContent).toContain("invalid file receipt"));
+  expect(replyBlocksAreEmpty(replyBlocksFromDoc(editor.doc))).toBe(true);
+  await expect(uploadFile("", new File([new Uint8Array(25 * 1024 * 1024 + 1)], "large.bin"))).rejects.toThrow("25 MiB");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test("untrusted file metadata cannot inject HTML or link outside record assets", () => {
+  expect(fileCardHtml({ asset: "javascript:alert(1)", name: "x", bytes: 1 })).not.toContain("href");
+  const card = document.createElement("div");
+  card.innerHTML = fileCardHtml({ asset, name: '<img onerror="alert(1)">.txt', bytes: 0 });
+  expect(card.querySelector("img")).toBeNull();
+  expect(card.querySelector("a")!.download).toBe('<img onerror="alert(1)">.txt');
+});

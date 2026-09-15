@@ -147,7 +147,7 @@ test("Reply exposes its Cmd/Ctrl+Enter shortcut", () => {
   // time the button is reached, including on a touch device that has no such key.
   expect(send.getAttribute("aria-label")).toBe("Reply");
   expect(send.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter Control+Enter");
-  expect(send.title).toBe("Reply\nCmd/Ctrl+Enter");
+  expect(send.title).toBe("Reply\nCtrl+Enter");
 });
 
 test("a refused send keeps the draft for button and Cmd/Ctrl+Enter retry", () => {

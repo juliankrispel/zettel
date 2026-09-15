@@ -268,7 +268,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
 
   const linkFrom = (node: EventTarget | null): HTMLAnchorElement | null => {
     const element = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
-    const link = element?.closest<HTMLAnchorElement>("a") ?? null;
+    const link = element?.closest<HTMLAnchorElement>("a:not([download])") ?? null;
     return link !== null && editorHost.contains(link) ? link : null;
   };
   const caretLink = (): HTMLAnchorElement | null => {

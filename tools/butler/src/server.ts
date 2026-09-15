@@ -106,10 +106,17 @@ const handleGetTxns = (res: ServerResponse, docDir: string, since: string | null
   sendJson(res, 200, `{"txns":${txnsArray(since === null ? view.txns : view.txns.filter((t) => t.name > since))}}`);
 };
 
-const readBody = (req: IncomingMessage): Promise<Buffer> =>
+const readBody = (req: IncomingMessage, limit = Infinity): Promise<Buffer> =>
   new Promise((res, rej) => {
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > limit) {
+        chunks.length = 0;
+        rej(new RangeError("asset exceeds the 25 MiB limit"));
+      } else chunks.push(c);
+    });
     req.on("end", () => res(Buffer.concat(chunks)));
     req.on("error", rej);
   });
@@ -198,17 +205,18 @@ const handlePostAsset = async (
   req: IncomingMessage,
   res: ServerResponse,
   docDir: string,
+  download = false,
 ): Promise<void> => {
   const mime = (req.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  const ext = IMAGE_TYPES[mime];
+  const ext = download ? "bin" : IMAGE_TYPES[mime];
   if (ext === undefined) return sendError(res, 415, "asset must be PNG, JPEG, GIF, or WebP");
   const claimedLength = Number(req.headers["content-length"] ?? 0);
   if (Number.isFinite(claimedLength) && claimedLength > MAX_ASSET_BYTES)
     return sendError(res, 413, "asset exceeds the 25 MiB limit");
-  const body = await readBody(req);
-  if (body.length === 0) return sendError(res, 400, "asset body is empty");
+  const body = await readBody(req, MAX_ASSET_BYTES);
+  if (!download && body.length === 0) return sendError(res, 400, "asset body is empty");
   if (body.length > MAX_ASSET_BYTES) return sendError(res, 413, "asset exceeds the 25 MiB limit");
-  if (!hasImageSignature(body, mime)) return sendError(res, 415, `asset bytes do not match ${mime}`);
+  if (!download && !hasImageSignature(body, mime)) return sendError(res, 415, `asset bytes do not match ${mime}`);
   const hash = createHash("sha256").update(body).digest("hex");
   const relative = `assets/${hash}.${ext}`;
   const assetsDir = join(docDir, "assets");
@@ -1295,8 +1303,9 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
         .catch(() => sendError(res, 500, "write failed"));
       return true;
     }
-    if (req.method === "POST" && path === "/asset") {
-      void handlePostAsset(req, res, servedDocDir).catch(() => sendError(res, 500, "asset write failed"));
+    if (req.method === "POST" && (path === "/asset" || path === "/file")) {
+      void handlePostAsset(req, res, servedDocDir, path === "/file").catch(error =>
+        sendError(res, error instanceof RangeError ? 413 : 500, error instanceof RangeError ? error.message : "asset write failed"));
       return true;
     }
     return false;

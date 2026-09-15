@@ -5237,3 +5237,11 @@ body.is-resizing-composer {
 @media (prefers-reduced-motion: reduce) {
   .floating-toolbar, .ui-tooltip { transition-duration: 0ms; }
 }
+
+/* Attachment controls are siblings so editor rerenders cannot consume them. */
+.file-upload-controls { display:flex; align-items:center; gap:8px; margin:8px 0; font:12px/1.4 var(--font-talk, system-ui); }
+.file-upload-controls[hidden] { display:none; }
+.file-upload-button { font:inherit; color:inherit; background:transparent; border:1px solid currentColor; border-radius:4px; padding:4px 8px; cursor:pointer; }
+.file-upload-button:disabled { opacity:.5; cursor:wait; }
+.file-element { margin:8px 0; }
+.file-element:focus, .file-download:focus-visible { outline:2px solid currentColor; outline-offset:3px; }

@@ -351,6 +351,9 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
             include_str!("launch-artwork.js"),
             include_str!("desktop-init.js")
         ))
+        // WKWebView needs a handler to accept downloads. Keep its native Downloads-folder
+        // destination and collision-safe filename; no separate file-saving implementation.
+        .on_download(|_, _| true)
         .inner_size(1100.0, 800.0)
         .visible(false)
         .on_navigation(move |url| match tray::navigation(&origin, url) {

@@ -652,7 +652,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     const start = target instanceof Element
       ? target
       : target instanceof Node ? target.parentElement : null;
-    const link = start?.closest<HTMLAnchorElement>("a");
+    const link = start?.closest<HTMLAnchorElement>("a:not([download])");
     return link && host.contains(link) ? link : null;
   };
 

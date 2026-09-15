@@ -278,3 +278,5 @@ export const registerFigureIsland = (): void => {
     binding: { enumerateHosts: (islandEl, islandId) => enumerateFigureHosts(islandEl, islandId) },
   });
 };
+
+export { registerFileIsland, isFileProps, fileCardHtml, type FileProps } from "./file.js";

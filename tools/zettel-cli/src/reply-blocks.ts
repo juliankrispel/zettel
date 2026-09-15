@@ -1,3 +1,4 @@
+import { isFileProps } from "@zettel/island-figure";
 import type { ReplyBlock, ReplyMarkSpan } from "@zettel/marginalia";
 import { REPLY_LIST_FAMILY, imageMarkdown, isReplyImageAsset } from "@zettel/marginalia";
 import { serialize } from "@zettel/markdown";
@@ -52,6 +53,9 @@ export const renderReplyBlocks = (blocks: readonly ReplyBlock[]): string => {
       case "heading": lines.push(`# ${body}`); break;
       case "heading-2": lines.push(`## ${body}`); break;
       case "heading-3": lines.push(`### ${body}`); break;
+      case "file":
+        lines.push(isFileProps(block) ? inlineMarkdown(block.name, [{ type: "link", from: 0, to: block.name.length, value: block.asset }]) : "File unavailable: invalid attachment");
+        break;
       case "image":
         lines.push(isReplyImageAsset(block.asset) ? imageMarkdown(block.asset, block.alt ?? "") : "Image unavailable: invalid asset reference");
         if (block.caption !== undefined) lines.push(renderReplyBlocks(block.caption));

@@ -1,4 +1,4 @@
-import { isImageWidth } from "@zettel/island-figure";
+import { isImageWidth, fileCardHtml } from "@zettel/island-figure";
 import type { ReplyBlock, ReplyMarkSpan, ReplyListFamily } from "./comments.js";
 import { REPLY_LIST_FAMILY, isReplyImageAsset } from "./comments.js";
 import { agentColor } from "./agent-color.js";
@@ -163,6 +163,7 @@ export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOp
       out += `<${tag} class="turn-body">${blockToHtml(b, opts)}</${tag}>`;
       continue;
     }
+    if (b.kind === "file") { out += `<div class="turn-body file-element">${fileCardHtml(b)}</div>`; continue; }
     if (b.kind === "image") {
       const media = isReplyImageAsset(b.asset)
         ? `<img src="${b.asset}" alt="${escapeHtml(b.alt ?? "")}" loading="lazy" style="display:block;max-width:100%;height:auto${isImageWidth(b.width) ? `;width:${b.width}px` : ""}"><span class="reply-image-error" hidden>Image unavailable: ${escapeHtml(b.asset)}</span>`

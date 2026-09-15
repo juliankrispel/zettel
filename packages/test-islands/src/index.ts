@@ -14,7 +14,7 @@
 // (island-op-undo-barrier Task 4) so upstream tests can build a doc mixing a table island AND
 // a comment-thread island in one place — the composite group-undo gate's whole point.
 import { registerTableIsland } from "@zettel/island-table";
-import { registerFigureIsland } from "@zettel/island-figure";
+import { registerFigureIsland, registerFileIsland } from "@zettel/island-figure";
 import { registerCommentIsland } from "@zettel/island-comment";
 
 // Registers ALL THREE built-in island types (table + figure + comment-thread) for upstream
@@ -23,6 +23,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 export const registerBuiltinIslandsForTest = (): void => {
   registerTableIsland();
   registerFigureIsland();
+  registerFileIsland();
   registerCommentIsland();
 };
 

@@ -19,6 +19,7 @@
 // the impure counterpart -- it constructs -- and it registers nothing, because who registers,
 // with which host, and for how long is still each surface's own business (the composer registers
 // once for the page's life; the in-turn editor churns per edit).
+import { installFileIngest } from "./file-ingest.ts";
 import { boundaryAfterBlock, blockKeyAt, createEditor, type Editor } from "@zettel/editor";
 import { createAllocator, doc as makeDoc, island, marker, positionCount, serializePositionId, spliceAt, type Allocator, type Doc } from "@zettel/model";
 import { installImageIngest } from "./image-ingest.ts";
@@ -35,6 +36,7 @@ import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
  * local allocator with the editor and keeps it alive across draft restores.
  */
 export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocator): Editor => {
+  alloc ??= createAllocator(`reply/draft-${crypto.randomUUID()}`, 1);
   const editor = createEditor({
     ...(alloc === undefined ? {} : { agent: alloc.agent, alloc }),
     ...(doc === undefined ? {} : { doc }),
@@ -89,7 +91,8 @@ export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocato
       host.after(notice);
     },
   });
+  const detachFiles = installFileIngest(host, editor, alloc);
   const destroy = editor.destroy;
-  editor.destroy = () => { destroyed = true; ingest.destroy(); notice?.remove(); destroy(); };
+  editor.destroy = () => { destroyed = true; detachFiles(); ingest.destroy(); notice?.remove(); destroy(); };
   return editor;
 };

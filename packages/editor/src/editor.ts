@@ -2,7 +2,7 @@ import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, pa
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type QuestionTarget } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
-import { isImageWidth, registerFigureIsland } from "@zettel/island-figure";
+import { isImageWidth, registerFigureIsland, registerFileIsland } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -366,6 +366,7 @@ export const createEditor = (opts?: {
   if (opts?.registerBuiltinIslands !== false) {
     registerTableIsland();
     registerFigureIsland();
+    registerFileIsland();
   }
   const agent = opts?.agent ?? genAgent();
   const alloc = opts?.alloc ?? createAllocator(agent, 1);

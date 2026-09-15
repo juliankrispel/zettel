@@ -6,6 +6,16 @@ it. It replaced the retired bespoke homepage editor and publishing tool, so
 any record can be opened and collaboratively edited through one maintained
 surface.
 
+## File attachments
+
+Use **Attach file** below the record editor or a reply draft. The file card shows the
+filename and size; click it to download. Files may be up to 25 MiB, and file-only replies
+can be sent and edited. Deleting a card is undoable and keeps the asset bytes.
+
+Bytes live in the record's `assets/` directory under a content hash; keep that directory
+when moving or copying a record. Like existing image assets, these bytes are local to the
+host: transaction relay sync does not transfer them or encrypt them for sealed records.
+
 ## Running it
 
 **There is no `pnpm dev` here, and the absence is the design.** This package

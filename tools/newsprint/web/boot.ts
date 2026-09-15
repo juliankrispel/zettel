@@ -30,10 +30,11 @@ import { registerFigureIsland } from "@zettel/island-figure";
 registerCommentIsland();
 registerFigureIsland();
 
+import { installFileIngest } from "./file-ingest.ts";
 import { createEditor, type Editor } from "@zettel/editor";
 import type { QuestionTarget } from "@zettel/view-dom";
 import { isBodyBlock } from "@zettel/marginalia";
-import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
+import { createAllocator, type Allocator, type Doc, type Skip, type SkipCode, type SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { anchorSummaries, classify, decorationsFor, type ThreadClassification } from "./threads.ts";
 import { decorateActiveAnchor, decorateAnchorChips, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
@@ -175,10 +176,11 @@ export const mountConversation = (opts: {
   readonly activeAnchor?: boolean;
 }): Editor => {
   let paintedThreads: { readonly doc: Doc; readonly threads: ThreadClassification } | null = null;
+  const alloc = opts.alloc ?? createAllocator(opts.agent, 1);
   const editor = createEditor({
     agent: opts.agent,
     doc: opts.doc,
-    ...(opts.alloc !== undefined ? { alloc: opts.alloc } : {}),
+    alloc,
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     ...(opts.onOptionTap !== undefined ? { onOptionTap: opts.onOptionTap } : {}),
     ...(opts.onQuestionOther !== undefined ? { onQuestionOther: opts.onQuestionOther } : {}),
@@ -251,9 +253,11 @@ export const mountConversation = (opts: {
   paint();
   editor.subscribe(paint);
 
+  const detachFiles = installFileIngest(opts.editorHost, editor, alloc);
   const destroy = editor.destroy.bind(editor);
   editor.destroy = () => {
     opts.editorHost.removeEventListener("click", onAnchorClick);
+    detachFiles();
     destroy();
   };
 

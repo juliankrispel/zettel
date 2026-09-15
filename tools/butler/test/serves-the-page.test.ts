@@ -348,3 +348,27 @@ test("the reading page keeps the record's endpoints and its own bundle", async (
     assert.match(await classic.text(), /shell\.css/);
   } finally { await stop(); }
 });
+
+test("uploaded files download verbatim, safely, from their own record", async () => {
+  const root = bootRoot("margin", "roadmap");
+  const { base, stop } = await serving(root);
+  try {
+    for (const bytes of ["<script>alert(1)</script>", ""]) {
+      const response = await fetch(`${base}/margin/file`, { method: "POST", body: bytes });
+      assert.equal(response.status, 201);
+      const stored = await response.json() as { path: string; bytes: number };
+      assert.match(stored.path, /^assets\/[a-f0-9]{64}\.bin$/);
+      assert.equal(stored.bytes, Buffer.byteLength(bytes));
+      const download = await fetch(`${base}/margin/zoom/${stored.path}`);
+      assert.equal(download.headers.get("content-type"), "application/octet-stream");
+      assert.equal(download.headers.get("content-disposition"), "attachment");
+      assert.equal(download.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(await download.text(), bytes);
+      assert.equal((await fetch(`${base}/roadmap/${stored.path}`)).status, 404);
+      const repeat = await fetch(`${base}/margin/file`, { method: "POST", body: bytes });
+      assert.deepEqual(await repeat.json(), { path: stored.path, bytes: stored.bytes, mime: "text/plain" });
+    }
+    const large = await fetch(`${base}/margin/file`, { method: "POST", body: Buffer.alloc(25 * 1024 * 1024 + 1) });
+    assert.equal(large.status, 413);
+  } finally { await stop(); }
+});

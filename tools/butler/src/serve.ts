@@ -310,7 +310,10 @@ const sendFile = async (res: ServerResponse, root: string, relative: string): Pr
   }
   try {
     const bytes = await readFile(file);
-    res.writeHead(200, { "content-type": CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream" });
+    res.writeHead(200, {
+      "content-type": CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
+      ...(extname(file) === ".bin" ? { "content-disposition": "attachment", "x-content-type-options": "nosniff" } : {}),
+    });
     res.end(bytes);
   } catch {
     res.writeHead(404, { "content-type": "application/json" });

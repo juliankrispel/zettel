@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.151.0
+
+- Attach files in the record editor and reply drafts. File elements preserve the original filename and size and offer a download, including after a reply is sent or edited. Uploads use record-local assets with a 25 MiB limit; arbitrary files are served as downloads.
+
 ## 0.149.3 — 2026-09-15
 
 - New clear records carry a fresh signed `mint.salt` in their founding transaction,

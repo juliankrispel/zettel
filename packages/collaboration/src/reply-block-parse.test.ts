@@ -220,6 +220,7 @@ const RECIPE_FOR: Readonly<Record<Exclude<ReplyBlockKind, "paragraph">, ReplyRec
   "heading": { door: "markdown", md: "# a" },
   "heading-2": { door: "markdown", md: "## a" },
   "heading-3": { door: "markdown", md: "### a" },
+  "file": { door: "blocks", blocks: [{ kind: "file", text: "", spans: [], asset: `assets/${"b".repeat(64)}.bin`, name: "notes.pdf", bytes: 42 }] },
   "image": { door: "markdown", md: `![a](assets/${"a".repeat(64)}.png)` },
   "list-item": { door: "markdown", md: "- a" },
   "ordered-list-item": { door: "markdown", md: "1. a" },

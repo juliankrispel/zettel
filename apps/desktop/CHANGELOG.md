@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.42 (development)
+
+- File attachments download to the native Downloads folder with their original filenames. Existing files are kept; repeated downloads receive a numbered name.
+
 ## 0.5.40 (development)
 
 - Staff an absent agent under its exact seat name through the existing command-based hire door.

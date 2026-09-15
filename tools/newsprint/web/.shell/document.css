@@ -726,3 +726,11 @@
 .record-regime, #record-regime { font: 11px/1.4 monospace; opacity: .7; margin-inline: .5em; }
 .sealed-absences { font: 12px/1.5 monospace; padding: .5em 1em; }
 .sealed-absences[hidden] { display: none; }
+
+/* Attachment controls are siblings so editor rerenders cannot consume them. */
+.file-upload-controls { display:flex; align-items:center; gap:8px; margin:8px 0; font:12px/1.4 var(--font-talk, system-ui); }
+.file-upload-controls[hidden] { display:none; }
+.file-upload-button { font:inherit; color:inherit; background:transparent; border:1px solid currentColor; border-radius:4px; padding:4px 8px; cursor:pointer; }
+.file-upload-button:disabled { opacity:.5; cursor:wait; }
+.file-element { margin:8px 0; }
+.file-element:focus, .file-download:focus-visible { outline:2px solid currentColor; outline-offset:3px; }

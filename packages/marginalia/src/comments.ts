@@ -1,4 +1,4 @@
-import { isImageWidth } from "@zettel/island-figure";
+import { isImageWidth, isFileProps } from "@zettel/island-figure";
 import { scopedReading, materializeRange, type ReadingScope } from "@zettel/model";
 import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
@@ -402,7 +402,7 @@ export const buildReply = (
 // and `REPLY_LIST_FAMILY` must account for all three (a compile error until it does — see there).
 export const REPLY_BLOCK_KINDS = [
   "paragraph", "list-item", "ordered-list-item", "task-list-item", "blockquote", "code",
-  "question", "option", "ruling", "heading", "heading-2", "heading-3", "image",
+  "question", "option", "ruling", "heading", "heading-2", "heading-3", "image", "file",
 ] as const;
 export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
 
@@ -423,6 +423,7 @@ export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily 
   "heading-2": null,
   "heading-3": null,
   "image": null,
+  "file": null,
   "list-item": "bullet",
   "task-list-item": "bullet",
   "ordered-list-item": "ordered",
@@ -436,6 +437,8 @@ export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily 
 };
 
 export interface ReplyInputBlock {
+  readonly name?: string;
+  readonly bytes?: number;
   readonly text: string;
   readonly spans: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
@@ -497,6 +500,14 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
     if (para.nested === true) {
       throw new Error(`reply: block ${index + 1} contains a nested list or block; replies take flat blocks. Nothing was written.`);
     }
+    if (kind === "file") {
+      if (!isFileProps(para)) throw new Error("reply: invalid file attachment. Nothing was written.");
+      if (para.text !== "" || para.spans.length > 0 || (para.objects?.length ?? 0) > 0
+        || para.alt !== undefined || para.width !== undefined || para.caption !== undefined)
+        throw new Error("reply: files cannot contain inline content or image metadata. Nothing was written.");
+    } else if (para.name !== undefined || para.bytes !== undefined) {
+      throw new Error("reply: file metadata belongs on a file block. Nothing was written.");
+    }
     if (kind === "image") {
       if (!isReplyImageAsset(para.asset)) throw new Error(`reply: block ${index + 1} needs a valid record image asset. Nothing was written.`);
       if (para.alt !== undefined && typeof para.alt !== "string") throw new Error("reply: invalid image alt text. Nothing was written.");
@@ -505,7 +516,7 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
       }
       if (para.width !== undefined && !isImageWidth(para.width)) throw new Error("reply: invalid image width. Nothing was written.");
       if (para.caption !== undefined) validateReplyBlocks(para.caption);
-    } else if (para.width !== undefined || para.asset !== undefined || para.alt !== undefined || para.caption !== undefined) {
+    } else if (kind !== "file" && (para.width !== undefined || para.asset !== undefined || para.alt !== undefined || para.caption !== undefined)) {
       throw new Error(`reply: block ${index + 1} has image metadata on '${kind}'. Nothing was written.`);
     }
     let previousOffset = -1;
@@ -594,6 +605,10 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
 // Clone one block's structured inline content into freshly allocated runs. Object offsets are
 // CONTENT offsets (characters + earlier objects), while `text` contains characters only.
 const appendInlineRuns = (content: Run[], para: InlinePara, alloc: Allocator): number => {
+  if (para.kind === "file") {
+    content.push(island(alloc.alloc(1)[0]!, "file", { asset: para.asset, name: para.name, bytes: para.bytes }, {}));
+    return 1;
+  }
   if (para.kind === "image") {
     // The document's figure shape, inside this reply block. Bytes stay beside the record.
     content.push(island(alloc.alloc(1)[0]!, "figure", { asset: para.asset, alt: para.alt ?? "", ...(para.width === undefined ? {} : { width: para.width }) }, {
@@ -1146,6 +1161,8 @@ export interface ReplyMarkSpan { readonly type: string; readonly from: number; r
 // `objects` is present only when the block holds at least one inline object. `text` contains
 // characters only; object and mark offsets are in content space (characters plus objects).
 export interface ReplyBlock {
+  readonly name?: string;
+  readonly bytes?: number;
   readonly width?: number; // preferred image width in CSS pixels; clamped by its container
   readonly asset?: string;
   readonly alt?: string;
@@ -1544,7 +1561,7 @@ const readReplies = (
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
     // `markerOffset` is `null` for a TOMBSTONED marker — see `blockClaims`.
-    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null; image?: Pick<ReplyBlock, "asset" | "alt" | "caption" | "width"> }[];
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null; file?: Pick<ReplyBlock, "asset" | "name" | "bytes">; image?: Pick<ReplyBlock, "asset" | "alt" | "caption" | "width"> }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
 
@@ -1649,6 +1666,7 @@ const readReplies = (
         ...(b.objects.length > 0 ? { objects: b.objects } : {}),
         ...blockClaims(b.markerOffset),
         ...b.image,
+        ...b.file,
       })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
@@ -1714,6 +1732,10 @@ const readReplies = (
     if (r.kind === "island") {
       const block = current?.blocks[current.blocks.length - 1];
       if (block && live) {
+        if (r.islandType === "file" && isFileProps(r.props)) {
+          block.file = { asset: r.props.asset, name: r.props.name, bytes: r.props.bytes };
+          current!.text += r.props.name;
+        }
         if (r.islandType === "figure") {
           const captionReplies = readReplies(r.slots["caption"], {}, false).replies;
           const caption = captionReplies.flatMap(reply => reply.blocks);
