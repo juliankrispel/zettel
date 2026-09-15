@@ -1067,9 +1067,9 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   position: absolute;
   z-index: 3;
   left: 11px;
-  min-width: 180px;
-  max-width: 320px;
-  max-height: 220px;
+  width: min(320px, calc(100% - 22px));
+  max-height: min(220px, 40vh);
+  overscroll-behavior: contain;
   overflow-y: auto;
   box-sizing: border-box;
   border: 1px solid var(--hairline);
@@ -1108,13 +1108,19 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 /* ROW 139: the last row grants, and says so; the one line it gave when it introduced itself
    follows, softer. A name nobody has met gets a note, not a button. */
 .zoom-mention-row[data-grant] .zoom-mention-name { color: var(--action); }
-/* A GRANT ROW IS TWO LINES, because the seat's name is the one thing the person must read before
-   granting it: beside its purpose on one line, the label was clipped to "grant and men…" in the
-   320px menu (measured in the real-browser walk). The label never clips here; the purpose sits under
-   it, indented past the disc (18px + its 1px border each side + the row's 8px gap). */
-.zoom-mention-row[data-grant] { flex-wrap: wrap; row-gap: 0; }
-.zoom-mention-row[data-grant] .zoom-mention-name { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.zoom-mention-purpose { flex-basis: 100%; padding-left: 28px; box-sizing: border-box; opacity: 0.7; font-size: 13px; line-height: 18px; }
+/* Keep the full seat readable; long introductions get two lines and a full-text tooltip. */
+.zoom-mention-row[data-grant] { display: grid; grid-template-columns: 20px minmax(0, 1fr); row-gap: 2px; }
+.zoom-mention-row[data-grant] .zoom-mention-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.zoom-mention-purpose {
+  grid-column: 2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  opacity: 0.7;
+  font-size: 12px;
+  line-height: 16px;
+}
 .zoom-mention-stranger { padding: 4px 6px; font: 13px/20px var(--font-talk); color: var(--ink); opacity: 0.7; }
 
 .zoom-mention-disc {

@@ -3646,3 +3646,40 @@ test("a fragmented suggested ending renders readable Before and After passages",
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+test("mention picker stays compact in a zoomed thread with long staff descriptions", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-compact-mentions-", seat: "agent" });
+  try {
+    // A 1860×1150 window at 250% zoom has this CSS viewport.
+    await page.setViewportSize({ width: 744, height: 460 });
+    append(session, "A passage to discuss.");
+    const thread = comment(session, handleFor(session, "A passage to discuss."), "A first turn.");
+    const purpose = "Payments, VAT and Stripe reconciliation — builds the code, runs the read-only checks against production, and explains everything that needs attention.";
+    for (let i = 0; i < 8; i++) {
+      await staffTool(session, "zettel_introduce", { seat: `cc/payments-${i}`, purpose });
+    }
+    await zoomReady(page, session);
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}#c/${thread}`);
+    await settled(page);
+    await page.locator(".zoom-composer-input").click();
+    await page.keyboard.type("@");
+    const menu = page.getByRole("listbox", { name: "Mention a seat" });
+    await expect(menu.getByRole("option")).toHaveCount(8);
+    const bounds = await menu.boundingBox();
+    expect(bounds!.height).toBeLessThanOrEqual(460 * 0.4 + 1);
+    expect(bounds!.y).toBeGreaterThanOrEqual(8);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(744 - 8);
+    expect(await menu.locator(".zoom-mention-purpose").first().evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+    await expect(menu).toHaveCSS("opacity", "1");
+    await page.screenshot({ path: info.outputPath("compact-mentions.png") });
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown");
+    const active = menu.locator('[aria-selected="true"]');
+    const activeBox = await active.boundingBox();
+    const menuBox = await menu.boundingBox();
+    expect(activeBox!.y).toBeGreaterThanOrEqual(menuBox!.y);
+    expect(activeBox!.y + activeBox!.height).toBeLessThanOrEqual(menuBox!.y + menuBox!.height);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".zoom-composer-input")).toContainText("@cc/payments-7");
+    await expect(menu).toBeHidden();
+  } finally { await session.stop(); }
+});

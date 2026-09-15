@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.146.2 — 2026-09-15
+
+- The thread mention picker stays within the available space at high zoom. Staff
+  descriptions use at most two lines, with the full introduction available on hover;
+  keyboard navigation keeps the selected option visible without moving the thread.
+
 ## 0.146.1 — 2026-09-15
 
 - Suggestion reviews show separate Before and After passages for fragmented edits,
