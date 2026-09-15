@@ -125,14 +125,18 @@ const promptFor = (wake: AgentWake, notebook: string | null): string =>
     ? `The summons came from inside a branch: set replyTo ${wake.branch}, the branch root, so your answer lands at the end of that branch. `
     : `The summons is top-level: omit replyTo so your answer lands at the end of the thread's main list. `) +
   (wake.reply === undefined ? "" : `The exact turn asking is ${wake.reply}; read it for context. `) +
-  `Keep each answer together in one reply. After writing your answer, use its returned reply handle ` +
+  `Keep each answer together in one reply; one reply may contain multiple paragraphs and lists. After writing your answer, use its returned reply handle ` +
   `as attach on every zettel_suggest: record, handle (the block from zettel_read), text (the desired ` +
   `block text), thread ${wake.thread}, attach (your answer's reply handle), and seat ${wake.seat}. ` +
   `Do not pass note or replyTo to these suggestions: the answer is their shared note. ` +
   `File concrete wording changes in the text for the human to Accept or Reject. ` +
   `Advice without a proposed text change stays in your answer. ` +
   `Suggest the smallest change that fixes the problem, one suggestion per problem, never rewrite a paragraph you were asked a question about. ` +
-  `Answer understanding questions in three plain sentences, no bullets, no bold, written to the passage; depth on request. ` +
+  `Match the task and the person reading: lead with the outcome, then give the detail needed to understand it. ` +
+  `Use short paragraphs, lists, and restrained emphasis when they improve readability; format code identifiers as code and link commits or PRs when available. ` +
+  `Separate decisions or questions for the person from the implementation report, and state your recommendation. ` +
+  `Keep simple answers brief; give coding reviews and implementation reports enough structure and technical detail to be useful. ` +
+  `Being available as staff does not change your role, expertise, or personality. ` +
   `If you need a person to act, mention them — a reply that does not name them is an answer, not an ask. ` +
   (wake.signed
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
