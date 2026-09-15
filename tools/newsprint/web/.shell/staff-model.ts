@@ -55,6 +55,12 @@ export interface StaffSnapshot {
    * which would blank the whole staff page over a capability it simply does not have.
    */
   readonly hiring?: { readonly runners: readonly HireableRunner[]; readonly accounts?: readonly HireableAccount[] };
+  /**
+   * Seats this host has MET through `zettel_introduce` but not hired, with the one line each gave
+   * (row 139). OPTIONAL for the same reason `hiring` is: a host that predates the field must
+   * degrade to "nothing to offer", never to a thrown shape error.
+   */
+  readonly introduced?: readonly { readonly seat: string; readonly purpose: string }[];
 }
 
 export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -102,6 +108,10 @@ export const snapshotOf = (value: unknown): StaffSnapshot => {
         && typeof account.dir === "string" && typeof account.default === "boolean"))) {
       throw new Error("the staff reading contains an invalid account");
     }
+  }
+  if (value.introduced !== undefined && (!Array.isArray(value.introduced)
+    || !value.introduced.every((seat) => object(seat) && typeof seat.seat === "string" && typeof seat.purpose === "string"))) {
+    throw new Error("the staff reading contains an invalid introduced seat");
   }
   return value as unknown as StaffSnapshot;
 };

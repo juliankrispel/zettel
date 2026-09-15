@@ -29,6 +29,7 @@ import { mountSidebar } from "./sidebar.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
+import { fetchKnownSeats, grantThenCatchUp } from "./conversation/known-seats.ts";
 import { desktopRename, mountDesktopTitlebar } from "../desktop-host.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
@@ -525,6 +526,12 @@ export const withZoomPage = (
         self: opts.seat,
         onRefusal: callbacks.onRefusal,
         onSent: () => opts.onReplySent?.(),
+        // ROW 139: who this host has met, and the butler's grant route under this seat -- read
+        // lazily through the page's own fetch so a test mount never touches the network. The grant
+        // resolves only after this page's allocator has caught up with the counter the host spent
+        // signing it, or the reply that follows is refused as a stale tab (412).
+        knownSeats: () => fetchKnownSeats(globalThis.fetch),
+        grant: grantThenCatchUp(globalThis.fetch, { record: () => name, seat: opts.seat, alloc: session.alloc }),
       });
       composer = composerInstance;
       // THE SAME GUARD AGAIN, AND FOR THE SAME REASON: Resolve is a write.

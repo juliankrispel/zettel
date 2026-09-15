@@ -82,10 +82,14 @@ export interface MentionMenuOptions {
   /**
    * Replace `[at, caret)` with `@seat ` in the field. The composer owns this because only it holds
    * the editor whose `type()` produces an undoable edit; a menu that spliced DOM directly would
-   * write text the model never saw.
+   * write text the model never saw. `grant` is true when the row picked was a "grant and mention"
+   * offer (row 139): the composer keeps that name as text and grants on Send.
    */
-  readonly pick: (at: number, seat: string) => void;
+  readonly pick: (at: number, seat: string, grant: boolean) => void;
 }
+
+/** The line shown for a namespaced name nobody on this host has met (row 139). */
+export const strangerLine = (name: string): string => `${name} has not met this host — it introduces itself first`;
 
 export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   const doc = opts.anchor.ownerDocument;
@@ -110,13 +114,23 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   };
 
   const choose = (index: number): void => {
-    const seat = matches[index]?.seat;
+    const entry = matches[index];
     const from = at;
     // CLOSE BEFORE PICKING, NOT AFTER. `pick` types into the editor, which fires the input
     // listener that calls `refresh()` -- and refresh would reopen the menu on the token it has
     // just completed if the menu were still holding its query.
     close();
-    if (seat !== undefined && from >= 0) opts.pick(from, seat);
+    if (entry !== undefined && from >= 0) opts.pick(from, entry.seat, entry.grant !== undefined);
+  };
+
+  /** The one non-selectable row: a namespaced name the host has never met. */
+  const paintStranger = (name: string): void => {
+    const line = doc.createElement("div");
+    line.className = "zoom-mention-stranger";
+    line.setAttribute("role", "note");
+    line.textContent = strangerLine(name);
+    list.replaceChildren(line);
+    list.hidden = false; list.inert = false;
   };
 
   const paint = (): void => {
@@ -136,7 +150,17 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       if (entry.present) disc.dataset["present"] = "";
       const name = row.appendChild(doc.createElement("span"));
       name.className = "zoom-mention-name";
-      name.textContent = `@${entry.seat}`; // the whole seat: `@cc` for `cc/perf` read as stripped
+      // A GRANT ROW SAYS WHAT SEND WILL DO (row 139): grant under the sender's seat, then mention.
+      // It carries the seat's own one line so the person can tell `cc/perf` from `cc/perf-old`.
+      if (entry.grant !== undefined) {
+        row.dataset["grant"] = "";
+        name.textContent = `grant and mention ${entry.seat}`;
+        const purpose = row.appendChild(doc.createElement("span"));
+        purpose.className = "zoom-mention-purpose";
+        purpose.textContent = `— ${entry.grant}`;
+      } else {
+        name.textContent = `@${entry.seat}`; // the whole seat: `@cc` for `cc/perf` read as stripped
+      }
       name.title = entry.seat;
       // `mousedown`, NOT `click`. A click fires after the field has already lost focus to this
       // button, and the caret -- which `pick` needs to splice against -- is gone by then.
@@ -164,8 +188,20 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       close();
       return false;
     }
-    const next = matchingMentionSeats(opts.seats(), query.query);
+    // GRANT OFFERS COME LAST, whatever the ranking says: the vocabulary's own rows are the seats
+    // that are already here, and the last row is the one act that changes the record.
+    const ranked = matchingMentionSeats(opts.seats(), query.query);
+    const next = [...ranked.filter((entry) => entry.grant === undefined), ...ranked.filter((entry) => entry.grant !== undefined)];
     if (next.length === 0) {
+      // A NAMESPACED name nobody has met gets the stranger line (row 139): nothing to pick, and
+      // nothing is granted -- the seat introduces itself first. A bare name is a person, never a
+      // stranger, and the menu simply closes as it always did.
+      if (query.query.includes("/")) {
+        matches = [];
+        at = query.at;
+        paintStranger(query.query);
+        return true;
+      }
       close();
       return false;
     }

@@ -655,3 +655,98 @@ test("a granted-but-silent seat completes to a chip and reaches the record as a 
   const saved = apply(getDoc(), tx({ origin: "test", agent: "julian" }, ...dispatch.mock.calls[0]![0] as Op[]));
   expect(readThreads(saved).find(t => t.handle === thread)!.replies.at(-1)!.blocks[0]!.objects![0]!.seat).toBe("cc/perf");
 });
+
+// ---- ROW 139: Send grants, then writes; a known-but-unlinked name refuses ----------------------
+
+/**
+ * A composer whose host knows `cc/rafyo-payments` (introduced, ungranted here) and can grant.
+ * `grant` is the injected door: the real page posts to the butler's grant route; here it records
+ * the call so the test can assert ORDER against the reply's dispatch.
+ */
+const withGrantDoor = (grantImpl?: (grantee: string) => Promise<void>) => {
+  host = document.body.appendChild(document.createElement("div"));
+  const { alloc, thread, current } = seeded();
+  const client = new Client("julian", serialize(current));
+  const dispatch = vi.fn((ops: Op[]) => {
+    client.commitLocal(tx({ origin: "reply", agent: "julian" }, ...ops), "test", 1_785_000_000_002);
+  });
+  const onRefusal = vi.fn();
+  const order: string[] = [];
+  const grant = vi.fn(async (grantee: string) => {
+    order.push(`grant ${grantee}`);
+    await grantImpl?.(grantee);
+  });
+  const composer = mountComposer({
+    host, editor: () => fakeEditor(() => client.doc, (ops) => { order.push("reply"); dispatch(ops as Op[]); }), alloc, self: "julian", onRefusal,
+    knownSeats: async () => [{ seat: "cc/rafyo-payments", purpose: "the VAT briefing" }],
+    grant,
+  });
+  composers.push(composer);
+  return { composer, client, thread, dispatch, onRefusal, grant, order };
+};
+
+const flush = async (): Promise<void> => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+test("picking 'grant and mention' keeps the name as text; Send grants FIRST, then writes a reply whose mention links", async () => {
+  const { composer, client, thread, onRefusal, grant, order } = withGrantDoor();
+  composer.setThread(at(thread));
+  composer.insertText("over to @cc/rafyo");
+  // The menu learns the host's known seats on the first `@`; let that read land.
+  await flush();
+  const row = host.querySelector<HTMLElement>(".zoom-mention-row[data-grant]");
+  expect(row, "the last row offers the known, ungranted seat").not.toBeNull();
+  row!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(shownText(), "a seat name is text until granted").toContain("@cc/rafyo-payments");
+  expect(fieldIn().querySelector(".mention"), "no chip before the grant is in the record").toBeNull();
+
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  await flush();
+  expect(grant).toHaveBeenCalledWith("cc/rafyo-payments");
+  expect(order).toEqual(["grant cc/rafyo-payments", "reply"]);
+  const reply = readThreads(client.doc).find((t) => t.handle === thread)!.replies.at(-1)!;
+  expect(reply.blocks[0]!.objects).toEqual([{ offset: 8, seat: "cc/rafyo-payments" }]);
+  expect(onRefusal).toHaveBeenCalledWith();
+});
+
+test("a refused grant refuses the whole send with the door's sentence, and nothing is written", async () => {
+  const { composer, client, thread, dispatch, onRefusal, order } = withGrantDoor(async () => {
+    throw new Error("grant: nik cannot grant to cc/rafyo-payments — rank");
+  });
+  composer.setThread(at(thread));
+  composer.insertText("over to @cc/rafyo");
+  await flush();
+  host.querySelector<HTMLElement>(".zoom-mention-row[data-grant]")!
+    .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  await flush();
+  expect(order).toEqual(["grant cc/rafyo-payments"]);
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(onRefusal).toHaveBeenCalledWith("grant: nik cannot grant to cc/rafyo-payments — rank");
+  expect(readThreads(client.doc).find((t) => t.handle === thread)!.replies).toHaveLength(0);
+  expect(shownText(), "the draft is kept for another try").toContain("@cc/rafyo-payments");
+});
+
+test("a known seat typed raw and left unlinked refuses the send by name; @nobody stays prose", async () => {
+  const { composer, client, thread, dispatch, onRefusal, grant } = withGrantDoor();
+  composer.setThread(at(thread));
+  composer.insertText("over to @cc/rafyo-payments now");
+  await flush();
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  await flush();
+  expect(grant).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(onRefusal).toHaveBeenCalledWith(
+    'cc/rafyo-payments is known here but holds no grant in this record — pick "grant and mention" from the @ menu, or leave the name out.',
+  );
+
+  const prose = withGrantDoor();
+  prose.composer.setThread(at(prose.thread));
+  prose.composer.insertText("ask @nobody about it");
+  await flush();
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  await flush();
+  const reply = readThreads(prose.client.doc).find((t) => t.handle === prose.thread)!.replies.at(-1)!;
+  expect(reply.blocks[0]!.text).toBe("ask @nobody about it");
+  expect(reply.blocks[0]!.objects ?? []).toEqual([]);
+  void client;
+});

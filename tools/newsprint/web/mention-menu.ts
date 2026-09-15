@@ -1,6 +1,12 @@
 export interface MentionableSeat {
   readonly seat: string;
   readonly present: boolean;
+  /**
+   * Present on a "grant and mention" row (row 139): the seat is one this host has MET but the
+   * record has not granted, and the value is the one line it gave when it introduced itself.
+   * Picking such a row keeps the name as text; Send grants first and only then links the mention.
+   */
+  readonly grant?: string;
 }
 
 export const initialOf = (seat: string): string =>

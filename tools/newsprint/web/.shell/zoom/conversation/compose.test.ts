@@ -4,7 +4,9 @@ import { buildRecordThread, buildReplyRich, readThreads } from "@zettel/marginal
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReplyBlock } from "@zettel/marginalia";
 import { replyBlocksToDoc } from "../../../reply-doc.ts";
-import { blocksFromDraft, composerOwed, draftIsEmpty, linkableSeats, mentionVocabulary } from "./compose.ts";
+import {
+  blocksFromDraft, composerOwed, draftIsEmpty, grantOffers, linkableSeats, mentionVocabulary, unlinkedKnownRefusal, unlinkedKnownSeats,
+} from "./compose.ts";
 
 registerCommentIsland();
 
@@ -167,4 +169,35 @@ test("linkableSeats is the union the doors use, so a typed @granted-seat links a
   const [block] = blocksFromDraft(draftOf({ text: "over to @cc/perf now", marks: [] }), linkableSeats(["julian"], ["cc/perf"]));
   expect(block!.text).toBe("over to  now");
   expect(block!.objects).toEqual([{ offset: 8, seat: "cc/perf" }]);
+});
+
+// ---- ROW 139: grant and mention ----------------------------------------------------------------
+//
+// The `@` menu's LAST ROW offers a seat the host has MET (introduced or hired) but the record has
+// not granted: "grant and mention cc/x". Not arbitrary text -- a mention spawns a process, so only
+// a seat the host already knows may be offered. And Send REFUSES a known seat typed raw and left
+// unlinked, rather than landing it as prose that wakes nobody (absence refuses; it never
+// substitutes).
+
+test("grantOffers: a host-known seat the record has not granted becomes a grant row carrying its purpose; granted seats and self never do", () => {
+  const vocabulary = mentionVocabulary({ roster: [], working: [], authors: ["julian"], granted: ["cc/perf"], self: "julian" });
+  const known = [
+    { seat: "cc/perf", purpose: "webapp performance" },
+    { seat: "cc/rafyo-payments", purpose: "the VAT briefing" },
+    { seat: "julian", purpose: "" },
+  ];
+  expect(grantOffers(known, vocabulary, "julian")).toEqual([
+    { seat: "cc/rafyo-payments", present: false, grant: "the VAT briefing" },
+  ]);
+});
+
+test("unlinkedKnownSeats: a raw @seat the host knows but this record cannot link is named; pending grants and unknown names are not", () => {
+  const known = ["cc/rafyo-payments", "cc/other", "archivist/claude"];
+  const linkable = ["julian", "cc/perf"];
+  expect(unlinkedKnownSeats("ping @cc/rafyo-payments and @cc/other and @nobody", known, linkable, ["cc/other"]))
+    .toEqual(["cc/rafyo-payments"]);
+  expect(unlinkedKnownSeats("ping @cc/perf only", known, linkable, [])).toEqual([]);
+  expect(unlinkedKnownRefusal(["cc/rafyo-payments"])).toBe(
+    'cc/rafyo-payments is known here but holds no grant in this record — pick "grant and mention" from the @ menu, or leave the name out.',
+  );
 });

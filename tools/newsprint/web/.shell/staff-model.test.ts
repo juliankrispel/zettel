@@ -68,3 +68,11 @@ test("snapshot validation rejects malformed data before deriving any rows", () =
     expect(() => snapshotOf(invalid)).toThrow(/staff reading/);
   }
 });
+
+test("snapshot validation carries the host's introduced seats with their purpose, and refuses a malformed one", () => {
+  const base = { runners: [], running: [], runs: [], records: [] };
+  expect(snapshotOf({ ...base, introduced: [{ seat: "cc/rafyo-payments", purpose: "the VAT briefing" }] }).introduced)
+    .toEqual([{ seat: "cc/rafyo-payments", purpose: "the VAT briefing" }]);
+  expect(snapshotOf(base).introduced).toBeUndefined();
+  expect(() => snapshotOf({ ...base, introduced: [{ seat: "cc/x" }] })).toThrow("introduced");
+});

@@ -15,7 +15,7 @@ import { relayClient } from "../src/relay-client.ts";
 import { AGENT_TIMEOUT_RECEIPT, cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 import { readDir } from "../src/doc-io.ts";
-import { keyFor } from "../src/keystore.ts";
+import { hasKeyFor, introduceSeat, keyFor } from "../src/keystore.ts";
 import { runnersPath, type RunnerEntry } from "../src/runners-config.ts";
 import { bodyReadings } from "../src/reading.ts";
 import { birthAsPerson, clientAsPerson, grantAsPerson, postAsPerson, writeAsPerson } from "./person-doors.ts";
@@ -329,7 +329,12 @@ const bootDispatchHost = async (
 const birthAndGrant = async (origin: string, heldRoot: string, keysRoot: string, grantees: readonly string[]): Promise<string> => {
   const receipt = birthAsPerson(heldRoot, keysRoot, "dispatch", "julian", { clear: true });
   assert.equal(receipt.regime, "clear");
-  for (const grantee of grantees) await grantAsPerson(origin, "dispatch", "julian", grantee);
+  for (const grantee of grantees) {
+    // ROW 139: the grant doors refuse a namespaced seat this host has never met. A scene's
+    // agent seat writes through the door as itself, so it has introduced itself first.
+    if (grantee.includes("/") && !hasKeyFor(grantee, keysRoot)) introduceSeat(grantee, "a dispatch scene's own seat", keysRoot);
+    await grantAsPerson(origin, "dispatch", "julian", grantee);
+  }
   return join(heldRoot, "dispatch.zettel");
 };
 

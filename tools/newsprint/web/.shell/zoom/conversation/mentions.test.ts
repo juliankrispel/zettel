@@ -121,7 +121,7 @@ test("Enter picks the active seat and consumes the key rather than sending", () 
   const event = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
   expect(m.handleKey(event)).toBe(true);
   expect(event.defaultPrevented).toBe(true);
-  expect(pick).toHaveBeenCalledWith(8, "nik");
+  expect(pick).toHaveBeenCalledWith(8, "nik", false);
   expect(m.isOpen(), "and the menu is gone").toBe(false);
 });
 
@@ -157,7 +157,7 @@ test("clicking a row picks it on mousedown, before the field loses its caret", (
   row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   expect(pick, "a click alone is too late").not.toHaveBeenCalled();
   row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-  expect(pick).toHaveBeenCalledWith(0, "nik");
+  expect(pick).toHaveBeenCalledWith(0, "nik", false);
 });
 
 test("walk 7: menu row prints the whole seat, and the title carries it too", () => {
@@ -166,4 +166,60 @@ test("walk 7: menu row prints the whole seat, and the title carries it too", () 
   const name = anchor!.querySelector<HTMLElement>(".zoom-mention-name")!;
   expect(name.textContent).toBe("@archivist/claude");
   expect(name.title).toBe("archivist/claude");
+});
+
+// ---- ROW 139: the last row ----------------------------------------------------------------------
+
+/** A scene whose vocabulary carries grant rows and, for names nobody knows, a stranger line. */
+const sceneWithOffers = (typed: string) => {
+  anchor = document.body.appendChild(document.createElement("div"));
+  const field = anchor.appendChild(document.createElement("div"));
+  field.contentEditable = "true";
+  const node = field.appendChild(document.createTextNode(typed));
+  const range = document.createRange();
+  range.setStart(node, typed.length);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const pick = vi.fn();
+  menu = mountMentionMenu({
+    anchor,
+    field,
+    seats: () => [
+      ...mentionableFrom(["cc/perf"], [], [], "julian"),
+      { seat: "cc/rafyo-payments", present: false, grant: "the VAT briefing" },
+    ],
+    pick,
+  });
+  return { menu: menu!, pick, list: anchor.querySelector<HTMLElement>(".zoom-mention-menu")! };
+};
+
+test("a grant row is offered LAST, labelled 'grant and mention' with the seat's purpose, and picking it says so", () => {
+  const { menu: m, pick, list } = sceneWithOffers("@cc");
+  expect(m.refresh()).toBe(true);
+  const rows = [...list.querySelectorAll<HTMLElement>(".zoom-mention-row")];
+  expect(rows.map((row) => row.querySelector(".zoom-mention-name")!.textContent))
+    .toEqual(["@cc/perf", "grant and mention cc/rafyo-payments"]);
+  expect(rows[1]!.dataset["grant"]).toBe("");
+  expect(rows[1]!.querySelector(".zoom-mention-purpose")!.textContent).toBe("— the VAT briefing");
+  rows[1]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(pick).toHaveBeenCalledWith(0, "cc/rafyo-payments", true);
+});
+
+test("a namespaced name the host has never met gets one non-selectable line, not a grant", () => {
+  const { menu: m, pick, list } = sceneWithOffers("@cc/foo");
+  expect(m.refresh(), "the line keeps the menu open so the person can read it").toBe(true);
+  expect(list.querySelectorAll(".zoom-mention-row")).toHaveLength(0);
+  const stranger = list.querySelector<HTMLElement>(".zoom-mention-stranger")!;
+  expect(stranger.textContent).toBe("cc/foo has not met this host — it introduces itself first");
+  stranger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(pick).not.toHaveBeenCalled();
+  // Enter with nothing to pick is not consumed: the field keeps its ordinary keys.
+  expect(m.handleKey(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }))).toBe(false);
+});
+
+test("a bare name nobody knows still closes the menu: people are never strangers", () => {
+  const { menu: m } = sceneWithOffers("@zzz");
+  expect(m.refresh()).toBe(false);
 });
