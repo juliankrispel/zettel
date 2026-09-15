@@ -22,6 +22,7 @@ export interface TopBarModel {
   readonly present: readonly PresenceSeat[];
   readonly self: string;
   readonly owed: OwedState;
+  readonly unread?: number;
   readonly degraded: boolean;
   /**
    * THE SEGMENTS AFTER THE RECORD, ONE PER LEVEL BELOW THE DOCUMENT (spec §2: "the crumb grows by
@@ -59,6 +60,7 @@ export interface TopBarOptions {
   readonly host: HTMLElement;
   /** Activating the waiting button zooms to the first thing it counts. */
   readonly openOwed: (thread: string) => void;
+  readonly openUpdates?: () => void;
   /** Activating the record segment of the crumb, once a conversation has made it a door (FIX 4b). */
   readonly openDocument: () => void;
   /**
@@ -277,7 +279,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   host.replaceChildren(crumb, right);
 
   let owedTarget: string | null = null;
-  const onDot = (): void => { if (owedTarget !== null) opts.openOwed(owedTarget); };
+  const onDot = (): void => { if (opts.openUpdates) opts.openUpdates(); else if (owedTarget !== null) opts.openOwed(owedTarget); };
   const onRecord = (): void => opts.openDocument();
   dot.addEventListener("click", onDot);
   record.addEventListener("click", onRecord);
@@ -300,12 +302,12 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       menu?.render({ archived: model.archived === true, hidden: model.root === "staff" });
       rebuildTail(model.title, model.trail, model.root === "staff");
 
-      // Nothing waiting means no button; the count still comes from the record itself.
+      // The updates door remains available when caught up; legacy callers retain the owed count.
       owedTarget = model.owed.first;
-      dot.hidden = model.owed.count === 0;
-      waitingLabel.textContent = `${model.owed.count} waiting on you`;
-      if (model.owed.count > 0) {
-        const sentence = owedSentence(model.owed.count);
+      dot.hidden = model.root === "staff" || (model.unread === undefined && model.owed.count === 0);
+      waitingLabel.textContent = model.unread === undefined ? `${model.owed.count} waiting on you` : model.unread ? `${model.unread} update${model.unread === 1 ? "" : "s"} for you` : "Updates";
+      if (model.owed.count > 0 || model.unread !== undefined) {
+        const sentence = model.unread === undefined ? owedSentence(model.owed.count) : `${model.unread} unread responses · Review updates for you`;
         dot.setAttribute("aria-label", sentence);
         dot.title = sentence;
       }

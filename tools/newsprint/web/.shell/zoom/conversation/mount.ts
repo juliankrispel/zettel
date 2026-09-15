@@ -78,6 +78,7 @@ export interface ConversationPage {
    * to this (through `ZoomPageOptions.onReplySent`).
    */
   scrollToLast(): void;
+  focusReply(handle: string): void;
 }
 
 export interface ConversationPageOptions {
@@ -364,9 +365,19 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     },
     trail: () => currentTrail,
     composerTarget: () => currentTarget,
-    // `block: "nearest"` rather than `"end"`: a turn already fully in view must not be dragged to
-    // the bottom of the viewport just because a reply landed, which is what a reader on a short
-    // conversation would otherwise see on every send.
+    focusReply: (handle) => departures.afterPaint(() => {
+      const turn = [...opts.host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
+        .find(el => el.dataset["handle"] === handle);
+      if (!turn) return;
+      const page = opts.host.ownerDocument;
+      const passage = page.getElementById("zoom-passage");
+      const inset = passage && !passage.hidden ? passage.offsetHeight + 73 : 80;
+      turn.style.scrollMarginTop = `${inset}px`;
+      turn.tabIndex = -1;
+      turn.focus({ preventScroll: true });
+      turn.scrollIntoView({ block: "start", behavior: opts.host.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }),
+    // A turn already in view must not be dragged down just because a reply landed.
     scrollToLast: () => departures.afterPaint(() => {
       const turns = opts.host.querySelectorAll<HTMLElement>(".zoom-turn");
       turns[turns.length - 1]?.scrollIntoView({ block: "nearest" });

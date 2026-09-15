@@ -14,6 +14,14 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - Attach files in the record editor and reply drafts. File elements preserve the original filename and size and offer a download, including after a reply is sent or edited. Uploads use record-local assets with a 25 MiB limit; arbitrary files are served as downloads.
 
+## 0.150.0 — 2026-09-15
+
+- Colophon’s “Updates for you” queue previews individual unread responses, opens and
+  highlights the exact reply (including branches), and provides explicit “Mark as
+  read & next” / “Mark as read & stay” actions with Undo. Previous and Next browse
+  without acknowledgment. Read markers persist privately on this device; reading
+  never resolves a conversation, and conversations awaiting a reply remain reachable.
+
 ## 0.149.3 — 2026-09-15
 
 - New clear records carry a fresh signed `mint.salt` in their founding transaction,

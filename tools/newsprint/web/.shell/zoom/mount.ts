@@ -29,6 +29,7 @@ import { mountSidebar } from "./sidebar.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
+import { mountReviewQueue, type ReviewReply } from "./review-queue.ts";
 import { fetchKnownSeats, grantThenCatchUp } from "./conversation/known-seats.ts";
 import { desktopRename, mountDesktopTitlebar } from "../desktop-host.ts";
 
@@ -45,6 +46,7 @@ export interface ZoomPageOptions {
    * routing path invented just for the crumb.
    */
   readonly go: (level: Level) => void;
+  readonly openUpdate?: (reply: ReviewReply) => void;
   readonly openRecord?: (name: string) => void;
   /**
    * Climb one level -- `main.ts`'s `router.up()`, handed in rather than re-derived.
@@ -164,6 +166,7 @@ export const withZoomPage = (
   const topbar = mountTopBar({
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
+    openUpdates: () => review.toggle(),
     // FIX 4b: the SAME route every other zoom-in call already takes (`opts.go`, `main.ts`'s
     // `router.go`), not a second path invented for the crumb -- `up()` would also reach Level 0
     // from here today, but only because nothing between here and the document is real yet; `go`
@@ -303,6 +306,12 @@ export const withZoomPage = (
     },
   });
 
+  const review = mountReviewQueue({
+    trigger: opts.topbarHost.querySelector<HTMLButtonElement>(".zoom-state-dot")!,
+    seat: opts.seat,
+    open: reply => { if (opts.openUpdate) opts.openUpdate(reply); else opts.go(reply.level); },
+    changed: () => repaint(),
+  });
   const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
 
   // NO EDITOR NEEDED, so it is built here with the rest of the page chrome rather than inside the
@@ -388,8 +397,10 @@ export const withZoomPage = (
     if (editor === null || host === null) return;
     const doc: Doc = editor.doc;
     const title = titleOf(doc) ?? name;
+    if (name !== null) review.update(doc, name, currentClient?.files() ?? []);
     topbar.render({
       title,
+      unread: review.count(),
       present,
       self: opts.seat,
       owed: owedState(doc, opts.seat),
@@ -589,7 +600,7 @@ export const withZoomPage = (
     setPresence: (seats) => { present = seats; repaint(); },
     setGranted: (seats) => { granted = seats; repaint(); },
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
-    closed: () => { decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
+    closed: () => { review.reset(); decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; repaint(); },
     focusComposer: () => composer?.focus(),
@@ -613,6 +624,7 @@ export const withZoomPage = (
       sidebar.destroy();
       back.destroy();
       foot.destroy();
+      review.destroy();
       topbar.destroy();
     },
   };
