@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.150.0 — 2026-09-15
+
+- Colophon’s “Updates for you” queue previews individual unread responses, opens and
+  highlights the exact reply (including branches), and provides explicit “Mark as
+  read & next” / “Mark as read & stay” actions with Undo. Previous and Next browse
+  without acknowledgment. Read markers persist privately on this device; reading
+  never resolves a conversation, and conversations awaiting a reply remain reachable.
+
 ## 0.149.3 — 2026-09-15
 
 - New clear records carry a fresh signed `mint.salt` in their founding transaction,

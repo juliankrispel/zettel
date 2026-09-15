@@ -232,6 +232,7 @@ const page = withZoomPage(createEditorMount, {
   backHost,
   footRowHost,
   go: (level) => router.go(level),
+  openUpdate: reply => { router.go(reply.level); conversation.focusReply(reply.handle); },
   // ONE ACT, ONE CALL. The gutter's way back and Escape are the same thing (board 2B8-0), so the
   // control is handed the router's own method rather than a second derivation of the parent level.
   up: () => { router.up(); },

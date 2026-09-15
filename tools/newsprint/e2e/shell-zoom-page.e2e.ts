@@ -3779,3 +3779,56 @@ test("quoted passage links open directly by click and keyboard", async ({ page }
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+test("updates queue explicitly reads individual responses, visits branches, and keeps the record unchanged", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-updates-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const prose = "Make the reading experience quieter, while keeping every conversation within reach.";
+    append(session, prose);
+    const thread = comment(session, handleFor(session, prose), "How does the revised navigation feel?\n\n" + "Earlier discussion about the reading experience.\n\n".repeat(16));
+    const firstText = "The sidebar now keeps its width while records load. I also softened the transition into the last record.";
+    replyAs(session, "cc/review", thread, firstText);
+    const first = replyHandleFor(session, firstText);
+    const nestedText = "One decision remains: should archived records appear only when someone asks to see them?";
+    replyToTurn(session, "nik", first, nestedText);
+    const nested = replyHandleFor(session, nestedText);
+    replyAs(session, "cc/review", thread, "The keyboard shortcuts are ready to try, too.");
+    const before = txnNames(session.rec);
+    await zoomReady(page, session);
+    const trigger = page.locator(".zoom-state-dot");
+    await expect(trigger).toContainText("3 updates for you");
+    await trigger.click();
+    const queue = page.getByRole("dialog", { name: "Updates for you" });
+    await expect(queue).toBeVisible();
+    await expect(page.locator(`.zoom-turn[data-handle="${first}"]`)).toHaveAttribute("data-review-current", "");
+    await expect.poll(async () => (await page.locator(`.zoom-turn[data-handle="${first}"]`).boundingBox())?.y).toBeLessThan(800);
+    await page.screenshot({ path: info.outputPath("updates-open.png") });
+    await queue.getByRole("button", { name: "Next →", exact: true }).click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${first}`);
+    await expect(page.locator(`.zoom-turn[data-handle="${nested}"]`)).toHaveAttribute("data-review-current", "");
+    await expect(trigger).toContainText("3 updates");
+    await queue.getByRole("button", { name: "Mark as read & stay", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(trigger).toContainText("2 updates");
+    await expect(page.locator(`.zoom-turn[data-handle="${nested}"]`)).toHaveAttribute("data-review-state", "read");
+    await expect(queue.getByRole("button", { name: "Next unread →", exact: true })).toBeFocused();
+    await queue.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(trigger).toContainText("3 updates");
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.screenshot({ path: info.outputPath("updates-narrow.png") });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await page.screenshot({ path: info.outputPath("updates-dark.png") });
+    await queue.getByRole("button", { name: "Mark as read & next →", exact: true }).click();
+    await queue.getByRole("button", { name: "Mark as read & next →", exact: true }).click();
+    await queue.getByRole("button", { name: "Mark as read & next →", exact: true }).click();
+    await expect(queue).toContainText("You’re caught up.");
+    await expect(queue).toContainText("awaiting your reply");
+    await page.screenshot({ path: info.outputPath("updates-caught-up.png") });
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await page.reload();
+    await expect(trigger).toHaveAttribute("aria-label", "0 unread responses · Review updates for you");
+    expect(txnNames(session.rec)).toEqual(before);
+  } finally { await session.stop(); }
+});
