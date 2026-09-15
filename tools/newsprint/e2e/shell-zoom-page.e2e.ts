@@ -1601,6 +1601,13 @@ test("hovering a mark raises the door, and the pointer can travel into it withou
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
     await expect(page.locator(".zoom-door")).toBeHidden();
 
+    await page.locator("#editor .zthread").hover();
+    await page.waitForTimeout(150);
+    expect(await page.locator(".zoom-door").evaluate(el => (el as HTMLElement).hidden)).toBe(true);
+    await page.locator("#editor > p").first().hover();
+    await page.waitForTimeout(400);
+    await expect(page.locator(".zoom-door")).toBeHidden();
+
     // NO CARET AT ALL -- `hover()` moves the pointer and nothing else, so this is the hover raise
     // on its own. A scene that clicked first would be re-testing the caret raise.
     await page.locator("#editor .zthread").hover();

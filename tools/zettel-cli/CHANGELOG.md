@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.144.2 — 2026-09-15
+
+- Hover previews for links, conversations, and suggested edits wait 300 ms before opening,
+  avoiding flashes when the pointer crosses them. A short leave grace keeps controls reachable;
+  conversation previews use the same brief fade as other popovers. Click and keyboard
+  interactions remain immediate, and reduced-motion preferences are respected.
+
 ## 0.144.1 — 2026-09-15
 
 - Hovered link previews stay clickable when native WebKit changes the selection before

@@ -51,8 +51,8 @@ export interface FloatingToolbarOpts {
   readonly gap?: number;
 }
 
-export const LINK_HOVER_DELAY_MS = 140;
-export const LINK_LEAVE_GRACE_MS = 360;
+export const POPOVER_HOVER_DELAY_MS = 300;
+export const POPOVER_LEAVE_GRACE_MS = 360;
 
 export const FLOATING_TOOLBAR_CLASS = "floating-toolbar";
 
@@ -669,7 +669,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     linkHideTimer = window.setTimeout(() => {
       linkHideTimer = null;
       if (state.linkPreview) hide();
-    }, LINK_LEAVE_GRACE_MS);
+    }, POPOVER_LEAVE_GRACE_MS);
   };
   const hoverAnchor = (event: MouseEvent, link: HTMLAnchorElement): DOMRect => {
     const measured = link.getBoundingClientRect();
@@ -715,7 +715,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     cancelLinkHide();
     window.clearTimeout(linkShowTimer);
     if (link === hoveredLink) return;
-    linkShowTimer = window.setTimeout(() => showLinkPreview(event, link), LINK_HOVER_DELAY_MS);
+    linkShowTimer = window.setTimeout(() => showLinkPreview(event, link), POPOVER_HOVER_DELAY_MS);
   };
   const onLinkMouseOut = (event: MouseEvent): void => {
     window.clearTimeout(linkShowTimer);

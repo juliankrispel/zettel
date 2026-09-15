@@ -433,7 +433,7 @@ test("editor links reveal their preview without opening, while the preview URL r
     clientY: 108,
   }));
 
-  vi.advanceTimersByTime(140);
+  vi.advanceTimersByTime(300);
   let preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
   expect(preview.textContent).toContain("https://example.com/initial");
   const open = preview.querySelector<HTMLAnchorElement>(".floating-link-target")!;
@@ -505,7 +505,7 @@ test("a blocked link can be previewed for editing but cannot be opened", () => {
   window.getSelection()!.collapse(anchor.firstChild!, 2);
   vi.advanceTimersByTime(50);
   anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: root }));
-  vi.advanceTimersByTime(140);
+  vi.advanceTimersByTime(300);
 
   expect(document.querySelector(".floating-link-preview")).not.toBeNull();
   expect(document.querySelector("[aria-label='Open link in new tab']")).toBeNull();

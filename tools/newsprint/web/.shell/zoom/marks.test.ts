@@ -177,6 +177,7 @@ test("a pending proposal keeps its original reading and hides only the proposed 
 
 
 test("polish: open suggestion block hook follows the proposal lifecycle and keeps the conversation door", () => {
+  vi.useFakeTimers();
   const alloc = createAllocator("julian", 100);
   const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "old wording"));
   const conversation = buildComment(base, alloc.agent, alloc, 1, 12);
@@ -192,10 +193,24 @@ test("polish: open suggestion block hook follows the proposal lifecycle and keep
     paintConversations(host, current);
     expect(host.querySelector("[data-open-suggestion] [data-conversation]")).not.toBeNull();
     expect(destinationFor(current, [conversation.handle])).not.toBeNull();
+    const control = document.querySelector<HTMLElement>(".zoom-suggestion-mark")!;
+    const sheet = control.querySelector<HTMLElement>(".zoom-suggestion-sheet")!;
+    const enter = () => control.dispatchEvent(new Event("pointerenter"));
+    const leave = () => control.dispatchEvent(new Event("pointerleave"));
+    enter(); vi.advanceTimersByTime(200); leave(); vi.advanceTimersByTime(400);
+    expect(sheet.hidden).toBe(true);
+    enter(); vi.advanceTimersByTime(300);
+    expect(sheet.hidden).toBe(false);
+    leave(); vi.advanceTimersByTime(200); enter(); vi.advanceTimersByTime(400);
+    expect(sheet.hidden).toBe(false);
+    leave(); vi.advanceTimersByTime(360);
+    expect(sheet.hidden).toBe(true);
+    control.querySelector<HTMLButtonElement>("button")!.focus();
+    expect(sheet.hidden, "keyboard focus opens immediately").toBe(false);
     current = apply(current, buildReject(current, alloc.agent, alloc, suggestion.handle));
     marks.refresh();
     expect(host.querySelector("[data-open-suggestion]")).toBeNull();
-  } finally { marks.destroy(); editor.destroy(); }
+  } finally { marks.destroy(); editor.destroy(); vi.useRealTimers(); }
 });
 
 // Text nodes that actually read: jsdom has no innerText/layout, but does resolve display:none.

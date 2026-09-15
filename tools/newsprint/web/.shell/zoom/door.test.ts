@@ -7,7 +7,7 @@
 // WHAT IS NOT HERE, ON PURPOSE: whether the sheet lands where the eye wants it. jsdom reports
 // every rect as 0x0, so a geometry assertion against a real mark would be measuring the harness.
 // `shell-zoom-page.e2e.ts` does that in Chromium.
-import { afterEach, expect, test, vi } from "vitest";
+import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
 import { buildComment, buildReply, buildSuggestion } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -17,11 +17,14 @@ import { doorLabelOf, doorModelOf, mountPassageDoor, placeDoor } from "./door.ts
 
 registerCommentIsland();
 
+beforeEach(() => vi.useFakeTimers());
+
 const mounted: { destroy(): void }[] = [];
 afterEach(() => {
   mounted.splice(0).forEach((door) => door.destroy());
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const SEAT = "reader";
@@ -225,6 +228,7 @@ test("a live range keeps the door down even while the pointer rests on the mark"
 
   rangeOver(node);
   span.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(300);
   expect(box().hidden, "the selection float owns this state alone").toBe(true);
 });
 
@@ -251,6 +255,7 @@ test("hovering a mark raises the door with no caret at all", () => {
   mounted.push(mountPassageDoor({ editorHost: host, doc: () => current, self: SEAT, go }));
 
   span.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(300);
   expect(box().hidden).toBe(false);
 });
 
@@ -264,6 +269,7 @@ test("moving the pointer onto the door itself does not lower it", () => {
   mounted.push(mountPassageDoor({ editorHost: host, doc: () => current, self: SEAT, go }));
 
   span.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(300);
   expect(box().hidden).toBe(false);
   sheet().dispatchEvent(new Event("pointerover", { bubbles: true }));
   expect(box().hidden, "the door is where the pointer went, not somewhere it left").toBe(false);
@@ -276,8 +282,10 @@ test("the pointer moving to unmarked prose lowers a hover-raised door", () => {
   mounted.push(mountPassageDoor({ editorHost: host, doc: () => current, self: SEAT, go }));
 
   span.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(300);
   expect(box().hidden).toBe(false);
   plain.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(360);
   expect(box().hidden).toBe(true);
 });
 
@@ -292,6 +300,7 @@ test("a caret in a mark holds the door while the pointer wanders off the text", 
   caretIn(node);
   document.dispatchEvent(new Event("selectionchange"));
   plain.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(360);
   expect(box().hidden).toBe(false);
 });
 
@@ -391,4 +400,25 @@ test("walk 3: route changes dismiss the door despite an unchanged caret", () => 
   host.dispatchEvent(new Event("pointermove"));
   expect(door.isOpen()).toBe(true);
   history.replaceState(null, "", "#");
+});
+
+
+test("quick crossings stay quiet and a brief detour keeps the door reachable", () => {
+  const { current, first } = seeded();
+  const { host, span, plain } = editorWith(current, [first]);
+  const door = mountPassageDoor({ editorHost: host, doc: () => current, self: SEAT, go: vi.fn() });
+  mounted.push(door);
+  const over = (node: Node) => node.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  over(span); vi.advanceTimersByTime(200); over(plain); vi.advanceTimersByTime(400);
+  expect(box().hidden).toBe(true);
+  over(span); vi.advanceTimersByTime(299);
+  expect(box().hidden).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(box().hidden).toBe(false);
+  over(plain); vi.advanceTimersByTime(200); over(sheet()); vi.advanceTimersByTime(400);
+  expect(box().hidden).toBe(false);
+  over(plain); vi.advanceTimersByTime(360);
+  expect(box().hidden).toBe(true);
+  over(span); door.destroy(); vi.advanceTimersByTime(400);
+  expect(document.querySelector(".zoom-door")).toBeNull();
 });

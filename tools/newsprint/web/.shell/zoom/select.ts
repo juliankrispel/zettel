@@ -10,7 +10,7 @@ import { h, render } from "preact";
 import { bindToolbarShortcuts } from "../../shortcuts.ts";
 import { DOCUMENT_FEATURES } from "../../surfaces.ts";
 import { handleMarkdownKeydown, orderedList } from "../../input-rules-wiring.ts";
-import { FloatingToolbar, placeToolbar, LINK_HOVER_DELAY_MS, LINK_LEAVE_GRACE_MS } from "../../floating-toolbar.tsx";
+import { FloatingToolbar, placeToolbar, POPOVER_HOVER_DELAY_MS, POPOVER_LEAVE_GRACE_MS } from "../../floating-toolbar.tsx";
 
 export interface SelectionFloat {
   /** True when the float was open and this call closed it. The Escape handshake reads this. */
@@ -291,7 +291,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     win.clearTimeout(linkHideTimer);
     linkHideTimer = win.setTimeout(() => {
       if (linkPreview && caretLink() !== activeLink && !bar.contains(page.activeElement)) hide();
-    }, LINK_LEAVE_GRACE_MS);
+    }, POPOVER_LEAVE_GRACE_MS);
   };
   const onLinkOver = (event: MouseEvent): void => {
     if (event.buttons !== 0) return;
@@ -300,7 +300,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       win.clearTimeout(linkHideTimer);
       win.clearTimeout(linkShowTimer);
       if (link === activeLink) return;
-      linkShowTimer = win.setTimeout(() => { dismissedLink = null; preview(link); }, LINK_HOVER_DELAY_MS);
+      linkShowTimer = win.setTimeout(() => { dismissedLink = null; preview(link); }, POPOVER_HOVER_DELAY_MS);
     }
   };
   const onLinkOut = (event: MouseEvent): void => {

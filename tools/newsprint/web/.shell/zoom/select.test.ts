@@ -193,7 +193,7 @@ test.each([false, true])("hover previews a link without moving the caret, then e
   float.close();
   link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   expect(bar.hidden).toBe(true);
-  vi.advanceTimersByTime(140);
+  vi.advanceTimersByTime(300);
   expect(bar.hidden).toBe(false);
   const target = bar.querySelector<HTMLAnchorElement>('[aria-label="Open link in new tab"]')!;
   expect(target.getAttribute("href")).toBe("https://example.test/before");
@@ -255,9 +255,9 @@ test("passing over a link stays quiet, leaving allows recovery, and teardown can
   window.getSelection()!.collapse(link.parentNode!, 0);
   const over = () => link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   const out = () => link.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: host }));
-  over(); vi.advanceTimersByTime(80); out(); vi.advanceTimersByTime(400);
+  over(); vi.advanceTimersByTime(200); out(); vi.advanceTimersByTime(400);
   expect(bar.hidden).toBe(true);
-  over(); vi.advanceTimersByTime(140);
+  over(); vi.advanceTimersByTime(300);
   expect(bar.hidden).toBe(false);
   out(); vi.advanceTimersByTime(300);
   expect(bar.hidden).toBe(false);

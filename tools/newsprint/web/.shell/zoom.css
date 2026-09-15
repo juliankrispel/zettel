@@ -1674,7 +1674,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 }
 
 /*
- * THE DOOR — `--tint`, OPACITY ONLY. "It never slides; a door that moves toward the passage is
+ * THE DOOR — `--settle`, OPACITY ONLY. "It never slides; a door that moves toward the passage is
  * competing with the passage for attention." No transform here, and that absence is the rule.
  *
  * The door is raised and lowered by `door.ts` setting `box.hidden`, and `[hidden]` is
@@ -1684,15 +1684,15 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * from the starting style; on the way out, `display` holds until the opacity transition ends.
  *
  * `door.ts` is untouched by this. `isOpen()` still reads `box.hidden`, which is still the truth
- * about whether the door is up — the fade is 90ms of paint on either side of that fact, not a
+ * about whether the door is up — the fade is 160ms of paint on either side of that fact, not a
  * second state for anything to consult.
  */
 .zoom-door {
   opacity: 1;
-  transition: opacity var(--tint) var(--ease), display var(--tint) allow-discrete;
+  transition: opacity var(--settle) var(--ease), display var(--settle) allow-discrete;
 }
 
-.zoom-door[hidden] { opacity: 0; }
+.zoom-door[hidden] { opacity: 0; pointer-events: none; }
 
 @starting-style {
   .zoom-door:not([hidden]) { opacity: 0; }

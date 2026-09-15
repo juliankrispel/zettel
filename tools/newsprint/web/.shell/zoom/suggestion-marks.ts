@@ -1,3 +1,4 @@
+import { POPOVER_HOVER_DELAY_MS, POPOVER_LEAVE_GRACE_MS } from "../../floating-toolbar.tsx";
 import { parsePositionId, type Doc } from "@zettel/model";
 import { isRewrite, proposalInsertions, readProposalVersions, readThreads, type Thread } from "@zettel/marginalia";
 import { selectorFor } from "../../thread-class.ts";
@@ -105,7 +106,6 @@ export const mountSuggestionMarks = (
       // appears and the wait is abandoned the moment the pointer leaves. Focus never waits: a
       // keyboard reader arrived here on purpose. Milliseconds live here rather than in the
       // stylesheet — zoom.css may spend only the ruled duration tokens.
-      const HOVER_WAIT_MS = 160;
       let waiting: ReturnType<typeof setTimeout> | undefined;
       const stopWaiting = () => { if (waiting !== undefined) { clearTimeout(waiting); waiting = undefined; } };
       const show = () => {
@@ -131,12 +131,12 @@ export const mountSuggestionMarks = (
       };
       control.addEventListener("pointerenter", () => {
         stopWaiting();
-        waiting = setTimeout(show, HOVER_WAIT_MS);
+        waiting = setTimeout(show, POPOVER_HOVER_DELAY_MS);
       });
       control.addEventListener("focusin", show);
       control.addEventListener("pointerleave", () => {
         stopWaiting();
-        if (!control.contains(page.activeElement)) close(control);
+        if (!control.contains(page.activeElement)) waiting = setTimeout(() => close(control), POPOVER_LEAVE_GRACE_MS);
       });
       control.addEventListener("focusout", event => { if (!control.contains(event.relatedTarget as Node | null)) close(control); });
       control.onkeydown = event => {

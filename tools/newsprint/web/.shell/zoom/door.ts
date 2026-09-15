@@ -27,6 +27,7 @@
 //
 // IT TAKES NO ESCAPE LISTENER, DELIBERATELY. See `mountPassageDoor`'s own note.
 
+import { POPOVER_HOVER_DELAY_MS, POPOVER_LEAVE_GRACE_MS } from "../../floating-toolbar.tsx";
 import type { Doc } from "@zettel/model";
 import type { Thread } from "@zettel/marginalia";
 import { selectorFor, THREAD_CLASS } from "../../thread-class.ts";
@@ -179,6 +180,7 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   let ground: HTMLElement[] = [];
   /** Set by `pointerover`; the caret wins over it, so both are kept apart. */
   let hovered: readonly string[] = [];
+  let hoverTimer: number | undefined;
   let contextLink: HTMLAnchorElement | null = null;
   let contextHost: HTMLElement | null = null;
 
@@ -191,6 +193,7 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   let dismissed = false;
 
   const lower = (): void => {
+    win.clearTimeout(hoverTimer);
     if (box.hidden && raised.length === 0) return;
     box.hidden = true;
     if (contextHost) contextHost.hidden = true;
@@ -318,29 +321,20 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
   const onSelectionChange = (): void => settle(false);
   const onScroll = (): void => { if (!box.hidden) settle(false); };
 
-  /**
-   * ONE POINTER HANDLER ON THE DOCUMENT, NOT enter/leave PAIRS ON TWO ELEMENTS.
-   *
-   * The door and the mark are different elements, so a pointer travelling from one to the other
-   * fires a leave on the first before an enter on the second -- an ordering that has to be
-   * arranged around with a timer, and timers in a hover transient are how a flicker becomes a
-   * flake. Asking "what is under the pointer NOW" answers all three cases in one place: inside
-   * the door (keep whatever is up), inside a mark (raise that passage), anywhere else (drop the
-   * hover, and let the caret decide whether the door stays).
-   */
-  const onPointerOver = (event: Event): void => {
+  // Brief crossings stay quiet; keep the current door while moving into its controls.
+  const onPointerOver = (event: PointerEvent): void => {
+    win.clearTimeout(hoverTimer);
     const target = event.target;
-    if (target instanceof Node && box.contains(target)) return;
-    if (contextLink) return;
-    // The link controller waits for a deliberate hover, then supplies the shared surface.
+    if (event.buttons || (target instanceof Node && box.contains(target)) || contextLink) return;
     if (opts.combineLinks && target instanceof Element && target.closest("a") && editorHost.contains(target)) {
       hovered = []; lower(); return;
     }
-    const inMark = target instanceof Node
-      && (target instanceof Element ? target : target.parentElement)?.closest(`.${THREAD_CLASS}`) !== null
-      && editorHost.contains(target);
-    hovered = inMark ? handlesAt(opts.doc(), target) : [];
-    settle(false);
+    const next = target instanceof Node && editorHost.contains(target) ? handlesAt(opts.doc(), target) : [];
+    if (sameSet(next, hovered)) return;
+    hoverTimer = win.setTimeout(() => {
+      hovered = next;
+      settle(false);
+    }, next.length > 0 ? POPOVER_HOVER_DELAY_MS : POPOVER_LEAVE_GRACE_MS);
   };
 
   // A pointerdown that moved focus would collapse the caret before the click ran -- the same
@@ -412,6 +406,7 @@ export const mountPassageDoor = (opts: PassageDoorOptions): PassageDoor => {
     refresh: () => settle(true),
     isOpen: () => !box.hidden,
     destroy: () => {
+      win.clearTimeout(hoverTimer);
       editorHost.removeEventListener("pointerdown", interact);
       editorHost.removeEventListener("pointermove", interact);
       editorHost.removeEventListener("keydown", interact);
