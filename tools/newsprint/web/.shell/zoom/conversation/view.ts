@@ -68,24 +68,10 @@ export interface ConversationModel {
   readonly head: BranchHead | null;
 }
 
-// Spec §5 line 110: the display form is the seat's FIRST segment ("archivist"); the full seat is
-// the title, which buildTurn sets below on `.zoom-turn-name` itself.
-//
-// This used to read the LAST segment, which is wrong: seats here are namespaced `<who>/<what>`
-// (`advisor/claude`, `agent/session-7f3a`, `cc/zoom-conversation`). Last-segment renders
-// `advisor/claude` and `julian/claude` as the same printed name, "claude" -- silently
-// misattributing turns between two different participants. First-segment renders them "advisor"
-// and "julian": distinct. Verified live: six consecutive turns by `advisor/claude` all printed
-// "claude" under the old rule.
-export const displayFormOf = (seat: string): string => seat.split("/")[0] ?? seat;
+// The whole seat identifies the author: shortening cc/board to cc hides which agent spoke.
+export const displayFormOf = (seat: string): string => seat;
 
-// `initialOf` (mention-menu.ts) derives an initial from the seat's LAST segment -- the opposite
-// end from `displayFormOf` above. It is shared with the classic shell and the mention menu, and
-// changing what it keys off is out of scope here and would ripple into both. Reusing it on this
-// page would print a disc initial that disagrees with the name printed beside it (e.g. "C" next
-// to "advisor"), which is worse than the one-liner duplicated below: this page derives its own
-// initial from the SAME segment `displayFormOf` already picked, per spec §5.
-const zoomInitialOf = (seat: string): string => (displayFormOf(seat)[0] ?? seat[0] ?? "?").toUpperCase();
+const zoomInitialOf = (seat: string): string => (seat[0] ?? "?").toUpperCase();
 
 const buildDisc = (doc: Document, author: string, self: string): HTMLElement => {
   const kind = discKindFor(author, self);
@@ -190,8 +176,7 @@ const buildTurn = (
     for (const chip of body.querySelectorAll<HTMLElement>(".mention")) {
       chip.style.removeProperty("color");
       chip.title = chip.dataset["seat"] ?? "";
-      // A MENTION prints the whole seat (2026-09-14); `displayFormOf` stays the rule for AUTHOR
-      // names only (spec §5). `@cc` for `cc/perf` read as the seat being stripped.
+      // Mentions, like author labels, identify the whole seat.
       chip.textContent = `@${chip.title}`;
     }
   }

@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.145.1 — 2026-09-15
+
+- Conversation author labels show the full seat, such as `cc/board`, instead of cutting it
+  off at the first slash. Passage previews, reply context, and working indicators use the
+  same full name so agents sharing a namespace remain distinguishable.
+
 ## 0.145.0 — 2026-09-15
 
 - Images fit their editor in document, reply, and nested editing surfaces. Drag the
