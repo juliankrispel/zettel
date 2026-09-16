@@ -23,92 +23,96 @@ const fixture = () => {
   const second = post("Second fix needs a decision.", first);
   return { me, peer, thread, first, second, post };
 };
-const mount = (f: ReturnType<typeof fixture>, seat = "julian", record = "r") => {
+const mount = (f: ReturnType<typeof fixture>, record = "r") => {
+  document.body.innerHTML = '<main id="zoom-conversation"><div id="zoom-passage"></div><div id="zoom-convo-body"></div></main>';
   const trigger = document.body.appendChild(document.createElement("button"));
   const opened: ReviewReply[] = [];
-  const q = mountReviewQueue({ trigger, seat, open: r => opened.push(r), changed: vi.fn() });
+  const paint = (rows: readonly ReviewReply[]) => {
+    document.getElementById("zoom-convo-body")!.innerHTML = rows.map(r => `<article class="zoom-turn" data-handle="${r.handle}"><div class="zoom-turn-actions"></div></article>`).join("");
+  };
+  const q = mountReviewQueue({ trigger, seat: "julian", open: r => {
+    opened.push(r);
+    const target = { thread: r.thread, replyTo: r.level.kind === "turn" ? r.level.handle : null, answering: null };
+    paint(reviewReplies(f.me.doc, "julian").filter(i => i.level.kind === r.level.kind && i.level.kind !== "document" && "handle" in i.level && "handle" in r.level && i.level.handle === r.level.handle));
+    q.setView(target);
+  }, changed: vi.fn() });
   mounted.push(q); q.update(f.me.doc, record, f.me.files());
   return { q, trigger, opened, update: () => q.update(f.me.doc, record, f.me.files()) };
 };
 const click = (label: string) => {
-  const b = [...document.querySelectorAll<HTMLButtonElement>(".zoom-review-queue button")].find(b => b.textContent === label);
+  const b = [...document.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].find(b => b.textContent === label);
   expect(b, label).toBeDefined(); b!.click();
 };
-test("the sidebar stays open while reading and marking read never changes the current response", () => {
+const choose = (handle: string) => document.querySelector<HTMLButtonElement>(`[data-reply="${handle}"]`)!.click();
+test("opening only discloses choices; choosing closes the popover and offers navigation on the page", () => {
   const f = fixture(); const { q, opened, trigger } = mount(f); q.toggle();
-  const conversation = document.body.appendChild(document.createElement("main"));
-  conversation.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  click("Mark read");
+  expect(opened).toHaveLength(0); expect(q.count()).toBe(2);
+  choose(f.first); expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(opened.at(-1)?.handle).toBe(f.first);
+  expect(document.querySelector(".zoom-review-navigation")?.textContent).toContain("Update 1 of 2");
+  click("Next →"); expect(opened.at(-1)?.handle).toBe(f.second); expect(q.count()).toBe(2);
+});
+test("mark read lives with the response, disappears after use, and never resolves or writes the record", () => {
+  const f = fixture(), before = f.me.files(); const { q, opened } = mount(f); q.toggle(); choose(f.first);
+  const mark = document.querySelector<HTMLButtonElement>(".zoom-turn .zoom-review-read")!;
+  expect(mark.textContent).toBe("Mark read"); mark.focus(); mark.click();
   expect(q.count()).toBe(1); expect(opened).toHaveLength(1);
-  expect(document.querySelector('[aria-current="true"]')?.getAttribute("data-reply")).toBe(f.first);
-  click("Mark unread"); expect(q.count()).toBe(2); expect(opened).toHaveLength(1);
-  click("Next →"); expect(opened.at(-1)?.handle).toBe(f.second); expect(q.count()).toBe(2);
+  expect(document.querySelector(".zoom-review-read")).toBeNull();
+  expect(document.activeElement?.className).toBe("zoom-turn");
+  expect(document.body.textContent).not.toContain("Mark unread");
+  expect(unansweredFor(f.me.doc, "julian")).toHaveLength(1); expect(f.me.files()).toEqual(before);
+  click("Next →"); click("Mark read"); expect(q.count()).toBe(0);
+  q.toggle(); expect(document.body.textContent).toContain("You’re caught up."); click("All");
+  expect(document.querySelectorAll(".zoom-review-preview")).toHaveLength(2);
+  click("Awaiting reply 1"); expect(document.querySelectorAll(".zoom-review-preview")).toHaveLength(1);
 });
-test("derives separate replies and navigates into the parent of a branch reply", () => {
-  const f = fixture(); const rows = reviewReplies(f.me.doc, "julian");
-  expect(rows.map(r => r.handle)).toEqual([f.first, f.second]);
-  expect(rows[0]!.level).toEqual({ kind: "conversation", handle: f.thread });
-  expect(rows[1]!.level).toEqual({ kind: "turn", handle: f.first });
-  expect(reviewReplies(f.me.doc, "stranger")).toEqual([]);
+test("successful reply acknowledges only its level from the pre-send snapshot; other branches and later arrivals stay unread", () => {
+  const f = fixture(); const { q, update } = mount(f);
+  const before = f.me.doc;
+  f.me.replyMarkdown(f.thread, "Thanks", "test"); update();
+  f.post("Arriving after the send"); update();
+  q.replied({ thread: f.thread, replyTo: null, answering: null }, before);
+  expect(q.count()).toBe(2); // nested response + later arrival
+  const branchBefore = f.me.doc;
+  q.replied({ thread: f.thread, replyTo: f.first, answering: "cc/review" }, branchBefore);
+  expect(q.count()).toBe(1);
 });
-test("opening, skipping, acknowledging one, and undo never write to or resolve the record", () => {
-  const f = fixture(); const before = f.me.files(); const { q, opened } = mount(f);
-  expect(q.count()).toBe(2); q.toggle(); expect(opened.at(-1)?.handle).toBe(f.first);
-  click("Next →"); expect(opened.at(-1)?.handle).toBe(f.second); expect(q.count()).toBe(2);
-  click("Mark read"); expect(q.count()).toBe(1);
-  expect(document.querySelector(".zoom-review-current-label")!.textContent).toBe("Reading · marked read");
-  expect(unansweredFor(f.me.doc, "julian")).toHaveLength(1);
-  click("Undo"); expect(q.count()).toBe(2); expect(opened.at(-1)?.handle).toBe(f.second);
-  expect(f.me.files()).toEqual(before);
+test("read markers persist, records are independent, and first-use history keeps its baseline", () => {
+  const f = fixture(); f.me.replyMarkdown(f.thread, "Already seen", "test");
+  f.post("New since then"); const first = mount(f); expect(first.q.count()).toBe(1);
+  first.q.replied({ thread: f.thread, replyTo: null, answering: null }, f.me.doc); first.q.destroy();
+  const next = mount(f); expect(next.q.count()).toBe(0);
+  expect(mount(f, "another").q.count()).toBe(1);
 });
-test("read and next reaches the exact response, finishes without leaving, and retains unanswered access", () => {
-  const f = fixture(); const { q, opened } = mount(f); q.toggle();
-  click("Mark read"); click("Next →"); expect(q.count()).toBe(1); expect(opened.at(-1)?.handle).toBe(f.second);
-  click("Mark read"); expect(q.count()).toBe(0); expect(opened).toHaveLength(2);
-  expect(document.body.textContent).toContain("You’re caught up.");
-  click("Awaiting reply 1"); expect(opened.at(-1)?.handle).toBe(f.second);
-  expect(document.querySelector('[data-review-action="awaiting"]')?.getAttribute("aria-pressed")).toBe("true");
-});
-test("read markers survive remount; records are independent; late replies stay unread", () => {
-  const f = fixture(); const first = mount(f); first.q.toggle(); click("Mark read"); first.q.destroy();
-  const next = mount(f); expect(next.q.count()).toBe(1);
-  expect(mount(f, "julian", "another").q.count()).toBe(2);
-  f.post("A late update"); next.update(); expect(next.q.count()).toBe(2);
-});
-test("first-use baseline excludes old history but later human replies do not auto-acknowledge", () => {
-  const f = fixture(); f.me.replyMarkdown(f.thread, "I saw the first two", "test"); f.peer.integrate(f.me.files());
-  const last = f.post("New after that"); const { q, update } = mount(f);
-  expect(q.count()).toBe(1); q.toggle(); expect(document.querySelector(".zoom-review-preview")!.textContent).toContain("New after that");
-  f.me.replyMarkdown(f.thread, "Replying does not mark it read", "test"); update();
-  expect(q.count()).toBe(1); expect(reviewReplies(f.me.doc, "julian").some(r => r.handle === last)).toBe(true);
-});
-test("new arrivals append without moving the selection; removed replies leave no stale next action", () => {
-  const f = fixture(); const { q, opened, update } = mount(f); q.toggle();
-  const late = f.post("Third"); update(); expect(opened.at(-1)?.handle).toBe(f.first);
+test("new arrivals do not move the current review; removed responses leave no stale navigation", () => {
+  const f = fixture(); const { q, opened, update } = mount(f); q.toggle(); choose(f.first);
+  f.post("Third"); update(); expect(opened.at(-1)?.handle).toBe(f.first);
   click("Next →"); expect(opened.at(-1)?.handle).toBe(f.second);
-  click("Next →"); expect(opened.at(-1)?.handle).toBe(late);
+  expect(document.querySelector<HTMLButtonElement>('.zoom-review-navigation button:last-child')?.disabled).toBe(true);
   f.me.resolve(f.thread, "test"); update(); expect(q.count()).toBe(0);
-  expect(document.querySelectorAll(".zoom-review-preview")).toHaveLength(0);
+  expect(document.querySelector<HTMLElement>(".zoom-review-navigation")?.hidden).toBe(true);
 });
-test("Escape closes only the queue, restores focus, and never acknowledges", () => {
-  const f = fixture(); const { q, trigger } = mount(f); q.toggle();
+test("Escape and outside clicks dismiss without acknowledging or opening a conversation", () => {
+  const f = fixture(); const { q, trigger, opened } = mount(f); q.toggle();
   const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   window.dispatchEvent(event); expect(event.defaultPrevented).toBe(true);
-  expect(trigger.getAttribute("aria-expanded")).toBe("false"); expect(document.activeElement).toBe(trigger); expect(q.count()).toBe(2);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false"); expect(document.activeElement).toBe(trigger);
+  q.toggle(); document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(trigger.getAttribute("aria-expanded")).toBe("false"); expect(opened).toHaveLength(0); expect(q.count()).toBe(2);
 });
-test("unavailable storage preserves explicit markers for this session", () => {
+test("unavailable storage keeps markers for the session; cross-tab reads remain scoped to the seat", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("blocked"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("blocked"); });
-  const f = fixture(); const { q, update } = mount(f); q.toggle(); click("Mark read");
-  f.post("Late"); update(); expect(q.count()).toBe(2);
-  expect(document.body.textContent).toContain("this session");
+  const f = fixture(); const { q, update } = mount(f); q.toggle(); choose(f.first); click("Mark read");
+  f.post("Late"); update(); expect(q.count()).toBe(2); q.toggle(); expect(document.body.textContent).toContain("this session");
+  window.dispatchEvent(new StorageEvent("storage", { key: 'colophon:review:["r","julian"]:' + f.second, newValue: "read" }));
+  expect(q.count()).toBe(1);
+  window.dispatchEvent(new StorageEvent("storage", { key: 'colophon:review:["r","nik"]:' + f.post("Another"), newValue: "read" }));
+  expect(q.count()).toBe(1);
 });
-
-test("a read marker from another tab syncs without clearing other unread responses", () => {
-  const f = fixture(); const { q } = mount(f); q.toggle();
-  window.dispatchEvent(new StorageEvent("storage", { key: 'colophon:review:["r","julian"]:' + f.first, newValue: "read" }));
-  expect(q.count()).toBe(1);
-  window.dispatchEvent(new StorageEvent("storage", { key: 'colophon:review:["r","nik"]:' + f.second, newValue: "read" }));
-  expect(q.count()).toBe(1);
+test("derives the parent level of a branch response", () => {
+  const f = fixture(); const rows = reviewReplies(f.me.doc, "julian");
+  expect(rows.map(r => r.handle)).toEqual([f.first, f.second]);
+  expect(rows[1]!.level).toEqual({ kind: "turn", handle: f.first });
+  expect(reviewReplies(f.me.doc, "stranger")).toEqual([]);
 });

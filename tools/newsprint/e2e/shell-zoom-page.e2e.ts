@@ -1843,16 +1843,7 @@ test("the gutter names where back goes, prints its key, and is absent at Level 0
   } finally { await session.stop(); }
 });
 
-/**
- * `Reply` MAKES A BRANCH, AND THE PROOF IS IN THE RECORD.
- *
- * A WEAKER VERSION WOULD NOT CATCH IT, and this one has three teeth. Asserting the composer's
- * placeholder changed proves only that a label was written; asserting a reply landed proves only
- * that the composer works, which `the composer answers the open conversation` already gates. What
- * makes this scene decisive is that the sent reply is NOT at Level 2 afterwards -- it is behind a
- * door that did not exist before, which is what "a branch" means -- and that `zettel read
- * --comments` says the record itself holds the edge.
- */
+// Sending a turn reply reveals its branch while preserving the record's branch structure.
 test("Reply on a turn targets the composer there, and sending makes a branch", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-reply-gesture-", seat: "agent" });
   const quiet = quietPage(page);
@@ -1904,32 +1895,25 @@ test("Reply on a turn targets the composer there, and sending makes a branch", a
       { timeout: 10_000 },
     ).toContain(BRANCHED);
 
-    /*
-     * ...AND IT IS A BRANCH MEMBER, ASSERTED AGAINST THE PROJECTION RATHER THAN A RENDERING.
-     *
-     * The first draft of this looked for `turn`'s handle on the sent reply's own line of
-     * `zettel read --comments`, and that is not where the CLI puts it: a member answering its
-     * branch root carries no ` ↳ reply=` pointer at all, because the GROUPING is the statement
-     * (reading.ts's `foldBranches` path). The structure is read here instead through the page's
-     * own projection of `inReplyTo` -- the same `foldBranches` the CLI uses -- which is a
-     * structure and not a pretty-printer: a door that did not exist before, carrying THIS turn's
-     * handle, with the reply behind it and gone from the level above.
-     */
-    await expect(body.locator(".zoom-turn")).toHaveCount(2);
-    const door = body.locator(".zoom-turn-replies");
-    await expect(door).toHaveCount(1);
-    await expect(door).toHaveText("1 reply ›");
-    expect(await door.evaluate((el) => (el as HTMLElement).dataset["turn"])).toBe(turn);
-    await expect(body, "a branch member belongs one level down").not.toContainText(BRANCHED);
-
-    // THE ACT IS FINISHED WHEN THE REPLY LANDS. Leaving the composer pointed at that turn would
-    // file the NEXT message into the same branch without the reader choosing it again.
-    await expect(field).toHaveAttribute("data-placeholder", "Reply…");
-
-    // ...and the branch is one click away, with the reply in it.
-    await door.click();
+    // Sending reveals the branch we just answered and keeps the new response visible.
     await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
-    await expect(page.locator("#zoom-convo-body")).toContainText(BRANCHED);
+    await settled(page);
+    const sent = body.locator(".zoom-turn").filter({ hasText: BRANCHED });
+    await expect(sent).toBeVisible();
+    await expect.poll(() => sent.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const foot = document.getElementById("zoom-level-foot")!.getBoundingClientRect();
+      return box.top >= 60 && box.bottom <= foot.top;
+    })).toBe(true);
+    await expect(field).toHaveAttribute("data-placeholder", "Reply to archivist…");
+
+    // Back still exposes the branch door, and the record keeps the original branch structure.
+    await page.locator(".zoom-back").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(body.locator(".zoom-turn-replies")).toHaveText("1 reply ›");
+    await expect(body).not.toContainText(BRANCHED);
+    await body.locator(".zoom-turn-replies").click();
+    await expect(body).toContainText(BRANCHED);
     await page.screenshot({ path: info.outputPath("zoom-reply-branched.png") });
     quiet.assertQuiet();
   } finally { await session.stop(); }
@@ -3780,8 +3764,9 @@ test("quoted passage links open directly by click and keyboard", async ({ page }
   } finally { await session.stop(); }
 });
 
-test("updates queue explicitly reads individual responses, visits branches, and keeps the record unchanged", async ({ page }, info) => {
+test("updates popover chooses without moving the page, reads in context, and acknowledges a visible sent reply", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-updates-", seat: "agent" });
+  const quiet = quietPage(page);
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     const prose = "Make the reading experience quieter, while keeping every conversation within reach.";
@@ -3798,51 +3783,68 @@ test("updates queue explicitly reads individual responses, visits branches, and 
     await zoomReady(page, session);
     const trigger = page.locator(".zoom-state-dot");
     await expect(trigger).toContainText("3 updates for you");
+    const address = page.url(), frame = await page.locator("#zoom-frame").boundingBox();
     await trigger.click();
     const queue = page.getByRole("dialog", { name: "Updates for you" });
     await expect(queue).toBeVisible();
-    await expect(page.locator(`.zoom-turn[data-handle="${first}"]`)).toHaveAttribute("data-review-current", "");
-    await expect.poll(async () => (await page.locator(`.zoom-turn[data-handle="${first}"]`).boundingBox())?.y).toBeLessThan(800);
-    await settled(page);
+    expect(page.url()).toBe(address);
+    expect(await page.locator("#zoom-frame").boundingBox()).toEqual(frame);
+    await expect(queue).toHaveCSS("width", "420px");
+    await expect(queue).toHaveCSS("background-color", "rgb(244, 240, 230)");
+    await page.screenshot({ path: info.outputPath("updates-popover.png") });
+    await page.keyboard.press("Escape");
+    await expect(queue).toBeHidden(); await expect(trigger).toBeFocused();
+    await trigger.click();
+    await queue.locator(`[data-reply="${first}"]`).click();
+    await expect(queue).toBeHidden();
     const visibleReply = page.locator(`.zoom-turn[data-handle="${first}"]`);
-    await expect.poll(() => visibleReply.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      const passage = document.getElementById("zoom-passage")!.getBoundingClientRect();
-      return rect.top >= passage.bottom && rect.bottom <= innerHeight;
-    })).toBe(true);
-    await expect(queue).toHaveCSS("width", "320px");
-    await visibleReply.locator(".zoom-turn-body").click();
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
-    await page.screenshot({ path: info.outputPath("updates-open.png") });
-    await queue.getByRole("button", { name: "Next →", exact: true }).click();
+    await expect(visibleReply).toBeFocused();
+    await expect(page.locator(".zoom-review-boundary")).toHaveCount(1);
+    await expect(page.locator("[data-review-current], .zoom-review-state")).toHaveCount(0);
+    const nav = page.getByRole("navigation", { name: "Review updates" });
+    await expect(nav).toContainText("Update 1 of 3");
+    await nav.getByRole("button", { name: "Next →", exact: true }).click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${first}`);
-    await expect(page.locator(`.zoom-turn[data-handle="${nested}"]`)).toHaveAttribute("data-review-current", "");
-    await expect(trigger).toContainText("3 updates");
-    await queue.getByRole("button", { name: "Mark read", exact: true }).focus();
-    await page.keyboard.press("Enter");
+    const nestedReply = page.locator(`.zoom-turn[data-handle="${nested}"]`);
+    await nestedReply.getByRole("button", { name: "Mark read", exact: true }).click();
     await expect(trigger).toContainText("2 updates");
-    await expect(page.locator(`.zoom-turn[data-handle="${nested}"]`)).toHaveAttribute("data-review-state", "read");
-    await expect(queue.getByRole("button", { name: "Mark unread", exact: true })).toBeFocused();
-    await queue.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(trigger).toContainText("3 updates");
-    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(nestedReply.getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Mark unread", exact: true })).toHaveCount(0);
+    expect(txnNames(session.rec)).toEqual(before);
     await settled(page);
+    expect(await nav.getByRole("button", { name: "Next →", exact: true }).evaluate(el =>
+      el.getBoundingClientRect().top >= document.getElementById("zoom-topbar")!.getBoundingClientRect().bottom
+    )).toBe(true);
+    await page.screenshot({ path: info.outputPath("updates-reading.png") });
+
+    const field = page.locator("#zoom-composer .zoom-composer-input");
+    await field.click(); await page.keyboard.type("Yes, keep archived records out until requested.");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    const sent = page.locator(".zoom-turn").filter({ hasText: "Yes, keep archived records out until requested." });
+    await expect(sent).toBeVisible();
+    await expect(trigger).toContainText("1 update");
+    await settled(page);
+    await expect.poll(() => sent.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const foot = document.getElementById("zoom-level-foot")!.getBoundingClientRect();
+      return box.top >= 60 && box.bottom <= foot.top;
+    })).toBe(true);
+    await page.screenshot({ path: info.outputPath("updates-replied.png") });
+    replyToTurn(session, "nik", first, "Another question arrived after your reply.");
+    await expect(trigger).toContainText("2 updates");
+    await page.reload();
+    await expect(trigger).toContainText("2 updates");
+    await trigger.click(); await queue.getByRole("button", { name: "All", exact: true }).click();
+    await expect(queue.locator(".zoom-review-preview")).toHaveCount(4);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => {
+      const box = (await queue.boundingBox())!; return box.x >= 0 && box.x + box.width <= 390;
+    }).toBe(true);
     await page.screenshot({ path: info.outputPath("updates-narrow.png") });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.screenshot({ path: info.outputPath("updates-dark.png") });
-    await queue.getByRole("button", { name: "Mark read", exact: true }).click();
-    await queue.getByRole("button", { name: "Next →", exact: true }).click();
-    await queue.getByRole("button", { name: "Mark read", exact: true }).click();
-    await queue.getByRole("button", { name: "← Previous", exact: true }).click();
-    await queue.getByRole("button", { name: "← Previous", exact: true }).click();
-    await queue.getByRole("button", { name: "Mark read", exact: true }).click();
-    await expect(queue).toContainText("You’re caught up.");
-    await expect(queue.getByRole("button", { name: "Awaiting reply 1", exact: true })).toBeVisible();
-    await page.screenshot({ path: info.outputPath("updates-caught-up.png") });
-    await page.keyboard.press("Escape");
-    await expect(trigger).toBeFocused();
-    await page.reload();
-    await expect(trigger).toHaveAttribute("aria-label", "0 unread responses · Review updates for you");
-    expect(txnNames(session.rec)).toEqual(before);
+    await page.mouse.click(4, 80);
+    await expect(queue).toBeHidden();
+    quiet.assertQuiet();
   } finally { await session.stop(); }
 });

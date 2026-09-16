@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.151.6 — 2026-09-16
+
+- Replace the persistent conversations sidebar with a warm paper popover. Choose an update without moving the page, then navigate responses in the conversation; read actions sit beside their response, with one quiet divider for new material.
+- Successful replies mark the responses they answer as read and reveal the sent response, including branch replies. Other branches and subsequent arrivals remain unread; failed sends keep the draft.
+
 ## 0.151.5 — 2026-09-16
 
 - Make the conversation update queue a compact sidebar that stays open while reading and replying. Group response previews, separate read state from reply obligations, and let marking read preserve the current response.

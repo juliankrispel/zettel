@@ -104,7 +104,7 @@ export interface ZoomPageOptions {
    * the fold. Optional for the same reason `onCommit` is: a caller that never opens a
    * conversation has nothing to scroll.
    */
-  readonly onReplySent?: () => void;
+  readonly onReplySent?: (target: ComposerTarget) => void;
 }
 
 export interface ZoomPage {
@@ -537,7 +537,10 @@ export const withZoomPage = (
         alloc: session.alloc,
         self: opts.seat,
         onRefusal: callbacks.onRefusal,
-        onSent: () => opts.onReplySent?.(),
+        onSent: (target, before) => {
+          review.replied(target, before);
+          opts.onReplySent?.(target);
+        },
         // ROW 139: who this host has met, and the butler's grant route under this seat -- read
         // lazily through the page's own fetch so a test mount never touches the network. The grant
         // resolves only after this page's allocator has caught up with the counter the host spent
@@ -602,7 +605,7 @@ export const withZoomPage = (
     opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
     closed: () => { review.reset(); decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
-    setComposerTarget: (next) => { composerTarget = next; repaint(); },
+    setComposerTarget: (next) => { composerTarget = next; review.setView(next); repaint(); },
     focusComposer: () => composer?.focus(),
     askHere: (seat?: string) => composer?.insertText(seat === undefined ? "@" : `@${seat} `),
     decide: (handle, verb) => decide?.(handle, verb),

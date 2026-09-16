@@ -371,7 +371,8 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       if (!turn) return;
       const page = opts.host.ownerDocument;
       const passage = page.getElementById("zoom-passage");
-      const inset = passage && !passage.hidden ? passage.offsetHeight + 73 : 80;
+      const inset = (passage && !passage.hidden ? passage.offsetHeight + 73 : 80)
+        + (page.querySelector<HTMLElement>(".zoom-review-navigation")?.offsetHeight ?? 0);
       turn.style.scrollMarginTop = `${inset}px`;
       turn.tabIndex = -1;
       turn.focus({ preventScroll: true });
@@ -380,7 +381,14 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     // A turn already in view must not be dragged down just because a reply landed.
     scrollToLast: () => departures.afterPaint(() => {
       const turns = opts.host.querySelectorAll<HTMLElement>(".zoom-turn");
-      turns[turns.length - 1]?.scrollIntoView({ block: "nearest" });
+      const turn = turns[turns.length - 1];
+      if (!turn) return;
+      const page = opts.host.ownerDocument;
+      // Sticky chrome occludes content without changing its layout box.
+      turn.style.scrollMarginBottom = `${(page.getElementById("zoom-level-foot")?.offsetHeight ?? 0) + 24}px`;
+      turn.style.scrollMarginTop = `${(page.getElementById("zoom-passage")?.offsetHeight ?? 0)
+        + (page.querySelector<HTMLElement>(".zoom-review-navigation")?.offsetHeight ?? 0) + 73}px`;
+      turn.scrollIntoView({ block: "nearest" });
     }),
   };
 };

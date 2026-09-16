@@ -68,7 +68,7 @@ export interface ComposerOptions {
   readonly alloc: Allocator;
   readonly self: string;
   readonly onRefusal: (reason?: string) => void;
-  readonly onSent?: () => void;
+  readonly onSent?: (target: ComposerTarget, before: Doc) => void;
   /**
    * ROW 139: the seats this host has MET (introduced or hired), read when an `@` menu opens. With
    * `grant`, a known seat the record has not granted is offered as the menu's last row, "grant and
@@ -363,6 +363,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       return;
     }
     if (draftIsEmpty(blocks)) return;
+    const sentTarget = target;
+    const before = ed.doc;
     try {
       // THE SIXTH ARGUMENT IS THE WHOLE OF LEVEL 3's WRITE. `buildReplyRich(doc, agent, alloc,
       // thread, paras, replyTo?)` refuses whole-write when `replyTo` names anything that is not a
@@ -376,7 +378,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       drafts.delete(keyOf(target));
       reseed(undefined);
       field.focus();
-      opts.onSent?.();
+      opts.onSent?.(sentTarget, before);
     } catch (error) {
       opts.onRefusal(error instanceof Error ? error.message : String(error));
     }

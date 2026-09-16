@@ -2,6 +2,7 @@ import type { Doc } from "@zettel/model";
 import { mentionsIn, readThreads, unansweredFor } from "@zettel/marginalia";
 import { conversationTree } from "./conversation/branch.ts";
 import { createTimeLookup, shortTime } from "./conversation/times.ts";
+import type { ComposerTarget } from "./conversation/composer.ts";
 import type { Level } from "./levels.ts";
 
 export interface ReviewReply {
@@ -45,50 +46,10 @@ export interface ReviewQueueOptions {
   readonly changed: () => void;
 }
 
-/** Private, explicit per-reply markers. Separate from Attention's automatic viewport dwell reads. */
+/** Private per-response markers. Opening or navigating never acknowledges a response. */
 export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   const page = opts.trigger.ownerDocument;
   const win = page.defaultView!;
-  const panel = page.createElement("section");
-  panel.className = "zoom-review-queue";
-  panel.id = "zoom-review-queue";
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Updates for you");
-  panel.hidden = true;
-  panel.inert = true;
-  page.body.append(panel);
-  opts.trigger.setAttribute("aria-haspopup", "dialog");
-  opts.trigger.setAttribute("aria-controls", panel.id);
-  opts.trigger.setAttribute("aria-expanded", "false");
-  const times = createTimeLookup();
-  let scope = "";
-  let recordDoc: Doc | null = null;
-  let items: ReviewReply[] = [];
-  let order: string[] = [];
-  let read = new Set<string>();
-  let awaiting: string[] = [];
-  let current: string | null = null;
-  let undo: string | null = null;
-  let answers = false;
-  let storageFailed = false;
-  let initialized = false;
-  let alive = true;
-  let focusFrame = 0;
-  let closeTimer: ReturnType<typeof setTimeout> | undefined;
-  const key = (handle: string) => `colophon:review:${scope}:${handle}`;
-  const stored = (handle: string) => {
-    try { return win.localStorage.getItem(key(handle)) === "read"; }
-    catch { storageFailed = true; return read.has(handle); }
-  };
-  const save = (handle: string, value: boolean) => {
-    if (value) read.add(handle); else read.delete(handle);
-    try { win.localStorage.setItem(key(handle), value ? "read" : "unread"); }
-    catch { storageFailed = true; }
-  };
-  const unread = () => items.filter(item => !read.has(item.handle));
-  const ordered = () => order.flatMap(handle => { const item = items.find(i => i.handle === handle); return item ? [item] : []; });
-  const shown = () => answers ? items.filter(i => awaiting.includes(i.handle)) : ordered().filter(i => !read.has(i.handle));
-  const active = () => items.find(i => i.handle === current);
   const make = (tag: string, className: string, text?: string) => {
     const el = page.createElement(tag); el.className = className;
     if (text !== undefined) el.textContent = text;
@@ -99,160 +60,148 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     el.dataset["reviewAction"] = text;
     el.addEventListener("click", action); return el;
   };
-  const decorate = () => {
-    const known = new Map(items.map(i => [i.handle, i]));
-    for (const el of page.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")) {
-      const handle = el.dataset["handle"]!;
-      const state = known.has(handle) ? (read.has(handle) ? (handle === current ? "read" : null) : "unread") : null;
-      const selected = handle === current && !panel.hidden;
-      if (selected) el.dataset["reviewCurrent"] = ""; else delete el.dataset["reviewCurrent"];
-      if (state === null) { delete el.dataset["reviewState"]; el.querySelector(":scope > .zoom-review-state")?.remove(); continue; }
-      el.dataset["reviewState"] = state;
-      let label = el.querySelector<HTMLElement>(":scope > .zoom-review-state");
-      if (!label) { label = make("span", "zoom-review-state"); el.append(label); }
-      const text = state === "read" ? "Read by you" : "New response";
-      if (label.textContent !== text) label.textContent = text;
-    }
+  const panel = make("section", "zoom-review-queue");
+  panel.id = "zoom-review-queue";
+  panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "Updates for you");
+  panel.hidden = true; panel.inert = true; page.body.append(panel);
+  opts.trigger.setAttribute("aria-haspopup", "dialog");
+  opts.trigger.setAttribute("aria-controls", panel.id);
+  opts.trigger.setAttribute("aria-expanded", "false");
+  const navigation = make("nav", "zoom-review-navigation");
+  navigation.setAttribute("aria-label", "Review updates"); navigation.hidden = true;
+  page.getElementById("zoom-passage")?.before(navigation);
+  const boundary = make("div", "zoom-review-boundary", "Since your last visit");
+  const times = createTimeLookup();
+  let scope = "", recordDoc: Doc | null = null;
+  let items: ReviewReply[] = [], order: string[] = [], awaiting: string[] = [];
+  let read = new Set<string>();
+  let current: string | null = null, view: ComposerTarget | null = null;
+  let filter: "unread" | "awaiting" | "all" = "unread";
+  let storageFailed = false, initialized = false;
+  const key = (handle: string) => `colophon:review:${scope}:${handle}`;
+  const stored = (handle: string) => {
+    try { return win.localStorage.getItem(key(handle)) === "read"; }
+    catch { storageFailed = true; return read.has(handle); }
+  };
+  const save = (handle: string) => {
+    read.add(handle);
+    try { win.localStorage.setItem(key(handle), "read"); } catch { storageFailed = true; }
+  };
+  const unread = () => items.filter(item => !read.has(item.handle));
+  const ordered = () => order.flatMap(handle => { const item = items.find(i => i.handle === handle); return item ? [item] : []; });
+  const shown = () => filter === "all" ? items : filter === "awaiting" ? items.filter(i => awaiting.includes(i.handle)) : unread();
+  const restoreFocus = (host: HTMLElement, action: string) => {
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    (buttons.find(b => b.dataset["reviewAction"] === action) ?? buttons[0])?.focus({ preventScroll: true });
   };
   const close = (focus = false) => {
-    if (panel.hidden || panel.inert) return;
-    panel.inert = true;
-    delete panel.dataset["open"];
-    delete page.body.dataset["reviewOpen"];
+    panel.hidden = true; panel.inert = true;
     opts.trigger.setAttribute("aria-expanded", "false");
-    closeTimer = setTimeout(() => { panel.hidden = true; decorate(); }, 160);
-    if (focus) opts.trigger.focus();
+    if (focus) opts.trigger.focus({ preventScroll: true });
+  };
+  const position = () => {
+    const rect = opts.trigger.getBoundingClientRect();
+    panel.style.top = `${rect.bottom + 8}px`;
+    panel.style.right = `${Math.max(12, win.innerWidth - rect.right)}px`;
+    panel.style.maxHeight = `calc(100dvh - ${rect.bottom + 20}px)`;
   };
   const visit = (handle: string) => {
     const item = items.find(i => i.handle === handle);
     if (!item) return;
-    const focused = panel.contains(page.activeElement) ? (page.activeElement as HTMLElement).dataset["reviewAction"] : undefined;
-    current = handle;
-    opts.open(item);
-    render();
-    const list = panel.querySelector<HTMLElement>(".zoom-review-previews");
-    const selected = panel.querySelector<HTMLElement>('[aria-current="true"]');
-    if (list && selected) {
-      const viewport = list.getBoundingClientRect(), row = selected.getBoundingClientRect();
-      if (row.top < viewport.top) list.scrollTop += row.top - viewport.top;
-      else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
+    current = handle; close(); opts.open(item); decorate();
+  };
+  const acknowledge = (handle: string) => {
+    if (read.has(handle)) return;
+    const turn = [...page.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")].find(el => el.dataset["handle"] === handle);
+    // The activated control disappears. Keep keyboard focus in its response.
+    if (turn?.contains(page.activeElement)) { turn.tabIndex = -1; turn.focus({ preventScroll: true }); }
+    save(handle); render(); decorate(); opts.changed();
+  };
+  const renderNavigation = () => {
+    const item = items.find(i => i.handle === current);
+    const inView = view && item?.thread === view.thread && (item.handle === view.replyTo
+      || (item.level.kind === "conversation" ? view.replyTo === null : item.level.kind === "turn" && item.level.handle === view.replyTo));
+    navigation.hidden = !inView;
+    if (!inView) return;
+    const focused = navigation.contains(page.activeElement) ? (page.activeElement as HTMLElement).dataset["reviewAction"] : undefined;
+    const list = ordered(), at = list.findIndex(i => i.handle === current);
+    const label = make("span", "", `Update ${at + 1} of ${list.length}`);
+    const controls = [-1, 1].map(direction => {
+      const target = list[at + direction];
+      const b = button(direction < 0 ? "← Previous" : "Next →", () => { if (target) visit(target.handle); });
+      b.disabled = !target; return b;
+    });
+    navigation.replaceChildren(label, ...controls);
+    if (focused) restoreFocus(navigation, focused);
+  };
+  const decorate = () => {
+    const known = new Set(unread().map(i => i.handle));
+    let first: HTMLElement | undefined;
+    for (const el of page.querySelectorAll<HTMLElement>("#zoom-convo-body .zoom-turn[data-handle]")) {
+      const handle = el.dataset["handle"]!;
+      const isUnread = known.has(handle);
+      if (isUnread && !first) first = el;
+      const action = el.querySelector<HTMLElement>(".zoom-review-read");
+      if (!isUnread) { action?.remove(); continue; }
+      if (!action) {
+        const mark = button("Mark read", () => acknowledge(handle), "zoom-review-link zoom-review-read");
+        (el.querySelector(".zoom-turn-actions") ?? el).append(mark);
+      }
     }
-    if (focused) restoreFocus(focused);
-    win.cancelAnimationFrame(focusFrame);
-    focusFrame = win.requestAnimationFrame(() => { if (alive) decorate(); });
-  };
-  const step = (direction: number) => {
-    const list = answers ? shown() : ordered();
-    const at = list.findIndex(i => i.handle === current);
-    const target = list[at + direction];
-    if (target) visit(target.handle);
-  };
-  const acknowledge = () => {
-    if (!current || read.has(current)) return;
-    const focused = panel.contains(page.activeElement) ? (page.activeElement as HTMLElement).dataset["reviewAction"] : undefined;
-    const last = current;
-    save(last, true); undo = last;
-    render(); if (focused) restoreFocus(focused); decorate(); opts.changed();
-  };
-  const undoRead = () => {
-    if (!undo) return;
-    const handle = undo; undo = null; save(handle, false);
-    answers = false; visit(handle); opts.changed();
-  };
-  const restoreFocus = (action: string) => {
-    const buttons = [...panel.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-    (buttons.find(b => b.dataset["reviewAction"] === action) ?? buttons.find(b => b.classList.contains("zoom-review-primary")) ?? buttons[0])?.focus({ preventScroll: true });
+    if (!first) boundary.remove();
+    else if (boundary.nextElementSibling !== first) first.before(boundary);
+    renderNavigation();
   };
   const render = () => {
     if (panel.hidden) return;
     const scroll = panel.querySelector(".zoom-review-previews")?.scrollTop ?? 0;
-    // Preserve keyboard focus across a changed count or a peer arrival.
     const focused = panel.contains(page.activeElement) ? (page.activeElement as HTMLElement).dataset["reviewAction"] : undefined;
-    const children: HTMLElement[] = [];
     const heading = make("div", "zoom-review-heading");
-    heading.append(make("h2", "", "Conversations"), button("Close", () => close(true)));
-    children.push(heading);
+    const dismiss = button("×", () => close(true)); dismiss.setAttribute("aria-label", "Close conversations");
+    heading.append(make("h2", "", "Conversations"), dismiss);
     const filters = make("div", "zoom-review-filters");
     filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Show responses");
-    for (const [label, needsReply] of [[`Unread ${unread().length}`, false], [`Awaiting reply ${awaiting.length}`, true]] as const) {
-      const filter = button(label, () => {
-        answers = needsReply;
-        if (answers) for (const handle of awaiting) if (!order.includes(handle)) order.push(handle);
-        const target = shown()[0];
-        if (target) visit(target.handle); else { current = null; render(); decorate(); }
-      }, "zoom-review-filter");
-      filter.setAttribute("aria-pressed", String(answers === needsReply));
-      filter.dataset["reviewAction"] = needsReply ? "awaiting" : "unread";
-      filters.append(filter);
+    for (const [label, value] of [[`Unread ${unread().length}`, "unread"], [`Awaiting reply ${awaiting.length}`, "awaiting"], ["All", "all"]] as const) {
+      const b = button(label, () => { filter = value; render(); }, "zoom-review-filter");
+      b.dataset["reviewAction"] = value; b.setAttribute("aria-pressed", String(filter === value)); filters.append(b);
     }
-    children.push(filters);
-    const item = active();
-    if (item) {
-      const actions = make("div", "zoom-review-actions");
-      const mark = button(read.has(item.handle) ? "Mark unread" : "Mark read", () => {
-        if (!read.has(item.handle)) { acknowledge(); return; }
-        save(item.handle, false); undo = null; render(); decorate(); opts.changed();
-      }, "zoom-review-primary");
-      mark.dataset["reviewAction"] = "primary";
-      actions.append(mark);
-      const nav = make("div", "zoom-review-navigation");
-      const list = answers ? shown() : ordered();
-      const at = list.findIndex(i => i.handle === current);
-      for (const [label, direction, disabled] of [["← Previous", -1, at <= 0], ["Next →", 1, at === list.length - 1]] as const) {
-        const b = button(label, () => step(direction)); b.disabled = disabled;
-        b.dataset["reviewAction"] = direction < 0 ? "previous" : "next"; nav.append(b);
-      }
-      actions.append(nav); children.push(actions);
-    }
-    if (undo) {
-      const receipt = make("div", "zoom-review-receipt"); receipt.setAttribute("role", "status");
-      receipt.append(make("span", "", "Marked as read"), button("Undo", undoRead)); children.push(receipt);
-    }
-    const list = answers ? shown() : ordered().filter(i => !read.has(i.handle) || i.handle === current);
     const previews = make("div", "zoom-review-previews");
-    if (!shown().length) {
+    const rows = shown();
+    if (!rows.length) {
       const empty = make("div", "zoom-review-empty");
-      empty.append(make("h3", "", answers ? "No replies waiting." : "You’re caught up."), make("p", "", answers ? "You have the last word in your conversations." : "You can keep reading or check conversations awaiting your reply."));
-      previews.append(empty);
+      empty.append(make("h3", "", filter === "unread" ? "You’re caught up." : "No responses here."),
+        make("p", "", "Your conversations remain available under All.")); previews.append(empty);
     }
-    let group: HTMLElement | undefined;
-    let lastThread = "";
-    for (const row of list) {
-      if (row.thread !== lastThread) {
-        group = make("section", "zoom-review-thread");
-        group.append(make("h3", "zoom-review-context", flatten(row.context, 120)));
-        previews.append(group); lastThread = row.thread;
-      }
-      const b = button("", () => visit(row.handle), "zoom-review-preview");
+    for (const row of rows) {
+      const b = button("", () => { order = rows.map(i => i.handle); visit(row.handle); }, "zoom-review-preview");
       b.dataset["reply"] = row.handle; b.dataset["reviewAction"] = row.handle;
-      if (row.handle === current) b.setAttribute("aria-current", "true");
-      const meta = make("span", "zoom-review-meta");
-      meta.append(make("span", "zoom-review-author", row.author), make("span", "zoom-review-time", shortTime(row.time)));
-      const snippet = make("span", "zoom-review-excerpt", flatten(row.text, 110));
-      b.append(meta, snippet);
-      if (row.handle === current) b.append(make("span", "zoom-review-current-label", read.has(row.handle) ? "Reading · marked read" : "Reading now"));
-      group!.append(b);
+      const indicator = make("span", "zoom-review-indicator");
+      if (!read.has(row.handle)) { indicator.dataset["unread"] = ""; indicator.setAttribute("aria-label", "Unread"); }
+      const copy = make("span", "zoom-review-copy"), meta = make("span", "zoom-review-meta");
+      meta.append(make("span", "zoom-review-context", flatten(row.context, 75)), make("span", "zoom-review-time", shortTime(row.time)));
+      copy.append(meta, make("span", "zoom-review-excerpt", flatten(row.text, 110)), make("span", "zoom-review-author", row.author));
+      b.append(indicator, copy); previews.append(b);
     }
-    children.push(previews);
-    children.push(make("small", "zoom-review-privacy", storageFailed ? "Read markers can only be kept for this session." : "Read status is private to you on this device."));
-    panel.replaceChildren(...children);
+    const foot = make("div", "zoom-review-footer");
+    foot.append(make("small", "", storageFailed ? "Read markers last for this session." : "On this page"));
+    const review = button("Review updates →", () => { const next = unread(); order = next.map(i => i.handle); if (next[0]) visit(next[0].handle); });
+    review.disabled = unread().length === 0; foot.append(review);
+    panel.replaceChildren(heading, filters, previews, foot);
     previews.scrollTop = scroll;
-    if (focused) restoreFocus(focused);
+    if (focused) restoreFocus(panel, focused);
   };
   const open = () => {
-    clearTimeout(closeTimer); panel.hidden = false; panel.inert = false; panel.dataset["open"] = "";
-    page.body.dataset["reviewOpen"] = "";
-    opts.trigger.setAttribute("aria-expanded", "true");
-    answers = false;
-    order = items.filter(i => !read.has(i.handle)).map(i => i.handle);
-    const target = order[0];
-    if (target) visit(target); else { current = null; render(); }
-    (panel.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? panel.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
+    panel.hidden = false; panel.inert = false; filter = "unread";
+    opts.trigger.setAttribute("aria-expanded", "true"); position(); render();
+    panel.querySelector<HTMLButtonElement>(".zoom-review-preview, button")?.focus({ preventScroll: true });
   };
   const escape = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && !event.defaultPrevented && !panel.hidden && !panel.inert) {
+    if (event.key === "Escape" && !event.defaultPrevented && !panel.hidden) {
       event.preventDefault(); event.stopPropagation(); close(true);
     }
+  };
+  const outside = (event: Event) => {
+    if (!panel.hidden && event.target instanceof win.Node && !panel.contains(event.target) && !opts.trigger.contains(event.target)) close();
   };
   const sync = (event: StorageEvent) => {
     if (!event.key?.startsWith(`colophon:review:${scope}:`)) return;
@@ -260,41 +209,46 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     if (event.newValue === "read") read.add(handle); else read.delete(handle);
     render(); decorate(); opts.changed();
   };
-  win.addEventListener("keydown", escape, true);
-  win.addEventListener("storage", sync);
+  win.addEventListener("keydown", escape, true); win.addEventListener("storage", sync); win.addEventListener("resize", position);
+  page.addEventListener("pointerdown", outside); page.addEventListener("focusin", outside);
   const observer = new win.MutationObserver(decorate);
   const turns = page.getElementById("zoom-convo-body");
   if (turns) observer.observe(turns, { childList: true, subtree: true });
   return {
-    toggle: () => { if (panel.hidden || panel.inert) open(); else close(true); },
+    toggle: () => { if (panel.hidden) open(); else close(true); },
     count: () => unread().length,
+    setView: (target: ComposerTarget | null) => { view = target; renderNavigation(); },
+    // Snapshot taken before the successful dispatch: later arrivals and other branches stay unread.
+    replied: (target: ComposerTarget, before: Doc) => {
+      for (const item of reviewReplies(before, opts.seat)) {
+        if (item.thread !== target.thread) continue;
+        if (item.handle === target.replyTo || (target.replyTo === null ? item.level.kind === "conversation"
+          : item.level.kind === "turn" && item.level.handle === target.replyTo)) save(item.handle);
+      }
+      render(); decorate(); opts.changed();
+    },
     update: (doc: Doc, record: string, files: readonly { json: string }[]) => {
       const nextScope = JSON.stringify([record, opts.seat]);
       if (nextScope === scope && doc === recordDoc) return;
-      if (nextScope !== scope) { close(); scope = nextScope; current = null; undo = null; order = []; read = new Set(); initialized = false; }
-      recordDoc = doc; times.refresh(files);
-      items = reviewReplies(doc, opts.seat, times.of);
-      // On first use only, history preceding the reader's own replies is the baseline.
-      // Once initialized, only an explicit click changes read state, including after replying.
+      if (nextScope !== scope) { close(); scope = nextScope; current = null; order = []; read = new Set(); initialized = false; view = null; }
+      recordDoc = doc; times.refresh(files); items = reviewReplies(doc, opts.seat, times.of);
       let firstUse = false;
       try { firstUse = win.localStorage.getItem(key("initialized")) === null; }
       catch { firstUse = !initialized; storageFailed = true; }
-      for (const item of items) if (stored(item.handle) || (firstUse && item.historical)) { read.add(item.handle); if (firstUse) save(item.handle, true); }
+      for (const item of items) if (stored(item.handle) || (firstUse && item.historical)) { read.add(item.handle); if (firstUse) save(item.handle); }
       try { win.localStorage.setItem(key("initialized"), "yes"); } catch { storageFailed = true; }
-      initialized = true;
-      awaiting = unansweredFor(doc, opts.seat).map(row => row.lastReply);
+      initialized = true; awaiting = unansweredFor(doc, opts.seat).map(row => row.lastReply);
       const live = new Set(items.map(i => i.handle));
       order = order.filter(handle => live.has(handle));
-      if (undo && !live.has(undo)) undo = null;
-      for (const item of items) if (!order.includes(item.handle) && !read.has(item.handle)) order.push(item.handle);
       if (current && !live.has(current)) current = null;
       render(); decorate();
     },
-    reset: () => { close(); scope = ""; recordDoc = null; items = []; order = []; current = null; undo = null; },
+    reset: () => { close(); scope = ""; recordDoc = null; items = []; order = []; current = null; view = null; decorate(); },
     destroy: () => {
-      alive = false; clearTimeout(closeTimer); win.cancelAnimationFrame(focusFrame); observer.disconnect();
-      win.removeEventListener("keydown", escape, true); win.removeEventListener("storage", sync);
-      delete page.body.dataset["reviewOpen"]; panel.remove();
+      observer.disconnect(); boundary.remove(); navigation.remove();
+      page.querySelectorAll(".zoom-review-read").forEach(el => el.remove());
+      win.removeEventListener("keydown", escape, true); win.removeEventListener("storage", sync); win.removeEventListener("resize", position);
+      page.removeEventListener("pointerdown", outside); page.removeEventListener("focusin", outside); panel.remove();
     },
   };
 };

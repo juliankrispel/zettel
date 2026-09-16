@@ -750,3 +750,15 @@ test("a known seat typed raw and left unlinked refuses the send by name; @nobody
   expect(reply.blocks[0]!.objects ?? []).toEqual([]);
   void client;
 });
+
+
+test("a failed send keeps the draft and never acknowledges; success reports the pre-send snapshot and target", () => {
+  const { composer, thread, dispatch, onSent, getDoc } = setup();
+  const target = at(thread), before = getDoc();
+  composer.setThread(target); composer.insertText("Keep this draft");
+  dispatch.mockImplementationOnce(() => { throw new Error("Write refused"); });
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
+  expect(shownText()).toBe("Keep this draft"); expect(onSent).not.toHaveBeenCalled();
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
+  expect(onSent).toHaveBeenCalledWith(target, before);
+});

@@ -305,12 +305,15 @@ const page = withZoomPage(createEditorMount, {
    * while a conversation is open. Decisions likewise refresh after dispatch returns, in mount.ts.
    */
   /*
-   * A SENT REPLY FINISHES THE ACT IT ANSWERED. `clearAnswering` puts the composer back on whatever
-   * this level answers by default, so the NEXT thing typed is not filed into a branch the reader
-   * chose once, five minutes ago (see `conversation/mount.ts`'s own note). The target then has to
-   * be pushed, because a page-level target change is not a commit and nothing else announces it.
+   * Reveal the sent reply at its own level, then return the composer to that level's default.
+   * A target change is not a commit, so push it explicitly after navigation and repaint.
    */
-  onReplySent: () => {
+  onReplySent: (target) => {
+    // A turn reply belongs to its branch. Show that branch before scrolling to the reply.
+    const level = router.current();
+    if (target.replyTo !== null && (level.kind !== "turn" || level.handle !== target.replyTo)) {
+      router.go({ kind: "turn", handle: target.replyTo });
+    }
     conversation.clearAnswering();
     conversation.refresh();
     page.setComposerTarget(conversation.composerTarget());
