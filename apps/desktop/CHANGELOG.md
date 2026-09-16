@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.4 — 2026-09-16
+
+- Choose conversation updates from a temporary warm-paper popover, then read at the full page width with Previous/Next navigation.
+- Replying marks the responses you answer as read and reveals your sent reply, including replies inside branches. Other branches and later arrivals stay unread.
+- Keep subtle read controls beside each response, with one “Since your last visit” divider in place of green highlights and repeated labels.
+
 ## 0.6.3 — 2026-09-16
 
 - Read updates in a compact, closable conversation sidebar. Group replies by conversation, keep the queue open while replying, and mark read without moving away.
