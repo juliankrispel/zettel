@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2 — 2026-09-16
+
+- Bring back the caret-following plus menu for adding blocks and attaching files in documents and replies.
+- Attach files with ⌘⇧U; upload progress appears only when needed, replacing the permanent attachment row.
+
 ## 0.6.1 (development)
 
 - Show checking, download and installation status in the application menu, and disable duplicate update requests while an update is underway.
