@@ -12,6 +12,7 @@ import {
   Heading3,
   List,
   ListOrdered,
+  Paperclip,
   Pilcrow,
   Plus,
   Quote,
@@ -23,14 +24,21 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { orderedList } from "./input-rules-wiring.ts";
 import type { InsertedTable, Writer } from "./writes.ts";
 import type { QuestionStructureCommands } from "./question-commands.ts";
+import { DOCUMENT_FEATURES, type BlockFeature, type SurfaceFeatures } from "./surfaces.ts";
+import { keysFor, shortcutFor, shortcutTooltip, type ShortcutId } from "./shortcuts.ts";
 
-export interface BlockMenuCommands extends Pick<Writer, "insertTable">, QuestionStructureCommands {}
+export interface BlockMenuCommands extends Partial<Pick<Writer, "insertTable"> & QuestionStructureCommands> {
+  attachFile?(): void;
+}
 
 export interface BlockMenuOpts {
   readonly host: HTMLElement;
   editor(): Editor | null;
   readonly alloc: Allocator;
   readonly commands: BlockMenuCommands;
+  readonly features?: SurfaceFeatures;
+  /** The reading page reserves the space above the caret for its conversation door. */
+  readonly preferBelow?: boolean;
   onError?(error: unknown): void;
   /** Test seam; production defaults to requestAnimationFrame. */
   schedule?(run: () => void): void;
@@ -43,6 +51,7 @@ interface MenuItem {
   readonly label: string;
   readonly keywords: string;
   readonly icon: ComponentChildren;
+  readonly shortcut?: ShortcutId;
   run(): void;
 }
 
@@ -99,7 +108,7 @@ const Menu = ({ items, onClose }: { readonly items: readonly MenuItem[]; onClose
         value={query}
         onInput={(event) => { setQuery(event.currentTarget.value); setActive(0); }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
           if (event.key === "ArrowDown") { event.preventDefault(); setActive((active + 1) % Math.max(1, visible.length)); return; }
           if (event.key === "ArrowUp") { event.preventDefault(); setActive((active - 1 + Math.max(1, visible.length)) % Math.max(1, visible.length)); return; }
           if (event.key === "Enter" && visible[active] !== undefined) { event.preventDefault(); visible[active]!.run(); }
@@ -110,12 +119,16 @@ const Menu = ({ items, onClose }: { readonly items: readonly MenuItem[]; onClose
           <button
             type="button"
             role="menuitem"
+            data-shortcut-home={item.shortcut}
+            aria-keyshortcuts={item.shortcut && shortcutFor(item.shortcut).ariaKeyShortcuts}
+            title={item.shortcut && shortcutTooltip(item.shortcut, item.label)}
             className={`block-menu-item${index === active ? " is-active" : ""}`}
             onMouseEnter={() => setActive(index)}
             onMouseDown={(event) => event.preventDefault()}
             onClick={item.run}
           >
             {item.icon}<span>{item.label}</span>
+            {item.shortcut && <small className="block-menu-key">{keysFor(item.shortcut)}</small>}
           </button>
         ))}
         {visible.length === 0 ? <div className="block-menu-empty">No matching blocks</div> : null}
@@ -170,6 +183,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   };
   const run = (command: (editor: Editor) => void): void => {
     try {
+      opts.host.focus({ preventScroll: true });
       restore();
       const editor = opts.editor();
       if (editor !== null) command(editor);
@@ -212,6 +226,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   };
   const items = (): readonly MenuItem[] => {
     const editor = opts.editor();
+    const features = opts.features ?? DOCUMENT_FEATURES;
     const base: MenuItem[] = [
       { id: "paragraph", label: "Paragraph", keywords: "text prose", icon: <Pilcrow {...iconProps} />, run: () => run((e) => e.setBlockType("paragraph")) },
       { id: "heading", label: "Heading 1", keywords: "h1 title", icon: <Heading1 {...iconProps} />, run: () => run((e) => e.setBlockType("heading")) },
@@ -223,24 +238,30 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       { id: "blockquote", label: "Blockquote", keywords: "quote", icon: <Quote {...iconProps} />, run: () => run((e) => e.setBlockType("blockquote")) },
       { id: "code", label: "Code block", keywords: "fence pre", icon: <SquareCode {...iconProps} />, run: () => run((e) => e.setBlockType("code")) },
       { id: "details", label: "Details", keywords: "collapse disclosure summary", icon: <ListCollapse {...iconProps} />, run: () => run(detailsBlock) },
-      {
-        id: "question",
-        label: "Question",
-        keywords: "decision poll options ask",
-        icon: <CircleHelp {...iconProps} />,
-        run: () => run(() => opts.commands.insertQuestion(afterLeaf ?? undefined)),
-      },
     ];
-    if (!inCell && afterBlock !== null && editor !== null) {
-      base.push({
+    const available = base.filter(item => item.id === "paragraph" || features.blocks.has((item.id === "code" ? "code-block" : item.id) as BlockFeature));
+    if (opts.commands.attachFile) available.unshift({
+      id: "file", label: "Attach file", keywords: "upload attachment document",
+      icon: <Paperclip {...iconProps} />, shortcut: "attach-file",
+      run: () => run(() => opts.commands.attachFile!()),
+    });
+    if (opts.commands.insertQuestion) available.push({
+      id: "question",
+      label: "Question",
+      keywords: "decision poll options ask",
+      icon: <CircleHelp {...iconProps} />,
+      run: () => run(() => opts.commands.insertQuestion!(afterLeaf ?? undefined)),
+    });
+    if (!inCell && afterBlock !== null && editor !== null && opts.commands.insertTable) {
+      available.push({
         id: "table",
         label: "Table",
         keywords: "grid rows columns",
         icon: <Table2 {...iconProps} />,
-        run: () => run(() => focusInserted(opts.commands.insertTable(3, 3, afterBlock ?? undefined))),
+        run: () => run(() => focusInserted(opts.commands.insertTable!(3, 3, afterBlock ?? undefined))),
       });
     }
-    return base;
+    return available;
   };
   const position = (x: number, y: number, width = 280, height = 390): { readonly left: number; readonly top: number } => {
     const view = doc.defaultView;
@@ -258,7 +279,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     shell.classList.remove("shows-plus", "is-caret-pin", "is-below-caret");
     shell.style.removeProperty("--caret-pin-x");
     position(x, y);
-    render(<Menu items={items()} onClose={() => { hide(); restore(); opts.host.focus({ preventScroll: true }); }} />, shell);
+    render(<Menu items={items()} onClose={() => { hide(); opts.host.focus({ preventScroll: true }); restore(); }} />, shell);
   };
   const showPlus = (block: HTMLElement, range: Range, insideCell: boolean): void => {
     if (menuOpen) return;
@@ -281,9 +302,8 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       hidePlus(true);
       return;
     }
-    // The plus belongs to the TYPING caret, not the mouse pointer. It sits above the caret with a
-    // short stem, then flips below it only when the top viewport edge leaves no room.
-    const belowCaret = caretTop < 46;
+    // Stay attached to the typing caret, flipping when the preferred side has no room.
+    const belowCaret = caretTop < 46 || (opts.preferBelow === true && caretBottom + 46 <= viewportHeight);
     const desiredTop = belowCaret ? caretBottom + 8 : caretTop - 38;
     shell.classList.toggle("is-below-caret", belowCaret);
     shell.classList.add("is-open", "shows-plus", "is-caret-pin");
@@ -313,6 +333,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     readonly block: HTMLElement;
     readonly cell: HTMLTableCellElement | null;
   } | null => {
+    if (!opts.host.contains(doc.activeElement) || opts.host.closest("[hidden], [inert], [contenteditable=false]") || opts.editor()?.isComposing()) return null;
     const native = doc.defaultView?.getSelection() ?? null;
     const anchorNode = native?.anchorNode ?? null;
     if (native === null || !native.isCollapsed || native.rangeCount === 0 || anchorNode === null
@@ -355,7 +376,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     if (trackPinOnViewport) scheduleCaretUpdate();
   };
   const onSlash = (event: KeyboardEvent): void => {
-    if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    if (event.defaultPrevented || event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
     if (event.target instanceof Element && event.target.closest("[data-z-card-part]") !== null) return;
     const editor = opts.editor();
     const context = caretContext();
@@ -412,10 +433,13 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       armCaretReveal();
       return;
     }
-    if (!menuOpen) hide();
+    hide();
   };
   const onEscape = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && menuOpen) { event.preventDefault(); hide(); restore(); }
+    if (event.key === "Escape" && menuOpen) {
+      event.preventDefault(); event.stopPropagation(); hide();
+      opts.host.focus({ preventScroll: true }); restore();
+    }
   };
 
   doc.addEventListener("selectionchange", armCaretReveal);
@@ -426,12 +450,19 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   doc.addEventListener("scroll", onViewportChange, true);
   doc.defaultView?.addEventListener("resize", onViewportChange);
   doc.addEventListener("keydown", onSlash, true);
-  doc.addEventListener("keydown", onEscape);
+  doc.addEventListener("keydown", onEscape, true);
   doc.addEventListener("pointerdown", onDocumentPointerDown);
+  const visibility = new MutationObserver(() => {
+    if (opts.host.closest("[hidden], [inert], [contenteditable=false]")) hide();
+  });
+  visibility.observe(opts.host, { attributes: true, attributeFilter: ["hidden", "inert", "contenteditable"] });
+  opts.host.addEventListener("compositionstart", hide);
   const unsubscribe = opts.editor()?.subscribe(armCaretReveal) ?? (() => {});
 
   return () => {
     unsubscribe();
+    visibility.disconnect();
+    opts.host.removeEventListener("compositionstart", hide);
     clearRevealTimer();
     doc.removeEventListener("selectionchange", armCaretReveal);
     opts.host.removeEventListener("keyup", armCaretReveal);
@@ -441,7 +472,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     doc.removeEventListener("scroll", onViewportChange, true);
     doc.defaultView?.removeEventListener("resize", onViewportChange);
     doc.removeEventListener("keydown", onSlash, true);
-    doc.removeEventListener("keydown", onEscape);
+    doc.removeEventListener("keydown", onEscape, true);
     doc.removeEventListener("pointerdown", onDocumentPointerDown);
     render(null, shell);
     shell.remove();

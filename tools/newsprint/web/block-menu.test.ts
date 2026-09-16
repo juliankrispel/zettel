@@ -19,6 +19,7 @@ afterEach(() => {
 });
 
 const select = (element: Element, offset = 0): Range => {
+  (element.closest("[contenteditable=true]") as HTMLElement | null)?.focus();
   const node = element.firstChild ?? element;
   const range = document.createRange();
   range.setStart(node, node.nodeType === Node.TEXT_NODE ? offset : 0);

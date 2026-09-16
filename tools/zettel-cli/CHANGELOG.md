@@ -10,9 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.151.4
+## 0.151.5 — 2026-09-16
 
 - Make the conversation update queue a compact sidebar that stays open while reading and replying. Group response previews, separate read state from reply obligations, and let marking read preserve the current response.
+
+## 0.151.4 — 2026-09-16
+
+- Restore the caret-following block menu in Colophon documents and replies. Attach files from its plus button or Cmd/Ctrl+Shift+U; upload progress appears only while needed, replacing the permanent attachment row.
 
 ## 0.151.3 — 2026-09-16
 

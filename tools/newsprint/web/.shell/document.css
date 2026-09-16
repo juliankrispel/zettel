@@ -734,3 +734,37 @@
 .file-upload-button:disabled { opacity:.5; cursor:wait; }
 .file-element { margin:8px 0; }
 .file-element:focus, .file-download:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+
+/* The shared caret menu, using the reading page's existing chrome tokens. */
+.block-menu-shell { z-index: 40; max-width: calc(100vw - 16px); visibility: hidden; pointer-events: none; }
+.block-menu-shell.is-open { visibility: visible; pointer-events: auto; }
+.block-menu-plus {
+  display: flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0; border: 1px solid var(--hairline);
+  border-radius: 50%; background: var(--paper-raised); color: var(--ink-soft); cursor: pointer;
+}
+.block-menu-shell.shows-plus.is-caret-pin::after {
+  content: ""; position: absolute; left: var(--caret-pin-x, 15px); top: calc(100% - 1px);
+  width: 1px; height: 9px; background: var(--hairline); pointer-events: none;
+}
+.block-menu-shell.shows-plus.is-caret-pin.is-below-caret::after { top: auto; bottom: calc(100% - 1px); }
+.block-menu {
+  box-sizing: border-box; width: min(280px, calc(100vw - 16px)); overflow: hidden;
+  border: 1px solid var(--hairline); border-radius: var(--radius-sheet);
+  background: var(--paper-raised); color: var(--ink); font: 400 var(--size-ui)/20px var(--font-talk);
+}
+.block-menu-search {
+  box-sizing: border-box; width: calc(100% - 16px); margin: 8px; padding: 8px;
+  border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0;
+  background: transparent; color: inherit; font: inherit;
+}
+.block-menu-items { max-height: min(352px, calc(100vh - 112px)); overflow-y: auto; padding: 0 4px 4px; }
+.block-menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px;
+  padding: 6px 8px; border: 0; border-radius: var(--radius-control);
+  background: transparent; color: var(--ink-soft); font: inherit; text-align: left; cursor: pointer;
+}
+.block-menu-item:hover, .block-menu-item.is-active { background: var(--paper); color: var(--ink); }
+.block-menu-plus:focus-visible, .block-menu :focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.block-menu-key { margin-left: auto; font: 400 var(--size-meta)/20px var(--font-talk); white-space: nowrap; }
+.block-menu-empty { padding: 12px; color: var(--ink-soft); text-align: center; }

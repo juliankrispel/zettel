@@ -34,6 +34,7 @@ export type ShortcutId =
   | "quick-find"
   | "selection-tools"
   | "comment"
+  | "attach-file"
   | "send"
   | "bold"
   | "italic"
@@ -96,6 +97,14 @@ export interface Shortcut {
 }
 
 export const SHORTCUTS: readonly Shortcut[] = [
+  {
+    id: "attach-file",
+    keys: "Cmd/Ctrl+Shift+U",
+    ariaKeyShortcuts: "Meta+Shift+U Control+Shift+U",
+    action: "attach a file",
+    home: "[data-shortcut-home='attach-file']",
+    combo: { key: "u", mod: true, shift: true },
+  },
   {
     id: "quick-find",
     keys: "Cmd/Ctrl+P",

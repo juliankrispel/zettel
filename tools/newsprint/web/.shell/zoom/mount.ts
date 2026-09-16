@@ -485,7 +485,7 @@ export const withZoomPage = (
   let decide: ((handle: string, verb: "accept" | "reject") => void) | null = null;
 
   const mount: CreateEditorMount = (session) => {
-    const inner = createMount({ ...session, extraDecorations: (doc) => [
+    const inner = createMount({ ...session, blockMenu: true, extraDecorations: (doc) => [
       ...(session.extraDecorations?.(doc) ?? []), ...suggestionDecorations(doc),
     ] });
     return (record, element, callbacks: EditorMountCallbacks) => {

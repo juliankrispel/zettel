@@ -91,7 +91,7 @@ export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocato
       host.after(notice);
     },
   });
-  const detachFiles = installFileIngest(host, editor, alloc);
+  const detachFiles = installFileIngest(host, editor, alloc, REPLY_FEATURES);
   const destroy = editor.destroy;
   editor.destroy = () => { destroyed = true; detachFiles(); ingest.destroy(); notice?.remove(); destroy(); };
   return editor;

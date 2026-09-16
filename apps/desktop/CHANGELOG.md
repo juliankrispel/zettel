@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.6.2
+## 0.6.3 — 2026-09-16
 
 - Read updates in a compact, closable conversation sidebar. Group replies by conversation, keep the queue open while replying, and mark read without moving away.
 - Separate unread responses from conversations awaiting your reply; keep explicit read markers and Undo.
 - Install from a disk image showing Colophon beside an Applications shortcut.
+- Includes the caret-following attachment menu and ⌘⇧U shortcut from 0.6.2.
+
+## 0.6.2 — 2026-09-16
+
+- Bring back the caret-following plus menu for adding blocks and attaching files in documents and replies.
+- Attach files with ⌘⇧U; upload progress appears only when needed, replacing the permanent attachment row.
 
 ## 0.6.1 (development)
 
