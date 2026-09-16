@@ -3548,7 +3548,7 @@ export const mount = (
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent }, adopt: childBlocksOf(bi.markerId) };
-        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
+        } else if (bi && ["paragraph", "heading", "heading-2", "heading-3"].includes(bi.type) && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
           if (isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
           else if (quoteFold) intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         } else if (bi && bi.type === "blockquote") {
@@ -3588,18 +3588,28 @@ export const mount = (
       // closing one has never closed the other.
       if (intent.kind === "paste" && opts?.capabilities?.inheritBlockContextOnPaste !== false) {
         const bi = blockInfo(lo);
-        if (bi && bi.type === "list-item" && bi.parent !== "root") {
-          intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
-        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
-          intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
-        } else if (bi && bi.type === "blockquote") {
+        if (bi && bi.type === "blockquote") {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.markerId } };
+        } else if (bi && bi.type === "list-item" && bi.parent !== "root") {
+          intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        } else if (bi && bi.parent !== "root" && canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
+          intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         }
       }
 
-      if (intent.kind === "paste" && (intent.html ?? intent.markdown)?.block && lo === hi) {
+      if (intent.kind === "paste" && (intent.html ?? intent.markdown)?.block) {
         const bi = blockInfo(lo);
-        if (bi && bi.parent === "root" && isBlockEmpty(bi) && childBlocksOf(bi.markerId).length === 0) {
+        const quote = bi?.type === "blockquote" && opts?.capabilities?.inheritBlockContextOnPaste !== false;
+        if (bi && quote) {
+          intent = { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
+        }
+        const endBlock = blockInfo(hi);
+        if (endBlock && hi < contentEndOf(endBlock.markerId)) {
+          const endQuote = endBlock.type === "blockquote";
+          const parent = endQuote ? endBlock.markerId : endBlock.parent;
+          intent = { ...intent, tail: { type: endQuote ? "paragraph" : endBlock.type, ...(parent === "root" ? {} : { parent }) } };
+        }
+        if (bi && !quote && lo === hi && isBlockEmpty(bi) && childBlocksOf(bi.markerId).length === 0) {
           intent = intent.html
             ? { ...intent, html: { ...intent.html, replaceEmptyAt: bi.off } }
             : { ...intent, markdown: { ...intent.markdown!, replaceEmptyAt: bi.off } };

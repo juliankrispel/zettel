@@ -29,6 +29,12 @@ export default defineConfig({
       testDir: "packages/view-dom/e2e",
       use: { ...devices["Desktop Chrome"] },
     },
+    {
+      name: "view-dom-webkit",
+      testDir: "packages/view-dom/e2e",
+      testMatch: "**/quote-boundaries.e2e.ts",
+      use: { ...devices["Desktop Safari"] },
+    },
     // The newsprint surface: `zettel edit`'s editor, against a live butler and a real record
     // directory. These take no part in the shared `webServer` -- each test starts its own
     // butler + surface on free ports over its own temp record, which is precisely what makes
@@ -68,7 +74,7 @@ export default defineConfig({
     {
       name: "newsprint-webkit",
       testDir: "tools/newsprint/e2e",
-      testMatch: ["**/last-block-backspace.e2e.ts", "**/zero-block.e2e.ts"],
+      testMatch: ["**/last-block-backspace.e2e.ts", "**/zero-block.e2e.ts", "**/quote-editing.e2e.ts"],
       fullyParallel: false,
       timeout: 90_000,
       use: { ...devices["Desktop Safari"] },

@@ -266,11 +266,11 @@ class Builder {
   }
 }
 
-export const htmlContent = (paste: HtmlPaste, alloc: Allocator, at: number): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
+export const htmlContent = (paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;
   const builder = new Builder(alloc, at);
-  if (paste.block) builder.blocks(body.childNodes);
+  if (paste.block) builder.blocks(body.childNodes, parent);
   else {
     let rich = inlineOf(body.childNodes);
     if (rich.text !== paste.plain && rich.text.trim() === paste.plain.trim()) {

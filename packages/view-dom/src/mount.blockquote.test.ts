@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 let root: HTMLElement;
@@ -123,4 +123,76 @@ test("Enter in an empty legacy leaf blockquote exits to a root paragraph", () =>
   const rootChildren = [...root.children];
   expect(rootChildren.map((el) => el.tagName)).toEqual(["P"]);
   expect(rootChildren[0]!.textContent).toBe("outside");
+});
+
+for (const nested of [false, true]) {
+  for (const body of ["", "before after"]) {
+    for (const format of ["html", "markdown"] as const) {
+      test(`${format} headline paste stays inside a ${nested ? "container" : "leaf"} quote with ${body ? "text" : "no text"}, including undo/redo`, () => {
+        const q = pid("q", 0);
+        handle = mount(root, doc(
+          marker(q, "blockquote"),
+          ...(nested ? [marker(pid("q", 1), "paragraph", {}, q)] : []),
+          ...(body ? [text(pid("q", 2), body)] : []),
+          marker(pid("q", 30), "paragraph"), text(pid("q", 31), "outside"),
+        ));
+        const target = root.querySelector(nested ? "blockquote > p" : "blockquote")!;
+        if (body) selectIn(target, 7);
+        else placeCaretIn(target, 0);
+        const before = materialize(handle.getDoc());
+        const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", bubbles: true, cancelable: true });
+        Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) =>
+          type === "text/html" ? (format === "html" ? "<h2>Headline</h2>" : "") : (format === "html" ? "Headline" : "## Headline"),
+        } });
+        root.dispatchEvent(event);
+        expect(root.querySelectorAll("blockquote")).toHaveLength(1);
+        expect(root.querySelector("blockquote h2")?.textContent).toBe("Headline");
+        expect(root.querySelector("blockquote")?.textContent).toBe(body ? "before Headlineafter" : "Headline");
+        expect(root.lastElementChild?.textContent).toBe("outside");
+        const after = materialize(handle.getDoc());
+        handle.undo();
+        expect(materialize(handle.getDoc())).toBe(before);
+        expect(root.querySelector("blockquote")?.textContent).toBe(body);
+        handle.redo();
+        expect(materialize(handle.getDoc())).toBe(after);
+        expect(root.querySelector("blockquote h2")?.textContent).toBe("Headline");
+      });
+    }
+  }
+}
+
+test("Enter after a pasted headline stays inside the quote", () => {
+  handle = mount(root, doc(
+    marker(pid("q", 0), "blockquote"),
+    marker(pid("q", 1), "heading-2", {}, pid("q", 0)),
+    text(pid("q", 2), "Headline"),
+  ));
+  selectIn(root.querySelector("h2")!, 8);
+  fireEnter();
+  fireInsertText("continued");
+  expect(root.querySelector("blockquote > p")?.textContent).toBe("continued");
+  expect(root.querySelector("blockquote > h2")?.textContent).toBe("Headline");
+});
+
+test("rich paste across quoted paragraphs keeps unselected text and nested formatting", () => {
+  handle = mount(root, quoteParagraphDoc("before remove", "remove after"));
+  const paragraphs = root.querySelectorAll("blockquote > p");
+  const range = document.createRange();
+  range.setStart(paragraphs[0]!.firstChild!, 7);
+  range.setEnd(paragraphs[1]!.firstChild!, 7);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  const before = materialize(handle.getDoc());
+  const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/html"
+    ? '<h3><strong>Headline</strong></h3><ul><li>Item</li></ul>' : 'Headline\nItem' } });
+  root.dispatchEvent(event);
+  expect(root.querySelector("blockquote > h3 > strong")?.textContent).toBe("Headline");
+  expect(root.querySelector("blockquote > ul > li")?.textContent).toBe("Item");
+  expect([...root.querySelectorAll("blockquote > p")].map(p => p.textContent)).toEqual(["before ", "after"]);
+  const after = materialize(handle.getDoc());
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(before);
+  handle.redo();
+  expect(materialize(handle.getDoc())).toBe(after);
 });

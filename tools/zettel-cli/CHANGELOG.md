@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.151.2 — 2026-09-16
+
+- Send typing in bounded 100 ms batches so collaborators receive edits during continuous typing. Coalesce overlapping relay reconciliations and reuse unchanged shelf identities while still detecting duplicate records and replaced files.
+- Preserve quotes when pasting HTML or Markdown headlines, retain surrounding text and formatting across block selections, and keep Enter after a quoted heading inside the quote. Add Chromium and WebKit regression coverage for copy/paste, deletion boundaries, undo/redo, and saved record reloads.
+
 ## 0.151.1 — 2026-09-15
 
 - Keep live sync uploading when a record or data directory is reached through a symlink, including macOS `/var` and `/private/var` aliases.

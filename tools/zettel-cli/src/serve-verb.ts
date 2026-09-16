@@ -493,7 +493,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // single-use, which is the property spec §6 promises). `bindingForDir`'s own callers already
   // reload fresh (doc comment below), so this is a no-op re-read there and the ONLY fix where it
   // actually matters.
-  const runSync = async (binding: SyncBinding): Promise<void> => {
+  const syncRound = async (binding: SyncBinding): Promise<void> => {
     try {
       const fresh = loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir) ?? binding;
       const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot, recordDirs });
@@ -507,6 +507,22 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     } catch (err) {
       log(`sync: ${binding.recordId} — ${(err as Error).message}`);
     }
+  };
+  // A slow relay must not start another full reconciliation for every typing batch.
+  // Remember one trailing round so writes that arrive after a manifest snapshot still cross.
+  const syncing = new Map<string, { again: boolean; done: Promise<void> }>();
+  const runSync = (binding: SyncBinding): Promise<void> => {
+    const active = syncing.get(binding.recordId);
+    if (active) { active.again = true; return active.done; }
+    const state = { again: false, done: Promise.resolve() };
+    state.done = Promise.resolve().then(async () => {
+      do {
+        state.again = false;
+        await syncRound(binding);
+      } while (state.again);
+    }).finally(() => syncing.delete(binding.recordId));
+    syncing.set(binding.recordId, state);
+    return state.done;
   };
   // Bindings are looked up FRESH on every write, never cached at boot — a binding created after
   // this process started (a `zettel_share` mid-run, task 5) must still push on its very next
@@ -789,11 +805,14 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
             if (done) break;
             buf += decoder.decode(value, { stream: true });
             let boundary: number;
+            let changed = false;
             while ((boundary = buf.indexOf("\n\n")) !== -1) {
               const frame = buf.slice(0, boundary);
               buf = buf.slice(boundary + 2);
-              if (frame.startsWith("event: txn")) await runSync(binding);
+              if (frame.startsWith("event: txn")) changed = true;
             }
+            // One manifest covers every complete event already delivered in this chunk.
+            if (changed) await runSync(binding);
           }
         } catch (err) {
           if (controller.signal.aborted) return;

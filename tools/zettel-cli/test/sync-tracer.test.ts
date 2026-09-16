@@ -725,3 +725,47 @@ test("a local write pushes when the saved binding uses a symlink alias", { timeo
     await relay.stop();
   }
 });
+
+test("writes arriving during a slow relay round coalesce and all reach the relay", { timeout: 20_000 }, async (t) => {
+  const relay = await startRelay("tracer-burst-relay-");
+  const host = await hostRoots("tracer-burst-host-").open({});
+  const realFetch = globalThis.fetch;
+  let release!: () => void;
+  let seen!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { seen = resolve; });
+  let armed = false;
+  let waiting = 0;
+  t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    if (armed && String(args[0]).startsWith(relay.origin) && String(args[0]).endsWith("/manifest")) {
+      waiting++; seen(); await blocked;
+    }
+    return realFetch(...args);
+  });
+  try {
+    const seat = "fixture/burst";
+    await mcpTool(host.origin, "zettel_introduce", { seat, purpose: "Synthetic slow-relay fixture" });
+    await mcpTool(host.origin, "zettel_create_record", { name: "burst", seat, solo: true });
+    const { recordId } = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "burst", relay: relay.origin }));
+    armed = true;
+    await mcpTool(host.origin, "zettel_append", { record: "burst", seat, markdown: "first" });
+    await withTimeout(started, 5000, "no sync round began");
+    await mcpTool(host.origin, "zettel_append", { record: "burst", seat, markdown: "second" });
+    await mcpTool(host.origin, "zettel_append", { record: "burst", seat, markdown: "third" });
+    assert.equal(waiting, 1, "only one reconciliation may be in flight for a record");
+    armed = false; release();
+    const localNames = readDir(join(host.heldRoot, "burst.zettel")).txns.map(f => f.name).sort();
+    let remoteNames: string[] = [];
+    const deadline = Date.now() + 5000;
+    do {
+      const response = await relayClient(relay.origin).manifest(recordId);
+      remoteNames = (response.body as { manifest: { name: string }[] }).manifest.map(f => f.name).sort();
+      if (JSON.stringify(remoteNames) === JSON.stringify(localNames)) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (Date.now() < deadline);
+    assert.deepEqual(remoteNames, localNames, "the trailing edits cannot be lost when the first round finishes");
+  } finally {
+    armed = false; release();
+    await host.stop(); await relay.stop();
+  }
+});

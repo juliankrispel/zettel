@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
 import { recordIdOf } from "@zettel/collaboration";
@@ -48,13 +48,43 @@ export class RecordIdCollision extends Error {}
 
 export const canonicalDir = (dir: string): string => existsSync(dir) ? realpathSync(dir) : resolvePath(dir);
 
+const identities = new Map<string, { fingerprint: string; id: string | null }>();
+
+// Sync checks this shelf at every network boundary. Reuse the identity fold for unchanged
+// records; stat every file so replacements/removals invalidate it too, including nested seats.
+// Authorization and incoming transaction verification still run at their original doors.
+const identityAt = (dir: string): string | null => {
+  const stamps: string[] = [];
+  const stamp = (path: string): void => {
+    const s = statSync(path, { bigint: true });
+    stamps.push(`${path}:${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`);
+  };
+  const walk = (path: string): void => {
+    if (!existsSync(path)) return;
+    for (const e of readdirSync(path, { withFileTypes: true })) {
+      const child = join(path, e.name);
+      if (e.isDirectory()) walk(child);
+      else if (e.name.endsWith(".json")) stamp(child);
+    }
+  };
+  stamp(join(dir, "base.json"));
+  walk(join(dir, "txns"));
+  const fingerprint = stamps.sort().join("\n");
+  const hit = identities.get(dir);
+  if (hit?.fingerprint === fingerprint) return hit.id;
+  const id = recordIdOf(readDir(dir).txns);
+  // Bound process memory even when roots are repeatedly added/removed.
+  if (identities.size >= 256) identities.delete(identities.keys().next().value!);
+  identities.set(dir, { fingerprint, id });
+  return id;
+};
+
 /** Check the shelf even when no binding exists. Known directories include the standing binding
- *  and the requested destination (which need not exist yet when joining).
- *  ponytail: reads the shelf's records per sync operation; index founding identities if shelf size makes this costly. */
+ *  and the requested destination (which need not exist yet when joining). */
 const requireUniqueRecordId = (recordId: string, dirs: readonly string[], known: readonly string[]): void => {
   const matches = new Set(known.map(canonicalDir));
   for (const dir of new Set(dirs.map(canonicalDir))) {
-    if (!matches.has(dir) && recordIdOf(readDir(dir).txns) === recordId) matches.add(dir);
+    if (!matches.has(dir) && identityAt(dir) === recordId) matches.add(dir);
   }
   if (matches.size > 1) {
     throw new RecordIdCollision(

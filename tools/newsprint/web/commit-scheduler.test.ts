@@ -2,7 +2,7 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, expect, beforeEach, afterEach } from "vitest";
+import { test, expect, beforeEach, afterEach, vi } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { doc, marker, pid, text, materialize, serialize, spliceAt, tx, positionCount, type Doc } from "@zettel/model";
 import { Client } from "@zettel/collaboration";
@@ -113,6 +113,27 @@ const wireSurface = (agent: string, clock = fakeClock()) => {
   editor.onCommit((t, meta) => scheduler.onCommit(t, meta));
   return { client, scheduler, posted, clock, editorRef: () => editor! };
 };
+
+test("continuous typing reaches peers every 100ms without waiting for the writer to pause", () => {
+  vi.useFakeTimers();
+  try {
+    const clock = { setTimer: (f: () => void, ms: number) => window.setTimeout(f, ms), clearTimer: (h: unknown) => window.clearTimeout(h as number), advance: () => {}, scheduledCount: () => vi.getTimerCount() };
+    const { client, posted, scheduler } = wireSurface("julian", clock);
+    for (let i = 0; i < 30; i++) {
+      typeChar(i, "x");
+      vi.advanceTimersByTime(40); // No idle gap, for 1.2 seconds.
+      if (i >= 2) expect(posted.length).toBeGreaterThan(0);
+    }
+    expect(posted.length).toBeGreaterThanOrEqual(10);
+    expect(posted.length).toBeLessThan(30);
+    scheduler.flush();
+    expect(materialize(client.doc)).toBe(` ${"x".repeat(30)}`);
+    editor!.undo();
+    expect(materialize(client.doc)).toBe(" "); // wire cadence never splits local undo history
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Gate 1: a typed sentence lands as a handful of txns, not one per character.

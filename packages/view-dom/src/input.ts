@@ -62,7 +62,7 @@ export type ToggleMark = (typeof TOGGLE_MARKS)[number];
 
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
-  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste }
+  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; container?: SplitContainer; tail?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
   | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
@@ -100,6 +100,7 @@ const markdownContent = (
   source: string,
   alloc: Allocator,
   at: number,
+  parent?: PositionId,
 ): { content: Run[]; marks: PasteMark[]; inserted: number } => {
   const content: Run[] = [];
   const marks: PasteMark[] = [];
@@ -162,7 +163,7 @@ const markdownContent = (
   };
 
   if (!paste.block) emitInline((blocks[0] as Extract<MarkdownBlock, { kind: "paragraph" }>).inline);
-  else for (const block of blocks) emitBlock(block);
+  else for (const block of blocks) emitBlock(block, parent);
   return { content, marks, inserted };
 };
 
@@ -238,16 +239,23 @@ export const planEdit = (
         const at = structured.replaceEmptyAt ?? lo;
         const replacement = structured.replaceEmptyAt !== undefined;
         const replacementLid = replacement ? alloc.alloc(1)[0]! : lid;
-        const built = intent.html ? htmlContent(intent.html, alloc, at) : markdownContent(intent.markdown!, intent.text, alloc, at);
+        const prefix = intent.container && lo > intent.container.contentStart
+          ? spliceAt(doc, intent.container.contentStart, 0, [marker(alloc.alloc(1)[0]!, intent.container.childType, {}, intent.container.markerId)])
+          : undefined;
+        const insertedAt = at + (prefix ? 1 : 0);
+        const built = intent.html ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent) : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent);
         if (built === null) return null;
+        // Keep the destination's remaining text in its own block, with its original type.
+        if (intent.tail) built.content.push(marker(alloc.alloc(1)[0]!, intent.tail.type, {}, intent.tail.parent));
         const ops = replacement
           ? [spliceAt(doc, at, 1, built.content, undefined, undefined, replacementLid)]
           : carved
             ? carvedOps(built.content)
             : [spliceAt(doc, lo, del, built.content, undefined, undefined, lid)];
+        if (prefix) ops.unshift(prefix);
         const postPaste = apply(doc, tx(meta, ...ops));
         const markOps = built.marks.map((mark) => addMark(postPaste, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value));
-        return { txn: tx(meta, ...ops, ...markOps), caretAfter: at + built.inserted };
+        return { txn: tx(meta, ...ops, ...markOps), caretAfter: insertedAt + built.inserted };
       }
       // ONE splice for the whole paste, however many blocks it spans: the content
       // array is just the run sequence those blocks ARE (text, marker, text, ...),

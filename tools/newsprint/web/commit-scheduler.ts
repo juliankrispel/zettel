@@ -25,7 +25,7 @@ export type { WireFile } from "./reliable-post.ts";
 import type { WireFile } from "./reliable-post.ts";
 
 export interface CommitSchedulerOptions {
-  // ~500ms per the amendment; overridable for tests.
+  // Maximum batching window from the first edit, including continuous typing.
   readonly idleMs?: number;
   // Folds a (possibly merged) Transaction into the wire client's own doc/ledger and returns
   // the file to POST -- exactly `Client.commitLocal`'s shape (packages/collaboration/src/client-core.ts),
@@ -70,7 +70,7 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   /** Permanently discard buffered edits when this tab can no longer write. */
   stop(): void;
 } => {
-  const idleMs = opts.idleMs ?? 500;
+  const idleMs = opts.idleMs ?? 100;
   const setTimer = opts.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
 
@@ -127,8 +127,9 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
       flush();
       return;
     }
-    clearPendingTimer();
-    timer = setTimer(flush, idleMs);
+    // Do not restart this clock on each key: an idle-only debounce can withhold a whole
+    // sentence from peers until its writer pauses. Local undo grouping is independent.
+    if (timer === null) timer = setTimer(flush, idleMs);
   };
 
   return {
