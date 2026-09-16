@@ -84,3 +84,22 @@ test("untrusted file metadata cannot inject HTML or link outside record assets",
   expect(card.querySelector("img")).toBeNull();
   expect(card.querySelector("a")!.download).toBe('<img onerror="alert(1)">.txt');
 });
+
+
+test("native departure waits for every queued upload and then permits the save gate", async () => {
+  let finish!: (r: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(r => { finish = r; })));
+  const { host } = draft();
+  const allowed = () => window.dispatchEvent(new CustomEvent("colophon:prepare-rename", {cancelable: true}));
+  expect(allowed()).toBe(true);
+  choose(host, [new File(["abc"], "first.txt"), new File(["abc"], "second.txt")]);
+  expect(allowed()).toBe(false); // also before the queue's first microtask
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  const first = finish;
+  finish(new Response(JSON.stringify({path: asset, bytes: 3}), {status: 201}));
+  await vi.waitFor(() => expect(finish).not.toBe(first));
+  expect(allowed()).toBe(false);
+  finish(new Response(JSON.stringify({path: asset, bytes: 3}), {status: 201}));
+  await vi.waitFor(() => expect(allowed()).toBe(true));
+  expect(host.querySelectorAll("a[download]")).toHaveLength(2);
+});

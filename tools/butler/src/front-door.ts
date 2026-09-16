@@ -248,6 +248,11 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: str
     status.textContent = "choose a seat first — run: zettel seat --global <name>, then reload";
     return;
   }
+  window.addEventListener("colophon:prepare-rename", (event) => {
+    if (!event.detail) return;
+    event.detail.ready = title.value.trim() === "" && !submit.disabled;
+    if (event.detail.ready) document.body.inert = true;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = title.value.trim();

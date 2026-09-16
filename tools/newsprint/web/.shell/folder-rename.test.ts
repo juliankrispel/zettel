@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { mountDesktopRename, moveReaderNames } from "./desktop-host.ts";
 import { createLevelRouter } from "./zoom/levels.ts";
@@ -60,4 +61,24 @@ test("state moves read all old keys first and tolerate unavailable storage", () 
   expect(sessionStorage.getItem("zoom:offset:/c/zoom/ #")).toBe("2");
   const refused = new Proxy({} as Storage, { get() { throw new Error("storage unavailable"); } });
   expect(() => moveReaderNames(refused, refused, [["a", "b"]])).not.toThrow();
+});
+
+
+test("the native updater uses the save gate, honours late draft vetoes and rejects navigation", () => {
+  document.documentElement.dataset["host"] = "desktop";
+  const native = window.eval(`(${readFileSync("apps/desktop/src/prepare-update.js", "utf8")})`) as (url: string) => boolean;
+  let pending = true;
+  cleanup.push(mountDesktopRename(window, () => !pending));
+  expect(native(location.href)).toBe(false);
+  pending = false;
+  const veto = (event: Event) => event.preventDefault();
+  window.addEventListener("colophon:prepare-rename", veto); // registered AFTER the save gate
+  expect(native(location.href)).toBe(false);
+  expect(document.body.inert).toBe(false);
+  window.removeEventListener("colophon:prepare-rename", veto);
+  expect(native(`${location.href}other`)).toBe(false);
+  expect(native(location.href)).toBe(true);
+  expect(document.body.inert).toBe(true);
+  expect(document.documentElement.dataset["colophonUpdating"]).toBe("true");
+  delete document.documentElement.dataset["colophonUpdating"];
 });

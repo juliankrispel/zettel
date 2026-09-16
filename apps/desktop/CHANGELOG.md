@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 (development)
+
+- Check for signed app updates at startup or from Colophon → Check for Updates. Download first, then choose when to install and restart.
+- Save record edits before restarting the bundled host; unsent replies and uploads prevent departure.
+- Include the collaboration latency and quote/paste fixes from the Nik demo.
+
 ## 0.5.43 (development)
 
 - Bundle the sync fix for records stored under symlinked paths, so local edits and replies keep uploading to the relay.

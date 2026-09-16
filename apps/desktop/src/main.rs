@@ -5,6 +5,7 @@ mod rename;
 mod tests;
 mod text_zoom;
 mod tray;
+mod updates;
 
 use butler::{Config, Host, Ownership};
 use futures_util::StreamExt;
@@ -313,6 +314,9 @@ fn open_external(url: &reqwest::Url) {
     }
 }
 fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()> {
+    if app_state(app).quitting.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let zoom = app
         .state::<Arc<State>>()
         .config
@@ -437,7 +441,7 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Opti
     let state = app_state(app);
     // One hire at a time: two concurrent writes to runners.json would race, and the second would
     // read the file before the first appended to it and drop that entry.
-    if state.hiring.swap(true, Ordering::SeqCst) {
+    if state.quitting.load(Ordering::SeqCst) || state.hiring.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
@@ -505,7 +509,7 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Opti
 /// against the one inspected before the move. What the page gained is the asking, not authority.
 fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
     let state = app_state(app);
-    if state.renaming.swap(true, Ordering::SeqCst) {
+    if state.quitting.load(Ordering::SeqCst) || state.renaming.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
@@ -740,6 +744,9 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
         }
         *state.host.lock().unwrap() = host.clone();
         drop(ownership);
+        if initial && host.is_some() && !cfg!(debug_assertions) {
+            updates::check(&app, false);
+        }
         let reading = match &host {
             Some(host) if host.identity.seat.is_none() => tray::Reading::unseated(host),
             Some(host) => {
@@ -853,8 +860,12 @@ fn main() {
     });
     tauri::Builder::default()
         .manage(state.clone())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![request_rename, request_hire])
         .on_menu_event(|app, event| {
+            if event.id.as_ref() == "check-updates" {
+                updates::check(app, true);
+            }
             if matches!(
                 event.id.as_ref(),
                 "text-larger" | "text-larger-equal" | "text-smaller" | "text-actual"
@@ -867,6 +878,7 @@ fn main() {
         .setup(move |app| {
             install_native_quit(app.handle())?;
             install_view_menu(app.handle())?;
+            updates::install_menu(app.handle())?;
             let config = baseline().and_then(|(home, env)| {
                 let executable = std::env::current_exe().map_err(|e| e.to_string())?;
                 let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
@@ -876,7 +888,12 @@ fn main() {
                 #[cfg(not(debug_assertions))]
                 let dev: Option<PathBuf> = None;
                 let sidecar = butler::Sidecar::resolve(&executable, &resources, dev.as_deref())?;
-                Config::load(&home, env, sidecar)
+                Config::load(&home, env, sidecar).map(|mut cfg| {
+                    cfg.restart_port = std::env::var("COLOPHON_RESTART_PORT")
+                        .ok().and_then(|v| v.parse().ok()).filter(|p| *p > 0);
+                    std::env::remove_var("COLOPHON_RESTART_PORT");
+                    cfg
+                })
             });
             *state.config.lock().unwrap() = config.as_ref().ok().cloned();
             let wake = state.refresh.clone();

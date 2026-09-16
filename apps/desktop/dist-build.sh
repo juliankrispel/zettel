@@ -5,6 +5,10 @@ cd "$(dirname "$0")"
 [[ $(uname -s) == Darwin ]] || { echo 'macOS is required.' >&2; exit 1; }
 [[ ${CI:-false} == false || -z ${CI:-} ]] || { echo 'CI builds unsigned; run this script locally.' >&2; exit 1; }
 
+if [[ -n ${TAURI_SIGNING_PRIVATE_KEY_PATH:-} && -z ${COLOPHON_NOTARY_PROFILE:-} ]]; then
+  echo "Updater releases require COLOPHON_NOTARY_PROFILE." >&2; exit 1
+fi
+
 ./sidecar/build.sh
 # Keep output paths local and build the host architecture carried by sidecar/build.sh.
 export CARGO_TARGET_DIR="$PWD/target"
@@ -45,7 +49,16 @@ for key in com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-
 done
 if ! $adhoc && [[ -n ${COLOPHON_NOTARY_PROFILE:-} ]]; then
   ./signing/notarize.sh "$dmg"
+  if [[ -n ${TAURI_SIGNING_PRIVATE_KEY_PATH:-} ]]; then
+    # The updater distributes the app itself; its ticket must travel inside the archive.
+    ./signing/notarize.sh "$app"
+    archive="$out/Colophon.app.tar.gz"
+    COPYFILE_DISABLE=1 tar -czf "$archive" -C "$(dirname "$app")" Colophon.app
+    npx --registry=https://registry.npmjs.org @tauri-apps/cli@2 signer sign --password "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$archive"
+    node ./release.mjs "$app" "$dmg" "$archive" "$out/public"
+  fi
 else
+  [[ -z ${TAURI_SIGNING_PRIVATE_KEY_PATH:-} ]] || { echo 'Updater releases require Developer ID signing.' >&2; exit 1; }
   echo 'NOT NOTARIZED: second-Mac Gatekeeper acceptance is still unproven.' >&2
 fi
 # A directory has no single file checksum: publish its per-file manifest and that manifest's hash.

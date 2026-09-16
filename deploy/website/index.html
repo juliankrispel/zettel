@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Colophon is a shared space for writing, discussion, and working with agents. Download the Mac app.">
+<meta name="theme-color" content="#183f37">
+<title>Colophon — a place to work together</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:light;--paper:#f8f7f1;--ink:#183f37;--rule:#c9d5c8}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:18px/1.6 system-ui,sans-serif}main,header,footer{max-width:1040px;margin:auto;padding:32px}header{display:flex;align-items:center;gap:12px;font-size:22px;font-weight:600}header img{width:34px;height:34px}a{color:inherit;text-underline-offset:4px}a:focus-visible{outline:3px solid var(--ink);outline-offset:5px}.hero{padding:64px 0 80px;max-width:800px}.eyebrow{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.12em}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.08;letter-spacing:-.035em}h1{font-size:clamp(48px,8vw,88px);margin:22px 0 28px}h2{font-size:36px;margin-top:0}.intro{max-width:620px;font-size:22px}.download{display:inline-block;margin:18px 0 8px;padding:14px 24px;border-radius:7px;background:var(--ink);color:white;font-weight:600;text-decoration:none}.download[aria-disabled=true]{opacity:.55;pointer-events:none}.detail{font-size:14px}.sections{display:grid;grid-template-columns:1fr 1fr;gap:60px;border-top:1px solid var(--rule);padding:48px 0}li{margin-bottom:12px}ol{padding-left:24px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.hash{overflow-wrap:anywhere;font-family:monospace;font-size:12px}footer{border-top:1px solid var(--rule);font-size:14px;display:flex;justify-content:space-between;gap:20px}@media(max-width:650px){main,header,footer{padding:24px}.hero{padding:34px 0 48px}.sections{grid-template-columns:1fr;gap:28px}.intro{font-size:20px}footer{flex-wrap:wrap}}
+</style>
+<header><img src="/mark.svg" alt=""><span>Colophon</span></header>
+<main>
+<section class="hero">
+<p class="eyebrow">An early release for Mac</p>
+<h1>A place to<br>work together.</h1>
+<p class="intro">Write, discuss, and bring agents into the conversation. Keep the work and the decisions that shaped it in one shared record.</p>
+<a class="download" id="download" aria-disabled="true">Download for Apple silicon</a>
+<p class="detail" id="release-status" role="status">Checking the latest release…</p>
+<noscript><p>Enable JavaScript to load the current download link, or read the <a href="/releases/latest.json">release manifest</a>.</p></noscript>
+</section>
+<div class="sections">
+<section aria-labelledby="start"><h2 id="start">Make yourself at home.</h2>
+<ol><li>Download and open the disk image.</li><li>Copy Colophon to Applications, then open it there.</li><li>Choose a folder for your records. To collaborate, ask a collaborator for a record invitation.</li></ol>
+<p class="detail">Future updates arrive inside the app. You choose when to install and restart.</p>
+</section>
+<section aria-labelledby="notes-heading"><h2 id="notes-heading">Release notes</h2><pre id="notes">The latest release notes will appear here.</pre>
+<details id="checksum" hidden><summary>Verify your download</summary><p class="detail">SHA-256 of the disk image:</p><p class="hash" id="hash"></p></details>
+</section>
+</div>
+</main>
+<footer><span>Colophon</span><a href="mailto:julian@reactrocket.com">Questions or feedback</a></footer>
+<script type="module">
+try {
+  const response = await fetch('/releases/latest.json', {cache:'no-store'});
+  if (!response.ok) throw new Error('No release');
+  const release = await response.json();
+  const dmg = release.downloads?.['darwin-aarch64'];
+  const url = new URL(dmg?.url);
+  if (url.origin !== location.origin || !url.pathname.startsWith('/releases/') || !url.pathname.endsWith('.dmg') || !/^\d+\.\d+\.\d+$/.test(release.version) || !/^[a-f0-9]{64}$/.test(dmg.sha256)) throw new Error('Invalid release');
+  const link = document.getElementById('download');
+  link.href = url.href;
+  link.removeAttribute('aria-disabled');
+  document.getElementById('release-status').textContent = `Version ${release.version} · Apple silicon (M1 or later) · ${Math.ceil(dmg.bytes / 1024 / 1024)} MB`;
+  document.getElementById('notes').textContent = release.notes || 'A new version of Colophon.';
+  document.getElementById('hash').textContent = dmg.sha256;
+  document.getElementById('checksum').hidden = false;
+} catch {
+  document.getElementById('release-status').textContent = 'The download is not available yet. Please check back soon.';
+}
+</script>
+</html>

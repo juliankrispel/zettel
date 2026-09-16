@@ -211,3 +211,14 @@ and port, prints `ps` evidence, and stops/reaps only that child:
 cd apps/desktop
 cargo test bundled_sidecar_reaches_front_door -- --ignored --nocapture
 ```
+
+## App updates and public downloads
+
+Colophon 0.6.0 uses Tauri's native updater. Production builds check at startup; the application
+menu also offers **Check for Updates…**. Downloaded archives must verify against the committed
+public key before installation. The record departure gate drains edits and vetoes unsent replies
+and uploads before the owned host stops. Restart preserves the host port and starts the bundled
+server from the updated app. Updates do not grant any new API permissions to the reading page.
+
+Build and publishing instructions, key location, website hosting and the launch checklist are in
+[deploy/website/README.md](../../deploy/website/README.md).

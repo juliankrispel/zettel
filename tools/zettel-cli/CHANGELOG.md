@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.151.3 — 2026-09-16
+
+- Prevent native record reloads during queued file uploads or an in-flight reply send, so app updates and folder renames cannot discard them.
+
 ## 0.151.2 — 2026-09-16
 
 - Send typing in bounded 100 ms batches so collaborators receive edits during continuous typing. Coalesce overlapping relay reconciliations and reuse unchanged shelf identities while still detecting duplicate records and replaced files.

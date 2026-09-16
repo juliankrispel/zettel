@@ -1,0 +1,12 @@
+# Import this site block into the existing Caddy configuration. Keep the relay's site intact.
+colophon.news {
+    root * /srv/colophon/website
+    encode zstd gzip
+    @feed path /releases/latest.json
+    header @feed Cache-Control "no-store"
+    @artifacts path_regexp artifacts ^/releases/[0-9]+\.[0-9]+\.[0-9]+/
+    header @artifacts Cache-Control "public, max-age=31536000, immutable"
+    header X-Content-Type-Options nosniff
+    header Referrer-Policy no-referrer
+    file_server
+}

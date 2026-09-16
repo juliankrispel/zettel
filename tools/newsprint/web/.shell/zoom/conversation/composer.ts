@@ -430,7 +430,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   // under other branch targets, so veto that departure before the host stops or a folder moves.
   const beforeRename = (event: Event): void => {
     const hidden = [...drafts].filter(([key]) => target === null || key !== keyOf(target)).map(([, doc]) => doc);
-    if (draft.isComposing() || [draft.doc, ...hidden].some((doc) => !draftIsEmpty(blocksFromDraft(doc, [])))) event.preventDefault();
+    if (sending || draft.isComposing() || [draft.doc, ...hidden].some((doc) => !draftIsEmpty(blocksFromDraft(doc, [])))) event.preventDefault();
   };
   host.ownerDocument.defaultView?.addEventListener("colophon:prepare-rename", beforeRename);
   return {

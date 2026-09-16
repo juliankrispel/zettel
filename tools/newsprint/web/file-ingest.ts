@@ -53,7 +53,11 @@ export const installFileIngest = (host: HTMLElement, editor: Editor, alloc: Allo
   input.addEventListener("change", () => { void addFiles([...input.files ?? []], anchor); input.value = ""; });
 
   let queue = Promise.resolve();
+  let pending = 0;
+  const beforeDeparture = (event: Event): void => { if (pending > 0) event.preventDefault(); };
+  doc.defaultView?.addEventListener("colophon:prepare-rename", beforeDeparture);
   const addFiles = (files: readonly File[], initialAnchor: string | undefined): Promise<void> => {
+    pending++;
     queue = queue.then(async () => {
       let after = initialAnchor;
       for (const file of files) {
@@ -78,8 +82,8 @@ export const installFileIngest = (host: HTMLElement, editor: Editor, alloc: Allo
           break;
         } finally { button.disabled = false; }
       }
-    });
+    }).finally(() => { pending--; });
     return queue;
   };
-  return () => { destroyed = true; visibility.disconnect(); controls.remove(); };
+  return () => { doc.defaultView?.removeEventListener("colophon:prepare-rename", beforeDeparture); destroyed = true; visibility.disconnect(); controls.remove(); };
 };

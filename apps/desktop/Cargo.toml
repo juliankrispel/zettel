@@ -1,6 +1,6 @@
 [package]
 name = "colophon-desktop"
-version = "0.5.43"
+version = "0.6.0"
 edition = "2021"
 publish = false
 
@@ -18,6 +18,8 @@ libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = { version = "0.3", features = ["NSAlert"] }
+tauri-plugin-updater = "2"
 
 [dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"
