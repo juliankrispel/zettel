@@ -1,5 +1,8 @@
 # Nik demo — 16 September 2026
 
+The DMG was notarized by Apple on 16 September 2026. Its ticket is stapled and
+validated; Gatekeeper accepts it as **Notarized Developer ID**.
+
 ## Install on Nik's Apple silicon Mac
 
 The delivery kit contains **Colophon-0.5.43-arm64.dmg**, this guide, a checksum,
@@ -41,6 +44,9 @@ Keep this installation's data: the invitation binds Nik's seat to this machine's
 Join only on Nik's actual laptop. The invitation is private; do not post it publicly.
 
 ## Prepare on Julian's host
+
+The supplied kit already has its record and invitation. The creation steps below are
+for preparing a fresh demo; do not rerun them for this kit.
 
 The installed host must run the same build. Check `/.well-known/zettel` for
 `version: 0.151.1` and `build: 3d55418a`; a newly built binary doesn't update an already

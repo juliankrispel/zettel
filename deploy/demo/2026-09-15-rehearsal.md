@@ -6,7 +6,8 @@
 - Native executable and bundled Node are both arm64. Bundled Node reports the expected CLI version/build.
 - Developer ID signature, nested signatures and Node JIT entitlements verified by `dist-build.sh`.
 - Mounted the final DMG read-only: it contains Colophon.app; nested signature verification passed outside the sandbox, and its bundled CLI reports 0.151.1 / 3d55418a.
-- **Not notarized yet**: `colophon-notary` is not in the login keychain. Gatekeeper currently reports `Unnotarized Developer ID`.
+- **Notarized on 16 September 2026** using the confirmed `colophon` Keychain profile. Apple accepted submission `27152d46-ef16-4a4e-b769-255880233b80`. The final delivery DMG has a stapled, validated ticket; signature verification passes and Gatekeeper reports `accepted`, `Notarized Developer ID`.
+- Final notarized DMG SHA-256: `07ed5e72fbb131dd51fab72c890695da55a046f831e2a443ae6c8bb022c0b853`. The delivery kit’s checksum and release status were refreshed after stapling.
 - Deliverables are in the task worktree's `artifacts/nik-demo/delivery/` (DMG, private invitation, guide and SHA-256). They are not committed.
 
 ## Rehearsed on the delivered server bundle
@@ -50,9 +51,8 @@ The complete original public-relay rehearsal then passed. Commit: `3d55418a`.
 
 ## Remaining before the meeting
 
-1. Julian creates the `colophon-notary` profile; notarize/staple the final DMG and refresh its checksum.
-2. Julian quits the old Colophon app and launches the new one. Verify host CLI **0.151.1** / build **3d55418a**.
-3. Nik installs on his real Mac and uses his reserved invitation once. Check native launch,
+1. Julian quits the old Colophon app and launches the new one. Verify host CLI **0.151.1** / build **3d55418a**.
+2. Nik installs on his real Mac and uses his reserved invitation once. Check native launch,
    shared typing, the real agent response and acceptance in the editor together.
 
 Attachments are local-only: cards sync but bytes do not. Cross-machine file downloads are outside
