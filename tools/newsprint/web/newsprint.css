@@ -5245,3 +5245,5 @@ body.is-resizing-composer {
 .file-upload-button:disabled { opacity:.5; cursor:wait; }
 .file-element { margin:8px 0; }
 .file-element:focus, .file-download:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+
+.block-menu-key { margin-left: auto; white-space: nowrap; }

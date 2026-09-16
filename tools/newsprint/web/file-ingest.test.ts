@@ -103,3 +103,45 @@ test("native departure waits for every queued upload and then permits the save g
   await vi.waitFor(() => expect(allowed()).toBe(true));
   expect(host.querySelectorAll("a[download]")).toHaveLength(2);
 });
+
+
+test("the reply caret menu filters blocks, preserves its insertion point, and leaves no idle upload row", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ path: asset, bytes: 3 }), { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const host = document.createElement("div"); document.body.append(host);
+  const editor = createReplyEditor(host, doc(
+    marker({ agent: "seed", counter: 0 }, "paragraph"), text({ agent: "seed", counter: 1 }, "First"),
+    marker({ agent: "seed", counter: 6 }, "paragraph"), text({ agent: "seed", counter: 7 }, "Second"),
+  ));
+  editors.push(editor);
+  const controls = host.nextElementSibling as HTMLElement;
+  expect(controls.hidden).toBe(true);
+  expect(controls.querySelector("button")).toBeNull();
+  host.focus();
+  const range = document.createRange(); range.setStart(host.querySelector("p")!.firstChild!, 2); range.collapse(true);
+  window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+  await vi.waitFor(() => expect(document.querySelector(".block-menu-plus")).not.toBeNull());
+  (document.querySelector(".block-menu-plus") as HTMLButtonElement).click();
+  const menu = document.querySelector('[role="menu"]')!;
+  expect(menu.textContent).toContain("Attach file");
+  expect(menu.textContent).not.toMatch(/Table|Question|Details/);
+  const picker = vi.spyOn(controls.querySelector("input")!, "click").mockImplementation(() => {});
+  (menu.querySelector('[data-shortcut-home="attach-file"]') as HTMLButtonElement).click();
+  expect(picker).toHaveBeenCalledOnce();
+  choose(host, [new File(["abc"], "here.txt")]);
+  await vi.waitFor(() => expect(host.querySelector("a[download]")).not.toBeNull());
+  expect(replyBlocksFromDoc(editor.doc).filter(block => block.text || block.kind === "file").map(block => block.kind === "file" ? block.name : block.text))
+    .toEqual(["First", "here.txt", "Second"]);
+  expect(controls.hidden).toBe(true);
+  editor.undo();
+  expect(host.querySelector("a[download]")).toBeNull();
+
+  // The same shortcut is bound to this editor only, and does nothing in a hidden surface.
+  host.dispatchEvent(new KeyboardEvent("keydown", { key: "u", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  expect(picker).toHaveBeenCalledTimes(2);
+  host.hidden = true;
+  host.dispatchEvent(new KeyboardEvent("keydown", { key: "u", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  expect(picker).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(document.querySelector(".block-menu-plus")).toBeNull());
+});

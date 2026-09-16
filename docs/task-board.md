@@ -412,4 +412,4 @@ in the order ruled — wrapper before CRDT, measure before encode. Measured base
 
 ## Caret block menu and attachments — 2026-09-16
 
-Claimed by `codex/attachment-menu`: reuse the caret-following plus in Colophon, offer supported blocks and Attach file, add a direct attachment shortcut, and remove the persistent attachment row from document/reply editors. Tables remain deferred. Claim recorded on this task branch because the primary checkout has another session's uncommitted work; landing on main must wait for that owner.
+Implemented and verified on `codex/attachment-menu`: reused the caret-following plus in Colophon, offered supported blocks and Attach file, added Cmd/Ctrl+Shift+U, and removed the persistent attachment row from Colophon document/reply editors. Tables remain deferred. 173 focused unit tests, four Chromium/WebKit browser scenarios, Newsprint typecheck and 15 version checks pass. [Receipt](../receipts/2026-09-16-attachment-menu.md). Landing on main waits for the primary checkout's owner: another session has uncommitted work there, and AGENTS.md forbids moving its HEAD.

@@ -1,3 +1,5 @@
+import type { Editor } from "@zettel/editor";
+import { installFileIngest } from "./file-ingest.ts";
 // @vitest-environment jsdom
 //
 // GATE 8: every shortcut has a home.
@@ -67,6 +69,9 @@ const page = (): Document => {
     getSelection: () => null,
     onComment: () => {},
   });
+  const detachToolbar = detach;
+  const detachFiles = installFileIngest(editor, {} as Editor, createAllocator("files-test", 1));
+  detach = () => { detachFiles(); detachToolbar?.(); };
   const pane = document.getElementById("pane")!;
   const composerHost = document.createElement("div");
   pane.append(composerHost);

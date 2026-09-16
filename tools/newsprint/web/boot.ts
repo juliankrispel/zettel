@@ -30,6 +30,7 @@ import { registerFigureIsland } from "@zettel/island-figure";
 registerCommentIsland();
 registerFigureIsland();
 
+import { DOCUMENT_FEATURES } from "./surfaces.ts";
 import { installFileIngest } from "./file-ingest.ts";
 import { createEditor, type Editor } from "@zettel/editor";
 import type { QuestionTarget } from "@zettel/view-dom";
@@ -111,6 +112,8 @@ export const mountConversation = (opts: {
   readonly doc: Doc;
   readonly alloc?: Allocator;
   readonly editorHost: HTMLElement;
+  /** Older document shells mount their own block menu; Colophon uses the shared caret menu. */
+  readonly blockMenu?: boolean;
   // Forwarded to `createEditor`'s own `onSkip` (Task 5b), which threads it to view-dom
   // `mount`'s `onSkip` -> `createTxnLoop`'s `onSkip` -- covering this editor's LOCAL edits and
   // its presentation hooks. Peer transactions are NOT reported here any more: since ADR 023
@@ -253,7 +256,7 @@ export const mountConversation = (opts: {
   paint();
   editor.subscribe(paint);
 
-  const detachFiles = installFileIngest(opts.editorHost, editor, alloc);
+  const detachFiles = installFileIngest(opts.editorHost, editor, alloc, opts.blockMenu ? DOCUMENT_FEATURES : undefined);
   const destroy = editor.destroy.bind(editor);
   editor.destroy = () => {
     opts.editorHost.removeEventListener("click", onAnchorClick);

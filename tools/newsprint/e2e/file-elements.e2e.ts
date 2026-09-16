@@ -8,6 +8,29 @@ const attach = async (page: Page, button: Locator) => {
   await button.click();
   await (await chooser).setFiles(payload);
 };
+const attachFromMenu = async (page: Page, host: Locator) => {
+  await host.locator("p").last().click();
+  await page.keyboard.press("End");
+  const plus = page.getByRole("button", { name: "Open block menu", exact: true });
+  await expect(plus).toBeVisible();
+  await page.screenshot({ path: `/tmp/attachment-caret-${page.context().browser()!.browserType().name()}.png` });
+  await plus.click();
+  await expect(page.getByRole("menuitem", { name: "Table", exact: true })).toHaveCount(0);
+  const url = page.url();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Search blocks" })).toHaveCount(0);
+  await expect(host).toBeFocused();
+  expect(page.url()).toBe(url);
+  // The restored block commands act on the paragraph whose caret opened the menu.
+  await plus.click();
+  await page.getByRole("menuitem", { name: "Heading 2", exact: true }).click();
+  await expect(host.locator("h2")).toHaveText("File discussion");
+  await plus.click();
+  const item = page.getByRole("menuitem", { name: "Attach file" });
+  await expect(item).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+U Control+Shift+U");
+  await page.screenshot({ path: `/tmp/attachment-menu-${page.context().browser()!.browserType().name()}.png` });
+  await attach(page, item);
+};
 const download = async (page: Page, link: Locator) => {
   const started = page.waitForEvent("download", { timeout: 10000 });
   await link.click();
@@ -22,6 +45,7 @@ for (const surface of ["zoom", "legacy"]) {
   test(`${browserType.name()} ${surface}: attach and download in a record and sent reply, including reload`, async () => {
     const browser = await browserType.launch();
     const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
     const s = await startSession({ prefix: `file-${surface}-`, seat: "agent" });
     const run = (...args: string[]) => {
       const result = zettel(["--agent", s.seat, ...args], s.home);
@@ -36,7 +60,11 @@ for (const surface of ["zoom", "legacy"]) {
       const url = `${s.origin}/r/${surface}/?as=${encodeURIComponent(s.seat)}`;
       await page.goto(url);
       await waitUntilReady(page);
-      await attach(page, page.locator("#editor + .file-upload-controls button"));
+      if (surface === "zoom") {
+        await expect(page.locator(".file-upload-button")).toHaveCount(0);
+        await expect(page.locator("#editor + .file-upload-controls")).toBeHidden();
+        await attachFromMenu(page, page.locator("#editor"));
+      } else await attach(page, page.locator("#editor + .file-upload-controls button"));
       const recordFile = page.locator("#editor .file-download");
       await expect(recordFile).toContainText(payload.name);
       await download(page, recordFile);
@@ -54,7 +82,11 @@ for (const surface of ["zoom", "legacy"]) {
       const draft = page.locator(surface === "zoom" ? ".zoom-composer-input" : "#pane-reply-input");
       await expect(draft).toBeVisible();
       if (surface === "zoom") await expect(page.locator("#editor").locator("xpath=following-sibling::*[contains(@class, 'file-upload-controls')]")).toBeHidden();
-      await attach(page, draft.locator("+ .file-upload-controls button"));
+      await draft.click();
+      // The shortcut works with just a caret; it must upload into this draft, not the record.
+      const chooser = page.waitForEvent("filechooser");
+      await page.keyboard.press("Meta+Shift+u");
+      await (await chooser).setFiles(payload);
       await expect(draft.locator(".file-download")).toContainText(payload.name);
       await draft.click();
       await page.keyboard.press("Meta+Enter");
@@ -70,7 +102,7 @@ for (const surface of ["zoom", "legacy"]) {
       } else await expect(page.locator(".zoom-composer-input")).toBeVisible();
       await expect(saved).toContainText(payload.name);
       await download(page, saved);
-      await page.screenshot({ path: `/tmp/file-elements-${surface}.png`, fullPage: true });
+      await page.screenshot({ path: `/tmp/file-elements-${browserType.name()}-${surface}.png`, fullPage: true });
     } finally { await browser.close(); await s.stop(); }
   });
 }
