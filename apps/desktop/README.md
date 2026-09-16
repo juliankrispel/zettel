@@ -126,12 +126,13 @@ It reads the signed Node entitlements with `codesign -d --entitlements :-` and r
 `allow-jit` and `allow-unsigned-executable-memory` to remain true.
 
 Outputs are `target/release/bundle/macos/Colophon.app` and a new directory under
-`target/release/bundle/dmg/Colophon-0.4.1-<architecture>.XXXXXX/` containing `Colophon.dmg`,
+`target/release/bundle/dmg/Colophon-<version>-<architecture>.XXXXXX/` containing `Colophon.dmg`,
 `node-entitlements.plist`, and `Colophon.app.sha256` (per-file app hashes). The script prints absolute
 paths and SHA-256 hashes of the app manifest and final DMG. Rebuilds leave previous DMGs intact;
 the working `.app` is replaced. The image contains `Colophon.app`; copy it into Applications.
 Its Node runtime lives at `Contents/MacOS/node`, and the complete CLI, sweepers and web assets at
-`Contents/Resources/zettel-dist/`, with entry `zettel.js`. No updater is included; a fix is a new download.
+`Contents/Resources/zettel-dist/`, with entry `zettel.js`. Public releases also carry the native updater;
+see [release publishing](../../deploy/website/README.md) for signing and publishing its archive.
 
 Credential-free script checks:
 

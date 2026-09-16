@@ -58,7 +58,7 @@ The manifest is never cached; versioned binaries can be cached indefinitely.
 
 ## Launch checks still requiring a real release environment
 
-- Confirm server access, Hover DNS and working HTTPS for the apex domain.
+- Server access, Hover DNS and HTTPS are verified; see the [0.6.1 deployment receipt](release-0.6.1.md).
 - Rehearse a full installed app restart between two release builds with an open test record.
   Automated tests exercise real Tauri signature verification and archive replacement, but mock
   the native runtime; they do not prove Launch Services, Gatekeeper or the live relay.
