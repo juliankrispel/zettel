@@ -68,7 +68,8 @@ sign_code() {
 # https://developer.apple.com/library/archive/technotes/tn2206/_index.html
 # find -depth visits contents before enclosing bundles and does not follow symlinks.
 inventory=$(mktemp -t colophon-signing)
-trap 'rm -f "$inventory"' EXIT
+dmg_stage=''
+trap 'rm -f "$inventory"; if [[ -n $dmg_stage ]]; then rm -rf "$dmg_stage"; fi' EXIT
 find "$app/Contents" -depth -print0 > "$inventory"
 while IFS= read -r -d '' path; do
   [[ $path != "$main" ]] || continue
@@ -113,7 +114,11 @@ fi
 if [[ -n $dmg ]]; then
   # Never sign a stale image that might contain the unsigned app. The optional
   # path is a new output, built from the exact bundle just verified above.
-  run hdiutil create -volname Colophon -srcfolder "$app" -format UDZO "$dmg"
+  dmg_stage=$(mktemp -d -t colophon-dmg)
+  run ditto "$app" "$dmg_stage/Colophon.app"
+  ln -s /Applications "$dmg_stage/Applications"
+  cp "$script_dir/dmg-layout.dsstore" "$dmg_stage/.DS_Store"
+  run hdiutil create -volname Colophon -srcfolder "$dmg_stage" -format UDZO "$dmg"
   run codesign --force --sign "$identity" "$timestamp" "$dmg"
   run codesign --verify --strict --verbose=2 "$dmg"
   receipt "Signed disk image (not yet notarized): $dmg"

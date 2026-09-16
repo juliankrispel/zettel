@@ -69,7 +69,6 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   let awaiting: string[] = [];
   let current: string | null = null;
   let undo: string | null = null;
-  let all = false;
   let answers = false;
   let storageFailed = false;
   let initialized = false;
@@ -131,28 +130,28 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     current = handle;
     opts.open(item);
     render();
+    const list = panel.querySelector<HTMLElement>(".zoom-review-previews");
+    const selected = panel.querySelector<HTMLElement>('[aria-current="true"]');
+    if (list && selected) {
+      const viewport = list.getBoundingClientRect(), row = selected.getBoundingClientRect();
+      if (row.top < viewport.top) list.scrollTop += row.top - viewport.top;
+      else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
+    }
     if (focused) restoreFocus(focused);
     win.cancelAnimationFrame(focusFrame);
     focusFrame = win.requestAnimationFrame(() => { if (alive) decorate(); });
   };
   const step = (direction: number) => {
-    const list = ordered();
+    const list = answers ? shown() : ordered();
     const at = list.findIndex(i => i.handle === current);
     const target = list[at + direction];
     if (target) visit(target.handle);
   };
-  const acknowledge = (next: boolean) => {
+  const acknowledge = () => {
     if (!current || read.has(current)) return;
     const focused = panel.contains(page.activeElement) ? (page.activeElement as HTMLElement).dataset["reviewAction"] : undefined;
     const last = current;
     save(last, true); undo = last;
-    if (next) {
-      const list = ordered().filter(i => !read.has(i.handle));
-      const after = order.indexOf(last);
-      const target = list.find(i => order.indexOf(i.handle) > after) ?? list[0];
-      current = target?.handle ?? null;
-      if (target) opts.open(target);
-    }
     render(); if (focused) restoreFocus(focused); decorate(); opts.changed();
   };
   const undoRead = () => {
@@ -166,79 +165,89 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   };
   const render = () => {
     if (panel.hidden) return;
+    const scroll = panel.querySelector(".zoom-review-previews")?.scrollTop ?? 0;
     // Preserve keyboard focus across a changed count or a peer arrival.
     const focused = panel.contains(page.activeElement) ? (page.activeElement as HTMLElement).dataset["reviewAction"] : undefined;
     const children: HTMLElement[] = [];
     const heading = make("div", "zoom-review-heading");
-    heading.append(make("h2", "", answers ? "Awaiting your reply" : "Updates for you"), make("span", "zoom-review-count", `${unread().length} unread`), button("Close", () => close(true)));
+    heading.append(make("h2", "", "Conversations"), button("Close", () => close(true)));
     children.push(heading);
+    const filters = make("div", "zoom-review-filters");
+    filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Show responses");
+    for (const [label, needsReply] of [[`Unread ${unread().length}`, false], [`Awaiting reply ${awaiting.length}`, true]] as const) {
+      const filter = button(label, () => {
+        answers = needsReply;
+        if (answers) for (const handle of awaiting) if (!order.includes(handle)) order.push(handle);
+        const target = shown()[0];
+        if (target) visit(target.handle); else { current = null; render(); decorate(); }
+      }, "zoom-review-filter");
+      filter.setAttribute("aria-pressed", String(answers === needsReply));
+      filter.dataset["reviewAction"] = needsReply ? "awaiting" : "unread";
+      filters.append(filter);
+    }
+    children.push(filters);
     const item = active();
     if (item) {
-      const summary = make("div", "zoom-review-summary");
-      summary.append(make("div", "zoom-review-kicker", read.has(item.handle) ? "READ BY YOU" : "READING NOW"), make("strong", "", `${item.author} · ${flatten(item.context, 64)}`), make("p", "", flatten(item.text)));
-      const same = unread().filter(i => i.thread === item.thread).length;
-      if (same > 1) summary.append(make("small", "", `${same} new responses in this conversation`));
-      children.push(summary);
-      const primary = button(read.has(item.handle) ? "Next unread →" : "Mark as read & next →", () => {
-        if (read.has(item.handle)) { const next = unread().find(i => i.handle !== current); if (next) visit(next.handle); }
-        else acknowledge(true);
-      }, "zoom-review-primary");
-      primary.dataset["reviewAction"] = "primary";
-      primary.disabled = read.has(item.handle) && unread().length === 0;
-      children.push(primary);
       const actions = make("div", "zoom-review-actions");
-      if (!read.has(item.handle)) actions.append(button("Mark as read & stay", () => acknowledge(false)));
+      const mark = button(read.has(item.handle) ? "Mark unread" : "Mark read", () => {
+        if (!read.has(item.handle)) { acknowledge(); return; }
+        save(item.handle, false); undo = null; render(); decorate(); opts.changed();
+      }, "zoom-review-primary");
+      mark.dataset["reviewAction"] = "primary";
+      actions.append(mark);
       const nav = make("div", "zoom-review-navigation");
-      const at = order.indexOf(item.handle);
-      for (const [label, direction, disabled] of [["← Previous", -1, at <= 0], ["Next →", 1, at === order.length - 1]] as const) {
-        const b = button(label, () => step(direction)); b.disabled = disabled; b.dataset["reviewAction"] = direction < 0 ? "previous" : "next"; nav.append(b);
+      const list = answers ? shown() : ordered();
+      const at = list.findIndex(i => i.handle === current);
+      for (const [label, direction, disabled] of [["← Previous", -1, at <= 0], ["Next →", 1, at === list.length - 1]] as const) {
+        const b = button(label, () => step(direction)); b.disabled = disabled;
+        b.dataset["reviewAction"] = direction < 0 ? "previous" : "next"; nav.append(b);
       }
       actions.append(nav); children.push(actions);
-    } else {
-      const empty = make("div", "zoom-review-summary");
-      empty.append(make("h3", "", unread().length ? "Choose a response" : "You’re caught up."), make("p", "", unread().length ? "The previews below take you to the exact reply." : "All updates are marked as read."), button("Back to reading →", () => close(true)));
-      children.push(empty);
     }
     if (undo) {
       const receipt = make("div", "zoom-review-receipt"); receipt.setAttribute("role", "status");
       receipt.append(make("span", "", "Marked as read"), button("Undo", undoRead)); children.push(receipt);
     }
-    const list = shown().filter(i => i.handle !== current);
-    if (list.length) {
-      const title = make("div", "zoom-review-list-heading");
-      title.append(make("span", "", all ? "ALL RESPONSES" : "UP NEXT"), button(all ? "Show less" : `View all ${list.length}`, () => { all = !all; render(); })); children.push(title);
-      const previews = make("div", "zoom-review-previews");
-      for (const row of all ? list : list.slice(0, 3)) {
-        const b = button("", () => visit(row.handle), "zoom-review-preview"); b.dataset["reply"] = row.handle; b.dataset["reviewAction"] = row.handle;
-        const dot = make("span", "zoom-review-preview-dot", read.has(row.handle) ? "" : "•"); dot.setAttribute("aria-hidden", "true");
-        const copy = make("span", "zoom-review-preview-copy"); copy.append(make("strong", "", `${row.author} · ${flatten(row.context, 42)}`), make("span", "", flatten(row.text, 100)));
-        b.append(dot, copy, make("span", "zoom-review-time", shortTime(row.time)));
-        previews.append(b);
-      }
-      children.push(previews);
+    const list = answers ? shown() : ordered().filter(i => !read.has(i.handle) || i.handle === current);
+    const previews = make("div", "zoom-review-previews");
+    if (!shown().length) {
+      const empty = make("div", "zoom-review-empty");
+      empty.append(make("h3", "", answers ? "No replies waiting." : "You’re caught up."), make("p", "", answers ? "You have the last word in your conversations." : "You can keep reading or check conversations awaiting your reply."));
+      previews.append(empty);
     }
-    if (awaiting.length) children.push(button(answers ? "Back to unread updates" : `${awaiting.length} conversation${awaiting.length === 1 ? "" : "s"} awaiting your reply →`, () => {
-      answers = !answers; all = true;
-      if (answers) for (const handle of awaiting) if (!order.includes(handle)) order.push(handle);
-      const target = shown()[0]; if (target) visit(target.handle); else { current = null; render(); }
-    }, "zoom-review-awaiting"));
-    children.push(make("small", "zoom-review-privacy", storageFailed ? "Read markers can only be kept for this session." : "Read markers are private to you on this device."));
+    let group: HTMLElement | undefined;
+    let lastThread = "";
+    for (const row of list) {
+      if (row.thread !== lastThread) {
+        group = make("section", "zoom-review-thread");
+        group.append(make("h3", "zoom-review-context", flatten(row.context, 120)));
+        previews.append(group); lastThread = row.thread;
+      }
+      const b = button("", () => visit(row.handle), "zoom-review-preview");
+      b.dataset["reply"] = row.handle; b.dataset["reviewAction"] = row.handle;
+      if (row.handle === current) b.setAttribute("aria-current", "true");
+      const meta = make("span", "zoom-review-meta");
+      meta.append(make("span", "zoom-review-author", row.author), make("span", "zoom-review-time", shortTime(row.time)));
+      const snippet = make("span", "zoom-review-excerpt", flatten(row.text, 110));
+      b.append(meta, snippet);
+      if (row.handle === current) b.append(make("span", "zoom-review-current-label", read.has(row.handle) ? "Reading · marked read" : "Reading now"));
+      group!.append(b);
+    }
+    children.push(previews);
+    children.push(make("small", "zoom-review-privacy", storageFailed ? "Read markers can only be kept for this session." : "Read status is private to you on this device."));
     panel.replaceChildren(...children);
+    previews.scrollTop = scroll;
     if (focused) restoreFocus(focused);
   };
   const open = () => {
     clearTimeout(closeTimer); panel.hidden = false; panel.inert = false; panel.dataset["open"] = "";
     page.body.dataset["reviewOpen"] = "";
     opts.trigger.setAttribute("aria-expanded", "true");
-    answers = false; all = false;
+    answers = false;
     order = items.filter(i => !read.has(i.handle)).map(i => i.handle);
     const target = order[0];
     if (target) visit(target); else { current = null; render(); }
-    (panel.querySelector<HTMLButtonElement>(".zoom-review-primary") ?? panel.querySelector<HTMLButtonElement>(".zoom-review-awaiting") ?? panel.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
-  };
-  const outside = (event: PointerEvent) => {
-    const target = event.target as Node | null;
-    if (target && !panel.contains(target) && !opts.trigger.contains(target)) close();
+    (panel.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? panel.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
   };
   const escape = (event: KeyboardEvent) => {
     if (event.key === "Escape" && !event.defaultPrevented && !panel.hidden && !panel.inert) {
@@ -251,7 +260,6 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     if (event.newValue === "read") read.add(handle); else read.delete(handle);
     render(); decorate(); opts.changed();
   };
-  page.addEventListener("pointerdown", outside);
   win.addEventListener("keydown", escape, true);
   win.addEventListener("storage", sync);
   const observer = new win.MutationObserver(decorate);
@@ -285,7 +293,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     reset: () => { close(); scope = ""; recordDoc = null; items = []; order = []; current = null; undo = null; },
     destroy: () => {
       alive = false; clearTimeout(closeTimer); win.cancelAnimationFrame(focusFrame); observer.disconnect();
-      page.removeEventListener("pointerdown", outside); win.removeEventListener("keydown", escape, true); win.removeEventListener("storage", sync);
+      win.removeEventListener("keydown", escape, true); win.removeEventListener("storage", sync);
       delete page.body.dataset["reviewOpen"]; panel.remove();
     },
   };

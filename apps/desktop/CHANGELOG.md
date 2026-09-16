@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- Read updates in a compact, closable conversation sidebar. Group replies by conversation, keep the queue open while replying, and mark read without moving away.
+- Separate unread responses from conversations awaiting your reply; keep explicit read markers and Undo.
+- Install from a disk image showing Colophon beside an Applications shortcut.
+
 ## 0.6.1 (development)
 
 - Show checking, download and installation status in the application menu, and disable duplicate update requests while an update is underway.

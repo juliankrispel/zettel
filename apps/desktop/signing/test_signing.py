@@ -32,7 +32,7 @@ class SigningTests(unittest.TestCase):
         self.log = self.root / "commands.jsonl"
         mock = self.root / "mock.py"
         mock.write_text('''#!/usr/bin/env python3
-import json, os, pathlib, plistlib, sys
+import json, os, pathlib, plistlib, shutil, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["COMMAND_LOG"], "a") as log:
@@ -49,7 +49,15 @@ elif name == "codesign":
 elif name == "xcrun" and args[:2] == ["notarytool", "submit"]:
     sys.stdout.buffer.write(plistlib.dumps({"id": "test-submission", "status": os.environ.get("TEST_NOTARY_STATUS", "Accepted")}))
 elif name == "hdiutil":
-    pathlib.Path(args[-1]).touch()
+    source = pathlib.Path(args[args.index("-srcfolder") + 1])
+    pathlib.Path(args[-1]).write_text(json.dumps({
+        "entries": sorted(p.name for p in source.iterdir()),
+        "destination": os.readlink(source / "Applications"),
+        "app": (source / "Colophon.app/Contents/MacOS/Colophon").read_text(),
+        "layout": (source / ".DS_Store").read_bytes().hex(),
+    }))
+elif name == "ditto" and len(args) == 2:
+    shutil.copytree(args[0], args[1], symlinks=True)
 ''')
         mock.chmod(0o755)
         for tool in ("security", "codesign", "spctl", "file", "xcrun", "hdiutil", "ditto"):
@@ -157,7 +165,13 @@ elif name == "hdiutil":
         dmg = self.root / "Colophon.dmg"
         result = self.run_script("sign.sh", "--adhoc", self.app, dmg)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(str(self.app), self.commands("hdiutil")[0])
+        contents = json.loads(dmg.read_text())
+        self.assertEqual(contents["entries"], [".DS_Store", "Applications", "Colophon.app"])
+        self.assertEqual(contents["destination"], "/Applications")
+        self.assertEqual(contents["app"], self.main.read_text())
+        self.assertEqual(contents["layout"], (SIGNING / "dmg-layout.dsstore").read_bytes().hex())
+        staged = Path(self.commands("ditto")[0][1])
+        self.assertFalse(staged.parent.exists(), "temporary image contents are cleaned up")
         self.assertTrue(dmg.exists())
         self.assertNotEqual(self.run_script("sign.sh", "--adhoc", self.app, dmg).returncode, 0)
 

@@ -126,6 +126,12 @@ and [custom notarisation workflow](https://developer.apple.com/documentation/sec
 
 ## Credential-free checks
 
+The DMG contains the signed `Colophon.app`, an `/Applications` shortcut, and the checked-in
+`dmg-layout.dsstore` Finder layout. The saved layout opens a compact icon view with Colophon on
+the left and Applications on the right; builds do not need to automate Finder. To change it,
+run `generate-dmg-layout.py` in a temporary Python environment with `ds-store==1.3.3` installed,
+then inspect a newly built image in Finder. The generator is only an asset-development tool.
+
 ```sh
 python3 apps/desktop/signing/test_signing.py
 ./apps/desktop/dev-build.sh

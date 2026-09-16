@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.151.4
+
+- Make the conversation update queue a compact sidebar that stays open while reading and replying. Group response previews, separate read state from reply obligations, and let marking read preserve the current response.
+
 ## 0.151.3 — 2026-09-16
 
 - Prevent native record reloads during queued file uploads or an in-flight reply send, so app updates and folder renames cannot discard them.
