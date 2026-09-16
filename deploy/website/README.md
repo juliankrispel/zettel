@@ -5,7 +5,14 @@ Apple silicon DMG, signed updater archive, public signature and `releases/latest
 manifest drives both the website download and the installed app's update check. Private demo
 invitations, records, signing keys and credentials must never enter this directory.
 
+Latest deployment receipt: [Colophon 0.6.3](release-0.6.3.md).
+
 ## Build on Julian's Mac
+
+Before assigning a release version, check both `main` and the live `releases/latest.json`.
+Other sessions can prepare a release concurrently. Incorporate the current main branch, choose
+an unused version, and commit before building. Never replace a published version's artifacts or
+point the feed back at an older version.
 
 The Apple notary profile is `colophon`. The updater key is a separate key at
 `~/.tauri/colophon-updater.key`; keep a secure backup. Its public half is committed in
