@@ -24,4 +24,4 @@ Implemented on `codex/attachment-menu`, based on `b6e5df2e` (CLI 0.151.4).
 
 ## Delivery
 
-Committed on the task branch. The primary checkout has another session's uncommitted changes; AGENTS.md forbids moving its HEAD, so merging waits for that checkout's owner. No app installation, restart, signing or activation of the earlier diagnostics was performed.
+Landed on main at `fe09419c` after Julian explicitly requested merging and publishing. The three pre-existing tracked edits in the primary checkout were preserved and restored. Shipped as signed, notarized Colophon 0.6.2 through the update channel; see the [release receipt](../deploy/website/release-0.6.2.md). No installed app was restarted and the earlier typing diagnostics remain inactive.
