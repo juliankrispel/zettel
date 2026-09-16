@@ -21,14 +21,21 @@ TAURI_SIGNING_PRIVATE_KEY_PATH="$HOME/.tauri/colophon-updater.key" \
 
 The script prints the new `public` directory. It signs the app inside out, verifies Node's JIT
 entitlements, signs and notarizes the DMG, then notarizes/staples the app itself before creating
-and signing the updater archive. The public staging step independently checks the app version,
+and signing the updater archive. The release build then checks it through Tauri, installs it into
+a temporary bundle and runs that bundle’s host. The public staging step independently checks the app version,
 Developer ID signatures and stapled tickets. Use a new version for every published binary.
 
 ## Host on Hetzner
 
 Import the adjacent `Caddyfile` site block into the existing web-server configuration; keep the
-relay configuration intact. This assumes Caddy terminates HTTPS and `/srv/colophon/website` is
-its readable document root. Verify the actual server configuration before applying it.
+relay configuration intact. The current host is `root@89.167.112.36`, running the `caddy` and
+`colophon-relay` containers on Docker network `colophon`. The Caddyfile is bound from
+`/opt/colophon-relay/caddy/Caddyfile`.
+
+The website uses `/config/colophon-website` inside Caddy's existing persistent `caddy-config`
+volume (`/var/lib/docker/volumes/caddy-config/_data/colophon-website` on the host). This avoids
+recreating the relay's HTTPS container just to add a mount. Serve only this dedicated subdirectory;
+Caddy's own configuration elsewhere in the volume is not public. Recheck mounts before deployment.
 
 In Hover, point the apex `colophon.news` A record at the server's IPv4 address. Add an AAAA record
 only if that server serves this site over IPv6. Preserve relay, MX and mail authentication records.

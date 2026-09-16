@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 (development)
+
+- Show checking, download and installation status in the application menu, and disable duplicate update requests while an update is underway.
+- Includes signed in-app updates, protection for unsent replies and uploads, and the collaboration and quote/paste fixes from 0.6.0.
+
 ## 0.6.0 (development)
 
 - Check for signed app updates at startup or from Colophon → Check for Updates. Download first, then choose when to install and restart.

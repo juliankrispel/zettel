@@ -86,7 +86,14 @@ async fn prepare_page(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn status(app: &tauri::AppHandle, text: &str, enabled: bool) {
-    if let Some(MenuItemKind::MenuItem(item)) = app.menu().and_then(|m| m.get("check-updates")) {
+    if let Some(MenuItemKind::MenuItem(item)) =
+        app.menu().and_then(|m| m.items().ok()).and_then(|items| {
+            items.into_iter().find_map(|item| match item {
+                MenuItemKind::Submenu(menu) => menu.get("check-updates"),
+                _ => None,
+            })
+        })
+    {
         let _ = item.set_text(text);
         let _ = item.set_enabled(enabled);
     }
@@ -354,5 +361,88 @@ mod tests {
             }
             server.join().unwrap();
         }
+    }
+    #[tokio::test]
+    #[ignore = "set COLOPHON_RELEASE_ARCHIVE to a final signed release archive"]
+    async fn release_archive_verifies_with_the_shipped_public_key() {
+        let archive = std::path::PathBuf::from(
+            std::env::var_os("COLOPHON_RELEASE_ARCHIVE").expect("release archive path"),
+        );
+        let bytes = fs::read(&archive).unwrap();
+        let signature = fs::read_to_string(format!("{}.sig", archive.display())).unwrap();
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut context = mock_context(noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({
+                "pubkey": config["plugins"]["updater"]["pubkey"],
+                "dangerousInsecureTransportProtocol": true
+            }),
+        );
+        let app = mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("Colophon.app/Contents/MacOS/Colophon");
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"old app").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let manifest = serde_json::json!({"version":config["version"], "platforms":{
+            "darwin-aarch64":{"url":format!("{origin}/app.tar.gz"),"signature":signature.trim()}
+        }})
+        .to_string();
+        let expected = bytes.clone();
+        let server = std::thread::spawn(move || {
+            for body in [manifest.as_bytes(), bytes.as_slice()] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                socket.read(&mut request).unwrap();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                socket.write_all(body).unwrap();
+            }
+        });
+        let update = app
+            .updater_builder()
+            .executable_path(&executable)
+            .target("darwin-aarch64")
+            .endpoints(vec![format!("{origin}/latest.json").parse().unwrap()])
+            .unwrap()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .unwrap()
+            .check()
+            .await
+            .unwrap()
+            .unwrap();
+        let downloaded = update.download(|_, _| {}, || {}).await.unwrap();
+        server.join().unwrap();
+        assert_eq!(downloaded, expected);
+        update.install(downloaded).unwrap();
+        let contents = executable.parent().unwrap().parent().unwrap();
+        let version = Command::new(contents.join("MacOS/node"))
+            .arg(contents.join("Resources/zettel-dist/zettel.js"))
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(
+            version.status.success(),
+            "{}",
+            String::from_utf8_lossy(&version.stderr)
+        );
+        assert!(String::from_utf8_lossy(&version.stdout).starts_with("zettel "));
+        println!(
+            "Installed release host: {}",
+            String::from_utf8_lossy(&version.stdout).trim()
+        );
     }
 }

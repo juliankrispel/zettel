@@ -55,6 +55,7 @@ if ! $adhoc && [[ -n ${COLOPHON_NOTARY_PROFILE:-} ]]; then
     archive="$out/Colophon.app.tar.gz"
     COPYFILE_DISABLE=1 tar -czf "$archive" -C "$(dirname "$app")" Colophon.app
     npx --registry=https://registry.npmjs.org @tauri-apps/cli@2 signer sign --password "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$archive"
+    COLOPHON_RELEASE_ARCHIVE="$archive" cargo test --locked --offline release_archive_verifies_with_the_shipped_public_key -- --ignored
     node ./release.mjs "$app" "$dmg" "$archive" "$out/public"
   fi
 else

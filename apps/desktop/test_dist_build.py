@@ -44,7 +44,7 @@ elif name == "codesign":
     }))
 ''')
         mock.chmod(0o755)
-        for tool in ("sidecar/build.sh", "signing/sign.sh", "signing/notarize.sh", "bin/npx", "bin/security", "bin/codesign", "bin/node"):
+        for tool in ("sidecar/build.sh", "signing/sign.sh", "signing/notarize.sh", "bin/npx", "bin/security", "bin/codesign", "bin/node", "bin/cargo"):
             path = root / tool
             path.parent.mkdir(exist_ok=True)
             path.symlink_to(mock)
@@ -87,7 +87,8 @@ elif name == "codesign":
                     notarize = [i for i,c in enumerate(calls) if c[0] == "notarize.sh"]
                     signed = next(i for i,c in enumerate(calls) if "signer" in c)
                     staged = next(i for i,c in enumerate(calls) if c[0] == "node")
-                    assert len(notarize) == 2 and max(notarize) < signed < staged
+                    verified = next(i for i,c in enumerate(calls) if c[0] == "cargo")
+                    assert len(notarize) == 2 and max(notarize) < signed < verified < staged
                     assert calls[notarize[-1]][-1].endswith("Colophon.app")
                 assert "SHA-256 (manifest" in result.stdout
                 assert ("NOT NOTARIZED" in result.stderr) == (not notarized)
