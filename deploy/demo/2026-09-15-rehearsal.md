@@ -51,8 +51,12 @@ The complete original public-relay rehearsal then passed. Commit: `3d55418a`.
 
 ## Remaining before the meeting
 
-1. Julian quits the old Colophon app and launches the new one. Verify host CLI **0.151.1** / build **3d55418a**.
-2. Nik installs on his real Mac and uses his reserved invitation once. Check native launch,
+Julian’s app was installed from the notarized DMG into `/Applications/Colophon.app` and
+relaunched on 16 September. Gatekeeper accepted the installed app. The live host reports
+CLI **0.151.1** / build **3d55418a**, seat `julian`; the record editor loaded successfully.
+The older Brave-installed Colophon web app was also closed to remove its duplicate switcher entry.
+
+1. Nik installs on his real Mac and uses his reserved invitation once. Check native launch,
    shared typing, the real agent response and acceptance in the editor together.
 
 Attachments are local-only: cards sync but bytes do not. Cross-machine file downloads are outside
