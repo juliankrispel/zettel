@@ -12,7 +12,7 @@ Design: [Colophon quiet — Conversations](https://app.paper.design/file/01M1H5J
 - Sending a reply to an individual turn opens its branch and reveals the sent response above the sticky composer. Previously the reply landed correctly but remained hidden in the parent view.
 - Storage denial retains session-only markers. Existing per-record/per-seat storage and cross-tab synchronization remain in use.
 
-CLI/package version: `0.151.6`. No desktop release was built or published.
+CLI/package version: `0.151.6`. Subsequently shipped as [Colophon 0.6.4](../deploy/website/release-0.6.4.md) at Julian's request.
 
 ## Verification
 
@@ -35,4 +35,4 @@ node node_modules/@playwright/test/cli.js test \
 
 ## Landing
 
-The primary checkout remains on `main` with pre-existing edits in `apps/desktop/README.md`, `deploy/demo/prepare-demo.mjs`, and `docs/task-board.md`. Implementation is committed in the dedicated worktree; merging is deferred under AGENTS.md’s “Never move another session’s HEAD” rule. No pre-existing changes were stashed or modified.
+After Julian explicitly requested shipping, the implementation (`6733292e`) and release preparation (`ea4a8682`) were fast-forwarded into `main` and pushed. Pre-existing edits in `apps/desktop/README.md`, `deploy/demo/prepare-demo.mjs`, and `docs/task-board.md` retained their exact SHA-256 hashes across the merge; nothing was stashed. The release was built from the dedicated worktree at the clean committed source.
