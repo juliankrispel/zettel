@@ -17,7 +17,7 @@ import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle, resolveHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import {
-  grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded, type WriteReceipt,
+  checkGrantRules, grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded, type WriteReceipt,
 } from "./identity-door.ts";
 import { membersOf, viewsOf } from "./epoch-keys.ts";
 import { hasKeyFor, introduceSeat, keyFor } from "./keystore.ts";
@@ -1697,6 +1697,15 @@ export const zettelTools = (
         fetchedByName.set(name, (got.body as { readonly json: string }).json);
       }
       const allTxns: TxnFile[] = manifestNames.map((name) => ({ name, json: fetchedByName.get(name)! }));
+      const membership = classifyRecord(allTxns);
+      if (membership.kind === "signed" && membership.revoked.has(invite.seat)) {
+        throw new Error(`${invite.seat} was revoked from this record; a revoked name cannot be invited again.`);
+      }
+      if (membership.kind === "signed" && membership.authorized.has(invite.seat)) {
+        const localKey = hasKeyFor(invite.seat, identity.keysRoot) ? keyFor(invite.seat, identity.keysRoot).publicKey : "join/new-host";
+        const admission = checkGrantRules(membership, membership.founder, invite.seat, [localKey]);
+        if (!admission.ok) throw new Error(admission.refusal);
+      }
       const founding = foundingTxnFile(allTxns);
       if (founding === null) throw new Error(`join: the relay's record ${invite.recordId} carries no chain-valid founding self-grant`);
 
@@ -1735,14 +1744,6 @@ export const zettelTools = (
       }
 
       const seatKey = keyFor(invite.seat, identity.keysRoot);
-      // Posts THIS host's own box public key alongside the signing pubkey (task 11, spec §5): the
-      // countersigner wraps every epoch it holds to this key, so this host -- not a placeholder
-      // minted on the founder's own machine -- is the one that can open them.
-      const posted = await client.postJoin(invite.recordId, redeemPayload(invite, seatKey.publicKey, seatKey.box.publicKey));
-      if (posted.status !== 200 && posted.status !== 201) {
-        throw new Error(`join: the relay refused the join claim (${posted.status}): ${JSON.stringify(posted.body)}`);
-      }
-
       // OUR OWN MIRROR OF THE PENDING CLAIM (spec §6): so THIS host's own listings/write-door
       // refusals can answer "is my own join pending" without a live relay round-trip -- the SAME
       // `pendingInvites` shape the inviter's binding carries, just read from the invitee's own
@@ -1755,6 +1756,12 @@ export const zettelTools = (
       loadBinding(sync.syncRoot, invite.recordId, ctx.list().map((e) => e.dir), dir);
       saveBinding(sync.syncRoot, binding);
       sync.onShared?.(binding);
+
+      // Persist the pending copy before posting, so a lost response can be retried locally.
+      const posted = await client.postJoin(invite.recordId, redeemPayload(invite, seatKey.publicKey, seatKey.box.publicKey));
+      if (posted.status !== 200 && posted.status !== 201) {
+        throw new Error(`join: the relay refused the join claim (${posted.status}): ${JSON.stringify(posted.body)}`);
+      }
 
       return JSON.stringify({ name: heldName, custody: "held", recordId: invite.recordId, seat: invite.seat });
     },

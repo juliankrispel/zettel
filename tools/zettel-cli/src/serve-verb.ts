@@ -1,5 +1,6 @@
 import { readRecord } from "./read-record.ts";
 import { createWaiters } from "./mcp-wait.ts";
+import { invitationDoor } from "./invitations.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
@@ -8,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { openInBrowser } from "./browser.ts";
-import { readGlobalSeat, readStoredSeat } from "./seat.ts";
+import { defaultConfigDir, readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor, listIntroductions } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
@@ -917,6 +918,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     custody,
     recordIdOf: (dir) => metadataOf(dir).recordId,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
+    invitations: invitationDoor({ tools, keysRoot, syncRoot, configDir: opts.configDir ?? defaultConfigDir(env) }),
     // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
     // door, verifies a `tv:1` post, and refuses an unauthorized or tampered one -- same
     // `keysRoot`, so a seat's key is one key wherever it writes. Unsigned records: untouched.

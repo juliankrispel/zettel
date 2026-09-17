@@ -77,6 +77,7 @@ export interface TopBarOptions {
   readonly setArchived?: (archived: boolean) => void;
   /** Ask the desktop app to rename this record's folder; `null` in a browser. */
   readonly rename?: (() => void) | null;
+  readonly people?: () => void;
 }
 
 export const mountTopBar = (opts: TopBarOptions): TopBar => {
@@ -273,7 +274,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   // Mounted before the discs so the presence discs stay the rightmost thing, which is where the
   // eye already looks for them.
   const menu = opts.setArchived === undefined ? null : mountRecordMenu({
-    host: right, setArchived: opts.setArchived, rename: opts.rename ?? null, win: doc.defaultView ?? window,
+    host: right, setArchived: opts.setArchived, rename: opts.rename ?? null, people: opts.people, win: doc.defaultView ?? window,
   });
   right.append(degraded, dot, discs);
   host.replaceChildren(crumb, right);

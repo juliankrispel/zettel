@@ -1723,8 +1723,9 @@ test(
       // SINGLE-USE: a second redemption of the SAME blob (a fresh key, a fresh host) never gets a
       // second grant, no matter how many countersign rounds run afterward.
       hostC = await hostRoots("tools-invite-c-").open({});
-      const joinReceiptC = JSON.parse(await mcpTool(hostC.origin, "zettel_join", { blob })) as { name: string; seat: string };
-      assert.equal(joinReceiptC.seat, "cc/nik");
+      const used = await mcpToolRefused(hostC.origin, "zettel_join", { blob });
+      assert.match(used, /one seat, one key/);
+      assert.deepEqual(JSON.parse(await mcpTool(hostC.origin, "zettel_list_records", {})), [], "a used invitation leaves no unreadable copy");
 
       const manifest = await relayClient(relay.origin).manifest(recordId);
       assert.equal(manifest.status, 200);

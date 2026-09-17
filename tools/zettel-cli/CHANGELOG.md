@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.152.0 — 2026-09-17
+
+- Add the local invitation door for Colophon's People page: name a person, copy a `colophon://join#…` invitation, and join on another Mac with the person's own key. Reopening the same invitation uses its existing local record and per-record name; interrupted join claims can be retried.
+- Refuse revoked invitations and invitations already claimed on another host before making a new local copy. Keep malformed invitation contents out of refusal text; restrict invitation requests to the local window and served pages to local resource connections.
+
 ## 0.151.6 — 2026-09-16
 
 - Replace the persistent conversations sidebar with a warm paper popover. Choose an update without moving the page, then navigate responses in the conversation; read actions sit beside their response, with one quiet divider for new material.

@@ -55,7 +55,7 @@ async fn dialog(app: &tauri::AppHandle, message: String, action: Option<&'static
 
 // Rename already has the save gate, draft vetoes and reading-position persistence. Updating
 // leaves the same page behind, so use that exact gate. A missing/old page must fail closed.
-async fn prepare_page(app: &tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn prepare_page(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window("library") else {
         return Ok(());
     };

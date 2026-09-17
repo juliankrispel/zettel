@@ -132,12 +132,15 @@ fn status(host: &Host) -> String {
 }
 
 pub enum Navigation {
+    Invitation,
     Internal,
     External,
     Deny,
 }
 pub fn navigation(origin: &Url, url: &Url) -> Navigation {
-    if url.origin() == origin.origin() {
+    if url.scheme() == "colophon" {
+        Navigation::Invitation
+    } else if url.origin() == origin.origin() {
         Navigation::Internal
     } else if matches!(url.scheme(), "http" | "https") {
         Navigation::External

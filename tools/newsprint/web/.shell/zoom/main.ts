@@ -28,6 +28,7 @@ import { mountPageLine, notSavedLine, readOnlyLine } from "./line.ts";
 import { lostDeleteLine } from "./lost-delete-line.ts";
 import { mountRecordTravel } from "./records.ts";
 import { mountStaffView } from "../staff.ts";
+import { mountPeople } from "./people.ts";
 
 // READ BEFORE ANY THREAD IS READ. `readThreads` decodes comment-thread islands through a type
 // registry that is empty until this runs, and an unregistered read does not fail -- every thread
@@ -46,6 +47,11 @@ const pageHost = document.getElementById("zoom-page")!;
 // The page's one line (row 145): where every refusal is said in words. See zoom/line.ts.
 const line = mountPageLine(document.getElementById("zoom-line")!);
 const staffHost = document.getElementById("zoom-staff")!;
+const peopleHost = document.createElement("section");
+peopleHost.className = "zoom-people"; peopleHost.hidden = true; pageHost.append(peopleHost);
+let people: ReturnType<typeof mountPeople> | null = null;
+let currentRecord: string | null = null;
+const hidePeople = () => { people?.destroy(); people = null; peopleHost.hidden = true; };
 let staff: ReturnType<typeof mountStaffView> | null = null;
 const hideStaff = () => {
   staff?.destroy();
@@ -371,6 +377,14 @@ const paint = (level: Level): void => {
   editorHost.hidden = !atDocument;
   footHost.hidden = !atDocument;
 
+  if (level.kind === "people") {
+    hideStaff(); hideLevels(); page.setTrail(["People"]);
+    peopleHost.hidden = false;
+    if (currentRecord !== null && people === null) people = mountPeople(peopleHost, currentRecord, seat);
+    return;
+  }
+  hidePeople();
+
   if (level.kind === "staff") {
     hideLevels();
     staffHost.hidden = false;
@@ -582,6 +596,7 @@ void bootShell(page.mount, {
   },
   onWorking: (claims) => { working = claims; conversation.refresh(); },
   onRecordClosed: () => {
+    hidePeople(); currentRecord = null;
     availability = null; returnFromSeat = null;
     // A closed record takes its conditions with it; the next open says its own.
     line.clear("read-only");
@@ -595,6 +610,7 @@ void bootShell(page.mount, {
     page.closed();
   },
   onRecordMounted: ({ name, client: opened }) => {
+    currentRecord = name;
     client = opened;
     page.opened(name, opened);
     if (firstMount) {
@@ -629,6 +645,7 @@ void bootShell(page.mount, {
 });
 
 window.addEventListener("pagehide", () => {
+  hidePeople();
   hideStaff();
   document.removeEventListener("keydown", onEscape);
   recordTravel.destroy();

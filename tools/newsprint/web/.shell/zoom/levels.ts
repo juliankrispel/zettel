@@ -18,7 +18,7 @@ export interface TurnLevel { readonly kind: "turn"; readonly handle: string }
 /** The host's staff, optionally focused on one seat. */
 export interface StaffLevel { readonly kind: "staff"; readonly seat?: string }
 
-export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel | StaffLevel;
+export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel | StaffLevel | { readonly kind: "people" };
 
 /*
  * `depthOf` USED TO STAND HERE, and it is gone rather than kept. It existed for exactly one
@@ -38,6 +38,7 @@ const PREFIX = { passage: "p", conversation: "c", turn: "t" } as const;
 export const hashFor = (level: Level): string => {
   try {
     return level.kind === "document" ? "#"
+      : level.kind === "people" ? "#people"
       : level.kind === "staff" ? (level.seat === undefined ? "#staff" : `#staff/${encodeURIComponent(level.seat)}`)
         : `#${PREFIX[level.kind]}/${encodeURIComponent(level.handle)}`;
   } catch { return "#"; }
@@ -51,6 +52,7 @@ export const hashFor = (level: Level): string => {
 export const levelFromHash = (hash: string): Level => {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   if (raw === "staff") return { kind: "staff" };
+  if (raw === "people") return { kind: "people" };
   const slash = raw.indexOf("/");
   if (slash === -1) return { kind: "document" };
   let handle: string;

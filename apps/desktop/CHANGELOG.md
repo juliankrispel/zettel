@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 — Unreleased
+
+- Invite from a record’s People page and open invitation links directly in Colophon. Confirm the document and name once; a first launch uses that name and the default folder.
+- Reopening an invitation returns to the existing record, preserves other records’ names, and refuses revoked access. Invitation secrets stay out of page URLs and native logs.
+
 ## 0.6.4 — 2026-09-16
 
 - Choose conversation updates from a temporary warm-paper popover, then read at the full page width with Previous/Next navigation.

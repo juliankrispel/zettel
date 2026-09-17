@@ -183,6 +183,7 @@ export const withZoomPage = (
     // Resolved once at mount: the bridge is a property of the host this page is running in, and
     // it cannot appear or vanish while a window is open.
     rename: desktopRename(win),
+    people: () => opts.go({ kind: "people" }),
   });
 
   const openRecord = (record: string): void => {

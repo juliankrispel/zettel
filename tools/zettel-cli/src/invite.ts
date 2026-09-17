@@ -84,8 +84,8 @@ export const mintInvite = (opts: {
   return { blob: Buffer.from(JSON.stringify(blob), "utf8").toString("base64url"), secret };
 };
 
-const missingOrBadField = (blob: string, field: string): Error =>
-  new Error(`invite: the blob ${JSON.stringify(blob)} is missing "${field}" (or it is not a non-empty string)`);
+const missingOrBadField = (field: string): Error =>
+  new Error(`invite: missing "${field}" (or it is not a non-empty string)`);
 
 /** Strict: every field present, the right type, the right version — a defect anywhere else in
  *  this codebase that starts trusting a partially-shaped blob is worse than a loud refusal here. */
@@ -93,16 +93,16 @@ export const parseInvite = (blob: string): InviteBlob => {
   let decoded: unknown;
   try {
     decoded = JSON.parse(Buffer.from(blob, "base64url").toString("utf8"));
-  } catch (e) {
-    throw new Error(`invite: cannot parse the invite blob (${(e as Error).message})`);
+  } catch {
+    throw new Error("invite: cannot parse the invite blob");
   }
   if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) {
     throw new Error("invite: the blob does not decode to a JSON object");
   }
   const o = decoded as Record<string, unknown>;
-  if (o["v"] !== 1) throw new Error(`invite: unsupported blob version ${JSON.stringify(o["v"])} (this Colophon speaks v1)`);
+  if (o["v"] !== 1) throw new Error("invite: unsupported blob version (this Colophon speaks v1)");
   for (const field of ["relay", "recordId", "seat", "secret"] as const) {
-    if (typeof o[field] !== "string" || o[field] === "") throw missingOrBadField(blob, field);
+    if (typeof o[field] !== "string" || o[field] === "") throw missingOrBadField(field);
   }
   return {
     v: 1,

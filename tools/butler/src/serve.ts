@@ -119,6 +119,7 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly custody?: CustodyHandlers;
   /** The MCP endpoint's handler (spec §6) — injected like `custody`, and for the same law. */
   readonly mcp?: (body: string, ctx: McpCtx) => Promise<McpReply>;
+  readonly invitations?: (action: "people" | "invite" | "join" | "find", args: Record<string, unknown>, ctx: McpCtx) => Promise<unknown>;
   /**
    * The grant door (spec §3a, §7) — injected like `custody`/`mcp`, and for the same law: it
    * needs `@zettel/collaboration` to fold chain validity, which this zero-dependency relay must
@@ -477,7 +478,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // Renamed on the way out: `build` (below) is already the name of this closure's own root
     // walker (see the `const build = (roots) => ...` a few lines down) -- a second `const build`
     // in the same scope would be a duplicate declaration, not a shadow.
-    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, revokeAtDoor: _revokeAtDoor, staff: _staff, build: buildStamp,
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, invitations: _invitations, grantAtDoor: _grantAtDoor, revokeAtDoor: _revokeAtDoor, staff: _staff, build: buildStamp,
     startedAt, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
@@ -582,6 +583,14 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     built = build(cachedRoots);
     return built.shelf;
   };
+
+  const invitationContext = (): McpCtx => ({
+    list: () => refreshed().docs.map(doc => ({ name: doc.name, dir: doc.path, custody: custodyOf(doc.path) })),
+    resolveDir: name => {
+      const found = lookUp(name);
+      return found.kind === "one" ? { name: found.doc.name, dir: found.doc.path, custody: custodyOf(found.doc.path) } : null;
+    },
+  });
 
   /** Split against one shelf. The caller decides when a disk refresh is actually warranted. */
   const splitOn = (shelf: Shelf, pathname: string): { found: Routed; rest: string } | null => {
@@ -742,6 +751,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   });
 
   const route = (req: IncomingMessage, res: ServerResponse): void => {
+    // Remote loopback pages need a response policy too; Tauri's asset CSP alone does not cover them.
+    if (staticRoot !== null) res.setHeader("Content-Security-Policy", "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'");
     const url = new URL(req.url ?? "/", "http://localhost");
     // Decoded, so `%2e%2e` cannot smuggle a traversal past a check written against literal dots.
     // A malformed escape is a refusal, never a pass-through: `decodeURIComponent` throws on one.
@@ -857,6 +868,27 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
           return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
         }
       }).catch((err: Error) => refuseBody(req, res, err));
+      return;
+    }
+
+    if (pathname.startsWith(`${WELL_KNOWN}/invitations/`)) {
+      const action = pathname.slice(`${WELL_KNOWN}/invitations/`.length);
+      if (action !== "people" && action !== "invite" && action !== "join" && action !== "find") return sendJson(res, 404, JSON.stringify({ error: "Unknown invitation action." }));
+      if (req.method !== "POST") return sendJson(res, 405, JSON.stringify({ error: "Invitations use POST." }));
+      const local = new URL(`http://${req.headers.host ?? "invalid"}`);
+      if (!["127.0.0.1", "localhost", "[::1]"].includes(local.hostname)
+        || (req.headers.origin !== undefined && req.headers.origin !== local.origin)) {
+        return sendJson(res, 403, JSON.stringify({ error: "Invitations belong to this local Colophon window." }));
+      }
+      if (!req.headers["content-type"]?.startsWith("application/json")) return sendJson(res, 415, JSON.stringify({ error: "Invitations use JSON." }));
+      if (!opts.invitations) return sendJson(res, 503, JSON.stringify({ error: "This host cannot handle invitations." }));
+      void readBody(req, 32768).then(async body => {
+        let args: unknown;
+        try { args = JSON.parse(body); } catch { return sendJson(res, 400, JSON.stringify({ error: "Invalid invitation request." })); }
+        if (!args || typeof args !== "object" || Array.isArray(args)) return sendJson(res, 400, JSON.stringify({ error: "Invalid invitation request." }));
+        try { sendJson(res, 200, JSON.stringify(await opts.invitations!(action, args as Record<string, unknown>, invitationContext()))); }
+        catch (error) { sendJson(res, 400, JSON.stringify({ error: (error as Error).message })); }
+      }).catch((error: Error) => refuseBody(req, res, error));
       return;
     }
 
@@ -1586,7 +1618,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
    * `sendFile` can presently reject (it catches its own read), so there is no live hole; the point
    * is that this backstop does not make the listener throw-proof and must not be read as though it
    * does. Any async work added to the router carries its OWN `.catch()` -- the `void handleX(req,
-   * res).catch(() => sendError(res, 500, "..."))` pattern already used throughout `server.ts`.
+   * res).catch(() => sendJson(res, 500, JSON.stringify({ error: "..." })))` pattern already used throughout `server.ts`.
    *
    * `headersSent` matters: a throw halfway through a response cannot be re-headed, so the only
    * honest move is to end the socket rather than write a second status line into it.

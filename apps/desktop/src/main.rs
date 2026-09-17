@@ -1,5 +1,6 @@
 mod butler;
 mod first_run;
+mod invitations;
 mod rename;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,9 @@ struct State {
     refresh: Arc<Notify>,
     quitting: AtomicBool,
     setting_up: AtomicBool,
+    first_run_form: AtomicBool,
+    invitations: Mutex<Vec<(invitations::Invitation, bool)>>,
+    joining: AtomicBool,
     exit_allowed: AtomicBool,
 }
 static LAUNCH_SHOWN: AtomicBool = AtomicBool::new(false);
@@ -343,6 +347,7 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
     }
     let origin = target.clone();
     let other_origin = target.clone();
+    let invitation_app = app.clone();
     let handle = app.clone();
     let win = WebviewWindowBuilder::new(app, "library", WebviewUrl::External(target))
         .title("Colophon")
@@ -367,6 +372,7 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
                 false
             }
             tray::Navigation::Deny => false,
+            tray::Navigation::Invitation => { receive_invitation(&invitation_app, url); false },
         })
         .on_new_window(move |url, _| {
             match tray::navigation(&other_origin, &url) {
@@ -381,6 +387,7 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
                 }
                 tray::Navigation::External => open_external(&url),
                 tray::Navigation::Deny => {}
+                tray::Navigation::Invitation => receive_invitation(&handle, &url),
             }
             NewWindowResponse::Deny
         })
@@ -666,28 +673,124 @@ fn request_quit(app: &tauri::AppHandle) {
         state.quitting.store(false, Ordering::SeqCst);
     });
 }
+fn receive_invitation(app: &tauri::AppHandle, url: &reqwest::Url) {
+    match invitations::Invitation::parse(url) {
+        Ok(invitation) => {
+            let state = app_state(app);
+            if state.quitting.load(Ordering::SeqCst) { return; }
+            let mut pending = state.invitations.lock().unwrap();
+            if !pending.iter().any(|(i, _)| i.record_id == invitation.record_id && i.seat == invitation.seat) {
+                pending.push((invitation, false));
+            }
+            drop(pending);
+            if state.first_run_form.load(Ordering::SeqCst) {
+                let form_state = state.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if !form_state.first_run_form.load(Ordering::SeqCst) { return; }
+                    use objc2::MainThreadMarker;
+                    objc2_app_kit::NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).abortModal();
+                });
+            }
+            open_invitations(app);
+        }
+        Err(message) => {
+            let _ = app.run_on_main_thread(move || { alert(&message, false); });
+        }
+    }
+}
+
+async fn prepare_first_run(app: &tauri::AppHandle, state: &Arc<State>, cfg: &Config) -> butler::Result<bool> {
+    loop {
+        if state.quitting.load(Ordering::SeqCst) { return Ok(false); }
+        let settings = first_run::Settings::read(cfg)?;
+        if !settings.needed() { return Ok(true); }
+        let incoming = state.invitations.lock().unwrap().first().map(|(i, _)| i.clone());
+        let shown = incoming.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let cfg = cfg.clone();
+        let form_state = state.clone();
+        state.setting_up.store(true, Ordering::SeqCst);
+        app.run_on_main_thread(move || {
+            let answer = match shown {
+                Some(invitation) => if invitations::confirm(&invitation) {
+                    first_run::save(&cfg, Some((settings.seat.as_deref().unwrap_or(&invitation.seat), &settings.folder)))
+                } else { Ok(false) },
+                None => {
+                    // Recheck on the UI thread: an Opened event may precede this callback.
+                    if !form_state.invitations.lock().unwrap().is_empty() { Ok(false) }
+                    else {
+                        form_state.first_run_form.store(true, Ordering::SeqCst);
+                        let answer = first_run::sheet(&cfg, settings, &form_state.quitting);
+                        form_state.first_run_form.store(false, Ordering::SeqCst);
+                        answer
+                    }
+                },
+            };
+            let _ = tx.send(answer);
+        }).map_err(|e| e.to_string())?;
+        let answer = rx.await.map_err(|e| e.to_string());
+        state.setting_up.store(false, Ordering::SeqCst);
+        let accepted = answer??;
+        if incoming.is_none() && !state.invitations.lock().unwrap().is_empty() { continue; }
+        if accepted && incoming.is_some() {
+            if let Some((_, confirmed)) = state.invitations.lock().unwrap().first_mut() { *confirmed = true; }
+        }
+        return Ok(accepted);
+    }
+}
+
+fn open_invitations(app: &tauri::AppHandle) {
+    let state = app_state(app);
+    if state.host.lock().unwrap().is_none() || state.joining.swap(true, Ordering::SeqCst) { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let pending = {
+                let mut queue = state.invitations.lock().unwrap();
+                if queue.is_empty() { state.joining.store(false, Ordering::SeqCst); return; }
+                queue.remove(0)
+            };
+            let (invitation, confirmed) = pending;
+            if state.quitting.load(Ordering::SeqCst) { continue; }
+            let host = state.host.lock().unwrap().clone();
+            let joined = match host {
+                Some(ref host) => invitation.already_joined(host).await.unwrap_or(false),
+                None => false,
+            };
+            if !confirmed && !joined {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let shown = invitation.clone();
+                let _ = app.run_on_main_thread(move || { let _ = tx.send(invitations::confirm(&shown)); });
+                if !rx.await.unwrap_or(false) { continue; }
+            }
+            let result: butler::Result<()> = async {
+                let host = state.host.lock().unwrap().clone().ok_or("Colophon is still starting.")?;
+                let target = invitation.join(&host).await?;
+                if state.quitting.load(Ordering::SeqCst) { return Ok(()); }
+                updates::prepare_page(&app).await.map_err(|_| "Finish any upload, send or clear unsent replies, and wait for edits to save. Then open the invitation again.")?;
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let handle = app.clone();
+                app.run_on_main_thread(move || { let _ = tx.send(open_window(&handle, target).map_err(|e| e.to_string())); }).map_err(|e| e.to_string())?;
+                rx.await.map_err(|e| e.to_string())??;
+                state.refresh.notify_one();
+                Ok(())
+            }.await;
+            if let Err(message) = result {
+                if let Some(win) = app.get_webview_window("library") {
+                    let _ = win.eval("if (document.documentElement.dataset.colophonUpdating === 'true') { delete document.documentElement.dataset.colophonUpdating; document.body.inert = false; }");
+                }
+                let _ = app.run_on_main_thread(move || { alert(&message, false); });
+            }
+        }
+    });
+}
+
 async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Result<Config>) {
     let http = butler::client();
     let mut startup = state.ownership.lock().await;
     let ownership = match &config {
         Ok(cfg) => match butler::launch(&http, cfg, async || {
-            let settings = first_run::Settings::read(cfg)?;
-            if !settings.needed() {
-                return Ok(true);
-            }
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let cfg = cfg.clone();
-            let form_state = state.clone();
-            state.setting_up.store(true, Ordering::SeqCst);
-            let dispatched = app.run_on_main_thread(move || {
-                let _ = tx.send(first_run::sheet(&cfg, settings, &form_state.quitting));
-            });
-            let answer = match dispatched {
-                Ok(()) => rx.await.map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
-            state.setting_up.store(false, Ordering::SeqCst);
-            answer?
+            prepare_first_run(&app, &state, cfg).await
         })
         .await
         {
@@ -728,13 +831,15 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
             .ok();
         if initial {
             if let Some(host) = &host {
-                let h = app.clone();
-                let url = host.origin.clone();
-                let _ = app.run_on_main_thread(move || {
-                    if let Err(e) = open_window(&h, url) {
-                        alert(&e.to_string(), false);
-                    }
-                });
+                if state.invitations.lock().unwrap().is_empty() {
+                    let h = app.clone();
+                    let url = host.origin.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if let Err(e) = open_window(&h, url) {
+                            alert(&e.to_string(), false);
+                        }
+                    });
+                }
             } else if let Ownership::None(e) = &*ownership {
                 let message = e.clone();
                 let _ = app.run_on_main_thread(move || {
@@ -744,6 +849,7 @@ async fn observe(app: tauri::AppHandle, state: Arc<State>, config: butler::Resul
         }
         *state.host.lock().unwrap() = host.clone();
         drop(ownership);
+        if initial { open_invitations(&app); }
         if initial && host.is_some() && !cfg!(debug_assertions) {
             updates::check(&app, false);
         }
@@ -856,6 +962,9 @@ fn main() {
         refresh: Arc::new(Notify::new()),
         quitting: AtomicBool::new(false),
         setting_up: AtomicBool::new(false),
+        first_run_form: AtomicBool::new(false),
+        invitations: Mutex::new(Vec::new()),
+        joining: AtomicBool::new(false),
         exit_allowed: AtomicBool::new(false),
     });
     tauri::Builder::default()
@@ -940,6 +1049,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Colophon app")
         .run(|app, event| match event {
+            tauri::RunEvent::Opened { urls } => {
+                for url in urls { receive_invitation(app, &url); }
+            }
             tauri::RunEvent::ExitRequested { api, .. } => {
                 if !app
                     .state::<Arc<State>>()

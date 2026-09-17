@@ -2479,3 +2479,16 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-review-read { margin-left: auto; font: 13px/20px var(--font-talk); }
 .zoom-review-boundary { display: flex; align-items: center; gap: 14px; margin: 24px 0; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
 .zoom-review-boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
+
+.zoom-people { font: 15px/1.6 var(--font-talk); padding: 24px 0; }
+.zoom-people[hidden] { display: none; }
+.zoom-people h1 { font: 32px/1.3 var(--font-document); }
+.zoom-people p { color: var(--ink-soft); }
+.zoom-person { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding: 18px 0; border-bottom: 1px solid var(--hairline); }
+.zoom-person > :last-child { color: var(--ink-soft); font-size: 13px; }
+.zoom-people button { font: inherit; border: 0; background: transparent; color: var(--ink-soft); cursor: pointer; padding: 6px 0; }
+.zoom-people button:hover { color: var(--ink); text-decoration: underline; }
+.zoom-people form { display: flex; gap: 20px; margin-top: 24px; }
+.zoom-people form[hidden] { display: none; }
+.zoom-people input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; padding: 8px 0; }
+.zoom-people :is(input, button):focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }

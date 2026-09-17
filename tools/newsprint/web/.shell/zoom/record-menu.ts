@@ -33,6 +33,7 @@ export interface RecordMenuOptions {
    * advertised must have a control, and a control that cannot act must explain itself.
    */
   readonly rename: (() => void) | null;
+  readonly people?: () => void;
   readonly win: Window;
 }
 
@@ -98,6 +99,13 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
   const archiveAct = itemFor("archive-record");
   const renameAct = itemFor("rename-record");
   name(renameAct, "rename-record", "Rename this record…");
+  if (opts.people) {
+    const people = page.createElement("button");
+    people.type = "button"; people.className = "zoom-record-menu-item";
+    people.setAttribute("role", "menuitem"); people.textContent = "People…";
+    people.addEventListener("click", () => { close(); opts.people!(); });
+    sheet.prepend(people);
+  }
   if (opts.rename === null) {
     // ARIA-DISABLED, NOT `disabled`. A disabled button cannot be focused and is skipped by screen
     // readers, so the one reader who most needs the explanation is the one who cannot reach it --
