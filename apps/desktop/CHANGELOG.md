@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0 — 2026-09-17
+
+- Agents can write formatted text and collapsibles using Colophon blocks.
+- Agents can edit words and formatting within a passage.
+- Move local records to the Mac’s Trash from the ⋯ menu.
+- Copy details stay tucked under “Local copies”; unrelated records no longer appear as copies.
+- The shelf starts closed unless you choose to keep it open.
+- The loading artwork keeps moving during longer waits.
+
 ## 0.9.0 — 2026-09-17
 
 - Click the avatars to open People without leaving your document.
