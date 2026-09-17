@@ -3835,8 +3835,8 @@ test("updates popover chooses without moving the page, reads in context, and ack
     await expect(queue).toBeVisible();
     expect(page.url()).toBe(address);
     expect(await page.locator("#zoom-frame").boundingBox()).toEqual(frame);
-    await expect(queue).toHaveCSS("width", "420px");
-    await expect(queue).toHaveCSS("background-color", "rgb(244, 240, 230)");
+    await expect(queue).toHaveCSS("width", "360px");
+    await expect(queue).toHaveCSS("background-color", "rgb(255, 253, 248)");
     await page.screenshot({ path: info.outputPath("updates-popover.png") });
     await page.keyboard.press("Escape");
     await expect(queue).toBeHidden(); await expect(trigger).toBeFocused();
@@ -3848,7 +3848,7 @@ test("updates popover chooses without moving the page, reads in context, and ack
     await expect(page.locator(".zoom-review-boundary")).toHaveCount(1);
     await expect(page.locator("[data-review-current], .zoom-review-state")).toHaveCount(0);
     const nav = page.getByRole("navigation", { name: "Review updates" });
-    await expect(nav).toContainText("Update 1 of 3");
+    await expect(nav).toContainText("Update 1 of 2");
     await nav.getByRole("button", { name: "Next →", exact: true }).click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${first}`);
     const nestedReply = page.locator(`.zoom-turn[data-handle="${nested}"]`);
@@ -3881,7 +3881,7 @@ test("updates popover chooses without moving the page, reads in context, and ack
     await page.reload();
     await expect(trigger).toContainText("2 updates");
     await trigger.click(); await queue.getByRole("button", { name: "All", exact: true }).click();
-    await expect(queue.locator(".zoom-review-preview")).toHaveCount(4);
+    await expect(queue.locator(".zoom-review-preview")).toHaveCount(2);
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(async () => {
       const box = (await queue.boundingBox())!; return box.x >= 0 && box.x + box.width <= 390;
@@ -3891,6 +3891,61 @@ test("updates popover chooses without moving the page, reads in context, and ack
     await page.screenshot({ path: info.outputPath("updates-dark.png") });
     await page.mouse.click(4, 80);
     await expect(queue).toBeHidden();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+
+test("flat threads preserve old references, quote into one draft, and return to the conversation", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-flat-threads-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const prose = "Keep the conversation in one reading column.";
+    append(session, prose);
+    const thread = comment(session, handleFor(session, prose), "Opening question");
+    const root = replyHandleFor(session, "Opening question");
+    replyToTurn(session, "nik", root, "First answer");
+    const member = replyHandleFor(session, "First answer");
+    replyToTurn(session, "cc/review", member, "Answer to that answer");
+    const last = replyHandleFor(session, "Answer to that answer");
+    await ready(page, `${session.origin}/r/?view=zoom&as=${session.seat}#t/${last}`);
+    const turns = page.locator("#zoom-convo-body .zoom-turn");
+    await expect(turns).toHaveCount(3);
+    await expect(page.locator(".zoom-turn[data-head]")).toHaveAttribute("data-handle", root);
+    await expect(page.locator(".zoom-turn-replies")).toHaveCount(0);
+    await expect(page.locator(".zoom-turn-reference")).toContainText("First answer");
+    const field = page.locator(".zoom-composer-input");
+    await field.click(); await page.keyboard.type("Keep this answer");
+    const answer = page.locator(`.zoom-turn[data-handle="${member}"]`);
+    await answer.hover();
+    await answer.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(field).toHaveText("Keep this answer");
+    await expect(page.locator(".zoom-composer-reference")).toContainText("First answer");
+    await page.getByRole("button", { name: "Remove reply reference" }).click();
+    await expect(field).toHaveText("Keep this answer");
+    await expect(page.locator(".zoom-composer-reference")).toBeHidden();
+    await answer.hover(); await answer.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(page.locator(".zoom-composer-reference")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("flat-thread-draft.png") });
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(turns).toHaveCount(4);
+    await expect(page.locator(".zoom-turn-replies")).toHaveCount(0);
+    await expect(page.locator(".zoom-composer-reference")).toBeHidden();
+    const sent = turns.filter({ hasText: "Keep this answer" });
+    await expect(sent.locator(".zoom-turn-reference")).toContainText("First answer");
+    await page.locator(".zoom-composer-input").evaluate(el => (el as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(new RegExp(`#c/${thread}$`));
+    await expect(page.locator(".zoom-turn-replies")).toHaveText("3 replies ›");
+    await page.locator(".zoom-turn-replies").click();
+    await expect(turns).toHaveCount(4);
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await settled(page);
+    await page.screenshot({ path: info.outputPath("flat-thread-narrow.png") });
+    const reading = zettel(["read", session.rec, "--comments"], session.home).stdout;
+    const line = reading.split("\n").find(row => row.includes("Keep this answer"));
+    expect(line).toContain(`↳ reply=${member}`);
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

@@ -91,12 +91,7 @@ test("every reply appears exactly once across the tree", () => {
   everyReplyOnce(branched().read);
 });
 
-// DEPTH IS UNBOUNDED AND UNIFORM (board 22W-0), AND THIS IS WHERE `foldBranches` ALONE IS NOT
-// ENOUGH. That fold is FLAT: a reply-to-a-reply-to-a-root is one of the ROOT's `turns`, however
-// deep the chain ran. So a count taken from the branch's size would print "3 replies" on a door
-// that opens onto two, the moment one of those replies had a reply of its own. The count is direct
-// children, and this is the case that tells the two readings apart.
-test("a reply to a reply belongs to that reply, not to the branch root", () => {
+test("a reply to a reply stays in the flat branch and retains its reference", () => {
   const { client, thread } = opened();
   client.replyMarkdown(thread, "the opening question", "test", T0 + 1);
   const root = handleOf(threadOf(client, thread), "the opening question");
@@ -108,11 +103,13 @@ test("a reply to a reply belongs to that reply, not to the branch root", () => {
 
   const tree = conversationTree(read);
   expect(tree.heads.map((r) => r.text)).toEqual(["the opening question"]);
-  // The root's door opens onto ONE turn, not two -- the grandchild is behind the middle turn's own.
-  expect(tree.countOf(root)).toBe(1);
-  expect(tree.childrenOf(root).map((r) => r.text)).toEqual(["a first answer"]);
-  expect(tree.countOf(middle)).toBe(1);
-  expect(tree.childrenOf(middle).map((r) => r.text)).toEqual(["answering the answer"]);
+  expect(tree.countOf(root)).toBe(2);
+  expect(tree.childrenOf(root).map(r => r.text)).toEqual(["a first answer", "answering the answer"]);
+  expect(tree.countOf(middle)).toBe(0);
+  expect(tree.childrenOf(middle)).toEqual([]);
+  const last = handleOf(read, "answering the answer");
+  expect(tree.rootOf(last)?.handle).toBe(root);
+  expect(tree.referenceOf(last)?.handle).toBe(middle);
   everyReplyOnce(read);
 });
 

@@ -25,10 +25,11 @@ import { headBeforeCaret, mentionQueryIn, mountMentionMenu, type MentionMenu } f
  */
 export interface ComposerTarget {
   readonly thread: string;
-  /** The turn being answered, or null at Level 2 where the thread itself is the target. */
+  /** The root of the flat reply thread, or null for the main conversation. */
   readonly replyTo: string | null;
   /** That turn's printed name ("archivist"), or null at Level 2. */
   readonly answering: string | null;
+  readonly reference?: { readonly handle: string; readonly author: string; readonly text: string };
 }
 
 export interface Composer {
@@ -71,6 +72,7 @@ export interface ComposerOptions {
   readonly onSent?: (target: ComposerTarget, before: Doc) => void;
   /** Open the conversation or branch containing a draft that blocked a native restart. */
   readonly onShowDraft?: (target: ComposerTarget) => void;
+  readonly onClearReference?: () => void;
   /**
    * ROW 139: the seats this host has MET (introduced or hired), read when an `@` menu opens. With
    * `grant`, a known seat the record has not granted is offered as the menu's last row, "grant and
@@ -127,7 +129,24 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   const actions = doc.createElement("div");
   actions.className = "zoom-composer-actions";
   actions.append(hint, sendButton);
-  box.append(field, actions);
+  const reference = doc.createElement("div");
+  reference.className = "zoom-composer-reference";
+  reference.hidden = true;
+  const quote = doc.createElement("span");
+  const remove = doc.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Remove";
+  remove.setAttribute("aria-label", "Remove reply reference");
+  remove.addEventListener("click", () => {
+    if (target === null) return;
+    const { reference: _, ...plain } = target;
+    target = plain;
+    reference.hidden = true;
+    opts.onClearReference?.();
+    field.focus();
+  });
+  reference.append(quote, remove);
+  box.append(reference, field, actions);
   row.append(box);
   host.append(row);
   host.hidden = true;
@@ -135,6 +154,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   // ---- the draft ----------------------------------------------------------------------------
 
   let target: ComposerTarget | null = null;
+  let requestedReference: string | undefined;
   // KEYED BY THE WHOLE TARGET, NOT BY THE THREAD. A draft written at Level 3 answers one person's
   // turn; the same thread's Level 2 field answers everybody. Keying on the thread alone would
   // carry a half-typed branch reply up a level and send it to the wrong place.
@@ -373,11 +393,14 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       // reply boundary this thread has ever held (comments.ts:596), so a stale handle arrives as a
       // refusal in `opts.onRefusal`, never as a dangling reference in the record.
       const txn = buildReplyRich(
-        ed.doc, ed.agent, opts.alloc, target.thread, blocks, target.replyTo ?? undefined,
+        ed.doc, ed.agent, opts.alloc, target.thread, blocks, target.reference?.handle ?? target.replyTo ?? undefined,
       );
       ed.dispatchRoot(txn.ops);
       opts.onRefusal();
       drafts.delete(keyOf(target));
+      const { reference: _, ...plain } = target;
+      target = plain;
+      reference.hidden = true;
       reseed(undefined);
       field.focus();
       opts.onSent?.(sentTarget, before);
@@ -466,7 +489,10 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         // typing in whenever a peer's reply lands. Compared by KEY, not by object identity: every
         // repaint builds a fresh target object with the same fields.
         if (before !== null) drafts.set(before, { target: target!, doc: draft.doc });
-        target = next;
+        target = next === null ? null : { ...next,
+          ...(drafts.get(after!)?.target.reference === undefined ? {} : { reference: drafts.get(after!)!.target.reference! }),
+          ...(next.reference === undefined ? {} : { reference: next.reference }),
+        };
         host.hidden = target === null;
         menu.close();
         knownStale = true;
@@ -479,9 +505,15 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         // being answered, or the very first paint after a handle-only target was built. Keeping the
         // latest object rather than the one from the previous call is what keeps the placeholder
         // and the send in step without touching the field.
-        target = next;
+        // A restored draft keeps its quote across peer refreshes. Only a new Reply
+        // choice changes it; removing a quote never discards the typed text.
+        target = next === null ? null : next.reference?.handle !== requestedReference ? next
+          : { ...next, ...(target?.reference === undefined ? {} : { reference: target.reference }) };
       }
+      requestedReference = next?.reference?.handle;
       if (target === null) return;
+      reference.hidden = target.reference === undefined;
+      quote.textContent = target.reference === undefined ? "" : `${target.reference.author} · “${target.reference.text.replace(/\s+/gu, " ").slice(0, 160)}”`;
       // Board 22W-0: the composer names who you are answering, because the head is a person's
       // turn. At Level 2 there is no person to name and it says "Reply…" exactly as it always has.
       const label = target.answering === null ? "Reply…" : `Reply to ${target.answering}…`;

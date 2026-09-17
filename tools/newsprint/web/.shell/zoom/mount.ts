@@ -105,6 +105,7 @@ export interface ZoomPageOptions {
    * conversation has nothing to scroll.
    */
   readonly onReplySent?: (target: ComposerTarget) => void;
+  readonly onClearReference?: () => void;
 }
 
 export interface ZoomPage {
@@ -542,6 +543,7 @@ export const withZoomPage = (
           review.replied(target, before);
           opts.onReplySent?.(target);
         },
+        onClearReference: () => opts.onClearReference?.(),
         onShowDraft: (target) => opts.go(target.replyTo === null
           ? { kind: "conversation", handle: target.thread }
           : { kind: "turn", handle: target.replyTo }),

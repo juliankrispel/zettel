@@ -660,6 +660,10 @@ const replyCaptionDoc = (paras: readonly ReplyInputBlock[], alloc: Allocator): D
   ));
 };
 
+// All write doors share this representation: replyTo is a message reference, not a
+// nesting level. foldBranches places every reference chain in one flat branch and
+// retains the specific target as pointsAt. Do not rewrite the target to the root:
+// that would discard which message was answered (including structured questions).
 export const buildReplyRich = (
   doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly ReplyInputBlock[], replyTo?: string,
 ): Transaction => {

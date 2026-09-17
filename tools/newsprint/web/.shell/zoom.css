@@ -662,7 +662,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  */
 #zoom-conversation {
   box-sizing: border-box;
-  padding: 32px 56px 36px;
+  padding: 48px 0 0;
 }
 
 .zoom-convo-gone {
@@ -885,26 +885,17 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   color: var(--ink);
 }
 
-/*
- * 14px/22, NOT 13px/19.5 (Julian, 2026-09-09, after reading a real answer on this page).
- *
- * The board's turns are one or two sentences, and 13px is right for those. Agents write four
- * paragraphs and a bulleted list -- AGENTS.md rule 7 asks for depth in several turns, and rule 9
- * makes an agent's considered answer the ordinary content of this level. Measured on the live
- * page, the old dress was small AND wide at once: 13px across 508px is 73 characters a line, where
- * comfortable is 45-75 and the sweet spot is about 66. The two compounded.
- *
- * 14/22 at the same measure gives 68 characters and the leading long prose wants, without
- * narrowing the column or touching the passage header above it. A fifth of a step, not a redesign:
- * the alternative that reads best (14.5/23 at 480px, 62 characters) is a bigger departure from the
- * board and is worth living with this first.
- */
+/* Speech uses the Paper single-level thread scale. */
 .zoom-turn-body {
   grid-column: 2 / span 2;
   grid-row: 2;
   color: var(--ink);
-  font: 14px/22px var(--font-talk);
+  font: 17px/27px var(--font-talk);
 }
+
+.zoom-turn-body > :first-child,
+.zoom-turn-body > .zoom-turn-reference + * { margin-block-start: 0; }
+.zoom-turn-body > :last-child { margin-block-end: 0; }
 
 /* Quotes carry the same rule in a reply draft and in the sent turn. */
 :is(.zoom-composer-input, .zoom-turn-body) blockquote {
@@ -979,7 +970,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * child of it -- `renderConversation` replaces the body's children on every commit, and a draft
  * living in there would be destroyed by a peer's reply landing mid-keystroke (main.ts's own
  * comment at the split). Both sit inside `#zoom-conversation`, so the row inherits that element's
- * 32px 56px 36px padding for free and owns no horizontal inset of its own.
+ * reading measure; the foot supplies the shared 32px speaker inset.
  */
 .zoom-composer {
   display: flex;
@@ -1352,9 +1343,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * leave are what is being discussed and the way to answer it; `#zoom-passage` holds the first and
  * this holds the second. `z-index: 20` matches it too -- above the turns, below the top bar.
  *
- * The negative inline margin takes the band to the reading column's edges, so a turn scrolling
- * underneath disappears at a rule rather than at a ragged text edge. It is the mirror of the
- * header's own full-width ground.
+ * The band spans the reading measure; its composer lines up with the speech after the disc gutter.
  */
 #zoom-level-foot {
   position: sticky;
@@ -1365,8 +1354,8 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
    * put the band's rule hard against the last turn's own `Reply` -- seen on a real record at 1440
    * (2026-09-10), the line passing within two pixels of the word.
    */
-  margin: 18px -56px 0;
-  padding: 12px 56px 14px;
+  margin: 28px 0 0;
+  padding: 0 0 14px 32px;
   background: var(--paper);
   border-top: 1px solid var(--hairline);
 }
@@ -2437,11 +2426,11 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 
 /* A temporary chooser over the same paper; the conversation keeps its full measure. */
 .zoom-review-queue {
-  position: fixed; z-index: 130; box-sizing: border-box; width: min(420px, calc(100vw - 24px));
+  position: fixed; z-index: 130; box-sizing: border-box; width: min(360px, calc(100vw - 24px));
   display: flex; flex-direction: column; overflow: hidden;
-  border: 1px solid var(--hairline); border-radius: 6px;
-  background: var(--paper-chrome); color: var(--ink); font: 14px/22px var(--font-talk);
-  box-shadow: 0 6px 20px rgb(26 23 18 / 8%);
+  border: 1px solid var(--hairline); border-radius: 3px;
+  background: var(--paper-raised); color: var(--ink); font: 13px/20px var(--font-talk);
+  box-shadow: 0 6px 24px rgb(26 23 18 / 10%);
 }
 .zoom-review-queue[hidden], .zoom-review-navigation[hidden] { display: none; }
 :is(.zoom-review-queue, .zoom-review-navigation) button { cursor: pointer; font: inherit; }
@@ -2492,3 +2481,48 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-people form[hidden] { display: none; }
 .zoom-people input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; padding: 8px 0; }
 .zoom-people :is(input, button):focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }
+
+/* Single-level threads: references point within the reading, never to another branch. */
+.zoom-turn-reference, .zoom-composer-reference {
+  border: 0;
+  border-left: 2px solid var(--hairline);
+  padding: 0 0 0 12px;
+  color: var(--ink-soft);
+  font: 12.5px/20px var(--font-talk);
+  text-align: left;
+}
+.zoom-turn-reference {
+  display: block;
+  background: transparent;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.zoom-composer-reference { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.zoom-composer-reference[hidden] { display: none; }
+.zoom-composer-reference > span { flex: 1; overflow-wrap: anywhere; }
+.zoom-composer-reference > button {
+  border: 0; padding: 0; background: transparent; color: var(--action);
+  font: inherit; cursor: pointer;
+}
+.zoom-turn-reference:focus-visible, .zoom-composer-reference > button:focus-visible {
+  outline: 2px solid var(--action); outline-offset: 4px;
+}
+@keyframes zoom-reply-focus { from { background-color: color-mix(in srgb, var(--ink) 8%, transparent); } to { background-color: transparent; } }
+.zoom-turn[data-focused] { animation: zoom-reply-focus calc(var(--travel) * 6) var(--ease); }
+
+
+/* Paper: Single-level threads, the parent and replies share one 660px measure. */
+#zoom-conversation:has(.zoom-turn[data-head]) #zoom-back {
+  position: static; width: auto; justify-content: flex-start; padding: 0 0 28px 32px;
+}
+#zoom-conversation:has(.zoom-turn[data-head]) .zoom-back { padding: 0; }
+#zoom-conversation:has(.zoom-turn[data-head]) .zoom-back-key { display: none; }
+#zoom-conversation:has(.zoom-turn[data-head]) .zoom-back::after {
+  content: "Back to conversation"; color: var(--ink-soft); font: 12.5px/20px var(--font-talk);
+}
+#zoom-conversation:has(.zoom-turn[data-head]) #zoom-level-foot { border-top: 0; }
+.zoom-turn { grid-template-columns: 24px max-content 1fr; }
+.zoom-turn-body, .zoom-composer-input { font: 17px/27px var(--font-talk); }
+.zoom-composer-box { gap: 14px; border: 0; padding-block: 14px; }
+.zoom-composer-reference { margin-bottom: 0; }
+.zoom-composer-send { background: transparent; border-color: transparent; padding: 4px 0; }

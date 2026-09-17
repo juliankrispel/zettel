@@ -770,10 +770,10 @@ export const zettelTools = (
   },
   {
     name: "zettel_reply",
-    description: "Answer once on an existing thread. Omit replyTo for its main list; pass replyTo with the branch root to answer inside that branch. Returns reply, the new handle to use as attach on suggestions. Markdown; @mentions of seats present in the doc are linked.",
+    description: "Answer once on an existing thread. Omit replyTo for its main list; pass any reply in replyTo to join its flat branch. A reply to a branch member keeps a reference to that message, never creates another nested branch. Returns reply, the new handle to use as attach on suggestions. Markdown; @mentions of seats present in the doc are linked.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" }, replyTo: { type: "string", description: "reply handle in this thread; use the branch root for a staff answer" } },
+      properties: { record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" }, replyTo: { type: "string", description: "reply handle in this thread; any member joins the same flat branch and preserves the specific message answered" } },
       required: ["record", "handle", "markdown", "seat"],
     },
     call: async (args, ctx) => {

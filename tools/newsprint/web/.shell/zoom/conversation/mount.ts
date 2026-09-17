@@ -37,7 +37,7 @@ type Node = { readonly kind: "thread" | "turn"; readonly handle: string };
 export interface ConversationPage {
   /** Render the named thread's turns. Re-reads the doc fresh on every call. */
   show(handle: string): void;
-  /** Render the named TURN as the head, and the turns answering it beneath (Level 3). */
+  /** Open the named turn’s flat thread; deeper legacy handles resolve to its root. */
   showTurn(handle: string): void;
   hide(): void;
   /** The doc or the txn files changed under an already-open conversation: repaint it. */
@@ -78,7 +78,7 @@ export interface ConversationPage {
    * to this (through `ZoomPageOptions.onReplySent`).
    */
   scrollToLast(): void;
-  focusReply(handle: string): void;
+  focusReply(handle: string, highlight?: boolean): void;
 }
 
 export interface ConversationPageOptions {
@@ -169,7 +169,9 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     // that clause could not be turned red -- proven by mutation, 2026-09-10. A guard whose partner
     // hides it is exactly what this file's own `branch.ts` sibling was collapsed for.
     if (turn === null) { answering = null; return fallback; }
-    return { thread: thread.handle, replyTo: turn.handle, answering: displayFormOf(turn.author) };
+    const root = tree.rootOf(turn.handle)!;
+    return { thread: thread.handle, replyTo: root.handle, answering: displayFormOf(root.author),
+      ...(turn.handle === root.handle ? {} : { reference: { handle: turn.handle, author: turn.author, text: turn.text } }) };
   };
 
   const staffFor = (thread: Thread, doc: Doc, threads: readonly Thread[]) => {
@@ -278,8 +280,9 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       ...staffFor(thread, doc, threads),
       turns,
       self: opts.self,
-      replies: tree.countOf,
-      open: opts.open,
+      replies: () => 0,
+      reference: tree.referenceOf,
+      open: (handle) => focusReply(handle),
       answer: answerTurn,
       head: branchHead,
     }));
@@ -291,6 +294,13 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
    * one it is about to replace.
    */
   const answerTurn = (handle: string): void => {
+    if (node?.kind === "thread") {
+      answering = handle;
+      paint();
+      opts.open(handle);
+      opts.answered();
+      return;
+    }
     answering = handle;
     paint();
     opts.answered();
@@ -310,8 +320,8 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     times.refresh(opts.files());
     if (at.kind === "turn") {
       const thread = threadOfTurn(threads, at.handle);
-      const head = thread?.replies.find((r) => r.handle === at.handle);
-      if (thread === null || head === undefined || head.deleted) { clear(TURN_GONE); return; }
+      const head = thread == null ? null : conversationTree(thread).rootOf(at.handle);
+      if (thread === null || head == null || head.deleted) { clear(TURN_GONE); return; }
       paintTurn(thread, doc, head, threads);
       return;
     }
@@ -329,6 +339,26 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     opts.host.hidden = false;
     paint();
   };
+
+  const focusReply = (handle: string, highlight = true): void => departures.afterPaint(() => {
+    const turn = [...opts.host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
+      .find(el => el.dataset["handle"] === handle);
+    if (!turn) return;
+    const page = opts.host.ownerDocument;
+    const passage = page.getElementById("zoom-passage");
+    const inset = (passage && !passage.hidden ? passage.offsetHeight + 73 : 80)
+      + (page.querySelector<HTMLElement>(".zoom-review-navigation")?.offsetHeight ?? 0);
+    const previous = turn.previousElementSibling;
+    const context = highlight ? 0 : Math.min(previous?.previousElementSibling?.getBoundingClientRect().height ?? 0, 160) + 44;
+    turn.style.scrollMarginTop = `${inset + context}px`;
+    if (highlight) {
+      turn.dataset["focused"] = "";
+      turn.addEventListener("animationend", () => { delete turn.dataset["focused"]; }, { once: true });
+    }
+    turn.tabIndex = -1;
+    turn.focus({ preventScroll: true });
+    turn.scrollIntoView({ block: "start", behavior: opts.host.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  });
 
   return {
     show: (next) => enter({ kind: "thread", handle: next }),
@@ -365,19 +395,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     },
     trail: () => currentTrail,
     composerTarget: () => currentTarget,
-    focusReply: (handle) => departures.afterPaint(() => {
-      const turn = [...opts.host.querySelectorAll<HTMLElement>(".zoom-turn[data-handle]")]
-        .find(el => el.dataset["handle"] === handle);
-      if (!turn) return;
-      const page = opts.host.ownerDocument;
-      const passage = page.getElementById("zoom-passage");
-      const inset = (passage && !passage.hidden ? passage.offsetHeight + 73 : 80)
-        + (page.querySelector<HTMLElement>(".zoom-review-navigation")?.offsetHeight ?? 0);
-      turn.style.scrollMarginTop = `${inset}px`;
-      turn.tabIndex = -1;
-      turn.focus({ preventScroll: true });
-      turn.scrollIntoView({ block: "start", behavior: opts.host.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-    }),
+    focusReply,
     // A turn already in view must not be dragged down just because a reply landed.
     scrollToLast: () => departures.afterPaint(() => {
       const turns = opts.host.querySelectorAll<HTMLElement>(".zoom-turn");

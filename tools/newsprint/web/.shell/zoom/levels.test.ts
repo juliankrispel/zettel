@@ -348,7 +348,7 @@ test("a record hop leaves the real old level untouched and level pushes retain r
   const router = createLevelRouter({ win: window, render: (level) => painted.push(level),
     scrollTop: () => 321, scrollTo: (top) => scrolls.push(top) });
   router.go({ kind: "conversation", handle: "87.anVsaWFu" });
-  expect(window.history.state).toEqual({ record: "r", depth: 3 });
+  expect(window.history.state).toMatchObject({ record: "r", depth: 3 });
   const count = painted.length;
   window.history.replaceState({ record: "other", depth: 4 }, "", "/other/zoom/");
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -395,4 +395,15 @@ for (const [parent, child] of [
 test("unencodable text falls back to the document", () => {
   expect(hashFor({ kind: "staff", seat: "\uD800" })).toBe("#");
   expect(hashFor({ kind: "conversation", handle: "\uD800" })).toBe("#");
+});
+
+test("a direct thread link climbs to its conversation without leaving the record", () => {
+  history.replaceState(null, "", "/r/#t/child");
+  const paint = vi.fn(), scrollTo = vi.fn();
+  const router = createLevelRouter({ win: window, render: paint, scrollTop: () => 20, scrollTo });
+  routers.push(router);
+  router.up({ kind: "conversation", handle: "parent" });
+  expect(location.hash).toBe("#c/parent");
+  expect(router.current()).toEqual({ kind: "conversation", handle: "parent" });
+  expect(scrollTo).toHaveBeenCalledWith(0);
 });

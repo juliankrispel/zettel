@@ -803,3 +803,27 @@ test("a failed send keeps the draft and never acknowledges; success reports the 
   host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
   expect(onSent).toHaveBeenCalledWith(target, before);
 });
+
+test.each([false, true])("one branch draft survives quote changes and navigation; remove=%s", (remove) => {
+  const { composer, client, thread, turn, dispatch } = withReply();
+  client.replyMarkdown(thread, "Specific question", "test", Date.now(), [], turn);
+  const member = readThreads(client.doc).find(t => t.handle === thread)!.replies.at(-1)!;
+  const parent = { thread, replyTo: turn, answering: "julian" };
+  composer.setThread(parent);
+  composer.insertText("Keep this draft");
+  composer.setThread({ ...parent, reference: { handle: member.handle, author: member.author, text: member.text } });
+  expect(shownText()).toBe("Keep this draft");
+  composer.setThread(at(thread));
+  composer.setThread(parent);
+  composer.setThread(parent); // peer refresh after restoring
+  expect(shownText()).toBe("Keep this draft");
+  expect(host.querySelector(".zoom-composer-reference")?.textContent).toContain("Specific question");
+  if (remove) {
+    host.querySelector<HTMLButtonElement>('[aria-label="Remove reply reference"]')!.click();
+    composer.setThread(parent);
+    expect(host.querySelector<HTMLElement>(".zoom-composer-reference")!.hidden).toBe(true);
+  }
+  const sent = sendAndReadBack(composer, client, thread, dispatch);
+  expect(sent.text).toBe("Keep this draft");
+  expect(sent.inReplyTo?.value).toBe(remove ? turn : member.handle);
+});

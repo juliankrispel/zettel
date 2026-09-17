@@ -679,3 +679,21 @@ test("only unanswered mentions explain absence; reconnect, staffing, answers and
   page.refresh();
   expect(host.querySelector(".zoom-turn-absence")).toBeNull();
 });
+
+test("old deeper links open the root thread; replies quote a member without another door", () => {
+  const { client, page, host, thread, root } = branchedSetup();
+  const middle = readThreads(client.doc).find(t => t.handle === thread)!.replies.find(r => r.text === "the branch answer")!;
+  client.replyMarkdown(thread, "answering that message", "test", T0 + 4, [], middle.handle);
+  const last = readThreads(client.doc).find(t => t.handle === thread)!.replies.at(-1)!;
+  page.showTurn(last.handle);
+  expect(host.querySelector<HTMLElement>("[data-head]")?.dataset["handle"]).toBe(root);
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(3);
+  expect(host.querySelectorAll(".zoom-turn-replies")).toHaveLength(0);
+  expect(host.querySelector(".zoom-turn-reference")?.textContent).toContain("the branch answer");
+  const member = host.querySelector<HTMLElement>(`[data-handle="${middle.handle}"]`)!;
+  member.querySelector<HTMLButtonElement>(".zoom-turn-reply")!.click();
+  expect(page.composerTarget()).toEqual({ thread, replyTo: root, answering: "julian",
+    reference: { handle: middle.handle, author: "julian", text: middle.text } });
+  page.clearAnswering();
+  expect(page.composerTarget()).toEqual({ thread, replyTo: root, answering: "julian" });
+});

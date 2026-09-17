@@ -116,3 +116,19 @@ test("derives the parent level of a branch response", () => {
   expect(rows[1]!.level).toEqual({ kind: "turn", handle: f.first });
   expect(reviewReplies(f.me.doc, "stranger")).toEqual([]);
 });
+
+test("a flat thread offers one catch-up entry at its first unread reply", () => {
+  const f = fixture();
+  const third = f.post("Answer to the answer", f.second);
+  const { q, opened } = mount(f);
+  q.toggle();
+  expect(document.querySelectorAll(".zoom-review-preview")).toHaveLength(2);
+  const branch = document.querySelector<HTMLButtonElement>(`[data-reply="${f.second}"]`)!;
+  expect(branch.textContent).toContain("2 new replies");
+  branch.click();
+  expect(opened.at(-1)?.handle).toBe(f.second);
+  expect(opened.at(-1)?.level).toEqual({ kind: "turn", handle: f.first });
+  expect(document.querySelector(".zoom-review-boundary")?.textContent).toBe("New since your last visit");
+  expect(document.querySelector(`[data-handle="${third}"]`)).not.toBeNull();
+  expect(q.count()).toBe(3);
+});

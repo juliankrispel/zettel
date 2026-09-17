@@ -11,6 +11,26 @@ the shelf state sentences, the persistent toolbar) and the parts of
 dress law, the token registry, W9 (dismissible contract), the owed derivation
 (`unansweredFor`, mention-only as of cc/thread-exit's amendment), or any rule about writes.
 
+## Single-level threads — 2026-09-17 amendment
+
+The September 16 **Single-level threads** page in [Colophon quiet](https://app.paper.design/file/01M1H5JTKT3YEC5R8T89RARZ4D/3-0)
+supersedes the deeper branch navigation below. A conversation has top-level turns and one flat
+reply thread per turn. The parent becomes the head in the same reading column; members have
+no further reply-count doors. Reply on a member adds a removable reference above the same
+composer. Changing or removing that reference keeps the draft. Back and Escape return to the
+conversation and its remembered position.
+
+The shared `foldBranches` reading is authoritative for editor, CLI and MCP. `inReplyTo` names
+the exact message answered, not a nesting level: all descendants belong to its first-level
+branch. Keep those references, including in existing records; no transaction migration is needed.
+CLI `reply=<handle>` and MCP `replyTo` retain the specific reference while joining that flat branch.
+
+Conversations stays a closable popover. Each entry groups responses at the same reading level
+and opens its first unread reply, with preceding context and a **New since your last visit** divider.
+Choosing an entry never marks it read. Exact reply-reference navigation briefly highlights the
+referenced turn; catch-up navigation does not. Explicit read controls and successful-reply
+acknowledgements keep their existing private, per-response markers.
+
 ## 1. What Colophon is
 
 A tool for writing **and understanding**. A person writes a document; reads it; asks a
@@ -40,7 +60,7 @@ reader's eyes.
 | 0 | Document | the text, marks where understanding has accumulated, the top bar | 1ID-0, 1GZ-0 |
 | 1 | Passage | the passage in context, "edited", and the **heads** of its conversations (skipped when there is exactly one) | 1PH-0 |
 | 2 | Conversation | the passage as head, then turns, then the composer | 1PH-0, 1TF-0, 1VN-0, 1YZ-0 |
-| 3+ | Branch | the turn being answered as head, then its replies | 22W-0 |
+| 3 | Flat thread | the parent turn as head, then all replies, with references within the thread | Single-level threads |
 
 The crumb in the top bar grows by one segment per level and ends in the current node. Escape
 climbs exactly one level and restores the scroll position of the level it returns to.
@@ -148,7 +168,7 @@ carried it.** Accepting or rejecting a suggestion attached to a turn that names 
 on you" for that turn, with no word typed. `unansweredFor` treats the decision as the decider's
 answer to that reply.
 
-## 6. Level 3+ — a branch (22W-0)
+## 6. Level 3 — a flat thread
 
 Zoom into a reply summary and the turn being answered becomes the head of the page, in full,
 with its date spelled out and the edit it made shown as the diff. One rule ("3 replies ·

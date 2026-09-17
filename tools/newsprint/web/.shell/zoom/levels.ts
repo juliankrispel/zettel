@@ -98,7 +98,7 @@ export interface LevelRouter {
    * transient open cannot walk the reader out of the record and into whatever they were reading
    * before it.
    */
-  up(): boolean;
+  up(parent?: Level): boolean;
   /**
    * Re-apply the offset this level was last left at, if there is one.
    *
@@ -212,15 +212,22 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
       if (opts.suspended?.()) return;
       if (hashFor(next) === hashFor(level)) return;
       offsets.set(keyOf(level), opts.scrollTop());
-      win.history.pushState(win.history.state, "", hashFor(next));
+      win.history.pushState({ ...win.history.state, zoomFrom: keyOf(level) }, "", hashFor(next));
       paint(next);
       opts.scrollTo(0);
       if (next.kind === "document") restore();
     },
-    up: () => {
+    up: (parent) => {
       if (opts.suspended?.()) return false;
       if (level.kind === "document") return false;
       offsets.set(keyOf(level), opts.scrollTop());
+      // A direct thread link or popover jump may not have visited its conversation.
+      if (parent !== undefined && win.history.state?.zoomFrom !== keyOf(parent)) {
+        win.history.replaceState(win.history.state, "", hashFor(parent));
+        paint(parent);
+        opts.scrollTo(offsets.get(keyOf(parent)) ?? 0);
+        return true;
+      }
       win.history.back();
       // The paint and the scroll restore happen in `onPopState`; `back()` is asynchronous, so
       // doing either here would be undone by the popstate that follows.

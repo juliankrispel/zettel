@@ -9,7 +9,7 @@ import {
   Client, classifyRecord, loadDoc, manifestOf, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
   PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
-import { mentionedSeats, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
+import { foldBranches, mentionedSeats, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
@@ -3344,4 +3344,27 @@ test("two clear records born by one seat share to independent bindings and mailb
     assert.notEqual(ids[0], ids[1]);
     assert.equal(listBindings(syncRoot).length, 2);
   } finally { await relay.stop(); }
+});
+
+for (const signed of [false, true]) test(`MCP replies to members stay in one flat branch (${signed ? "signed" : "unsigned"})`, async () => {
+  const held = tmp("flat-thread-");
+  const record = "flat";
+  const setup = signed ? signedRecord(held, tmp("flat-thread-keys-"), record, "julian") : null;
+  const tools = setup?.tools ?? zettelTools(custodyHandlers(held));
+  const ctx = setup?.ctx ?? ctxOver(held);
+  if (!signed) await toolNamed(tools, "zettel_create_record").call({ name: record, seat: "julian" }, ctx);
+  else await toolNamed(tools, "zettel_grant").call({ record, seat: "julian", grantee: "cc/bot" }, ctx);
+  const dir = join(held, `${record}.zettel`);
+  await toolNamed(tools, "zettel_append").call({ record, seat: "julian", markdown: "A passage" }, ctx);
+  const stored = readDir(dir);
+  const block = bodyReadings(loadDoc(stored.baseJson, stored.txns))[0]!.handle;
+  const { thread } = JSON.parse(await toolNamed(tools, "zettel_comment").call({ record, seat: "julian", handle: block, text: "Opening question" }, ctx));
+  const reading = () => { const s = readDir(dir); return readThreads(loadDoc(s.baseJson, s.txns)).find(t => t.handle === thread)!; };
+  const root = reading().replies[0]!.handle;
+  const { reply: middle } = JSON.parse(await toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", handle: thread, replyTo: root, markdown: "First answer" }, ctx));
+  const { reply: last } = JSON.parse(await toolNamed(tools, "zettel_reply").call({ record, seat: "cc/bot", handle: `reply=${middle}`, markdown: "Answer to that answer" }, ctx));
+  const branches = foldBranches(reading());
+  assert.equal(branches.length, 1);
+  assert.equal(branches[0]!.rootHandle, root);
+  assert.deepEqual(branches[0]!.turns.map(t => [t.reply.handle, t.pointsAt]), [[middle, null], [last, middle]]);
 });

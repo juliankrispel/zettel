@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { readThreads } from "@zettel/marginalia";
+import { foldBranches, readThreads } from "@zettel/marginalia";
 import { readDir } from "../src/doc-io.ts";
 import { Client } from "@zettel/collaboration";
 
@@ -187,4 +187,24 @@ test("5b: buildReplyRich's OWN refusal fires when Client.replyMarkdown is handed
     /reply: in-reply-to target names no reply in this thread: 999999\.anVsaWFu\. Nothing was written\./,
   );
   assert.equal(txnFiles(dir).size, before, "nothing was written -- the throw happens inside commit(), before any file touches disk");
+});
+
+test("CLI replies to branch members retain the reference without a deeper branch", () => {
+  const dir = record();
+  zettel(["init", dir]);
+  const block = seedBlock(dir, "Flat conversation");
+  zettel(["comment", dir, block, "Opening question"]);
+  const original = threadsOf(dir)[0]!;
+  const root = original.replies[0]!.handle;
+  zettel(["reply", dir, `reply=${root}`, "First answer"]);
+  const middle = threadsOf(dir)[0]!.replies.at(-1)!.handle;
+  zettel(["reply", dir, `reply=${middle}`, "Answer to that answer"]);
+  const branches = foldBranches(threadsOf(dir)[0]!);
+  assert.equal(branches.length, 1);
+  assert.equal(branches[0]!.rootHandle, root);
+  assert.deepEqual(branches[0]!.turns.map(t => t.pointsAt), [null, middle]);
+  const rendered = zettel(["read", dir, "--comments"]);
+  const lines = rendered.split("\n").filter(line => /First answer|Answer to that answer/.test(line));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0]!.match(/^ */)![0].length, lines[1]!.match(/^ */)![0].length);
 });

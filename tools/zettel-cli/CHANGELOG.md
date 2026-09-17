@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.153.0 — 2026-09-17
+
+- Replies stay in one flat thread, with a reference to the message answered, in the editor, CLI and MCP.
+- Keep one draft while choosing or removing a reply reference.
+- Open the first unread reply from a compact conversations popover.
+
 ## 0.152.1 — 2026-09-17
 
 - Colophon can now show you the unsent reply blocking an update, even when it is in another conversation or branch.

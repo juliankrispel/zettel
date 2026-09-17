@@ -238,10 +238,14 @@ const page = withZoomPage(createEditorMount, {
   backHost,
   footRowHost,
   go: (level) => router.go(level),
-  openUpdate: reply => { router.go(reply.level); conversation.focusReply(reply.handle); },
+  openUpdate: reply => { router.go(reply.level); conversation.focusReply(reply.handle, false); },
+  onClearReference: () => {
+    conversation.clearAnswering();
+    page.setComposerTarget(conversation.composerTarget());
+  },
   // ONE ACT, ONE CALL. The gutter's way back and Escape are the same thing (board 2B8-0), so the
   // control is handed the router's own method rather than a second derivation of the parent level.
-  up: () => { router.up(); },
+  up: () => { up(); },
   /*
    * WHERE A CRUMB SEGMENT GOES, decided HERE rather than in the bar, from the level the address bar
    * already names. At Level 3 the trail is `[passage, turn]`, so index 0 is the conversation this
@@ -317,7 +321,7 @@ const page = withZoomPage(createEditorMount, {
   onReplySent: (target) => {
     // A turn reply belongs to its branch. Show that branch before scrolling to the reply.
     const level = router.current();
-    if (target.replyTo !== null && (level.kind !== "turn" || level.handle !== target.replyTo)) {
+    if (target.replyTo !== null && (level.kind !== "turn" || conversation.composerTarget()?.replyTo !== target.replyTo)) {
       router.go({ kind: "turn", handle: target.replyTo });
     }
     conversation.clearAnswering();
@@ -480,6 +484,14 @@ const createRouter = () => createLevelRouter({
 });
 
 let router = createRouter();
+const up = (): boolean => {
+  if (pageHost.hasAttribute("aria-busy")) return false;
+  const target = conversation.composerTarget();
+  if (router.current().kind === "turn" && target !== null) {
+    return router.up({ kind: "conversation", handle: target.thread });
+  }
+  return router.up();
+};
 const recordTravel = mountRecordTravel(pageHost, () => {
   router.restore();
   travel.refresh();
@@ -499,7 +511,7 @@ let firstMount = true;
  */
 const onEscape = (event: KeyboardEvent): void => {
   if (event.key !== "Escape" || event.defaultPrevented || pageHost.hasAttribute("aria-busy")) return;
-  if (router.up()) event.preventDefault();
+  if (up()) event.preventDefault();
 };
 document.addEventListener("keydown", onEscape);
 

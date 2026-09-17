@@ -3,7 +3,7 @@ import { mentionsIn, readThreads, unansweredFor } from "@zettel/marginalia";
 import { conversationTree } from "./conversation/branch.ts";
 import { createTimeLookup, shortTime } from "./conversation/times.ts";
 import type { ComposerTarget } from "./conversation/composer.ts";
-import type { Level } from "./levels.ts";
+import { hashFor, type Level } from "./levels.ts";
 
 export interface ReviewReply {
   readonly handle: string;
@@ -27,7 +27,7 @@ export const reviewReplies = (doc: Doc, seat: string, timeOf: (handle: string) =
     for (const r of replies) for (const child of tree.childrenOf(r.handle)) parent.set(child.handle, r.handle);
     return replies.flatMap((r, i): ReviewReply[] => r.author === seat ? [] : [{
       handle: r.handle, thread: thread.handle, author: r.author, text: r.text,
-      context: thread.anchorText || "Conversation on this record",
+      context: (parent.has(r.handle) ? tree.turnOf(parent.get(r.handle)!)?.text : thread.anchorText) || "Conversation on this record",
       level: parent.has(r.handle) ? { kind: "turn", handle: parent.get(r.handle)! } : { kind: "conversation", handle: thread.handle },
       historical: i < lastOwn, time: timeOf(r.handle),
     }]);
@@ -70,7 +70,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   const navigation = make("nav", "zoom-review-navigation");
   navigation.setAttribute("aria-label", "Review updates"); navigation.hidden = true;
   page.getElementById("zoom-passage")?.before(navigation);
-  const boundary = make("div", "zoom-review-boundary", "Since your last visit");
+  const boundary = make("div", "zoom-review-boundary", "New since your last visit");
   const times = createTimeLookup();
   let scope = "", recordDoc: Doc | null = null;
   let items: ReviewReply[] = [], order: string[] = [], awaiting: string[] = [];
@@ -152,6 +152,15 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     else if (boundary.nextElementSibling !== first) first.before(boundary);
     renderNavigation();
   };
+  const groupsOf = (rows: readonly ReviewReply[]) => {
+    const groups = new Map<string, ReviewReply[]>();
+    for (const row of rows) {
+      const key = hashFor(row.level);
+      const group = groups.get(key);
+      if (group) group.push(row); else groups.set(key, [row]);
+    }
+    return [...groups.values()];
+  };
   const render = () => {
     if (panel.hidden) return;
     const scroll = panel.querySelector(".zoom-review-previews")?.scrollTop ?? 0;
@@ -172,19 +181,21 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
       empty.append(make("h3", "", filter === "unread" ? "You’re caught up." : "No responses here."),
         make("p", "", "Your conversations remain available under All.")); previews.append(empty);
     }
-    for (const row of rows) {
-      const b = button("", () => { order = rows.map(i => i.handle); visit(row.handle); }, "zoom-review-preview");
+    const groups = groupsOf(rows);
+    for (const group of groups) {
+      const row = group[0]!;
+      const b = button("", () => { order = groups.map(group => group[0]!.handle); visit(row.handle); }, "zoom-review-preview");
       b.dataset["reply"] = row.handle; b.dataset["reviewAction"] = row.handle;
       const indicator = make("span", "zoom-review-indicator");
       if (!read.has(row.handle)) { indicator.dataset["unread"] = ""; indicator.setAttribute("aria-label", "Unread"); }
       const copy = make("span", "zoom-review-copy"), meta = make("span", "zoom-review-meta");
       meta.append(make("span", "zoom-review-context", flatten(row.context, 75)), make("span", "zoom-review-time", shortTime(row.time)));
-      copy.append(meta, make("span", "zoom-review-excerpt", flatten(row.text, 110)), make("span", "zoom-review-author", row.author));
+      copy.append(meta, make("span", "zoom-review-excerpt", flatten(row.text, 110)), make("span", "zoom-review-author", `${row.author} · ${group.length} ${filter === "unread" ? "new " : ""}${group.length === 1 ? "reply" : "replies"}`));
       b.append(indicator, copy); previews.append(b);
     }
     const foot = make("div", "zoom-review-footer");
     foot.append(make("small", "", storageFailed ? "Read markers last for this session." : "On this page"));
-    const review = button("Review updates →", () => { const next = unread(); order = next.map(i => i.handle); if (next[0]) visit(next[0].handle); });
+    const review = button("Review updates →", () => { const next = groupsOf(unread()).map(group => group[0]!); order = next.map(i => i.handle); if (next[0]) visit(next[0].handle); });
     review.disabled = unread().length === 0; foot.append(review);
     panel.replaceChildren(heading, filters, previews, foot);
     previews.scrollTop = scroll;

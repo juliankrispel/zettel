@@ -16,7 +16,7 @@
 import { replyPlacement, type AgentWorkClaim } from "../../../agent-work.ts";
 import { renderSuggestionGroup, type AttachedSuggestion } from "./decision.ts";
 import { replyImageError } from "../../../reply-image.ts";
-import { blocksToHtml } from "@zettel/marginalia";
+import { type Reply, blocksToHtml } from "@zettel/marginalia";
 import { discKindFor } from "../topbar.ts";
 import { replyCountLabel } from "./branch.ts";
 import { clockTime, shortTime } from "./times.ts";
@@ -44,27 +44,12 @@ export interface ConversationModel {
   readonly staffSeat?: (seat: string) => void;
   readonly working?: readonly AgentWorkClaim[];
   readonly self: string;
-  /**
-   * How many turns THIS turn's own door opens onto. Required rather than optional at either
-   * level, because a reply at Level 3 can have replies of its own -- board 22W-0's "depth is
-   * unbounded and uniform" is a rule about this function being asked the same question at every
-   * level, not about a second component.
-   */
+  /** Flat branch size on the main list; zero inside a branch. */
   readonly replies: (handle: string) => number;
+  readonly reference?: (handle: string) => Reply | null;
   /** Zoom into a turn. Called with the handle the door names. */
   readonly open: (handle: string) => void;
-  /**
-   * ANSWER THIS TURN -- the gesture that MAKES a branch (board 2B8-0).
-   *
-   * The record has held branch replies since 0.93.0 and `branch.ts` has read them since; the page
-   * could go DOWN into one ("N replies ›") and could not make one. This is the missing half: it
-   * points the composer at that turn, so the next thing sent is a member of its branch rather than
-   * another top-level turn.
-   *
-   * `null` at the HEAD of a branch, and only there: the composer is already answering that turn,
-   * so a control offering to do what the field beneath it is already doing would be a second name
-   * for the same state. Same reasoning as the head's missing "N replies ›" door.
-   */
+  /** Open a top-level thread, or quote a member into its existing composer. */
   readonly answer: ((handle: string) => void) | null;
   /** Level 3's head, or null at Level 2 where the passage header is the head instead. */
   readonly head: BranchHead | null;
@@ -181,6 +166,15 @@ const buildTurn = (
       // Mentions, like author labels, identify the whole seat.
       chip.textContent = `@${chip.title}`;
     }
+  }
+  const reference = model.reference?.(reply.handle);
+  if (reference) {
+    const link = doc.createElement("button");
+    link.type = "button";
+    link.className = "zoom-turn-reference";
+    link.textContent = `${displayFormOf(reference.author)} · ${reference.deleted ? "retracted" : reference.text.replace(/\s+/gu, " ").slice(0, 120)}`;
+    link.onclick = () => model.open(reference.handle);
+    body.prepend(link);
   }
   article.append(body);
 
