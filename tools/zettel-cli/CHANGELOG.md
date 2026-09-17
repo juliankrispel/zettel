@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.155.0 — 2026-09-17
+
+- Agents can insert formatted content before or after a block with `zettel_append`.
+- Suggestions refuse Markdown that would appear as raw formatting characters in your text.
+- MCP reports unsupported arguments instead of silently ignoring them.
+
 ## 0.154.0 — 2026-09-17
 
 - Click the avatars to see People, copy invitations, or revoke access without leaving your document.

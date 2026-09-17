@@ -55,6 +55,7 @@ test("an id present but neither string nor number is a -32600 error, not a swall
 test("tools/list carries each tool's schema; tools/call runs one; a tool's refusal is isError, not a crash", async () => {
   const listed = await result(await handleMcp([echo, grumpy], rpc("tools/list"), ctx));
   assert.deepEqual((listed["tools"] as { name: string }[]).map((t) => t.name), ["echo", "grumpy"]);
+  assert.equal((listed["tools"] as { inputSchema: { additionalProperties: boolean } }[])[0]!.inputSchema.additionalProperties, false);
 
   const ran = await result(await handleMcp([echo], rpc("tools/call", { name: "echo", arguments: { say: "hi" } }), ctx));
   assert.deepEqual(ran["content"], [{ type: "text", text: "hi" }]);
@@ -63,6 +64,17 @@ test("tools/list carries each tool's schema; tools/call runs one; a tool's refus
   const refused = await result(await handleMcp([grumpy], rpc("tools/call", { name: "grumpy", arguments: {} }), ctx));
   assert.equal(refused["isError"], true);
   assert.match((refused["content"] as { text: string }[])[0]!.text, /no, and here is why/);
+});
+
+test("unsupported arguments refuse before the tool can write", async () => {
+  let calls = 0;
+  const tool = { ...echo, call: async () => { calls++; return "landed"; } };
+  for (const args of [{ say: "hi", before: "a-block" }, ["hi"], "hi"]) {
+    const refused = await result(await handleMcp([tool], rpc("tools/call", { name: "echo", arguments: args }), ctx));
+    assert.equal(refused["isError"], true);
+    assert.match(JSON.stringify(refused), /argument/i);
+  }
+  assert.equal(calls, 0);
 });
 
 test("parse errors, unknown methods and unknown tools answer as JSON-RPC errors", async () => {

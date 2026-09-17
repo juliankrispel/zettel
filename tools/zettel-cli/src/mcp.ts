@@ -67,7 +67,9 @@ export const handleMcp = async (
   if (method === "ping") return resultOf(id, {});
   if (method === "tools/list") {
     return resultOf(id, {
-      tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+      tools: tools.map(({ name, description, inputSchema }) => ({
+        name, description, inputSchema: { ...inputSchema, additionalProperties: false },
+      })),
     });
   }
   if (method === "tools/call") {
@@ -78,6 +80,13 @@ export const handleMcp = async (
     // A TOOL'S REFUSAL IS A RESULT, NOT A PROTOCOL ERROR (MCP's own distinction): the model
     // reading isError can act on the sentence; a JSON-RPC error would read as a broken server.
     try {
+      if (typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be an object. Nothing was written.");
+      const properties = tool.inputSchema["properties"] as Record<string, unknown> | undefined;
+      const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties ?? {}, key));
+      if (unknown.length > 0) throw new Error(
+        `${tool.name}: unsupported arguments: ${unknown.join(", ")}. ` +
+        `Supported arguments: ${Object.keys(properties ?? {}).join(", ") || "none"}. Nothing was written.`,
+      );
       const text = await tool.call(args, ctx);
       return resultOf(id, { content: [{ type: "text", text }], isError: false });
     } catch (err) {
