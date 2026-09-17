@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 — 2026-09-17
+
+- Click the avatars to open People without leaving your document.
+- Hire an agent from the @ menu or connect a session you already use.
+- Agents can insert headings, lists and formatted text above or below a passage.
+- Copies of the same record are labelled on your shelf.
+- Exports refuse locations that would add a second copy to your shelf.
+
 ## 0.8.0 — 2026-09-17
 
 - Keep replies in a single thread.
