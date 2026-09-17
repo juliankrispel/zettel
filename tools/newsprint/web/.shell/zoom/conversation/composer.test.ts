@@ -622,6 +622,9 @@ test("rename refuses current and hidden reply drafts before a page reload", () =
   expect(mayLeave()).toBe(false);
   composer.setThread(null);
   expect(mayLeave()).toBe(false);
+  expect(window.dispatchEvent(new CustomEvent("colophon:prepare-rename", { cancelable: true, detail: { preserveDrafts: true } }))).toBe(true);
+  composer.setThread(at(thread));
+  expect(shownText()).toBe("Keep this unsent reply");
 });
 
 test("the updater identifies a hidden branch draft and Show reply restores it without losing other drafts", () => {

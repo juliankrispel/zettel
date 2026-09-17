@@ -145,7 +145,7 @@ pub fn move_folder(source: &Path, dest: &Path, expected: (u64, u64)) -> Result<(
 }
 
 /// Sync is keyed by identity, but its existing binding also carries a local directory. Prepare
-/// that mutable config before moving anything, then publish it while the host is stopped. If
+/// that mutable config before moving anything, then publish it while the host holds this record’s writers. If
 /// publication fails, put the folder back; callers must not restart over an unrolled-back move.
 pub fn move_held(cfg: &Config, preview: &Preview, dest: &Path, expected: (u64, u64)) -> Result<()> {
     use std::io::Write;
@@ -184,35 +184,33 @@ pub fn move_held(cfg: &Config, preview: &Preview, dest: &Path, expected: (u64, u
     result
 }
 
-pub fn warning(preview: &Preview) -> String {
-    format!("{} record{} link to `{}`. Those links and old addresses will break; existing prose cannot be repaired.\n\nThe app will briefly restart its host; staff sessions will stop. A stored seat for the old path expires, and your global seat will be used. Reading positions will follow the new name.",
-        preview.linking_records, if preview.linking_records == 1 { "" } else { "s" }, preview.name)
+#[derive(Deserialize)]
+struct MoveToken { token: String }
+
+async fn move_request(host: &Host, body: serde_json::Value) -> Result<serde_json::Value> {
+    let response = client().post(host.origin.join("/.well-known/zettel/record-move").map_err(|e| e.to_string())?)
+        .json(&body).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?;
+    let status = response.status();
+    let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() { return Err(value["error"].as_str().unwrap_or("The host could not prepare Rename.").into()); }
+    Ok(value)
 }
 
-pub fn sheet(preview: &Preview) -> Result<Option<String>> {
-    use objc2::{MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::{NSAlert, NSTextField};
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-    let mtm = MainThreadMarker::new().ok_or("rename sheet requires main thread")?;
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str("Rename Current Record"));
-    alert.setInformativeText(&NSString::from_str(&warning(preview)));
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    alert.addButtonWithTitle(&NSString::from_str("Rename"));
-    let input = NSTextField::initWithFrame(
-        NSTextField::alloc(mtm),
-        NSRect::new(NSPoint::new(0., 0.), NSSize::new(380., 28.)),
-    );
-    input.setStringValue(&NSString::from_str(
-        preview
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("folder name is not UTF-8")?,
-    ));
-    alert.setAccessoryView(Some(&input));
-    alert.window().setInitialFirstResponder(Some(&input));
-    Ok((alert.runModal() == 1001).then(|| input.stringValue().to_string()))
+/// Returns only after the host has reconciled the folder, including a refused native move.
+pub async fn move_live(cfg: &Config, host: &Host, preview: &Preview, dest: &Path, expected: (u64, u64)) -> Result<()> {
+    let prepared = move_request(host, serde_json::json!({ "action": "prepare", "source": preview.path,
+        "destination": dest, "recordId": preview.record_id })).await?;
+    let token: MoveToken = serde_json::from_value(prepared).map_err(|e| e.to_string())?;
+    let moved = move_held(cfg, preview, dest, expected);
+    if moved.is_err() && stamp(&preview.path).ok() != Some(expected) {
+        return moved; // A failed rollback must keep the host's writers held.
+    }
+    let finish = serde_json::json!({ "action": "finish", "token": token.token });
+    // Finish is idempotent: a lost response must not strand a successfully moved folder.
+    if move_request(host, finish.clone()).await.is_err() {
+        move_request(host, finish).await.map_err(|e| format!("Rename could not reconnect the record. Reopen Colophon: {e}"))?;
+    }
+    moved
 }
 
 pub fn renamed_url(host: &Host, row: &Row, old: &Url) -> Result<Url> {

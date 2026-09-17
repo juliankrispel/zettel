@@ -1,3 +1,4 @@
+import { recordMove } from "./record-move.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -103,6 +104,7 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * is what every caller with nowhere to write anything down wants.
    */
   readonly onStopRequested?: () => void;
+  readonly pauseRecordMove?: (path: string) => Promise<(path: string) => void>;
   /**
    * The host's private custody directory (spec §3). Present, every `*.zettel` under it joins the
    * shelf beside the configured roots — same scan, same record machinery, one lifecycle. It is
@@ -644,6 +646,22 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return made;
   };
 
+  // A short write barrier closes the gap between the native move and path reconciliation.
+  // ponytail: holds all HTTP writes briefly; scope per record if unrelated typing makes refusals frequent.
+  // Existing SSE streams keep running; the native process is still the only folder mover.
+  const activePosts = new Set<IncomingMessage>();
+  const moves = recordMove({
+    lookup: (path) => {
+      const doc = refreshed().docs.find(doc => doc.path === path);
+      if (!doc || custodyOf(path) !== "held") throw new Error("Rename is for app-held records.");
+      return { record: recordFor(path), recordId: opts.recordIdOf?.(path) ?? null };
+    },
+    pauseRuntime: opts.pauseRecordMove ?? (async () => () => {}),
+    rekey: (source, destination, record) => {
+      records.delete(source); records.set(destination, record); refreshed();
+    },
+  });
+
   // UI readers can leave archives dormant. Keep their identities in the index for links, but
   // only replay their histories when somebody opens Archived or includes them in a search.
   const sweepDocs = (shelf: Shelf, url: URL) => {
@@ -775,6 +793,29 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // letting it fall through to "no document named" says which rule it broke.
     if (pathname.split("/").some((s) => s === "..")) {
       return sendJson(res, 400, JSON.stringify({ error: "a document name cannot contain '..'" }));
+    }
+
+    if (pathname === `${WELL_KNOWN}/record-move`) {
+      if (req.method !== "POST") return sendJson(res, 405, JSON.stringify({ error: "record-move requires POST" }));
+      void readBody(req, 65536).then(async body => {
+        const data = JSON.parse(body);
+        if (data?.action === "finish") return moves.finish(data.token);
+        if (data?.action !== "prepare") throw new Error("Choose prepare or finish.");
+        if (activePosts.size > 0) throw new Error("An edit or agent request is still finishing. Try Rename again in a moment.");
+        return moves.prepare(data.source, data.destination, data.recordId);
+      }).then(result => sendJson(res, 200, JSON.stringify(result)),
+        error => sendJson(res, 409, JSON.stringify({ error: error.message }))).catch(() => {});
+      return;
+    }
+    if (req.method !== "GET" && req.method !== "HEAD" && pathname !== STOP) {
+      if (moves.busy()) return sendJson(res, 503, JSON.stringify({ error: "A record is being renamed. Try again in a moment." }));
+      activePosts.add(req);
+      const end = res.end;
+      res.end = function (this: ServerResponse, ...args: unknown[]) {
+        activePosts.delete(req);
+        return Reflect.apply(end, this, args);
+      } as typeof res.end;
+      req.once("aborted", () => { if (!req.complete) activePosts.delete(req); });
     }
 
     // STOPPING, OVER HTTP, BECAUSE THE ALTERNATIVE IS A SIGNAL.
@@ -1040,6 +1081,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         },
       };
       void readBody(req, 4 * 1024 * 1024).then(async (body) => {
+        try {
+          const call = JSON.parse(body);
+          if (call?.method === "tools/call" && call.params?.name === "zettel_wait") activePosts.delete(req);
+        } catch { /* The MCP handler supplies the protocol error. */ }
         const reply = await mcp(body, ctxNow);
         if (reply.body === null) { res.writeHead(reply.status); return void res.end(); }
         sendJson(res, reply.status, reply.body);
@@ -1458,6 +1503,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return sendJson(res, 409, JSON.stringify({ error: refusalFor(hit.found) }));
     }
     const doc = hit.found.doc;
+    if (moves.holds(doc.path)) return sendJson(res, 503, JSON.stringify({ error: "This record is being renamed. Try again in a moment." }));
     const legacy = hit.rest.startsWith("/legacy/")
       || (hit.rest === "/legacy" && pathname.endsWith("/"));
     // THE READING PAGE IS A PAGE PREFIX, STRIPPED LIKE `/legacy`, AND FOR THE SAME REASON.

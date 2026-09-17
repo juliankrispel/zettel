@@ -11,7 +11,7 @@
 // is the app and has to be — moving a directory is a native act, and the desktop process is the
 // trusted door (board row 130) — but that argument is about who PERFORMS the move, never about
 // where you press. So the control joins the record's other act, and the page only ever ASKS: the
-// native sheet still confirms, and the page never supplies the new name.
+// in-app dialog collects the name; the native door validates and moves the folder.
 //
 // ESCAPE IS BORROWED, NOT TAKEN. This page has a two-party Escape handshake — `main.ts`'s level
 // router and `select.ts`'s float both bail on `defaultPrevented` — and a third listener that
@@ -26,7 +26,7 @@ export interface RecordMenuOptions {
   /** Put the open record away, or take it back. The menu never learns the claim's shape. */
   readonly setArchived: (archived: boolean) => void;
   /**
-   * Ask the desktop app to open its rename sheet, or `null` where there is no app to ask.
+   * Open the in-app rename dialog, or `null` where there is no app to ask.
    *
    * NULL IS A STATE, NOT AN ABSENCE TO PAPER OVER. In a browser there is no native door and no
    * honest way to move a folder, so the act says so rather than disappearing — a key that is

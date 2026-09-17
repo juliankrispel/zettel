@@ -23,8 +23,6 @@ export const uploadFile = async (base: string, file: File): Promise<FileProps> =
 /** One picker for every mounted record or draft. Uses the editor's commit and undo loop. */
 export const installFileIngest = (host: HTMLElement, editor: Editor, alloc: Allocator, menuFeatures?: SurfaceFeatures): (() => void) => {
   const doc = host.ownerDocument;
-  const recordUrl = doc.location.pathname;
-  const base = `${doc.location.origin}${recordUrl.replace(/\/+$/, "")}`;
   const controls = doc.createElement("div");
   controls.className = "file-upload-controls";
   const button = doc.createElement("button");
@@ -77,6 +75,8 @@ export const installFileIngest = (host: HTMLElement, editor: Editor, alloc: Allo
   const beforeDeparture = (event: Event): void => { if (pending > 0) event.preventDefault(); };
   doc.defaultView?.addEventListener("colophon:prepare-rename", beforeDeparture);
   const addFiles = (files: readonly File[], initialAnchor: string | undefined): Promise<void> => {
+    const recordUrl = doc.location.pathname;
+    const base = `${doc.location.origin}${recordUrl.replace(/\/+$/, "")}`;
     pending++;
     queue = queue.then(async () => {
       let after = initialAnchor;

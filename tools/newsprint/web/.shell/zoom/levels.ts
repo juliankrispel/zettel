@@ -172,7 +172,7 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
   const restoration = win.history.scrollRestoration;
   win.history.scrollRestoration = "manual";
   const offsets = createOffsetStore(win);
-  const recordPath = win.location.pathname;
+  let recordPath = win.location.pathname;
   // The record AND the level. `hashFor` alone would leave every record's document level sharing
   // the bare `#`, which is the half of the defect that survives a page load.
   const keyOf = (of: Level): string => `${recordPath} ${hashFor(of)}`;
@@ -199,9 +199,10 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     restore();
   };
 
-  // Rename reloads the reading page. Save through the router that owns the normalized level
-  // key, before the native receipt migrates it; raw location.hash is not always that key.
+  // Save level offsets before the native receipt moves their storage keys.
   const saveForRename = (): void => { offsets.set(keyOf(level), opts.scrollTop()); };
+  const renamed = (event: Event) => { recordPath = new URL((event as CustomEvent<{ url: string }>).detail.url, win.location.href).pathname; };
+  win.addEventListener("colophon:renamed", renamed);
   win.addEventListener("colophon:prepare-rename", saveForRename);
   win.addEventListener("popstate", onPopState);
   paint(level);
@@ -236,6 +237,7 @@ export const createLevelRouter = (opts: LevelRouterOptions): LevelRouter => {
     restore,
     destroy: () => {
       offsets.set(keyOf(level), opts.scrollTop());
+      win.removeEventListener("colophon:renamed", renamed);
       win.removeEventListener("colophon:prepare-rename", saveForRename);
       win.removeEventListener("popstate", onPopState);
       win.history.scrollRestoration = restoration;

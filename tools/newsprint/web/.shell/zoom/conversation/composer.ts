@@ -501,8 +501,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   };
   const beforeRename = (event: Event): void => {
     const unsent = unsentTarget();
-    if (sending || draft.isComposing() || unsent !== null) event.preventDefault();
-    const detail = (event as CustomEvent<{ unsentReply?: boolean }>).detail;
+    const detail = (event as CustomEvent<{ unsentReply?: boolean; preserveDrafts?: boolean }>).detail;
+    if (sending || draft.isComposing() || (unsent !== null && !detail?.preserveDrafts)) event.preventDefault();
     if (unsent !== null && detail) detail.unsentReply = true;
   };
   const showUnsent = (): void => {

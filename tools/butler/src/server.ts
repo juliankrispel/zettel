@@ -389,6 +389,9 @@ export interface ServedRecord {
   readonly handle: (req: IncomingMessage, res: ServerResponse, path: string, url: URL) => boolean;
   /** Tear down the fs watcher and the sweep interval this record owns. */
   readonly close: () => void;
+  /** Suspend path-bound observers; keep live streams and replay memory. */
+  readonly pause: () => void;
+  readonly relocate: (dir: string) => void;
   /**
    * The seats connected to this record right now, from this process's own book.
    *
@@ -694,8 +697,8 @@ const handleEvents = (
 };
 
 export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord => {
-  const servedDocDir = resolve(docDir);
-  const txnsDir = join(servedDocDir, "txns");
+  let servedDocDir = resolve(docDir);
+  let txnsDir = join(servedDocDir, "txns");
   const book = createSeatBook();
   const idle = opts.idle;
   const eventLog: ButlerReplayEvent[] = [];
@@ -967,25 +970,28 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     refreshEventView();
     for (const name of fresh) offerTxn(name);
   };
-  try {
-    if (opts.eventWatch !== false) {
-      eventWatcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
-        if (typeof filename !== "string") return;
-        if (seenEvents.has(filename.split(sep).join("/"))) return;
-        refreshEventView();
-        offerTxn(filename.split(sep).join("/"));
-      });
-      eventWatcher.on("error", () => {
-        eventWatcher?.close();
-        eventWatcher = undefined;
-      });
+  const startWatching = (): void => {
+    try {
+      if (opts.eventWatch !== false) {
+        eventWatcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
+          if (typeof filename !== "string") return;
+          if (seenEvents.has(filename.split(sep).join("/"))) return;
+          refreshEventView();
+          offerTxn(filename.split(sep).join("/"));
+        });
+        eventWatcher.on("error", () => {
+          eventWatcher?.close();
+          eventWatcher = undefined;
+        });
+      }
+      eventTimer = setInterval(sweepEvents, opts.eventSweepMs ?? 2000);
+    } catch {
+      eventWatcher?.close();
+      eventWatcher = undefined;
+      eventTimer = setInterval(sweepEvents, opts.eventSweepMs ?? 2000);
     }
-    eventTimer = setInterval(sweepEvents, opts.eventSweepMs ?? 2000);
-  } catch {
-    eventWatcher?.close();
-    eventWatcher = undefined;
-    eventTimer = setInterval(sweepEvents, opts.eventSweepMs ?? 2000);
-  }
+  };
+  startWatching();
 
   const rosterJson = (): string => {
     const out: Seat[] = [];
@@ -1311,16 +1317,26 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     return false;
   };
 
-  const stopWorking = opts.supervisedWork?.subscribe(docDir, broadcastWorking);
-  const stopListening = opts.listeningPresence?.subscribe(docDir, () => broadcastPresence());
+  let stopWorking = opts.supervisedWork?.subscribe(docDir, broadcastWorking);
+  let stopListening = opts.listeningPresence?.subscribe(docDir, () => broadcastPresence());
+  const pause = (): void => {
+    stopWorking?.(); stopListening?.();
+    eventWatcher?.close(); eventWatcher = undefined;
+    if (eventTimer) clearInterval(eventTimer);
+    eventTimer = undefined;
+  };
 
   return {
     handle,
-    close: () => {
-      stopWorking?.();
-      stopListening?.();
-      eventWatcher?.close();
-      if (eventTimer) clearInterval(eventTimer);
+    close: pause,
+    pause,
+    relocate: (dir) => {
+      pause();
+      docDir = dir; servedDocDir = resolve(dir); txnsDir = join(servedDocDir, "txns");
+      stopWorking = opts.supervisedWork?.subscribe(docDir, broadcastWorking);
+      stopListening = opts.listeningPresence?.subscribe(docDir, () => broadcastPresence());
+      startWatching();
+      sweepEvents();
     },
     seatsHere: () => [...new Set([...rosterSeats(book), ...(opts.listeningPresence?.read(docDir) ?? []).map((seat) => seat.agent)])],
   };

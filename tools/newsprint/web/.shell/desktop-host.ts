@@ -1,3 +1,4 @@
+import { showRenameDialog } from "./rename-dialog.ts";
 import { mountFindInPage } from "./find-in-page.ts";
 import { showTrashDialog } from "./trash-dialog.ts";
 
@@ -53,6 +54,7 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
     const { changes, url } = (event as CustomEvent<{ changes: [string, string][]; url: string }>).detail;
     try { moveReaderNames(win.localStorage, win.sessionStorage, changes); } catch { /* Storage access itself can throw. */ }
     navigate(url);
+    win.document.body.inert = false;
   };
   /**
    * A FROZEN PAGE SAYS WHY IT IS FROZEN.
@@ -83,42 +85,33 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
     banner.append(said, next);
     page.documentElement.append(banner);
   };
+  const showRename = () => desktopRename(win)?.();
+  win.addEventListener("colophon:show-rename", showRename);
   win.addEventListener("colophon:prepare-rename", prepare);
   win.addEventListener("colophon:renamed", renamed);
   win.addEventListener("colophon:frozen", frozen);
   return () => {
     stopFind();
+    win.removeEventListener("colophon:show-rename", showRename);
     win.removeEventListener("colophon:prepare-rename", prepare);
     win.removeEventListener("colophon:renamed", renamed);
     win.removeEventListener("colophon:frozen", frozen);
   };
 };
 
-/**
- * Ask the desktop app to open its native rename sheet, or `null` where there is no app to ask.
- *
- * NULL RATHER THAN A NO-OP. A browser has no native door and no honest way to move a folder, so
- * the caller gets to SAY so — the record menu draws the act disabled and explains why. A function
- * that silently did nothing would leave a control that looks live and is not.
- *
- * The native process validates the command and staffs the named seat. An explicit seat
- * preserves an existing identity; omitting it retains ordinary name-based hiring.
- */
-export const desktopRename = (win: Window): (() => void) | null => desktopRecordAct(win, "request_rename");
+/** The page collects a name; the native bridge keeps filesystem authority. */
+export const desktopRename = (win: Window): (() => void) | null => {
+  if (win.document.documentElement.dataset["host"] !== "desktop") return null;
+  const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args: unknown) => Promise<unknown> } } }).__TAURI__;
+  if (typeof bridge?.core?.invoke !== "function") return null;
+  return () => showRenameDialog(win, (name, confirmed) => bridge.core!.invoke!("request_rename", { name, confirmed }));
+};
 export const desktopTrash = (win: Window): (() => void) | null => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return null;
   const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args: unknown) => Promise<unknown> } } }).__TAURI__;
   if (typeof bridge?.core?.invoke !== "function") return null;
   return () => showTrashDialog(win, confirmed => bridge.core!.invoke!("request_trash", { confirmed }));
 };
-const desktopRecordAct = (win: Window, command: string): (() => void) | null => {
-  if (win.document.documentElement.dataset["host"] !== "desktop") return null;
-  const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string) => unknown } } }).__TAURI__;
-  const invoke = bridge?.core?.invoke;
-  if (typeof invoke !== "function") return null;
-  return () => { void invoke.call(bridge!.core, command); };
-};
-
 /**
  * The native hire door, or null in a browser.
  *

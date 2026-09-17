@@ -389,8 +389,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // is unconditionally rank-valid now) -- `zettel_invite` itself refuses to mint at all unless this
   // exact host already holds the founder's own key, so a mint that succeeds is a countersign this
   // loop can always complete once the invitee redeems it.
+  const movingRecords = new Set<string>();
+  const countersigning = new Map<string, number>();
   const runCountersign = async (binding: SyncBinding): Promise<void> => {
-    if (binding.pendingInvites.length === 0) return;
+    if (movingRecords.has(binding.recordId) || binding.pendingInvites.length === 0) return;
+    countersigning.set(binding.recordId, (countersigning.get(binding.recordId) ?? 0) + 1);
     try {
       loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir);
       const client = relayClient(binding.relay);
@@ -489,6 +492,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       }
     } catch (err) {
       log(`countersign: ${binding.recordId} — ${(err as Error).message}`);
+    } finally {
+      const left = (countersigning.get(binding.recordId) ?? 1) - 1;
+      if (left) countersigning.set(binding.recordId, left); else countersigning.delete(binding.recordId);
     }
   };
 
@@ -503,7 +509,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // actually matters.
   const syncRound = async (binding: SyncBinding): Promise<void> => {
     try {
-      const fresh = loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir) ?? binding;
+      const fresh = loadBinding(syncRoot, binding.recordId) ?? binding;
+      loadBinding(syncRoot, fresh.recordId, recordDirs(), fresh.dir);
       const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot, recordDirs });
       opts.onSyncDone?.(fresh.dir, report);
       // PRODUCER 2 (task 6, spec §6): a file this round FETCHED (never minted at this door — see
@@ -520,6 +527,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // Remember one trailing round so writes that arrive after a manifest snapshot still cross.
   const syncing = new Map<string, { again: boolean; done: Promise<void> }>();
   const runSync = (binding: SyncBinding): Promise<void> => {
+    if (movingRecords.has(binding.recordId)) return Promise.resolve();
     const active = syncing.get(binding.recordId);
     if (active) { active.again = true; return active.done; }
     const state = { again: false, done: Promise.resolve() };
@@ -912,6 +920,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         });
         return [...rows.values()];
       },
+    },
+    pauseRecordMove: async (dir) => {
+      if (supervisor.usesDirectory(dir)) throw new Error("An agent is working in this record. Rename it after the reply arrives.");
+      const binding = bindingForDir(dir);
+      if (binding && (syncing.has(binding.recordId) || countersigning.has(binding.recordId))) {
+        throw new Error("This record is syncing. Try Rename again in a moment.");
+      }
+      if (binding) movingRecords.add(binding.recordId);
+      return () => {
+        if (binding) {
+          movingRecords.delete(binding.recordId);
+          void runSync(binding);
+        }
+      };
     },
     supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
     staticDir: opts.staticDir ?? newsprintStaticDir(),

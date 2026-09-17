@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.159.1
+
+- Rename a record in the app without a loading screen. Your place and unsent replies stay put.
+- Renaming keeps the host running. If an agent or sync is using that record, Rename asks you to try again when it finishes.
+
 ## 0.159.0 — 2026-09-17
 
 - Find text on the page with Command–F. Enter goes to the next match; Shift–Enter goes back.

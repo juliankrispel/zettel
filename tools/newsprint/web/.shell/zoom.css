@@ -2561,22 +2561,22 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-composer-reference { margin-bottom: 0; }
 .zoom-composer-send { background: transparent; border-color: transparent; padding: 4px 0; }
 
-.zoom-hire, .zoom-trash {
+.zoom-hire, .zoom-trash, .zoom-rename {
   box-sizing: border-box; max-height: calc(100vh - 32px); overflow: auto;
   width: min(440px, calc(100vw - 48px)); padding: 24px; border: 1px solid var(--hairline);
   border-radius: 3px; color: var(--ink); background: var(--paper-raised); font: 13px/20px var(--font-talk);
 }
-.zoom-hire::backdrop, .zoom-trash::backdrop { background: rgb(26 23 18 / 20%); }
-.zoom-hire h2, .zoom-trash h2 { margin: 0 0 20px; font: 600 19px/26px var(--font-talk); }
+.zoom-hire::backdrop, .zoom-trash::backdrop, .zoom-rename::backdrop { background: rgb(26 23 18 / 20%); }
+.zoom-hire h2, .zoom-trash h2, .zoom-rename h2 { margin: 0 0 20px; font: 600 19px/26px var(--font-talk); }
 .zoom-hire fieldset { border: 0; padding: 0; margin: 0; }
 .zoom-hire legend { color: var(--ink-soft); margin-bottom: 8px; }
 .zoom-hire label { display: block; padding: 9px 0; cursor: pointer; }
-.zoom-hire p, .zoom-trash p { color: var(--ink-soft); }
+.zoom-hire p, .zoom-trash p, .zoom-rename p { color: var(--ink-soft); }
 .zoom-hire summary { cursor: pointer; }
 .zoom-hire pre, .zoom-person pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/18px var(--font-talk); }
-.zoom-hire button, .zoom-trash button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--hairline); padding: 6px 12px; cursor: pointer; }
-.zoom-hire button + button, .zoom-trash button + button { margin-left: 12px; }
-.zoom-hire :focus-visible, .zoom-trash :focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+.zoom-hire button, .zoom-trash button, .zoom-rename button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--hairline); padding: 6px 12px; cursor: pointer; }
+.zoom-hire button + button, .zoom-trash button + button, .zoom-rename button + button { margin-left: 12px; }
+.zoom-hire :focus-visible, .zoom-trash :focus-visible, .zoom-rename :focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
 
 .zoom-hire input[type="text"] { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--hairline); background: transparent; color: var(--ink); font: inherit; }
 
@@ -2584,3 +2584,13 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-trash summary { cursor: pointer; }
 .zoom-trash code { display: block; margin-top: 8px; overflow-wrap: anywhere; font: 12px/18px var(--font-address); }
 .zoom-trash button:disabled { opacity: .5; cursor: default; }
+
+.zoom-rename form { display: grid; gap: 12px; }
+.zoom-rename label { display: grid; gap: 6px; }
+.zoom-rename input { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 8px; }
+.zoom-rename-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.zoom-rename p { margin: 0; }
+.zoom-rename [role="status"]:empty { display: none; }
+.zoom-rename button:disabled { opacity: .5; cursor: default; }
+.zoom-rename-actions button + button { margin-left: 0; }

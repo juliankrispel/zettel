@@ -1,7 +1,8 @@
+import { loadBinding } from "../src/sync-state.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -854,4 +855,40 @@ test("availability stream remembers an unstaffed listener and notices staffing w
     await drain;
     await host.stop();
   }
+});
+
+
+test("a live rename keeps the relay subscription and lands its next fetch at the new folder", { timeout: 15000 }, async () => {
+  const relay = await startRelay("rename-relay-");
+  const { base, host, heldRoot, keysRoot } = await bootDispatchHost("rename-sync-", []);
+  try {
+    birthAsPerson(heldRoot, keysRoot, "before", "julian", { clear: true });
+    const source = join(heldRoot, "before.zettel"), destination = join(heldRoot, "after.zettel");
+    const { recordId } = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "before", relay: relay.origin }));
+    const move = (body: unknown) => fetch(`${host.origin}/.well-known/zettel/record-move`, { method: "POST", body: JSON.stringify(body) });
+    let token: string | undefined;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const response = await move({ action: "prepare", source, destination, recordId });
+      const body = await response.json();
+      if (response.ok) { token = body.token; break; }
+      assert.match(body.error, /syncing|still finishing/);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(token, "the quiet sync finishes and permits Rename");
+    renameSync(source, destination);
+    const syncRoot = join(base, "sync"), binding = loadBinding(syncRoot, recordId)!;
+    // The native move publishes host config atomically; saveBinding deliberately refuses to
+    // change an existing path and is not the folder-move door.
+    const bindingPath = join(syncRoot, `${recordId}.json`);
+    writeFileSync(`${bindingPath}.tmp`, JSON.stringify({ ...binding, dir: destination }));
+    renameSync(`${bindingPath}.tmp`, bindingPath);
+    const finished = await move({ action: "finish", token });
+    assert.equal(finished.status, 200, await finished.text());
+    const bytes = readDir(destination), key = keyFor("julian", keysRoot);
+    const external = signTxnFile(new Client("julian", bytes.baseJson, bytes.txns).append("From the other machine", "test/rename", 0), { key: key.publicKey }, key.privateKeyPem);
+    assert.equal((await relayClient(relay.origin).postTxn(recordId, external)).status, 201);
+    await waitFor(() => existsSync(join(destination, "txns", external.name)), 10000, "the existing relay subscription still used the old directory");
+    assert.equal(existsSync(source), false, "sync must never recreate the retired directory");
+    assert.ok(bodyReadings(loadDoc(readDir(destination).baseJson, readDir(destination).txns)).some(row => row.text.includes("other machine")));
+  } finally { await host.stop(); await relay.stop(); }
 });

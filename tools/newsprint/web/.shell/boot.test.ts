@@ -839,3 +839,44 @@ test("availability follows the record stream and is cleared when the connection 
   expect(heard).toHaveBeenLastCalledWith(null);
   shell?.destroy();
 });
+
+test("Rename keeps the mounted editor, draft and scroll; subsequent writes and reconnects use the new name", async () => {
+  window.history.replaceState(null, "", "/notes/demo/zoom/?as=julian#c/thread");
+  document.documentElement.dataset["host"] = "desktop";
+  const posts: { url: string; body: string }[] = [];
+  const streams: FakeEvents[] = [], addresses: string[] = [];
+  const mount = vi.fn(editableMount);
+  const doFetch = vi.fn((input: Parameters<typeof fetch>[0], init?: RequestInit) => network({ posts })(String(input).replace(window.location.origin, "https://example.test"), init));
+  const shell = await bootShell(mount, {
+    document, url: new URL(`/notes/demo/?as=julian`, window.location.origin),
+    routePath: path => path.replace(/zoom\/$/, ""), fetch: doFetch,
+    openEventSource: address => { addresses.push(address); const stream = new FakeEvents(); streams.push(stream); return stream; },
+  });
+  try {
+    const original = document.getElementById("editor")!.firstChild;
+    const draft = document.createElement("textarea"); draft.value = "My unfinished reply"; document.body.append(draft);
+    const scroller = document.getElementById("editor")!.parentElement!; scroller.scrollTop = 127;
+    document.body.inert = true;
+    window.dispatchEvent(new CustomEvent("colophon:renamed", { detail: {
+      changes: [["notes/demo", "notes/next"]], url: `${window.location.origin}/notes/next/zoom/?as=julian#c/thread`,
+    } }));
+    await vi.waitFor(() => expect(document.getElementById("editor")!.getAttribute("contenteditable")).toBe("true"));
+    expect(mount).toHaveBeenCalledOnce();
+    expect(document.getElementById("editor")!.firstChild).toBe(original);
+    expect(draft.value).toBe("My unfinished reply"); expect(scroller.scrollTop).toBe(127);
+    expect(document.body.inert).toBe(false);
+    expect(window.location.pathname).toBe("/notes/next/zoom/"); expect(window.location.hash).toBe("#c/thread");
+    expect(window.history.state.record).toBe("notes/next");
+    expect(localStorage.getItem("newsprint:last-record")).toBe("notes/next");
+    expect(streams[0]!.closed).toBe(true); expect(addresses[1]).toContain("/notes/next/events?");
+    streams[0]!.emit("error");
+    expect(document.getElementById("refusal")!.textContent).not.toContain("Reconnecting");
+    typeIntoEditor("Still typing ");
+    await vi.waitFor(() => expect(posts.length).toBe(1));
+    expect(posts[0]!.url).toContain("/notes/next/txn?");
+    expect(doFetch.mock.calls.filter(([url]) => String(url).endsWith("/doc"))).toHaveLength(1);
+  } finally {
+    shell?.destroy(); delete document.documentElement.dataset["host"];
+    window.history.replaceState(null, "", "/");
+  }
+});

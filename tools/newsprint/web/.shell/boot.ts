@@ -72,6 +72,7 @@ export interface ShellBootOptions {
   readonly openEventSource?: (url: string) => ShellEventSource;
   readonly shelf?: ShelfMount | null;
   readonly onRecordClosed?: () => void;
+  readonly onRecordRenamed?: (name: string) => void;
   readonly onRecordMounted?: (record: { readonly name: string; readonly client: Client }) => void;
   readonly openThread?: (handle: string) => void;
   /**
@@ -337,6 +338,7 @@ export const bootShell = async (
     flush(): void;
     freeze(): void;
     readyToRename(): boolean;
+    renamed(name: string): void;
     close(): void;
   }
   let session: RecordSession | null = null;
@@ -417,7 +419,7 @@ export const bootShell = async (
   });
 
   const openRecord = (name: string, mine: number, record: Awaited<ReturnType<typeof readRecord>>): RecordSession | null => {
-    const recordBase = recordBaseFor(name);
+    let recordBase = recordBaseFor(name);
     if (mine !== generation) return null;
     currentRegime = record.regime;
     opts.onGranted?.(record.granted ?? []);
@@ -486,7 +488,7 @@ export const bootShell = async (
       win,
       editor,
       alloc,
-      recordBase,
+      get recordBase() { return recordBase; },
       seat,
       shelf: () => shelfIndex,
       fetch: doFetch,
@@ -557,8 +559,9 @@ export const bootShell = async (
     editorHost.addEventListener("compositionstart", onCompositionStart);
     editorHost.addEventListener("compositionend", onCompositionEnd);
     const refresh = async (): Promise<boolean> => {
+      const readingBase = recordBase;
       try {
-        const response = await doFetch(`${recordBase}/txns`);
+        const response = await doFetch(`${readingBase}/txns`);
         if (!response.ok) throw new Error(`${recordBase}/txns answered ${response.status}`);
         const body = await response.json() as { txns?: unknown };
         if (!Array.isArray(body.txns)) throw new Error(`${recordBase}/txns did not return transactions`);
@@ -566,7 +569,7 @@ export const bootShell = async (
         const fresh = asFiles(body.txns as { name: string; content: unknown }[])
           .filter((file) => !known.has(file.name))
           .sort(compareOrder);
-        if (mine !== generation) return false;
+        if (mine !== generation || readingBase !== recordBase) return false;
         // A GRANT FOR THIS SEAT LANDED. The page needs no second reading of `/doc`: the grant is a
         // field on the signed file that just arrived (`grant.seat`, identity.ts), the same bytes the
         // fold reads. Whether the chain is valid is the server's to decide; the page's answer is
@@ -593,7 +596,7 @@ export const bootShell = async (
         live.boundary.peerArrived();
         return true;
       } catch (error) {
-        if (mine === generation) refuse(messageOf(error), "Live updates stopped");
+        if (mine === generation && readingBase === recordBase) refuse(messageOf(error), "Live updates stopped");
         return false;
       }
     };
@@ -612,61 +615,73 @@ export const bootShell = async (
     page.addEventListener("visibilitychange", onVisible);
     let opened = false;
     let stream: ShellEventSource | null = null;
-    try {
-      stream = openEventSource(`${recordBase}/events?${new URLSearchParams({ as: seat, shared: "1" })}`);
-      stream.addEventListener("open", () => {
-        if (mine !== generation) return;
-        if (opened) void holdUntilCaughtUp();
-        opened = true;
-        setConnection("connected", "Connected to the record.");
-        if (noticeOwner === "connection") {
-          renderStatusNotice(refusal, null);
-          noticeOwner = null;
-        }
-      });
-      stream.addEventListener("error", () => {
-        if (mine !== generation) return;
-        opts.onWorking?.([]);
-        opts.onAvailability?.(null);
-        opts.onPresence?.([]);
-        refuse(
-          "Reconnecting automatically. If this persists, check that the record server is reachable, and that no non-browser session (an agent, a watcher) is holding this seat.",
-          "Live updates interrupted",
-        );
-      });
-      const onArrival: EventListener = () => {
-        opts.shelf?.invalidate();
-        void refresh();
-      };
-      stream.addEventListener("working", (event) => {
-        if (mine !== generation) return;
-        opts.onWorking?.(parseWorkingClaims((event as MessageEvent<string>).data));
-      });
-      stream.addEventListener("availability", (event) => {
-        if (mine !== generation) return;
-        const rows = parseAvailability((event as MessageEvent<string>).data);
-        if (rows !== null) opts.onAvailability?.(rows);
-      });
-      stream.addEventListener("presence", (event) => {
-        if (mine !== generation) return;
-        // Presence is advisory. A malformed frame should cost the roster, not the document.
-        try {
-          const seats = JSON.parse((event as MessageEvent<string>).data) as PresenceSeat[];
-          opts.onPresence?.(seats.filter((seat) =>
-            typeof seat.agent === "string" && typeof seat.since === "number"));
-        } catch { /* keep the last good roster */ }
-      });
-      stream.addEventListener("txn", onArrival);
-      stream.addEventListener("mention", onArrival);
-    } catch (error) {
-      if (mine === generation) refuse(messageOf(error), "Live updates stopped");
-    }
+    const connect = (): void => {
+      try {
+        stream = openEventSource(`${recordBase}/events?${new URLSearchParams({ as: seat, shared: "1" })}`);
+        const thisStream = stream;
+        stream.addEventListener("open", () => {
+          if (mine !== generation || stream !== thisStream) return;
+          if (opened) void holdUntilCaughtUp();
+          opened = true;
+          setConnection("connected", "Connected to the record.");
+          if (noticeOwner === "connection") {
+            renderStatusNotice(refusal, null);
+            noticeOwner = null;
+          }
+        });
+        stream.addEventListener("error", () => {
+          if (mine !== generation || stream !== thisStream) return;
+          opts.onWorking?.([]);
+          opts.onAvailability?.(null);
+          opts.onPresence?.([]);
+          refuse(
+            "Reconnecting automatically. If this persists, check that the record server is reachable, and that no non-browser session (an agent, a watcher) is holding this seat.",
+            "Live updates interrupted",
+          );
+        });
+        const onArrival: EventListener = () => {
+          if (mine !== generation || stream !== thisStream) return;
+          opts.shelf?.invalidate();
+          void refresh();
+        };
+        stream.addEventListener("working", (event) => {
+          if (mine !== generation || stream !== thisStream) return;
+          opts.onWorking?.(parseWorkingClaims((event as MessageEvent<string>).data));
+        });
+        stream.addEventListener("availability", (event) => {
+          if (mine !== generation || stream !== thisStream) return;
+          const rows = parseAvailability((event as MessageEvent<string>).data);
+          if (rows !== null) opts.onAvailability?.(rows);
+        });
+        stream.addEventListener("presence", (event) => {
+          if (mine !== generation || stream !== thisStream) return;
+          // Presence is advisory. A malformed frame should cost the roster, not the document.
+          try {
+            const seats = JSON.parse((event as MessageEvent<string>).data) as PresenceSeat[];
+            opts.onPresence?.(seats.filter((seat) =>
+              typeof seat.agent === "string" && typeof seat.since === "number"));
+          } catch { /* keep the last good roster */ }
+        });
+        stream.addEventListener("txn", onArrival);
+        stream.addEventListener("mention", onArrival);
+      } catch (error) {
+        if (mine === generation) refuse(messageOf(error), "Live updates stopped");
+      }
+    };
+    connect();
     let closed = false;
     return {
       client,
       editor,
       links,
       freeze,
+      renamed(next) {
+        stream?.close();
+        recordBase = recordBaseFor(next); activeRecordBase = recordBase;
+        links.renamed();
+        connect();
+        void holdUntilCaughtUp();
+      },
       readyToRename: () => !held && !stale && !composing && scheduler.pendingCount() === 0,
       flush() {
         scheduler.flush();
@@ -793,6 +808,17 @@ export const bootShell = async (
   const stopRename = mountDesktopRename(win, () => {
     session?.flush();
     return session?.readyToRename() === true && poster.pendingCount() === 0;
+  }, (address) => {
+    const nextUrl = new URL(address, win.location.href);
+    const next = nameFromRoute(nextUrl.pathname);
+    if (!next || nextUrl.origin !== win.location.origin || !session) throw new Error("The renamed address could not be opened.");
+    win.history.replaceState({ ...win.history.state, record: next }, "", nextUrl);
+    routeName = next; mountedName = next;
+    session.renamed(next);
+    opts.shelf?.setCurrent(next);
+    opts.shelf?.invalidate();
+    paintIdentity();
+    opts.onRecordRenamed?.(next);
   });
   const result: ShellBoot = {
     get client() {

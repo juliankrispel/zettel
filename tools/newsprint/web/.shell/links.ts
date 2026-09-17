@@ -72,6 +72,7 @@ const currentFragment = (win: Window): string | null => {
 
 export interface ShellLinks {
   shelfChanged(): void;
+  renamed(): void;
   syncPassage(): void;
   destroy(): void;
 }
@@ -339,12 +340,14 @@ export const mountShellLinks = (opts: {
     if (name !== null) opts.clickRecord(event, name);
   };
   backlinksHost.addEventListener("click", onBacklinkClick);
-  void doFetch(`${opts.recordBase}/backlinks`).then(async (response) => {
+  const refreshBacklinks = () => { const base = opts.recordBase; void doFetch(`${base}/backlinks`).then(async (response) => {
     if (!response.ok) return null;
     try { return backlinksFrom(await response.json()); } catch { return null; }
-  }, () => null).then((rows) => { if (alive) backlinks.render(rows); });
+  }, () => null).then((rows) => { if (alive && base === opts.recordBase) backlinks.render(rows); }); };
+  refreshBacklinks();
 
   return {
+    renamed: refreshBacklinks,
     shelfChanged() {
       lastIndex = null;
       opts.editor.refresh();

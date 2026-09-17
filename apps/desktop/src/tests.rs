@@ -1003,16 +1003,6 @@ fn rename_refuses_path_escape_unsigned_symlinks_and_changed_source() {
 }
 
 #[test]
-fn rename_warning_names_links_seats_and_host_interruption_before_any_move() {
-    let (_tmp, _root, preview) = rename_fixture();
-    let text = rename::warning(&preview);
-    for phrase in ["3 records link to `insulin`", "will break", "seat", "expires", "staff sessions will stop"] {
-        assert!(text.contains(phrase), "{text}");
-    }
-    assert!(preview.path.exists());
-}
-
-#[test]
 fn renamed_address_uses_the_shelf_name_and_new_seat_preserving_the_reading_level() {
     let host = Host { origin: "http://127.0.0.1:9388/".parse().unwrap(), identity: serde_json::from_value(facts(1)).unwrap() };
     let row = rename::Row { name: "notes/insulin study".into(), path: "/unused".into(), seat: Some("julian".into()), active: None };
@@ -1031,7 +1021,7 @@ fn rename_receipt_includes_other_names_shortened_by_the_move() {
 }
 
 #[tokio::test]
-async fn rename_stops_the_owned_writer_and_restarts_at_the_same_origin() {
+async fn trash_restart_keeps_the_same_origin() {
     let (_tmp, mut cfg) = cfg();
     let mut owned = launch(&client(), &cfg).await;
     let original = owned.host().unwrap().clone();
@@ -1177,4 +1167,46 @@ fn after_trash_opens_the_recent_remaining_reading_page_without_the_index() {
     let target = trash::next_url(&host, &rows, removed).unwrap();
     assert_eq!(target.as_str(), "http://127.0.0.1:9388/notes/recent%20work/zoom/?as=julian");
     assert_eq!(trash::next_url(&host, &rows[..1], removed).unwrap(), host.origin);
+}
+
+#[tokio::test]
+async fn native_rename_brackets_the_move_and_releases_even_on_a_collision() {
+    for collision in [false, true] {
+        let (_tmp, cfg) = cfg();
+        let (_record, root, preview) = rename_fixture();
+        let dest = rename::destination(&root, &preview, "new").unwrap();
+        let stamp = rename::stamp(&preview.path).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = Host { origin: format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap(), identity: serde_json::from_value(facts(1)).unwrap() };
+        let source = preview.path.clone(); let target = dest.clone();
+        let responder = std::thread::spawn(move || {
+            for action in ["prepare", "finish"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut bytes = Vec::new();
+                let body = loop {
+                    let mut chunk = [0; 4096]; let n = stream.read(&mut chunk).unwrap(); assert!(n > 0);
+                    bytes.extend_from_slice(&chunk[..n]);
+                    let request = String::from_utf8_lossy(&bytes);
+                    if let Some((head, body)) = request.split_once("\r\n\r\n") {
+                        let length: usize = head.lines().find_map(|line| line.to_lowercase().strip_prefix("content-length: ").map(str::to_owned)).unwrap().parse().unwrap();
+                        if body.len() >= length { break serde_json::from_str::<serde_json::Value>(&body[..length]).unwrap(); }
+                    }
+                };
+                assert_eq!(body["action"], action);
+                if action == "prepare" {
+                    assert_eq!(body["source"], source.to_str().unwrap());
+                    if collision { fs::create_dir(&target).unwrap(); }
+                } else {
+                    assert_eq!(body["token"], "move-receipt");
+                    assert_eq!(source.exists(), collision);
+                    assert_eq!(rename::stamp(if collision { &source } else { &target }).unwrap(), stamp);
+                }
+                let response = "{\"token\":\"move-receipt\"}";
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", response.len(), response).unwrap();
+            }
+        });
+        assert_eq!(rename::move_live(&cfg, &host, &preview, &dest, stamp).await.is_err(), collision);
+        responder.join().unwrap();
+    }
 }

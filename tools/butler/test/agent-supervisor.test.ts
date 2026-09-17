@@ -199,6 +199,8 @@ test("one process per seat queues latest work per thread and drains threads in o
     file: "julian.4.json", thread: "other",
   }));
   assert.equal(sp.calls.length, 1);
+  assert.equal(supervisor.usesDirectory("/records/scratch.zettel"), true);
+  assert.equal(supervisor.usesDirectory("/records/other.zettel"), true, "queued work also holds its path");
 
   sp.calls[0]!.child.close();
   assert.equal(sp.calls.length, 2);
@@ -224,6 +226,7 @@ test("timeout sends one SIGTERM and writes no ledger row until the child really 
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.deepEqual(sp.calls[0]!.child.kills, ["SIGTERM"]);
   assert.equal(timedOut.length, 1);
+  assert.equal(supervisor.usesDirectory("/records/scratch.zettel"), true, "a surviving timed-out child still holds its cwd");
   assert.deepEqual(supervisor.running(), [{
     seat: "cc/foo", pid: 1000, record: "scratch", started: "2026-09-03T13:00:00.000Z",
   }]);

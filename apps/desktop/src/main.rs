@@ -415,21 +415,50 @@ fn open_window(app: &tauri::AppHandle, target: reqwest::Url) -> tauri::Result<()
     win.set_focus()?;
     Ok(())
 }
-// Only a native menu can enter this flow. The remote page receives no invoke permission.
-/// THE PAGE MAY ASK; ONLY THE APP MAY MOVE.
-///
-/// Julian, 2026-09-13, of the tray-only trigger: "that is really hard to find and unintuitive why
-/// is it not just part of the tauri app?" The sheet has to be native — a folder move is a native
-/// act and this process is the trusted door (board row 130) — but WHERE YOU PRESS was never part
-/// of that argument. So the reading page gets a control, and it carries no authority: this command
-/// takes no arguments, supplies no name, and lands in exactly the same confirmation the tray item
-/// opens. The page cannot name the destination and cannot skip the sheet.
-///
-/// Reachable only from the loopback library window, by the capability in
-/// `capabilities/desktop-titlebar.json`; any other origin is refused by Tauri before this runs.
+/// The page collects the name; only this native door validates and moves the folder.
 #[tauri::command]
-fn request_rename(app: tauri::AppHandle, name: Option<String>) {
-    open_rename(&app, name);
+async fn request_rename(app: tauri::AppHandle, name: String, confirmed: rename::Preview) -> butler::Result<serde_json::Value> {
+    let state = app_state(&app);
+    if state.quitting.load(Ordering::SeqCst) || state.renaming.swap(true, Ordering::SeqCst) {
+        return Err("Another folder action is still in progress.".into());
+    }
+    let mut inspected = None;
+    let result = async {
+        let win = app.get_webview_window("library").ok_or("Open a record first.")?;
+        let page = win.url().map_err(|e| e.to_string())?;
+        let cfg = state.config.lock().unwrap().clone().ok_or("The host has not started.")?;
+        let mut ownership = state.ownership.lock().await;
+        if !ownership.owns_running_child()? { return Err("The app has no running host.".into()); }
+        let host = ownership.host().cloned().ok_or("The host has not started.")?;
+        let preview = rename::move_preview(&host, &page, false).await?;
+        if confirmed != preview { return Err("The record or its links changed. Open Rename again.".into()); }
+        let stamp = rename::stamp(&preview.path)?;
+        inspected = Some((preview.path.clone(), stamp));
+        let dest = rename::destination(&rename::held_root(&cfg), &preview, &name)?;
+        let before = rename::rows(&host).await?;
+        if win.url().map_err(|e| e.to_string())? != page { return Err("The open record changed. Open Rename again.".into()); }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let tx = Mutex::new(Some(tx));
+        let prepare = format!("(() => {{ if (location.href !== {}) return false; const detail = {{ready:false,preserveDrafts:true}}; const allowed = dispatchEvent(new CustomEvent('colophon:prepare-rename', {{detail, cancelable:true}})); if (!allowed) document.body.inert = false; return detail.ready && allowed; }})()", serde_json::to_string(page.as_str()).unwrap());
+        win.eval_with_callback(prepare, move |value| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(value); } }).map_err(|e| e.to_string())?;
+        let ready = tokio::time::timeout(Duration::from_secs(5), rx).await.map_err(|_| "The page did not answer; nothing was moved.")?.map_err(|e| e.to_string())?;
+        if ready != "true" { return Err("An edit or upload is still finishing. Try Rename again in a moment.".into()); }
+        rename::move_live(&cfg, &host, &preview, &dest, stamp).await?;
+        let after = rename::rows(&host).await?;
+        let row = after.iter().find(|row| row.path == dest).ok_or("Renamed, but the new folder is missing from the shelf. Reopen Colophon.")?;
+        let mut target = rename::renamed_url(&host, row, &page)?;
+        // The editor is staying mounted, so it keeps its seat and every other query parameter.
+        target.set_query(page.query());
+        state.refresh.notify_one();
+        Ok(serde_json::json!({ "changes": rename::name_changes(&before, &after, &preview.path, &dest), "url": target.as_str() }))
+    }.await;
+    if result.is_err() && inspected.is_some_and(|(path, stamp)| rename::stamp(&path).ok() != Some(stamp)) {
+        if let Some(win) = app.get_webview_window("library") {
+            let _ = win.eval("dispatchEvent(new CustomEvent('colophon:frozen', {detail:{reason:'The folder moved, but its page could not reconnect.',remedy:'Reopen Colophon to continue.'}}))");
+        }
+    }
+    state.renaming.store(false, Ordering::SeqCst);
+    result
 }
 
 /// Hire a staff, on behalf of the reading page's own panel.
@@ -552,23 +581,20 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Opti
     });
 }
 
-/// `chosen` is the name the READING PAGE already collected, or `None` for the tray's own item,
-/// which still asks in a native sheet. The page may now name the destination — ruled by Julian on
-/// 2026-09-13 ("I'd prefer controls that are entirely in app and don't feel disjointed") — and
-/// every validation stays exactly where it was: `destination()` still refuses path escapes, an
-/// existing folder, anything outside the held root, and the device/inode is still re-checked
-/// against the one inspected before the move. What the page gained is the asking, not authority.
-fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
-    open_record_move(app, chosen, None);
+fn open_rename(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("library") {
+        let _ = win.eval("dispatchEvent(new Event('colophon:show-rename'))");
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 #[tauri::command]
 fn request_trash(app: tauri::AppHandle, confirmed: rename::Preview) {
-    open_record_move(&app, None, Some(confirmed));
+    open_record_move(&app, confirmed);
 }
 
-fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, confirmed: Option<rename::Preview>) {
-    let trash = confirmed.is_some();
+fn open_record_move(app: &tauri::AppHandle, confirmed: rename::Preview) {
     let state = app_state(app);
     if state.quitting.load(Ordering::SeqCst) || state.renaming.swap(true, Ordering::SeqCst) {
         return;
@@ -585,31 +611,13 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, confirmed: O
             let mut ownership = state.ownership.lock().await;
             if !ownership.owns_running_child()? { return Err("The app has no running host.".into()); }
             let host = ownership.host().cloned().ok_or("The host has not started.")?;
-            let preview = rename::move_preview(&host, &page, trash).await?;
+            let preview = rename::move_preview(&host, &page, true).await?;
             let stamp = rename::stamp(&preview.path)?;
-            let name = if trash {
-                trash::validate(&cfg, &preview, stamp)?;
-                if confirmed.as_ref() != Some(&preview) {
-                    return Err("The record changed after confirmation. Open Move to Trash again.".into());
-                }
-                String::new()
-            } else { match chosen {
-                Some(name) => name,
-                None => {
-                    let (tx, rx) = tokio::sync::oneshot::channel();
-                    let shown = preview.clone();
-                    app.run_on_main_thread(move || { let _ = tx.send(rename::sheet(&shown)); })
-                        .map_err(|e| e.to_string())?;
-                    let Some(name) = rx.await.map_err(|e| e.to_string())?? else { return Ok(()); };
-                    name
-                }
-            }
-            };
-            let dest = if trash { preview.path.clone() } else { rename::destination(&rename::held_root(&cfg), &preview, &name)? };
-            if win.url().map_err(|e| e.to_string())? != page || rename::move_preview(&host, &page, trash).await? != preview {
+            trash::validate(&cfg, &preview, stamp)?;
+            if confirmed != preview { return Err("The record changed after confirmation. Open Move to Trash again.".into()); }
+            if win.url().map_err(|e| e.to_string())? != page || rename::move_preview(&host, &page, true).await? != preview {
                 return Err("The record or its links changed while confirming. Open the record menu and try again.".into());
             }
-            let before = if trash { Vec::new() } else { rename::rows(&host).await? };
             let (tx, rx) = tokio::sync::oneshot::channel();
             let tx = Mutex::new(Some(tx));
             let prepare = format!("(() => {{ if (location.href !== {}) return false; const detail = {{ready:false}}; const allowed = dispatchEvent(new CustomEvent('colophon:prepare-rename', {{detail, cancelable:true}})); if (!allowed) document.body.inert = false; return detail.ready && allowed; }})()", serde_json::to_string(page.as_str()).unwrap());
@@ -619,7 +627,7 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, confirmed: O
             // Stopping every path-bound writer before the move also stops sync and live seats.
             // Restart even when the move refuses; a collision must not leave the app offline.
             let moved = match ownership.stop().await {
-                Ok(()) => if trash { trash::move_to_trash(&cfg, &preview, stamp).map(|_| ()) } else { rename::move_held(&cfg, &preview, &dest, stamp) },
+                Ok(()) => trash::move_to_trash(&cfg, &preview, stamp).map(|_| ()),
                 Err(e) => return Err(e),
             };
             if moved.is_err() && rename::stamp(&preview.path).ok() != Some(stamp) {
@@ -633,7 +641,7 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, confirmed: O
             let restarted = butler::launch(&butler::client(), &cfg, async || Ok(true)).await;
             let next = match restarted {
                 Ok(Some(next)) => next,
-                _ => return Err(format!("{} The host could not restart; relaunch Colophon.", if moved.is_ok() { if trash { "Moved to Trash.".into() } else { format!("Renamed to {}.", dest.display()) } } else { moved.unwrap_err() })),
+                _ => return Err(format!("{} The host could not restart; relaunch Colophon.", if moved.is_ok() { "Moved to Trash.".to_string() } else { moved.unwrap_err() })),
             };
             *ownership = next;
             let host = ownership.host().cloned().ok_or("The host did not restart.")?;
@@ -645,18 +653,9 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, confirmed: O
                 win.navigate(page.clone()).map_err(|e| e.to_string())?;
                 return Err(error);
             }
-            if trash {
-                let after = rename::rows(&host).await?;
-                let target = trash::next_url(&host, &after, &preview.path)?;
-                win.navigate(target).map_err(|e| format!("Moved to Trash. Open Library to continue: {e}"))?;
-                return Ok(());
-            }
-            let after = rename::rows(&host).await.map_err(|e| format!("Renamed to {}. Reopen the library: {e}", dest.display()))?;
-            let row = after.iter().find(|row| row.path == dest).ok_or("Renamed, but the new folder is missing from the shelf; reopen the library.")?;
-            let target = rename::renamed_url(&host, row, &page)?;
-            let changes = rename::name_changes(&before, &after, &preview.path, &dest);
-            let script = format!("dispatchEvent(new CustomEvent('colophon:renamed', {{detail:{{changes:{},url:{}}}}}));", serde_json::to_string(&changes).unwrap(), serde_json::to_string(target.as_str()).unwrap());
-            win.eval(script).map_err(|e| format!("Renamed. Reopen the library: {e}"))?;
+            let after = rename::rows(&host).await?;
+            let target = trash::next_url(&host, &after, &preview.path)?;
+            win.navigate(target).map_err(|e| format!("Moved to Trash. Open Library to continue: {e}"))?;
             Ok(())
         }.await;
         if let Some(win) = app.get_webview_window("library") {
@@ -1089,7 +1088,7 @@ fn main() {
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => request_quit(app),
-                    "rename" => open_rename(app, None),
+                    "rename" => open_rename(app),
                     "library" | "owed" => {
                         let state = app.state::<Arc<State>>();
                         let target = if event.id.as_ref() == "owed" {

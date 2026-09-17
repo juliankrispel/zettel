@@ -314,6 +314,10 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
   };
 
   return {
+    usesDirectory(dir: string): boolean {
+      return [...activeBySeat.values()].some(run => run.job.wake.dir === dir)
+        || [...pendingBySeat.values()].some(jobs => [...jobs.values()].some(job => job.wake.dir === dir));
+    },
     workingClaims(dir: string): readonly WorkingClaim[] {
       if (stopping) return [];
       return [...activeBySeat.values()]

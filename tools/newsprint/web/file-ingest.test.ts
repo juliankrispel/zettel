@@ -145,3 +145,18 @@ test("the reply caret menu filters blocks, preserves its insertion point, and le
   expect(picker).toHaveBeenCalledTimes(2);
   await vi.waitFor(() => expect(document.querySelector(".block-menu-plus")).toBeNull());
 });
+
+
+test("an existing reply picker follows a renamed record address", async () => {
+  const original = location.href;
+  const upload = vi.fn().mockResolvedValue(new Response(JSON.stringify({ path: asset, bytes: 3 }), { status: 201 }));
+  vi.stubGlobal("fetch", upload);
+  window.history.replaceState(null, "", "/before/zoom/");
+  const { host } = draft();
+  window.history.replaceState(null, "", "/after/zoom/");
+  try {
+    choose(host, [new File(["abc"], "notes.txt", { type: "text/plain" })]);
+    await vi.waitFor(() => expect(host.querySelector("a[download]")).not.toBeNull());
+    expect(String(upload.mock.calls[0]![0])).toContain("/after/zoom/file");
+  } finally { window.history.replaceState(null, "", original); }
+});

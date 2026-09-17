@@ -632,6 +632,7 @@ void bootShell(page.mount, {
     hideLevels();
     page.closed();
   },
+  onRecordRenamed: (name) => { currentRecord = name; page.opened(name, client!); },
   onRecordMounted: ({ name, client: opened }) => {
     currentRecord = name;
     client = opened;

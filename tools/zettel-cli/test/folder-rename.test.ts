@@ -1,3 +1,4 @@
+import { acceptTxn } from "../src/txn-door.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, renameSync, readFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
-import { recordIdOf } from "@zettel/collaboration";
+import { Client, recordIdOf } from "@zettel/collaboration";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { custodyHandlers } from "../src/custody.ts";
 import { readDir } from "../src/doc-io.ts";
@@ -39,11 +40,11 @@ test("rename preview uses the real sweep; moving changes addresses and literal l
   const config = { configDir: join(root, "config") };
   writeStoredSeat(source, "nik", config);
   const serve = async () => {
-    const server = serveRoots(() => ({ kind: "ok", roots: [files] }), { heldRoot: held, recordIdOf: (dir) => recordIdOf(readDir(dir).txns) });
+    const server = serveRoots(() => ({ kind: "ok", roots: [files] }), { heldRoot: held, acceptTxn: acceptTxn(keysRoot), recordIdOf: (dir) => recordIdOf(readDir(dir).txns) });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
   };
-  let { server, origin } = await serve();
+  const { server, origin } = await serve();
   const close = () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
   try {
     const preview = await fetch(`${origin}/insulin/zoom/rename-preview`);
@@ -60,11 +61,55 @@ test("rename preview uses the real sweep; moving changes addresses and literal l
     assert.equal(readFileSync(join(citation, "base.json")).compare(originalProse), 0);
     assert.equal((await fetch(`${origin}/insulin/zoom/txns`)).status, 200);
     assert.equal(outcomeFor(shelfFor([files, held]), "insulin").kind, "resolved");
-    await close();
-    // The desktop does this same filesystem move only after its owned host has stopped.
+    const identity = await (await fetch(`${origin}/.well-known/zettel`)).json();
+    const controller = new AbortController();
+    const stream = async (name: string) => {
+      const response = await fetch(`${origin}/${name}/events`, { signal: controller.signal });
+      const reader = response.body!.getReader();
+      await reader.read(); // Initial presence snapshot, on this same connection.
+      return reader;
+    };
+    const peer = await stream("unrelated"), sameRecord = await stream("insulin");
+    const move = (body: unknown) => fetch(`${origin}/.well-known/zettel/record-move`, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    assert.equal((await fetch(`${origin}/.well-known/zettel/record-move`)).status, 405);
+    const prepared = await move({ action: "prepare", source, destination: dest, recordId: id });
+    assert.equal(prepared.status, 200, await prepared.clone().text());
+    const { token } = await prepared.json();
+    assert.equal((await fetch(`${origin}/insulin/txns`)).status, 503);
+    assert.equal((await fetch(`${origin}/unrelated/txn?name=test.json`, { method: "POST", body: "{}" })).status, 503);
+    assert.equal((await move({ action: "finish", token: "wrong" })).status, 409);
+    // Only the desktop moves bytes. The host merely suspends and reconciles its paths.
     renameSync(source, dest);
-    ({ server, origin } = await serve());
+    assert.equal((await move({ action: "finish", token })).status, 200);
+    assert.equal((await move({ action: "finish", token })).status, 200, "finishing is idempotent after a lost response");
+    const afterIdentity = await (await fetch(`${origin}/.well-known/zettel`)).json();
+    assert.equal(afterIdentity.epoch, identity.epoch);
+    assert.equal(afterIdentity.pid, identity.pid);
+    const landed = async (name: string, reader: ReadableStreamDefaultReader<Uint8Array>) => {
+      const response = await (await fetch(`${origin}/${name}/doc`)).json();
+      const client = new Client("julian", JSON.stringify(response.base), response.txns.map((t: any) => ({ name: t.name, json: JSON.stringify(t.content) })));
+      const file = client.append("After the rename", "test/rename");
+      const posted = await fetch(`${origin}/${name}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
+      assert.equal(posted.status, 201, await posted.text());
+      let frames = "";
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        while (!frames.includes(file.name)) {
+          const chunk = await reader.read();
+          assert.equal(chunk.done, false, "the original SSE connection stays open");
+          frames += new TextDecoder().decode(chunk.value);
+        }
+      } finally { clearTimeout(timer); }
+    };
+    // Keep the identity/byte assertions below about the move itself, before new writes.
     assert.deepEqual(readDir(dest), bytes);
+    await landed("unrelated", peer);
+    await landed("insulin-study", sameRecord);
+    controller.abort();
+    const renamedBytes = readDir(dest);
+    assert.deepEqual(readDir(dest), renamedBytes);
     assert.equal(recordIdOf(readDir(dest).txns), id);
     assert.equal(readStoredSeat(dest, config), null);
     assert.equal(readStoredSeat(source, config), null);
@@ -81,6 +126,10 @@ test("rename preview uses the real sweep; moving changes addresses and literal l
     const failed = await fetch(`${origin}/insulin-study/zoom/rename-preview`);
     assert.equal(failed.status, 503, "a failed sweep never becomes a zero-link confirmation");
     assert.match(await failed.text(), /link sweep/);
-    assert.deepEqual(readDir(dest), bytes, "a preview, successful or refused, writes nothing");
+    assert.deepEqual(readDir(dest), renamedBytes, "a preview, successful or refused, writes nothing");
+    assert.equal((await move({ action: "prepare", source: dest, destination: join(held, "later.zettel"), recordId: id })).status, 200);
+    const stopped = await fetch(`${origin}/.well-known/zettel/stop`, { method: "POST" });
+    assert.equal(stopped.status, 200, "Quit remains available if a native move cannot finish");
+    await stopped.text();
   } finally { await close(); }
 });
