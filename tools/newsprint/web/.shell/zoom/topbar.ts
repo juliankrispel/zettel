@@ -125,7 +125,10 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   // document the record is the `record` door and "here" is the last trail segment's own node.
   const titleHere = el("span", "zoom-crumb-here");
   titleHere.setAttribute("aria-current", "page");
-  crumb.append(navToggle, record, titleHere);
+  const archivedLabel = el("span", "zoom-record-archived");
+  archivedLabel.textContent = "Archived";
+  archivedLabel.hidden = true;
+  crumb.append(navToggle, record, titleHere, archivedLabel);
 
   // EACH TRAIL SEGMENT IS ONE NODE FOR AS LONG AS IT IS ON THE CRUMB (0.104.0).
   //
@@ -294,6 +297,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   return {
     render: (model) => {
       degraded.hidden = !model.degraded;
+      archivedLabel.hidden = model.archived !== true || model.root === "staff";
 
       // The record segment is a door exactly when there is something below it, which is what
       // `trail` being non-empty means. A hidden button is neither focusable nor clickable, so

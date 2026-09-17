@@ -377,3 +377,17 @@ test("the avatar group is one keyboard-accessible People door that survives repa
   expect(document.activeElement).toBe(trigger); expect(visits).toBe(1);
   expect(trigger.querySelectorAll(".zoom-disc")).toHaveLength(2);
 });
+
+test("archived state stays beside the record across levels, and clears on restore or Staff", () => {
+  const { host, bar } = setup();
+  for (const trail of [[], ["A passage"], ["A passage", "A reply"]]) {
+    bar.render(model({ archived: true, trail }));
+    const label = host.querySelector<HTMLElement>(".zoom-record-archived")!;
+    expect(label.hidden).toBe(false);
+    expect(label.textContent).toBe("Archived");
+  }
+  bar.render(model({ archived: true, root: "staff" }));
+  expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
+  bar.render(model());
+  expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
+});

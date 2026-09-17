@@ -3461,7 +3461,7 @@ for (const another of [false, true]) test(`archiving the open record confirms th
   const session = await startSession({ prefix: "zoom-archive-feedback-", seat: "agent" });
   const quiet = quietPage(page);
   try {
-    append(session, "A record to put away.");
+    append(session, "A record to put away.\n\n" + Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: keep my place while I put this record away.`).join("\n\n"));
     if (another) {
       const other = `${session.home}/next.zettel`;
       expect(zettel(["init", other, "--agent", session.seat], session.home).status).toBe(0);
@@ -3469,20 +3469,29 @@ for (const another of [false, true]) test(`archiving the open record confirms th
     }
     await zoomReady(page, session);
     await settled(page);
+    await page.evaluate(() => window.scrollTo(0, 400));
+    const scroll = await page.evaluate(() => window.scrollY);
+    expect(scroll).toBeGreaterThan(0);
+    const url = page.url();
+    const editor = await page.locator("#editor").elementHandle();
     await page.getByRole("button", { name: "Acts for this record", exact: true }).click();
     await page.getByRole("menuitem", { name: "Archive this record", exact: true }).click();
     const notice = page.locator(".zoom-archive-notice");
     await expect(notice.getByRole("status")).toContainText("archived.");
-    if (another) {
-      await expect(page.locator("#editor")).toContainText("The next active record.");
-    } else {
-      await page.getByRole("button", { name: "Acts for this record", exact: true }).click();
-      await expect(page.getByRole("menuitem", { name: "Restore this record", exact: true })).toBeVisible();
-      await page.keyboard.press("Escape");
-    }
+    await expect(page.locator(".zoom-record-archived")).toBeVisible();
+    expect(page.url()).toBe(url);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    expect(await editor!.evaluate(el => el === document.querySelector("#editor"))).toBe(true);
+    await page.getByRole("button", { name: "Acts for this record", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Restore this record", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
     await page.screenshot({ path: info.outputPath("archived.png") });
     await notice.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(notice.getByRole("status")).toContainText("restored.");
+    await expect(page.locator(".zoom-record-archived")).toBeHidden();
+    expect(page.url()).toBe(url);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    expect(await editor!.evaluate(el => el === document.querySelector("#editor"))).toBe(true);
     await expect(page.locator("#editor")).toContainText("A record to put away.");
     await page.getByRole("button", { name: "Acts for this record", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Archive this record", exact: true })).toBeVisible();

@@ -333,6 +333,13 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   white-space: nowrap;
 }
 
+.zoom-record-archived {
+  flex: none;
+  color: var(--ink-muted);
+  font: 12px/16px var(--font-talk);
+}
+.zoom-crumb:has(> .zoom-record-archived:not([hidden])) > .zoom-crumb-here { flex: 0 1 auto; }
+
 .zoom-presence-seat { display: inline-flex; align-items: center; gap: 6px; }
 .zoom-presence-status { font-size: 12px; color: var(--ink-faint); }
 .zoom-bar-right {

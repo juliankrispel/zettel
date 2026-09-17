@@ -466,9 +466,9 @@ test("header and conversation return follow the live title, with folder name as 
   expect(document.getElementById("back")!.querySelector("button")!.getAttribute("aria-label")).toContain("Readable title");
 });
 
-for (const another of [false, true]) test(`archiving gives feedback and ${another ? "opens another active record" : "offers Restore when no active records remain"}`, async () => {
+for (const another of [false, true]) test(`archiving stays in place and offers Undo (${another ? "another active record" : "last record"})`, async () => {
   const opened = vi.fn();
-  const { page, client, mount } = composerPage({ alloc: false, openRecord: opened });
+  const { page, client, thread, composerHost, mount } = composerPage({ alloc: true, openRecord: opened });
   let archived = false;
   vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "POST") { archived = JSON.parse(String(init.body)).archived; return new Response("{}"); }
@@ -479,16 +479,27 @@ for (const another of [false, true]) test(`archiving gives feedback and ${anothe
   });
   mount();
   page.opened("r", client);
+  page.setComposerTarget({ thread, replyTo: null, answering: null });
+  const field = composerHost.querySelector<HTMLElement>(".zoom-composer-input")!;
+  field.textContent = "An unfinished reply";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
   await flush();
   document.querySelector<HTMLButtonElement>('[data-shortcut-home="archive-record"]')!.click();
   await flush();
   expect(document.querySelector('.zoom-doc-archived-count')?.textContent).toBe("1");
   expect(document.querySelector('[data-shortcut-home="archive-record"]')?.textContent).toContain("Restore");
   expect(document.querySelector('.zoom-archive-notice')?.textContent).toContain("archived");
-  expect(opened.mock.calls).toEqual(another ? [["next"]] : []);
+  expect(opened).not.toHaveBeenCalled();
+  expect(composerHost.querySelector(".zoom-composer-input")).toBe(field);
+  expect(field.textContent).toBe("An unfinished reply");
+  expect(document.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(false);
   document.querySelector<HTMLButtonElement>('.zoom-archive-notice button')!.click();
   await flush();
   expect(archived).toBe(false);
+  expect(opened).not.toHaveBeenCalled();
+  expect(composerHost.querySelector(".zoom-composer-input")).toBe(field);
+  expect(field.textContent).toBe("An unfinished reply");
+  expect(document.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
   expect(document.querySelector('[data-shortcut-home="archive-record"]')?.textContent).toContain("Archive this record");
   expect(document.querySelector('.zoom-archive-notice')?.textContent).toContain("restored");
 });

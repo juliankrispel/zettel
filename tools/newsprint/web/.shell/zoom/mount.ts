@@ -250,8 +250,6 @@ export const withZoomPage = (
     archiveAutoDismiss = false;
     pauseArchiveDismiss();
     const title = sidebar.rows().find(row => row.name === record)?.title ?? record;
-    const wasOpen = record === name;
-    const candidates = sidebar.rows().filter(row => row.name !== record && !sidebar.archived().has(row.name));
     archiveNotice.hidden = false;
     undoArchive.hidden = true;
     archiveMessage.textContent = next ? "Archiving…" : "Restoring…";
@@ -263,11 +261,6 @@ export const withZoomPage = (
       scheduleArchiveDismiss();
       undoArchive.hidden = !next;
       undoArchive.onclick = () => { void changeArchive(record, false); };
-      // An in-flight archive must not pull the reader away from a record they opened meanwhile.
-      if (next && wasOpen && name === record && refreshError === undefined) {
-        const following = candidates.find(row => sidebar.rows().some(current => current.name === row.name) && !sidebar.archived().has(row.name));
-        if (following !== undefined) openRecord(following.name);
-      } else if (!next && record !== name) openRecord(record);
     } catch (error) {
       if (!archiveDisposed) archiveMessage.textContent = `Could not ${next ? "archive" : "restore"} “${title}”: ${error instanceof Error ? error.message : String(error)}`;
     } finally { archiveBusy = false; }

@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.160.2 — 2026-09-17
+
+- Archiving keeps your page open, with an Archived label beside the title. Undo restores the record without moving you.
+
 ## 0.160.1 — 2026-09-17
 
 - Rename a record in the app without a loading screen. Your place and unsent replies stay put.

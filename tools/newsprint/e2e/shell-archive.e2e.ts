@@ -11,6 +11,7 @@ const ready = async (page: Page, session: Session): Promise<void> => {
   await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
   await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
   await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
+  await page.locator("#zoom-nav-toggle").click();
   await expect(page.locator(".zoom-doc-row").first()).toBeVisible({ timeout: 15_000 });
 };
 
@@ -55,7 +56,8 @@ test("a record is put away from the pane, comes back, and stays readable through
     expect((await (await posted).json() as { receipt: string }).receipt)
       .toMatch(new RegExp(`^archived "halves" as ${session.seat}`));
 
-    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r");
+    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("Half-lives");
+    await expect(page.locator(".zoom-record-archived")).toBeVisible();
     await expect(page.locator(".zoom-archive-notice")).toContainText("Half-lives” archived.");
 
     // It leaves the list and the terminus appears, counted.
