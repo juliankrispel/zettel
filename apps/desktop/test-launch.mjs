@@ -43,7 +43,12 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     await waitForRest();
     let remaining=await cover.locator('[data-central="false"]').count();
     assert.ok(remaining>10,'a stalled document leaves pieces in place');
+    const drifting=cover.locator('[data-drift]').first();
+    const driftBefore=await drifting.evaluate(el=>({transform:getComputedStyle(el).transform,rate:el.getAnimations()[0].playbackRate}));
     await page.waitForTimeout(350);
+    const driftAfter=await drifting.evaluate(el=>({transform:getComputedStyle(el).transform,rate:el.getAnimations()[0].playbackRate}));
+    assert.notEqual(driftAfter.transform,driftBefore.transform,'stalled loading keeps moving');
+    assert.ok(driftAfter.rate>0&&driftAfter.rate<driftBefore.rate,'waiting motion slows without stopping');
     assert.equal(await cover.locator('[data-central="false"]').count(),remaining,'elapsed time alone does not clear more pieces');
     for(const stage of ['fetching','received','replayed','mounted']){
       await page.evaluate(stage=>dispatchEvent(new CustomEvent('colophon:load-progress',{detail:{stage}})),stage);
@@ -93,6 +98,7 @@ for (const engine of process.env.LAUNCH_ENGINE === 'webkit' ? [webkit] : [chromi
     await page.waitForURL('**/zoom/**');
     await page.evaluate(()=>dispatchEvent(new CustomEvent('colophon:load-error',{detail:{message:'Record unavailable.'}})));
     assert.match(await cover.locator('.message').textContent(),/Record unavailable/);
+    assert.equal(await cover.locator('[data-drift]').count(),0,'failure stops the waiting animation');
     await page.emulateMedia({reducedMotion:'reduce'});
     mode='empty';
     await page.evaluate(()=>sessionStorage.clear());

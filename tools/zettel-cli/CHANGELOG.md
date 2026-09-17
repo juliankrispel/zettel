@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.156.1 — 2026-09-17
+
+- The loading artwork keeps moving gently when loading takes longer.
+- The shelf starts closed unless you have chosen to keep it open. Toggle it with Command–backslash on Mac or Control–backslash elsewhere.
+
 ## 0.156.0 — 2026-09-17
 
 - Exporting a record now refuses locations that would put a second copy on your shelf.

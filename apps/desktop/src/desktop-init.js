@@ -45,6 +45,16 @@
     let seed=1829;
     const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
     const strokes=[];
+    const drifting=new Set();
+    let lastProgress=Date.now(),driftTimer;
+    // Native animations keep waiting pieces alive. Only their pace needs occasional updates;
+    // after easing down to a crawl, no timer runs until real progress arrives again.
+    const paceDrift=()=>{
+      clearTimeout(driftTimer);
+      const rate=.2+.8*Math.exp(-(Date.now()-lastProgress)/1400);
+      for(const motion of drifting)motion.updatePlaybackRate(rate);
+      if(drifting.size&&rate>.201)driftTimer=setTimeout(paceDrift,200);
+    };
     function stroke(shape, transform, central=false){
       const group=node('g',{transform,'data-central':central},svg);
       const ink=node('path',{d:shape,fill:'currentColor'},group);
@@ -81,8 +91,18 @@
       const gestures=groupedMarks(marks);
       const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
       await Promise.all(gestures.map(async(group,i)=>{
+        const idle=node('g',{'data-drift':'true'},svg);
+        for(const {s} of group)idle.append(s.group);
+        const driftAngle=random()*Math.PI*2,distance=18+random()*14;
+        const motion=idle.animate([
+          {transform:'translate(0px,0px)'},
+          {transform:`translate(${Math.cos(driftAngle)*distance}px,${Math.sin(driftAngle)*distance}px)`}
+        ],{duration:1800+random()*1000,iterations:Infinity,direction:'alternate',easing:'ease-in-out'});
+        drifting.add(motion);
         await waitForStage(Math.floor(i/(gestures.length-1)*7));
-        if(loadFailed)return;
+        const drift=getComputedStyle(idle).transform;
+        drifting.delete(motion);motion.cancel();
+        if(loadFailed){idle.remove();return;}
         const final=i===gestures.length-1;
         const x=group.reduce((sum,p)=>sum+p.x,0)/group.length;
         const y=group.reduce((sum,p)=>sum+p.y,0)/group.length;
@@ -106,7 +126,10 @@
           if(j)contact+=(final?125:70)+random()*65;
           const pieceDelay=contact/speed;
           // Translation and rotation have separate timing, like pressure applied off-centre.
-          const piece=node('g',{'data-piece':'true','data-gesture':kind},svg);piece.append(s.group);
+          const piece=node('g',{'data-piece':'true','data-gesture':kind},svg);
+          const carried=node('g',{},piece);
+          carried.style.transform=drift;carried.append(s.group);
+          if(!idle.children.length)idle.remove();
           piece.style.transformBox='fill-box';piece.style.transformOrigin='center';
           const frames=Array.from({length:41},(_,k)=>{
             const t=k/40;
@@ -140,6 +163,7 @@
       const stage=stageNames[event.detail?.stage];
       if(loadFailed||!Number.isInteger(stage)||stage<loadStage)return;
       loadStage=stage;
+      lastProgress=Date.now();paceDrift();
       shadow.querySelector('.status').textContent=stageWords[stage];
       try{sessionStorage.setItem('colophon:launch-stage',String(stage));}catch{}
       const released=waiters.filter(waiter=>waiter.stage<=stage);
@@ -155,9 +179,11 @@
     const ready=()=>{
       if(loadFailed)return;
       clearTimeout(slow);message.hidden=true;progress({detail:{stage:'ready'}});resolveReady();
+      clearTimeout(driftTimer);
     };
     const failed=event=>{
       loadFailed=true;clearTimeout(slow);
+      clearTimeout(driftTimer);
       root.dataset.colophonLoading='';
       for(const waiter of waiters.splice(0))waiter.resolve();
       for(const s of strokes)if(!s.central)s.group.style.display='none';
@@ -176,6 +202,7 @@
     window.addEventListener('colophon:ready',ready);
     window.addEventListener('colophon:load-error',failed);
     const clearing=reduced?Promise.resolve():movePieces(strokes.filter(s=>!s.central));
+    if(!reduced)paceDrift();
     const finish=async()=>{
       await Promise.all([clearing,documentReady]);
       if(finishing||loadFailed)return;

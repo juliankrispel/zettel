@@ -6,13 +6,6 @@
 
 export const SIDEBAR_KEY = "newsprint:sidebar";
 
-/**
- * Below this the sidebar defaults closed on a FIRST visit, because at this width an open
- * sidebar and the document measure cannot both fit and the text is what the page is for.
- * A stored choice still wins -- see `readSidebarOpen`.
- */
-export const NARROW = 1100;
-
 const read = (storage: Storage | null, key: string): string | null => {
   try {
     return storage?.getItem(key) ?? null;
@@ -27,12 +20,8 @@ const write = (storage: Storage | null, key: string, value: string): void => {
   } catch { /* a reader who cannot store a preference still gets a page */ }
 };
 
-export const readSidebarOpen = (storage: Storage | null, width: number): boolean => {
-  const stored = read(storage, SIDEBAR_KEY);
-  if (stored === "open") return true;
-  if (stored === "closed") return false;
-  return width >= NARROW;
-};
+export const readSidebarOpen = (storage: Storage | null): boolean =>
+  read(storage, SIDEBAR_KEY) === "open";
 
 export const writeSidebarOpen = (storage: Storage | null, open: boolean): void =>
   write(storage, SIDEBAR_KEY, open ? "open" : "closed");
