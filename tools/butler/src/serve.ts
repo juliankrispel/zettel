@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, statSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -228,6 +228,7 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * router merely knows how to carry. A server started without it carries no trace of it at all.
    */
   readonly relay?: RelayHandlers;
+  readonly ensureAsset?: (dir: string) => Promise<void>;
 }
 
 /**
@@ -244,6 +245,8 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
  * is caught by the very signatures it moved.
  */
 export interface RelayHandlers {
+  readonly assetGet?: (recordId: string, id: string) => { readonly status: number; readonly body: unknown };
+  readonly assetPost?: (recordId: string, body: unknown) => { readonly status: number; readonly body: unknown };
   /** `POST records` — verify the founding txn is a chain-valid founding self-grant, derive the
    *  record id from its bytes, and create the mailbox. 201 `{recordId}` on a fresh mailbox, 200
    *  `{recordId, ok: true, idempotent: true}` re-creating an identical one, 4xx on a tampered or
@@ -1099,6 +1102,24 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       const recordId = rest.slice(0, slash);
       const tail = rest.slice(slash); // starts with "/"
 
+      if (tail === "/assets" || tail.startsWith("/assets/")) {
+        if (!relay.assetGet || !relay.assetPost) return sendJson(res, 501, JSON.stringify({ error: "relay needs an attachment-sync update" }));
+        if (tail === "/assets" && req.method === "POST") {
+          // 25 MiB files plus the sealed/base64 envelope. Bounded before JSON parsing.
+          void readBody(req, 48 * 1024 * 1024).then(raw => {
+            let body: unknown;
+            try { body = JSON.parse(raw); } catch { return sendJson(res, 400, JSON.stringify({ error: "invalid attachment JSON" })); }
+            const r = relay.assetPost!(recordId, body);
+            sendJson(res, r.status, JSON.stringify(r.body));
+          }).catch(err => refuseBody(req, res, err));
+          return;
+        }
+        if (tail.startsWith("/assets/") && req.method === "GET") {
+          const r = relay.assetGet(recordId, tail.slice(8));
+          return sendJson(res, r.status, JSON.stringify(r.body));
+        }
+        return sendJson(res, 405, JSON.stringify({ error: "attachments use POST assets or GET assets/<id>" }));
+      }
       if (tail === "/manifest") {
         if (req.method !== "GET") {
           return sendJson(res, 405, JSON.stringify({ error: `the manifest is a GET; ${req.method} is not answered here` }));
@@ -1595,7 +1616,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // A record's own assets live under the record, not the chrome, and each record's are reached
       // only through its own name.
       if (rest.startsWith("/assets/")) {
-        return void sendFile(res, resolvePath(join(doc.path, "assets")), rest.slice("/assets/".length));
+        const name = rest.slice("/assets/".length);
+        if (opts.ensureAsset && /^[a-f0-9]{64}\.(?:bin|png|jpg|gif|webp)$/.test(name)
+          && !existsSync(join(doc.path, "assets", name))) {
+          return void opts.ensureAsset(doc.path).then(() => existsSync(join(doc.path, "assets", name))
+            ? sendFile(res, resolvePath(join(doc.path, "assets")), name)
+            : sendJson(res, 503, JSON.stringify({ error: "Attachment is not available on this Mac yet. Try again shortly." })))
+            .catch(() => sendJson(res, 503, JSON.stringify({ error: "Attachment is still syncing. Try again shortly." })));
+        }
+        return void sendFile(res, resolvePath(join(doc.path, "assets")), name);
       }
     }
 

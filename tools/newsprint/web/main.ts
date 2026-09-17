@@ -1,3 +1,4 @@
+import { retryAssetImages } from "./reply-image.ts";
 import { paintSealedAbsences } from "./sealed-reading.ts";
 import {
   runLength,
@@ -2314,6 +2315,16 @@ const connect = (): void => {
   // is chosen by the path before the seat claim is read. `?as=` is the only parameter left.
   const es = new EventSource(`${recordBase}/events?${params}`);
   eventSource = es;
+  es.addEventListener("open", () => {
+    if (generation === recordGeneration) retryAssetImages(document);
+  });
+  es.addEventListener("asset", event => {
+    if (generation !== recordGeneration) return;
+    try {
+      const { path } = JSON.parse((event as MessageEvent).data);
+      if (typeof path === "string") retryAssetImages(document, path);
+    } catch { /* Advisory image readiness; malformed events do not affect editing. */ }
+  });
 
   // The claimed time and the activity kind are read back off the integrated file rather than
   // taken from the frame: the butler's txn frame carries only `file` and `mintingSeat`, while

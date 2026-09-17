@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.159.0 — 2026-09-17
+
+- Files and images in shared documents and replies sync through the relay, including encrypted records.
+- Interrupted attachment transfers retry without holding up text edits.
+- Requires an updated relay; older relays continue syncing text and report attachments as pending.
+
 ## 0.158.0 — 2026-09-17
 
 - Agents can read and write Colophon JSON blocks through MCP, including collapsibles in documents and formatted replies.

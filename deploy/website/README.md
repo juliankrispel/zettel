@@ -76,8 +76,8 @@ The manifest is never cached; versioned binaries can be cached indefinitely.
   the native runtime; they do not prove Launch Services, Gatekeeper or the live relay.
 - Install the DMG on a second Mac without development certificates.
 - Rehearse new-user identity, folder choice, invitation and collaboration from the public build.
-- Attachment bytes currently do not travel through the relay. File cards can sync without their
-  contents being downloadable on the other Mac. Resolve or clearly scope this before broad launch.
+- Deploy [attachment relay support](../../docs/attachment-sync.md) before releasing a client that
+  uses it. The published 0.10.0 app still syncs file cards without their bytes.
 - Nik's existing 0.5.43 app needs one manual install of an updater-enabled DMG.
 
 Checks: `node --test deploy/website/website.test.mjs`, `python3 apps/desktop/test_dist_build.py`,
