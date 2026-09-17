@@ -25,17 +25,8 @@ export interface TopBarModel {
   readonly unread?: number;
   readonly degraded: boolean;
   /**
-   * THE SEGMENTS AFTER THE RECORD, ONE PER LEVEL BELOW THE DOCUMENT (spec §2: "the crumb grows by
-   * one segment per level and ends in the current node"). Empty at Level 0, `[passage]` at Level 2,
-   * `[passage, "archivist, 3h ago"]` at Level 3 -- board 22W-0's `Insulin › Regulation ›
-   * you, Sep 2 › archivist, 10:15`.
-   *
-   * WAS `conversation: { label } | null` (FIX 4b, 2026-09-08), which could say "one level deeper
-   * than the record" and nothing else. Level 3 is two levels deeper, and a crumb that dropped the
-   * passage to make room would have said the branch was a child of the record.
-   *
-   * Every segment but the last is a door -- board 1PH-0's rule, unchanged: the parent segments
-   * activate, the current one does not.
+   * Breadcrumb segments after the record, one per zoom level. Empty at the document;
+   * [passage] at Level 2; [passage, turn] at Level 3. Only parent segments are buttons.
    */
   readonly trail: readonly string[];
   readonly root?: "record" | "staff";
@@ -91,21 +82,13 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   };
 
   const crumb = el("nav", "zoom-crumb");
-  // `topbar.ts` OWNS THE ELEMENT, NOT THE CLICK. `#zoom-nav-toggle` is created here (the crumb's
-  // first child) because the sidebar needs a real node to bind its own listener to before it can
-  // mount (mount.ts constructs the top bar first for exactly that reason) -- but the click itself,
-  // its label, and its `aria-expanded` bookkeeping all belong to `sidebar.ts`, which attaches its
-  // own listener to this exact button. A second listener here (there used to be one, wired to a
-  // no-op) bought nothing and cost a round of review to notice it was disarmed.
+  // Create the toggle before mountSidebar binds its click, label and expanded state.
+  // The sidebar is the only owner of that interaction.
   const navToggle = el("button", "zoom-nav-toggle");
   navToggle.id = "zoom-nav-toggle";
   navToggle.type = "button";
   navToggle.textContent = "☰";
-  // THE KEY IS THE CONTROL'S, THE LABEL IS THE PANE'S. `sidebar.ts` owns this button's click, its
-  // "Navigation" label and its `aria-expanded` bookkeeping — all of which change as the pane opens
-  // and shuts. Its KEY does not change, and naming it here keeps the element's identity with the
-  // element's owner: GATE 8 asks whether the control names its key, and the answer must not depend
-  // on whether a pane happened to mount.
+  // The shortcut is fixed; sidebar.ts owns the changing label and expanded state.
   navToggle.setAttribute("aria-keyshortcuts", shortcutFor("nav-toggle").ariaKeyShortcuts);
   navToggle.title = shortcutTooltip("nav-toggle", "Navigation");
   const separator = (): HTMLElement => {
@@ -130,21 +113,9 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   archivedLabel.hidden = true;
   crumb.append(navToggle, record, titleHere, archivedLabel);
 
-  // EACH TRAIL SEGMENT IS ONE NODE FOR AS LONG AS IT IS ON THE CRUMB (0.104.0).
-  //
-  // This used to be `rebuildTail`: delete everything after `record`, rebuild from `trail`, on every
-  // render. That made per-segment motion impossible in both directions -- a segment leaving was
-  // already gone before anything could animate it, and a naive "entering" animation would fire on
-  // every segment every time, because every segment was always new. It is the passage aperture's
-  // lesson at the scale of a breadcrumb: a transition on a rebuilt copy has nothing to track.
-  //
-  // So segments are RECONCILED by position. One that persists keeps its node -- it does not
-  // re-enter -- and only changes role in place (a door when something sits below it, "here" when
-  // it is last). A new one at the end enters. One that is gone becomes a REMNANT: its original
-  // node, reclassed out of the crumb's vocabulary, inert and aria-hidden, left to animate out and
-  // then removed. Logically the crumb is correct the instant `render` returns -- clicks,
-  // `aria-current`, and every structural gate see the new trail at once -- and visually the
-  // departing segment still gets to leave.
+  // Reuse breadcrumb nodes by position so unchanged segments do not animate on repaint.
+  // Departing segments become inert, aria-hidden remnants until their exit animation ends.
+  // The accessible trail updates immediately; only its old paint lingers.
   interface Segment { readonly label: string; readonly wrap: HTMLElement; node: HTMLElement }
   let segments: Segment[] = [];
   let rendered = false;
@@ -167,11 +138,8 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
 
   const retire = (segment: Segment): void => {
     const { wrap } = segment;
-    // OUT OF FLOW, PINNED WHERE IT STOOD. A remnant left in the row still counts toward the row's
-    // height -- and a departing step is a <button>, 27.55px against the 24px the row settles at, so
-    // for the whole of its exit the top bar stood 3.55px taller. The bar is what the sticky passage
-    // slot hangs from, so every aperture moved with it: two e2e scenes caught the pinned document
-    // 4px off. A segment leaving must not move anything that is staying.
+    // Pin departing segments outside the flow: their exit must not change the bar's height
+    // or move the sticky passage below it.
     const at = wrap.getBoundingClientRect();
     const row = crumb.getBoundingClientRect();
     wrap.style.position = "absolute";
@@ -197,10 +165,8 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
 
   const rebuildTail = (title: string, trail: readonly string[], atStaff: boolean): void => {
     titleHere.textContent = title;
-    // HIDING IT IS NOT ENOUGH. Below the document the title lives in the `record` door, and a
-    // hidden span that still says `zoom-crumb-here` and `aria-current="page"` is a second claim to
-    // be the current page -- the first one in document order, so every `.zoom-crumb-here` query
-    // found the record's title instead of the segment the reader is actually on.
+    // Below the document, only the final trail segment is current. Remove this hidden
+    // title's class and aria-current too, so selectors cannot mistake it for that segment.
     const atDocument = trail.length === 0;
     titleHere.hidden = !atDocument;
     titleHere.classList.toggle("zoom-crumb-here", atDocument);
@@ -241,13 +207,8 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       // In position order, ahead of any remnant still leaving at the tail.
       const anchor = next[next.length - 1]?.wrap ?? titleHere;
       anchor.after(wrap);
-      // CLEARED ONCE IT HAS ARRIVED -- and only AFTER the insertion above. An element outside the
-      // document has no computed style and so no animations, and the first version of this asked
-      // before inserting: it found nothing running, cleared `data-entering` at once, and the enter
-      // animation this whole reconciler exists for would never have played in a browser. Left
-      // behind, the attribute described a segment that entered long ago, including on the remnant a
-      // later climb made of it. With nothing running (reduced motion, or no Web Animations) it is
-      // cleared a microtask later, so `render()` still returns with the new segment marked.
+      // Read animations after insertion; detached nodes have none. Clear data-entering on
+      // finish or cancel so a later label update cannot replay the entrance.
       if (wrap.dataset["entering"] !== undefined) {
         const settle = (): void => { delete wrap.dataset["entering"]; };
         const running = typeof wrap.getAnimations === "function" ? wrap.getAnimations() : [];

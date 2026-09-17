@@ -58,7 +58,6 @@ export interface ZoomPageOptions {
    * free to disagree with the one the keyboard uses.
    */
   readonly up: () => void;
-  readonly title: () => string;
   /**
    * The reader activated crumb segment `index` of the trail last handed to `setTrail`. `main.ts`
    * turns that into a level; this page does not know what its own crumb names.
@@ -182,7 +181,7 @@ export const withZoomPage = (
     // THE PANE OWNS THE DOOR; THE BAR OWNS THE CONTROL. `sidebar` is constructed below — the top
     // bar has to exist first, because `#zoom-nav-toggle` is its child — and this closure is only
     // ever called by a reader pressing the menu, long after both are up.
-    setArchived: (archived) => { if (name !== null) void changeArchive(name, archived); },
+    setArchived: (archived) => { void changeArchive(name, archived); },
     // Resolved once at mount: the bridge is a property of the host this page is running in, and
     // it cannot appear or vanish while a window is open.
     rename: desktopRename(win),
@@ -369,33 +368,22 @@ export const withZoomPage = (
   // same reason: the editor's own commit-driven repaints must not wipe it.
   let composer: Composer | null = null;
   let composerTarget: ComposerTarget | null = null;
-  // The floating passage door (passage-door design §3A). Module-scoped for the same reason
-  // `composer` is: `repaint()` above must reach it, and it is built inside `mount`.
-  //
-  // MERGE NOTE (2026-09-09): `cc/door-floats` was written against `composerHandle: string | null`,
-  // which `cc/zoom-branches` had already widened to `composerTarget: ComposerTarget | null` so a
-  // branch's composer could answer a TURN rather than a thread. The wider contract wins; the door
-  // never read that field.
+  // Built inside the editor mount, retained here for repaint().
   let door: PassageDoor | null = null;
   let suggestions: ReturnType<typeof mountSuggestionMarks> | null = null;
   // Same shape and same reason as `composer` above: built inside `mount` because it writes (a
   // resolve is a transaction, so it needs the session's allocator), read from `repaint`.
   let convoFoot: ConversationFoot | null = null;
-  // KEPT BY `opened(name, client)`, WHICH USED TO DISCARD IT (`(record, _client) => …`, I8 in the
-  // conversation plan's ledger). The owed label's reason names WHEN this seat was named, and a
-  // claimed time lives only in the transaction envelopes `client.files()` exposes.
+  // Claimed reply times come from the client's transaction envelopes, not the document.
   let currentClient: Client | null = null;
-  // This page's OWN lookup, not `conversation/mount.ts`'s private one: threading that instance
-  // across files would couple two modules that otherwise share nothing. The duplication costs one
-  // extra attribution-index derivation per real new commit (memoized by txn-file count,
-  // attribution.ts:82-89), which buys a clean ownership boundary.
+  // Keep this page's time lookup independent of the conversation renderer's cache.
   const composerTimes = createTimeLookup();
 
   const repaint = (): void => {
     if (editor === null || host === null) return;
     const doc: Doc = editor.doc;
     const title = titleOf(doc) ?? name;
-    if (name !== null) review.update(doc, name, currentClient?.files() ?? []);
+    review.update(doc, name, currentClient?.files() ?? []);
     topbar.render({
       title,
       unread: review.count(),
@@ -411,7 +399,7 @@ export const withZoomPage = (
       // Read from the pane's own list rather than kept as a second copy here: the sidebar is what
       // the shelf answers to, and two records of what is put away would disagree the moment one
       // of them missed a repaint.
-      archived: name !== null && sidebar.archived().has(name),
+      archived: sidebar.archived().has(name),
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
@@ -451,29 +439,8 @@ export const withZoomPage = (
     back.render(backLabel(title, trail));
   };
 
-  /*
-   * A COMMIT IS NOT A REPAINT, AND `onCommit` FIRES ONLY FOR THE FORMER. Found by Task 5's browser
-   * gate (composer plan), which is the only surface where it was ever observable.
-   *
-   * `opts.onCommit?.()` used to be the last statement INSIDE `repaint`, so every chrome update
-   * announced itself as a commit. That is a cycle, because `main.ts`'s `onCommit` legitimately
-   * calls back into this page -- `page.setConversation(conversation.label())`, keeping the crumb
-   * agreeing with a conversation a peer may have just changed -- and every setter here repaints:
-   *
-   *     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
-   *
-   * unbounded, on any repaint taken while the address bar names a conversation. It blew the stack
-   * every time a reader opened one (`setComposerThread` -> repaint -> ...), and nothing saw it: the
-   * conversation's own DOM was already painted by then, and the RangeError escaped a click handler
-   * as an uncaught page error that no assertion reads. The composer is where it stopped being
-   * invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
-   * "Could not complete that action -- Maximum call stack size exceeded" and the reply never landed.
-   *
-   * Hoisting the call to the editor's own commit subscription fixes the CLASS, not the instance: no
-   * chrome setter can announce a commit any more, whatever a future callback does with the news.
-   * The ordering the old comment protected is kept exactly -- chrome first, then the callback, so a
-   * conversation page reads the same doc/files this repaint derived its own state from.
-   */
+  // Notify only on a commit, never from repaint: onCommit can call setters that repaint.
+  // Update chrome first so the conversation callback reads the same committed document.
   const committed = (): void => {
     sidebar.render();
     repaint();

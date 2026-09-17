@@ -53,7 +53,7 @@ const setup = (stamped = false, grouped = false, legacy = false) => {
   const createMount = vi.fn((_session: EditorMountSession) => () => editor);
   const zoom = withZoomPage(createMount, {
     topbarHost: element(), footHost: element(), composerHost: element(), backHost: element(), footRowHost: element(),
-    seat: editor.agent, title: () => "Test", go, up: () => {}, openTrail: () => {},
+    seat: editor.agent, go, up: () => {}, openTrail: () => {},
     onCommit: () => page.refresh(),
   });
   const page = mountConversationPage({ host, header, doc: () => editor.doc, files: () => [], self: editor.agent,

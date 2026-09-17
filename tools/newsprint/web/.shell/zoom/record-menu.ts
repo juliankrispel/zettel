@@ -1,23 +1,6 @@
-// THE ACTS THAT BELONG TO THE OPEN RECORD, behind one disclosure.
-//
-// WHY THEY ARE NOT IN THE SIDEBAR. Archiving used to be a word on every row of the record list,
-// revealed on hover. It cost every row the width of that word — the current record's title was
-// truncated to make room for an act almost nobody performs ("Colophon's Immediate Ro…", measured
-// in the running app, 2026-09-13) — and it put a rare operation in the place a reader looks most
-// often. A list of records should read as a list of records.
-//
-// WHY RENAME IS NOT IN THE MENU BAR. It was, and Julian could not find it: "that is really hard
-// to find and unintuitive why is it not just part of the tauri app?" The answer is that the SHEET
-// is the app and has to be — moving a directory is a native act, and the desktop process is the
-// trusted door (board row 130) — but that argument is about who PERFORMS the move, never about
-// where you press. So the control joins the record's other act, and the page only ever ASKS: the
-// in-app dialog collects the name; the native door validates and moves the folder.
-//
-// ESCAPE IS BORROWED, NOT TAKEN. This page has a two-party Escape handshake — `main.ts`'s level
-// router and `select.ts`'s float both bail on `defaultPrevented` — and a third listener that
-// consumed Escape unconditionally broke it silently once already. So this one listens in the
-// CAPTURE phase and calls preventDefault ONLY while the menu is open. Closed, it is not in the
-// conversation at all: one keypress closes this menu or changes level, never both.
+// Actions for the open record live behind one menu, rather than on every shelf row.
+// Rename collects a name in-app; only the native bridge moves the folder.
+// Capture Escape only while this menu is open: one press closes it without changing zoom level.
 
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip, type ShortcutId } from "../../shortcuts.ts";
 
@@ -25,13 +8,7 @@ export interface RecordMenuOptions {
   readonly host: HTMLElement;
   /** Put the open record away, or take it back. The menu never learns the claim's shape. */
   readonly setArchived: (archived: boolean) => void;
-  /**
-   * Open the in-app rename dialog, or `null` where there is no app to ask.
-   *
-   * NULL IS A STATE, NOT AN ABSENCE TO PAPER OVER. In a browser there is no native door and no
-   * honest way to move a folder, so the act says so rather than disappearing — a key that is
-   * advertised must have a control, and a control that cannot act must explain itself.
-   */
+  /** Open Rename, or null in a browser. The disabled item stays focusable to explain why. */
   readonly trash?: (() => void) | null;
   readonly rename: (() => void) | null;
   readonly people?: () => void;
