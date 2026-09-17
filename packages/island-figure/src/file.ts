@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { bindFileStatus } from "./asset-status.js";
 import { defineIslandModel } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -40,6 +41,8 @@ export const registerFileIsland = (): void => {
       card.contentEditable = "false";
       card.tabIndex = 0;
       card.innerHTML = fileCardHtml(node.props);
+      const link = card.querySelector<HTMLAnchorElement>("a.file-download");
+      if (link) bindFileStatus(link);
       // Focusing the card selects its opaque position; the link retains native download behavior.
       card.addEventListener("focus", () => {
         const range = document.createRange();

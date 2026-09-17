@@ -15,7 +15,7 @@
 
 import { replyPlacement, type AgentWorkClaim } from "../../../agent-work.ts";
 import { renderSuggestionGroup, type AttachedSuggestion } from "./decision.ts";
-import { replyImageError } from "../../../reply-image.ts";
+import { bindAttachmentStatus } from "@zettel/island-figure";
 import { type Reply, blocksToHtml } from "@zettel/marginalia";
 import { discKindFor } from "../topbar.ts";
 import { replyCountLabel } from "./branch.ts";
@@ -151,8 +151,8 @@ const buildTurn = (
     // `blocksToHtml` returns HTML it has already escaped (text escaped, hrefs SAFE_URL-checked).
     // Assigning it to innerHTML is its intended use -- re-escaping or string-building around it
     // would double-escape marks and mention chips.
-    body.addEventListener("error", replyImageError, true);
     body.innerHTML = blocksToHtml(reply.blocks, { selfSeat: self });
+    bindAttachmentStatus(body);
     // Spec §5: "One hue; the difference is shape, never a palette" -- the same law stated for
     // discs, and mentions are chips too. `chipHtml` (packages/marginalia/reply-render.ts) writes
     // a per-agent `style="color: ${agentColor(seat)}"` on every mention -- correct for the margin

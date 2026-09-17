@@ -1,7 +1,7 @@
 import { recordMove } from "./record-move.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, readdirSync, realpathSync, statSync, existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdirSync, readdirSync, realpathSync, statSync, existsSync, constants } from "node:fs";
+import { readFile, stat, access } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
@@ -311,14 +311,18 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
  * caller-supplied relative path, and the next caller may not have the router's refusal in front of
  * it. The gate that has teeth is on the router's check, where the refusal actually happens.
  */
-const sendFile = async (res: ServerResponse, root: string, relative: string): Promise<void> => {
+const sendFile = async (res: ServerResponse, root: string, relative: string, head = false): Promise<void> => {
   const file = resolvePath(join(root, relative));
   if (file !== root && !file.startsWith(root + sep)) {
     res.writeHead(403, { "content-type": "application/json" });
     return void res.end(JSON.stringify({ error: "that path is outside the directory it was asked of" }));
   }
   try {
-    const bytes = await readFile(file);
+    if (head) {
+      if (!(await stat(file)).isFile()) throw new Error("not a file");
+      await access(file, constants.R_OK);
+    }
+    const bytes = head ? undefined : await readFile(file);
     res.writeHead(200, {
       "content-type": CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
       ...(extname(file) === ".bin" ? { "content-disposition": "attachment", "x-content-type-options": "nosniff" } : {}),
@@ -1666,11 +1670,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         if (opts.ensureAsset && /^[a-f0-9]{64}\.(?:bin|png|jpg|gif|webp)$/.test(name)
           && !existsSync(join(doc.path, "assets", name))) {
           return void opts.ensureAsset(doc.path).then(() => existsSync(join(doc.path, "assets", name))
-            ? sendFile(res, resolvePath(join(doc.path, "assets")), name)
+            ? sendFile(res, resolvePath(join(doc.path, "assets")), name, req.method === "HEAD")
             : sendJson(res, 503, JSON.stringify({ error: "Attachment is not available on this Mac yet. Try again shortly." })))
             .catch(() => sendJson(res, 503, JSON.stringify({ error: "Attachment is still syncing. Try again shortly." })));
         }
-        return void sendFile(res, resolvePath(join(doc.path, "assets")), name);
+        return void sendFile(res, resolvePath(join(doc.path, "assets")), name, req.method === "HEAD");
       }
     }
 

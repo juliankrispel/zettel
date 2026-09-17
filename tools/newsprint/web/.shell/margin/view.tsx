@@ -1,4 +1,5 @@
 /** @jsxImportSource preact */
+import { bindAttachmentStatus } from "@zettel/island-figure";
 import { blocksToHtml, type Reply, type Thread } from "@zettel/marginalia";
 import { parsePositionId } from "@zettel/model";
 import { createContext, h, render, type ComponentChildren } from "preact";
@@ -222,6 +223,7 @@ const ThreadRow = ({ thread, inFooter = false, holderRef }: {
 const RichBody = ({ html }: { readonly html: string }) => {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    bindAttachmentStatus(ref.current);
     for (const mention of ref.current!.querySelectorAll<HTMLElement>(".mention[style]")) mention.removeAttribute("style");
   }, [html]);
   return h("div", { ref, className: "margin-turn-body", dangerouslySetInnerHTML: { __html: html } });

@@ -58,6 +58,36 @@ const serving = async (root: string, staticDir = STATIC): Promise<{ base: string
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
 };
 
+test("attachment HEAD waits for sync, reports failure, and allows a later download", async () => {
+  const root = bootRoot("attachment-check"), name = `${"a".repeat(64)}.bin`;
+  let finish!: () => void, requested!: () => void;
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), {
+    staticDir: bootStatic(),
+    ensureAsset: () => new Promise<void>(resolve => { finish = resolve; requested(); }),
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/attachment-check/zoom/assets/${name}`;
+  try {
+    for (const available of [false, true]) {
+      const started = new Promise<void>(resolve => { requested = resolve; });
+      let answered = false;
+      const request = fetch(url, { method: "HEAD" }).then(response => { answered = true; return response; });
+      await started;
+      assert.equal(answered, false);
+      if (available) {
+        const assets = join(root, "attachment-check.zettel", "assets");
+        mkdirSync(assets); writeFileSync(join(assets, name), "file bytes");
+      }
+      finish();
+      const response = await request;
+      assert.equal(response.status, available ? 200 : 503);
+      assert.equal(await response.text(), "");
+      if (available) assert.equal(response.headers.get("content-disposition"), "attachment");
+    }
+    assert.equal(await (await fetch(url)).text(), "file bytes");
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
 test("old shell URLs redirect permanently without losing their suffix or seat", async () => {
   const { base, stop } = await serving(bootRoot("margin"), bootStatic());
   try {

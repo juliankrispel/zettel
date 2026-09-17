@@ -1,4 +1,4 @@
-import { retryAssetImages } from "./reply-image.ts";
+import { retryAttachments } from "@zettel/island-figure";
 import { paintSealedAbsences } from "./sealed-reading.ts";
 import {
   runLength,
@@ -2316,14 +2316,14 @@ const connect = (): void => {
   const es = new EventSource(`${recordBase}/events?${params}`);
   eventSource = es;
   es.addEventListener("open", () => {
-    if (generation === recordGeneration) retryAssetImages(document);
+    if (generation === recordGeneration) retryAttachments(document);
   });
   es.addEventListener("asset", event => {
     if (generation !== recordGeneration) return;
     try {
       const { path } = JSON.parse((event as MessageEvent).data);
-      if (typeof path === "string") retryAssetImages(document, path);
-    } catch { /* Advisory image readiness; malformed events do not affect editing. */ }
+      if (typeof path === "string") retryAttachments(document, path);
+    } catch { /* Advisory attachment readiness; malformed events do not affect editing. */ }
   });
 
   // The claimed time and the activity kind are read back off the integrated file rather than

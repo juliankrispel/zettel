@@ -1,4 +1,4 @@
-import { replyImageError } from "./reply-image.ts";
+import { bindAttachmentStatus } from "@zettel/island-figure";
 import { agentColor, blocksToHtml, foldBranches, questionCardOf, type Branch, type BlockRenderOpts, type Thread } from "@zettel/marginalia";
 import { Fragment } from "preact";
 import { useRef, useState } from "preact/hooks";
@@ -393,7 +393,7 @@ const TurnView = ({ reply, opts, arriving, pointsAt, thread }: {
         <TextControl label="Cancel edit" onClick={() => opts.onCancelEdit?.()}>Cancel</TextControl>
       </div>
     </> : <>
-      <div className="turn-bodies" onErrorCapture={replyImageError} dangerouslySetInnerHTML={{ __html: blocksToHtml(reply.blocks, marginBlockOpts(thread, reply)) }} />
+      <div className="turn-bodies" ref={root => bindAttachmentStatus(root)} dangerouslySetInnerHTML={{ __html: blocksToHtml(reply.blocks, marginBlockOpts(thread, reply)) }} />
       {opts.agent !== undefined && opts.onReact !== undefined && <ReactionRow
         agent={opts.agent}
         target={reply.handle}

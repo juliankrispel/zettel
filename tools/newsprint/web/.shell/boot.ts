@@ -1,3 +1,4 @@
+import { retryAttachments } from "@zettel/island-figure";
 import { parseAvailability, type SeatAvailability } from "./seat-availability.ts";
 import { mountDesktopRename } from "./desktop-host.ts";
 import { paintSealedAbsences } from "../sealed-reading.ts";
@@ -621,6 +622,7 @@ export const bootShell = async (
         const thisStream = stream;
         stream.addEventListener("open", () => {
           if (mine !== generation || stream !== thisStream) return;
+          retryAttachments(page);
           if (opened) void holdUntilCaughtUp();
           opened = true;
           setConnection("connected", "Connected to the record.");
@@ -628,6 +630,13 @@ export const bootShell = async (
             renderStatusNotice(refusal, null);
             noticeOwner = null;
           }
+        });
+        stream.addEventListener("asset", event => {
+          if (mine !== generation || stream !== thisStream) return;
+          try {
+            const { path } = JSON.parse((event as MessageEvent<string>).data);
+            if (typeof path === "string") retryAttachments(page, path);
+          } catch { /* Readiness is advisory; keep editing if a frame is malformed. */ }
         });
         stream.addEventListener("error", () => {
           if (mine !== generation || stream !== thisStream) return;

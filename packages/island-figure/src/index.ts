@@ -13,6 +13,7 @@
 // never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less
 // upstream program (model/projection/fuzz) via `@zettel/test-islands`.
+import { bindImageStatus } from "./asset-status.js";
 import { arrayStore, defineIslandModel, pidCompare } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
@@ -115,20 +116,6 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     const failure = document.createElement("span");
     failure.hidden = true;
     failure.className = "asset-image-error";
-    failure.textContent = `Image unavailable: ${asset}`;
-    image.addEventListener("error", () => {
-      image.hidden = true;
-      image.dataset["assetFailed"] = "true";
-      const resize = media.querySelector<HTMLElement>(".figure-resize");
-      if (resize) resize.hidden = true;
-      failure.hidden = false;
-      failure.setAttribute("role", "alert");
-    });
-    image.addEventListener("load", () => {
-      image.hidden = false; delete image.dataset["assetFailed"]; failure.hidden = true;
-      const resize = media.querySelector<HTMLElement>(".figure-resize");
-      if (resize) resize.hidden = false;
-    });
     media.append(image, failure);
   } else {
     renderSlot(media, node.slots[MEDIA], ctx);
@@ -225,6 +212,8 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   renderSlot(caption, node.slots[CAPTION], ctx);
   figure.appendChild(caption);
 
+  const assetImage = media.querySelector("img");
+  if (assetImage) bindImageStatus(assetImage);
   return figure;
 };
 
@@ -287,3 +276,5 @@ export const registerFigureIsland = (): void => {
 };
 
 export { registerFileIsland, isFileProps, fileCardHtml, type FileProps } from "./file.js";
+
+export { bindImageStatus, bindFileStatus, bindAttachmentStatus, retryAttachments } from "./asset-status.js";

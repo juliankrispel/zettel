@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { displayFormOf, renderConversation, type ConversationModel } from "./view.ts";
 import type { Turn } from "./turns.ts";
 
@@ -528,7 +528,14 @@ test("the second turn renders H1-H3 and an asset figure, and reports missing byt
   image.dispatchEvent(new Event("error"));
   expect(image.hidden).toBe(true);
   expect(second.querySelector<HTMLElement>(".reply-image-error")!.hidden).toBe(false);
-  expect(second.textContent).toContain(`Image unavailable: ${asset}`);
+  expect(second.textContent).toContain("Image unavailable.");
+  const retry = second.querySelector<HTMLButtonElement>(".asset-retry")!;
+  expect(retry.hidden).toBe(false);
+  retry.click();
+  expect(image.src).toContain("ready=");
+  expect(second.textContent).toContain("Syncing…");
+  image.dispatchEvent(new Event("load"));
+  expect(second.querySelector<HTMLElement>(".asset-status")!.hidden).toBe(true);
 });
 
 test("a refresh never detaches surviving turns or their selected ink", () => {
@@ -552,17 +559,20 @@ test("a refresh never detaches surviving turns or their selected ink", () => {
 
 
 test("walk 6: clock beside the name, relative title, no second clock in a run", () => {
-  const host = document.createElement("div");
-  const first = turn("nik", "first", { time: Date.parse("2026-09-10T09:07:00Z") });
-  const second = turn("nik", "second", { startsRun: false, time: Date.parse("2026-09-10T09:08:00Z") });
-  renderConversation(host, model([first, second]));
-  const rows = host.querySelectorAll<HTMLElement>(".zoom-turn");
-  const clock = rows[0]!.querySelector<HTMLElement>(".zoom-turn-time")!;
-  expect(clock.textContent).toBe("09:07");
-  expect(clock.parentElement).toBe(rows[0]);
-  expect(clock.title).toMatch(/ago|now|yesterday|Thursday/i);
-  expect(rows[1]!.querySelector(".zoom-turn-time")).toBeNull();
-  expect(rows[1]!.title.length).toBeGreaterThan(0);
+  const clockNow = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-10T09:10:00Z"));
+  try {
+    const host = document.createElement("div");
+    const first = turn("nik", "first", { time: Date.parse("2026-09-10T09:07:00Z") });
+    const second = turn("nik", "second", { startsRun: false, time: Date.parse("2026-09-10T09:08:00Z") });
+    renderConversation(host, model([first, second]));
+    const rows = host.querySelectorAll<HTMLElement>(".zoom-turn");
+    const clock = rows[0]!.querySelector<HTMLElement>(".zoom-turn-time")!;
+    expect(clock.textContent).toBe("09:07");
+    expect(clock.parentElement).toBe(rows[0]);
+    expect(clock.title).toMatch(/ago|now|yesterday|Thursday/i);
+    expect(rows[1]!.querySelector(".zoom-turn-time")).toBeNull();
+    expect(rows[1]!.title.length).toBeGreaterThan(0);
+  } finally { clockNow.mockRestore(); }
 });
 test("walk 7: turn mentions print the whole seat and carry it in title", () => {
   const host = document.createElement("div");

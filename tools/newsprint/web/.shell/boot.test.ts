@@ -8,6 +8,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { bootShell, type ShellEventSource } from "./boot.ts";
+import { bindAttachmentStatus } from "@zettel/island-figure";
 import type { IndexAnswer, ShelfMount } from "./shelf.ts";
 
 const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/index.html"), "utf8");
@@ -87,6 +88,37 @@ const setup = (): void => {
 beforeEach(() => {
   setup();
   localStorage.clear();
+});
+
+test("attachment arrivals and reconnects retry failed images; a closed record ignores them", async () => {
+  const stream = new FakeEvents();
+  const shell = await bootShell(() => editable(), {
+    document, url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: network(), openEventSource: () => stream,
+  });
+  try {
+    const asset = `assets/${"a".repeat(64)}.png`;
+    const body = document.body.appendChild(document.createElement("div"));
+    body.innerHTML = `<div class="fig-media"><img src="${asset}"></div>`;
+    bindAttachmentStatus(body);
+    const image = body.querySelector("img")!;
+    image.dispatchEvent(new Event("error"));
+    const original = image.src;
+    stream.emit("asset", JSON.stringify({ path: "assets/../outside.png" }));
+    stream.emit("asset", "malformed");
+    expect(image.src).toBe(original);
+    stream.emit("asset", JSON.stringify({ path: asset }));
+    expect(image.src).toContain("ready=");
+    image.dispatchEvent(new Event("error"));
+    const first = image.src;
+    stream.emit("open");
+    expect(image.src).not.toBe(first);
+    image.dispatchEvent(new Event("error"));
+    shell?.destroy();
+    const closed = image.src;
+    stream.emit("asset", JSON.stringify({ path: asset }));
+    expect(image.src).toBe(closed);
+  } finally { shell?.destroy(); }
 });
 
 test("a seatless route names the record and quietly explains how Colophon works without starting work", async () => {
