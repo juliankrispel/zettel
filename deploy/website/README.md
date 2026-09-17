@@ -14,6 +14,11 @@ Other sessions can prepare a release concurrently. Incorporate the current main 
 an unused version, and commit before building. Never replace a published version's artifacts or
 point the feed back at an older version.
 
+Before building, review the new entry in `apps/desktop/CHANGELOG.md` against the
+[changelog copy guard](../../AGENTS.md#changelog-copy-guard). This is the exact text shown in the
+update dialog. Before publishing, read `notes` in the staged `releases/latest.json` and confirm
+it is the reviewed copy. Record that copy review in the release receipt alongside build checks.
+
 The Apple notary profile is `colophon`. The updater key is a separate key at
 `~/.tauri/colophon-updater.key`; keep a secure backup. Its public half is committed in
 `apps/desktop/tauri.conf.json`. Losing the private key means existing apps cannot accept future

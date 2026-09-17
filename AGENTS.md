@@ -137,6 +137,25 @@ anyone could notice bumps the version and gains an entry, in the same commit.**
   am I running*. The changelog answers *what changed, and does it break me*, which nothing can
   derive. The stamp is what makes a stale install visible; the entry is what makes it actionable.
 
+## Changelog Copy Guard
+
+Before committing a changelog entry, read it as someone deciding whether to update.
+For Colophon, `apps/desktop/CHANGELOG.md` goes straight into the native update dialog.
+
+- Say what the person can do now, or which annoyance is fixed. Use the names they see in the app.
+- Keep each bullet to one change, usually one sentence. Add directions only when needed to find it.
+- Cut implementation details, test results, exhaustive edge cases, and assurances about what stayed
+  unchanged. Put those in the PR or release receipt. Keep compatibility warnings and actions users
+  must take; CLI notes should still name relevant commands, flags, and output changes.
+- Cut hype and vague claims such as “seamless”, “robust”, or “improved experience”. Name the actual change.
+- Final pass: can a reader understand every bullet without knowing the code or this conversation?
+  Does every sentence help them use the update? Rewrite or delete anything that fails either check.
+
+Example: “Invite someone from the document’s People page and copy a link to share with them.”
+Avoid: “Adds key-bound invitation handling, preserves seat identity, and refuses revoked access.”
+
+Apply this to new entries; leave published release notes alone unless asked to correct them.
+
 ## Newsprint-Only Delivery
 
 When a change is confined to `tools/newsprint/` and does not modify core packages, use proportionate focused verification and merge the completed branch into local `main` directly. It does not require a rigorous review cycle unless the user explicitly asks for one or the focused checks expose broader risk.
