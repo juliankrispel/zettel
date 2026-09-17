@@ -1,6 +1,8 @@
 import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
 import { recordCopies } from "./shelf-names.ts";
+import { appendPlacement } from "./structured-writes.ts";
+import { parse as parseMarkdown } from "@zettel/markdown";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -823,21 +825,30 @@ export const zettelTools = (
   },
   {
     name: "zettel_append",
-    description: "Append markdown at the document's end (paragraphs, h1-h3, lists with one level of nesting, code, blockquote, image; inline bold/italic/underline/strikethrough/link/code).",
+    description: "Insert markdown blocks. By default, append at the document's end; pass before or after with a block handle from zettel_read to place them there. To add content below the title, use after with the title's handle. One call supports multiple paragraphs, h1-h3, lists with one level of nesting, code, blockquote, image, and inline formatting. Use this for new content; zettel_suggest proposes changes to existing plain text.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" } },
+      properties: {
+        record: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" },
+        before: { type: "string", description: "Insert before this block handle; excludes after" },
+        after: { type: "string", description: "Insert after this block and its children; excludes before" },
+      },
       required: ["record", "markdown", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
+      const before = args["before"] === undefined ? null : asString(args, "before");
+      const after = args["after"] === undefined ? null : asString(args, "after");
       return withWrites(dir, (write) => {
         const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const placement = appendPlacement(c.doc, dir, before, after);
         // Client.append itself raises the M2.5 markdown-subset refusals (unsupported block/mark,
         // heading level, list nesting, tables, empty markdown) — let them propagate, unmodified.
-        const file = c.append(markdown, "append/mcp", Date.now());
+        const file = placement.at === undefined
+          ? c.append(markdown, "append/mcp", Date.now())
+          : c.appendAt(markdown, placement.at, placement.parent, "append/mcp", Date.now());
         write(dir, file, seat, c);
         return receipt({ appended: createdBlockHandles(c.doc, file.json) }, unverified);
       });
@@ -908,7 +919,7 @@ export const zettelTools = (
       "the proposal in one tap. Use it when the block is someone else's prose, or when zettel_revise " +
       "was refused. A rewrite (too extensive for an inline word diff) requires thread and either attach " +
       "to your existing live answer or a non-empty note that becomes an answer in that thread. Small fixes may omit them. " +
-      "Only the reply author may attach; attach refuses note and replyTo. Pass text only, without a list, task, heading, or quote marker -- inline formatting is not part of a proposal.",
+      "Only the reply author may attach; attach refuses note and replyTo. Pass plain text only: Markdown blocks and inline formatting are refused outside code blocks. For new formatted content, use zettel_append with before or after instead of proposing a title replacement.",
     inputSchema: {
       type: "object",
       properties: {
@@ -932,6 +943,11 @@ export const zettelTools = (
       return withWrites(dir, (write) => {
         const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const range = requireBlock(c.doc, dir, handle, "suggest");
+        if (range.blockType !== "code" && parseMarkdown(newText).some((block) =>
+          block.kind !== "paragraph" || block.inline.spans.length > 0)) {
+          throw new Error(`suggest: ${range.blockType} proposal contains Markdown. Pass plain text only. ` +
+            "To insert new formatted blocks, use zettel_append with before or after. Nothing was written.");
+        }
         // ISLAND GUARD (mirrors zettel_revise's own, above): reparsing text holding an inline
         // object (the "￼" placeholder) cannot preserve that object's identity.
         if (!range.textOnly) {

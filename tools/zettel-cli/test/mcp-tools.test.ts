@@ -21,6 +21,7 @@ import {
 import { handleMcp, type McpCtx, type McpRecordEntry, type McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { blockReading, bodyReadings } from "../src/reading.ts";
+import { readRecord } from "../src/read-record.ts";
 import { keyFor } from "../src/keystore.ts";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { relayClient } from "../src/relay-client.ts";
@@ -223,6 +224,41 @@ test("zettel_append: grows the record, and refuses the M2.5 subset's own way", a
       return true;
     },
   );
+});
+
+for (const signed of [false, true]) test(`zettel_append: positional Markdown is one write (${signed ? "sealed" : "unsigned"})`, async () => {
+  const held = tmp("tools-placement-");
+  const keysRoot = tmp("tools-placement-keys-");
+  const custody = custodyHandlers(held, signed ? { keysRoot } : undefined);
+  custody.birth("board", "julian");
+  const dir = join(held, "board.zettel");
+  const tools = zettelTools(custody, signed ? { keysRoot } : undefined);
+  const ctx = ctxOver(held);
+  const append = toolNamed(tools, "zettel_append");
+  const rows = () => bodyReadings(readRecord(dir, { keysRoot }).doc);
+  const args = { record: "board", seat: "julian" };
+  await append.call({ ...args, markdown: "# Title\n\nExisting body" }, ctx);
+  const title = rows().find((r) => r.text === "Title")!.handle;
+  const before = readDir(dir).txns.length;
+  const receipt = JSON.parse(await append.call({ ...args, after: title,
+    markdown: "## Update\n\nSome **bold** text.\n\n- First\n- Second",
+  }, ctx));
+  assert.equal(readDir(dir).txns.length, before + 1);
+  assert.ok(receipt.appended.length > 1);
+  const inserted = rows();
+  assert.deepEqual(inserted.filter((r) => r.text !== "").map((r) => r.text),
+    ["Title", "Update", "Some bold text.", "First", "Second", "Existing body"]);
+  assert.equal(inserted.find((r) => r.text === "Update")!.blockType, "heading-2");
+  assert.equal(inserted.find((r) => r.text === "First")!.blockType, "list-item");
+  const formatted = inserted.find((r) => r.text === "Some bold text.")!;
+  assert.equal(attributesAt(readRecord(dir, { keysRoot }).doc, formatted.from + 5)["bold"], true);
+  await append.call({ ...args, before: title, markdown: "Opening" }, ctx);
+  assert.equal(rows()[0]!.text, "Opening");
+  const count = readDir(dir).txns.length;
+  for (const placement of [{ before: title, after: title }, { before: "missing" }, { after: 7 }]) {
+    await assert.rejects(append.call({ ...args, ...placement, markdown: "Must not land" }, ctx));
+    assert.equal(readDir(dir).txns.length, count);
+  }
 });
 
 test("zettel_revise: real record state changes, unchanged is a no-op, island guard, and unknown-handle refusal", async () => {
@@ -3035,6 +3071,38 @@ test("zettel_post on a SIGNED record: a granted seat lands tv:1, an ungranted se
     toolNamed(tools, "zettel_post").call({ record: "trust", text: "hello", seat: "cc/stranger" }, ctx),
     /zettel_grant/,
   );
+});
+
+test("suggest refuses Markdown throughout the proposal instead of filing literal syntax", async () => {
+  const held = tmp("tools-suggest-markdown-");
+  const custody = custodyHandlers(held);
+  custody.birth("board", "julian");
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  const dir = join(held, "board.zettel");
+  await toolNamed(tools, "zettel_append").call({ record: "board", seat: "julian", markdown: "# Title\n\nSome text." }, ctx);
+  const { baseJson, txns } = readDir(dir);
+  const title = bodyReadings(loadDoc(baseJson, txns)).find((row) => row.text === "Title")!.handle;
+  const thread = JSON.parse(await toolNamed(tools, "zettel_comment").call({
+    record: "board", handle: title, seat: "julian", text: "Discuss the opening",
+  }, ctx)).thread;
+  const before = readDir(dir).txns.length;
+  for (const text of ["Title\n\n## Update\n\nNew text.", "Title\n\n- Item", "Title with **bold**", "Title with [link](https://example.com)"]) {
+    await assert.rejects(toolNamed(tools, "zettel_suggest").call({
+      record: "board", handle: title, text, seat: "julian", thread, note: "An update",
+    }, ctx), /plain text.*zettel_append/s);
+    assert.equal(readDir(dir).txns.length, before);
+  }
+  await toolNamed(tools, "zettel_suggest").call({
+    record: "board", handle: title, text: "Title: 2 * 3 = 6.\n\nPlain paragraph.",
+    seat: "julian", thread, note: "Plain prose is still supported",
+  }, ctx);
+  await toolNamed(tools, "zettel_append").call({ record: "board", seat: "julian", markdown: "```md\n# Old\n```" }, ctx);
+  const stored = readDir(dir);
+  const code = bodyReadings(loadDoc(stored.baseJson, stored.txns)).find((row) => row.blockType === "code")!;
+  await toolNamed(tools, "zettel_suggest").call({
+    record: "board", handle: code.handle, text: "# New", seat: "julian", thread, note: "Code keeps literal syntax",
+  }, ctx);
 });
 
 for (const [markdown, pasted, kind] of [

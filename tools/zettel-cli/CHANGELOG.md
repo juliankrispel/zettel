@@ -14,6 +14,9 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - Exporting a record now refuses locations that would put a second copy on your shelf.
 - Copies of the same signed record are labelled on the shelf and listed under `copies` in `zettel_list_records`.
+- Agents can insert formatted content before or after a block with `zettel_append`.
+- Suggestions refuse Markdown that would appear as raw formatting characters in your text.
+- MCP reports unsupported arguments instead of silently ignoring them.
 
 ## 0.155.0 — 2026-09-17
 
