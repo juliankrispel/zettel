@@ -391,3 +391,15 @@ test("archived state stays beside the record across levels, and clears on restor
   bar.render(model());
   expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
 });
+
+test("the update door opens unread replies and becomes inert when caught up", () => {
+  const host = document.body.appendChild(document.createElement("header"));
+  let visits = 0;
+  const bar = mountTopBar({ host, openOwed: () => {}, openDocument: () => {}, openTrail: () => {}, openUpdates: () => { visits++; } });
+  bars.push(bar); bar.render(model({ unread: 2 }));
+  const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  dot.click(); expect(visits).toBe(1);
+  bar.render(model({ unread: 0 }));
+  expect(dot.textContent).toContain("Caught up"); expect(dot.disabled).toBe(true);
+  dot.click(); expect(visits).toBe(1);
+});

@@ -25,11 +25,13 @@ the exact message answered, not a nesting level: all descendants belong to its f
 branch. Keep those references, including in existing records; no transaction migration is needed.
 CLI `reply=<handle>` and MCP `replyTo` retain the specific reference while joining that flat branch.
 
-Conversations stays a closable popover. Each entry groups responses at the same reading level
-and opens its first unread reply, with preceding context and a **New since your last visit** divider.
-Choosing an entry never marks it read. Exact reply-reference navigation briefly highlights the
-referenced turn; catch-up navigation does not. Explicit read controls and successful-reply
-acknowledgements keep their existing private, per-response markers.
+**Update review amendment (2026-09-17, row 164).** The state dot opens the first unread reply
+in its full conversation. A floating **Update n of m · Next** line steps through individual
+replies in record order and disappears on reaching the last. The sequence stays fixed while
+new replies arrive. Earlier turns sit above a **New since you last read** divider in softer ink.
+Navigation never marks a reply read. Scrolling past a reply after seeing its beginning, explicit
+Mark read, and successful replies acknowledge it privately on this device. Exact reply-reference
+navigation briefly highlights the referenced turn; catch-up navigation does not.
 
 ## 1. What Colophon is
 

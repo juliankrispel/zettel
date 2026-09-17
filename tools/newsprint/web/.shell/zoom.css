@@ -1533,7 +1533,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
  * It still takes the opacity half, which is the whole point of the fix: the reason it is in this
  * rule at all is that it used to paint at full ink over a document still fading out.
  */
-[data-zoom-arrival] #zoom-conversation > :is(#zoom-level-foot, .zoom-review-navigation) { animation-name: zoom-level-hold; }
+[data-zoom-arrival] #zoom-conversation > #zoom-level-foot { animation-name: zoom-level-hold; }
 
 /* A branch's constant is the original turn. The rest of the page waits for it, including
  * the passage aperture on the climb, which otherwise paints over the travelling turn. */
@@ -2440,52 +2440,27 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-passage-links a { position: absolute; pointer-events: auto; }
 .zoom-passage-links a:focus-visible { outline: 2px solid var(--action); }
 
-/* A temporary chooser over the same paper; the conversation keeps its full measure. */
-.zoom-review-queue {
-  position: fixed; z-index: 130; box-sizing: border-box; width: min(360px, calc(100vw - 24px));
-  display: flex; flex-direction: column; overflow: hidden;
-  border: 1px solid var(--hairline); border-radius: 3px;
-  background: var(--paper-raised); color: var(--ink); font: 13px/20px var(--font-talk);
-  box-shadow: 0 6px 24px rgb(26 23 18 / 10%);
+/* Review is a line over the full conversation, in the page's floating pill slot. */
+.zoom-review-navigation {
+  position: fixed; top: 65px; left: 50%; transform: translateX(-50%); z-index: 24;
+  display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 32px);
+  padding: 4px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-pill);
+  background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
 }
-.zoom-review-queue[hidden], .zoom-review-navigation[hidden] { display: none; }
-:is(.zoom-review-queue, .zoom-review-navigation) button { cursor: pointer; font: inherit; }
-:is(.zoom-review-queue, .zoom-review-navigation) button:focus-visible, .zoom-review-read:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-:is(.zoom-review-queue, .zoom-review-navigation) button:disabled { cursor: default; opacity: .4; }
-.zoom-review-heading { display: flex; align-items: center; gap: 12px; padding: 18px 22px 12px; }
-.zoom-review-heading h2 { font-size: 17px; line-height: 22px; margin: 0; flex: 1; }
-.zoom-review-heading button { font-size: 22px; padding: 4px 6px; }
-.zoom-review-filters { display: flex; gap: 20px; padding: 0 22px; border-bottom: 1px solid var(--hairline); }
-.zoom-review-filter { white-space: nowrap; padding: 10px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-soft); }
-.zoom-review-filter[aria-pressed="true"] { border-bottom-color: var(--ink); color: var(--ink); }
-.zoom-review-link { padding: 6px 0; border: 0; background: transparent; color: var(--ink-soft); text-align: left; cursor: pointer; }
-.zoom-review-link:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
-.zoom-review-navigation { position: sticky; top: 53px; z-index: 23; background: var(--paper); display: flex; align-items: center; justify-content: flex-end; gap: 20px; padding: 6px 0 14px; color: var(--ink-soft); font: 13px/20px var(--font-talk); }
-.zoom-review-navigation:not([hidden]) + #zoom-passage { top: 105px; }
-.zoom-review-previews { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.zoom-review-preview { display: flex; gap: 12px; width: 100%; padding: 18px 22px; text-align: left; color: var(--ink); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; }
-.zoom-review-preview:hover { background: var(--paper-soft); }
-.zoom-review-indicator { width: 8px; flex: 0 0 8px; padding-top: 7px; }
-.zoom-review-indicator[data-unread]::after { content: ""; display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
-.zoom-review-copy { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
-.zoom-review-context { font-size: 15px; font-weight: 600; line-height: 22px; flex: 1; }
-.zoom-review-context, .zoom-review-excerpt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.zoom-review-meta { display: flex; align-items: baseline; gap: 8px; }
-.zoom-review-author { color: var(--ink-soft); font-size: 12px; overflow-wrap: anywhere; }
-.zoom-review-time { width: 56px; flex-shrink: 0; text-align: right; white-space: nowrap; color: var(--ink-soft); font-size: 12px; }
-.zoom-review-excerpt { color: var(--ink-soft); }
-.zoom-review-empty { padding: 24px 22px; }
-.zoom-review-empty h3 { font: 22px/28px var(--font-document); margin: 0 0 8px; }
-.zoom-review-empty p { color: var(--ink-soft); margin: 0; }
-.zoom-review-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 22px; color: var(--ink-soft); font-size: 13px; }
-.zoom-review-footer small { font-size: 12px; }
+.zoom-review-navigation[hidden] { display: none; }
+body:has(.zoom-review-navigation:not([hidden])) #zoom-passage { padding-top: 64px; }
+.zoom-review-navigation button, .zoom-review-read { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }
+.zoom-review-navigation button:hover, .zoom-review-read:hover { color: var(--ink); text-decoration: underline; }
+.zoom-review-navigation button:focus-visible, .zoom-review-read:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+body:has(#zoom-line:not([hidden])) .zoom-review-navigation { visibility: hidden; }
+.zoom-turn[data-review-past] .zoom-turn-body { color: var(--ink-soft); }
 .zoom-turn-actions:has(.zoom-review-read) { justify-self: stretch; }
 .zoom-turn > .zoom-review-read { grid-column: 2 / -1; grid-row: 5; justify-self: end; }
 .zoom-review-read { margin-left: auto; font: 13px/20px var(--font-talk); }
 .zoom-review-boundary { display: flex; align-items: center; gap: 14px; margin: 24px 0; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
 .zoom-review-boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
 
-/* People is a glance over the document, using the same paper as Conversations. */
+/* People is a glance over the document. */
 .zoom-people-trigger { border: 0; background: transparent; padding: 4px; color: var(--ink-soft); cursor: pointer; font: inherit; border-radius: 3px; }
 .zoom-people-trigger:hover, .zoom-people-trigger[aria-expanded="true"] { background: var(--hairline); }
 .zoom-people-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }

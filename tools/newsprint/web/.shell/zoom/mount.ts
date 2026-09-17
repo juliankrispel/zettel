@@ -168,7 +168,7 @@ export const withZoomPage = (
   const topbar = mountTopBar({
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
-    openUpdates: () => review.toggle(),
+    openUpdates: () => review.start(),
     // FIX 4b: the SAME route every other zoom-in call already takes (`opts.go`, `main.ts`'s
     // `router.go`), not a second path invented for the crumb -- `up()` would also reach Level 0
     // from here today, but only because nothing between here and the document is real yet; `go`
@@ -383,7 +383,7 @@ export const withZoomPage = (
     if (editor === null || host === null) return;
     const doc: Doc = editor.doc;
     const title = titleOf(doc) ?? name;
-    review.update(doc, name, currentClient?.files() ?? []);
+    review.update(doc, name);
     topbar.render({
       title,
       unread: review.count(),

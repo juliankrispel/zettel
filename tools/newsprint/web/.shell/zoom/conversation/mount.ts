@@ -353,8 +353,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     if (!turn) return;
     const page = opts.host.ownerDocument;
     const passage = page.getElementById("zoom-passage");
-    const inset = (passage && !passage.hidden ? passage.offsetHeight + 73 : 80)
-      + (page.querySelector<HTMLElement>(".zoom-review-navigation")?.offsetHeight ?? 0);
+    const inset = passage && !passage.hidden ? passage.offsetHeight + 73 : 80;
     const previous = turn.previousElementSibling;
     const context = highlight ? 0 : Math.min(previous?.previousElementSibling?.getBoundingClientRect().height ?? 0, 160) + 44;
     turn.style.scrollMarginTop = `${inset + context}px`;
@@ -411,8 +410,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       const page = opts.host.ownerDocument;
       // Sticky chrome occludes content without changing its layout box.
       turn.style.scrollMarginBottom = `${(page.getElementById("zoom-level-foot")?.offsetHeight ?? 0) + 24}px`;
-      turn.style.scrollMarginTop = `${(page.getElementById("zoom-passage")?.offsetHeight ?? 0)
-        + (page.querySelector<HTMLElement>(".zoom-review-navigation")?.offsetHeight ?? 0) + 73}px`;
+      turn.style.scrollMarginTop = `${(page.getElementById("zoom-passage")?.offsetHeight ?? 0) + 73}px`;
       turn.scrollIntoView({ block: "nearest" });
     }),
   };

@@ -3819,7 +3819,7 @@ test("quoted passage links open directly by click and keyboard", async ({ page }
   } finally { await session.stop(); }
 });
 
-test("updates popover chooses without moving the page, reads in context, and acknowledges a visible sent reply", async ({ page }, info) => {
+test("updates open full conversations, keep navigation unread, and acknowledge reading and replies", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-updates-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -3833,73 +3833,77 @@ test("updates popover chooses without moving the page, reads in context, and ack
     const nestedText = "One decision remains: should archived records appear only when someone asks to see them?";
     replyToTurn(session, "nik", first, nestedText);
     const nested = replyHandleFor(session, nestedText);
-    replyAs(session, "cc/review", thread, "The keyboard shortcuts are ready to try, too.");
+    const lastText = "The keyboard shortcuts are ready to try, too.\n\n" + "More detail about the keyboard shortcuts.\n\n".repeat(20);
+    replyAs(session, "cc/review", thread, lastText);
+    const last = replyHandleFor(session, "More detail about the keyboard shortcuts.   reply=");
     const before = txnNames(session.rec);
     await zoomReady(page, session);
     const trigger = page.locator(".zoom-state-dot");
     await expect(trigger).toContainText("3 updates for you");
-    const address = page.url(), frame = await page.locator("#zoom-frame").boundingBox();
     await trigger.click();
-    const queue = page.getByRole("dialog", { name: "Updates for you" });
-    await expect(queue).toBeVisible();
-    expect(page.url()).toBe(address);
-    expect(await page.locator("#zoom-frame").boundingBox()).toEqual(frame);
-    await expect(queue).toHaveCSS("width", "360px");
-    await expect(queue).toHaveCSS("background-color", "rgb(255, 253, 248)");
-    await page.screenshot({ path: info.outputPath("updates-popover.png") });
-    await page.keyboard.press("Escape");
-    await expect(queue).toBeHidden(); await expect(trigger).toBeFocused();
-    await trigger.click();
-    await queue.locator(`[data-reply="${first}"]`).click();
-    await expect(queue).toBeHidden();
+    await expect(page.getByRole("dialog", { name: "Updates for you" })).toHaveCount(0);
     const visibleReply = page.locator(`.zoom-turn[data-handle="${first}"]`);
     await expect(visibleReply).toBeFocused();
-    await expect(page.locator(".zoom-review-boundary")).toHaveCount(1);
-    await expect(page.locator("[data-review-current], .zoom-review-state")).toHaveCount(0);
+    await expect(page.locator("#zoom-passage")).toHaveAttribute("aria-label", prose);
+    await expect(page.locator(".zoom-review-boundary")).toHaveText("New since you last read");
+    await expect(page.locator(".zoom-turn[data-review-past]")).toHaveCount(1);
     const nav = page.getByRole("navigation", { name: "Review updates" });
-    await expect(nav).toContainText("Update 1 of 2");
-    await nav.getByRole("button", { name: "Next →", exact: true }).click();
-    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${first}`);
-    const nestedReply = page.locator(`.zoom-turn[data-handle="${nested}"]`);
-    await nestedReply.getByRole("button", { name: "Mark read", exact: true }).click();
-    await expect(trigger).toContainText("2 updates");
-    await expect(nestedReply.getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Mark unread", exact: true })).toHaveCount(0);
-    expect(txnNames(session.rec)).toEqual(before);
+    await expect(nav).toContainText("Update 1 of 3");
     await settled(page);
-    expect(await nav.getByRole("button", { name: "Next →", exact: true }).evaluate(el =>
-      el.getBoundingClientRect().top >= document.getElementById("zoom-topbar")!.getBoundingClientRect().bottom
-    )).toBe(true);
+    await expect(trigger).toContainText("3 updates");
     await page.screenshot({ path: info.outputPath("updates-reading.png") });
+    await nav.getByRole("button", { name: "Next →", exact: true }).click();
+    const nestedReply = page.locator(`.zoom-turn[data-handle="${nested}"]`);
+    await expect(nestedReply).toBeFocused();
+    await expect(nav).toContainText("Update 2 of 3");
+    await nav.getByRole("button", { name: "Next →", exact: true }).click();
+    await expect(page.locator(`.zoom-turn[data-handle="${last}"]`)).toBeFocused();
+    await expect(nav).toBeHidden();
+    await settled(page); await expect(trigger).toContainText("3 updates");
+    expect(txnNames(session.rec)).toEqual(before);
 
+    // Only an actual reading gesture can acknowledge a reply passed under the sticky passage.
+    await trigger.click(); await expect(visibleReply).toBeFocused(); await settled(page);
+    await page.evaluate(() => new Promise<void>(resolve => {
+      let y = scrollY, still = 0;
+      const frame = () => { still = y === scrollY ? still + 1 : 0; y = scrollY;
+        if (still >= 6) resolve(); else requestAnimationFrame(frame); };
+      requestAnimationFrame(frame);
+    }));
+    await expect.poll(() => visibleReply.evaluate(el => el.getBoundingClientRect().top > document.getElementById("zoom-passage")!.getBoundingClientRect().bottom)).toBe(true);
+    await page.mouse.move(1100, 500);
+    await page.mouse.wheel(0, 600);
+    await settled(page);
+    await expect(trigger).toContainText("2 updates");
+    expect(txnNames(session.rec)).toEqual(before);
+    await nav.getByRole("button", { name: "Next →", exact: true }).click();
+    await expect(nestedReply).toBeFocused();
     const field = page.locator("#zoom-composer .zoom-composer-input");
     await field.click(); await page.keyboard.type("Yes, keep archived records out until requested.");
     await page.keyboard.press("ControlOrMeta+Enter");
     const sent = page.locator(".zoom-turn").filter({ hasText: "Yes, keep archived records out until requested." });
-    await expect(sent).toBeVisible();
-    await expect(trigger).toContainText("1 update");
+    await expect(sent).toBeVisible(); await expect(trigger).toContainText("1 update");
     await settled(page);
     await expect.poll(() => sent.evaluate(el => {
       const box = el.getBoundingClientRect();
-      const foot = document.getElementById("zoom-level-foot")!.getBoundingClientRect();
-      return box.top >= 60 && box.bottom <= foot.top;
+      return box.top >= 60 && box.bottom <= document.getElementById("zoom-level-foot")!.getBoundingClientRect().top;
     })).toBe(true);
     await page.screenshot({ path: info.outputPath("updates-replied.png") });
     replyToTurn(session, "nik", first, "Another question arrived after your reply.");
     await expect(trigger).toContainText("2 updates");
-    await page.reload();
-    await expect(trigger).toContainText("2 updates");
-    await trigger.click(); await queue.getByRole("button", { name: "All", exact: true }).click();
-    await expect(queue.locator(".zoom-review-preview")).toHaveCount(2);
+    await page.reload(); await expect(trigger).toContainText("2 updates");
+    await trigger.click(); await expect(nav).toContainText("Update 1 of 2");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(async () => {
-      const box = (await queue.boundingBox())!; return box.x >= 0 && box.x + box.width <= 390;
+      const box = (await nav.boundingBox())!; return box.x >= 0 && box.x + box.width <= 390;
     }).toBe(true);
+    await settled(page);
     await page.screenshot({ path: info.outputPath("updates-narrow.png") });
-    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => { document.documentElement.dataset["colorScheme"] = "dark"; });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    await settled(page);
     await page.screenshot({ path: info.outputPath("updates-dark.png") });
-    await page.mouse.click(4, 80);
-    await expect(queue).toBeHidden();
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });

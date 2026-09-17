@@ -274,12 +274,13 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       menu?.render({ archived: model.archived === true, hidden: model.root === "staff" });
       rebuildTail(model.title, model.trail, model.root === "staff");
 
-      // The updates door remains available when caught up; legacy callers retain the owed count.
+      // With no unread responses there is no review sequence to open.
       owedTarget = model.owed.first;
+      dot.disabled = model.unread === 0;
       dot.hidden = model.root === "staff" || (model.unread === undefined && model.owed.count === 0);
-      waitingLabel.textContent = model.unread === undefined ? `${model.owed.count} waiting on you` : model.unread ? `${model.unread} update${model.unread === 1 ? "" : "s"} for you` : "Updates";
+      waitingLabel.textContent = model.unread === undefined ? `${model.owed.count} waiting on you` : model.unread ? `${model.unread} update${model.unread === 1 ? "" : "s"} for you` : "Caught up";
       if (model.owed.count > 0 || model.unread !== undefined) {
-        const sentence = model.unread === undefined ? owedSentence(model.owed.count) : `${model.unread} unread responses · Review updates for you`;
+        const sentence = model.unread === undefined ? owedSentence(model.owed.count) : model.unread === 0 ? "No unread responses" : `${model.unread} unread responses · Review updates for you`;
         dot.setAttribute("aria-label", sentence);
         dot.title = sentence;
       }

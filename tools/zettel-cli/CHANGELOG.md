@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.162.0 — 2026-09-17
+
+- Open updates directly in their conversations, with the passage and earlier replies in view. Next takes you through each new reply.
+- Replies are marked read as you scroll past them. Jumping between updates leaves unread replies alone.
+
 ## 0.161.0 — 2026-09-17
 
 - Files and images show “Syncing…” while loading, with Retry if they’re unavailable.
