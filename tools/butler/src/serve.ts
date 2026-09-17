@@ -9,6 +9,7 @@ import {
   refusalFor, resolve as resolveName, scan, shelve, type RootTrouble, type Shelf,
 } from "../../zettel-cli/src/shelf.ts";
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
+import { recordCopies } from "../../zettel-cli/src/shelf-names.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { createStateSweeper, type StateSweeper } from "../../zettel-cli/src/state-sweeper.ts";
 import { landedStateOf } from "../../zettel-cli/src/landed-state.ts";
@@ -388,6 +389,7 @@ const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry {
+  readonly copies?: readonly string[];
   readonly regime?: "sealed" | "clear";
   readonly name: string; readonly path: string; readonly root: string;
   readonly seat: string | null; readonly active: string | null;
@@ -669,8 +671,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         root: rootFor(doc.path),
         seat: seatFor === undefined ? null : seatFor(doc.path),
         landed,
+        recordId: opts.recordIdOf?.(doc.path) ?? null,
       };
     });
+    const copies = recordCopies(entries);
     return {
       signature: JSON.stringify(entries),
       json(titles = new Map()) {
@@ -679,6 +683,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
           const regime = opts.regimeOf?.(entry.path);
           return {
             name: entry.name,
+            ...(copies.has(entry.name) ? { copies: copies.get(entry.name)! } : {}),
             ...(regime == null ? {} : { regime }),
             ...(typeof title === "string" && title !== "" ? { title } : {}),
             path: entry.path,

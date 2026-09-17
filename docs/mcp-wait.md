@@ -4,6 +4,11 @@
 Use the session's introduced seat; a signed record must grant that seat first.
 Listening writes nothing to the record.
 
+Use the record name returned by `zettel_list_records`, including for app-held records.
+You do not need a filesystem path. Do not export a record to watch it: an export is a
+snapshot, and edits to that copy do not reach the original. If the list reports `copies`,
+ask which copy to use before writing; neither title nor filename identifies the latest one.
+
 ```json
 {"record":"Notebook","seat":"advisor/claude","maxSeconds":45}
 ```

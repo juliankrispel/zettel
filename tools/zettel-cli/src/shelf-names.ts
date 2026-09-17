@@ -1,4 +1,20 @@
 // tools/zettel-cli/src/shelf-names.ts
+
+/** Titles can repeat; a shared signed identity means these are copies of one record. */
+export const recordCopies = (records: readonly { name: string; recordId: string | null }[]): ReadonlyMap<string, readonly string[]> => {
+  const groups = new Map<string, string[]>();
+  for (const record of records) {
+    if (record.recordId === null) continue;
+    const names = groups.get(record.recordId) ?? [];
+    names.push(record.name);
+    groups.set(record.recordId, names);
+  }
+  const copies = new Map<string, readonly string[]>();
+  for (const names of groups.values()) {
+    if (names.length > 1) for (const name of names) copies.set(name, names.filter((other) => other !== name));
+  }
+  return copies;
+};
 //
 // THE NAMING HALF OF THE SHELF, WITH NO FILESYSTEM AND NO node:path.
 //

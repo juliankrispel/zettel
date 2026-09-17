@@ -4,6 +4,19 @@ import { documentRows, renderDocuments } from "./documents-view.ts";
 
 const doc = (name: string) => ({ name, path: `/r/${name}.zettel`, root: "/r" });
 
+test("both copies stay visible with a warning, even when their titles differ", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, documentRows([
+    { ...doc("Board"), title: "Current board", copies: ["board-backup"] },
+    { ...doc("board-backup"), title: "Older board", copies: ["Board"] },
+  ], [], "Board"), () => {});
+  expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(2);
+  expect([...host.querySelectorAll(".zoom-doc-copy")].map((node) => node.textContent)).toEqual([
+    "Another copy: board-backup. Changes aren't shared between these copies.",
+    "Another copy: Board. Changes aren't shared between these copies.",
+  ]);
+});
+
 test("a row per document, titled, with the current one marked", () => {
   const rows = documentRows(
     [doc("margin"), { ...doc("insulin"), title: "Insulin" }],

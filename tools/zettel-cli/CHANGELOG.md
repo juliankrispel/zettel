@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.155.0 — 2026-09-17
+
+- Exporting a record now refuses locations that would put a second copy on your shelf.
+- Copies of the same signed record are labelled on the shelf and listed under `copies` in `zettel_list_records`.
+
 ## 0.154.0 — 2026-09-17
 
 - Click the avatars to see People, copy invitations, or revoke access without leaving your document.

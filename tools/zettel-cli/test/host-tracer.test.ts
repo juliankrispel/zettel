@@ -144,6 +144,21 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
 
     // Export, and prove it: same digest, same files, and the receipt's numbers are the record's.
     const dest = join(tmp("tracer-dest-"), "notebook.zettel");
+    const refusedDest = join(root, "snapshot.zettel");
+    const refused = await call(origin, "tools/call", {
+      name: "zettel_export_record", arguments: { record: "notebook", dest: refusedDest },
+    });
+    assert.equal(refused["isError"], true);
+    assert.match(JSON.stringify(refused), /zettel_wait/);
+    assert.equal(existsSync(refusedDest), false);
+    const browserRefused = await fetch(`${origin}/notebook/export`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dest: refusedDest }),
+    });
+    assert.equal(browserRefused.status, 400);
+    assert.match(await browserRefused.text(), /snapshot/);
+    assert.equal(existsSync(refusedDest), false);
+
     const receipt = JSON.parse(await tool(origin, "zettel_export_record",
       { record: "notebook", dest })) as { txns: number; digest: string };
     const heldNow = readDir(join(heldRoot, "notebook.zettel"));

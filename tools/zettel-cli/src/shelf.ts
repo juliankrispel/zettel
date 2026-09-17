@@ -97,6 +97,20 @@ const parentSegments = (parent: string): readonly string[] => {
   return [...real.split(sep).filter((segment) => segment !== ""), ...pending];
 };
 
+/** Would scan discover a record created here? Resolve existing ancestors just as scan does. */
+export const shelfRootForDestination = (dest: string, roots: readonly string[]): string | null => {
+  const parts = parentSegments(dest);
+  if (!parts.at(-1)?.endsWith(RECORD_SUFFIX)) return null;
+  for (const root of roots) {
+    const base = parentSegments(root);
+    if (!base.every((part, i) => parts[i] === part)) continue;
+    const tail = parts.slice(base.length);
+    if (tail.length > 0 && !tail.some(prunes)
+      && !tail.slice(0, -1).some((part) => part.endsWith(RECORD_SUFFIX))) return root;
+  }
+  return null;
+};
+
 export const recordDirName = (typed: string): RecordName => {
   const trimmed = typed.replace(/\/+$/u, "");
   const base = basename(trimmed);
