@@ -12,9 +12,9 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.153.0 — 2026-09-17
 
-- Replies stay in one flat thread, with a reference to the message answered, in the editor, CLI and MCP.
-- Keep one draft while choosing or removing a reply reference.
-- Open the first unread reply from a compact conversations popover.
+- Replies share a single thread in the editor, CLI and MCP.
+- Quote a reply without losing your draft.
+- Jump to the first unread reply from Conversations.
 
 ## 0.152.1 — 2026-09-17
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 — 2026-09-17
+
+- Keep replies in a single thread.
+- Quote a reply without losing your draft.
+- Jump to the first unread reply from Conversations.
+- Find unsent replies with “Show reply” when an update is blocked.
+
 ## 0.7.1 — 2026-09-17
 
 - If an unsent reply blocks an update, choose “Show reply” to jump straight to it.
