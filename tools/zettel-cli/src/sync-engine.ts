@@ -1,3 +1,4 @@
+import { syncAssets, type AssetSyncReport } from "./sync-assets.ts";
 import { diffManifests, hashOf, manifestOf } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { acceptTxn } from "./txn-door.ts";
@@ -15,6 +16,7 @@ import type { RelayClient } from "./relay-client.ts";
 // record's own fold is the decider, never this engine.
 
 export interface SyncReport {
+  readonly assets?: AssetSyncReport;
   readonly pushed: readonly string[];
   readonly fetched: readonly string[];
   readonly refused: readonly { readonly name: string; readonly reason: string }[];
@@ -37,6 +39,8 @@ const dedupeCollisions = (entries: readonly Collision[]): readonly Collision[] =
 };
 
 export interface SyncOnceOpts {
+  /** Live hosts transfer attachments independently so large uploads do not queue text edits. */
+  readonly attachments?: boolean;
   readonly binding: SyncBinding;
   readonly client: RelayClient;
   readonly keysRoot: string;
@@ -140,5 +144,7 @@ export const syncOnce = async (opts: SyncOnceOpts): Promise<SyncReport> => {
   // unmodified, so a concurrent write to a field `syncOnce` never touches always survives.
   saveBinding(syncRoot, { ...(checkedBinding() ?? binding), collisions });
 
-  return { pushed, fetched, refused, collisions };
+  const assets = opts.attachments === false ? undefined : await syncAssets({ dir, recordId: binding.recordId, keysRoot, client, checkBinding: checkedBinding });
+  for (const refusal of assets?.refused ?? []) warn(`${refusal.name}: ${refusal.reason}`);
+  return { pushed, fetched, refused, collisions, ...(assets ? { assets } : {}) };
 };

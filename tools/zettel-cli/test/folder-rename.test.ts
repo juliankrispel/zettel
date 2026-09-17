@@ -107,6 +107,20 @@ test("rename preview uses the real sweep; moving changes addresses and literal l
     assert.deepEqual(readDir(dest), bytes);
     await landed("unrelated", peer);
     await landed("insulin-study", sameRecord);
+    // Attachment arrivals must follow the relocated watcher on the original stream too.
+    const assetName = `${"a".repeat(64)}.bin`;
+    mkdirSync(join(dest, "assets"), { recursive: true });
+    writeFileSync(join(dest, "assets", assetName), "attachment after rename");
+    let assetFrames = "";
+    const assetTimer = setTimeout(() => controller.abort(), 3000);
+    try {
+      while (!assetFrames.includes(assetName)) {
+        const chunk = await sameRecord.read();
+        assert.equal(chunk.done, false);
+        assetFrames += new TextDecoder().decode(chunk.value);
+      }
+      assert.match(assetFrames, /event: asset/);
+    } finally { clearTimeout(assetTimer); }
     controller.abort();
     const renamedBytes = readDir(dest);
     assert.deepEqual(readDir(dest), renamedBytes);

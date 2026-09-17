@@ -963,7 +963,21 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   }
   let eventWatcher: FSWatcher | undefined;
   let eventTimer: ReturnType<typeof setInterval> | undefined;
+  const assetNames = (): string[] => {
+    const assetsDir = join(servedDocDir, "assets");
+    return existsSync(assetsDir)
+      ? readdirSync(assetsDir).filter(name => /^[a-f0-9]{64}\.(?:bin|png|jpg|gif|webp)$/.test(name)) : [];
+  };
+  let seenAssets = new Set(assetNames());
   const sweepEvents = (): void => {
+    const assetsNow = new Set(assetNames());
+    for (const name of assetsNow) {
+      if (seenAssets.has(name)) continue;
+      // Transient UI signal, not a transaction or agent wake. Reconnecting pages retry failed images.
+      const frame = `event: asset\ndata: ${JSON.stringify({ path: `assets/${name}` })}\n\n`;
+      for (const client of book.clients) { try { client.write(frame); } catch { /* disconnected */ } }
+    }
+    seenAssets = assetsNow;
     broadcastAvailability();
     const fresh = listTxnFiles(txnsDir).filter((name) => !seenEvents.has(name));
     if (fresh.length === 0) return;

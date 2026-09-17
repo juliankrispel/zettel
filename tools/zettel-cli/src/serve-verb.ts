@@ -1,3 +1,4 @@
+import { syncAssets } from "./sync-assets.ts";
 import { readRecord } from "./read-record.ts";
 import { createWaiters } from "./mcp-wait.ts";
 import { invitationDoor } from "./invitations.ts";
@@ -486,7 +487,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         // `runSync`, which would re-enter this function for no reason: `mergedPending` already
         // reflects every discard this round).
         const report = await syncOnce({
-          binding: { ...latest, pendingInvites: mergedPending }, client, keysRoot, syncRoot, recordDirs,
+          attachments: false, binding: { ...latest, pendingInvites: mergedPending }, client, keysRoot, syncRoot, recordDirs,
         });
         opts.onSyncDone?.(binding.dir, report);
       }
@@ -507,11 +508,42 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // single-use, which is the property spec §6 promises). `bindingForDir`'s own callers already
   // reload fresh (doc comment below), so this is a no-op re-read there and the ONLY fix where it
   // actually matters.
+  const attachmentAbort = new AbortController();
+  const assetRetries = new Map<string, number>();
+  const assetSyncing = new Map<string, { again: boolean; done: Promise<void> }>();
+  const runAssets = (binding: SyncBinding): Promise<void> => {
+    if (attachmentAbort.signal.aborted || movingRecords.has(binding.recordId)) return Promise.resolve();
+    const active = assetSyncing.get(binding.recordId);
+    if (active) { active.again = true; return active.done; }
+    const state = { again: false, done: Promise.resolve() };
+    state.done = Promise.resolve().then(async () => {
+      do {
+        state.again = false;
+        try {
+          const checkBinding = () => {
+            attachmentAbort.signal.throwIfAborted();
+            return loadBinding(syncRoot, binding.recordId, recordDirs(), binding.dir);
+          };
+          checkBinding();
+          const report = await syncAssets({ dir: binding.dir, recordId: binding.recordId, keysRoot,
+            client: relayClient(binding.relay, attachmentAbort.signal), checkBinding });
+          if (report?.pending.length) assetRetries.set(binding.recordId, Date.now() + 15_000);
+          else assetRetries.delete(binding.recordId);
+          for (const refusal of report?.refused ?? []) log(`${refusal.name}: ${refusal.reason}`);
+        } catch (err) {
+          assetRetries.set(binding.recordId, Date.now() + 15_000);
+          log(`attachments: ${binding.recordId} — ${(err as Error).message}`);
+        }
+      } while (state.again);
+    }).finally(() => assetSyncing.delete(binding.recordId));
+    assetSyncing.set(binding.recordId, state);
+    return state.done;
+  };
   const syncRound = async (binding: SyncBinding): Promise<void> => {
     try {
       const fresh = loadBinding(syncRoot, binding.recordId) ?? binding;
       loadBinding(syncRoot, fresh.recordId, recordDirs(), fresh.dir);
-      const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot, recordDirs });
+      const report = await syncOnce({ attachments: false, binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot, recordDirs });
       opts.onSyncDone?.(fresh.dir, report);
       // PRODUCER 2 (task 6, spec §6): a file this round FETCHED (never minted at this door — see
       // sync-engine.ts's own door comment) rings the SAME `onLanded` bell a door write rings,
@@ -519,7 +551,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       // either direction) stays silent, exactly like an empty push never rang the old `onWrote`.
       if (report.fetched.length > 0) onLanded(fresh.dir, report.fetched, "sync");
       await runCountersign(fresh);
+      void runAssets(fresh);
     } catch (err) {
+      assetRetries.set(binding.recordId, Date.now() + 15_000);
       log(`sync: ${binding.recordId} — ${(err as Error).message}`);
     }
   };
@@ -730,6 +764,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const countersignTimer = setInterval(() => {
     for (const binding of listBindings(syncRoot)) {
       if (binding.pendingInvites.length > 0) void runCountersign(binding);
+      if ((assetRetries.get(binding.recordId) ?? Infinity) <= Date.now()) {
+        assetRetries.set(binding.recordId, Date.now() + 15_000);
+        void runSync(binding);
+      }
     }
   }, countersignPollMs);
   countersignTimer.unref();
@@ -746,6 +784,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   ): Promise<ServeHandle> => {
     supervisor.stop();
     clearInterval(countersignTimer);
+    attachmentAbort.abort();
     for (const c of sseAborts) c.abort();
     if (o.boundListener) await shutDown(server);
     const livePort = Number(new URL(origin).port);
@@ -924,7 +963,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     pauseRecordMove: async (dir) => {
       if (supervisor.usesDirectory(dir)) throw new Error("An agent is working in this record. Rename it after the reply arrives.");
       const binding = bindingForDir(dir);
-      if (binding && (syncing.has(binding.recordId) || countersigning.has(binding.recordId))) {
+      if (binding && (syncing.has(binding.recordId) || assetSyncing.has(binding.recordId) || countersigning.has(binding.recordId))) {
         throw new Error("This record is syncing. Try Rename again in a moment.");
       }
       if (binding) movingRecords.add(binding.recordId);
@@ -936,6 +975,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       };
     },
     supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
+    ensureAsset: async dir => {
+      const binding = bindingForDir(dir);
+      if (binding) { await runSync(binding); await runAssets(binding); }
+    },
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
     // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
@@ -1109,10 +1152,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // they do everywhere else `handshake()` is consulted.
     if (!shake.ok && shake.reason === "version-mismatch") {
       clearInterval(countersignTimer);
+      attachmentAbort.abort();
       for (const c of sseAborts) c.abort();
       throw new Error(`serve: ${mismatchMessage(shake, origin)} Nothing was started.`);
     }
     clearInterval(countersignTimer);
+    attachmentAbort.abort();
     for (const c of sseAborts) c.abort();
     // NAME THE CHOOSER (spec § 3 Path B: "the port, who chose it, and the doors out") -- --port
     // when this run passed one, else whatever readServePortChecked resolved (serve.json or the
@@ -1181,6 +1226,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     process.off("SIGTERM", onSignal);
     supervisor.stop();
     clearInterval(countersignTimer);
+    attachmentAbort.abort();
     for (const c of sseAborts) c.abort();
     // Ours only: `releaseServer` compares pid AND epoch, so a successor that already took the name
     // over keeps it. Deleting somebody else's claim would leave a live server nobody can find.

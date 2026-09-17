@@ -1,3 +1,4 @@
+import { checkAssetPacket } from "./relay-assets.ts";
 import {
   classifyRecord, hashOf, manifestOf, parseAnyTxn, recordIdOf, regimeClearInSealed,
   regimeSealedInClear, type RecordClass,
@@ -113,7 +114,27 @@ export const relayHandlers = (stateRoot: string): RelayHandlers => {
 
   const manifest: RelayHandlers["manifest"] = (recordId) => guarded(() => {
     if (!store.exists(recordId)) return noSuchMailbox(recordId);
-    return { status: 200, body: { manifest: manifestOf(store.readTxns(recordId)) } };
+    return { status: 200, body: { manifest: manifestOf(store.readTxns(recordId)), assets: store.assetIds(recordId) } };
+  });
+
+  const assetGet: NonNullable<RelayHandlers["assetGet"]> = (recordId, id) => guarded(() => {
+    if (!store.exists(recordId)) return noSuchMailbox(recordId);
+    const json = store.readAsset(recordId, id);
+    return json === null ? { status: 404, body: { error: "attachment: not uploaded yet" } }
+      : { status: 200, body: JSON.parse(json) };
+  });
+  const assetPost: NonNullable<RelayHandlers["assetPost"]> = (recordId, body) => guarded(() => {
+    if (!store.exists(recordId)) return noSuchMailbox(recordId);
+    const txns = store.readTxns(recordId), cls = classifyRecord(txns);
+    if (!isSigned(cls)) return { status: 403, body: { error: noChainReason(cls) } };
+    let packet;
+    try { packet = checkAssetPacket(body, recordId, cls, txns, true); }
+    catch (err) { return { status: 403, body: { error: (err as Error).message } }; }
+    if (store.readAsset(recordId, packet.id) !== null) return { status: 200, body: { ok: true, idempotent: true } };
+    store.writeAsset(recordId, packet.id, JSON.stringify(packet));
+    // Existing SSE consumers treat names as a reconciliation signal, never as paths to fetch.
+    notify(recordId, `assets/${packet.id}`);
+    return { status: 201, body: { ok: true } };
   });
 
   const base: RelayHandlers["base"] = (recordId) => guarded(() => {
@@ -203,5 +224,5 @@ export const relayHandlers = (stateRoot: string): RelayHandlers => {
     return { status: 200, body: { cursor: events.length, names: events.slice(from) } };
   });
 
-  return { create, manifest, base, txnGet, txnPost, joinPost, joinList, eventsSince, subscribe };
+  return { create, manifest, assetGet, assetPost, base, txnGet, txnPost, joinPost, joinList, eventsSince, subscribe };
 };

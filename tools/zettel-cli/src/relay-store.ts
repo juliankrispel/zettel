@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
 
@@ -68,6 +69,9 @@ const JOIN_MAX_BYTES = 8 * 1024;
 export interface RelayStore {
   /** Does a mailbox exist for `recordId`? */
   readonly exists: (recordId: string) => boolean;
+  readonly assetIds: (recordId: string) => readonly string[];
+  readonly readAsset: (recordId: string, id: string) => string | null;
+  readonly writeAsset: (recordId: string, id: string, json: string) => void;
   readonly readBase: (recordId: string) => string | null;
   readonly readTxns: (recordId: string) => readonly TxnFile[];
   readonly readTxn: (recordId: string, name: string) => string | null;
@@ -100,6 +104,27 @@ export const makeRelayStore = (stateRoot: string): RelayStore => {
   const txnPath = (recordId: string, name: string): string => contain(txnsDir(recordId), name);
   const joinsPath = (recordId: string): string => join(recordDir(recordId), "joins.json");
   const eventsPath = (recordId: string): string => join(recordDir(recordId), "events.json");
+
+  const assetPath = (recordId: string, id: string): string => {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new ContainmentRefusal("attachment: invalid asset id");
+    return join(recordDir(recordId), "assets", `${id}.json`);
+  };
+  const assetIds = (recordId: string): readonly string[] => {
+    const dir = join(recordDir(recordId), "assets");
+    return existsSync(dir) ? readdirSync(dir).filter(n => /^[a-f0-9]{64}\.json$/.test(n)).map(n => n.slice(0, -5)).sort() : [];
+  };
+  const readAsset = (recordId: string, id: string): string | null => {
+    const path = assetPath(recordId, id);
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  };
+  const writeAsset = (recordId: string, id: string, json: string): void => {
+    const path = assetPath(recordId, id);
+    mkdirSync(dirname(path), { recursive: true });
+    const temporary = `${path}.${randomUUID()}.pending`;
+    // Publish complete packets without replacing an existing one, even if another process won.
+    try { writeFileSync(temporary, json); linkSync(temporary, path); }
+    finally { if (existsSync(temporary)) unlinkSync(temporary); }
+  };
 
   const exists = (recordId: string): boolean => existsSync(basePath(recordId));
 
@@ -174,7 +199,7 @@ export const makeRelayStore = (stateRoot: string): RelayStore => {
   };
 
   return {
-    exists, readBase, readTxns, readTxn, writeMailbox, writeTxn,
+    exists, assetIds, readAsset, writeAsset, readBase, readTxns, readTxn, writeMailbox, writeTxn,
     readJoins, appendJoin, readEvents, appendEvent,
   };
 };

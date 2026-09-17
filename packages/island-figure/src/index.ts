@@ -114,13 +114,20 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 
     const failure = document.createElement("span");
     failure.hidden = true;
+    failure.className = "asset-image-error";
     failure.textContent = `Image unavailable: ${asset}`;
     image.addEventListener("error", () => {
       image.hidden = true;
-      image.remove();
-      media.querySelector(".figure-resize")?.remove();
+      image.dataset["assetFailed"] = "true";
+      const resize = media.querySelector<HTMLElement>(".figure-resize");
+      if (resize) resize.hidden = true;
       failure.hidden = false;
       failure.setAttribute("role", "alert");
+    });
+    image.addEventListener("load", () => {
+      image.hidden = false; delete image.dataset["assetFailed"]; failure.hidden = true;
+      const resize = media.querySelector<HTMLElement>(".figure-resize");
+      if (resize) resize.hidden = false;
     });
     media.append(image, failure);
   } else {

@@ -5,7 +5,7 @@ Apple silicon DMG, signed updater archive, public signature and `releases/latest
 manifest drives both the website download and the installed app's update check. Private demo
 invitations, records, signing keys and credentials must never enter this directory.
 
-Latest deployment receipt: [Colophon 0.10.0](release-0.10.0.md).
+Latest deployment receipt: [Colophon 0.11.0](release-0.11.0.md).
 
 ## Build on Julian's Mac
 
@@ -76,8 +76,9 @@ The manifest is never cached; versioned binaries can be cached indefinitely.
   the native runtime; they do not prove Launch Services, Gatekeeper or the live relay.
 - Install the DMG on a second Mac without development certificates.
 - Rehearse new-user identity, folder choice, invitation and collaboration from the public build.
-- Attachment bytes currently do not travel through the relay. File cards can sync without their
-  contents being downloadable on the other Mac. Resolve or clearly scope this before broad launch.
+- [Attachment relay support](../../docs/attachment-sync.md) is deployed with Colophon 0.11.0.
+  Both collaborators need the updated app to exchange attachment bytes. Relay deployment and
+  rollback instructions are in [the relay runbook](../relay/README.md).
 - Nik's existing 0.5.43 app needs one manual install of an updater-enabled DMG.
 
 Checks: `node --test deploy/website/website.test.mjs`, `python3 apps/desktop/test_dist_build.py`,

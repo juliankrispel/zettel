@@ -1,3 +1,4 @@
+import { MAX_ASSET_WIRE_BYTES, type AssetPacket } from "./relay-assets.ts";
 // A THIN FETCH WRAPPER over the relay's HTTP routes (spec §3, `tools/butler/src/serve.ts`'s
 // `RELAY_RECORDS` namespace) — no dependencies beyond node's own `fetch`. Every method returns
 // the identical `{status, body}` shape `RelayHandlers` itself returns (butler's `serve.ts`), so
@@ -11,6 +12,8 @@ export interface RelayResult {
 }
 
 export interface RelayClient {
+  readonly fetchAsset: (recordId: string, id: string) => Promise<RelayResult>;
+  readonly postAsset: (recordId: string, packet: AssetPacket) => Promise<RelayResult>;
   readonly create: (body: {
     readonly base: string;
     readonly founding: { readonly name: string; readonly json: string };
@@ -34,7 +37,7 @@ const asResult = async (res: Response): Promise<RelayResult> => ({ status: res.s
 
 /** `relayClient(url)`: `url` is the relay's origin (e.g. `http://host:port`), with or without a
  *  trailing slash. */
-export const relayClient = (url: string): RelayClient => {
+export const relayClient = (url: string, signal?: AbortSignal): RelayClient => {
   const origin = url.endsWith("/") ? url.slice(0, -1) : url;
 
   // NAME THE OPERATION AND THE ORIGIN (fix round 1, LOW). A dead relay -- refused connection,
@@ -50,17 +53,31 @@ export const relayClient = (url: string): RelayClient => {
     }
   };
   const get = async (op: string, path: string): Promise<RelayResult> =>
-    asResult(await wrapped(op, () => fetch(`${origin}${path}`)));
+    asResult(await wrapped(op, () => fetch(`${origin}${path}`, { signal })));
   const post = async (op: string, path: string, body: unknown): Promise<RelayResult> =>
     asResult(
       await wrapped(op, () => fetch(`${origin}${path}`, {
-        method: "POST",
+        method: "POST", signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       })),
     );
 
+  const assetResult = async (res: Response): Promise<RelayResult> => {
+    const chunks: Uint8Array[] = []; let size = 0;
+    if (!res.body) throw new Error("attachment: relay returned no body");
+    for await (const chunk of res.body) {
+      size += chunk.length;
+      if (size > MAX_ASSET_WIRE_BYTES) throw new Error("attachment: relay response exceeds size limit");
+      chunks.push(chunk);
+    }
+    return { status: res.status, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
+  };
   return {
+    fetchAsset: async (id, asset) => assetResult(await wrapped("fetchAsset", () => fetch(`${origin}${RELAY_RECORDS}/${id}/assets/${asset}`, { signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]) }))),
+    postAsset: async (id, packet) => assetResult(await wrapped("postAsset", () => fetch(`${origin}${RELAY_RECORDS}/${id}/assets`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(packet), signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]),
+    }))),
     create: (body) => post("create", RELAY_RECORDS, body),
     manifest: (recordId) => get("manifest", `${RELAY_RECORDS}/${recordId}/manifest`),
     base: (recordId) => get("base", `${RELAY_RECORDS}/${recordId}/base`),
