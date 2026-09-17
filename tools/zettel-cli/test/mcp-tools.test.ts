@@ -1029,6 +1029,23 @@ test("zettel_list_records identifies copies without a relay binding", async () =
   assert.equal(listed.find((e: { name: string }) => e.name === "unrelated").copies, undefined);
 });
 
+test("legacy clear records with identical unsalted births are not reported as copies", async () => {
+  const held = tmp("tools-legacy-identities-");
+  const key = mintKeypair();
+  const base = serialize(mkDoc());
+  const birth = signTxnFile(new Client("julian", base).birth("host/records", 0),
+    { key: key.publicKey, grant: { seat: "julian", keys: [key.publicKey] } }, key.privateKeyPem);
+  for (const name of ["Insulin", "GNN Software"]) {
+    const dir = join(held, `${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), base);
+    writeTxn(dir, birth);
+  }
+  const listed = JSON.parse(await toolNamed(zettelTools(custodyHandlers(held)), "zettel_list_records").call({}, ctxOver(held)));
+  assert.equal(listed.length, 2);
+  assert.ok(listed.every((row: { signed: boolean; copies?: string[] }) => row.signed && row.copies === undefined));
+});
+
 // Controller Ruling 8: client-core.ts's constructor/entryOf/integrate parse via `parseAnyTxn`
 // (tv:0 OR tv:1) rather than `txnFromJson` (tv:0 only) — a Client is a MATERIALIZER, not a
 // verifier (ADR 023), so it must replay a signed record's on-disk tv:1 files the same as `loadDoc`

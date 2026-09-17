@@ -26,13 +26,13 @@ pub struct Row {
     pub seat: Option<String>,
 }
 
-pub async fn preview(host: &Host, page: &Url) -> Result<Preview> {
+pub async fn move_preview(host: &Host, page: &Url, trash: bool) -> Result<Preview> {
     if page.origin() != host.origin.origin() || !page.path().ends_with("/zoom/") {
         return Err(
-            "Open a record in the reading page before choosing Rename Current Record.".into(),
+            "Open a record before using its folder actions.".into(),
         );
     }
-    let url = page.join("rename-preview").map_err(|e| e.to_string())?;
+    let url = page.join(if trash { "trash-preview" } else { "rename-preview" }).map_err(|e| e.to_string())?;
     let response = client()
         .get(url)
         .timeout(Duration::from_secs(60))

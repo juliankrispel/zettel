@@ -1966,9 +1966,11 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   display: block;
   padding: 0 12px 8px;
   color: var(--ink-muted);
-  font-size: var(--size-meta);
+  font: 12px/1.5 var(--font-talk);
   overflow-wrap: anywhere;
 }
+.zoom-doc-copy summary { cursor: pointer; }
+.zoom-doc-copy button { display: block; font: inherit; color: inherit; background: none; border: 0; padding: 6px 0; cursor: pointer; text-align: left; }
 
 /* ---- Reading polish: the board's document type; conversation tokens stay inherited ---- */
 #zoom-page #editor {

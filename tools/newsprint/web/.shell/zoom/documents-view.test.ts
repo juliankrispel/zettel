@@ -4,17 +4,21 @@ import { documentRows, renderDocuments } from "./documents-view.ts";
 
 const doc = (name: string) => ({ name, path: `/r/${name}.zettel`, root: "/r" });
 
-test("both copies stay visible with a warning, even when their titles differ", () => {
+test("both copies stay visible with collapsed copy links, even when their titles differ", () => {
   const host = document.createElement("div");
+  const opened: string[] = [];
   renderDocuments(host, documentRows([
     { ...doc("Board"), title: "Current board", copies: ["board-backup"] },
     { ...doc("board-backup"), title: "Older board", copies: ["Board"] },
-  ], [], "Board"), () => {});
+  ], [], "Board"), (name) => opened.push(name));
   expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(2);
   expect([...host.querySelectorAll(".zoom-doc-copy")].map((node) => node.textContent)).toEqual([
-    "Another copy: board-backup. Changes aren't shared between these copies.",
-    "Another copy: Board. Changes aren't shared between these copies.",
+    "Local copiesboard-backup",
+    "Local copiesBoard",
   ]);
+  expect(host.querySelector("details")!.open).toBe(false);
+  host.querySelector<HTMLButtonElement>(".zoom-doc-copy button")!.click();
+  expect(opened).toEqual(["board-backup"]);
 });
 
 test("a row per document, titled, with the current one marked", () => {

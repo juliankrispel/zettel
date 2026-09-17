@@ -2,6 +2,7 @@ mod butler;
 mod first_run;
 mod invitations;
 mod rename;
+mod trash;
 #[cfg(test)]
 mod tests;
 mod text_zoom;
@@ -548,6 +549,15 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Opti
 /// existing folder, anything outside the held root, and the device/inode is still re-checked
 /// against the one inspected before the move. What the page gained is the asking, not authority.
 fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
+    open_record_move(app, chosen, false);
+}
+
+#[tauri::command]
+fn request_trash(app: tauri::AppHandle) {
+    open_record_move(&app, None, true);
+}
+
+fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, trash: bool) {
     let state = app_state(app);
     if state.quitting.load(Ordering::SeqCst) || state.renaming.swap(true, Ordering::SeqCst) {
         return;
@@ -564,9 +574,16 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
             let mut ownership = state.ownership.lock().await;
             if !ownership.owns_running_child()? { return Err("The app has no running host.".into()); }
             let host = ownership.host().cloned().ok_or("The host has not started.")?;
-            let preview = rename::preview(&host, &page).await?;
+            let preview = rename::move_preview(&host, &page, trash).await?;
             let stamp = rename::stamp(&preview.path)?;
-            let name = match chosen {
+            let name = if trash {
+                trash::validate(&cfg, &preview, stamp)?;
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let shown = preview.clone();
+                app.run_on_main_thread(move || { let _ = tx.send(trash::confirm(&shown)); }).map_err(|e| e.to_string())?;
+                if !rx.await.map_err(|e| e.to_string())?? { return Ok(()); }
+                String::new()
+            } else { match chosen {
                 Some(name) => name,
                 None => {
                     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -576,10 +593,11 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
                     let Some(name) = rx.await.map_err(|e| e.to_string())?? else { return Ok(()); };
                     name
                 }
+            }
             };
-            let dest = rename::destination(&rename::held_root(&cfg), &preview, &name)?;
-            if win.url().map_err(|e| e.to_string())? != page || rename::preview(&host, &page).await? != preview {
-                return Err("The record or its links changed while confirming. Open Rename again to review the new count.".into());
+            let dest = if trash { preview.path.clone() } else { rename::destination(&rename::held_root(&cfg), &preview, &name)? };
+            if win.url().map_err(|e| e.to_string())? != page || rename::move_preview(&host, &page, trash).await? != preview {
+                return Err("The record or its links changed while confirming. Open the record menu and try again.".into());
             }
             let before = rename::rows(&host).await?;
             let (tx, rx) = tokio::sync::oneshot::channel();
@@ -587,11 +605,11 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
             let prepare = format!("(() => {{ if (location.href !== {}) return false; const detail = {{ready:false}}; const allowed = dispatchEvent(new CustomEvent('colophon:prepare-rename', {{detail, cancelable:true}})); if (!allowed) document.body.inert = false; return detail.ready && allowed; }})()", serde_json::to_string(page.as_str()).unwrap());
             win.eval_with_callback(prepare, move |value| { if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(value); } }).map_err(|e| e.to_string())?;
             let ready = tokio::time::timeout(Duration::from_secs(5), rx).await.map_err(|_| "The page did not answer; nothing was moved.")?.map_err(|e| e.to_string())?;
-            if ready != "true" { return Err("Edits are still saving, an unsent reply draft remains, or the page is not ready. Finish or send your draft and try Rename again.".into()); }
+            if ready != "true" { return Err("Edits are still saving, an unsent reply draft remains, or the page is not ready. Finish or send your draft and try again.".into()); }
             // Stopping every path-bound writer before the move also stops sync and live seats.
             // Restart even when the move refuses; a collision must not leave the app offline.
             let moved = match ownership.stop().await {
-                Ok(()) => rename::move_held(&cfg, &preview, &dest, stamp),
+                Ok(()) => if trash { trash::move_to_trash(&cfg, &preview, stamp).map(|_| ()) } else { rename::move_held(&cfg, &preview, &dest, stamp) },
                 Err(e) => return Err(e),
             };
             if moved.is_err() && rename::stamp(&preview.path).ok() != Some(stamp) {
@@ -605,7 +623,7 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
             let restarted = butler::launch(&butler::client(), &cfg, async || Ok(true)).await;
             let next = match restarted {
                 Ok(Some(next)) => next,
-                _ => return Err(format!("{} The host could not restart; relaunch Colophon.", if moved.is_ok() { format!("Renamed to {}.", dest.display()) } else { moved.unwrap_err() })),
+                _ => return Err(format!("{} The host could not restart; relaunch Colophon.", if moved.is_ok() { if trash { "Moved to Trash.".into() } else { format!("Renamed to {}.", dest.display()) } } else { moved.unwrap_err() })),
             };
             *ownership = next;
             let host = ownership.host().cloned().ok_or("The host did not restart.")?;
@@ -616,6 +634,10 @@ fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
                 // Reload the drained page so its next edit does not carry the retired epoch.
                 win.navigate(page.clone()).map_err(|e| e.to_string())?;
                 return Err(error);
+            }
+            if trash {
+                win.navigate(host.origin.clone()).map_err(|e| format!("Moved to Trash. Open Library to continue: {e}"))?;
+                return Ok(());
             }
             let after = rename::rows(&host).await.map_err(|e| format!("Renamed to {}. Reopen the library: {e}", dest.display()))?;
             let row = after.iter().find(|row| row.path == dest).ok_or("Renamed, but the new folder is missing from the shelf; reopen the library.")?;
@@ -1003,7 +1025,7 @@ fn main() {
     tauri::Builder::default()
         .manage(state.clone())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![request_rename, request_hire, request_mention_hire])
+        .invoke_handler(tauri::generate_handler![request_trash, request_rename, request_hire, request_mention_hire])
         .on_menu_event(|app, event| {
             if event.id.as_ref() == "check-updates" {
                 updates::check(app, true);

@@ -32,7 +32,7 @@ import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
 import { mountReviewQueue, type ReviewReply } from "./review-queue.ts";
 import { fetchKnownSeats, grantThenCatchUp } from "./conversation/known-seats.ts";
-import { desktopRename, mountDesktopTitlebar } from "../desktop-host.ts";
+import { desktopTrash, desktopRename, mountDesktopTitlebar } from "../desktop-host.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 
@@ -186,6 +186,7 @@ export const withZoomPage = (
     // Resolved once at mount: the bridge is a property of the host this page is running in, and
     // it cannot appear or vanish while a window is open.
     rename: desktopRename(win),
+    trash: desktopTrash(win),
     people: opts.openPeople,
   });
 

@@ -14,7 +14,8 @@ test("the shelf names both copies and refreshes when one leaves the shelf", asyn
     writeFileSync(join(dir, "base.json"), JSON.stringify({ blocks: [] }));
   }
   const server = serveRoots(() => ({ kind: "ok", roots: [root] }), {
-    recordIdOf: (dir) => dir.endsWith("unrelated.zettel") ? "other" : "shared",
+    birthSaltOf: (dir) => dir.endsWith("unrelated.zettel") ? null : "salt",
+    recordIdOf: (dir) => "shared",
   });
   try {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

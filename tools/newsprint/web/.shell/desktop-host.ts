@@ -99,12 +99,14 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
  * The native process validates the command and staffs the named seat. An explicit seat
  * preserves an existing identity; omitting it retains ordinary name-based hiring.
  */
-export const desktopRename = (win: Window): (() => void) | null => {
+export const desktopRename = (win: Window): (() => void) | null => desktopRecordAct(win, "request_rename");
+export const desktopTrash = (win: Window): (() => void) | null => desktopRecordAct(win, "request_trash");
+const desktopRecordAct = (win: Window, command: string): (() => void) | null => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return null;
   const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string) => unknown } } }).__TAURI__;
   const invoke = bridge?.core?.invoke;
   if (typeof invoke !== "function") return null;
-  return () => { void invoke.call(bridge!.core, "request_rename"); };
+  return () => { void invoke.call(bridge!.core, command); };
 };
 
 /**

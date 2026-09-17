@@ -53,6 +53,11 @@ test("rename preview uses the real sweep; moving changes addresses and literal l
     const refused = await fetch(`${origin}/cites/zoom/rename-preview`);
     assert.equal(refused.status, 409);
     assert.match(await refused.text(), /File-root and unsigned/);
+    const trashPreview = await fetch(`${origin}/cites/zoom/trash-preview`);
+    assert.equal(trashPreview.status, 200);
+    assert.deepEqual(await trashPreview.json(), { name: "cites", path: citation, recordId: "", linkingRecords: 0 });
+    assert.equal((await fetch(`${origin}/cites/zoom/trash-preview`, { method: "POST" })).status, 405);
+    assert.equal(readFileSync(join(citation, "base.json")).compare(originalProse), 0);
     assert.equal((await fetch(`${origin}/insulin/zoom/txns`)).status, 200);
     assert.equal(outcomeFor(shelfFor([files, held]), "insulin").kind, "resolved");
     await close();

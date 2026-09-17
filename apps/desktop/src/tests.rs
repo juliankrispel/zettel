@@ -196,6 +196,7 @@ fn desktop_titlebar_is_attached_and_grants_only_loopback_window_controls() {
             "core:window:allow-start-dragging",
             "core:window:allow-internal-toggle-maximize",
             "allow-request-rename",
+            "allow-request-trash",
             "allow-request-hire", "allow-request-mention-hire"
         ])
     );
@@ -1119,7 +1120,45 @@ fn state_is_never_looked_up_by_the_unmanaged_type() {
     );
     // Every command reachable from the page must go through the helper, because a command is
     // exactly where a bad lookup becomes a crash the person sees rather than a log line.
-    for command in ["fn request_rename", "fn request_hire"] {
+    for command in ["fn request_rename", "fn request_trash", "fn request_hire"] {
         assert!(source.contains(command), "missing command: {command}");
     }
+}
+
+#[test]
+fn trash_refuses_changed_paths_and_sync_bound_records() {
+    let (_tmp, cfg) = cfg();
+    let (_record, _root, preview) = rename_fixture();
+    let stamp = rename::stamp(&preview.path).unwrap();
+    trash::validate(&cfg, &preview, stamp).unwrap();
+    assert!(trash::validate(&cfg, &preview, (stamp.0, stamp.1 + 1)).is_err());
+    let mut invalid = preview.clone();
+    invalid.path = preview.path.join("..");
+    assert!(trash::validate(&cfg, &invalid, stamp).is_err());
+    let sync = rename::held_root(&cfg).parent().unwrap().join("sync");
+    fs::create_dir_all(&sync).unwrap();
+    let binding = sync.join(format!("{}.json", preview.record_id));
+    fs::write(&binding, serde_json::json!({"dir": preview.path}).to_string()).unwrap();
+    assert!(trash::validate(&cfg, &preview, stamp).unwrap_err().contains("relay"));
+    let mut damaged = preview.clone();
+    damaged.record_id.clear();
+    assert!(trash::validate(&cfg, &damaged, stamp).unwrap_err().contains("relay"));
+    fs::write(&binding, "invalid").unwrap();
+    assert!(trash::validate(&cfg, &preview, stamp).is_err());
+    fs::write(&binding, serde_json::json!({"dir": "/another/copy.zettel"}).to_string()).unwrap();
+    trash::validate(&cfg, &preview, stamp).unwrap();
+    assert!(preview.path.exists());
+}
+
+#[test]
+fn trash_moves_a_scratch_record_and_it_can_be_recovered_intact() {
+    let (_tmp, cfg) = cfg();
+    let (_record, _root, preview) = rename_fixture();
+    let stamp = rename::stamp(&preview.path).unwrap();
+    let trashed = trash::move_to_trash(&cfg, &preview, stamp).unwrap();
+    // Restore our scratch directory immediately; this test leaves nothing in the user's Trash.
+    fs::rename(&trashed, &preview.path).unwrap();
+    assert_eq!(rename::stamp(&preview.path).unwrap(), stamp);
+    assert_eq!(fs::read(preview.path.join("txns/julian/1.json")).unwrap(), b"immutable founding bytes\n");
+    assert_eq!(fs::read(preview.path.join("base.json")).unwrap(), b"base bytes\n");
 }

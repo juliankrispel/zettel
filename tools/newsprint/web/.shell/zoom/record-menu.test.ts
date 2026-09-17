@@ -164,3 +164,16 @@ test("away from a record the keys do nothing at all", () => {
   expect(renamed).toBe(0);
   menu.destroy();
 });
+
+ test("Trash asks the native door only after the menu action, and closes the menu", () => {
+  let requested = 0;
+  const menu = mountRecordMenu({ host, win: window, rename: null, setArchived: () => {}, trash: () => requested++ });
+  menu.render({ archived: false, hidden: false });
+  trigger().click();
+  expect(requested).toBe(0);
+  const trash = [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Move to Trash…")!;
+  trash.click();
+  expect(requested).toBe(1);
+  expect(menu.isOpen()).toBe(false);
+  menu.destroy();
+});

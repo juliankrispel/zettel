@@ -14,7 +14,7 @@ fn main() {
     // window, so no other origin can reach either.
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["request_rename", "request_hire", "request_mention_hire"]),
+            tauri_build::AppManifest::new().commands(&["request_trash", "request_rename", "request_hire", "request_mention_hire"]),
         ),
     )
     .expect("failed to run tauri-build");

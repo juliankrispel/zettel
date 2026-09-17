@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.157.0 — 2026-09-17
+
+- Move a local record to the Mac’s Trash from its ⋯ menu. Records connected to a relay must still be archived instead.
+- Copy details stay tucked away until you open “Local copies” on the shelf.
+- Older, unrelated records no longer show up as copies of each other.
+
 ## 0.156.1 — 2026-09-17
 
 - The loading artwork keeps moving gently when loading takes longer.
