@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 — 2026-09-17
+
+- Files and images now sync in shared documents and replies.
+- Interrupted file transfers retry automatically.
+- Find text on the page with Command–F.
+- Confirm moving a record to Trash without leaving the app.
+
 ## 0.10.0 — 2026-09-17
 
 - Agents can write formatted text and collapsibles using Colophon blocks.
