@@ -5,7 +5,7 @@ import {
 } from "@zettel/model";
 import { type TxnFile } from "@zettel/collaboration";
 import { textDiffHunks } from "@zettel/text-diff";
-import { txnFromJson, type TxnEnvelope } from "@zettel/collaboration";
+import { parseAnyTxn, clearEnvelopeOf, type AnyEnvelope } from "@zettel/collaboration";
 import { replayRecord, type ReadOpts } from "./read-record.ts";
 import { bodyReadings, objectInRecordRange, recordRangeIn, type BlockReading } from "./reading.ts";
 import { requireHandle } from "./handles.ts";
@@ -22,7 +22,7 @@ const replayQuietly = (baseJson: string, txns: readonly TxnFile[], access: Readi
 
 interface ValidTxn {
   readonly file: TxnFile;
-  readonly env: TxnEnvelope;
+  readonly env: ReturnType<typeof clearEnvelopeOf>;
 }
 
 // Exported for `cmdStat` (src/index.ts): `readRecord` already quarantines an unloadable txn file
@@ -33,11 +33,16 @@ interface ValidTxn {
 export const validTxns = (txns: readonly TxnFile[]): ValidTxn[] => {
   const out: ValidTxn[] = [];
   for (const file of txns) {
-    try { out.push({ file, env: txnFromJson(file.json) }); }
+    try { out.push({ file, env: clearEnvelopeOf(parseAnyTxn(file.json)) }); }
     catch { /* the record reader owns the visible quarantine; a bad file cannot name a reading. */ }
   }
   return out;
 };
+
+// Snapshot clocks include sealed envelopes too; their ops are read only by replayRecord.
+const snapshotTxns = (txns: readonly TxnFile[]): { file: TxnFile; env: AnyEnvelope }[] => txns.flatMap(file => {
+  try { return [{ file, env: parseAnyTxn(file.json) }]; } catch { return []; }
+});
 
 export interface ReadingSnapshot {
   readonly token: string;
@@ -48,7 +53,7 @@ export interface ReadingSnapshot {
 export const currentReading = (
   baseJson: string, txns: readonly TxnFile[], doc?: Doc, access: ReadingAccess = {},
 ): ReadingSnapshot => {
-  const valid = validTxns(txns);
+  const valid = snapshotTxns(txns);
   const through = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
   const value = doc ?? replayQuietly(baseJson, txns, access);
   return { token: `r1:${through}:${digest(value)}`, through, doc: value };
@@ -66,7 +71,7 @@ export const resolveReading = (
   baseJson: string, txns: readonly TxnFile[], token: string, access: ReadingAccess = {},
 ): ReadingSnapshot => {
   const parsed = parseReading(token);
-  const valid = validTxns(txns);
+  const valid = snapshotTxns(txns);
   const currentThrough = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
   if (parsed.through > currentThrough) {
     throw new Error(

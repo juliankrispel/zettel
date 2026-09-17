@@ -1,7 +1,9 @@
+import { editBlocks, wrapBlocks } from "./mcp-edits.ts";
+import { bodyBlocksSchema, replyBlocksSchema, bodyBlocks, replyBlocks, structuredBody, structuredThreads, spanSchema } from "./mcp-blocks.ts";
 import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
 import { recordCopies } from "./shelf-names.ts";
-import { appendPlacement } from "./structured-writes.ts";
+import { appendPlacement, currentReading } from "./structured-writes.ts";
 import { parse as parseMarkdown } from "@zettel/markdown";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -171,14 +173,25 @@ const clientFor = (
  * cannot promise a wake the dispatcher will not honour.
  */
 const replyLinkingMentions = (
-  c: Client, handle: string, markdown: string, door: string, granted: readonly string[],
+  c: Client, handle: string, markdown: string | readonly ReplyInputBlock[], door: string, granted: readonly string[],
   replyTo?: string,
 ): TxnFile => {
   const linkable = mentionableSeats(c.doc, granted);
-  const file = c.replyMarkdown(handle, markdown, door, Date.now(), linkable, replyTo);
-  const missed = unlinkedMentions(markdown, linkable, mentionedSeats(parseAnyTxn(file.json)));
+  const file = typeof markdown === "string" ? c.replyMarkdown(handle, markdown, door, Date.now(), linkable, replyTo)
+    : c.replyBlocks(handle, markdown, door, Date.now(), replyTo);
+  const missed = typeof markdown === "string" ? unlinkedMentions(markdown, linkable, mentionedSeats(parseAnyTxn(file.json))) : [];
   if (missed.length > 0) throw new Error(unlinkedMentionRefusal(door, missed));
   return file;
+};
+
+const replyContent = (args: Record<string, unknown>, legacy: string, dir: string, seats: readonly string[]): string | ReplyInputBlock[] => {
+  if (args.blocks !== undefined) {
+    if (args[legacy] !== undefined) throw new Error(`Pass blocks or legacy ${legacy}, never both. Nothing was written.`);
+    return replyBlocks(args.blocks, dir, seats);
+  }
+  const markdown = asString(args, legacy);
+  requireReplyAssets(dir, markdown);
+  return markdown;
 };
 
 // Every write tool's JSON result folds `unverified` in when non-empty — the ONE place this
@@ -353,7 +366,7 @@ const syncBlockFor = (
 // real but the tool takes `name`, never `record`, so the notice can never resolve a record either
 // way).
 export const SEAT_BEARING_TOOLS = new Set([
-  "zettel_comment", "zettel_post", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
+  "zettel_comment", "zettel_post", "zettel_reply", "zettel_append", "zettel_revise", "zettel_edit", "zettel_wrap", "zettel_remove",
   "zettel_resolve", "zettel_reopen", "zettel_react", "zettel_retract", "zettel_rule",
   "zettel_ask", "zettel_edit_reply", "zettel_grant", "zettel_revoke",
   "zettel_suggest", "zettel_accept", "zettel_reject",
@@ -671,13 +684,14 @@ export const zettelTools = (
   {
     name: "zettel_read",
     description:
-      "Read a record. view=\"body\" (default): every block with its handle and author, then the " +
+      "Read a record. Use format=json for Colophon blocks, spans, threads and a reading token for zettel_edit. view=\"body\" (default): every block with its handle and author, then the " +
       "comment threads. view=\"comments\": just the comment threads. view=\"handles\": just the " +
       "blocks, for picking a handle to comment or reply against.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" },
+        format: { type: "string", enum: ["json", "text"], description: "Use json for structured editing; text is the legacy presentation." },
         view: { type: "string", enum: ["body", "comments", "handles"], description: "default: body" },
       },
       required: ["record"],
@@ -688,7 +702,14 @@ export const zettelTools = (
       if (view !== "body" && view !== "comments" && view !== "handles") {
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
-      const { doc, cls, txns, sealedAbsent } = readRecord(dir, { keysRoot: identity?.keysRoot });
+      const { doc, cls, txns, baseJson, sealedAbsent } = readRecord(dir, { keysRoot: identity?.keysRoot });
+      if (args.format !== undefined && args.format !== "json" && args.format !== "text") throw new Error("format must be json or text");
+      if (args.format === "json") return JSON.stringify({
+        reading: currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token,
+        ...(view === "comments" ? {} : { blocks: structuredBody(doc) }),
+        ...(view === "handles" ? {} : { threads: structuredThreads(doc) }),
+        ...(sealedAbsent.length ? { sealedAbsent } : {}),
+      }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
       const lines: string[] = [];
       if (cls.kind === "signed") {
         if (cls.regime === "sealed") {
@@ -728,19 +749,19 @@ export const zettelTools = (
   },
   {
     name: "zettel_comment",
-    description: "Open a comment thread on a block (by handle from zettel_read), with its first reply.",
+    description: "Use Colophon blocks for formatted content. Open a comment thread on a block (by handle from zettel_read), with its first reply.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, handle: { type: "string" }, text: { type: "string" }, seat: { type: "string" } },
-      required: ["record", "handle", "text", "seat"],
+      properties: { record: { type: "string" }, handle: { type: "string" }, blocks: replyBlocksSchema, text: { type: "string", description: "Legacy Markdown import. Prefer blocks." }, seat: { type: "string" } },
+      required: ["record", "handle", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
       const handle = asString(args, "handle");
-      const text = asString(args, "text");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
         const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
+        const text = replyContent(args, "text", dir, mentionableSeats(c.doc, granted));
         const block = blockReading(c.doc, handle);
         if (block === null) throw new Error(`no block with handle ${JSON.stringify(handle)}; zettel_read lists them`);
         if (block.from === block.to) throw new Error("cannot comment an empty block");
@@ -754,7 +775,6 @@ export const zettelTools = (
         // `door.split("/")[0]`. A reversed door renders "zettel mcp: ..." instead of naming the
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
-        requireReplyAssets(dir, text);
         const reply = replyLinkingMentions(c, thread, text, "comment/mcp", granted);
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
@@ -764,11 +784,11 @@ export const zettelTools = (
   },
   {
     name: "zettel_post",
-    description: "Post to the record itself — open a thread scoped to the whole record, not to a block, with its first reply. Mention a seat with @ to address it. To add prose to the document, use zettel_append; to comment on a block, use zettel_comment.",
+    description: "Use Colophon blocks for formatted content. Post to the record itself — open a thread scoped to the whole record, not to a block, with its first reply. Mention a seat with @ to address it. To add prose to the document, use zettel_append; to comment on a block, use zettel_comment.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, text: { type: "string" }, seat: { type: "string" } },
-      required: ["record", "text", "seat"],
+      properties: { record: { type: "string" }, blocks: replyBlocksSchema, text: { type: "string", description: "Legacy Markdown import. Prefer blocks." }, seat: { type: "string" } },
+      required: ["record", "seat"],
     },
     call: async (args, ctx) => {
       // THE MIS-GRAB THAT CANNOT SUCCEED QUIETLY (spec §8): a caller who reached for this tool
@@ -777,14 +797,13 @@ export const zettelTools = (
         throw new Error("zettel_post: takes no handle — it posts to the record itself. To comment on a block, use zettel_comment.");
       }
       const { dir } = found(ctx, args["record"]);
-      const text = asString(args, "text");
       const seat = asString(args, "seat");
-      if (text.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
       return withWrites(dir, (write) => {
         const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
+        const text = replyContent(args, "text", dir, mentionableSeats(c.doc, granted));
+        if (typeof text === "string" && !text.trim()) throw new Error(emptyMarkdownRefusal("post"));
         // MINT BOTH, THEN WRITE BOTH -- cmdPost's whole-write shape, same reason as zettel_comment.
         const { file, handle: thread } = c.recordThread("post/mcp", Date.now());
-        requireReplyAssets(dir, text);
         const reply = replyLinkingMentions(c, thread, text, "post/mcp", granted);
         write(dir, file, seat, c);
         write(dir, reply, seat, c);
@@ -794,19 +813,19 @@ export const zettelTools = (
   },
   {
     name: "zettel_reply",
-    description: "Answer once on an existing thread. Omit replyTo for its main list; pass any reply in replyTo to join its flat branch. A reply to a branch member keeps a reference to that message, never creates another nested branch. Returns reply, the new handle to use as attach on suggestions. Markdown; @mentions of seats present in the doc are linked.",
+    description: "Answer once on an existing thread. Omit replyTo for its main list; pass any reply in replyTo to join its flat branch. A reply to a branch member keeps a reference to that message, never creates another nested branch. Returns reply, the new handle to use as attach on suggestions. Use Colophon blocks; text is literal, spans format text, and objects name mentions. Known @mentions are also linked.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" }, replyTo: { type: "string", description: "reply handle in this thread; any member joins the same flat branch and preserves the specific message answered" } },
-      required: ["record", "handle", "markdown", "seat"],
+      properties: { record: { type: "string" }, handle: { type: "string" }, blocks: replyBlocksSchema, markdown: { type: "string", description: "Legacy Markdown import. Prefer blocks." }, seat: { type: "string" }, replyTo: { type: "string", description: "reply handle in this thread; any member joins the same flat branch and preserves the specific message answered" } },
+      required: ["record", "handle", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
       const handle = asString(args, "handle");
-      const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
         const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
+        const markdown = replyContent(args, "markdown", dir, mentionableSeats(c.doc, granted));
         // Resolved through requireHandle, the same as the CLI's own cmdReply (index.ts:934) —
         // the raw handle must never reach Client.replyMarkdown's own parser (Finding 1,
         // final-review.md): a garbage string used to surface the model's private position-parser
@@ -816,7 +835,6 @@ export const zettelTools = (
         const explicit = args["replyTo"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "replyTo"), { accept: ["reply"], door: "reply", surface: "mcp" }).handle;
         if (target.kind === "reply" && explicit !== undefined && explicit !== target.handle) throw new Error("reply: handle and replyTo name different replies. Nothing was written.");
         const replyTo = explicit ?? (target.kind === "reply" ? target.handle : undefined);
-        requireReplyAssets(dir, markdown);
         write(dir, replyLinkingMentions(c, thread, markdown, "reply/mcp", granted, replyTo), seat, c);
         const reply = readThreads(c.doc).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
         return receipt({ replied: thread, reply }, unverified);
@@ -825,19 +843,19 @@ export const zettelTools = (
   },
   {
     name: "zettel_append",
-    description: "Insert markdown blocks. By default, append at the document's end; pass before or after with a block handle from zettel_read to place them there. To add content below the title, use after with the title's handle. One call supports multiple paragraphs, h1-h3, lists with one level of nesting, code, blockquote, image, and inline formatting. Use this for new content; zettel_suggest proposes changes to existing plain text.",
+    description: "Insert Colophon JSON blocks, including details (collapsibles), headings, lists and inline spans. Text is literal, not Markdown. Use id and parent for nesting. By default append at the end; before/after places blocks beside an existing block handle. Use zettel_edit for in-block edits and zettel_wrap for existing blocks. The markdown argument is a legacy import alternative.",
     inputSchema: {
       type: "object",
       properties: {
-        record: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" },
+        record: { type: "string" }, blocks: bodyBlocksSchema, markdown: { type: "string", description: "Legacy Markdown import. Prefer blocks." }, seat: { type: "string" },
         before: { type: "string", description: "Insert before this block handle; excludes after" },
         after: { type: "string", description: "Insert after this block and its children; excludes before" },
       },
-      required: ["record", "markdown", "seat"],
+      required: ["record", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
-      const markdown = asString(args, "markdown");
+      if (args.blocks !== undefined && args.markdown !== undefined) throw new Error("Pass blocks or markdown, never both. Nothing was written.");
       const seat = asString(args, "seat");
       const before = args["before"] === undefined ? null : asString(args, "before");
       const after = args["after"] === undefined ? null : asString(args, "after");
@@ -846,17 +864,62 @@ export const zettelTools = (
         const placement = appendPlacement(c.doc, dir, before, after);
         // Client.append itself raises the M2.5 markdown-subset refusals (unsupported block/mark,
         // heading level, list nesting, tables, empty markdown) — let them propagate, unmodified.
-        const file = placement.at === undefined
-          ? c.append(markdown, "append/mcp", Date.now())
-          : c.appendAt(markdown, placement.at, placement.parent, "append/mcp", Date.now());
+        const file = args.blocks !== undefined
+          ? c.appendBlocks(bodyBlocks(args.blocks, c.doc, placement), placement.at, placement.parent, "append/mcp", Date.now())
+          : placement.at === undefined ? c.append(asString(args, "markdown"), "append/mcp", Date.now())
+          : c.appendAt(asString(args, "markdown"), placement.at, placement.parent, "append/mcp", Date.now());
         write(dir, file, seat, c);
         return receipt({ appended: createdBlockHandles(c.doc, file.json) }, unverified);
       });
     },
   },
   {
+    name: "zettel_edit",
+    description: "Edit text or inline formatting within body blocks using a reading token from zettel_read(format=json). Edits are atomic and text is literal. Address by {block,old} (unique quoted text), {at} (a returned span token), or {block,from,to} (UTF-16 offsets in that reading). Set new to replacement text; empty new deletes, from=to inserts. Or supply mark to add/remove formatting. Disjoint edits may share one call. requireFresh refuses intervening edits; otherwise still-live ranges merge. Never replace a whole block just to change a few words. For replies, use zettel_edit_reply with structured blocks.",
+    inputSchema: {
+      type: "object", required: ["record", "seat", "reading", "edits"],
+      properties: {
+        record: { type: "string" }, seat: { type: "string" }, reading: { type: "string" }, requireFresh: { type: "boolean" },
+        edits: { type: "array", minItems: 1, items: { type: "object", additionalProperties: false, properties: {
+          block: { type: "string" }, old: { type: "string" }, at: { type: "string" }, expect: { type: "string" },
+          from: { type: "integer", minimum: 0 }, to: { type: "integer", minimum: 0 }, new: { type: "string" },
+          mark: { type: "object", additionalProperties: false, required: ["type"], properties: {
+            type: spanSchema.properties.type,
+            value: { type: "string", description: "Link destination when adding a link" }, remove: { type: "boolean" },
+          } },
+        } } },
+      },
+    },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args.record), seat = asString(args, "seat");
+      return withWrites(dir, write => {
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { file, result } = editBlocks(c, dir, args, identity?.keysRoot);
+        if (file) write(dir, file, seat, c);
+        return file ? survivorReceipt(result, c.doc, file, "edit", unverified) : receipt(result, unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_wrap",
+    description: "Wrap consecutive sibling body blocks in a collapsible (details). Pass their handles, a literal title, and the current reading token from zettel_read(format=json). Existing block identities, formatting and comments are retained. Refuses a stale reading. To create new collapsible content use zettel_append with blocks instead.",
+    inputSchema: { type: "object", required: ["record", "seat", "reading", "blocks", "title"], properties: {
+      record: { type: "string" }, seat: { type: "string" }, reading: { type: "string" }, title: { type: "string" },
+      blocks: { type: "array", minItems: 1, items: { type: "string" } },
+    } },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args.record), seat = asString(args, "seat");
+      return withWrites(dir, write => {
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const file = wrapBlocks(c, dir, args, identity?.keysRoot);
+        write(dir, file, seat, c);
+        return receipt({ wrapped: args.blocks, created: createdBlockHandles(c.doc, file.json) }, unverified);
+      });
+    },
+  },
+  {
     name: "zettel_revise",
-    description: "Replace a block's whole text (by handle from zettel_read) with new markdown-subset text.",
+    description: "Legacy Markdown whole-block replacement. Prefer zettel_edit for targeted literal text or formatting edits; use zettel_append with blocks for new structured content.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1403,26 +1466,26 @@ export const zettelTools = (
   },
   {
     name: "zettel_edit_reply",
-    description: "Edit a reply's text in place (by thread handle and the reply's own handle).",
+    description: "Edit a reply using Colophon blocks in place (by thread handle and the reply's own handle).",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" },
         thread: { type: "string" },
         reply: { type: "string" },
-        markdown: { type: "string" },
+        blocks: replyBlocksSchema, markdown: { type: "string", description: "Legacy Markdown import. Prefer blocks." },
         seat: { type: "string" },
       },
-      required: ["record", "thread", "reply", "markdown", "seat"],
+      required: ["record", "thread", "reply", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
       const thread = asString(args, "thread");
       const reply = asString(args, "reply");
-      const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
         const { client: c, unverified, granted } = clientFor(dir, seat, identity?.keysRoot);
+        const markdown = replyContent(args, "markdown", dir, mentionableSeats(c.doc, granted));
         // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror), but the two handle
         // args are resolved through requireHandle exactly as resolve/reopen/react/retract already
         // do (Finding 1, final-review.md): the raw strings used to reach Client.editReplyMarkdown
@@ -1437,8 +1500,9 @@ export const zettelTools = (
         if (replyTarget.thread.handle !== threadTarget.handle) {
           throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
         }
-        requireReplyAssets(dir, markdown);
-        write(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), mentionableSeats(c.doc, granted)), seat, c);
+        write(dir, (typeof markdown === "string"
+          ? c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), mentionableSeats(c.doc, granted))
+          : c.editReplyBlocks(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now())), seat, c);
         return receipt({ edited: replyTarget.handle, thread: threadTarget.handle }, unverified);
       });
     },

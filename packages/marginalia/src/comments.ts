@@ -485,7 +485,7 @@ const ACCEPTED_REPLY_KINDS = REPLY_BLOCK_KINDS.filter((kind) => kind !== "paragr
  * Both public write doors terminate here, so an unsupported block is a whole-write refusal
  * rather than something one adapter can accidentally flatten or partially accept.
  */
-const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly InlinePara[] => {
+export const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly InlinePara[] => {
   paras.forEach((para, index) => {
     if (para.unsupported !== undefined) {
       throw new Error(`reply: block ${index + 1} contains unsupported ${para.unsupported}. Nothing was written.`);

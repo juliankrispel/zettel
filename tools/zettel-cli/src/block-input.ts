@@ -50,7 +50,10 @@ export const parseBlocks = (json: string): readonly InputBlock[] => {
     throw new Error("zettel append --blocks: expected a JSON array of blocks. Nothing was written.");
   }
   return parsed.map((raw, index) => {
-    const o = (raw ?? {}) as Record<string, unknown>;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`zettel append --blocks: block ${index + 1} must be an object. Nothing was written.`);
+    const o = raw as Record<string, unknown>;
+    const unknown = Object.keys(o).filter(key => !["kind", "text", "spans", "id", "parent", "checked", "lang"].includes(key));
+    if (unknown.length) throw new Error(`zettel append --blocks: block ${index + 1} has unsupported fields ${unknown.join(", ")}. Nothing was written.`);
     // FIX ROUND 1 (Critical, from the shipped-code review): absence refuses; it never
     // substitutes. A field that is genuinely ABSENT keeps its documented default (`kind` ->
     // "paragraph", `spans` -> []) -- that is the one case where filling in a value is not a
@@ -199,6 +202,9 @@ export const validateBlocks = (
     }
 
     for (const span of block.spans) {
+      if (!span || typeof span !== "object" || Array.isArray(span)
+        || Object.keys(span).some(key => !["type", "from", "to", "value"].includes(key))
+        || (span.value !== undefined && typeof span.value !== "string")) fail(`${name} has an invalid span`);
       if (!APPEND_ALLOWED_MARKS.has(span.type as never)) {
         fail(`${name} has unsupported mark '${span.type}'. Legal marks: ${[...APPEND_ALLOWED_MARKS].sort().join(", ")}`);
       }
