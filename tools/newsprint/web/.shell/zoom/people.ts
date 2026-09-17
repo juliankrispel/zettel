@@ -1,3 +1,4 @@
+import { sessionGuide } from "./conversation/hire.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import { initialOf } from "../../mention-menu.ts";
 import { bindDismissible } from "../transient.js";
@@ -111,6 +112,7 @@ export const mountPeople = (opts: {
     summary.dataset["person"] = person.seat;
     const activity = make("span"); activity.className = "zoom-person-status"; summary.append(activity);
     identity.append(summary, make("p", agent ? `${person.seat} · Agent. They answer when you name them in a document.` : person.seat));
+    if (agent && person.state !== "revoked") identity.append(sessionGuide(page, person.seat, record));
     el.append(disc, identity);
     if (person.state === "invited" && snapshot?.canInvite) {
       const copyButton = button("Copy invitation", () => void copy(person.seat, copyButton));
@@ -135,9 +137,9 @@ export const mountPeople = (opts: {
     if (rendered !== next) {
       const focused = page.activeElement as HTMLElement | null;
       const action = focused?.dataset["person"] ? "person" : focused?.dataset["copy"] ? "copy" : "revoke", target = focused?.dataset[action];
-      const expanded = new Set([...list.querySelectorAll("details[open]")].map(el => (el.parentElement as HTMLElement).dataset["seat"]));
+      const expanded = new Set([...list.querySelectorAll(":scope > .zoom-person > details[open]")].map(el => (el.parentElement as HTMLElement).dataset["seat"]));
       list.replaceChildren(...ordered.map(row)); rendered = next;
-      for (const el of list.querySelectorAll<HTMLDetailsElement>("details")) el.open = expanded.has(el.parentElement!.dataset["seat"]);
+      for (const el of list.querySelectorAll<HTMLDetailsElement>(":scope > .zoom-person > details")) el.open = expanded.has(el.parentElement!.dataset["seat"]);
       if (target) ([...list.querySelectorAll<HTMLElement>("button, summary")].find(el => el.dataset[action] === target) ?? dismiss).focus({ preventScroll: true });
     }
     for (const el of list.querySelectorAll<HTMLElement>(".zoom-person")) {
@@ -187,7 +189,7 @@ export const mountPeople = (opts: {
     panel.hidden = false; panel.inert = false; trigger.setAttribute("aria-expanded", "true");
     position(); render(); dismiss.focus({ preventScroll: true }); void read();
     if (selected) {
-      const details = [...list.querySelectorAll<HTMLDetailsElement>("details")].find(el => el.parentElement!.dataset["seat"] === selected);
+      const details = [...list.querySelectorAll<HTMLDetailsElement>(":scope > .zoom-person > details")].find(el => el.parentElement!.dataset["seat"] === selected);
       if (details) { details.open = true; details.querySelector("summary")!.focus(); }
     }
   };

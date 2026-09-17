@@ -9,7 +9,7 @@ import { Client } from "@zettel/collaboration";
 import { buildRecordThread, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { BLOCK_FEATURE_TO_REPLY_KIND, REPLY_FEATURES, registeredSurfaceCount, resetSurfaceRegistry, surfaceAt } from "../../../surfaces.ts";
-import { mountComposer, type ComposerTarget } from "./composer.ts";
+import { mountComposer, type ComposerTarget, type ComposerOptions } from "./composer.ts";
 
 registerCommentIsland();
 
@@ -50,7 +50,7 @@ const fieldIn = (): HTMLElement => host.querySelector<HTMLElement>(".zoom-compos
 /** What the field is showing, with the editor's own block structure flattened away. */
 const shownText = (): string => fieldIn().textContent ?? "";
 
-const setup = () => {
+const setup = (chooseHire?: ComposerOptions["chooseHire"]) => {
   host = document.body.appendChild(document.createElement("div"));
   const { alloc, thread, current } = seeded();
   let doc = current;
@@ -59,6 +59,7 @@ const setup = () => {
   const onSent = vi.fn();
   const composer = mountComposer({
     host, editor: () => fakeEditor(() => doc, dispatch), alloc, self: "julian", onRefusal, onSent,
+    ...(chooseHire ? { chooseHire } : {}),
   });
   composers.push(composer);
   return { composer, thread, dispatch, onRefusal, onSent, getDoc: () => doc, setDoc: (d: typeof doc) => { doc = d; } };
@@ -826,4 +827,44 @@ test.each([false, true])("one branch draft survives quote changes and navigation
   const sent = sendAndReadBack(composer, client, thread, dispatch);
   expect(sent.text).toBe("Keep this draft");
   expect(sent.inReplyTo?.value).toBe(remove ? turn : member.handle);
+});
+
+
+test("new bare names stage a hire, and Send prepares it before writing a linked mention", async () => {
+  const prepare = vi.fn(async () => {});
+  const choose = vi.fn(async () => ({ seat: "edith/session", prepare }));
+  const { composer, thread, dispatch, getDoc } = setup(choose);
+  composer.setThread(at(thread)); composer.insertText("@edith");
+  host.querySelector<HTMLElement>("[data-hire]")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  await flush();
+  expect(choose).toHaveBeenCalledWith("edith"); expect(prepare).not.toHaveBeenCalled();
+  composer.insertText("keep it plain");
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click(); await flush();
+  expect(prepare).toHaveBeenCalledWith("@edith/session keep it plain");
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const saved = apply(getDoc(), tx({ origin: "test", agent: "julian" }, ...dispatch.mock.calls[0]![0] as Op[]));
+  expect(readThreads(saved).find(t => t.handle === thread)!.replies.at(-1)!.blocks[0]!.objects![0]!.seat).toBe("edith/session");
+});
+
+test.each(["cancel", "refuse", "switch", "edit"])("%s during hiring keeps drafts and never sends another conversation", async mode => {
+  let finish!: () => void;
+  const prepare = vi.fn(() => mode === "refuse" ? Promise.reject(new Error("Setup refused")) : new Promise<void>(resolve => { finish = resolve; }));
+  const { composer, thread, dispatch, onRefusal } = setup(async () => mode === "cancel" ? null : { seat: "edith/session", prepare });
+  composer.setThread(at(thread)); composer.insertText("@edith");
+  host.querySelector<HTMLElement>("[data-hire]")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  await flush();
+  if (mode === "cancel") { expect(shownText()).toBe("@edith"); expect(prepare).not.toHaveBeenCalled(); return; }
+  composer.insertText("keep it plain"); host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click(); await flush();
+  if (mode === "switch") { composer.setThread(at("another-thread")); composer.insertText("Another draft"); finish(); }
+  if (mode === "edit") { composer.insertText(" and brief"); finish(); }
+  await flush(); expect(dispatch).not.toHaveBeenCalled();
+  if (mode === "refuse") expect(onRefusal).toHaveBeenCalledWith("Setup refused");
+  if (mode === "switch") { expect(shownText()).toBe("Another draft"); composer.setThread(at(thread)); }
+  expect(shownText()).toContain("keep it plain");
+});
+
+test("full seat names never offer a hire", () => {
+  const { composer, thread } = setup(async () => null);
+  composer.setThread(at(thread)); composer.insertText("@someone/session");
+  expect(host.querySelector("[data-hire]")).toBeNull();
 });

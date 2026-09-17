@@ -1,3 +1,4 @@
+import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -356,7 +357,7 @@ export const SEAT_BEARING_TOOLS = new Set([
 ]);
 
 export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
-  zettel_wait: "a bounded reading of owed mentions; its event and cursor are the whole receipt",
+  zettel_wait: "a bounded reading of owed mentions with its own cursor and optional notebook",
   zettel_invite:
     "seat names the invitee, not the acting caller -- a notice here would leak the invitee's " +
     "owed work to the inviter",
@@ -525,7 +526,7 @@ export const zettelTools = (
     name: "zettel_wait",
     description:
       "Wait up to 45 seconds for an unanswered mention of your introduced, granted agent seat. " +
-      "Returns {event, cursor}; event names the thread, passage and exact last turn, or null at the bound. " +
+      "Returns {event, cursor}, plus your granted notebook on the first call (without since); read it before working. Event names the thread, passage and exact last turn, or null at the bound. " +
       "Pass the returned cursor as since on the next call; retry the SAME cursor if a call disconnects. " +
       "Omit since to recover all still-outstanding mentions, including after a restart. " +
       "Listening is presence and takes precedence over a hired runner. Delivery acknowledges nothing: " +
@@ -564,10 +565,20 @@ export const zettelTools = (
         return owed;
       };
       read(); // A refused reading must never claim presence or suppress a runner.
-      return JSON.stringify(await waits.wait({
+      let notebook: { record: string; text: string } | undefined;
+      if (args["since"] === undefined) {
+        const name = notebookName(seat), entry = ctx.resolveDir(name);
+        if (entry) {
+          const reading = readRecord(entry.dir, { keysRoot: identity.keysRoot });
+          if (reading.cls.kind === "signed" && membersOf(reading.cls).includes(seat)) {
+            notebook = { record: name, text: renderBody(bodyReadings(reading.doc), { handles: true, authors: true }) };
+          }
+        }
+      }
+      return JSON.stringify({ ...await waits.wait({
         dir, seat, read, since: args["since"], maxSeconds: args["maxSeconds"],
         ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
-      }));
+      }), ...(notebook === undefined ? {} : { notebook }) });
     },
   },
   {

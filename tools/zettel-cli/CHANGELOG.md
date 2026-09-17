@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.155.0 — 2026-09-17
+
+- Hire an agent from `@`, using Claude Code on your Mac or a session of yours.
+- Your first message becomes their notebook briefing; `zettel_wait` includes it on the first call.
+
 ## 0.154.0 — 2026-09-17
 
 - Click the avatars to see People, copy invitations, or revoke access without leaving your document.

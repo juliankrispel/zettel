@@ -196,7 +196,7 @@ fn desktop_titlebar_is_attached_and_grants_only_loopback_window_controls() {
             "core:window:allow-start-dragging",
             "core:window:allow-internal-toggle-maximize",
             "allow-request-rename",
-            "allow-request-hire"
+            "allow-request-hire", "allow-request-mention-hire"
         ])
     );
 }

@@ -119,7 +119,7 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly custody?: CustodyHandlers;
   /** The MCP endpoint's handler (spec §6) — injected like `custody`, and for the same law. */
   readonly mcp?: (body: string, ctx: McpCtx) => Promise<McpReply>;
-  readonly invitations?: (action: "people" | "invite" | "join" | "find", args: Record<string, unknown>, ctx: McpCtx) => Promise<unknown>;
+  readonly invitations?: (action: "people" | "invite" | "join" | "find" | "hire", args: Record<string, unknown>, ctx: McpCtx) => Promise<unknown>;
   /**
    * The grant door (spec §3a, §7) — injected like `custody`/`mcp`, and for the same law: it
    * needs `@zettel/collaboration` to fold chain validity, which this zero-dependency relay must
@@ -873,7 +873,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
 
     if (pathname.startsWith(`${WELL_KNOWN}/invitations/`)) {
       const action = pathname.slice(`${WELL_KNOWN}/invitations/`.length);
-      if (action !== "people" && action !== "invite" && action !== "join" && action !== "find") return sendJson(res, 404, JSON.stringify({ error: "Unknown invitation action." }));
+      if (action !== "people" && action !== "invite" && action !== "join" && action !== "find" && action !== "hire") return sendJson(res, 404, JSON.stringify({ error: "Unknown invitation action." }));
       if (req.method !== "POST") return sendJson(res, 405, JSON.stringify({ error: "Invitations use POST." }));
       const local = new URL(`http://${req.headers.host ?? "invalid"}`);
       if (!["127.0.0.1", "localhost", "[::1]"].includes(local.hostname)

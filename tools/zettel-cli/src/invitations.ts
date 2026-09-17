@@ -1,3 +1,6 @@
+import { prepareMentionHire } from "./mention-hire.ts";
+import type { CustodyHandlers } from "./custody.ts";
+import type { OnLanded } from "./identity-door.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client, classifyRecord, recordIdOf } from "@zettel/collaboration";
@@ -23,7 +26,7 @@ export const relayOrigin = (value: string): string => {
 };
 
 /** The person's HTTP door reuses the existing share/invite/join protocol. */
-export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; configDir: string; tools: readonly McpTool[] }) => {
+export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; configDir: string; tools: readonly McpTool[]; custody?: CustodyHandlers | null; onLanded?: OnLanded }) => {
   const call = async (name: string, args: Record<string, unknown>, ctx: McpCtx) =>
     JSON.parse(await opts.tools.find(t => t.name === name)!.call(args, ctx));
   // Joins reserve directories after network reads. Serialize this host's invitation accepts.
@@ -32,7 +35,7 @@ export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; confi
     if (typeof value !== "string" || value.includes("/") || !isMintableSeat(value)) throw new Error("Use a person's name: lowercase letters, numbers and interior hyphens.");
     return value;
   };
-  return async (action: "people" | "invite" | "join" | "find", args: Record<string, unknown>, ctx: McpCtx): Promise<unknown> => {
+  return async (action: "people" | "invite" | "join" | "find" | "hire", args: Record<string, unknown>, ctx: McpCtx): Promise<unknown> => {
     if (action === "find") {
       const seat = person(args.seat);
       const rows = ctx.list().filter(row => recordIdOf(readDir(row.dir).txns) === args.recordId);
@@ -95,6 +98,10 @@ export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; confi
         seat, state: cls.revoked.has(seat) ? "revoked" : pending.includes(seat) ? "invited" : "joined",
       })),
     };
+    if (action === "hire") {
+      if (cls.revoked.has(actor) || !hasKeyFor(actor, opts.keysRoot) || !(cls.authorized.get(actor) ?? []).includes(keyFor(actor, opts.keysRoot).publicKey)) throw new Error("Your seat needs a grant in this record before hiring an agent.");
+      return prepareMentionHire(args, ctx, { ...opts, custody: opts.custody ?? null });
+    }
     if (!canInvite) throw new Error("Only this record's founder can send invitations from this Mac.");
     const invitee = person(args.invitee);
     const admission = checkGrantRules(cls, actor, invitee, ["invitation-placeholder"]);

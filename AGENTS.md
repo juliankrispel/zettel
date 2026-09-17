@@ -173,3 +173,10 @@ Rules that follow:
 - **Never move another session's HEAD.** A worktree with uncommitted changes belongs to a live session; merging, checking out, or resetting inside it — however safe the content — pulls the floor out from under a running task. If their tree blocks you, report the block and wait or route around it; the fix belongs to that session or the owner.
 - **Leave the primary on `main` when you finish.** A primary checkout resting on a feature branch is a landmine for the next session that assumes it is standing on main.
 - **Symlinked `node_modules` in a fresh worktree resolves into the primary's packages.** Before trusting any test result from a worktree, verify with `realpath` that the workspace packages under test resolve inside the worktree, not the primary. Green from the wrong tree is not green.
+
+## TypeSafe
+
+Use the `typesafe-ai` skill for focused judgments during development when useful. Read its live
+docs before calling the API. Jev supplies choices, scores and probabilities; the coding agent
+implements and verifies the changes. This does not require a TypeSafe dependency in the app.
+Skill source: https://github.com/typesafe-ai/skills/tree/main/skills/typesafe-ai

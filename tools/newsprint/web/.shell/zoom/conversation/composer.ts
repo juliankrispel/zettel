@@ -82,6 +82,7 @@ export interface ComposerOptions {
    */
   readonly knownSeats?: () => Promise<readonly KnownSeat[]>;
   /** The page's grant door for `grantee`, under this seat. Throws the door's own sentence. */
+  readonly chooseHire?: (name: string) => Promise<{ seat: string; prepare: (briefing: string) => Promise<void> } | null>;
   readonly grant?: (grantee: string) => Promise<void>;
 }
 
@@ -140,6 +141,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   remove.addEventListener("click", () => {
     if (target === null) return;
     const { reference: _, ...plain } = target;
+    generation += 1;
     target = plain;
     reference.hidden = true;
     opts.onClearReference?.();
@@ -204,7 +206,9 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   let knownStale = true;
   let knownRead: Promise<void> | null = null;
   const pendingGrants = new Set<string>();
+  const pendingHires = new Map<string, (briefing: string) => Promise<void>>();
   let sending = false;
+  let generation = 0;
   const vocabularyFor = (): readonly MentionableSeat[] => {
     const ed = opts.editor();
     // `seatsInDoc` walks the whole record and is a COLD call by design (its own doc comment). It
@@ -226,6 +230,22 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     anchor: box,
     field,
     seats: seatsFor,
+    canHire: name => name !== opts.self && !known.some(row => row.seat.split("/")[0] === name),
+    ...(opts.chooseHire === undefined ? {} : { hire: (at: number, name: string) => {
+      const head = headBeforeCaret(field), range = doc.defaultView?.getSelection()?.getRangeAt(0).cloneRange();
+      if (head === null || range === undefined || sending) return;
+      const snapshot = draft.doc, currentGeneration = generation;
+      setSending(true);
+      void opts.chooseHire!(name).then(plan => {
+        if (plan === null || generation !== currentGeneration || draft.doc !== snapshot) return;
+        const selection = doc.defaultView!.getSelection()!;
+        field.focus(); selection.removeAllRanges(); selection.addRange(range);
+        if (!selectBack(field, head.length - at)) return;
+        pendingHires.set(plan.seat, plan.prepare);
+        draft.type(`@${plan.seat} `); afterInput(true);
+      }).catch(error => opts.onRefusal(error instanceof Error ? error.message : String(error)))
+        .finally(() => { setSending(false); });
+    } }),
     pick: (at, seat, grant) => {
       // A GRANT ROW KEEPS THE NAME AS TEXT (row 139): the chip appears only once the grant is in the
       // record, which Send performs first. `afterInput` below links against the vocabulary alone,
@@ -288,9 +308,13 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   const paintEmpty = (): void => {
     const blocks = blocksFromDraft(draft.doc, []);
-    sendButton.disabled = draftIsEmpty(blocks);
+    sendButton.disabled = sending || draftIsEmpty(blocks);
     field.dataset["empty"] = String(blocks.length === 1 && blocks[0]!.kind === "paragraph"
       && blocks[0]!.text === "" && draftIsEmpty(blocks));
+  };
+
+  const setSending = (value: boolean): void => {
+    sending = value; sendButton.textContent = value ? "Preparing…" : "Send"; paintEmpty();
   };
 
   const afterInput = (complete = false): void => {
@@ -324,11 +348,12 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     // A draft that names anyone decides against who the host has MET, so the refusal half below
     // cannot depend on a menu having opened at the caret: read once, then proceed. A draft naming
     // nobody sends synchronously, exactly as before.
+    const snapshot = draft.doc, currentGeneration = generation;
     if (knownStale && opts.knownSeats !== undefined && /@[\w/-]+/u.test(draftText())) {
-      sending = true;
+      setSending(true);
       opts.knownSeats()
         .then((seats) => { known = seats; knownStale = false; }, () => { /* an unreadable host offers nothing */ })
-        .then(() => { sending = false; decideAndSend(); });
+        .then(() => { setSending(false); if (draft.doc === snapshot && generation === currentGeneration) decideAndSend(); });
       return;
     }
     decideAndSend();
@@ -343,28 +368,39 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     // a known name typed raw and left unlinked refuses the send -- absence refuses, it never
     // substitutes prose for a mention that would wake nobody.
     const pending = unlinkedMentions(text, [...pendingGrants], []);
-    const unlinked = unlinkedKnownSeats(text, known.map((entry) => entry.seat), linkable, pending);
+    const hires = unlinkedMentions(text, [...pendingHires.keys()], []);
+    const unlinked = unlinkedKnownSeats(text, known.map((entry) => entry.seat), linkable, [...pending, ...hires]);
     if (unlinked.length > 0) {
       opts.onRefusal(unlinkedKnownRefusal(unlinked));
       return;
     }
-    if (pending.length === 0 || opts.grant === undefined) {
+    if (hires.length === 0 && (pending.length === 0 || opts.grant === undefined)) {
       write(ed, linkable);
       return;
     }
     const grant = opts.grant;
-    sending = true;
+    const snapshot = draft.doc, currentGeneration = generation;
+    const unchanged = () => draft.doc === snapshot && generation === currentGeneration;
+    setSending(true);
     void (async () => {
       try {
         // GRANT BEFORE REPLY, NEVER A HALF: a refused grant refuses the whole send with the door's
         // sentence and writes nothing; the draft stays for another try.
-        for (const grantee of pending) await grant(grantee);
+        for (const seat of hires) {
+          await pendingHires.get(seat)!(text);
+          if (!unchanged()) { opts.onRefusal("Agent prepared. Review your draft before sending."); return; }
+          pendingHires.delete(seat);
+          granted = [...new Set([...granted, seat])];
+        }
+        for (const grantee of pending) {
+          await grant?.(grantee);
+          if (!unchanged()) return;
+        }
       } catch (error) {
-        sending = false;
         opts.onRefusal(error instanceof Error ? error.message : String(error));
         return;
-      }
-      sending = false;
+      } finally { setSending(false); }
+      if (!unchanged()) return;
       granted = [...new Set([...granted, ...pending])];
       for (const grantee of pending) pendingGrants.delete(grantee);
       const now = opts.editor();
@@ -480,9 +516,11 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   host.ownerDocument.defaultView?.addEventListener("colophon:show-unsent-reply", showUnsent);
   return {
     setThread: (next) => {
+      if (next?.reference?.handle !== requestedReference) generation += 1;
       const before = target === null ? null : keyOf(target);
       const after = next === null ? null : keyOf(next);
       if (after !== before) {
+        generation += 1;
         // A TARGET CHANGE, NOT A PEER'S COMMIT. Every commit repaints (main.ts's onCommit chain),
         // which calls setThread with the SAME target -- only here, on an actual switch, may the
         // draft editor be torn down. Doing it on every call would destroy the field the reader is
@@ -535,6 +573,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       afterInput(true);
     },
     destroy: () => {
+      generation += 1;
       host.ownerDocument.defaultView?.removeEventListener("colophon:prepare-rename", beforeRename);
       host.ownerDocument.defaultView?.removeEventListener("colophon:show-unsent-reply", showUnsent);
       field.removeEventListener("keydown", onKeyDown);

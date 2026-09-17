@@ -1,3 +1,4 @@
+import { chooseMentionHire } from "./conversation/hire.ts";
 // The page, as a decorator over the editor mount.
 //
 // `bootShell`'s `onRecordMounted` hands back the record and its client but NOT the editor, and
@@ -553,6 +554,7 @@ export const withZoomPage = (
         // resolves only after this page's allocator has caught up with the counter the host spent
         // signing it, or the reply that follows is refused as a stale tab (412).
         knownSeats: () => fetchKnownSeats(globalThis.fetch),
+        chooseHire: chooseMentionHire(opts.composerHost.ownerDocument, { record: () => name, seat: opts.seat, alloc: session.alloc }),
         grant: grantThenCatchUp(globalThis.fetch, { record: () => name, seat: opts.seat, alloc: session.alloc }),
       });
       composer = composerInstance;

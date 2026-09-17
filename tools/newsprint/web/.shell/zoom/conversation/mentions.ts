@@ -85,6 +85,8 @@ export interface MentionMenuOptions {
    * write text the model never saw. `grant` is true when the row picked was a "grant and mention"
    * offer (row 139): the composer keeps that name as text and grants on Send.
    */
+  readonly canHire?: (name: string) => boolean;
+  readonly hire?: (at: number, name: string) => void;
   readonly pick: (at: number, seat: string, grant: boolean) => void;
 }
 
@@ -100,7 +102,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   list.hidden = true; list.inert = true;
   opts.anchor.append(list);
 
-  let matches: readonly MentionableSeat[] = [];
+  let matches: readonly (MentionableSeat & { hire?: boolean })[] = [];
   let active = 0;
   let at = -1;
 
@@ -120,7 +122,10 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
     // listener that calls `refresh()` -- and refresh would reopen the menu on the token it has
     // just completed if the menu were still holding its query.
     close();
-    if (entry !== undefined && from >= 0) opts.pick(from, entry.seat, entry.grant !== undefined);
+    if (entry !== undefined && from >= 0) {
+      if (entry.hire) opts.hire?.(from, entry.seat);
+      else opts.pick(from, entry.seat, entry.grant !== undefined);
+    }
   };
 
   const position = (): void => {
@@ -172,7 +177,13 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       name.className = "zoom-mention-name";
       // A GRANT ROW SAYS WHAT SEND WILL DO (row 139): grant under the sender's seat, then mention.
       // It carries the seat's own one line so the person can tell `cc/perf` from `cc/perf-old`.
-      if (entry.grant !== undefined) {
+      if (entry.hire) {
+        row.dataset["hire"] = "";
+        name.textContent = entry.seat ? `Hire ${entry.seat}` : "Hire an agent…";
+        const purpose = row.appendChild(doc.createElement("span"));
+        purpose.className = "zoom-mention-purpose";
+        purpose.textContent = "— an agent that answers when you name it";
+      } else if (entry.grant !== undefined) {
         row.dataset["grant"] = "";
         name.textContent = `grant and mention ${entry.seat}`;
         const purpose = row.appendChild(doc.createElement("span"));
@@ -213,11 +224,15 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
     // GRANT OFFERS COME LAST, whatever the ranking says: the vocabulary's own rows are the seats
     // that are already here, and the last row is the one act that changes the record.
     const ranked = matchingMentionSeats(opts.seats(), query.query);
-    const next = [...ranked.filter((entry) => entry.grant === undefined), ...ranked.filter((entry) => entry.grant !== undefined)];
+    const next: (MentionableSeat & { hire?: boolean })[] = [...ranked.filter((entry) => entry.grant === undefined), ...ranked.filter((entry) => entry.grant !== undefined)];
+    if (opts.hire && (opts.canHire?.(query.query) ?? true) && (query.query === "" || /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u.test(query.query))
+      && !opts.seats().some(entry => entry.seat === query.query || entry.seat.split("/")[0] === query.query)) {
+      next.push({ seat: query.query, present: false, hire: true });
+    }
     if (next.length === 0) {
       // A NAMESPACED name nobody has met gets the stranger line (row 139): nothing to pick, and
       // nothing is granted -- the seat introduces itself first. A bare name is a person, never a
-      // stranger, and the menu simply closes as it always did.
+      // stranger. Without a hire door, an unknown bare name closes the menu.
       if (query.query.includes("/")) {
         matches = [];
         at = query.at;

@@ -918,7 +918,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     custody,
     recordIdOf: (dir) => metadataOf(dir).recordId,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
-    invitations: invitationDoor({ tools, keysRoot, syncRoot, configDir: opts.configDir ?? defaultConfigDir(env) }),
+    invitations: invitationDoor({ tools, keysRoot, syncRoot, custody, onLanded, configDir: opts.configDir ?? defaultConfigDir(env) }),
     // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
     // door, verifies a `tv:1` post, and refuses an unauthorized or tampered one -- same
     // `keysRoot`, so a seat's key is one key wherever it writes. Unsigned records: untouched.

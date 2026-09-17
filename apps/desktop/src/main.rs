@@ -443,6 +443,60 @@ fn request_hire(app: tauri::AppHandle, name: String, runner: String, command: Op
     open_hire(&app, name, runner, command, seat);
 }
 
+fn run_hire(state: &State, name: &str, runner: &str, command: Option<&str>, seat: Option<&str>) -> std::result::Result<(), String> {
+    let cfg = state
+        .config
+        .lock()
+        .expect("config lock")
+        .clone()
+        .ok_or_else(|| "Colophon is still starting up.".to_string())?;
+    // The CLI's refusals are written for a person to act on; keep them verbatim rather
+    // than wrapping them in a sentence of our own.
+    let mut args: Vec<&str> = vec!["staff", "hire", "--runner", runner];
+    if let Some(command_name) = command.filter(|command_name| !command_name.is_empty()) {
+        args.push("--command");
+        args.push(command_name);
+    }
+    if let Some(target) = seat {
+        args.push("--seat");
+        args.push(target);
+    }
+    args.push("--");
+    args.push(name);
+    cfg.sidecar
+        .run(&cfg.baseline, &args)
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn request_mention_hire(app: tauri::AppHandle, name: String) -> std::result::Result<bool, String> {
+    let state = app_state(&app);
+    if state.quitting.load(Ordering::SeqCst) || state.hiring.swap(true, Ordering::SeqCst) {
+        return Err("Another hire is still in progress.".into());
+    }
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shown = name.clone();
+        app.run_on_main_thread(move || {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::NSAlert;
+            use objc2_foundation::NSString;
+            let alert = NSAlert::new(MainThreadMarker::new().expect("native hire on main thread"));
+            alert.setMessageText(&NSString::from_str(&format!("Hire {shown}, running on Claude Code on this Mac?")));
+            alert.setInformativeText(&NSString::from_str("Claude Code will start when you mention this agent."));
+            alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+            alert.addButtonWithTitle(&NSString::from_str("Hire"));
+            let _ = tx.send(alert.runModal() == 1001);
+        }).map_err(|error| error.to_string())?;
+        if !rx.recv().map_err(|error| error.to_string())? { return Ok(false); }
+        run_hire(&app_state(&app), &name, "claude", None, None)?;
+        Ok(true)
+    }).await.map_err(|error| error.to_string());
+    state.hiring.store(false, Ordering::SeqCst);
+    outcome?
+}
+
 /// The CLI validates the command name and resolves it in the person's login shell.
 fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Option<String>, seat: Option<String>) {
     let state = app_state(app);
@@ -455,28 +509,7 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Opti
     tauri::async_runtime::spawn(async move {
         let state = app_state(&app);
         let outcome = (|| -> std::result::Result<String, String> {
-            let cfg = state
-                .config
-                .lock()
-                .expect("config lock")
-                .clone()
-                .ok_or_else(|| "Colophon is still starting up.".to_string())?;
-            // The CLI's refusals are written for a person to act on; keep them verbatim rather
-            // than wrapping them in a sentence of our own.
-            let mut args: Vec<&str> = vec!["staff", "hire", "--runner", &runner];
-            if let Some(command_name) = command.as_deref().filter(|command_name| !command_name.is_empty()) {
-                args.push("--command");
-                args.push(command_name);
-            }
-            if let Some(target) = seat.as_deref() {
-                args.push("--seat");
-                args.push(target);
-            }
-            args.push("--");
-            args.push(&name);
-            cfg.sidecar
-                .run(&cfg.baseline, &args)
-                .map_err(|err| err.to_string())?;
+            run_hire(&state, &name, &runner, command.as_deref(), seat.as_deref())?;
             Ok(name.clone())
         })();
 
@@ -970,7 +1003,7 @@ fn main() {
     tauri::Builder::default()
         .manage(state.clone())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![request_rename, request_hire])
+        .invoke_handler(tauri::generate_handler![request_rename, request_hire, request_mention_hire])
         .on_menu_event(|app, event| {
             if event.id.as_ref() == "check-updates" {
                 updates::check(app, true);
