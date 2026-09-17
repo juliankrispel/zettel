@@ -164,6 +164,8 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   /** Identity for the native rename preview. Reading the founding grant belongs to the CLI;
    * this router only joins that reading to its own shelf and existing backlink sweeper. */
   readonly recordIdOf?: (dir: string) => string | null;
+  /** Unsalted legacy births can share an id without being copies. */
+  readonly birthSaltOf?: (dir: string) => string | null;
   readonly regimeOf?: (dir: string) => "sealed" | "clear" | null;
   /**
    * The `sync` block (spec §9) for a record at `dir` on this host's shelf — relay, recordId,
@@ -672,6 +674,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         seat: seatFor === undefined ? null : seatFor(doc.path),
         landed,
         recordId: opts.recordIdOf?.(doc.path) ?? null,
+        birthSalt: opts.birthSaltOf?.(doc.path) ?? null,
       };
     });
     const copies = recordCopies(entries);
@@ -1472,18 +1475,18 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
 
     // This is only a preview. No HTTP verb moves a directory: the desktop owns that act.
     // Refresh before resolving, since a sheet must count against the disk, not a cached name.
-    if (rest === "/rename-preview") {
-      if (req.method !== "GET") return sendJson(res, 405, JSON.stringify({ error: "rename preview is a GET; rename lives in the desktop app" }));
+    if (rest === "/rename-preview" || rest === "/trash-preview") {
+      if (req.method !== "GET") return sendJson(res, 405, JSON.stringify({ error: "folder preview is a GET; folder changes live in the desktop app" }));
       const shelf = refreshed();
       const target = shelf.docs.find((entry) => entry.path === doc.path);
-      if (target === undefined) return sendJson(res, 409, JSON.stringify({ error: "the record moved; reopen it before renaming" }));
+      if (target === undefined) return sendJson(res, 409, JSON.stringify({ error: "the record moved; reopen it before continuing" }));
       const recordId = opts.recordIdOf?.(target.path);
-      if (custodyOf(target.path) !== "held" || recordId == null) {
+      if (rest === "/rename-preview" && (custodyOf(target.path) !== "held" || recordId == null)) {
         return sendJson(res, 409, JSON.stringify({ error: "Rename is for signed app-held records. File-root and unsigned records keep their computed folder names; rename them outside the app while their host is stopped." }));
       }
       void linkSweeper.backlinksTo(shelf, target).then(
         (all) => sendJson(res, 200, JSON.stringify({
-          name: target.name, path: target.path, recordId,
+          name: target.name, path: target.path, recordId: recordId ?? "",
           linkingRecords: new Set(all.map((back) => back.path)).size,
         })),
         (err: Error) => sendJson(res, 503, JSON.stringify({ error: `the link sweep could not be read: ${err.message}` })),

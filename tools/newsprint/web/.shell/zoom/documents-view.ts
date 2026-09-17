@@ -168,9 +168,18 @@ export const renderDocuments = (
     head.append(button);
     entry.append(head);
     if (row.copies?.length) {
-      const notice = page.createElement("small");
+      const notice = page.createElement("details");
       notice.className = "zoom-doc-copy";
-      notice.textContent = `Another copy: ${row.copies.join(", ")}. Changes aren't shared between these copies.`;
+      const summary = page.createElement("summary");
+      summary.textContent = "Local copies";
+      notice.append(summary);
+      for (const name of row.copies) {
+        const open = page.createElement("button");
+        open.type = "button";
+        open.textContent = name;
+        open.addEventListener("click", () => onOpen(name));
+        notice.append(open);
+      }
       entry.append(notice);
     }
     // NO ACT ON THE ROW. Archiving used to be a word revealed here on hover, and it cost every

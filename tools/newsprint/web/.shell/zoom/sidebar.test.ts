@@ -37,20 +37,20 @@ const setup = (over: Record<string, unknown> = {}) => {
   return { bar, opened, toggle: document.getElementById("t") as HTMLButtonElement, host: document.getElementById("s")! };
 };
 
-test("it mounts open on a wide window and the toggle says so", () => {
+test("it mounts closed on a wide window and the toggle says so", () => {
   Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
   const { bar, toggle } = setup();
-  expect(bar.isOpen()).toBe(true);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(bar.isOpen()).toBe(false);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(toggle.getAttribute("aria-label")).toBe("Navigation");
 });
 
 test("toggling flips the state, the attribute and the stored preference", () => {
   const { bar, toggle } = setup();
   bar.toggle();
-  expect(bar.isOpen()).toBe(false);
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(localStorage.getItem(SIDEBAR_KEY)).toBe("closed");
+  expect(bar.isOpen()).toBe(true);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(localStorage.getItem(SIDEBAR_KEY)).toBe("open");
 });
 
 test("clicking the toggle is the same act", () => {
@@ -74,6 +74,7 @@ test("the stale Outline preference cannot hide the record list or revive tabs", 
 
 test("collapse makes the sidebar inert and hides it from assistive technology", () => {
   const { bar, host, toggle } = setup();
+  bar.toggle();
   host.querySelector<HTMLAnchorElement>(".zoom-staff")!.focus();
   bar.toggle();
   expect(document.activeElement).toBe(toggle);
@@ -89,6 +90,7 @@ test("collapse makes the sidebar inert and hides it from assistive technology", 
 // -order bug did in Z1.
 test("Escape does not close the sidebar, and the sidebar consumes no Escape", () => {
   const { bar } = setup();
+  bar.toggle();
   expect(bar.isOpen()).toBe(true);
   const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   document.dispatchEvent(event);
@@ -232,7 +234,7 @@ test("polish: only the title-matching H1 is omitted, including after a live repa
 for (const width of [1099, 1100, 1280]) test(`walk 14: first visit at window width ${width}`, () => {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
   const { bar } = setup();
-  expect(bar.isOpen()).toBe(width >= 1100);
+  expect(bar.isOpen()).toBe(false);
   expect(localStorage.getItem(SIDEBAR_KEY)).toBeNull();
 });
 

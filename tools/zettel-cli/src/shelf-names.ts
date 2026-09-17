@@ -1,10 +1,10 @@
 // tools/zettel-cli/src/shelf-names.ts
 
-/** Titles can repeat; a shared signed identity means these are copies of one record. */
-export const recordCopies = (records: readonly { name: string; recordId: string | null }[]): ReadonlyMap<string, readonly string[]> => {
+/** Titles can repeat; only salted births give a shared identity that proves a copy. */
+export const recordCopies = (records: readonly { name: string; recordId: string | null; birthSalt: string | null }[]): ReadonlyMap<string, readonly string[]> => {
   const groups = new Map<string, string[]>();
   for (const record of records) {
-    if (record.recordId === null) continue;
+    if (record.recordId === null || record.birthSalt === null) continue;
     const names = groups.get(record.recordId) ?? [];
     names.push(record.name);
     groups.set(record.recordId, names);

@@ -14,6 +14,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "allow-request-rename",
+    "allow-request-trash",
     "allow-request-hire",
     "allow-request-mention-hire"
   ]

@@ -608,10 +608,13 @@ export const zettelTools = (
       "Use these names directly with zettel_read and zettel_wait; do not export a record to find or watch it.",
     inputSchema: { type: "object", properties: {} },
     call: async (_args, ctx) => {
-      const entries = ctx.list().map((e) => ({ ...e, txns: readDir(e.dir).txns }));
-      const copies = recordCopies(entries.map((e) => ({ name: e.name, recordId: recordIdOf(e.txns) })));
+      const entries = ctx.list().map((e) => {
+        const txns = readDir(e.dir).txns;
+        return { ...e, txns, cls: classifyRecord(txns) };
+      });
+      const copies = recordCopies(entries.map((e) => ({ name: e.name, recordId: recordIdOf(e.txns), birthSalt: e.cls.kind === "signed" ? e.cls.salt : null })));
       return JSON.stringify(entries.map((e) => {
-        const cls = classifyRecord(e.txns);
+        const cls = e.cls;
         const metadata = {
           signed: cls.kind !== "unsigned",
           ...(cls.kind === "signed" ? { regime: cls.regime } : {}),

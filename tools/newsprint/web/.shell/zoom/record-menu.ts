@@ -32,6 +32,7 @@ export interface RecordMenuOptions {
    * honest way to move a folder, so the act says so rather than disappearing — a key that is
    * advertised must have a control, and a control that cannot act must explain itself.
    */
+  readonly trash?: (() => void) | null;
   readonly rename: (() => void) | null;
   readonly people?: () => void;
   readonly win: Window;
@@ -118,6 +119,16 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
   wrap.className = "zoom-record-menu-wrap";
   wrap.append(trigger, sheet);
   host.append(wrap);
+
+  if (opts.trash) {
+    const trash = page.createElement("button");
+    trash.type = "button";
+    trash.className = "zoom-record-menu-item";
+    trash.setAttribute("role", "menuitem");
+    trash.textContent = "Move to Trash…";
+    trash.addEventListener("click", () => { close(); trigger.focus(); opts.trash?.(); });
+    sheet.append(trash);
+  }
 
   let archived = false;
 

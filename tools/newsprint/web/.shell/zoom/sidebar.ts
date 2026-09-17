@@ -78,7 +78,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   const doFetch = opts.fetch ?? fetch;
   const doc = host.ownerDocument;
 
-  let open = readSidebarOpen(win.localStorage, win.innerWidth);
+  let open = readSidebarOpen(win.localStorage);
   let rows: readonly DocumentRow[] = [];
   let archived: readonly ArchivedRecord[] = [];
   // Archive browsing is an explicit act in this page, never inherited startup work.

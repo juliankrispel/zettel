@@ -887,7 +887,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // Display metadata only: write authorization continues to read and verify at its own door.
   // Reuse the staff/title cache's recursive landed count; namespaced writes invalidate it too.
   const metadata = new Map<string, {
-    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; recordId: string | null; regime: "sealed" | "clear" | null;
+    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; birthSalt: string | null; recordId: string | null; regime: "sealed" | "clear" | null;
   }>();
   const metadataOf = (dir: string) => {
     const landed = landedStateOf(dir);
@@ -895,7 +895,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     if (hit?.landed === landed) return hit;
     const { txns } = readDir(dir);
     const cls = classifyRecord(txns);
-    const reading = { landed, txns, signed: cls.kind !== "unsigned", recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null };
+    const reading = { landed, txns, birthSalt: cls.kind === "signed" ? cls.salt : null, signed: cls.kind !== "unsigned", recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null };
     metadata.set(dir, reading);
     return reading;
   };
@@ -924,6 +924,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     heldRoot,
     custody,
     recordIdOf: (dir) => metadataOf(dir).recordId,
+    birthSaltOf: (dir) => metadataOf(dir).birthSalt,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
     invitations: invitationDoor({ tools, keysRoot, syncRoot, custody, onLanded, configDir: opts.configDir ?? defaultConfigDir(env) }),
     // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
