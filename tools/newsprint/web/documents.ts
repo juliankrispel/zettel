@@ -18,6 +18,7 @@
 
 /** One document on the shelf, exactly as the butler publishes it. */
 export interface ShelfDocument {
+  readonly copies?: readonly string[];
   /** The shortest string that addresses this document on this server. Served at `/<name>/`. */
   readonly name: string;
   /** Absolute realpath of the `*.zettel` directory -- provenance, for the reader who has two. */
@@ -127,6 +128,7 @@ export const matchingDocuments = (
 const UNKNOWN = "The list is unknown, not empty.";
 
 interface WireShelfDocument {
+  readonly copies?: readonly string[];
   readonly name: string;
   readonly path: string;
   /** Optional for a live server from before grouped navigation shipped. */
@@ -140,6 +142,9 @@ const isDocument = (value: unknown): value is WireShelfDocument =>
   typeof value === "object" && value !== null
   && typeof (value as { name?: unknown }).name === "string"
   && typeof (value as { path?: unknown }).path === "string"
+  && ((value as WireShelfDocument).copies === undefined
+    || (Array.isArray((value as WireShelfDocument).copies)
+      && (value as WireShelfDocument).copies!.every((name) => typeof name === "string")))
   && ((value as { root?: unknown }).root === undefined
     || typeof (value as { root?: unknown }).root === "string")
   && ((value as { active?: unknown }).active === undefined
@@ -238,6 +243,7 @@ export const fetchDocuments = async (
     docs: body.map((doc) => ({
       name: doc.name,
       path: doc.path,
+      ...(doc.copies === undefined ? {} : { copies: doc.copies }),
       root: doc.root ?? rootFor(doc.path, roots),
       ...(doc.active == null ? {} : { active: doc.active }),
       ...(doc.regime === undefined ? {} : { regime: doc.regime }),

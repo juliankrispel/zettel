@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
@@ -16,6 +16,32 @@ import { heldEpochsFor, SEALED_WITHOUT_SALT } from "../src/epoch-keys.ts";
 import { readRecord } from "../src/read-record.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
+
+test("exports stay snapshots instead of becoming a second shelf record", () => {
+  const root = tmp("custody-export-shelf-");
+  try {
+    const held = join(root, "held");
+    const scanned = join(root, "projects");
+    mkdirSync(scanned);
+    const alias = join(root, "alias");
+    symlinkSync(scanned, alias);
+    let roots: string[] = [];
+    const custody = custodyHandlers(held, { roots: () => roots });
+    custody.birth("board", "julian");
+    const source = join(held, "board.zettel");
+    roots = [scanned]; // Configuration can change after the host starts.
+    for (const dest of [join(scanned, "board.zettel"), join(alias, "nested", "board.zettel")]) {
+      assert.throws(() => custody.exportTo(source, dest), /snapshot.*zettel_wait/s);
+      assert.equal(existsSync(dest), false);
+    }
+    const backup = join(scanned, ".backups", "board.zettel");
+    custody.exportTo(source, backup);
+    assert.ok(existsSync(join(backup, "base.json")));
+    roots = [join(scanned, ".backups")]; // Explicit roots aren't pruned.
+    assert.throws(() => custody.exportTo(source, join(scanned, ".backups", "other.zettel")), /snapshot/);
+    custody.exportTo(source, join(root, "elsewhere", "board.zettel"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test("birth makes a held record shaped exactly like zettel init's", () => {
   const held = tmp("custody-birth-");

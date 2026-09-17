@@ -1962,6 +1962,13 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.zoom-doc-copy {
+  display: block;
+  padding: 0 12px 8px;
+  color: var(--ink-muted);
+  font-size: var(--size-meta);
+  overflow-wrap: anywhere;
+}
 
 /* ---- Reading polish: the board's document type; conversation tokens stay inherited ---- */
 #zoom-page #editor {

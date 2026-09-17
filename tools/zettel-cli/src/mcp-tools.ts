@@ -1,5 +1,6 @@
 import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
+import { recordCopies } from "./shelf-names.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -526,6 +527,7 @@ export const zettelTools = (
     name: "zettel_wait",
     description:
       "Wait up to 45 seconds for an unanswered mention of your introduced, granted agent seat. " +
+      "Use the record name from zettel_list_records, including app-held records; no local path or export is needed. " +
       "Returns {event, cursor}, plus your granted notebook on the first call (without since); read it before working. Event names the thread, passage and exact last turn, or null at the bound. " +
       "Pass the returned cursor as since on the next call; retry the SAME cursor if a call disconnects. " +
       "Omit since to recover all still-outstanding mentions, including after a restart. " +
@@ -586,18 +588,27 @@ export const zettelTools = (
     description:
       "Every record on this host's shelf, with its custody (held = app-held; file = file-backed), " +
       "whether it is a signed record (spec §2), and its sync block (relay, recordId, pending, " +
-      "collisions) when zettel_share has bound it (spec §9).",
+      "collisions) when zettel_share has bound it (spec §9). copies names other local copies of the " +
+      "same signed record; they can hold different edits, so ask the person which to use. " +
+      "Use these names directly with zettel_read and zettel_wait; do not export a record to find or watch it.",
     inputSchema: { type: "object", properties: {} },
-    call: async (_args, ctx) => JSON.stringify(ctx.list().map((e) => {
-      const cls = classifyRecord(readDir(e.dir).txns);
-      const signed = cls.kind !== "unsigned";
-      const regime = cls.kind === "signed" ? { regime: cls.regime } : {};
-      const base = e.custody === "held"
-        ? { name: e.name, custody: e.custody, signed, ...regime }
-        : { name: e.name, custody: e.custody, dir: e.dir, signed, ...regime };
-      const syncBlock = syncBlockFor(e.dir, sync, ctx.list().map((entry) => entry.dir));
-      return syncBlock === undefined ? base : { ...base, sync: syncBlock };
-    })),
+    call: async (_args, ctx) => {
+      const entries = ctx.list().map((e) => ({ ...e, txns: readDir(e.dir).txns }));
+      const copies = recordCopies(entries.map((e) => ({ name: e.name, recordId: recordIdOf(e.txns) })));
+      return JSON.stringify(entries.map((e) => {
+        const cls = classifyRecord(e.txns);
+        const metadata = {
+          signed: cls.kind !== "unsigned",
+          ...(cls.kind === "signed" ? { regime: cls.regime } : {}),
+          ...(copies.has(e.name) ? { copies: copies.get(e.name)! } : {}),
+        };
+        const base = e.custody === "held"
+          ? { name: e.name, custody: e.custody, ...metadata }
+          : { name: e.name, custody: e.custody, dir: e.dir, ...metadata };
+        const syncBlock = syncBlockFor(e.dir, sync, entries.map((entry) => entry.dir));
+        return syncBlock === undefined ? base : { ...base, sync: syncBlock };
+      }));
+    },
   },
   {
     name: "zettel_introduce",
@@ -1421,6 +1432,9 @@ export const zettelTools = (
     description:
       "Materialize an app-held record as a .zettel directory at dest. The held record stays live; " +
       "the export is a snapshot, carrying the record's own bytes (sealed ones included). " +
+      "It is not a live link: later edits do not transfer between copies. Destinations that would " +
+      "appear on this host's shelf are refused. Never export to locate, watch or edit the original; " +
+      "use its record name with zettel_read and zettel_wait. " +
       "`clear: true` writes an UNSEALED copy instead — a reading, not a record: its signatures do " +
       "not verify and it cannot be re-shared or re-imported (spec §8.3).",
     inputSchema: {

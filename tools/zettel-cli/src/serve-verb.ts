@@ -334,7 +334,14 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // `humanSeat`: the SAME identity the browser writes as (`readGlobalSeat`, below) -- so a record
   // an agent births through the MCP door admits the person at birth, and the page never says
   // Degraded over a record they cannot write in.
-  const custody = custodyHandlers(heldRoot, { keysRoot, humanSeat: () => readGlobalSeat()?.seat ?? null });
+  const custody = custodyHandlers(heldRoot, {
+    keysRoot, humanSeat: () => readGlobalSeat()?.seat ?? null,
+    roots: () => {
+      const current = readRootsChecked(opts);
+      if (current.kind === "unreadable") throw new Error(current.reason);
+      return current.roots;
+    },
+  });
   // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
   // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
   // `XDG_DATA_HOME` must resolve the same way everywhere this process reasons about a held

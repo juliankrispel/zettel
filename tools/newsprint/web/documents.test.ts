@@ -51,6 +51,14 @@ const shelf = [
   { name: "roadmap", path: "/Users/j/projects/roadmap.zettel", root: "/Users/j/projects" },
 ];
 
+test("copy notices survive the wire boundary; malformed notices refuse", async () => {
+  const body = [{ ...shelf[0], copies: ["snapshot"] }];
+  const answer = await fetchDocuments("http://localhost:9388", answering({ body }).doFetch);
+  expect(answer.docs[0]?.copies).toEqual(["snapshot"]);
+  const bad = await fetchDocuments("http://localhost:9388", answering({ body: [{ ...shelf[0], copies: "snapshot" }] }).doFetch);
+  expect(bad.error).toBeDefined();
+});
+
 describe("fetchDocuments", () => {
   test("asks the server root once and returns what the shelf listed", async () => {
     const { doFetch, urls } = answering({ body: shelf });

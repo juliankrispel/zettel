@@ -10,6 +10,7 @@ import type { ContentsEntry } from "../../table-of-contents.ts";
 import { renderOutline } from "./outline-view.ts";
 
 export interface DocumentRow {
+  readonly copies?: readonly string[];
   readonly name: string;
   readonly title: string;
   readonly owed: boolean;
@@ -30,6 +31,7 @@ export const documentRows = (
   const owed = new Set(states.filter((state) => state.waiting).map((state) => state.record));
   return byActivity(docs).map((doc) => ({
     name: doc.name,
+    ...(doc.copies === undefined ? {} : { copies: doc.copies }),
     title: doc.title ?? doc.name,
     owed: owed.has(doc.name),
     current: doc.name === current,
@@ -165,6 +167,12 @@ export const renderDocuments = (
     head.className = "zoom-doc-head";
     head.append(button);
     entry.append(head);
+    if (row.copies?.length) {
+      const notice = page.createElement("small");
+      notice.className = "zoom-doc-copy";
+      notice.textContent = `Another copy: ${row.copies.join(", ")}. Changes aren't shared between these copies.`;
+      entry.append(notice);
+    }
     // NO ACT ON THE ROW. Archiving used to be a word revealed here on hover, and it cost every
     // row the width of that word: the current record's title was truncated to make room for an
     // operation almost nobody performs. The act moved to the record's own menu in the top bar

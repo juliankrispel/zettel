@@ -980,6 +980,19 @@ test("zettel_list_records: signed and unsigned records on the same shelf report 
   assert.equal(trust!.signed, true);
 });
 
+test("zettel_list_records identifies copies without a relay binding", async () => {
+  const held = tmp("tools-copies-");
+  const keysRoot = tmp("tools-copies-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("board", "julian");
+  custody.birth("unrelated", "julian");
+  cpSync(join(held, "board.zettel"), join(held, "snapshot.zettel"), { recursive: true });
+  const listed = JSON.parse(await toolNamed(zettelTools(custody, { keysRoot }), "zettel_list_records").call({}, ctxOver(held)));
+  assert.deepEqual(listed.find((e: { name: string }) => e.name === "board").copies, ["snapshot"]);
+  assert.deepEqual(listed.find((e: { name: string }) => e.name === "snapshot").copies, ["board"]);
+  assert.equal(listed.find((e: { name: string }) => e.name === "unrelated").copies, undefined);
+});
+
 // Controller Ruling 8: client-core.ts's constructor/entryOf/integrate parse via `parseAnyTxn`
 // (tv:0 OR tv:1) rather than `txnFromJson` (tv:0 only) — a Client is a MATERIALIZER, not a
 // verifier (ADR 023), so it must replay a signed record's on-disk tv:1 files the same as `loadDoc`

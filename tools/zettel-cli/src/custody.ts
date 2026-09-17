@@ -12,7 +12,7 @@ import {
 import { isMintableSeat, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { readRecord } from "./read-record.ts";
-import { recordDirName } from "./shelf.ts";
+import { recordDirName, shelfRootForDestination } from "./shelf.ts";
 import { keyFor } from "./keystore.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { grantAtDoor } from "./identity-door.ts";
@@ -121,7 +121,7 @@ const bytesMismatch = (held: Bytes, copy: Bytes): string | null => {
 // starts. Unknown (null) means birth is exactly what it was.
 export const custodyHandlers = (
   heldRoot: string,
-  opts?: { readonly keysRoot?: string; readonly humanSeat?: () => string | null },
+  opts?: { readonly keysRoot?: string; readonly humanSeat?: () => string | null; readonly roots?: () => readonly string[] },
 ): CustodyHandlers => {
   mkdirSync(heldRoot, { recursive: true });
 
@@ -273,6 +273,13 @@ export const custodyHandlers = (
       if (parent === probe) break; // reached the filesystem root
     }
     if (existsSync(dest)) throw new Error(`export: ${dest} already exists; export refuses to overwrite`);
+
+    const shelfRoot = shelfRootForDestination(dest, opts?.roots?.() ?? []);
+    if (shelfRoot !== null) {
+      throw new Error(`export refuses ${dest}: this snapshot would become another editable record ` +
+        `under the scanned root ${shelfRoot}. Choose a destination outside the shelf. ` +
+        "To work with the original, use its record name with zettel_read and zettel_wait; no export is needed.");
+    }
 
     const held = readDir(dir);
     const cls = classifyRecord(held.txns);
