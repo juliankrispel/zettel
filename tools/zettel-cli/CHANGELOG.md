@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.159.0 — 2026-09-17
+
+- Find text on the page with Command–F. Enter goes to the next match; Shift–Enter goes back.
+- Confirm moving a record to Trash in an in-app dialog.
+- After moving a record to Trash, Colophon opens another recent record directly.
+
 ## 0.158.0 — 2026-09-17
 
 - Agents can read and write Colophon JSON blocks through MCP, including collapsibles in documents and formatted replies.

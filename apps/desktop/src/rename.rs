@@ -24,6 +24,7 @@ pub struct Row {
     pub name: String,
     pub path: PathBuf,
     pub seat: Option<String>,
+    pub active: Option<String>,
 }
 
 pub async fn move_preview(host: &Host, page: &Url, trash: bool) -> Result<Preview> {

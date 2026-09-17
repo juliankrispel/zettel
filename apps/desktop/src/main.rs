@@ -205,6 +205,16 @@ fn install_view_menu(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::E
         ],
         0,
     )?;
+    let edit = menu.items()?.into_iter().find_map(|item| match item {
+        MenuItemKind::Submenu(submenu) if submenu.text().ok().as_deref() == Some("Edit") => Some(submenu),
+        _ => None,
+    }).ok_or("Tauri's default Edit menu is missing")?;
+    edit.append_items(&[
+        &PredefinedMenuItem::separator(app)?,
+        &MenuItem::with_id(app, "find-page", "Find…", true, Some("Cmd+F"))?,
+        &MenuItem::with_id(app, "find-next", "Find Next", true, Some("Cmd+G"))?,
+        &MenuItem::with_id(app, "find-previous", "Find Previous", true, Some("Cmd+Shift+G"))?,
+    ])?;
     app.set_menu(menu)?;
 
     // Tauri's Accelerator parser accepts Equal but silently discards literal '+'. Give the
@@ -549,15 +559,16 @@ fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Opti
 /// existing folder, anything outside the held root, and the device/inode is still re-checked
 /// against the one inspected before the move. What the page gained is the asking, not authority.
 fn open_rename(app: &tauri::AppHandle, chosen: Option<String>) {
-    open_record_move(app, chosen, false);
+    open_record_move(app, chosen, None);
 }
 
 #[tauri::command]
-fn request_trash(app: tauri::AppHandle) {
-    open_record_move(&app, None, true);
+fn request_trash(app: tauri::AppHandle, confirmed: rename::Preview) {
+    open_record_move(&app, None, Some(confirmed));
 }
 
-fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, trash: bool) {
+fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, confirmed: Option<rename::Preview>) {
+    let trash = confirmed.is_some();
     let state = app_state(app);
     if state.quitting.load(Ordering::SeqCst) || state.renaming.swap(true, Ordering::SeqCst) {
         return;
@@ -578,10 +589,9 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, trash: bool)
             let stamp = rename::stamp(&preview.path)?;
             let name = if trash {
                 trash::validate(&cfg, &preview, stamp)?;
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                let shown = preview.clone();
-                app.run_on_main_thread(move || { let _ = tx.send(trash::confirm(&shown)); }).map_err(|e| e.to_string())?;
-                if !rx.await.map_err(|e| e.to_string())?? { return Ok(()); }
+                if confirmed.as_ref() != Some(&preview) {
+                    return Err("The record changed after confirmation. Open Move to Trash again.".into());
+                }
                 String::new()
             } else { match chosen {
                 Some(name) => name,
@@ -599,7 +609,7 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, trash: bool)
             if win.url().map_err(|e| e.to_string())? != page || rename::move_preview(&host, &page, trash).await? != preview {
                 return Err("The record or its links changed while confirming. Open the record menu and try again.".into());
             }
-            let before = rename::rows(&host).await?;
+            let before = if trash { Vec::new() } else { rename::rows(&host).await? };
             let (tx, rx) = tokio::sync::oneshot::channel();
             let tx = Mutex::new(Some(tx));
             let prepare = format!("(() => {{ if (location.href !== {}) return false; const detail = {{ready:false}}; const allowed = dispatchEvent(new CustomEvent('colophon:prepare-rename', {{detail, cancelable:true}})); if (!allowed) document.body.inert = false; return detail.ready && allowed; }})()", serde_json::to_string(page.as_str()).unwrap());
@@ -636,7 +646,9 @@ fn open_record_move(app: &tauri::AppHandle, chosen: Option<String>, trash: bool)
                 return Err(error);
             }
             if trash {
-                win.navigate(host.origin.clone()).map_err(|e| format!("Moved to Trash. Open Library to continue: {e}"))?;
+                let after = rename::rows(&host).await?;
+                let target = trash::next_url(&host, &after, &preview.path)?;
+                win.navigate(target).map_err(|e| format!("Moved to Trash. Open Library to continue: {e}"))?;
                 return Ok(());
             }
             let after = rename::rows(&host).await.map_err(|e| format!("Renamed to {}. Reopen the library: {e}", dest.display()))?;
@@ -1027,6 +1039,11 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![request_trash, request_rename, request_hire, request_mention_hire])
         .on_menu_event(|app, event| {
+            if matches!(event.id.as_ref(), "find-page" | "find-next" | "find-previous") {
+                if let Some(win) = app.get_webview_window("library") {
+                    let _ = win.eval(format!("dispatchEvent(new CustomEvent('colophon:find', {{detail:{}}}));", serde_json::to_string(event.id.as_ref()).unwrap()));
+                }
+            }
             if event.id.as_ref() == "check-updates" {
                 updates::check(app, true);
             }

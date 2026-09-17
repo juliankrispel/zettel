@@ -43,7 +43,7 @@ const hostFor = (target: PassageHighlightTarget, range: Range): HTMLElement => {
   return common.parentElement ?? common.ownerDocument?.documentElement ?? document.documentElement;
 };
 
-const highlightApi = (doc: Document): {
+export const highlightApi = (doc: Document): {
   readonly registry: HighlightRegistryLike;
   readonly Highlight: HighlightConstructor;
 } | null => {
