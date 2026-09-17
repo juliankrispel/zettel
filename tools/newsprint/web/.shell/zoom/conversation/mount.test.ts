@@ -51,7 +51,7 @@ const setup = () => {
     open: (turn) => opened.push(turn),
     answered: () => answers.push(page.composerTarget()),
   });
-  return { client, page, host, headerHost, a, b, opened, answers };
+  return { base, client, page, host, headerHost, a, b, opened, answers };
 };
 
 const pages: ConversationPage[] = [];
@@ -644,7 +644,7 @@ for (const branch of [false, true]) test(`walk 6: mounted level ${branch ? 3 : 2
 
 
 test("only unanswered mentions explain absence; reconnect, staffing, answers and resolution clear it", () => {
-  const { client, a, page: unused } = setup();
+  const { base, client, a, page: unused } = setup();
   unused.destroy();
   const { header } = mountHeader();
   const host = document.createElement("div");
@@ -659,7 +659,7 @@ test("only unanswered mentions explain absence; reconnect, staffing, answers and
   availability = [];
   page.refresh();
   const missing = host.querySelector<HTMLButtonElement>(".zoom-turn-absence")!;
-  expect(missing.textContent).toContain("cc/perf · Nobody holds this seat");
+  expect(missing.textContent).toContain("cc/perf · Hasn't answered here yet");
   missing.click();
   expect(staffSeat).toHaveBeenCalledWith("cc/perf");
   availability = [{ seat: "cc/perf", available: false, lastListening: T0 }];
@@ -669,7 +669,7 @@ test("only unanswered mentions explain absence; reconnect, staffing, answers and
   page.refresh();
   expect(host.querySelector(".zoom-turn-absence")).toBeNull();
   availability[0]!.available = false;
-  client.replyMarkdown(a, "Here is the answer", "cc/perf", T0 + 5);
+  client.integrate([new Client("cc/perf", base, client.files()).replyMarkdown(a, "Here is the answer", "cc/perf", T0 + 5)]);
   page.refresh();
   expect(host.querySelector(".zoom-turn-absence")).toBeNull();
   client.replyMarkdown(a, "@cc/perf another question", "julian", T0 + 6);
@@ -696,4 +696,27 @@ test("old deeper links open the root thread; replies quote a member without anot
     reference: { handle: middle.handle, author: "julian", text: middle.text } });
   page.clearAnswering();
   expect(page.composerTarget()).toEqual({ thread, replyTo: root, answering: "julian" });
+});
+
+test("a connected agent is here now; replies and repeat mentions use one honest status on the latest mention", () => {
+  const { base, client, a, b, page: unused } = setup(); unused.destroy();
+  const { header } = mountHeader(); const host = document.createElement("div");
+  let present: { agent: string; since: number }[] = [{ agent: "cc/board", since: T0 }];
+  const page = mountConversationPage({ host, header, doc: () => client.doc, files: () => client.files(),
+    self: "julian", open: vi.fn(), answered: vi.fn(), availability: () => [], present: () => present, staffSeat: vi.fn() });
+  pages.push(page);
+  client.replyMarkdown(a, "@cc/board first question", "julian", T0 + 4);
+  client.replyMarkdown(a, "@cc/board second question", "julian", T0 + 5);
+  client.replyMarkdown(a, "An unrelated follow-up", "julian", T0 + 6);
+  page.show(a);
+  const status = () => host.querySelector(".zoom-turn-absence");
+  expect(host.querySelectorAll(".zoom-turn-absence")).toHaveLength(1);
+  expect(status()?.textContent).toContain("Here now");
+  expect(status()?.closest(".zoom-turn")?.textContent).toContain("second question");
+  present = [];
+  // An answer anywhere in this record is evidence even without a wait or a connection.
+  client.integrate([new Client("cc/board", base, client.files()).replyMarkdown(b, "I have answered on this record", "cc/board", T0 + 7)]);
+  page.refresh();
+  expect(status()?.textContent).toContain("Last answered");
+  expect(status()?.textContent).not.toContain("Hasn't answered");
 });

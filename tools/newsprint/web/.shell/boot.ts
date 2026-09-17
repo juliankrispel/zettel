@@ -628,6 +628,7 @@ export const bootShell = async (
         if (mine !== generation) return;
         opts.onWorking?.([]);
         opts.onAvailability?.(null);
+        opts.onPresence?.([]);
         refuse(
           "Reconnecting automatically. If this persists, check that the record server is reachable, and that no non-browser session (an agent, a watcher) is holding this seat.",
           "Live updates interrupted",

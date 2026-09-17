@@ -36,6 +36,7 @@ import { desktopRename, mountDesktopTitlebar } from "../desktop-host.ts";
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 
 export interface ZoomPageOptions {
+  readonly openPeople?: () => void;
   readonly topbarHost: HTMLElement;
   readonly footHost: HTMLElement;
   readonly seat: string;
@@ -184,7 +185,7 @@ export const withZoomPage = (
     // Resolved once at mount: the bridge is a property of the host this page is running in, and
     // it cannot appear or vanish while a window is open.
     rename: desktopRename(win),
-    people: () => opts.go({ kind: "people" }),
+    people: opts.openPeople,
   });
 
   const openRecord = (record: string): void => {

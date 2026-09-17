@@ -267,14 +267,17 @@ test("a later shelf reading supplies path and decorations, while arrivals invali
 
 test("a stream interruption says it will retry and names the server remedy", async () => {
   const stream = new FakeEvents();
+  const onPresence = vi.fn();
   await bootShell(() => () => fakeEditor(), {
     document,
     url: new URL("https://example.test/notes/demo/?as=julian"),
     fetch: network(),
     openEventSource: () => stream,
+    onPresence,
   });
 
   stream.emit("error");
+  expect(onPresence).toHaveBeenLastCalledWith([]);
   expect(document.getElementById("refusal")?.textContent).toContain("Live updates interrupted");
   expect(document.getElementById("refusal")?.textContent).toContain("Reconnecting automatically");
   expect(document.getElementById("refusal")?.textContent).toContain("record server");

@@ -362,3 +362,18 @@ test("Staff names its own root and returns to the record crumb without confusing
   bar.render(model());
   expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Insulin");
 });
+
+test("the avatar group is one keyboard-accessible People door that survives repaints", () => {
+  const host = document.createElement("header"); document.body.append(host);
+  let visits = 0;
+  const bar = mountTopBar({ host, openOwed: () => {}, openDocument: () => {}, openTrail: () => {}, people: () => { visits++; } });
+  bars.push(bar);
+  bar.render(model({ present: [{ agent: "julian", since: 1 }] }));
+  const trigger = host.querySelector<HTMLButtonElement>(".zoom-people-trigger")!;
+  expect(trigger.getAttribute("aria-label")).toBe("People on this document");
+  expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+  trigger.focus(); trigger.click();
+  bar.render(model({ present: [{ agent: "julian", since: 1 }, { agent: "cc/board", since: 2 }] }));
+  expect(document.activeElement).toBe(trigger); expect(visits).toBe(1);
+  expect(trigger.querySelectorAll(".zoom-disc")).toHaveLength(2);
+});

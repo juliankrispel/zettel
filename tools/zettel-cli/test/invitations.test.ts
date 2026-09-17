@@ -12,6 +12,7 @@ import { birthAsPerson, writeAsPerson, postAsPerson, clientAsPerson } from "./pe
 import { readDir } from "../src/doc-io.ts";
 import { readStoredSeat } from "../src/seat.ts";
 import { parseInvite } from "../src/invite.ts";
+import { introduceSeat } from "../src/keystore.ts";
 
 test("People → invitation → another host: sealed content, concurrent reopen, real writes and revocation", { timeout: 60000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "colophon-invitations-"));
@@ -50,6 +51,13 @@ test("People → invitation → another host: sealed content, concurrent reopen,
     assert.equal(foreign.status, 403);
     const people = await request(a.origin, "people", args);
     assert.equal(people.canInvite, true); assert.equal(people.regime, "sealed");
+    introduceSeat("cc/reviewer", "reviews this test record", a.keysRoot);
+    const agentGrant = await fetch(`${a.origin}/.well-known/zettel/records/grant`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...args, grantee: "cc/reviewer" }) });
+    assert.equal(agentGrant.status, 200, await agentGrant.text());
+    assert.ok((await request(a.origin, "people", args)).people.some((p: { seat: string; state: string }) => p.seat === "cc/reviewer" && p.state === "joined"));
+    const agentRevoke = await fetch(`${a.origin}/.well-known/zettel/records/revoke`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...args, target: "cc/reviewer" }) });
+    assert.equal(agentRevoke.status, 200, await agentRevoke.text());
+    assert.ok((await request(a.origin, "people", args)).people.some((p: { seat: string; state: string }) => p.seat === "cc/reviewer" && p.state === "revoked"));
     await request(a.origin, "invite", { ...args, seat: "nik", invitee: "sam" }, 400);
     const { url } = await request(a.origin, "invite", { ...args, invitee: "nik" });
     const link = new URL(url); assert.equal(link.search, ""); assert.equal(link.protocol, "colophon:");

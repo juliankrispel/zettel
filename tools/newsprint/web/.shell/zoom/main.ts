@@ -1,4 +1,6 @@
-import type { SeatAvailability } from "../seat-availability.ts";
+import { answerTimes, type SeatAvailability } from "../seat-availability.ts";
+import { readThreads } from "@zettel/marginalia";
+import { createTimeLookup } from "./conversation/times.ts";
 import type { AgentWorkClaim } from "../../agent-work.ts";
 // The zoom shell's entry. A level shows its children and nothing else; this slice renders
 // Level 0 -- the page -- and routes the rest so the levels above it are reachable and testable
@@ -47,11 +49,21 @@ const pageHost = document.getElementById("zoom-page")!;
 // The page's one line (row 145): where every refusal is said in words. See zoom/line.ts.
 const line = mountPageLine(document.getElementById("zoom-line")!);
 const staffHost = document.getElementById("zoom-staff")!;
-const peopleHost = document.createElement("section");
-peopleHost.className = "zoom-people"; peopleHost.hidden = true; pageHost.append(peopleHost);
 let people: ReturnType<typeof mountPeople> | null = null;
 let currentRecord: string | null = null;
-const hidePeople = () => { people?.destroy(); people = null; peopleHost.hidden = true; };
+const hidePeople = () => { people?.destroy(); people = null; };
+const peopleTimes = createTimeLookup();
+const openPeople = (selected?: string) => {
+  if (currentRecord === null || client === null) return;
+  people ??= mountPeople({
+    trigger: topbarHost.querySelector<HTMLButtonElement>(".zoom-people-trigger")!, record: currentRecord, seat,
+    evidence: () => {
+      peopleTimes.refresh(client?.files() ?? []);
+      return { present, working, availability, answers: client ? answerTimes(readThreads(client.doc), peopleTimes.of) : new Map() };
+    },
+  });
+  if (selected) people.show(selected); else people.toggle();
+};
 let staff: ReturnType<typeof mountStaffView> | null = null;
 const hideStaff = () => {
   staff?.destroy();
@@ -173,8 +185,8 @@ footRowHost.hidden = true;
  */
 let client: Client | null = null;
 let working: readonly AgentWorkClaim[] = [];
+let present: readonly PresenceSeat[] = [];
 let availability: readonly SeatAvailability[] | null = null;
-let returnFromSeat: Level | null = null;
 const conversation = mountConversationPage({
   host: convoBodyHost,
   header: passageHeader,
@@ -183,7 +195,8 @@ const conversation = mountConversationPage({
   self: seat,
   working: () => working,
   availability: () => availability,
-  staffSeat: (seat) => { returnFromSeat = router.current(); router.go({ kind: "staff", seat }); },
+  present: () => present,
+  staffSeat: openPeople,
   decide: (handle, verb) => page.decide(handle, verb),
   // "N replies ›" under a turn is a door down (board 22W-0). The page it opens is this same page
   // at a different node -- `#t/<handle>` -- so it goes through the router like every other zoom-in
@@ -230,6 +243,7 @@ const passagePage = mountPassagePage({
  */
 let shell: ShellBoot | null = null;
 const page = withZoomPage(createEditorMount, {
+  openPeople: () => openPeople(),
   openRecord: (name) => shell?.follow(name),
   topbarHost,
   footHost,
@@ -275,6 +289,7 @@ const page = withZoomPage(createEditorMount, {
   // that fix `hide()` only hid the host, so every commit after a reader closed a conversation once
   // kept re-reading the doc and re-rendering into a hidden element for the life of the page.
   onCommit: () => {
+    people?.refresh();
     conversation.refresh();
     passagePage.refresh();
     travel.refresh();
@@ -377,14 +392,14 @@ const showPassage = (handle: string): void => {
 
 const paint = (level: Level): void => {
   // Paint the level first; travel then exposes the real editor through its aperture at L1/L2.
-  const atDocument = level.kind === "document";
+  const atDocument = level.kind === "document" || level.kind === "people";
   editorHost.hidden = !atDocument;
   footHost.hidden = !atDocument;
 
   if (level.kind === "people") {
-    hideStaff(); hideLevels(); page.setTrail(["People"]);
-    peopleHost.hidden = false;
-    if (currentRecord !== null && people === null) people = mountPeople(peopleHost, currentRecord, seat);
+    hideStaff(); hideLevels(); page.setTrail([]);
+    // Old #people links still open People over the document; new visits never change levels.
+    if (people === null) openPeople();
     return;
   }
   hidePeople();
@@ -404,10 +419,6 @@ const paint = (level: Level): void => {
         hrefForSeat: seat => hashFor({ kind: "staff", seat }),
         setTrail: trail => page.setTrail(trail, "staff"),
         availability: () => availability,
-        askHere: returnFromSeat === null ? undefined : (seat) => {
-          const target = returnFromSeat;
-          if (target) { router.go(target); page.askHere(seat); }
-        },
       });
     } else staff.render();
     return;
@@ -590,8 +601,8 @@ void bootShell(page.mount, {
   // the same tick and hid the washed anchor before the frame painted. See `mountConversation`'s
   // `activeAnchor` doc for the full reasoning; the classic page keeps the default (`true`).
   activeAnchor: false,
-  onPresence: page.setPresence,
-  onAvailability: rows => { availability = rows; conversation.refresh(); staff?.render(); },
+  onPresence: rows => { present = rows; page.setPresence(rows); conversation.refresh(); people?.refresh(); },
+  onAvailability: rows => { availability = rows; conversation.refresh(); staff?.render(); people?.refresh(); },
   onGranted: page.setGranted,
   // REFUSALS ARE SAID IN THE PAGE (2026-09-14). Read-only up front when this seat holds no grant;
   // a refused write in the door's own words with the unsaved count. Both through the one line.
@@ -606,10 +617,10 @@ void bootShell(page.mount, {
     if (lost === null) line.clear("lost-delete");
     else line.say("lost-delete", lostDeleteLine(lost, doc));
   },
-  onWorking: (claims) => { working = claims; conversation.refresh(); },
+  onWorking: (claims) => { working = claims; conversation.refresh(); people?.refresh(); },
   onRecordClosed: () => {
     hidePeople(); currentRecord = null;
-    availability = null; returnFromSeat = null;
+    availability = null; present = []; working = [];
     // A closed record takes its conditions with it; the next open says its own.
     line.clear("read-only");
     line.clear("not-saved");

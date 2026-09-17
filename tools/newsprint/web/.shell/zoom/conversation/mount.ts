@@ -1,4 +1,5 @@
-import { absenceLabel, type SeatAvailability } from "../../seat-availability.ts";
+import { answerTimes, seatStatus, type SeatAvailability } from "../../seat-availability.ts";
+import type { PresenceSeat } from "../../../record-tools.tsx";
 // Mounts the conversation page: a named thread's turns, under the passage header it shares
 // with Level 1 (passage-door design §4 -- the header is `opts.header`, a permanent sibling).
 // Task 4 (zoom-shell spec §5) — this is what the level router's `#c/<handle>` shows once it is
@@ -19,7 +20,7 @@ import { absenceLabel, type SeatAvailability } from "../../seat-availability.ts"
 
 import { replyIsPending, type AgentWorkClaim } from "../../../agent-work.ts";
 import type { Doc } from "@zettel/model";
-import { readProposalVersions, readThreads, unansweredFor, type Reply, type Thread } from "@zettel/marginalia";
+import { readProposalVersions, readThreads, unansweredFor, mentionsIn, type Reply, type Thread } from "@zettel/marginalia";
 import { mountDepartures } from "./departures.ts";
 import { renderDecision, type AttachedSuggestion } from "./decision.ts";
 import { contextOf } from "../passage.ts";
@@ -104,6 +105,7 @@ export interface ConversationPageOptions {
    */
   readonly answered: () => void;
   readonly availability?: () => readonly SeatAvailability[] | null;
+  readonly present?: () => readonly PresenceSeat[];
   readonly staffSeat?: (seat: string) => void;
   readonly working?: () => readonly AgentWorkClaim[];
   readonly decide?: (handle: string, verb: "accept" | "reject") => void;
@@ -188,6 +190,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     const absences = new Map<string, { seat: string; label: string }[]>();
     const availability = opts.availability?.();
     if (availability != null && opts.staffSeat) {
+      const answers = answerTimes(threads, times.of);
       const candidates = new Set(thread.replies.flatMap(reply => [
         ...reply.blocks.flatMap(block => (block.objects ?? []).map(object => object.seat)),
         ...[...reply.text.matchAll(/@([\w-]+\/[\w-]+)/g)].map(match => match[1]!),
@@ -195,12 +198,16 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       // ponytail: one authoritative owed read per mentioned seat; share a bulk reading if large threads make this costly.
       for (const seat of candidates) {
         const row = availability.find(row => row.seat === seat);
-        if (row?.available || opts.working?.().some(claim => claim.seat === seat)) continue;
-        const owed = unansweredFor(doc, seat).find(owed => owed.thread === thread.handle && owed.mentioned);
+        const present = opts.present?.() ?? [];
+        const working = opts.working?.() ?? [];
+        if (row?.available && !present.some(p => p.agent === seat) && !working.some(p => p.seat === seat)) continue;
+        const owed = unansweredFor(doc, seat).find(owed => owed.thread === thread.handle);
         if (!owed) continue;
-        const rows = absences.get(owed.lastReply) ?? [];
-        rows.push({ seat, label: absenceLabel(row) });
-        absences.set(owed.lastReply, rows);
+        const mention = thread.replies.findLast(reply => mentionsIn(reply, seat));
+        if (!mention) continue;
+        const rows = absences.get(mention.handle) ?? [];
+        rows.push({ seat, label: seatStatus(seat, { present, working, availability, answers }) });
+        absences.set(mention.handle, rows);
       }
     }
     return { absences, staffSeat: opts.staffSeat, suggestions, ...(opts.decide === undefined ? {} : { decide: opts.decide }),

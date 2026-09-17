@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.154.0 — 2026-09-17
+
+- Click the avatars to see People, copy invitations, or revoke access without leaving your document.
+- Connected agents no longer appear absent.
+
 ## 0.153.0 — 2026-09-17
 
 - Replies share a single thread in the editor, CLI and MCP.

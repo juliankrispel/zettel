@@ -2469,18 +2469,43 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-review-boundary { display: flex; align-items: center; gap: 14px; margin: 24px 0; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
 .zoom-review-boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
 
-.zoom-people { font: 15px/1.6 var(--font-talk); padding: 24px 0; }
-.zoom-people[hidden] { display: none; }
-.zoom-people h1 { font: 32px/1.3 var(--font-document); }
-.zoom-people p { color: var(--ink-soft); }
-.zoom-person { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding: 18px 0; border-bottom: 1px solid var(--hairline); }
-.zoom-person > :last-child { color: var(--ink-soft); font-size: 13px; }
-.zoom-people button { font: inherit; border: 0; background: transparent; color: var(--ink-soft); cursor: pointer; padding: 6px 0; }
+/* People is a glance over the document, using the same paper as Conversations. */
+.zoom-people-trigger { border: 0; background: transparent; padding: 4px; color: var(--ink-soft); cursor: pointer; font: inherit; border-radius: 3px; }
+.zoom-people-trigger:hover, .zoom-people-trigger[aria-expanded="true"] { background: var(--hairline); }
+.zoom-people-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+.zoom-people {
+  position: fixed; z-index: 130; box-sizing: border-box; width: min(380px, calc(100vw - 24px));
+  overflow: auto; border: 1px solid var(--hairline); border-radius: 3px;
+  background: var(--paper-raised); color: var(--ink); font: 13px/20px var(--font-talk);
+  box-shadow: 0 6px 24px rgb(26 23 18 / 10%); padding: 18px 22px;
+}
+.zoom-people[hidden], .zoom-people [hidden] { display: none; }
+.zoom-people header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.zoom-people h2 { font: 600 17px/22px var(--font-talk); margin: 0; }
+.zoom-people header button { font-size: 22px; padding: 4px 6px; }
+.zoom-people p { color: var(--ink-soft); margin: 8px 0; }
+.zoom-people-description { padding-bottom: 12px; }
+.zoom-person { display: flex; align-items: flex-start; gap: 10px; padding: 14px 0; border-top: 1px solid var(--hairline); }
+.zoom-person > .zoom-disc { flex-shrink: 0; margin-top: 2px; }
+.zoom-person details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.zoom-person summary { cursor: pointer; list-style: none; font-weight: 600; position: relative; padding-right: 12px; }
+.zoom-person summary::-webkit-details-marker { display: none; }
+.zoom-person summary::after { content: "›"; position: absolute; top: 0; right: 0; color: var(--ink-faint); }
+.zoom-person details[open] summary::after { content: "⌄"; }
+.zoom-person-status { display: block; font-weight: 400; color: var(--ink-soft); }
+.zoom-person.is-revoked { color: var(--ink-faint); }
+.zoom-person.is-revoked .zoom-disc { opacity: .45; }
+.zoom-person.is-revoked .zoom-person-status { color: var(--ink-faint); }
+.zoom-people button { font: inherit; border: 0; background: transparent; color: var(--ink-soft); cursor: pointer; padding: 4px 0; }
 .zoom-people button:hover { color: var(--ink); text-decoration: underline; }
-.zoom-people form { display: flex; gap: 20px; margin-top: 24px; }
-.zoom-people form[hidden] { display: none; }
-.zoom-people input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; padding: 8px 0; }
-.zoom-people :is(input, button):focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }
+.zoom-people button:disabled { opacity: .5; cursor: default; }
+.zoom-person > button { flex-shrink: 0; font-size: 12px; }
+.zoom-people form { display: flex; gap: 20px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.zoom-people input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 0; background: transparent; padding: 8px 0; }
+.zoom-people-status:empty { display: none; }
+.zoom-people-confirm { border-top: 1px solid var(--hairline); padding: 10px 0; }
+.zoom-people-confirm button + button { margin-left: 20px; }
+.zoom-people :is(input, button, summary):focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
 
 /* Single-level threads: references point within the reading, never to another branch. */
 .zoom-turn-reference, .zoom-composer-reference {

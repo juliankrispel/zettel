@@ -51,7 +51,7 @@ describe("the brief a mention carries", () => {
     expect(brief).not.toContain("AGENT-SEAT");
     // The covenant the masthead brief carried, unchanged -- these lines are what makes it a
     // brief rather than a command.
-    expect(brief).toContain("Reuse an existing seat only when explicitly resuming that same session");
+    expect(brief).toContain("Reuse the same seat in later sessions for the same purpose");
     expect(brief).toContain("Use the zettel CLI only");
     expect(brief).toContain("answer --server 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
     expect(brief).toContain("Use the file field from the wake JSON as WAKE-FILE");
@@ -72,14 +72,14 @@ describe("the brief a mention carries", () => {
 });
 
 describe("what an unminted mention says", () => {
-  test("it says nobody holds the seat, and offers the brief that starts it", async () => {
+  test("it explains the unlinked name and offers its brief", async () => {
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
     const host = paint([{ token: "@cc/nobody", seat: null }]);
     const chip = host.querySelector(".composer-mention.plain")!;
     expect(chip.textContent).toContain("@cc/nobody");
-    expect(chip.textContent).toContain("nobody holds this seat");
+    expect(chip.textContent).toContain("this name isn't linked to a seat here");
 
     const copy = chip.querySelector<HTMLButtonElement>(".composer-mention-brief")!;
     expect(copy.getAttribute("aria-label")).toBe("Copy the brief to start cc/nobody");
@@ -98,12 +98,12 @@ describe("what an unminted mention says", () => {
     const host = paint([{ token: "@julian", seat: "julian" }]);
     expect(host.querySelector(".composer-mention.minted")).not.toBeNull();
     expect(host.querySelector(".composer-mention-brief")).toBeNull();
-    expect(host.textContent).not.toContain("nobody holds this seat");
+    expect(host.textContent).not.toContain("this name isn't linked to a seat here");
   });
 
-  test("with no record path the refusal still states the absence, and offers nothing", () => {
+  test("with no record path it explains the unlinked name without offering a brief", () => {
     const host = paint([{ token: "@cc/nobody", seat: null }], { ...OPTS, docDir: null });
-    expect(host.textContent).toContain("nobody holds this seat");
+    expect(host.textContent).toContain("this name isn't linked to a seat here");
     expect(host.querySelector(".composer-mention-brief")).toBeNull();
   });
 });

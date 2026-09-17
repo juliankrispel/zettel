@@ -80,6 +80,7 @@ export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; confi
     const row = ctx.resolveDir(args.record);
     if (!row) throw new Error("This record is not on the shelf.");
     const { txns } = readDir(row.dir), cls = classifyRecord(txns), id = recordIdOf(txns);
+    if (action === "people" && cls.kind === "unsigned") return { regime: "unsigned", canInvite: false, people: [] };
     if (cls.kind !== "signed" || id === null) throw new Error("Invitations need a signed record.");
     const actor = person(args.seat);
     const canInvite = actor === cls.founder && !cls.revoked.has(actor) && hasKeyFor(actor, opts.keysRoot)
@@ -90,7 +91,7 @@ export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; confi
     const title = (view ? titleOf(new Client(actor, view.baseJson, view.txns).doc) ?? row.name : row.name).replace(/\s+/gu, " ").slice(0, 250);
     if (action === "people") return {
       title, regime: cls.regime, canInvite,
-      people: [...new Set([...cls.authorized.keys(), ...pending])].filter(s => !s.includes("/")).map(seat => ({
+      people: [...new Set([...cls.authorized.keys(), ...cls.revoked.keys(), ...pending])].map(seat => ({
         seat, state: cls.revoked.has(seat) ? "revoked" : pending.includes(seat) ? "invited" : "joined",
       })),
     };

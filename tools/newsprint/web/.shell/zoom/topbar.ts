@@ -268,7 +268,12 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   waitingArrow.textContent = "→";
   waitingArrow.setAttribute("aria-hidden", "true");
   dot.append(waitingLabel, waitingArrow);
-  const discs = el("div", "zoom-bar-right");
+  const discs = el("button", "zoom-bar-right zoom-people-trigger");
+  discs.type = "button";
+  discs.setAttribute("aria-label", "People on this document");
+  discs.setAttribute("aria-haspopup", "dialog");
+  discs.setAttribute("aria-expanded", "false");
+  discs.addEventListener("click", () => opts.people?.());
 
   // THE RECORD'S OWN ACTS, at the right of the bar rather than on every row of the sidebar.
   // Mounted before the discs so the presence discs stay the rightmost thing, which is where the
@@ -331,6 +336,8 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
         }
         return disc;
       }));
+      discs.hidden = opts.people === undefined || model.root === "staff";
+      if (discs.childElementCount === 0) discs.textContent = "People";
     },
     destroy: () => {
       menu?.destroy();
