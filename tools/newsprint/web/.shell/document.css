@@ -768,3 +768,17 @@
 .block-menu-plus:focus-visible, .block-menu :focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 .block-menu-key { margin-left: auto; font: 400 var(--size-meta)/20px var(--font-talk); white-space: nowrap; }
 .block-menu-empty { padding: 12px; color: var(--ink-soft); text-align: center; }
+
+.zoom-find {
+  position: fixed; top: 58px; right: 16px; z-index: 100;
+  display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px);
+  box-sizing: border-box; padding: 8px; border: 1px solid var(--hairline); border-radius: 3px;
+  color: var(--ink); background: var(--paper-raised); font: 13px/20px var(--font-talk);
+}
+.zoom-find[hidden] { display: none; }
+.zoom-find input { width: 180px; min-width: 60px; padding: 4px 6px; border: 1px solid var(--hairline); background: transparent; color: inherit; font: inherit; }
+.zoom-find button { border: 0; background: transparent; color: inherit; font: inherit; min-width: 28px; min-height: 28px; cursor: pointer; }
+.zoom-find span { color: var(--ink-muted); white-space: nowrap; }
+.zoom-find :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+
+::highlight(page-find) { background-color: rgb(205 164 72 / 40%); color: inherit; }

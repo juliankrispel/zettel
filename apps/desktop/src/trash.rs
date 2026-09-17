@@ -45,17 +45,19 @@ pub fn move_to_trash(cfg: &Config, preview: &Preview, expected: (u64, u64)) -> R
     Ok(std::path::PathBuf::from(path.to_string()))
 }
 
-pub fn confirm(preview: &Preview) -> Result<bool> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSAlert;
-    use objc2_foundation::NSString;
-    let mtm = MainThreadMarker::new().ok_or("Trash confirmation requires main thread")?;
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(&format!("Move “{}” to Trash?", preview.name)));
-    alert.setInformativeText(&NSString::from_str(&format!(
-        "Only this local record will move to the Mac’s Trash:\n{}\n\nYou can recover it from Trash. Other copies stay where they are. {} records link here; those links may stop working.\n\nMoving this record will stop running staff sessions.",
-        preview.path.display(), preview.linking_records)));
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    alert.addButtonWithTitle(&NSString::from_str("Move to Trash"));
-    Ok(alert.runModal() == 1001)
+/// Open the newest remaining reading page directly, without painting the generic index first.
+/// Prefer records with a seat and ordinary records over fixtures. Unknown activity comes last.
+pub fn next_url(host: &crate::butler::Host, rows: &[rename::Row], removed: &Path) -> Result<reqwest::Url> {
+    let next = rows.iter().filter(|row| row.path != removed).max_by(|a, b| {
+        let fixture = |row: &rename::Row| row.path.components().any(|part| part.as_os_str() == "fixtures");
+        a.seat.is_some().cmp(&b.seat.is_some())
+            .then_with(|| fixture(b).cmp(&fixture(a)))
+            .then_with(|| a.active.cmp(&b.active))
+            .then_with(|| b.name.cmp(&a.name))
+    });
+    match next {
+        Some(row) => rename::renamed_url(host, row, &host.origin),
+        // With no records left, the front door offers creation, not a document list.
+        None => Ok(host.origin.clone()),
+    }
 }

@@ -24,7 +24,7 @@ from local asset-arrival events in both document and reply renderers.
 
 ## Rollout and limits
 
-CLI version: 0.159.0. No record migration or new dependency. The 25 MiB limit remains;
+CLI version: 0.160.0. No record migration or new dependency. The 25 MiB limit remains;
 packets are buffered serially per record and sealed transfers use the existing string-sealing
 format. The wire limit is 48 MiB. Host-local assets retain their existing plaintext storage.
 

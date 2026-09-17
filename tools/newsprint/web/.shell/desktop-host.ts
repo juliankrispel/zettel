@@ -1,3 +1,6 @@
+import { mountFindInPage } from "./find-in-page.ts";
+import { showTrashDialog } from "./trash-dialog.ts";
+
 /** The native app supplies data-host before the page mounts; browsers have no desktop chrome. */
 export const mountDesktopTitlebar = (topbar: HTMLElement, sidebar: HTMLElement): void => {
   const doc = topbar.ownerDocument;
@@ -40,6 +43,7 @@ export const moveReaderNames = (
  * a folder; this hook merely refuses departure while edits are unlanded and carries UI state. */
 export const mountDesktopRename = (win: Window, ready: () => boolean, navigate = (url: string) => win.location.replace(url)): (() => void) => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return () => {};
+  const stopFind = mountFindInPage(win);
   const prepare = (event: Event): void => {
     const detail = (event as CustomEvent<{ ready: boolean }>).detail;
     detail.ready = !event.defaultPrevented && ready();
@@ -83,6 +87,7 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
   win.addEventListener("colophon:renamed", renamed);
   win.addEventListener("colophon:frozen", frozen);
   return () => {
+    stopFind();
     win.removeEventListener("colophon:prepare-rename", prepare);
     win.removeEventListener("colophon:renamed", renamed);
     win.removeEventListener("colophon:frozen", frozen);
@@ -100,7 +105,12 @@ export const mountDesktopRename = (win: Window, ready: () => boolean, navigate =
  * preserves an existing identity; omitting it retains ordinary name-based hiring.
  */
 export const desktopRename = (win: Window): (() => void) | null => desktopRecordAct(win, "request_rename");
-export const desktopTrash = (win: Window): (() => void) | null => desktopRecordAct(win, "request_trash");
+export const desktopTrash = (win: Window): (() => void) | null => {
+  if (win.document.documentElement.dataset["host"] !== "desktop") return null;
+  const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args: unknown) => Promise<unknown> } } }).__TAURI__;
+  if (typeof bridge?.core?.invoke !== "function") return null;
+  return () => showTrashDialog(win, confirmed => bridge.core!.invoke!("request_trash", { confirmed }));
+};
 const desktopRecordAct = (win: Window, command: string): (() => void) | null => {
   if (win.document.documentElement.dataset["host"] !== "desktop") return null;
   const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string) => unknown } } }).__TAURI__;

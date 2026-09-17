@@ -1015,7 +1015,7 @@ fn rename_warning_names_links_seats_and_host_interruption_before_any_move() {
 #[test]
 fn renamed_address_uses_the_shelf_name_and_new_seat_preserving_the_reading_level() {
     let host = Host { origin: "http://127.0.0.1:9388/".parse().unwrap(), identity: serde_json::from_value(facts(1)).unwrap() };
-    let row = rename::Row { name: "notes/insulin study".into(), path: "/unused".into(), seat: Some("julian".into()) };
+    let row = rename::Row { name: "notes/insulin study".into(), path: "/unused".into(), seat: Some("julian".into()), active: None };
     let old = "http://127.0.0.1:9388/insulin/zoom/?as=old-seat#c/123".parse().unwrap();
     assert_eq!(rename::renamed_url(&host, &row, &old).unwrap().as_str(), "http://127.0.0.1:9388/notes/insulin%20study/zoom/?as=julian#c/123");
     let row = rename::Row { seat: None, ..row };
@@ -1024,7 +1024,7 @@ fn renamed_address_uses_the_shelf_name_and_new_seat_preserving_the_reading_level
 
 #[test]
 fn rename_receipt_includes_other_names_shortened_by_the_move() {
-    let row = |path: &str, name: &str| rename::Row { path: path.into(), name: name.into(), seat: None };
+    let row = |path: &str, name: &str| rename::Row { path: path.into(), name: name.into(), seat: None, active: None };
     let before = vec![row("/held/insulin.zettel", "held/insulin"), row("/notes/insulin.zettel", "notes/insulin")];
     let after = vec![row("/held/new.zettel", "new"), row("/notes/insulin.zettel", "insulin")];
     assert_eq!(rename::name_changes(&before, &after, PathBuf::from("/held/insulin.zettel").as_path(), PathBuf::from("/held/new.zettel").as_path()), vec![("held/insulin".into(), "new".into()), ("notes/insulin".into(), "insulin".into())]);
@@ -1161,4 +1161,20 @@ fn trash_moves_a_scratch_record_and_it_can_be_recovered_intact() {
     assert_eq!(rename::stamp(&preview.path).unwrap(), stamp);
     assert_eq!(fs::read(preview.path.join("txns/julian/1.json")).unwrap(), b"immutable founding bytes\n");
     assert_eq!(fs::read(preview.path.join("base.json")).unwrap(), b"base bytes\n");
+}
+
+#[test]
+fn after_trash_opens_the_recent_remaining_reading_page_without_the_index() {
+    let host = Host { origin: "http://127.0.0.1:9388/".parse().unwrap(), identity: serde_json::from_value(facts(1)).unwrap() };
+    let rows: Vec<rename::Row> = serde_json::from_value(serde_json::json!([
+        {"name":"deleted","path":"/records/deleted.zettel","seat":"julian","active":"2026-09-19T00:00:00Z"},
+        {"name":"older","path":"/records/older.zettel","seat":"julian","active":"2026-09-15T00:00:00Z"},
+        {"name":"notes/recent work","path":"/records/recent work.zettel","seat":"julian","active":"2026-09-17T00:00:00Z"},
+        {"name":"fixture","path":"/records/fixtures/test.zettel","seat":"julian","active":"2026-09-20T00:00:00Z"},
+        {"name":"no seat","path":"/records/unseated.zettel","seat":null,"active":"2026-09-21T00:00:00Z"}
+    ])).unwrap();
+    let removed = std::path::Path::new("/records/deleted.zettel");
+    let target = trash::next_url(&host, &rows, removed).unwrap();
+    assert_eq!(target.as_str(), "http://127.0.0.1:9388/notes/recent%20work/zoom/?as=julian");
+    assert_eq!(trash::next_url(&host, &rows[..1], removed).unwrap(), host.origin);
 }
