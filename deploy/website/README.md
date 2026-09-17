@@ -5,7 +5,7 @@ Apple silicon DMG, signed updater archive, public signature and `releases/latest
 manifest drives both the website download and the installed app's update check. Private demo
 invitations, records, signing keys and credentials must never enter this directory.
 
-Latest deployment receipt: [Colophon 0.6.4](release-0.6.4.md).
+Latest deployment receipt: [Colophon 0.7.0](release-0.7.0.md).
 
 ## Build on Julian's Mac
 
