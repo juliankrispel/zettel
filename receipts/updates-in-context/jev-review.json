@@ -1,0 +1,839 @@
+[
+  {
+    "phase": "audit",
+    "questions": {
+      "0": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Activating the updates button opens the first unread reply in its full conversation immediately, with no intermediate list or card. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "1": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Navigating the update sequence never changes any read marker. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "2": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: The sequence counts individual unread replies, including several replies on the same conversation page. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "3": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: New replies arriving during review do not steal focus or change the frozen sequence. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "4": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Next can advance between consecutive replies on the same conversation page. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "5": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Replies removed or resolved during review are removed from navigation without an invalid index. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "6": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: The navigation line disappears on reaching the final reply. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "7": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Users can navigate with keyboard alone and focus is not lost when Next is replaced or removed. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "8": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Prior read turns are dimmed, but remain complete and readable above the first-unread divider. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "9": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: A reply becomes read only after the user scrolls past it, explicitly marks it, or successfully replies to it. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "10": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Programmatic scroll caused by update navigation never marks the skipped replies read. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "11": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Failed storage leaves unread counts and acknowledgements correct for this session. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "12": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Read markers are scoped to both record and seat and stay consistent across tabs. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "13": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: A successful reply acknowledges its pre-send snapshot only, preserving later arrivals and other branches. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "14": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Entering a branch presents its root and other turns, rather than a truncated context card. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "15": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: Review UI and observers are disposed on teardown and do not operate on a subsequent record. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "16": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: There is no duplicate observer-triggered repaint loop caused by decorating the turns. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      },
+      "17": {
+        "type": "choice",
+        "instructions": "Audit this specific requirement against the supplied source and tests: A renamed record preserves the same read markers under its new name. Read the implementation, not merely test names.",
+        "criteria": {
+          "covered": "The supplied tests explicitly assert the behavior through a relevant execution path.",
+          "implemented_untested": "Source implements the behavior but no supplied test establishes it.",
+          "gap": "Source visibly violates or lacks this behavior.",
+          "unknown": "Cannot decide from these sources; another module controls it."
+        }
+      }
+    },
+    "result": {
+      "model": "jev-1.13.0",
+      "answers": {
+        "0": {
+          "type": "choice",
+          "choice": "gap",
+          "confidence": 0.28,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.14,
+            "gap": 0.47000000000000003,
+            "implemented_untested": 0.39
+          }
+        },
+        "1": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.51,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.64,
+            "gap": 0.03,
+            "implemented_untested": 0.33
+          }
+        },
+        "2": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.66,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.75,
+            "gap": 0.21,
+            "implemented_untested": 0.04
+          }
+        },
+        "3": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.82,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.87,
+            "gap": 0.04,
+            "implemented_untested": 0.09
+          }
+        },
+        "4": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.99,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.99,
+            "gap": 0.01,
+            "implemented_untested": 0.0
+          }
+        },
+        "5": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.95,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.96,
+            "gap": 0.01,
+            "implemented_untested": 0.03
+          }
+        },
+        "6": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.69,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.77,
+            "gap": 0.14,
+            "implemented_untested": 0.09
+          }
+        },
+        "7": {
+          "type": "choice",
+          "choice": "implemented_untested",
+          "confidence": 0.49,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.13,
+            "gap": 0.24,
+            "implemented_untested": 0.63
+          }
+        },
+        "8": {
+          "type": "choice",
+          "choice": "gap",
+          "confidence": 0.59,
+          "probabilities": {
+            "unknown": 0.02,
+            "covered": 0.05,
+            "gap": 0.6799999999999999,
+            "implemented_untested": 0.25
+          }
+        },
+        "9": {
+          "type": "choice",
+          "choice": "gap",
+          "confidence": 0.77,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.11,
+            "gap": 0.83,
+            "implemented_untested": 0.06
+          }
+        },
+        "10": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.28,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.46,
+            "gap": 0.12,
+            "implemented_untested": 0.42
+          }
+        },
+        "11": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.98,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.98,
+            "gap": 0.02,
+            "implemented_untested": 0.0
+          }
+        },
+        "12": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.95,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.96,
+            "gap": 0.01,
+            "implemented_untested": 0.03
+          }
+        },
+        "13": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 1.0,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 1.0,
+            "gap": 0.0,
+            "implemented_untested": 0.0
+          }
+        },
+        "14": {
+          "type": "choice",
+          "choice": "covered",
+          "confidence": 0.22,
+          "probabilities": {
+            "unknown": 0.04,
+            "covered": 0.41,
+            "gap": 0.31,
+            "implemented_untested": 0.24
+          }
+        },
+        "15": {
+          "type": "choice",
+          "choice": "implemented_untested",
+          "confidence": 0.44,
+          "probabilities": {
+            "unknown": 0.0,
+            "covered": 0.32,
+            "gap": 0.1,
+            "implemented_untested": 0.58
+          }
+        },
+        "16": {
+          "type": "choice",
+          "choice": "implemented_untested",
+          "confidence": 0.37,
+          "probabilities": {
+            "unknown": 0.01,
+            "covered": 0.06,
+            "gap": 0.41,
+            "implemented_untested": 0.52
+          }
+        },
+        "17": {
+          "type": "choice",
+          "choice": "gap",
+          "confidence": 0.86,
+          "probabilities": {
+            "unknown": 0.01,
+            "covered": 0.01,
+            "gap": 0.89,
+            "implemented_untested": 0.09
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 9536,
+        "output_tokens": 830
+      },
+      "elapsed_seconds": 0.98
+    }
+  },
+  {
+    "phase": "review",
+    "questions": {
+      "0": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Calling start with two unread replies on the same reading level then Next opens both replies separately.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "1": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Calling start with three unread replies then receiving a fourth reply leaves the sequence length at three.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "2": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Reaching the final reply hides the navigation line immediately.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "3": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? If the current reply is removed, the navigation hides instead of using an invalid index.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "4": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Explicit Mark read saves only that reply and never mutates the record.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "5": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Sending a reply acknowledges only replies in the pre-send snapshot belonging to that reading level, plus its branch root.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "6": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? An incoming localStorage event for another seat does not change read counts.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "7": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? If localStorage is unavailable, a document update preserves session read markers.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "8": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Calling visit clears scroll acknowledgement intent before programmatic focus scrolling.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "9": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? An untrusted wheel event cannot arm scroll acknowledgement.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "10": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? A real wheel event over a nested scrollable editor can arm document scroll acknowledgement even if that editor consumes the scroll.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "11": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? A turn whose beginning was never visible is not marked read by jumping past it.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "12": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? A turn can be auto-acknowledged by scrolling after its beginning was visible on an earlier visit to the same page.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "13": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? The observer watches nav label updates and could cause an infinite decorate loop.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "14": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Destroy disconnects observer and removes storage, scroll, wheel, touchmove and keydown listeners.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "15": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? An already read turn stays dimmed above the divider when explicit acknowledgement updates the count.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "16": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? Programmatic focus scrolling from a reply submission within 1500ms of a wheel gesture could still acknowledge unrelated replies on the same page.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      },
+      "17": {
+        "type": "choice",
+        "instructions": "Review the supplied source. Is this concrete claim true? A scrollbar thumb drag can mark replies read without any wheel, touchmove or keydown event.",
+        "criteria": {
+          "true": "The source supports this claim.",
+          "false": "The source contradicts this claim.",
+          "unknown": "Not enough information."
+        }
+      }
+    },
+    "result": {
+      "model": "jev-1.13.0",
+      "answers": {
+        "0": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.82,
+          "probabilities": {
+            "unknown": 0.01,
+            "false": 0.11,
+            "true": 0.88
+          }
+        },
+        "1": {
+          "type": "choice",
+          "choice": "false",
+          "confidence": 0.32,
+          "probabilities": {
+            "unknown": 0.0,
+            "false": 0.55,
+            "true": 0.45
+          }
+        },
+        "2": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.81,
+          "probabilities": {
+            "unknown": 0.01,
+            "false": 0.12,
+            "true": 0.87
+          }
+        },
+        "3": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.93,
+          "probabilities": {
+            "unknown": 0.01,
+            "false": 0.04,
+            "true": 0.95
+          }
+        },
+        "4": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.89,
+          "probabilities": {
+            "unknown": 0.0,
+            "false": 0.07,
+            "true": 0.93
+          }
+        },
+        "5": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.37,
+          "probabilities": {
+            "unknown": 0.02,
+            "false": 0.4,
+            "true": 0.58
+          }
+        },
+        "6": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.88,
+          "probabilities": {
+            "unknown": 0.0,
+            "false": 0.08,
+            "true": 0.92
+          }
+        },
+        "7": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.77,
+          "probabilities": {
+            "unknown": 0.01,
+            "false": 0.15,
+            "true": 0.84
+          }
+        },
+        "8": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.96,
+          "probabilities": {
+            "unknown": 0.01,
+            "false": 0.02,
+            "true": 0.97
+          }
+        },
+        "9": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.99,
+          "probabilities": {
+            "unknown": 0.0,
+            "false": 0.0,
+            "true": 1.0
+          }
+        },
+        "10": {
+          "type": "choice",
+          "choice": "false",
+          "confidence": 0.08,
+          "probabilities": {
+            "unknown": 0.31,
+            "false": 0.39,
+            "true": 0.3
+          }
+        },
+        "11": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 1.0,
+          "probabilities": {
+            "unknown": 0.0,
+            "false": 0.0,
+            "true": 1.0
+          }
+        },
+        "12": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.58,
+          "probabilities": {
+            "unknown": 0.01,
+            "false": 0.27,
+            "true": 0.72
+          }
+        },
+        "13": {
+          "type": "choice",
+          "choice": "false",
+          "confidence": 0.87,
+          "probabilities": {
+            "unknown": 0.03,
+            "false": 0.91,
+            "true": 0.06
+          }
+        },
+        "14": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.93,
+          "probabilities": {
+            "unknown": 0.0,
+            "false": 0.05,
+            "true": 0.95
+          }
+        },
+        "15": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.38,
+          "probabilities": {
+            "unknown": 0.06,
+            "false": 0.35,
+            "true": 0.59
+          }
+        },
+        "16": {
+          "type": "choice",
+          "choice": "false",
+          "confidence": 0.64,
+          "probabilities": {
+            "unknown": 0.02,
+            "false": 0.75,
+            "true": 0.23
+          }
+        },
+        "17": {
+          "type": "choice",
+          "choice": "true",
+          "confidence": 0.24,
+          "probabilities": {
+            "unknown": 0.02,
+            "false": 0.49,
+            "true": 0.49
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 13289,
+        "output_tokens": 641
+      },
+      "elapsed_seconds": 1.05
+    }
+  },
+  {
+    "phase": "final-jev",
+    "questions": {
+      "navigation": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? Opening and advancing the update sequence does not call save or acknowledge."
+      },
+      "arrival": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? Updating items after a new reply arrives does not append that reply to the existing order array."
+      },
+      "last": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? The final reply in order hides navigation."
+      },
+      "lifecycle": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? Every window and document event listener added by mount is removed by destroy."
+      },
+      "scope": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? A different record resets read, current, order and readingUntil before deriving its unread items."
+      },
+      "focus": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? A focusin or pointerdown event sets readingUntil to zero so a later programmatic scroll cannot acknowledge replies from the previous gesture."
+      },
+      "storage": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? A failed localStorage read falls back to the in-memory read Set."
+      },
+      "jump": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? An unread turn whose top was never in the readable viewport is not acknowledged merely because its bottom is above the reading edge."
+      },
+      "retire": {
+        "type": "noul",
+        "instructions": "Given this source, is the following concrete claim true? There are no truncated reply text, card previews, popover filters or record writes in this module."
+      }
+    },
+    "result": {
+      "model": "jev-1.13.0",
+      "answers": {
+        "navigation": {
+          "type": "noul",
+          "noul": 0.87
+        },
+        "arrival": {
+          "type": "noul",
+          "noul": 0.87
+        },
+        "last": {
+          "type": "noul",
+          "noul": 0.67
+        },
+        "lifecycle": {
+          "type": "noul",
+          "noul": 0.2
+        },
+        "scope": {
+          "type": "noul",
+          "noul": 0.92
+        },
+        "focus": {
+          "type": "noul",
+          "noul": 0.89
+        },
+        "storage": {
+          "type": "noul",
+          "noul": 0.95
+        },
+        "jump": {
+          "type": "noul",
+          "noul": 0.9
+        },
+        "retire": {
+          "type": "noul",
+          "noul": 0.38
+        }
+      },
+      "usage": {
+        "input_tokens": 3681,
+        "output_tokens": 151
+      },
+      "elapsed_seconds": 2.1
+    }
+  }
+]
