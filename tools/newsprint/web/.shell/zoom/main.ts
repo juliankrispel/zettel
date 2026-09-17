@@ -280,7 +280,6 @@ const page = withZoomPage(createEditorMount, {
       router.go({ kind: "conversation", handle: target.thread });
     }
   },
-  title: () => document.title,
   // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
   // must not go stale while a peer replies. `withZoomPage` already repaints its own chrome on
   // every commit (`mount.ts`'s `made.subscribe(repaint)`); this is the same signal handed to the

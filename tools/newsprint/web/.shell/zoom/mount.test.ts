@@ -78,7 +78,6 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number; rea
     go: () => {},
     up: () => {},
     openTrail: () => {},
-    title: () => "Test",
   });
   pages.push(page);
   return {
@@ -219,7 +218,6 @@ test("a reply that arrives after the conversation is open shows up without re-na
     go: () => {},
     up: () => {},
     openTrail: () => {},
-    title: () => "Test",
     onCommit: () => conversation.refresh(),
   });
   pages.push(page);
@@ -304,7 +302,6 @@ const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean
     go: () => {},
     up: () => {},
     openTrail: () => {},
-    title: () => "Test",
     onCommit: opts.onCommit,
     openRecord: opts.openRecord,
   });
