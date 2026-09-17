@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.152.1 — 2026-09-17
+
+- Colophon can now show you the unsent reply blocking an update, even when it is in another conversation or branch.
+
 ## 0.152.0 — 2026-09-17
 
 - Add the local invitation door for Colophon's People page: name a person, copy a `colophon://join#…` invitation, and join on another Mac with the person's own key. Reopening the same invitation uses its existing local record and per-record name; interrupted join claims can be retried.

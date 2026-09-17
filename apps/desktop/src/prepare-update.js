@@ -6,5 +6,6 @@
   const ready = detail.ready && allowed;
   document.body.inert = ready;
   if (ready) document.documentElement.dataset.colophonUpdating = 'true';
+  if (!ready && detail.unsentReply) return 'unsent-reply';
   return ready;
 }

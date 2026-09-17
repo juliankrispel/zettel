@@ -14,6 +14,7 @@ use tauri::{
 use tauri_plugin_updater::UpdaterExt;
 
 static CHECKING: AtomicBool = AtomicBool::new(false);
+const UNSENT_REPLY: &str = "You have an unsent reply. Send or clear it before updating Colophon.";
 
 pub fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Some(MenuItemKind::Submenu(menu)) = app
@@ -72,13 +73,14 @@ pub(crate) async fn prepare_page(app: &tauri::AppHandle) -> Result<(), String> {
             },
         )
         .map_err(|e| e.to_string())?;
-        if tokio::time::timeout(Duration::from_secs(2), rx)
+        let response = tokio::time::timeout(Duration::from_secs(2), rx)
             .await
             .map_err(|_| "The reading page did not answer.")?
-            .map_err(|e| e.to_string())?
-            == "true"
-        {
-            return Ok(());
+            .map_err(|e| e.to_string())?;
+        match response.as_str() {
+            "true" => return Ok(()),
+            "\"unsent-reply\"" => return Err(UNSENT_REPLY.into()),
+            _ => {}
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -224,12 +226,20 @@ async fn run(app: &tauri::AppHandle, manual: bool) -> Result<(), String> {
             };
             let _ = win.eval(script);
         }
-        dialog(
-            app,
-            format!("The update was not completed.\n\n{error}"),
-            None,
-        )
-        .await;
+        if error == UNSENT_REPLY {
+            if dialog(app, error, Some("Show reply")).await {
+                if let Some(win) = app.get_webview_window("library") {
+                    let _ = win.eval("dispatchEvent(new Event('colophon:show-unsent-reply'))");
+                }
+            }
+        } else {
+            dialog(
+                app,
+                format!("The update was not completed.\n\n{error}"),
+                None,
+            )
+            .await;
+        }
     }
     Ok(())
 }

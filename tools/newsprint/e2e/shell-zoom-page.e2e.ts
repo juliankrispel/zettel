@@ -1458,6 +1458,52 @@ const replyToTurn = (session: Session, seat: string, turn: string, text: string)
 // assertion in this scene vacuous -- Level 2 would show all three turns, there would be no door,
 // and a page that never learned about branches at all would pass the "both turns render" half.
 // `replyToTurn` checks the receipt says "in reply to reply=" before the browser is opened.
+test("Show reply returns from the document to the hidden draft that blocked an update", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-update-draft-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    const prose = "A document with a conversation.";
+    append(session, prose);
+    const thread = comment(session, handleFor(session, prose), "A question.");
+    replyAs(session, session.seat, thread, "A turn with a draft reply.");
+    const turn = replyHandleFor(session, "A turn with a draft reply.");
+    // The native initialization script marks the page before its editor mounts.
+    await page.addInitScript(() => {
+      const observer = new MutationObserver(() => {
+        if (!document.documentElement) return;
+        document.documentElement.dataset["host"] = "desktop";
+        observer.disconnect();
+      });
+      observer.observe(document, { childList: true });
+    });
+    await zoomReady(page, session);
+    await page.evaluate((turn) => { location.hash = `#t/${turn}`; }, turn);
+    const input = page.locator(".zoom-composer-input");
+    await input.click();
+    await page.keyboard.type("Keep this unsent branch reply.");
+    await page.keyboard.press("Escape"); // blur the editor before navigating
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#zoom-composer")).toBeHidden();
+    const prepare = readFileSync("apps/desktop/src/prepare-update.js", "utf8");
+    await expect.poll(() => page.evaluate((source) => window.eval(`(${source})(location.href)`), prepare)).toBe("unsent-reply");
+    await page.evaluate(() => window.dispatchEvent(new Event("colophon:show-unsent-reply")));
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+    await expect(input).toHaveText("Keep this unsent branch reply.");
+    await expect(input).toBeFocused();
+    await expect(input).toBeInViewport();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(input).toHaveText("");
+    // The ready check makes the page inert; poll its marker instead of calling it twice.
+    await expect.poll(() => page.evaluate((source) =>
+      document.documentElement.dataset["colophonUpdating"] === "true" || window.eval(`(${source})(location.href)`) === true,
+    prepare)).toBe(true);
+    expect(zettel(["read", session.rec, "--comments"], session.home).stdout).toContain("Keep this unsent branch reply.");
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
 test("a branch: the reply count opens the turn, the head is that turn, and Escape climbs back", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-branch-", seat: "agent" });
   const quiet = quietPage(page);

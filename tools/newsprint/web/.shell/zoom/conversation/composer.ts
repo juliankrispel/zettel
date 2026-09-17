@@ -69,6 +69,8 @@ export interface ComposerOptions {
   readonly self: string;
   readonly onRefusal: (reason?: string) => void;
   readonly onSent?: (target: ComposerTarget, before: Doc) => void;
+  /** Open the conversation or branch containing a draft that blocked a native restart. */
+  readonly onShowDraft?: (target: ComposerTarget) => void;
   /**
    * ROW 139: the seats this host has MET (introduced or hired), read when an `@` menu opens. With
    * `grant`, a known seat the record has not granted is offered as the menu's last row, "grant and
@@ -140,7 +142,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   // A DRAFT IS A `Doc` NOW, NOT A `string`, and that is the whole difference between this composer
   // and the plain one: the marks a reader has already applied have to survive a walk up a level
   // and back, and a string cannot carry them.
-  const drafts = new Map<string, Doc>();
+  const drafts = new Map<string, { target: ComposerTarget; doc: Doc }>();
 
   // Draft typing and structural commands share a clock, including across restored drafts.
   const draftAlloc = createAllocator(crypto.randomUUID(), 1);
@@ -430,11 +432,29 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   // A native rename reloads the page. Unsent replies live only here, including drafts hidden
   // under other branch targets, so veto that departure before the host stops or a folder moves.
+  const unsentTarget = (): ComposerTarget | null => {
+    if (target !== null && !draftIsEmpty(blocksFromDraft(draft.doc, []))) return target;
+    for (const [key, saved] of drafts) {
+      if (target !== null && key === keyOf(target)) continue;
+      if (!draftIsEmpty(blocksFromDraft(saved.doc, []))) return saved.target;
+    }
+    return null;
+  };
   const beforeRename = (event: Event): void => {
-    const hidden = [...drafts].filter(([key]) => target === null || key !== keyOf(target)).map(([, doc]) => doc);
-    if (sending || draft.isComposing() || [draft.doc, ...hidden].some((doc) => !draftIsEmpty(blocksFromDraft(doc, [])))) event.preventDefault();
+    const unsent = unsentTarget();
+    if (sending || draft.isComposing() || unsent !== null) event.preventDefault();
+    const detail = (event as CustomEvent<{ unsentReply?: boolean }>).detail;
+    if (unsent !== null && detail) detail.unsentReply = true;
+  };
+  const showUnsent = (): void => {
+    const unsent = unsentTarget();
+    if (unsent === null || opts.onShowDraft === undefined) return;
+    opts.onShowDraft(unsent);
+    field.scrollIntoView({ block: "center" });
+    field.focus({ preventScroll: true });
   };
   host.ownerDocument.defaultView?.addEventListener("colophon:prepare-rename", beforeRename);
+  host.ownerDocument.defaultView?.addEventListener("colophon:show-unsent-reply", showUnsent);
   return {
     setThread: (next) => {
       const before = target === null ? null : keyOf(target);
@@ -445,13 +465,13 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         // draft editor be torn down. Doing it on every call would destroy the field the reader is
         // typing in whenever a peer's reply lands. Compared by KEY, not by object identity: every
         // repaint builds a fresh target object with the same fields.
-        if (before !== null) drafts.set(before, draft.doc);
+        if (before !== null) drafts.set(before, { target: target!, doc: draft.doc });
         target = next;
         host.hidden = target === null;
         menu.close();
         knownStale = true;
         if (target !== null) {
-          reseed(drafts.get(after!));
+          reseed(drafts.get(after!)?.doc);
           caretPending = true;
         }
       } else {
@@ -484,6 +504,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     },
     destroy: () => {
       host.ownerDocument.defaultView?.removeEventListener("colophon:prepare-rename", beforeRename);
+      host.ownerDocument.defaultView?.removeEventListener("colophon:show-unsent-reply", showUnsent);
       field.removeEventListener("keydown", onKeyDown);
       field.removeEventListener("keyup", onKeyUp);
       field.removeEventListener("input", onInput);

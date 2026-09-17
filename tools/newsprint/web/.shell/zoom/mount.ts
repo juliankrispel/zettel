@@ -542,6 +542,9 @@ export const withZoomPage = (
           review.replied(target, before);
           opts.onReplySent?.(target);
         },
+        onShowDraft: (target) => opts.go(target.replyTo === null
+          ? { kind: "conversation", handle: target.thread }
+          : { kind: "turn", handle: target.replyTo }),
         // ROW 139: who this host has met, and the butler's grant route under this seat -- read
         // lazily through the page's own fetch so a test mount never touches the network. The grant
         // resolves only after this page's allocator has caught up with the counter the host spent

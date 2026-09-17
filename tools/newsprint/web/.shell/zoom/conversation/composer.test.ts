@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { mountDesktopRename } from "../../desktop-host.ts";
 import { keysFor, shortcutFor } from "../../../shortcuts.ts";
 import type { Editor } from "@zettel/editor";
 import { apply, createAllocator, doc, marker, pid, serialize, spliceAt, positionCount, text, tx, type Op } from "@zettel/model";
@@ -303,16 +305,17 @@ const withReply = () => {
   host = document.body.appendChild(document.createElement("div"));
   const dispatch = vi.fn((_ops: unknown) => { /* the fake editor never applies */ });
   const onRefusal = vi.fn();
+  const onShowDraft = vi.fn();
   const composer = mountComposer({
     host,
     editor: () => ({ get doc() { return client.doc; }, agent: "julian", dispatchRoot: dispatch }) as unknown as Editor,
     // A FRESH ALLOCATOR AT A HIGH COUNTER, not the client's own: the composer mints ids for its
     // reply through whatever it is handed, and re-using a counter the record has already claimed
     // would fail for a reason that has nothing to do with the branch being tested.
-    alloc: createAllocator("julian", 9000), self: "julian", onRefusal,
+    alloc: createAllocator("julian", 9000), self: "julian", onRefusal, onShowDraft,
   });
   composers.push(composer);
-  return { composer, client, thread, turn, dispatch, onRefusal };
+  return { composer, client, thread, turn, dispatch, onRefusal, onShowDraft };
 };
 
 test("the field names who you are answering at Level 3, and says plain 'Reply…' at Level 2", () => {
@@ -618,6 +621,44 @@ test("rename refuses current and hidden reply drafts before a page reload", () =
   expect(mayLeave()).toBe(false);
   composer.setThread(null);
   expect(mayLeave()).toBe(false);
+});
+
+test("the updater identifies a hidden branch draft and Show reply restores it without losing other drafts", () => {
+  const { composer, thread, turn, onShowDraft } = withReply();
+  document.documentElement.dataset["host"] = "desktop";
+  const stop = mountDesktopRename(window, () => true);
+  const prepare = window.eval(`(${readFileSync("apps/desktop/src/prepare-update.js", "utf8")})`);
+  const branch = { thread, replyTo: turn, answering: "julian" };
+  onShowDraft.mockImplementation((target) => composer.setThread(target));
+  const scroll = vi.fn();
+  fieldIn().scrollIntoView = scroll;
+  try {
+    composer.setThread(branch);
+    composer.insertText("Unsent branch reply");
+    composer.setThread(at(thread));
+    composer.insertText("Unsent top-level reply");
+    composer.setThread(null);
+    expect(host.hidden).toBe(true);
+    expect(prepare(location.href)).toBe("unsent-reply");
+    expect(document.body.inert).toBe(false);
+    window.dispatchEvent(new Event("colophon:show-unsent-reply"));
+    expect(onShowDraft).toHaveBeenLastCalledWith(branch);
+    expect(shownText()).toBe("Unsent branch reply");
+    expect(document.activeElement).toBe(fieldIn());
+    expect(scroll).toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
+    expect(prepare(location.href)).toBe("unsent-reply");
+    window.dispatchEvent(new Event("colophon:show-unsent-reply"));
+    expect(onShowDraft).toHaveBeenLastCalledWith(at(thread));
+    expect(shownText()).toBe("Unsent top-level reply");
+    host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
+    expect(prepare(location.href)).toBe(true);
+  } finally {
+    stop();
+    delete document.documentElement.dataset["host"];
+    delete document.documentElement.dataset["colophonUpdating"];
+    document.body.inert = false;
+  }
 });
 
 

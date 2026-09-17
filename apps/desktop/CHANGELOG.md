@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 — 2026-09-17
+
+- If an unsent reply blocks an update, choose “Show reply” to jump straight to it.
+
 ## 0.7.0 — 2026-09-17
 
 - Invite from a record’s People page and open invitation links directly in Colophon. Confirm the document and name once; a first launch uses that name and the default folder.
