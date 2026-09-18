@@ -17,6 +17,8 @@ now does what its help already said — visible bug fixes included. When in doub
 - Pressing Enter on an empty item in the middle of a list leaves the list at that spot, splitting it in two; in a nested list it moves the item out one level.
 - Lines pasted into a todo list become todos, and copied todos keep their check marks when pasted.
 - Pasted lines no longer carry leading tabs or spaces into list items.
+- Copying several lines from a web page now pastes them as separate lines instead of one run of text.
+- In Chrome, copying and pasting inside the editor keeps formatting, links and nesting, and Enter on an empty todo works.
 
 ## 0.165.0 — 2026-09-18
 

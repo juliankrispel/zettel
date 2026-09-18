@@ -2,10 +2,11 @@
 
 ## 0.12.1 — 2026-09-18
 
-- Lists pasted from Google Docs and other apps keep their text and nesting.
-- Pasting into the middle of a list puts the new items where your cursor is, not at the end of the list.
-- Press Enter on an empty item in the middle of a list to leave the list right there; in an indented list it moves the item out one level.
+- Pasting a list from Google Docs or a web page no longer leaves empty bullets.
+- Items you paste into a list now appear where your cursor is.
+- Pressing Enter on an empty list item now ends the list at that spot instead of moving the line to the end. Numbered lists stay numbered.
 - Lines pasted into a todo list become todos, and copied todos keep their check marks.
+- Copying several lines from a web page now pastes them as separate lines.
 
 ## 0.12.0 — 2026-09-18
 
