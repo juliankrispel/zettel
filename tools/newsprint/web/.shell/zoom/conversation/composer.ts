@@ -149,7 +149,16 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   });
   reference.append(quote, remove);
   box.append(reference, field, actions);
-  row.append(box);
+  const refusal = doc.createElement("p");
+  refusal.className = "zoom-composer-refusal";
+  refusal.setAttribute("role", "alert");
+  refusal.hidden = true;
+  const reportRefusal = (reason?: string): void => {
+    refusal.textContent = reason ?? "";
+    refusal.hidden = reason === undefined;
+    opts.onRefusal(reason);
+  };
+  row.append(box, refusal);
   host.append(row);
   host.hidden = true;
 
@@ -204,7 +213,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   // mention" row -- text until Send grants them, so a chip never claims a grant the record lacks.
   let known: readonly KnownSeat[] = [];
   let knownStale = true;
-  let knownRead: Promise<void> | null = null;
+  let knownRead: Promise<boolean> | null = null;
+  let knownFailed = false;
   const pendingGrants = new Set<string>();
   const pendingHires = new Map<string, (briefing: string) => Promise<void>>();
   let sending = false;
@@ -220,16 +230,32 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     const vocabulary = vocabularyFor();
     return opts.grant === undefined ? vocabulary : [...vocabulary, ...grantOffers(known, vocabulary, opts.self)];
   };
-  const learnKnown = (): void => {
-    if (!knownStale || knownRead !== null || opts.knownSeats === undefined) return;
-    knownRead = opts.knownSeats().then((seats) => { known = seats; knownStale = false; }, () => { /* an unreadable host offers nothing */ })
-      .finally(() => { knownRead = null; menu.refresh(); });
+  const learnKnown = (retry = false): Promise<boolean> => {
+    if (!knownStale || opts.knownSeats === undefined) return Promise.resolve(true);
+    if (knownRead !== null) return knownRead;
+    if (knownFailed && !retry) return Promise.resolve(false);
+    knownFailed = false;
+    const read = opts.knownSeats().then((seats) => {
+      if (knownRead !== read) return false;
+      known = seats; knownStale = false;
+      return true;
+    }, () => {
+      if (knownRead === read) knownFailed = true;
+      return false;
+    }).finally(() => {
+      if (knownRead !== read) return;
+      knownRead = null;
+      if (doc.activeElement === field && !draft.isComposing()) menu.refresh();
+    });
+    knownRead = read;
+    return read;
   };
 
   const menu: MentionMenu = mountMentionMenu({
     anchor: box,
     field,
     seats: seatsFor,
+    lookup: () => knownRead !== null ? "loading" : knownFailed ? "failed" : null,
     canHire: name => name !== opts.self && !known.some(row => row.seat.split("/")[0] === name),
     ...(opts.chooseHire === undefined ? {} : { hire: (at: number, name: string) => {
       const head = headBeforeCaret(field), range = doc.defaultView?.getSelection()?.getRangeAt(0).cloneRange();
@@ -243,7 +269,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         if (!selectBack(field, head.length - at)) return;
         pendingHires.set(plan.seat, plan.prepare);
         draft.type(`@${plan.seat} `); afterInput(true);
-      }).catch(error => opts.onRefusal(error instanceof Error ? error.message : String(error)))
+      }).catch(error => reportRefusal(error instanceof Error ? error.message : String(error)))
         .finally(() => { setSending(false); });
     } }),
     pick: (at, seat, grant) => {
@@ -318,6 +344,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   };
 
   const afterInput = (complete = false): void => {
+    if (draft.isComposing()) { menu.close(); return; }
     // Commit a completed token to the draft's existing mention representation. The shared
     // parser still decides what is a mention; the editor keeps it one undoable position.
     const head = headBeforeCaret(field);
@@ -333,9 +360,9 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       }
     }
     paintEmpty();
-    menu.refresh();
     // The first `@` of a target reads who the host has met; the menu repaints when that lands.
-    if (head !== null && mentionQueryIn(head) !== null) learnKnown();
+    if (head !== null && mentionQueryIn(head) !== null) void learnKnown();
+    menu.refresh();
   };
 
   // ---- sending ------------------------------------------------------------------------------
@@ -344,16 +371,23 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   const draftText = (): string => blocksFromDraft(draft.doc, []).map((block) => block.text).join("\n");
 
   const send = (): void => {
-    if (target === null || draft.isComposing() || sending) return;
+    const ed = opts.editor();
+    if (ed === null || target === null || draft.isComposing() || sending) return;
+    menu.close();
     // A draft that names anyone decides against who the host has MET, so the refusal half below
     // cannot depend on a menu having opened at the caret: read once, then proceed. A draft naming
     // nobody sends synchronously, exactly as before.
     const snapshot = draft.doc, currentGeneration = generation;
-    if (knownStale && opts.knownSeats !== undefined && /@[\w/-]+/u.test(draftText())) {
+    const linkable = new Set([...linkableSeats(seatsInDoc(ed.doc), granted), ...pendingGrants, ...pendingHires.keys()]);
+    const unresolved = [...draftText().matchAll(/(?:^|[^\p{L}\p{N}])@([\w/-]+)/gu)].some(match => !linkable.has(match[1]!));
+    if (knownStale && opts.knownSeats !== undefined && unresolved) {
       setSending(true);
-      opts.knownSeats()
-        .then((seats) => { known = seats; knownStale = false; }, () => { /* an unreadable host offers nothing */ })
-        .then(() => { setSending(false); if (draft.doc === snapshot && generation === currentGeneration) decideAndSend(); });
+      void learnKnown(true).then(loaded => {
+        setSending(false);
+        if (generation !== currentGeneration || draft.doc !== snapshot) return;
+        if (loaded) decideAndSend();
+        else reportRefusal("Couldn’t load people. Your reply hasn’t been sent. Try Send again.");
+      });
       return;
     }
     decideAndSend();
@@ -371,7 +405,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     const hires = unlinkedMentions(text, [...pendingHires.keys()], []);
     const unlinked = unlinkedKnownSeats(text, known.map((entry) => entry.seat), linkable, [...pending, ...hires]);
     if (unlinked.length > 0) {
-      opts.onRefusal(unlinkedKnownRefusal(unlinked));
+      reportRefusal(unlinkedKnownRefusal(unlinked));
       return;
     }
     if (hires.length === 0 && (pending.length === 0 || opts.grant === undefined)) {
@@ -388,7 +422,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         // sentence and writes nothing; the draft stays for another try.
         for (const seat of hires) {
           await pendingHires.get(seat)!(text);
-          if (!unchanged()) { opts.onRefusal("Agent prepared. Review your draft before sending."); return; }
+          if (!unchanged()) { reportRefusal("Agent prepared. Review your draft before sending."); return; }
           pendingHires.delete(seat);
           granted = [...new Set([...granted, seat])];
         }
@@ -397,7 +431,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
           if (!unchanged()) return;
         }
       } catch (error) {
-        opts.onRefusal(error instanceof Error ? error.message : String(error));
+        reportRefusal(error instanceof Error ? error.message : String(error));
         return;
       } finally { setSending(false); }
       if (!unchanged()) return;
@@ -417,7 +451,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       // recognize any remaining typed tokens. The durable builder still owns the write.
       blocks = blocksFromDraft(draft.doc, linkable);
     } catch (error) {
-      opts.onRefusal(error instanceof Error ? error.message : String(error));
+      reportRefusal(error instanceof Error ? error.message : String(error));
       return;
     }
     if (draftIsEmpty(blocks)) return;
@@ -432,7 +466,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         ed.doc, ed.agent, opts.alloc, target.thread, blocks, target.reference?.handle ?? target.replyTo ?? undefined,
       );
       ed.dispatchRoot(txn.ops);
-      opts.onRefusal();
+      reportRefusal();
       drafts.delete(keyOf(target));
       const { reference: _, ...plain } = target;
       target = plain;
@@ -441,7 +475,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       field.focus();
       opts.onSent?.(sentTarget, before);
     } catch (error) {
-      opts.onRefusal(error instanceof Error ? error.message : String(error));
+      reportRefusal(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -459,8 +493,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   // Mention completion gets Enter first; the send chord precedes Markdown input rules.
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (menu.handleKey(event)) return;
     if (event.isComposing || draft.isComposing()) return;
+    if (menu.handleKey(event)) return;
     if (matchShortcut("send", event)) {
       event.preventDefault();
       send();
@@ -476,7 +510,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   };
   field.addEventListener("keydown", onKeyDown);
   // Read the draft after the editor has applied the key.
-  const onKeyUp = (): void => { afterInput(); };
+  const onKeyUp = (event: KeyboardEvent): void => { if (!event.isComposing) afterInput(); };
   field.addEventListener("keyup", onKeyUp);
   const onInput = (): void => { afterInput(true); };
   field.addEventListener("input", onInput);
@@ -533,7 +567,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         };
         host.hidden = target === null;
         menu.close();
-        knownStale = true;
+        refusal.hidden = true; refusal.textContent = "";
+        knownStale = true; knownFailed = false; knownRead = null; known = [];
         if (target !== null) {
           reseed(drafts.get(after!)?.doc);
           caretPending = true;
@@ -573,7 +608,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       afterInput(true);
     },
     destroy: () => {
-      generation += 1;
+      generation += 1; knownRead = null;
       host.ownerDocument.defaultView?.removeEventListener("colophon:prepare-rename", beforeRename);
       host.ownerDocument.defaultView?.removeEventListener("colophon:show-unsent-reply", showUnsent);
       field.removeEventListener("keydown", onKeyDown);

@@ -1122,8 +1122,8 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
    follows, softer. A name nobody has met gets a note, not a button. */
 .zoom-mention-row[data-grant] .zoom-mention-name { color: var(--action); }
 /* Keep the full seat readable; long introductions get two lines and a full-text tooltip. */
-.zoom-mention-row[data-grant] { display: grid; grid-template-columns: 20px minmax(0, 1fr); row-gap: 2px; }
-.zoom-mention-row[data-grant] .zoom-mention-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.zoom-mention-row:is([data-grant], [data-hire]) { display: grid; grid-template-columns: 20px minmax(0, 1fr); row-gap: 2px; }
+.zoom-mention-row:is([data-grant], [data-hire]) .zoom-mention-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .zoom-mention-purpose {
   grid-column: 2;
   display: -webkit-box;
@@ -1854,7 +1854,8 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   text-underline-offset: 0.2em;
 }
 
-.zoom-suggestion-refusal {
+.zoom-suggestion-refusal,
+.zoom-composer-refusal {
   max-width: 320px;
   margin: 6px 0 0;
   color: var(--warning);

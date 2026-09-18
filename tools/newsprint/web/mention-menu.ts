@@ -62,5 +62,5 @@ export const matchingMentionSeats = (
 ): readonly MentionableSeat[] => seats
   .map((seat) => ({ seat, rank: rankMatch(seat.seat, query) }))
   .filter((entry): entry is { seat: MentionableSeat; rank: number } => entry.rank !== null)
-  .sort((a, b) => a.rank - b.rank || a.seat.seat.localeCompare(b.seat.seat))
+  .sort((a, b) => a.rank - b.rank || Number(b.seat.present) - Number(a.seat.present) || a.seat.seat.localeCompare(b.seat.seat))
   .map((entry) => entry.seat);

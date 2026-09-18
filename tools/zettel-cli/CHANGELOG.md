@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.163.1 — 2026-09-18
+
+- If people can’t be loaded, your reply stays in the box. Send tries again, and errors appear beside your reply.
+- Escape closes the mention picker without reopening it. Choosing names works better with input methods and screen readers.
+- People who are here appear first among matching names. Hire labels stay readable.
+
 ## 0.163.0 — 2026-09-18
 
 - A small “new replies” button appears when replies arrive below your place in a conversation. Click it to catch up; your draft stays put.

@@ -344,7 +344,7 @@ test("a Level 3 send carries the reply-to through to buildReplyRich", () => {
   composer.insertText("answering that turn");
   fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
   expect(dispatch, "a valid reply-to must send").toHaveBeenCalledTimes(1);
-  expect(onRefusal).toHaveBeenLastCalledWith();
+  expect(onRefusal).toHaveBeenLastCalledWith(undefined);
 
   // And a target naming no reply in this thread is REFUSED rather than minted as a dangling
   // reference. This is the half that cannot pass with `replyTo` dropped: without it the send would
@@ -750,7 +750,7 @@ test("picking 'grant and mention' keeps the name as text; Send grants FIRST, the
   expect(order).toEqual(["grant cc/rafyo-payments", "reply"]);
   const reply = readThreads(client.doc).find((t) => t.handle === thread)!.replies.at(-1)!;
   expect(reply.blocks[0]!.objects).toEqual([{ offset: 8, seat: "cc/rafyo-payments" }]);
-  expect(onRefusal).toHaveBeenCalledWith();
+  expect(onRefusal).toHaveBeenCalledWith(undefined);
 });
 
 test("a refused grant refuses the whole send with the door's sentence, and nothing is written", async () => {
@@ -870,4 +870,106 @@ test("full seat names never offer a hire", () => {
   const { composer, thread } = setup(async () => null);
   composer.setThread(at(thread)); composer.insertText("@someone/session");
   expect(host.querySelector("[data-hire]")).toBeNull();
+});
+
+
+test.each(["@n", "@cc/stranger"])("Escape dismisses %s through keyup, keeping the draft and focus", (query) => {
+  const { composer, thread } = setup();
+  composer.setThread(at(thread)); composer.setPresent(["nik"], []); composer.insertText(query);
+  const menu = host.querySelector<HTMLElement>(".zoom-mention-menu")!;
+  expect(menu.hidden).toBe(false);
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  fieldIn().dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+  expect(menu.hidden).toBe(true); expect(document.activeElement).toBe(fieldIn()); expect(shownText()).toBe(query);
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(document.activeElement).not.toBe(fieldIn());
+});
+
+test.each(["Enter", "Tab", "ArrowDown", "Escape"])("composing %s leaves mention completion alone", key => {
+  const { composer, thread } = setup();
+  composer.setThread(at(thread)); composer.setPresent(["nik", "archivist"], []); composer.insertText("@");
+  const selected = host.querySelector('[aria-selected="true"]')?.textContent;
+  const event = new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true });
+  fieldIn().dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false); expect(shownText()).toBe("@");
+  expect(host.querySelector('[aria-selected="true"]')?.textContent).toBe(selected);
+});
+
+test("the focused reply editor identifies the selected suggestion and clears it on dismissal", () => {
+  const { composer, thread } = setup();
+  composer.setThread(at(thread)); composer.setPresent(["nik", "archivist"], []); composer.insertText("@");
+  expect(fieldIn().getAttribute("aria-autocomplete")).toBe("list");
+  expect(document.getElementById(fieldIn().getAttribute("aria-controls")!)?.getAttribute("role")).toBe("listbox");
+  const before = fieldIn().getAttribute("aria-activedescendant");
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  const selected = document.getElementById(fieldIn().getAttribute("aria-activedescendant")!);
+  expect(selected?.getAttribute("aria-selected")).toBe("true"); expect(selected?.id).not.toBe(before);
+  expect(selected?.textContent).toContain("nik"); expect(selected?.tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(fieldIn());
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(fieldIn().hasAttribute("aria-activedescendant")).toBe(false);
+});
+
+const withPeopleLookup = (knownSeats: NonNullable<ComposerOptions["knownSeats"]>) => {
+  host = document.body.appendChild(document.createElement("div"));
+  const { alloc, thread, current } = seeded();
+  const dispatch = vi.fn(); const onRefusal = vi.fn();
+  const composer = mountComposer({ host, editor: () => fakeEditor(() => current, dispatch), alloc, self: "julian", onRefusal, knownSeats });
+  composers.push(composer); composer.setThread(at(thread));
+  return { composer, thread, dispatch, onRefusal };
+};
+
+test("failed people lookup preserves the draft; Send retries and still refuses a known ungranted name", async () => {
+  const knownSeats = vi.fn(async () => [{ seat: "cc/quiet", purpose: "review" }]);
+  knownSeats.mockRejectedValueOnce(new Error("offline"));
+  const { composer, dispatch, onRefusal } = withPeopleLookup(knownSeats);
+  composer.insertText("Please ask @cc/quiet"); await flush();
+  expect(host.querySelector(".zoom-mention-menu")?.textContent).toContain("Couldn’t load people");
+  knownSeats.mockRejectedValueOnce(new Error("offline"));
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click(); await flush();
+  expect(dispatch).not.toHaveBeenCalled(); expect(shownText()).toBe("Please ask @cc/quiet");
+  expect(host.querySelector<HTMLElement>(".zoom-composer-refusal")!.hidden).toBe(false);
+  expect(host.querySelector<HTMLElement>(".zoom-mention-menu")!.hidden).toBe(true);
+  expect(onRefusal).toHaveBeenLastCalledWith("Couldn’t load people. Your reply hasn’t been sent. Try Send again.");
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click(); await flush();
+  expect(dispatch).not.toHaveBeenCalled(); expect(onRefusal.mock.lastCall?.[0]).toContain("holds no grant");
+  expect(knownSeats).toHaveBeenCalledTimes(3);
+});
+
+test.each(["Email me at julian@example.com", "@nik "])("people lookup failure does not block already linkable text: %s", async text => {
+  const { composer, dispatch } = withPeopleLookup(async () => { throw new Error("offline"); });
+  composer.setPresent([], [], ["nik"]); composer.insertText(text); await flush();
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click(); await flush();
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
+test("a late people lookup cannot reopen a dismissed menu", async () => {
+  let finish!: (seats: []) => void;
+  const { composer } = withPeopleLookup(() => new Promise(resolve => { finish = resolve; }));
+  composer.setPresent(["nik"], []); composer.insertText("@n");
+  fieldIn().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  finish([]); await flush();
+  expect(host.querySelector<HTMLElement>(".zoom-mention-menu")!.hidden).toBe(true);
+});
+
+
+test("Send waits for the in-flight people read, and preserves intentional unknown prose after recovery", async () => {
+  let finish!: (seats: []) => void;
+  const knownSeats = vi.fn(() => new Promise<[]>(resolve => { finish = resolve; }));
+  const { composer, dispatch } = withPeopleLookup(knownSeats);
+  composer.insertText("Ask @nobody");
+  expect(host.querySelector(".zoom-mention-menu")?.textContent).toContain("Loading people");
+  host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
+  expect(knownSeats).toHaveBeenCalledTimes(1); expect(dispatch).not.toHaveBeenCalled();
+  finish([]); await flush();
+  expect(dispatch).toHaveBeenCalledTimes(1); expect(shownText()).toBe("");
+});
+
+test("changing a draft during people lookup does not send the changed draft", async () => {
+  let finish!: (seats: []) => void;
+  const { composer, dispatch } = withPeopleLookup(() => new Promise(resolve => { finish = resolve; }));
+  composer.insertText("Ask @nobody"); host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.click();
+  composer.insertText(" later"); finish([]); await flush();
+  expect(dispatch).not.toHaveBeenCalled(); expect(shownText()).toBe("Ask @nobody later");
+  expect(host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.disabled).toBe(false);
 });

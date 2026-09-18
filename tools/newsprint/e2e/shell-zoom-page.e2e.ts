@@ -2779,7 +2779,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
 const staffTool = async (session: Session, name: string, args: Record<string, string>) => {
   const response = await fetch(`${session.origin}/.well-known/zettel/mcp`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { record: "r", ...args } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { ...(name === "zettel_introduce" ? {} : { record: "r" }), ...args } } }),
   });
   const body = await response.json() as { result?: { isError?: boolean; content: { text: string }[] }; error?: { message: string } };
   expect(response.ok, JSON.stringify(body)).toBe(true);
@@ -3448,12 +3448,13 @@ test("mention options are unobscured near the passage header", async ({ page }, 
     const menu = page.getByRole("listbox", { name: "Mention a seat" });
     await expect(menu).toBeVisible();
     await page.screenshot({ path: info.outputPath("mention-menu.png") });
+    await expect(menu.getByRole("option")).toHaveCount(4); // three people and Hire
     // The aperture is opaque but inert, so ordinary hit testing looks through the visual obstruction.
     await page.locator("#editor").evaluate(el => { (el as HTMLElement).inert = false; (el as HTMLElement).style.pointerEvents = "auto"; });
     expect(await menu.getByRole("option").evaluateAll(rows => rows.map(row => {
       const r = row.getBoundingClientRect();
       return [r.top + 2, r.top + r.height / 2, r.bottom - 2].every(y => row.contains(document.elementFromPoint(r.x + r.width / 2, y)));
-    }))).toEqual([true, true, true]);
+    }))).toEqual([true, true, true, true]);
   } finally { await session.stop(); }
 });
 
@@ -3703,7 +3704,7 @@ test("mention picker stays compact in a zoomed thread with long staff descriptio
     await page.locator(".zoom-composer-input").click();
     await page.keyboard.type("@");
     const menu = page.getByRole("listbox", { name: "Mention a seat" });
-    await expect(menu.getByRole("option")).toHaveCount(8);
+    await expect(menu.getByRole("option")).toHaveCount(9); // eight grants and Hire
     const bounds = await menu.boundingBox();
     expect(bounds!.height).toBeLessThanOrEqual(460 * 0.4 + 1);
     expect(bounds!.y).toBeGreaterThanOrEqual(8);
@@ -4001,5 +4002,65 @@ test("below-fold replies offer a quiet catch-up door without moving the reading 
     expect(txnNames(session.rec)).toEqual(beforeVisit);
     await settled(page); await page.screenshot({ path: info.outputPath("conversation-caught-up.png") });
     quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+
+test("mention picker dismisses through keyup and keeps its action labels readable", async ({ page }, info) => {
+  const session = await startSession({ prefix: "mention-dismissal-", seat: "agent" });
+  try {
+    append(session, "A passage to discuss.");
+    const thread = comment(session, handleFor(session, "A passage to discuss."), "Who can review this?");
+    replyAs(session, "nik", thread, "I can review it.");
+    await zoomReady(page, session);
+    await page.evaluate(t => { location.hash = `c/${t}`; }, thread);
+    const field = page.locator(".zoom-composer-input");
+    await expect(field).toBeVisible(); await settled(page);
+    await field.click(); await page.keyboard.type("@n");
+    const menu = page.locator(".zoom-mention-menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.locator("[data-hire]")).toBeVisible();
+    await expect(menu).toHaveCSS("opacity", "1");
+    const name = menu.locator("[data-hire] .zoom-mention-name");
+    expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(field).toHaveAttribute("role", "textbox");
+    const active = await field.getAttribute("aria-activedescendant");
+    await expect(menu.locator('[aria-selected="true"]')).toHaveAttribute("id", active!);
+    await page.screenshot({ path: info.outputPath("mention-picker.png") });
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden(); await expect(field).toBeFocused(); await expect(field).toHaveText("@n");
+    await page.keyboard.type("i"); await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.press("Backspace");
+    await page.keyboard.type("@cc/stranger");
+    await expect(menu).toContainText("Check the name");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden(); await expect(field).toBeFocused();
+    await page.keyboard.press("Escape"); await expect(field).not.toBeFocused();
+  } finally { await session.stop(); }
+});
+
+test("failed mention lookup keeps the reply until Send retries successfully", async ({ page }, info) => {
+  const session = await startSession({ prefix: "mention-lookup-", seat: "agent" });
+  try {
+    append(session, "A passage to discuss.");
+    const thread = comment(session, handleFor(session, "A passage to discuss."), "Who can review this?");
+    await page.route("**/.well-known/zettel/staff", route => route.fulfill({ status: 503, body: "Unavailable" }));
+    await zoomReady(page, session);
+    await page.evaluate(t => { location.hash = `c/${t}`; }, thread);
+    const field = page.locator(".zoom-composer-input");
+    await expect(field).toBeVisible(); await settled(page);
+    await field.click(); await page.keyboard.type("Please ask @cc/quiet");
+    await expect(page.locator(".zoom-mention-menu")).toContainText("Couldn’t load people");
+    const before = txnNames(session.rec);
+    await page.locator(".zoom-composer-send").click();
+    await expect(page.getByText("Couldn’t load people. Your reply hasn’t been sent. Try Send again.", { exact: true })).toBeVisible();
+    await expect(field).toHaveText("Please ask @cc/quiet"); expect(txnNames(session.rec)).toEqual(before);
+    await expect(page.locator(".zoom-mention-menu")).toBeHidden(); await settled(page);
+    await page.screenshot({ path: info.outputPath("mention-lookup-failed.png") });
+    await page.unroute("**/.well-known/zettel/staff");
+    // A successful read confirms this unknown name is intentional prose; it can now send.
+    await page.locator(".zoom-composer-send").click();
+    await expect(field).toHaveText("");
+    await expect(page.getByText("Please ask @cc/quiet", { exact: true })).toBeVisible();
   } finally { await session.stop(); }
 });

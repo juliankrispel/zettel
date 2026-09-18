@@ -72,3 +72,10 @@ test("menuPlacement picks the side with more room when neither fits", () => {
   expect(menuPlacement(100, 120, 500, 600)).toBe("below");
   expect(menuPlacement(550, 570, 500, 600)).toBe("above");
 });
+
+
+test("equally relevant mentions keep present people first", () => {
+  const seats = mentionableFrom(["z/live"], [], ["a/away"], "julian");
+  expect(matchingMentionSeats(seats, "").map(row => row.seat)).toEqual(["z/live", "a/away"]);
+  expect(matchingMentionSeats(seats, "a").map(row => row.seat)).toEqual(["a/away"]);
+});

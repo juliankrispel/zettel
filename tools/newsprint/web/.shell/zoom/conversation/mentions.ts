@@ -85,18 +85,26 @@ export interface MentionMenuOptions {
    * write text the model never saw. `grant` is true when the row picked was a "grant and mention"
    * offer (row 139): the composer keeps that name as text and grants on Send.
    */
+  readonly lookup?: () => "loading" | "failed" | null;
   readonly canHire?: (name: string) => boolean;
   readonly hire?: (at: number, name: string) => void;
   readonly pick: (at: number, seat: string, grant: boolean) => void;
 }
 
 /** The line shown for a namespaced name nobody on this host has met (row 139). */
-export const strangerLine = (name: string): string => `${name} has not met this host — it introduces itself first`;
+export const strangerLine = (name: string): string => `No agent named @${name}. Check the name, or ask the agent to introduce itself in Colophon.`;
 
 export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   const doc = opts.anchor.ownerDocument;
   const list = doc.createElement("div");
   list.className = "zoom-mention-menu";
+  list.id = `mention-menu-${crypto.randomUUID()}`;
+  // Keep the rich reply a multiline textbox; its active descendant is in the controlled listbox.
+  opts.field.setAttribute("role", "textbox");
+  opts.field.setAttribute("aria-multiline", "true");
+  opts.field.setAttribute("aria-autocomplete", "list");
+  opts.field.setAttribute("aria-haspopup", "listbox");
+  opts.field.setAttribute("aria-controls", list.id);
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Mention a seat");
   list.hidden = true; list.inert = true;
@@ -105,8 +113,12 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   let matches: readonly (MentionableSeat & { hire?: boolean })[] = [];
   let active = 0;
   let at = -1;
+  let dismissedHead: string | null = null;
 
-  const close = (): void => {
+  const close = (dismiss = true): void => {
+    dismissedHead = dismiss ? headBeforeCaret(opts.field) : null;
+    opts.field.removeAttribute("aria-activedescendant");
+    opts.field.removeAttribute("aria-describedby");
     if (list.hidden) return;
     // Keep the last paint for the exit fade; inert prevents choosing a dismissed option.
     list.hidden = true; list.inert = true;
@@ -147,27 +159,36 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   doc.defaultView?.addEventListener("resize", position);
   doc.addEventListener("scroll", onScroll, true);
 
-  /** The one non-selectable row: a namespaced name the host has never met. */
-  const paintStranger = (name: string): void => {
+  /** Loading, failure, and unknown-name states are descriptions, not selectable people. */
+  const paintNotice = (message: string): void => {
     const line = doc.createElement("div");
     line.className = "zoom-mention-stranger";
-    line.setAttribute("role", "note");
-    line.textContent = strangerLine(name);
+    line.textContent = message;
+    list.setAttribute("role", "status");
+    list.removeAttribute("aria-label");
+    opts.field.setAttribute("aria-describedby", list.id);
+    opts.field.removeAttribute("aria-activedescendant");
     list.replaceChildren(line);
     list.hidden = false; list.inert = false;
     position();
   };
 
   const paint = (): void => {
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Mention a seat");
+    opts.field.removeAttribute("aria-describedby");
     list.replaceChildren(...matches.map((entry, index) => {
       const row = doc.createElement("button");
       row.type = "button";
+      row.tabIndex = -1;
+      row.id = `${list.id}-${entry.hire ? "hire" : "seat"}-${encodeURIComponent(entry.seat)}`;
       row.className = "zoom-mention-row";
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(index === active));
       if (index === active) row.dataset["active"] = "";
       const disc = row.appendChild(doc.createElement("span"));
       disc.className = "zoom-mention-disc";
+      disc.setAttribute("aria-hidden", "true");
       disc.textContent = initialOf(entry.seat);
       // PRESENT IS A FACT, NOT A STYLE. `mentionableFrom` sorts connected seats first and reports
       // which they are; saying so is what makes "this one is here right now" readable rather than
@@ -194,18 +215,20 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
         name.textContent = `@${entry.seat}`; // the whole seat: `@cc` for `cc/perf` read as stripped
       }
       name.title = entry.seat;
-      // `mousedown`, NOT `click`. A click fires after the field has already lost focus to this
-      // button, and the caret -- which `pick` needs to splice against -- is gone by then.
+      // Pick on mousedown before the caret moves. A synthetic click also lets assistive
+      // technology activate the option; close() makes a subsequent pointer click a no-op.
       row.addEventListener("mousedown", (event) => {
         event.preventDefault();
         choose(index);
       });
+      row.addEventListener("click", () => choose(index));
       return row;
     }));
     list.hidden = false; list.inert = false;
     position();
     // Scroll only the list, never the conversation or its sticky composer.
     const selected = list.children[active] as HTMLElement | undefined;
+    if (selected) opts.field.setAttribute("aria-activedescendant", selected.id);
     if (selected !== undefined) {
       const row = selected.getBoundingClientRect();
       const bounds = list.getBoundingClientRect();
@@ -216,16 +239,19 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
 
   const refresh = (): boolean => {
     const head = headBeforeCaret(opts.field);
+    if (head !== null && head === dismissedHead) return false;
+    dismissedHead = null;
     const query = head === null ? null : mentionQueryIn(head);
     if (query === null) {
-      close();
+      close(false);
       return false;
     }
     // GRANT OFFERS COME LAST, whatever the ranking says: the vocabulary's own rows are the seats
     // that are already here, and the last row is the one act that changes the record.
     const ranked = matchingMentionSeats(opts.seats(), query.query);
     const next: (MentionableSeat & { hire?: boolean })[] = [...ranked.filter((entry) => entry.grant === undefined), ...ranked.filter((entry) => entry.grant !== undefined)];
-    if (opts.hire && (opts.canHire?.(query.query) ?? true) && (query.query === "" || /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u.test(query.query))
+    const lookup = opts.lookup?.();
+    if (!lookup && opts.hire && (opts.canHire?.(query.query) ?? true) && (query.query === "" || /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u.test(query.query))
       && !opts.seats().some(entry => entry.seat === query.query || entry.seat.split("/")[0] === query.query)) {
       next.push({ seat: query.query, present: false, hire: true });
     }
@@ -233,13 +259,14 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       // A NAMESPACED name nobody has met gets the stranger line (row 139): nothing to pick, and
       // nothing is granted -- the seat introduces itself first. A bare name is a person, never a
       // stranger. Without a hire door, an unknown bare name closes the menu.
-      if (query.query.includes("/")) {
+      if (lookup || query.query.includes("/")) {
         matches = [];
         at = query.at;
-        paintStranger(query.query);
+        paintNotice(lookup === "loading" ? "Loading people…" : lookup === "failed"
+          ? "Couldn’t load people. Send will try again." : strangerLine(query.query));
         return true;
       }
-      close();
+      close(false);
       return false;
     }
     // The active row survives a keystroke that narrows the list, unless it narrowed past it.
@@ -253,7 +280,13 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
   };
 
   const handleKey = (event: KeyboardEvent): boolean => {
-    if (list.hidden || matches.length === 0) return false;
+    if (event.isComposing || list.hidden) return false;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return true;
+    }
+    if (matches.length === 0) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       active = (active + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
@@ -269,16 +302,6 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       choose(active);
       return true;
     }
-    if (event.key === "Escape") {
-      // CONSUMED, AND THIS IS THE FIFTH ESCAPE PARTY'S ONE NEW CLAUSE -- not a sixth party. The
-      // menu is a child of the composer and Escape reaches it through the composer's own single
-      // listener (composer.ts's `onKeyDown`), which asks this first. An open menu is the innermost
-      // dismissible thing on the page, so it dies first and the field keeps both its focus and its
-      // draft; a second Escape then blurs, exactly as before this menu existed.
-      event.preventDefault();
-      close();
-      return true;
-    }
     return false;
   };
 
@@ -292,6 +315,8 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       doc.defaultView?.removeEventListener("resize", position);
       doc.removeEventListener("scroll", onScroll, true);
       list.remove();
+      for (const attribute of ["role", "aria-multiline", "aria-autocomplete", "aria-haspopup", "aria-controls"])
+        opts.field.removeAttribute(attribute);
     },
   };
 };
