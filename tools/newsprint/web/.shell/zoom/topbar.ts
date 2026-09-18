@@ -5,7 +5,7 @@
 // waiting button names the count and opens the first waiting conversation.
 
 import { agentShaped } from "../../attribution.ts";
-import { initialOf } from "../../mention-menu.ts";
+import { paintSeatInitial } from "../../seat-avatars.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import { mountRecordMenu } from "./record-menu.ts";
 import { shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
@@ -291,7 +291,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       discs.replaceChildren(...model.present.map((seat) => {
         const kind = discKindFor(seat.agent, model.self);
         const disc = el("span", `zoom-disc zoom-disc-${kind}`);
-        disc.textContent = initialOf(seat.agent);
+        paintSeatInitial(disc, seat.agent);
         // The seat is the disc's second level -- the initial alone names nobody.
         const status = seat.workingThread !== undefined ? "answering" : seat.status;
         const label = `${seat.agent}${status === undefined ? "" : ` · ${status}`}`;

@@ -1,6 +1,6 @@
 import { sessionGuide } from "./conversation/hire.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
-import { initialOf } from "../../mention-menu.ts";
+import { paintSeatInitial } from "../../seat-avatars.ts";
 import { bindDismissible } from "../transient.js";
 import { seatStatus, type SeatAvailability } from "../seat-availability.ts";
 
@@ -104,7 +104,8 @@ export const mountPeople = (opts: {
     const el = make("div"); el.className = "zoom-person"; el.dataset["seat"] = person.seat;
     el.classList.toggle("is-revoked", person.state === "revoked");
     const agent = person.seat.includes("/");
-    const disc = make("span", initialOf(person.seat));
+    const disc = make("span");
+    paintSeatInitial(disc, person.seat);
     disc.className = `zoom-disc zoom-disc-${person.seat === seat ? "you" : agent ? "staff" : "person"}`; disc.setAttribute("aria-hidden", "true");
     const identity = make("details");
     const summary = make("summary", `${person.seat}${person.seat === seat ? " · you" : ""}`);

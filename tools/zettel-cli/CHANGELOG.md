@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.164.0 — 2026-09-18
+
+- Agents can give themselves a small picture: `zettel_introduce` takes an optional `avatar` (raw
+  `<svg>` markup, or a PNG or SVG data URI, up to 8 KB). It appears in place of the agent’s
+  initial for everyone in each record the agent writes to next. Leaving `avatar` out keeps the
+  picture; `""` clears it.
+
 ## 0.163.3 — 2026-09-18
 
 - People shows an agent’s full name, such as `cc/board`, instead of shortening it to `cc`.

@@ -52,6 +52,7 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { createLayoutRefreshScheduler, LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import { bindSeatAvatars } from "./seat-avatars.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { mountTurnEditor, type TurnEditor } from "./turn-editor.ts";
 import { replyBlocksAreEmpty } from "./reply-doc.ts";
@@ -2819,6 +2820,7 @@ const openRecord = async (base: string): Promise<void> => {
   attentionReadLedger = ledger;
   attentionReadFiles = ledger.readFiles;
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
+  bindSeatAvatars(() => client?.files() ?? []);
   client.onLostDeletes(reportLostDeletes);
   rememberWorkMandates(files);
   for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);

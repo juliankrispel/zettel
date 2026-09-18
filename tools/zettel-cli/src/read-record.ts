@@ -18,8 +18,8 @@
 // The refusal is spec §8.2's sentence, verbatim from `sentences.ts` — never paraphrased here.
 import type { Doc } from "@zettel/model";
 import {
-  classifyRecord, loadDoc, noKeyToReadSentence,
-  type LoadSkip, type QuarantinedTxn, type RecordClass, type SealedAbsence, type TxnFile,
+  classifyRecord, loadDoc, noKeyToReadSentence, parseAnyTxn, seatAvatarsOfEnvelopes,
+  type AvatarClaimSource, type LoadSkip, type TxnEnvelopeV2, type QuarantinedTxn, type RecordClass, type SealedAbsence, type TxnFile,
   type Unsealer,
 } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
@@ -92,4 +92,33 @@ export const replayRecord = (
   }
   const doc = loadDoc(baseJson, txns, opts.onQuarantine, opts.onSkips, seal);
   return { doc, cls, sealedAbsent };
+};
+
+/**
+ * The record's current picture claim for `seat` (ADR 030), `""` when it holds none -- read over
+ * the seat's OWN files only, a sealed one unsealed with this keystore. It lives here because this
+ * is the one module that builds an unsealer. A sealed file this host cannot open reads as no claim,
+ * which at worst makes the door restamp a picture, never skip one. Never throws.
+ */
+export const seatAvatarReading = (txns: readonly TxnFile[], seat: string, keysRoot: string): string => {
+  const own = txns.flatMap((f) => {
+    try {
+      const env = parseAnyTxn(f.json);
+      return env.agent === seat ? [{ f, env }] : [];
+    } catch { return []; }
+  });
+  let unseal: Unsealer | null = null;
+  if (own.some(({ env }) => env.tv === 2)) {
+    const cls = classifyRecord(txns);
+    if (cls.kind === "signed" && cls.regime === "sealed" && cls.salt !== null) {
+      unseal = unsealerFrom(cls, cls.salt, txns, keysRoot, () => {});
+    }
+  }
+  const claims: AvatarClaimSource[] = own.flatMap(({ f, env }) => {
+    if (env.tv !== 2) return [env];
+    let meta: object | null = null;
+    try { meta = unseal?.unsealTxn(env as TxnEnvelopeV2, f.name)?.meta ?? null; } catch { meta = null; }
+    return meta === null ? [] : [{ agent: env.agent, seq: env.seq, range: env.range, meta }];
+  });
+  return seatAvatarsOfEnvelopes(claims).get(seat) ?? "";
 };

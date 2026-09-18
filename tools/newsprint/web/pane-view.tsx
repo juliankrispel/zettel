@@ -3,7 +3,7 @@ import { agentColor, blocksToHtml, foldBranches, questionCardOf, type Branch, ty
 import { Fragment } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
-import { initialOf } from "./mention-menu.ts";
+import { SeatInitial } from "./seat-initial.tsx";
 import { ReactionRow } from "./reactions-view.tsx";
 import { ORPHAN_SENTENCE, summariseThread, type ThreadView } from "./threads.ts";
 import type { RenderPaneOpts } from "./pane.ts";
@@ -108,7 +108,7 @@ const ThreadWorkers = ({ work, onAction }: {
         aria-label={`${work.action} ${seat}`}
         tooltip={label}
         onClick={() => onAction?.(seat)}
-      >{initialOf(seat)}</Button>;
+      ><SeatInitial seat={seat} /></Button>;
     })}
   </>;
 };

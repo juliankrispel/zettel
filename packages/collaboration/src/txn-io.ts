@@ -33,6 +33,9 @@ export interface TxnMeta extends TxMeta {
   // the only place this repo may mint a fresh envelope. A field that is structurally impossible
   // to omit at birth, and only tolerantly optional on read, is the whole point of Task 6b.
   readonly door?: string;
+  /** The writing seat's picture claim (ADR 030, avatar.ts): a png/svg data uri, or "" for none.
+   *  Optional forever -- only the transaction that sets or changes a picture carries it. */
+  readonly avatar?: string;
 }
 
 export interface TxnEnvelope {

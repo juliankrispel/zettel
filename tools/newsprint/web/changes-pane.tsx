@@ -36,7 +36,7 @@ import { Fragment, render } from "preact";
 import { activityNoun } from "./activity.ts";
 import { formatClaimedTime } from "./attribution.ts";
 import { inkSegments, sectionCounts, type ActBlock, type ActGroup, type ActInk, type ChangeAct } from "./changes.ts";
-import { initialOf } from "./mention-menu.ts";
+import { SeatInitial } from "./seat-initial.tsx";
 
 export interface ChangesPaneState {
   /** The rows, newest first, already run together by `groupActs`. */
@@ -87,7 +87,7 @@ const clip = (text: string, max: number): string =>
 
 const SeatChip = ({ seat }: { readonly seat: string }) => (
   <span className="changes-seat-chip" style={{ "--agent-color": agentColor(seat) }} aria-hidden="true">
-    {initialOf(seat)}
+    <SeatInitial seat={seat} />
   </span>
 );
 

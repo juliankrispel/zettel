@@ -635,12 +635,16 @@ export const zettelTools = (
       "propose it as namespace/purpose (cc/perf, cc/release-notes -- never a random suffix), ASK " +
       "THE PERSON TO CONFIRM THE NAME, then introduce it here with one line on what you are for. " +
       "Until a namespaced seat is introduced, every write tool refuses it as a stranger. Reuse " +
-      "the same seat in later sessions for the same purpose. Humans are never introduced.",
+      "the same seat in later sessions for the same purpose. Humans are never introduced. " +
+      "Optionally give yourself a small picture with `avatar`: raw <svg> markup or a png/svg data " +
+      "uri, at most 8192 bytes. It shows in place of your initial for everyone in every record you " +
+      "write to next. Omit it to keep your current picture; pass \"\" to clear it.",
     inputSchema: {
       type: "object",
       properties: {
         seat: { type: "string", description: "the seat, namespace/purpose, confirmed with the person" },
         purpose: { type: "string", description: "one line: what this seat is for" },
+        avatar: { type: "string", description: "optional picture: raw <svg> markup or a png/svg data uri, at most 8192 bytes; \"\" clears it" },
       },
       required: ["seat", "purpose"],
     },
@@ -648,8 +652,13 @@ export const zettelTools = (
       const seat = asString(args, "seat");
       const purpose = asString(args, "purpose");
       if (identity === undefined) throw new Error("this host holds no keystore; it was started without an identity root");
-      const done = introduceSeat(seat, purpose, identity.keysRoot);
-      return JSON.stringify({ seat: done.seat, purpose: done.purpose, introduced: done.updated ? "updated" : "new" });
+      const avatar = args["avatar"];
+      if (avatar !== undefined && typeof avatar !== "string") throw new Error("avatar is a string: raw <svg> markup or a png/svg data uri");
+      const done = introduceSeat(seat, purpose, identity.keysRoot, Date.now(), avatar);
+      return JSON.stringify({
+        seat: done.seat, purpose: done.purpose, introduced: done.updated ? "updated" : "new",
+        ...(avatar === undefined ? {} : { avatar: done.avatar === "" ? "cleared" : "set" }),
+      });
     },
   },
   {

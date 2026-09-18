@@ -33,6 +33,7 @@ import { installThemeControl } from "../theme.ts";
 import { rememberLastRecord } from "../last-record.ts";
 import { displayTitle, shellNameFromPath, shellPathFor, type IndexAnswer, type ShelfMount } from "./shelf.ts";
 import { mountShellLinks, type ShellLinks } from "./links.ts";
+import { bindSeatAvatars } from "../seat-avatars.ts";
 
 export interface ShellEventSource {
   addEventListener(type: string, listener: EventListener): void;
@@ -428,6 +429,7 @@ export const bootShell = async (
     activeRecordBase = recordBase;
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
+    bindSeatAvatars(() => client.files());
     // Who holds the stamps this seat's deletes lost against, until one of them writes again.
     const lostHolders = new Set<string>();
     client.onLostDeletes((lost) => {
