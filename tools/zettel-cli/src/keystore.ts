@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
-import { mintBoxKeypair, mintKeypair } from "@zettel/collaboration";
+import { mintBoxKeypair, mintKeypair, normalizeAvatar } from "@zettel/collaboration";
 
 // THE PER-SEAT KEYSTORE (spec §5). One Ed25519 keypair per seat, minted on first use, living
 // outside any record — keys never leave the host and never touch a Doc. `defaultKeysRoot`
@@ -148,6 +148,10 @@ export interface Introduction {
   readonly seat: string;
   readonly purpose: string;
   readonly introducedAt: number;
+  /** The seat's picture (ADR 030): a png/svg data uri, or `""` for a cleared one. Absent when the
+   *  seat never gave one here -- and then the door never stamps, so a picture another host set in
+   *  some record is left standing. */
+  readonly avatar?: string;
 }
 
 const INTRODUCTION_SUFFIX = ".introduction.json";
@@ -158,19 +162,24 @@ export const humanSeatIntroductionRefusal = (seat: string): string =>
 
 export const introduceSeat = (
   seat: string, purpose: string, keysRoot: string, now: number = Date.now(),
+  /** Omitted: keep whatever picture the seat already gave. `""`: clear it. */
+  avatar?: string,
 ): Introduction & { readonly path: string; readonly updated: boolean } => {
   if (!seat.includes("/")) throw new Error(humanSeatIntroductionRefusal(seat));
   const line = purpose.trim();
   if (line === "" || /[\r\n]/.test(purpose)) {
     throw new Error("purpose is one line saying what this seat is for, e.g. \"reviews release notes\" -- not empty, not several lines");
   }
+  // Validated before `keyFor` mints anything: a refused picture writes nothing, the key included.
+  const picture = avatar === undefined ? undefined : normalizeAvatar(avatar);
   // `keyFor` carries the containment check and runs it BEFORE touching disk, so a climbing seat
   // is refused here with nothing written -- and the sidecar path below inherits that check the
   // same way `boxPathFor` does, by deriving from a `path` that has already passed it.
   const key = keyFor(seat, keysRoot);
   const path = introductionPathFor(key.path);
   const updated = existsSync(path);
-  const introduction: Introduction = { seat, purpose: line, introducedAt: now };
+  const kept = picture === undefined ? introductionOf(seat, keysRoot)?.avatar : picture;
+  const introduction: Introduction = { seat, purpose: line, introducedAt: now, ...(kept === undefined ? {} : { avatar: kept }) };
   writeFileSync(path, JSON.stringify(introduction), { mode: 0o600 });
   return { ...introduction, path, updated };
 };
@@ -182,7 +191,7 @@ export const introductionOf = (seat: string, keysRoot: string): Introduction | n
   if (!existsSync(path)) return null;
   const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<Introduction>;
   if (typeof parsed.seat !== "string" || typeof parsed.purpose !== "string" || typeof parsed.introducedAt !== "number") return null;
-  return { seat: parsed.seat, purpose: parsed.purpose, introducedAt: parsed.introducedAt };
+  return { seat: parsed.seat, purpose: parsed.purpose, introducedAt: parsed.introducedAt, ...(typeof parsed.avatar === "string" ? { avatar: parsed.avatar } : {}) };
 };
 
 /** Every introduced seat this keystore holds, sorted by seat. An absent keystore holds none. */
@@ -197,7 +206,7 @@ export const listIntroductions = (keysRoot: string): readonly Introduction[] => 
         try {
           const parsed = JSON.parse(readFileSync(full, "utf8")) as Partial<Introduction>;
           if (typeof parsed.seat === "string" && typeof parsed.purpose === "string" && typeof parsed.introducedAt === "number") {
-            out.push({ seat: parsed.seat, purpose: parsed.purpose, introducedAt: parsed.introducedAt });
+            out.push({ seat: parsed.seat, purpose: parsed.purpose, introducedAt: parsed.introducedAt, ...(typeof parsed.avatar === "string" ? { avatar: parsed.avatar } : {}) });
           }
         } catch { /* a corrupt sidecar names nobody; the key beside it still does */ }
       }

@@ -12,3 +12,4 @@ export * from "./sync-manifest.ts";
 export * from "./seal.ts";
 export * from "./sentences.ts";
 export * from "./epochs.ts";
+export * from "./avatar.ts";

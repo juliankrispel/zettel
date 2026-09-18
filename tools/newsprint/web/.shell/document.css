@@ -782,3 +782,16 @@
 .zoom-find :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 
 ::highlight(page-find) { background-color: rgb(205 164 72 / 40%); color: inherit; }
+
+/* A SEAT'S PICTURE (ADR 030) fills the round mark its initial used to stand in. The mark keeps its
+   square, colour ring and status decorations; only the letter is replaced. A wrapper span around
+   the picture steps out of the layout so the picture is the mark's own grid/flex item. */
+.seat-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--radius-pill, 999px);
+}
+:is(span, button):has(> .seat-avatar:only-child):not([class]) { display: contents; }
+[data-avatar] { overflow: hidden; }

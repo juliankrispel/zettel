@@ -3,7 +3,7 @@ import { agentColor } from "@zettel/marginalia";
 import { Bot } from "lucide-preact";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { initialOf } from "./mention-menu.ts";
+import { SeatInitial } from "./seat-initial.tsx";
 import { Button, Tooltip } from "./ui.tsx";
 
 export interface RecordToolsOptions {
@@ -176,7 +176,7 @@ const PresenceContents = ({ seats, now, onSelectThread }: PresenceProps) => (
               onClick={() => onSelectThread?.(seat.workingThread!)}
             >
               <span className="record-seat-avatar is-working" style={{ "--agent-color": color }}>
-                <span>{initialOf(seat.agent)}</span>
+                <span><SeatInitial seat={seat.agent} /></span>
                 <WorkingMarker />
               </span>
             </Button>
@@ -191,7 +191,7 @@ const PresenceContents = ({ seats, now, onSelectThread }: PresenceProps) => (
             <Tooltip label={`${seat.agent} · ${formatPresenceSince(seat.since, now)}`}>
               {(tooltipProps) => (
                 <span {...tooltipProps}>
-                  {initialOf(seat.agent)}
+                  <SeatInitial seat={seat.agent} />
                 </span>
               )}
             </Tooltip>

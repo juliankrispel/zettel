@@ -43,7 +43,7 @@ import {
   type AttentionItem,
   type AttentionModel,
 } from "./attention.ts";
-import { initialOf } from "./mention-menu.ts";
+import { SeatInitial } from "./seat-initial.tsx";
 import { Button } from "./ui.tsx";
 
 export interface AttentionPanelState {
@@ -167,7 +167,7 @@ const SeatChip = ({ seat }: { readonly seat: string }) => {
   const color = agentColor(seat);
   return (
     <span className="attention-seat" style={{ "--agent-color": color }} aria-hidden="true">
-      {initialOf(seat)}
+      <SeatInitial seat={seat} />
     </span>
   );
 };

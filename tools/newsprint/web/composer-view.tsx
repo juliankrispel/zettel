@@ -1,7 +1,8 @@
 import { agentColor } from "@zettel/marginalia";
 import { MentionBrief, type MentionBriefOptions } from "./mention-brief.tsx";
 import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
-import { initialOf, type MentionableSeat } from "./mention-menu.ts";
+import type { MentionableSeat } from "./mention-menu.ts";
+import { SeatInitial } from "./seat-initial.tsx";
 
 export interface MentionToken {
   readonly token: string;
@@ -101,7 +102,7 @@ const MentionMenu = ({ snapshot, onPick }: {
         style={seat.present
           ? { "--agent-color": agentColor(seat.seat) } as Record<string, string>
           : undefined}
-      >{initialOf(seat.seat)}</span>
+      ><SeatInitial seat={seat.seat} /></span>
       <span className="name">{seat.seat}</span>
     </button>)}
   </div>;

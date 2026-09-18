@@ -14,8 +14,9 @@
 // composer view; this page renders no Preact of its own, and a menu is not a reason to start.
 
 import {
-  initialOf, matchingMentionSeats, menuPlacement, type MentionableSeat,
+  matchingMentionSeats, menuPlacement, type MentionableSeat,
 } from "../../../mention-menu.ts";
+import { paintSeatInitial } from "../../../seat-avatars.ts";
 
 /** The `@token` the caret is standing in the middle of. */
 export interface MentionQuery {
@@ -189,7 +190,7 @@ export const mountMentionMenu = (opts: MentionMenuOptions): MentionMenu => {
       const disc = row.appendChild(doc.createElement("span"));
       disc.className = "zoom-mention-disc";
       disc.setAttribute("aria-hidden", "true");
-      disc.textContent = initialOf(entry.seat);
+      paintSeatInitial(disc, entry.seat);
       // PRESENT IS A FACT, NOT A STYLE. `mentionableFrom` sorts connected seats first and reports
       // which they are; saying so is what makes "this one is here right now" readable rather than
       // an ordering the reader has to infer.

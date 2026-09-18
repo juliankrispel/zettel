@@ -2,12 +2,13 @@ import {
   classifyRecord, clearEnvelopeOf, decideForWriter, envelopeOf, epochsOf, foundingTxnFile,
   FOUNDER_EXEMPT_NOTE, healOwedRefusal, mintEpochKey, nextCounterFor, parseAnyTxn, rangeEnd,
   recordIdOf, revokeEvictionSentence, sealContent, sealedHalfOf, sealedUnderReceipt,
-  signSealedTxnFile, signTxnFile, txnToJson, wrapEpochKey,
+  signSealedTxnFile, signTxnFile, txnFromJson, txnToJson, wrapEpochKey,
   type EpochView, type Mint, type RecordClass, type Revoke, type TxnFile, type Wrap,
 } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { heldEpochsFor, membersOf } from "./epoch-keys.ts";
-import { hasKeyFor, keyFor, type SeatKey } from "./keystore.ts";
+import { seatAvatarReading } from "./read-record.ts";
+import { hasKeyFor, introductionOf, keyFor, type SeatKey } from "./keystore.ts";
 import { matchRunner, readRunnersChecked } from "./runners-config.ts";
 import { loadBinding } from "./sync-state.ts";
 
@@ -270,9 +271,27 @@ export const sealForWriter = (
 // `serve-verb.ts`'s real wiring passes it (via `mcp-tools.ts`'s `zettelTools`), so a seat that
 // redeemed an invite but has not yet been countersigned reads the honest pending sentence instead
 // of the generic "nobody granted you anything" one.
+// THE DOOR CARRIES THE SEAT'S PICTURE (ADR 030). A seat that introduced itself here with a picture
+// gets it stamped as `meta.avatar` on its next write into a record whose own reading for that seat
+// differs -- so a picture costs one stamp per record, plus one per change, and every later write
+// carries nothing. Stamped on the tv:0 carrier, BEFORE signing and sealing, so it is signed by the
+// seat's key in a signed record and rides inside the ciphertext in a sealed one. The record's
+// reading is taken over the seat's OWN files only, unsealed where they are sealed; a sealed file
+// this host cannot open reads as no claim, which at worst restamps (never skips) a picture.
+// A seat whose introduction holds no `avatar` key is never stamped: a picture some other host set
+// stays standing.
+export const withSeatAvatar = (file: TxnFile, seat: string, txns: readonly TxnFile[], keysRoot: string): TxnFile => {
+  const wanted = introductionOf(seat, keysRoot)?.avatar;
+  if (wanted === undefined) return file;
+  const env = txnFromJson(file.json);
+  if (env.agent !== seat) return file;
+  if (seatAvatarReading(txns, seat, keysRoot) === wanted) return file;
+  return { name: file.name, json: txnToJson({ ...env, meta: { ...env.meta, avatar: wanted } }) };
+};
+
 export const writeAtDoor = (
   dir: string,
-  file: TxnFile,
+  carrier: TxnFile,
   seat: string,
   txns: readonly TxnFile[],
   identity?: { readonly keysRoot: string },
@@ -281,6 +300,7 @@ export const writeAtDoor = (
    *  turn but not yet landed. Ignored on a clear or unsigned record, which mints nothing here. */
   reserved: readonly string[] = [],
 ): WriteReceipt => {
+  const file = identity === undefined ? carrier : withSeatAvatar(carrier, seat, txns, identity.keysRoot);
   const cls = classifyRecord(txns);
   if (cls.kind === "unsigned") {
     writeTxn(dir, file);
