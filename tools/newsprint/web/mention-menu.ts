@@ -12,17 +12,18 @@ export interface MentionableSeat {
 export const initialOf = (seat: string): string =>
   (seat.split("/").at(-1)?.[0] ?? seat[0] ?? "?").toUpperCase();
 
-// The @ menu lists seats on the butler roster, seats with a live working claim, and seats that
-// have written in the record — the same authors the send-time tokenizer already honours, so a
+// The @ menu lists roster, working, written and granted seats — the same set the send-time
+// tokenizer already honours, so a
 // seat is never mentionable-but-undiscoverable (an MCP-side collaborator holds no connection).
 export const mentionableFrom = (
   roster: readonly string[],
   working: readonly string[],
   authors: readonly string[],
   self: string,
+  granted: readonly string[] = [],
 ): readonly MentionableSeat[] => {
   const present = new Set(roster);
-  return [...new Set([...roster, ...working, ...authors])]
+  return mentionableSeats(authors, granted, roster, working)
     .filter((seat) => seat !== self)
     .map((seat) => ({ seat, present: present.has(seat) }))
     .sort((a, b) => Number(b.present) - Number(a.present) || a.seat.localeCompare(b.seat));
@@ -64,3 +65,4 @@ export const matchingMentionSeats = (
   .filter((entry): entry is { seat: MentionableSeat; rank: number } => entry.rank !== null)
   .sort((a, b) => a.rank - b.rank || Number(b.seat.present) - Number(a.seat.present) || a.seat.seat.localeCompare(b.seat.seat))
   .map((entry) => entry.seat);
+import { mentionableSeats } from "@zettel/marginalia";

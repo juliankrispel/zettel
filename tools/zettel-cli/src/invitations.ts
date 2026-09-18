@@ -83,17 +83,18 @@ export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; confi
     const row = ctx.resolveDir(args.record);
     if (!row) throw new Error("This record is not on the shelf.");
     const { txns } = readDir(row.dir), cls = classifyRecord(txns), id = recordIdOf(txns);
-    if (action === "people" && cls.kind === "unsigned") return { regime: "unsigned", canInvite: false, people: [] };
+    if (action === "people" && cls.kind === "unsigned") return { regime: "unsigned", canInvite: false, canGrant: false, people: [] };
     if (cls.kind !== "signed" || id === null) throw new Error("Invitations need a signed record.");
     const actor = person(args.seat);
-    const canInvite = actor === cls.founder && !cls.revoked.has(actor) && hasKeyFor(actor, opts.keysRoot)
+    const canGrant = !cls.revoked.has(actor) && hasKeyFor(actor, opts.keysRoot)
       && (cls.authorized.get(actor) ?? []).includes(keyFor(actor, opts.keysRoot).publicKey);
+    const canInvite = actor === cls.founder && canGrant;
     const binding = loadBinding(opts.syncRoot, id, ctx.list().map(r => r.dir), row.dir);
     const pending = binding ? pendingSeatsFor(txns, binding.pendingInvites) : [];
     const view = viewsOf(row.dir, opts.keysRoot);
     const title = (view ? titleOf(new Client(actor, view.baseJson, view.txns).doc) ?? row.name : row.name).replace(/\s+/gu, " ").slice(0, 250);
     if (action === "people") return {
-      title, regime: cls.regime, canInvite,
+      title, regime: cls.regime, founder: cls.founder, canInvite, canGrant,
       people: [...new Set([...cls.authorized.keys(), ...cls.revoked.keys(), ...pending])].map(seat => ({
         seat, state: cls.revoked.has(seat) ? "revoked" : pending.includes(seat) ? "invited" : "joined",
       })),

@@ -2,7 +2,7 @@ import { syncAssets } from "./sync-assets.ts";
 import { readRecord } from "./read-record.ts";
 import { createWaiters } from "./mcp-wait.ts";
 import { invitationDoor } from "./invitations.ts";
-import { viewsOf } from "./epoch-keys.ts";
+import { membersOf, viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -673,7 +673,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       const ctx = {
         recordId, record, file: name, thread,
         signed: cls.kind !== "unsigned",
-        granted: (seat: string): boolean => cls.kind === "signed" && (cls.authorized.get(seat)?.length ?? 0) > 0,
+        granted: (seat: string): boolean => cls.kind === "signed" && membersOf(cls).includes(seat),
         runners,
         listening: (seat: string) => waits.listening(dir, seat),
       };
@@ -1022,7 +1022,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       const meta = metadataOf(dir);
       if (!meta.signed) return view;
       const cls = classifyRecord(meta.txns);
-      return { ...view, granted: cls.kind === "signed" ? [...cls.authorized.keys()].sort() : [],
+      return { ...view, granted: cls.kind === "signed" ? membersOf(cls) : [],
         ...(cls.kind === "signed" ? { founder: cls.founder } : {}) };
     },
     // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s

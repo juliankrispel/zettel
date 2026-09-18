@@ -400,20 +400,21 @@ test("the mentionable set is written UNION granted UNION roster", () => {
   expect(seatsInDoc(d)).toContain("julian");
   expect(seatsInDoc(d)).not.toContain("archivist/claude");
 
-  const linkable = mentionableSeats(d, ["archivist/claude"]);
+  const linkable = mentionableSeats(seatsInDoc(d), ["archivist/claude"]);
   expect(linkable).toContain("archivist/claude");
   expect(linkable).toContain("julian");
 
   // A seat that is granted AND has written appears once, not twice — the union is a set.
-  expect(mentionableSeats(d, ["julian"]).filter((s) => s === "julian")).toHaveLength(1);
+  expect(mentionableSeats(seatsInDoc(d), ["julian"]).filter((s) => s === "julian")).toHaveLength(1);
   // Roster is a third source, and absent by default because no CLI door can see who is connected.
-  expect(mentionableSeats(d, [], ["nik"])).toContain("nik");
-  expect(mentionableSeats(d)).not.toContain("nik");
+  expect(mentionableSeats(seatsInDoc(d), [], ["nik"])).toContain("nik");
+  expect(mentionableSeats(seatsInDoc(d), [], [], ["cc/waiting"])).toContain("cc/waiting");
+  expect(mentionableSeats(seatsInDoc(d))).not.toContain("nik");
 });
 
 test("a granted seat's mention actually links, and so actually wakes it", () => {
   const { doc: d, alloc, handle } = seed();
-  const linkable = mentionableSeats(d, ["archivist/claude"]);
+  const linkable = mentionableSeats(seatsInDoc(d), ["archivist/claude"]);
   const paras = parseMentions([{ text: "@archivist/claude please look", spans: [] }], linkable);
   // The dispatcher's own question, asked of the transaction the door would write.
   expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["archivist/claude"]);
@@ -425,7 +426,7 @@ test("an unlinked mention of a KNOWN seat is found, and named", () => {
   expect(unlinkedMentions("@archivist/claude please look", ["archivist/claude"], [])).toEqual(["archivist/claude"]);
   expect(unlinkedMentions("@archivist/claude please look", ["archivist/claude"], ["archivist/claude"])).toEqual([]);
   expect(unlinkedMentionRefusal("reply/mcp", ["archivist/claude"]))
-    .toContain("archivist/claude is known in this record but the mention did not link");
+    .toContain("archivist/claude is granted here but was not linked");
 });
 
 test("ordinary prose is not a mention, and a longer name is not a shorter one", () => {
@@ -438,4 +439,3 @@ test("ordinary prose is not a mention, and a longer name is not a shorter one", 
   // And a seat is not reported merely because a longer seat containing it was.
   expect(unlinkedMentions("ask @nik/claude", ["nik", "nik/claude"], [])).toEqual(["nik/claude"]);
 });
-

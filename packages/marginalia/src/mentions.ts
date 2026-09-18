@@ -114,7 +114,8 @@ const editsFor = (text: string, byLength: readonly string[]): Edit[] => {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (ch !== "@" || !isBoundary(text[i - 1])) continue;
-    const seat = byLength.find((s) => text.startsWith(s, i + 1));
+    const seat = byLength.find((s) => text.startsWith(s, i + 1)
+      && !/[\p{L}\p{N}_/-]/u.test(text[i + 1 + s.length] ?? ""));
     if (seat === undefined) continue;
     edits.push({ from: i, to: i + 1 + seat.length, seat });
     i += seat.length; // the loop's own i++ steps past the last matched char
@@ -232,7 +233,7 @@ export const seatsInDoc = (doc: Doc): readonly string[] => {
 };
 
 /**
- * WHO A DOOR MAY LINK AN `@token` TO: written ∪ granted ∪ roster.
+ * WHO A DOOR MAY LINK AN `@token` TO: written ∪ granted ∪ roster ∪ waiting.
  *
  * ONE SET, ONE PLACE, because the cost of two was measured. Until 2026-09-13 the MCP doors linked
  * against `seatsInDoc` alone — WHO HAS WRITTEN HERE — while the zoom composer's `@` menu offered
@@ -246,14 +247,15 @@ export const seatsInDoc = (doc: Doc): readonly string[] => {
  * own statement that this seat may write here. A seat that may write is a seat you may address —
  * "allowed" and "present" are different questions, and mentioning is about the first.
  *
- * `roster` stays a parameter rather than an assumption: who is CONNECTED is the butler's knowledge
- * and no CLI door has it. Absent, the union is simply the two halves a door can actually see.
+ * The ephemeral roster and open waits stay parameters: the host and browser supply what each
+ * can see, while the record supplies written and granted seats.
  */
 export const mentionableSeats = (
-  doc: Doc,
+  written: Iterable<string>,
   granted: Iterable<string> = [],
   roster: Iterable<string> = [],
-): readonly string[] => [...new Set([...seatsInDoc(doc), ...granted, ...roster])];
+  waiting: Iterable<string> = [],
+): readonly string[] => [...new Set([...written, ...granted, ...roster, ...waiting])].sort();
 
 /**
  * A `@token` in this text naming a seat the door WOULD have linked, but did not.
@@ -272,23 +274,11 @@ export const unlinkedMentions = (
   markdown: string, linkable: Iterable<string>, linked: Iterable<string>,
 ): readonly string[] => {
   const already = new Set(linked);
-  const out: string[] = [];
-  // Longest first, so `@a/b` is never reported because `@a` also appears in it.
-  for (const seat of [...new Set(linkable)].sort((a, b) => b.length - a.length)) {
-    if (already.has(seat) || out.some((found) => found.startsWith(seat))) continue;
-    const at = markdown.indexOf(`@${seat}`);
-    if (at === -1) continue;
-    // A seat name must end where the token ends: `@nik` in `@nikolai` names nobody.
-    const after = markdown[at + seat.length + 1];
-    if (after !== undefined && /[\p{L}\p{N}_/-]/u.test(after)) continue;
-    out.push(seat);
-  }
-  return out;
+  return [...new Set(editsFor(markdown, [...new Set(linkable)].sort((a, b) => b.length - a.length))
+    .map((edit) => edit.seat).filter((seat) => !already.has(seat)))];
 };
 
 /** What a door says when it could not link a name it recognises. Named, never silent. */
 export const unlinkedMentionRefusal = (door: string, seats: readonly string[]): string =>
-  `zettel ${door.split("/")[0]!}: ${seats.join(", ")} ${seats.length === 1 ? "is" : "are"} known in this record `
-  + "but the mention did not link — the write was refused rather than landing as plain text, "
-  + "because an unlinked mention wakes nobody and says nothing.";
-
+  `zettel ${door.split("/")[0]!}: ${seats.join(", ")} ${seats.length === 1 ? "is" : "are"} granted here but ${seats.length === 1 ? "was" : "were"} not linked — `
+  + "write the @seat in zettel_comment or zettel_reply, or remove the @ if you mean prose. Nothing was written.";

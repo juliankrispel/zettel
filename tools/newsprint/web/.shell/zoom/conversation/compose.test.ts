@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text } from "@zettel/model";
-import { buildRecordThread, buildReplyRich, readThreads } from "@zettel/marginalia";
+import { buildRecordThread, buildReplyRich, parseMentions, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReplyBlock } from "@zettel/marginalia";
 import { replyBlocksToDoc } from "../../../reply-doc.ts";
@@ -169,6 +169,20 @@ test("linkableSeats is the union the doors use, so a typed @granted-seat links a
   const [block] = blocksFromDraft(draftOf({ text: "over to @cc/perf now", marks: [] }), linkableSeats(["julian"], ["cc/perf"]));
   expect(block!.text).toBe("over to  now");
   expect(block!.objects).toEqual([{ offset: 8, seat: "cc/perf" }]);
+});
+
+test("zoom send links connected and waiting seats from the same shared set as its menu", () => {
+  const seats = linkableSeats([], [], ["cc/connected"], ["cc/waiting"]);
+  const blocks = blocksFromDraft(draftOf({ text: "@cc/connected and @cc/waiting", marks: [] }), seats);
+  expect(blocks[0]!.objects).toEqual([{ offset: 0, seat: "cc/connected" }, { offset: 6, seat: "cc/waiting" }]);
+});
+
+test("zoom draft and MCP parser emit byte-identical mention objects for a granted seat", () => {
+  const source = "@archivist/claude please look at this.";
+  const seats = linkableSeats([], ["archivist/claude"]);
+  const zoom = blocksFromDraft(draftOf({ text: source, marks: [] }), seats);
+  const door = parseMentions([{ text: source, spans: [] }], seats);
+  expect(JSON.stringify(zoom[0]!.objects)).toBe(JSON.stringify(door[0]!.objects));
 });
 
 // ---- ROW 139: grant and mention ----------------------------------------------------------------

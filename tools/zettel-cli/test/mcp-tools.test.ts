@@ -9,7 +9,8 @@ import {
   Client, classifyRecord, loadDoc, manifestOf, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
   PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
-import { foldBranches, mentionedSeats, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
+import { foldBranches, mentionedSeats, mentionableSeats, parseMentions, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
+import { mentionableFrom } from "../../newsprint/web/mention-menu.ts";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
@@ -22,6 +23,9 @@ import { handleMcp, type McpCtx, type McpRecordEntry, type McpTool } from "../sr
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { blockReading, bodyReadings } from "../src/reading.ts";
 import { readRecord } from "../src/read-record.ts";
+import { createWaiters } from "../src/mcp-wait.ts";
+import { decideDispatch } from "../src/dispatch.ts";
+import type { RunnerEntry } from "../src/runners-config.ts";
 import { keyFor } from "../src/keystore.ts";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { relayClient } from "../src/relay-client.ts";
@@ -727,13 +731,88 @@ test("a granted seat that has never written is mentionable through the door, and
   assert.ok(!seatsInDoc(beforeDoc).includes("archivist/claude"), "the fixture must have the staff seat absent from the doc");
 
   const handle = bodyReadings(beforeDoc).find((r) => r.text === "A paragraph.")!.handle;
-  await toolNamed(tools, "zettel_comment").call(
-    { record: "trust", handle, text: "@archivist/claude please look at this.", seat: "julian" }, ctx);
+  const commentReceipt = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "trust", handle, text: "@archivist/claude please look at this.", seat: "julian" }, ctx));
 
   const landed = readDir(dir).txns;
   const woken = landed.flatMap((t) => mentionedSeats(parseAnyTxn(t.json)));
   assert.ok(woken.includes("archivist/claude"),
     `the mention must summon the granted seat; landed transactions mention ${JSON.stringify(woken)}`);
+  assert.deepEqual(woken.filter((seat) => seat === "archivist/claude"), ["archivist/claude"]);
+  const runner: RunnerEntry = {
+    seat: "archivist/claude", argv: ["/usr/bin/true", "{prompt}"], sessionIdField: "session_id",
+    timeoutMs: 1000, resumeWithinMs: 1000, machine: { repos: [held], egress: "none" },
+  };
+  const dispatch = decideDispatch(parseAnyTxn(landed.at(-1)!.json), {
+    recordId: null, record: "trust", file: landed.at(-1)!.name, thread: commentReceipt.thread,
+    signed: true, granted: (seat) => seat === "archivist/claude", runners: [runner],
+  });
+  assert.deepEqual(dispatch.mentioned, ["archivist/claude"]);
+  assert.deepEqual(dispatch.dispatches.map((row) => row.wake.seat), ["archivist/claude"]);
+
+  // The menu set and shared parser mint the same object as the MCP door.
+  const seats = mentionableFrom([], [], seatsInDoc(beforeDoc), "julian", ["archivist/claude"]).map((row) => row.seat);
+  const composerBlocks = parseMentions([{ text: "@archivist/claude please look at this.", spans: [] }], mentionableSeats(seats));
+  const composerClient = new Client("julian", readDir(dir).baseJson, readDir(dir).txns);
+  const composerFile = composerClient.replyBlocks(commentReceipt.thread, composerBlocks, "editor/replyBlocks");
+  const objects = (json: string): string[] => {
+    const emitted: string[] = [];
+    JSON.parse(json, (_key, value: unknown) => {
+      if (value && typeof value === "object" && (value as { kind?: string }).kind === "inline-object") {
+        const { id: _id, ...object } = value as { id: unknown; kind: string };
+        emitted.push(JSON.stringify(object));
+      }
+      return value;
+    });
+    return emitted;
+  };
+  assert.deepEqual(objects(landed.at(-1)!.json), objects(composerFile.json), "composer and MCP emit byte-identical mention objects");
+});
+
+test("MCP links roster and actively waiting seats before either has written", async () => {
+  const held = tmp("tools-mention-presence-");
+  const custody = custodyHandlers(held);
+  custody.birth("presence", "julian", { clear: true });
+  const dir = join(held, "presence.zettel");
+  const waits = createWaiters();
+  const waiting = waits.wait({ dir, seat: "cc/waiting", maxSeconds: 1, read: () => [] }).catch(() => null);
+  const tools = zettelTools(custody, undefined, undefined, waits);
+  const ctx = { ...ctxOver(held), seatsHere: () => ["cc/roster"] };
+  try {
+    await toolNamed(tools, "zettel_post").call({ record: "presence", seat: "julian", text: "@cc/roster and @cc/waiting" }, ctx);
+    assert.deepEqual(mentionedSeats(parseAnyTxn(readDir(dir).txns.at(-1)!.json)), ["cc/roster", "cc/waiting"]);
+  } finally {
+    waits.close();
+    await waiting;
+  }
+});
+
+test("unsupported Markdown structure refuses before any transaction is written", async () => {
+  const held = tmp("tools-unknown-structure-");
+  const { tools, ctx, dir } = signedRecord(held, tmp("tools-unknown-keys-"), "draft", "julian");
+  const append = toolNamed(tools, "zettel_append");
+  const revise = toolNamed(tools, "zettel_revise");
+  await append.call({ record: "draft", seat: "julian", markdown: "A paragraph." }, ctx);
+  const handle = bodyReadings(readRecord(dir).doc).find((row) => row.text === "A paragraph.")!.handle;
+  const count = () => readDir(dir).txns.length;
+  const before = count();
+  for (const [markdown, spelling] of [
+    ["<details><summary>Why</summary>", "<details>"], ["<summary>Why</summary>", "<summary>"],
+    ["<table><tr><td>x</td></tr></table>", "<table>"], ["<div>why</div>", "<div>"],
+    ["+++note", "+++note"],
+  ]) {
+    await assert.rejects(append.call({ record: "draft", seat: "julian", markdown }, ctx),
+      (err: Error) => { assert.ok(err.message.startsWith(`${spelling} is not a spelling this door knows; write `)); return true; });
+    assert.equal(count(), before, `${spelling} did not write`);
+  }
+  assert.equal(count(), before);
+  const proseReceipt = await append.call({ record: "draft", seat: "julian", markdown: "a < b in a paragraph" }, ctx);
+  assert.ok(JSON.parse(proseReceipt).appended.length);
+  assert.equal(count(), before + 1);
+  await assert.rejects(revise.call({ record: "draft", seat: "julian", handle, markdown: ":::note\nNew text" }, ctx),
+    /:::note is not a spelling this door knows; write /);
+  assert.equal(count(), before + 1);
+  assert.equal(bodyReadings(readRecord(dir).doc).find((row) => row.handle === handle)?.text, "A paragraph.");
 });
 
 test("a mention of a known seat that did not link refuses, naming the seat, and writes nothing", async () => {
@@ -744,12 +823,22 @@ test("a mention of a known seat that did not link refuses, naming the seat, and 
   const doc = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
   const handle = bodyReadings(doc).find((r) => r.text === "A paragraph.")!.handle;
 
+  await toolNamed(tools, "zettel_grant").call({ record: "trust", seat: "julian", grantee: "archivist/claude" }, ctx);
+  const append = toolNamed(tools, "zettel_append");
+  const beforeKnown = readDir(dir).txns.length;
+  await assert.rejects(append.call({ record: "trust", markdown: "Ask @archivist/claude", seat: "julian" }, ctx),
+    /archivist\/claude is granted here but was not linked — write the @seat in zettel_comment or zettel_reply/);
+  assert.equal(readDir(dir).txns.length, beforeKnown);
+
   // An @ in front of a word that is nobody's seat is ordinary prose and must stay writable —
   // the arm that stops this refusal making text unwritable.
   const before = readDir(dir).txns.length;
-  await toolNamed(tools, "zettel_comment").call(
-    { record: "trust", handle, text: "mail me at me@example.com, around @ lunchtime", seat: "julian" }, ctx);
+  const nobodyReceipt = await toolNamed(tools, "zettel_comment").call(
+    { record: "trust", handle, text: "mail me at me@example.com, around @nobody", seat: "julian" }, ctx);
+  assert.ok(JSON.parse(nobodyReceipt).thread);
   assert.ok(readDir(dir).txns.length > before, "prose containing @ must still land");
+  const last = readDir(dir).txns.at(-1)!;
+  assert.deepEqual(mentionedSeats(parseAnyTxn(last.json)), []);
 });
 
 test("zettel_grant: a MEMBER granting a higher-sorting seat is refused at the door with the rank sentence", async () => {

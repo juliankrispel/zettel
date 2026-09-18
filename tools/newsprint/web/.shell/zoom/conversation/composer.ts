@@ -380,7 +380,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
     // cannot depend on a menu having opened at the caret: read once, then proceed. A draft naming
     // nobody sends synchronously, exactly as before.
     const snapshot = draft.doc, currentGeneration = generation;
-    const linkable = new Set([...linkableSeats(seatsInDoc(ed.doc), granted), ...pendingGrants, ...pendingHires.keys()]);
+    const linkable = new Set([...linkableSeats(seatsInDoc(ed.doc), granted, roster, working), ...pendingGrants, ...pendingHires.keys()]);
     const unresolved = [...draftText().matchAll(/(?:^|[^\p{L}\p{N}])@([\w/-]+)/gu)].some(match => !linkable.has(match[1]!));
     if (knownStale && opts.knownSeats !== undefined && unresolved) {
       setSending(true);
@@ -398,7 +398,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   const decideAndSend = (): void => {
     const ed = opts.editor();
     if (ed === null || target === null || draft.isComposing() || sending) return;
-    const linkable = linkableSeats(seatsInDoc(ed.doc), granted);
+    const linkable = linkableSeats(seatsInDoc(ed.doc), granted, roster, working);
     const text = draftText();
     // ROW 139. The names picked from a grant row that are still in the draft are granted first;
     // a known name typed raw and left unlinked refuses the send -- absence refuses, it never
@@ -441,7 +441,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       for (const grantee of pending) pendingGrants.delete(grantee);
       const now = opts.editor();
       if (now === null || target === null) return;
-      write(now, linkableSeats(seatsInDoc(now.doc), granted));
+      write(now, linkableSeats(seatsInDoc(now.doc), granted, roster, working));
     })();
   };
 

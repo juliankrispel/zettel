@@ -10,6 +10,7 @@ import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import {
   mentionedSeats,
   seatsFromEnvelopes,
+  mentionableSeats as unionMentionableSeats,
   footprintOf,
   RulingRefusedError,
 } from "@zettel/marginalia";
@@ -634,6 +635,7 @@ let rosterPresence: readonly PresenceSeat[] = [];
 // from a doc replay. Same summarizer doctrine as attribution L0/L1 (`claimsFromFiles`): seats-
 // in-doc, the byline, and the mention menu read maintained indices, not ad-hoc history scans.
 let seatsInRecord = new Set<string>();
+let grantedSeats: readonly string[] = [];
 let cachedMentionable: readonly string[] = [];
 let cachedMenuSeats: readonly MentionableSeat[] = [];
 let remoteSelections: readonly RemoteSelection[] = [];
@@ -1370,22 +1372,19 @@ const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =
 const recomputeMentionSeats = (): void => {
   const inDoc = seatsFromEnvelopes(seatsInRecord);
   const workingSeats = workingClaims.map((claim) => claim.seat);
-  cachedMentionable = [...new Set([...rosterSeats, ...workingSeats, ...inDoc])].sort();
-  cachedMenuSeats = mentionableFrom(rosterSeats, workingSeats, inDoc, AGENT);
+  cachedMentionable = unionMentionableSeats(inDoc, grantedSeats, rosterSeats, workingSeats);
+  cachedMenuSeats = mentionableFrom(rosterSeats, workingSeats, inDoc, AGENT, grantedSeats);
   composer.refreshMentions();
 };
 
-// Authoritative at send time: roster ∪ working seats ∪ record authors. A working claim carries
+// Authoritative at send time: roster ∪ working ∪ record authors ∪ granted. A working claim carries
 // the durable thread address a one-shot watcher publishes before disconnecting, so it keeps a
 // fresh agent mentionable while that agent is doing the assigned work. Recompute from the cached
 // envelope index — NOT from `client.doc`, which replays the whole txn log on every read after a
 // mutation (`@zettel/editor-core`'s Store.getDoc invalidates its memo per edit).
 const mentionableSeats = (): readonly string[] =>
-  [...new Set([
-    ...rosterSeats,
-    ...workingClaims.map((claim) => claim.seat),
-    ...seatsFromEnvelopes(seatsInRecord),
-  ])].sort();
+  unionMentionableSeats(seatsFromEnvelopes(seatsInRecord), grantedSeats, rosterSeats,
+    workingClaims.map((claim) => claim.seat));
 
 const menuSeats = (): readonly MentionableSeat[] => cachedMenuSeats;
 interface WorkingClaim {
@@ -2735,6 +2734,7 @@ const closeRecord = (): void => {
   // the one answer that must not be given.
   recordAlloc = null;
   seatsInRecord.clear();
+  grantedSeats = [];
   composerDocDir = null;
   recordRegime = undefined;
   // THE ARRIVAL FEED, WHICH IS THIS TAB'S READING OF ONE RECORD. It dedupes by FILE NAME and file
@@ -2790,7 +2790,7 @@ const openRecord = async (base: string): Promise<void> => {
   // this repository's real shelf while this `/doc` took 9.6ms; waiting for both hid the document
   // behind unrelated navigation chrome. The shelf is started after this record paints below.
   const body = await fetch(`${base}/doc`).then((res) => res.json()) as {
-    base: unknown; txns: { name: string; content: unknown }[]; regime?: "sealed" | "clear";
+    base: unknown; txns: { name: string; content: unknown }[]; regime?: "sealed" | "clear"; granted?: string[];
   };
   // THE RECORD MAY HAVE LEFT WHILE THIS WAS IN FLIGHT, and from here on every line acquires
   // something. `closeRecord` bumps the generation as its last act, so a swap during either of
@@ -2803,6 +2803,7 @@ const openRecord = async (base: string): Promise<void> => {
     ? null
     : shelfDocs.find((doc) => doc.name === attentionRecord)?.path ?? null;
   recordRegime = body.regime;
+  grantedSeats = body.granted ?? [];
   renderRecordTools($("record-tools"), { docDir: composerDocDir, regime: recordRegime, butler: base });
   const files = asFiles(body.txns);
   paintSealedAbsences($("editor"), files);

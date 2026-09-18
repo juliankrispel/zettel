@@ -50,7 +50,7 @@ test("People → invitation → another host: sealed content, concurrent reopen,
     const foreign = await fetch(`${a.origin}/.well-known/zettel/invitations/invite`, { method: "POST", headers: { "content-type": "application/json", origin: "https://elsewhere.example" }, body: JSON.stringify({ ...args, invitee: "nik" }) });
     assert.equal(foreign.status, 403);
     const people = await request(a.origin, "people", args);
-    assert.equal(people.canInvite, true); assert.equal(people.regime, "sealed");
+    assert.equal(people.canInvite, true); assert.equal(people.canGrant, true); assert.equal(people.founder, "julian"); assert.equal(people.regime, "sealed");
     introduceSeat("cc/reviewer", "reviews this test record", a.keysRoot);
     const agentGrant = await fetch(`${a.origin}/.well-known/zettel/records/grant`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...args, grantee: "cc/reviewer" }) });
     assert.equal(agentGrant.status, 200, await agentGrant.text());
@@ -80,6 +80,8 @@ test("People → invitation → another host: sealed content, concurrent reopen,
       }
     });
     assert.equal(readdirSync(b.keysRoot).some(n => n.startsWith("julian")), false);
+    const joinedPeople = await request(b.origin, "people", { record: joined.name, seat: "nik" });
+    assert.equal(joinedPeople.canInvite, false); assert.equal(joinedPeople.canGrant, true);
     const client = clientAsPerson(local, b.keysRoot, "nik");
     await postAsPerson(b.origin, joined.name, client.append("I joined from the invitation.", "reply", 0));
     assert.equal((await request(b.origin, "find", { recordId: invite.recordId, seat: "nik" })).found, true);

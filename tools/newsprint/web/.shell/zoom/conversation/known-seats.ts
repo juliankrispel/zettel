@@ -18,8 +18,8 @@ export const fetchKnownSeats = async (fetcher: typeof fetch = fetch): Promise<re
   if (!response.ok) throw new Error(`the staff reading answered ${response.status}`);
   const snapshot = snapshotOf(await response.json());
   return [
-    ...snapshot.runners.map((runner) => ({ seat: runner.seat, purpose: "staff" })),
-    ...(snapshot.introduced ?? []),
+    ...snapshot.runners.map((runner) => ({ seat: runner.seat, purpose: "staff", source: "hired" as const })),
+    ...(snapshot.introduced ?? []).map((agent) => ({ ...agent, source: "introduced" as const })),
   ];
 };
 
