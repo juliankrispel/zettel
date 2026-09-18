@@ -43,7 +43,10 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   navigation.setAttribute("aria-label", "Review updates"); navigation.hidden = true;
   const label = page.createElement("span");
   const next = page.createElement("button"); next.type = "button"; next.textContent = "Next →";
-  navigation.append(label, next); page.body.append(navigation);
+  const arriving = page.createElement("button"); arriving.type = "button"; arriving.hidden = true;
+  arriving.className = "zoom-review-arrivals"; arriving.setAttribute("aria-live", "polite");
+  arriving.setAttribute("aria-atomic", "true");
+  navigation.append(label, next, arriving); page.body.append(navigation);
   const boundary = page.createElement("div");
   boundary.className = "zoom-review-boundary"; boundary.textContent = "New since you last read";
   let scope = "", recordDoc: Doc | null = null;
@@ -51,6 +54,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   let read = new Set<string>(), current: string | null = null, view: ComposerTarget | null = null;
   let firstNew: string | null = null, initialized = false, disposed = false;
   const seenStarts = new Set<string>();
+  const arrivals = new Set<string>();
   let readingUntil = 0, lastY = win.scrollY;
   const key = (handle: string) => `colophon:review:${scope}:${handle}`;
   const storageFailed = () => opts.trigger.setAttribute("aria-description", "Read markers last for this session.");
@@ -76,10 +80,34 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     const handle = order[order.indexOf(current ?? "") + 1];
     if (handle) visit(handle);
   });
+  const belowFold = () => {
+    if (arrivals.size === 0) return [];
+    const bottom = Math.min(win.innerHeight,
+      page.getElementById("zoom-level-foot")?.getBoundingClientRect().top || win.innerHeight);
+    const rows = new Map(turns().map(el => [el.dataset["handle"], el]));
+    return items.filter(item => {
+      if (!arrivals.has(item.handle) || !inView(item)) return false;
+      if (read.has(item.handle)) { arrivals.delete(item.handle); return false; }
+      const rect = rows.get(item.handle)?.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return false; // Wait for the conversation's paint.
+      if (rect.top < bottom) { arrivals.delete(item.handle); return false; }
+      return true;
+    });
+  };
+  arriving.addEventListener("click", () => {
+    const first = belowFold()[0];
+    if (first) visit(first.handle);
+  });
   const renderNavigation = () => {
     const item = items.find(i => i.handle === current), at = order.indexOf(current ?? "");
-    navigation.hidden = !item || !inView(item) || at < 0 || at === order.length - 1;
-    label.textContent = navigation.hidden ? "" : `Update ${at + 1} of ${order.length}`;
+    const reviewing = !!item && !!inView(item) && at >= 0 && at < order.length - 1;
+    const pending = belowFold();
+    label.hidden = next.hidden = !reviewing;
+    arriving.hidden = reviewing || pending.length === 0;
+    label.textContent = reviewing ? `Update ${at + 1} of ${order.length}` : "";
+    const announcement = pending.length ? `↓ ${pending.length} new ${pending.length === 1 ? "reply" : "replies"}` : "";
+    if (arriving.textContent !== announcement) arriving.textContent = announcement;
+    navigation.hidden = !reviewing && pending.length === 0;
     if (navigation.hidden && navigation.contains(page.activeElement)) opts.trigger.focus({ preventScroll: true });
   };
   const acknowledge = (handles: readonly string[]) => {
@@ -140,6 +168,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   const scroll = () => {
     const down = win.scrollY > lastY; lastY = win.scrollY;
     if (down && win.performance.now() < readingUntil && !page.hidden) observeReading(true);
+    renderNavigation();
   };
   const sync = (event: StorageEvent) => {
     if (!event.key?.startsWith(`colophon:review:${scope}:`)) return;
@@ -147,6 +176,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     if (event.newValue === "read") read.add(handle); else read.delete(handle);
     decorate(); opts.changed();
   };
+  win.addEventListener("resize", renderNavigation);
   win.addEventListener("storage", sync); win.addEventListener("scroll", scroll, { passive: true });
   // Measure before the compositor scrolls; passive wheel delivery can arrive after the turn is gone.
   page.addEventListener("wheel", readGesture, { passive: false });
@@ -156,14 +186,19 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   const observer = new win.MutationObserver(decorate);
   const host = page.getElementById("zoom-convo-body");
   if (host) observer.observe(host, { childList: true, subtree: true });
+  // New turns animate from zero height; measure again when their layout settles.
+  host?.addEventListener("animationend", renderNavigation);
+  host?.addEventListener("animationcancel", renderNavigation);
   return {
     start: () => { order = unread().map(i => i.handle); if (order[0]) visit(order[0]); },
     count: () => unread().length,
     setView: (target: ComposerTarget | null) => {
       if (view?.thread !== target?.thread || view?.replyTo !== target?.replyTo) {
-        firstNew = null; seenStarts.clear(); readingUntil = 0;
+        firstNew = null; seenStarts.clear(); arrivals.clear(); readingUntil = 0;
       }
-      view = target; decorate();
+      view = target;
+      page.getElementById("zoom-conversation")?.toggleAttribute("data-update-space", target !== null);
+      decorate();
     },
     // The pre-send snapshot excludes later arrivals and other branches.
     replied: (target: ComposerTarget, before: Doc) => {
@@ -176,9 +211,13 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
       if (nextScope === scope && doc === recordDoc) return;
       if (nextScope !== scope) {
         scope = nextScope; current = null; order = []; read = new Set(); initialized = false;
-        view = null; firstNew = null; seenStarts.clear(); readingUntil = 0;
+        view = null; firstNew = null; seenStarts.clear(); arrivals.clear(); readingUntil = 0;
       }
+      const previous = new Set(items.map(item => item.handle));
       recordDoc = doc; items = reviewReplies(doc, opts.seat);
+      if (initialized && view) for (const item of items) {
+        if (!previous.has(item.handle) && inView(item)) arrivals.add(item.handle);
+      }
       let firstUse = false;
       try { firstUse = win.localStorage.getItem(key("initialized")) === null; }
       catch { firstUse = !initialized; storageFailed(); }
@@ -187,14 +226,20 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
       initialized = true;
       const live = new Set(items.map(i => i.handle));
       order = order.filter(handle => live.has(handle));
+      for (const handle of arrivals) if (!live.has(handle)) arrivals.delete(handle);
       if (current && !live.has(current)) current = null;
       decorate();
     },
     reset: () => {
       scope = ""; recordDoc = null; items = []; order = []; current = null; view = null;
-      firstNew = null; seenStarts.clear(); readingUntil = 0; decorate();
+      firstNew = null; seenStarts.clear(); arrivals.clear(); readingUntil = 0;
+      page.getElementById("zoom-conversation")?.removeAttribute("data-update-space"); decorate();
     },
     destroy: () => {
+      page.getElementById("zoom-conversation")?.removeAttribute("data-update-space");
+      win.removeEventListener("resize", renderNavigation);
+      host?.removeEventListener("animationend", renderNavigation);
+      host?.removeEventListener("animationcancel", renderNavigation);
       disposed = true; observer.disconnect(); boundary.remove(); navigation.remove();
       page.querySelectorAll(".zoom-review-read").forEach(el => el.remove());
       turns().forEach(el => el.removeAttribute("data-review-past"));

@@ -37,7 +37,7 @@ const mount = (f: ReturnType<typeof fixture>, record = "r") => {
     q.setView(target);
   }, changed: vi.fn() });
   mounted.push(q); q.update(f.me.doc, record);
-  return { q, trigger, opened, update: () => q.update(f.me.doc, record) };
+  return { q, trigger, opened, paint, update: () => q.update(f.me.doc, record) };
 };
 const click = (label: string) => {
   const b = [...document.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].find(b => b.textContent === label);
@@ -138,4 +138,51 @@ test("four replies across three conversations retain record order and leave no r
   expect(nav().hidden).toBe(true); expect(q.count()).toBe(4);
   q.destroy(); expect(document.querySelector(".zoom-review-navigation")).toBeNull();
   expect(document.querySelector(".zoom-review-read")).toBeNull();
+});
+
+const arrivalScene = () => {
+  const positions = new Map<string, number>(), heights = new Map<string, number>();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
+    return new DOMRect(0, this.matches(".zoom-turn") ? positions.get(this.dataset["handle"]!) ?? 1200 : 0, 600, this.matches(".zoom-turn") ? heights.get(this.dataset["handle"]!) ?? 100 : 0);
+  });
+  const f = fixture(), scene = mount(f);
+  scene.q.setView({ thread: f.thread, replyTo: null, answering: null });
+  const render = async () => { scene.paint(reviewReplies(f.me.doc, "julian")); await Promise.resolve(); };
+  return { f, ...scene, positions, heights, render };
+};
+test("below-fold arrivals get one local door; visiting or reaching them does not mark them read", async () => {
+  const { f, q, opened, update, render, positions, heights } = arrivalScene();
+  await render(); expect(nav().hidden).toBe(true); // Existing unread replies are not arrivals.
+  const first = f.post("Arrived below"); heights.set(first, 0); update(); await render();
+  expect(nav().hidden).toBe(true);
+  heights.set(first, 100);
+  document.getElementById("zoom-convo-body")!.dispatchEvent(new Event("animationend"));
+  expect(nav().textContent).toContain("↓ 1 new reply"); expect(opened).toHaveLength(0);
+  const second = f.post("Another below"); update(); await render();
+  expect(nav().textContent).toContain("↓ 2 new replies");
+  const before = f.me.files(); click("↓ 2 new replies"); expect(opened.at(-1)?.handle).toBe(first);
+  expect(q.count()).toBe(4); expect(f.me.files()).toEqual(before);
+  positions.set(first, 200); window.dispatchEvent(new Event("scroll"));
+  expect(nav().textContent).toContain("↓ 1 new reply");
+  positions.set(second, 400); window.dispatchEvent(new Event("scroll"));
+  expect(nav().hidden).toBe(true); expect(q.count()).toBe(4);
+});
+test("in-view replies, own replies and another branch do not advertise below-fold news", async () => {
+  const { f, q, update, render, positions } = arrivalScene();
+  const visible = f.post("Already in sight"); positions.set(visible, 200); update(); await render();
+  f.me.replyMarkdown(f.thread, "My answer", "test"); update(); await render();
+  f.post("Elsewhere", f.first); update(); await render();
+  expect(nav().hidden).toBe(true);
+  q.setView(null); expect(document.getElementById("zoom-conversation")?.hasAttribute("data-update-space")).toBe(false);
+});
+test("arrivals yield to a frozen review sequence and disappear when leaving or resolving", async () => {
+  const { f, q, update, render } = arrivalScene(); q.start();
+  f.post("Below while reviewing"); update(); await render();
+  expect(nav().textContent).toContain("Update 1 of 2");
+  expect(document.querySelector<HTMLButtonElement>(".zoom-review-arrivals")!.hidden).toBe(true);
+  q.setView(null); expect(nav().hidden).toBe(true);
+  q.setView({ thread: f.thread, replyTo: null, answering: null });
+  // The global sequence may return, but the old live-arrival notification does not.
+  expect(document.querySelector<HTMLButtonElement>(".zoom-review-arrivals")!.hidden).toBe(true);
+  f.me.resolve(f.thread, "test"); update(); expect(nav().hidden).toBe(true);
 });

@@ -33,6 +33,12 @@ Navigation never marks a reply read. Scrolling past a reply after seeing its beg
 Mark read, and successful replies acknowledge it privately on this device. Exact reply-reference
 navigation briefly highlights the referenced turn; catch-up navigation does not.
 
+**Live arrivals (2026-09-18).** Eligible peer replies arriving below the open conversation's viewport
+share this slot as **↓ N new replies**. The active review sequence takes precedence and stays frozen.
+Clicking reveals the first arrival, preserving the draft; reaching arrivals clears the local notice,
+not their read markers. Replies already in view, your own replies, and replies in another conversation
+do not raise this notice. The slot keeps its space throughout the conversation so arrivals cannot shift it.
+
 ## 1. What Colophon is
 
 A tool for writing **and understanding**. A person writes a document; reads it; asks a

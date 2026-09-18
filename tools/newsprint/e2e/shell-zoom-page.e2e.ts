@@ -3962,3 +3962,44 @@ test("flat threads preserve old references, quote into one draft, and return to 
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
+
+
+test("below-fold replies offer a quiet catch-up door without moving the reading or draft", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-live-arrivals-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const prose = "Discuss the changes while keeping your place.";
+    append(session, prose);
+    const thread = comment(session, handleFor(session, prose), "Opening question.\n\n" + "Earlier discussion stays in view.\n\n".repeat(30));
+    await zoomReady(page, session);
+    await page.evaluate(thread => { location.hash = `#c/${thread}`; }, thread);
+    const field = page.locator("#zoom-composer .zoom-composer-input");
+    await field.click(); await page.keyboard.type("Keep this unfinished thought");
+    await page.evaluate(() => scrollTo(0, 160)); await settled(page);
+    const reading = page.locator("#zoom-convo-body .zoom-turn").first();
+    const before = await reading.boundingBox();
+    const scroll = await page.evaluate(() => scrollY);
+    replyAs(session, "cc/review", thread, "A new answer beyond the reading position.");
+    const first = replyHandleFor(session, "A new answer beyond the reading position.");
+    const arrival = page.getByRole("button", { name: "↓ 1 new reply", exact: true });
+    await expect(arrival).toBeVisible(); await expect(field).toBeFocused();
+    await expect(field).toHaveText("Keep this unfinished thought");
+    expect(await page.evaluate(() => scrollY)).toBe(scroll);
+    expect((await reading.boundingBox())!.y).toBe(before!.y);
+    replyAs(session, "nik", thread, "A second answer beyond the reading position.");
+    await expect(page.getByRole("button", { name: "↓ 2 new replies", exact: true })).toBeVisible();
+    await settled(page);
+    await page.screenshot({ path: info.outputPath("conversation-new-replies.png") });
+    const beforeVisit = txnNames(session.rec);
+    await page.getByRole("button", { name: "↓ 2 new replies", exact: true }).click();
+    const firstReply = page.locator(`.zoom-turn[data-handle="${first}"]`);
+    await expect(firstReply).toBeFocused();
+    await expect(page.locator(".zoom-review-arrivals")).toBeHidden();
+    await expect(field).toHaveText("Keep this unfinished thought");
+    await expect(page.locator(".zoom-state-dot")).toContainText("2 updates");
+    expect(txnNames(session.rec)).toEqual(beforeVisit);
+    await settled(page); await page.screenshot({ path: info.outputPath("conversation-caught-up.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});

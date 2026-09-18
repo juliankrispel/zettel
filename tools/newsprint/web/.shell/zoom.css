@@ -2448,7 +2448,8 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
 }
 .zoom-review-navigation[hidden] { display: none; }
-body:has(.zoom-review-navigation:not([hidden])) #zoom-passage { padding-top: 64px; }
+/* Reserve the update slot for the whole conversation: live replies never shift its passage. */
+#zoom-conversation[data-update-space] #zoom-passage { padding-top: 64px; }
 .zoom-review-navigation button, .zoom-review-read { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }
 .zoom-review-navigation button:hover, .zoom-review-read:hover { color: var(--ink); text-decoration: underline; }
 .zoom-review-navigation button:focus-visible, .zoom-review-read:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }

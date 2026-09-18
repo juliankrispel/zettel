@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.163.0 — 2026-09-18
+
+- A small “new replies” button appears when replies arrive below your place in a conversation. Click it to catch up; your draft stays put.
+
 ## 0.162.0 — 2026-09-17
 
 - Open updates directly in their conversations, with the passage and earlier replies in view. Next takes you through each new reply.
