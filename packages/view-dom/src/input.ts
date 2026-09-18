@@ -40,7 +40,9 @@ import { htmlContent, htmlPasteOf, type HtmlPaste } from "./clipboard-html.js";
 // onInput) for the same reason: intentOf has no `doc` to read the current block
 // from. Set -> each new block is a same-type sibling (pasting two lines into a
 // list item yields two list items); unset -> plain paragraphs.
-export interface SplitSibling { readonly type: string; readonly parent?: PositionId }
+// `checked`, when present, gives the new sibling a task checkbox in that state: Enter in a
+// todo item makes another (unchecked) todo item rather than a plain bullet.
+export interface SplitSibling { readonly type: string; readonly parent?: PositionId; readonly checked?: boolean }
 export interface SplitContainer {
   readonly markerId: PositionId;
   readonly contentStart: number;
@@ -350,6 +352,21 @@ export const planEdit = (
       const ops = carved
         ? carvedOps([newMarker])
         : [spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)];
+      if (intent.sibling?.checked !== undefined) {
+        // The marker is minted by this same transaction, so it has no pre-transaction offset
+        // for addMark(doc, ...) to address. Id anchors cover exactly the new marker.
+        ops.push({
+          op: "mark",
+          markOp: {
+            id: alloc.alloc(1)[0]!,
+            type: "checked",
+            action: "add",
+            start: { ref: newMarkerId, bias: "before" },
+            end: { ref: newMarkerId, bias: "after" },
+            value: intent.sibling.checked,
+          },
+        });
+      }
       for (const child of intent.adopt ?? []) ops.push(indent(doc, child, newMarkerId, alloc.alloc(1)[0]!));
       return { txn: tx(meta, ...ops), caretAfter: lo + 1 };
     }

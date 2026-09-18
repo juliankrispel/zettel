@@ -137,3 +137,81 @@ test("todoList() between adjacent checklists coalesces them without absorbing bu
   expect(root.querySelectorAll("ul")).toHaveLength(2);
   expect(root.querySelector("p")?.textContent).toBe("two");
 });
+
+const caretAtEndOf = (el: Element): void => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.length > 0) last = n as Text;
+  const range = document.createRange();
+  range.setStart(last!, last!.data.length);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
+const fireEnter = (): void => {
+  const event = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
+  root.dispatchEvent(event);
+};
+
+test("Enter at the end of a todo item creates another (unchecked) todo item, not a bullet", () => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  let d = doc(
+    marker(listId, "list"),
+    marker(itemId, "list-item", {}, listId),
+    text(pid("a", 2), "done"),
+  );
+  d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), true));
+  handle = mount(root, d, { agent: "user" });
+  caretAtEndOf(root.querySelector("li")!);
+  fireEnter();
+
+  const after = handle.getDoc();
+  const boxes = root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]');
+  expect(boxes.length).toBe(2);
+  expect(boxes[0]!.checked).toBe(true);
+  expect(boxes[1]!.checked).toBe(false);
+  // Both items sit in the SAME list; the new one carries checked:false in the model.
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  expect(root.querySelectorAll("ul > li")).toHaveLength(2);
+  const newOff = offsetOf(after, itemId)! + 1 + "done".length;
+  expect(attributesAt(after, newOff)["checked"]).toBe(false);
+  // The original item keeps its own state.
+  expect(attributesAt(after, offsetOf(after, itemId)!)["checked"]).toBe(true);
+});
+
+test("Enter in a plain bullet item still creates a plain bullet (no checked mark)", () => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  const d = doc(
+    marker(listId, "list"),
+    marker(itemId, "list-item", {}, listId),
+    text(pid("a", 2), "plain"),
+  );
+  handle = mount(root, d, { agent: "user" });
+  caretAtEndOf(root.querySelector("li")!);
+  fireEnter();
+  const after = handle.getDoc();
+  expect(root.querySelectorAll("ul > li")).toHaveLength(2);
+  const newOff = offsetOf(after, itemId)! + 1 + "plain".length;
+  expect(attributesAt(after, newOff)["checked"]).toBeUndefined();
+  expect(root.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+});
+
+test("Enter on the new empty todo item exits the list into a plain paragraph", () => {
+  const listId = pid("a", 0);
+  let d = doc(
+    marker(listId, "list"),
+    marker(pid("a", 1), "list-item", {}, listId),
+    text(pid("a", 2), "task"),
+  );
+  d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), false));
+  handle = mount(root, d, { agent: "user" });
+  caretAtEndOf(root.querySelector("li")!);
+  fireEnter();
+  fireEnter();
+  expect(root.querySelectorAll("ul > li")).toHaveLength(1);
+  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+});

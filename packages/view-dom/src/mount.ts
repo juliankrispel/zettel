@@ -3547,7 +3547,16 @@ export const mount = (
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
-            : { ...intent, sibling: { type: "list-item", parent: bi.parent }, adopt: childBlocksOf(bi.markerId) };
+            : {
+                ...intent,
+                sibling: {
+                  type: "list-item",
+                  parent: bi.parent,
+                  // A todo item's Enter makes another todo item, always unchecked.
+                  ...(typeof attributesAt(ctx.getDoc(), bi.off)["checked"] === "boolean" ? { checked: false } : {}),
+                },
+                adopt: childBlocksOf(bi.markerId),
+              };
         } else if (bi && ["paragraph", "heading", "heading-2", "heading-3"].includes(bi.type) && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
           if (isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
           else if (quoteFold) intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
