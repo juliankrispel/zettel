@@ -114,11 +114,14 @@ const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode): boolean => {
   const box = directTaskCheckbox(el);
   if (checked === undefined) {
     el.classList.remove("z-task-list-item");
+    el.removeAttribute("data-z-checked");
     return box === undefined;
   }
   if (box === undefined) return false;
   el.classList.add("z-task-list-item");
+  el.setAttribute("data-z-checked", String(checked));
   box.checked = checked;
+  box.toggleAttribute("checked", checked);
   box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
   return true;
 };

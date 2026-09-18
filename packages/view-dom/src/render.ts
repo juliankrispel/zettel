@@ -147,11 +147,17 @@ const classOf = (attrs: Attrs): string | undefined => {
   return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
+// The box's state is written as ATTRIBUTES as well as the `checked` property, on the box and on
+// the item. A copy is serialized from attributes, never properties -- with the property alone
+// every copied todo pasted unchecked -- and a selection that starts in an item's text leaves the
+// box itself out of the copy while its <li> stays in, so the item carries the state too.
 const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
   el.classList.add("z-task-list-item");
+  el.setAttribute("data-z-checked", String(checked));
   const box = document.createElement("input");
   box.type = "checkbox";
   box.checked = checked;
+  box.toggleAttribute("checked", checked);
   box.className = "z-task-checkbox";
   box.setAttribute("data-z-task-checkbox", "true");
   box.setAttribute("contenteditable", "false");

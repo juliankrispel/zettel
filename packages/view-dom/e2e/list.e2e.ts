@@ -144,10 +144,16 @@ test("List: Enter in an EMPTY list item EXITS the list to a root paragraph -- on
   // the list to a root paragraph instead of growing another sibling ---
   await page.keyboard.press("Enter");
 
-  // --- one fewer <li>: authored items 1 and 2 plus the three fixture items remain. ---
-  await expect.poll(() => list0.locator("li").count()).toBe(5);
+  // --- one fewer <li>: authored items 1 and 2 plus the three fixture items remain -- and the
+  // exit happens IN PLACE (ruled 2026-09-18): the empty item sat before the three fixture items,
+  // so the list splits around the new paragraph. Before, the paragraph was carried below every
+  // item, which put an Enter in the middle of a list at its end.
+  await expect.poll(() => host.locator("li").count()).toBe(5);
+  await expect.poll(() => list0.locator("li").count()).toBe(2);
   await expect.poll(() => list0.locator("li").nth(0).innerText()).toBe(START_TEXT + "X");
   await expect.poll(() => list0.locator("li").nth(1).innerText()).toBe("Y");
+  await expect.poll(() => host.evaluate((el) => [...el.children].slice(0, 3).map((c) => c.tagName).join(","))).toBe("UL,P,UL");
+  await expect.poll(() => host.locator("ul").nth(1).locator("li").count()).toBe(3);
 
   // --- the exited item is now a plain, empty <p> (the only <p> under
   // #editor -- the fixture list has no paragraphs of its own) ---

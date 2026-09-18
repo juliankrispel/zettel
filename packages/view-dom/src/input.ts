@@ -1,7 +1,7 @@
 import { apply, doc as makeDoc, island, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
-import { htmlContent, htmlPasteOf, type HtmlPaste } from "./clipboard-html.js";
+import { htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -64,7 +64,7 @@ export type ToggleMark = (typeof TOGGLE_MARKS)[number];
 
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
-  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; container?: SplitContainer; tail?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste }
+  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; container?: SplitContainer; tail?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste; into?: PositionId }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
   | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
@@ -103,6 +103,7 @@ const markdownContent = (
   alloc: Allocator,
   at: number,
   parent?: PositionId,
+  list?: ListLanding,
 ): { content: Run[]; marks: PasteMark[]; inserted: number } => {
   const content: Run[] = [];
   const marks: PasteMark[] = [];
@@ -164,10 +165,48 @@ const markdownContent = (
     }
   };
 
+  // Into a list item: the same rule clipboard-html.ts's `listBlocks` states -- every pasted block
+  // becomes an item of the caret's list, and the first joins the caret's own item.
+  const intoList = (landing: ListLanding): void => {
+    let joined = landing.join === undefined;
+    const item = (inline: MarkdownInline, checked?: boolean): PositionId => {
+      if (!joined) { joined = true; emitInline(inline); return landing.join!; }
+      const box = checked ?? landing.checked;
+      return emit("list-item", inline, landing.list, box === undefined ? {} : { checked: box });
+    };
+    for (const block of blocks) {
+      switch (block.kind) {
+        case "list":
+          for (const entry of block.items) {
+            const id = item(entry.inline, entry.checked);
+            for (const child of entry.children) emitBlock(child, id);
+          }
+          break;
+        case "code": item({ text: block.text, spans: [] }); break;
+        case "image": emitBlock(block, landing.list); break;
+        default: item(block.inline);
+      }
+    }
+  };
+
   if (!paste.block) emitInline((blocks[0] as Extract<MarkdownBlock, { kind: "paragraph" }>).inline);
+  else if (list !== undefined) intoList(list);
   else for (const block of blocks) emitBlock(block, parent);
   return { content, marks, inserted };
 };
+
+/** A todo box on a marker minted in the same transaction, addressed by id anchors. */
+const checkedMark = (alloc: Allocator, markerId: PositionId, checked: boolean): Op => ({
+  op: "mark",
+  markOp: {
+    id: alloc.alloc(1)[0]!,
+    type: "checked",
+    action: "add",
+    start: { ref: markerId, bias: "before" },
+    end: { ref: markerId, bias: "after" },
+    value: checked,
+  },
+});
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
 // insert mints fresh PositionIds from `alloc`, and every delete mints a fresh
@@ -245,8 +284,19 @@ export const planEdit = (
           ? spliceAt(doc, intent.container.contentStart, 0, [marker(alloc.alloc(1)[0]!, intent.container.childType, {}, intent.container.markerId)])
           : undefined;
         const insertedAt = at + (prefix ? 1 : 0);
-        const built = intent.html ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent) : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent);
-        if (built === null) return null;
+        // Into a list item, every pasted block becomes an item of that list (see `listBlocks`):
+        // joining the caret's own item, unless that item is empty and being replaced.
+        const landing: ListLanding | undefined = intent.sibling?.type === "list-item" && intent.sibling.parent !== undefined && structured.block
+          ? { list: intent.sibling.parent, ...(replacement || intent.into === undefined ? {} : { join: intent.into }), ...(intent.sibling.checked === undefined ? {} : { checked: intent.sibling.checked }) }
+          : undefined;
+        const built = intent.html
+          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing)
+          : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent, landing);
+        // Clipboard HTML that builds no content at all (markup with nothing this editor can place)
+        // is not a paste of nothing: the plain text beside it still holds the words. Fall through
+        // to the plain path below rather than commit an empty transaction, which the client
+        // refuses ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
+        if (built === null || built.content.length === 0) return planEdit(doc, alloc, { kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) }, group, spans);
         // Keep the destination's remaining text in its own block, with its original type.
         if (intent.tail) built.content.push(marker(alloc.alloc(1)[0]!, intent.tail.type, {}, intent.tail.parent));
         const ops = replacement
@@ -267,16 +317,22 @@ export const planEdit = (
       // \r\n and a lone \r are normalized to \n first (Windows and old-Mac
       // clipboards both reach us verbatim), so line splitting is decided in one
       // place rather than three.
-      const lines = intent.text.replace(/\r\n?/g, "\n").split("\n");
+      // Into a list, a pasted line's leading indentation is the SOURCE's list formatting (a tab
+      // or four spaces before a sub-item), never text the author wants kept in the item.
+      const inList = intent.sibling?.type === "list-item";
+      const lines = intent.text.replace(/\r\n?/g, "\n").split("\n").map((line, i) => inList && i > 0 ? line.trimStart() : line);
       const content: Run[] = [];
+      const minted: PositionId[] = [];
       let inserted = 0; // positions added, = where the caret ends up relative to lo
       for (const [i, line] of lines.entries()) {
         if (i > 0) {
           // The block boundary itself. Same shape as split's new marker, and for
           // the same reason -- markerType/parent are FIELDS on the run, not marks.
+          const id = alloc.alloc(1)[0]!;
+          minted.push(id);
           content.push(intent.sibling
-            ? marker(alloc.alloc(1)[0]!, intent.sibling.type, {}, intent.sibling.parent)
-            : marker(alloc.alloc(1)[0]!, "paragraph"));
+            ? marker(id, intent.sibling.type, {}, intent.sibling.parent)
+            : marker(id, "paragraph"));
           inserted += 1;
         }
         // A blank line contributes its boundary marker and no text run -- an empty
@@ -291,11 +347,15 @@ export const planEdit = (
       // is no edit to make, and spliceAt with neither content nor deletes would be
       // an empty op.
       if (content.length === 0 && del === 0) return null;
+      // A todo's pasted lines are todos, as Enter there makes one: each new item gets the
+      // sibling's box state. Id-anchored for the same reason split's is (the markers are minted
+      // by this transaction and have no pre-transaction offset).
+      const boxes: Op[] = intent.sibling?.checked === undefined ? [] : minted.map((id) => checkedMark(alloc, id, intent.sibling!.checked!));
       if (carved) {
         const ops = carvedOps(content.length ? content : undefined);
-        return ops.length === 0 ? null : { txn: tx(meta, ...ops), caretAfter: lo + inserted };
+        return ops.length === 0 ? null : { txn: tx(meta, ...ops, ...boxes), caretAfter: lo + inserted };
       }
-      return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)), caretAfter: lo + inserted };
+      return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid), ...boxes), caretAfter: lo + inserted };
     }
     case "delete": {
       if (del === 0) return null; // nothing selected and no implied range -> no-op
@@ -355,17 +415,7 @@ export const planEdit = (
       if (intent.sibling?.checked !== undefined) {
         // The marker is minted by this same transaction, so it has no pre-transaction offset
         // for addMark(doc, ...) to address. Id anchors cover exactly the new marker.
-        ops.push({
-          op: "mark",
-          markOp: {
-            id: alloc.alloc(1)[0]!,
-            type: "checked",
-            action: "add",
-            start: { ref: newMarkerId, bias: "before" },
-            end: { ref: newMarkerId, bias: "after" },
-            value: intent.sibling.checked,
-          },
-        });
+        ops.push(checkedMark(alloc, newMarkerId, intent.sibling.checked));
       }
       for (const child of intent.adopt ?? []) ops.push(indent(doc, child, newMarkerId, alloc.alloc(1)[0]!));
       return { txn: tx(meta, ...ops), caretAfter: lo + 1 };

@@ -18,6 +18,13 @@ export interface PasteMark {
 }
 
 const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "OL", "P", "PRE", "SECTION", "TABLE", "UL"]);
+const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
+// An inline element that WRAPS blocks is a wrapper, not a run of text. Google Docs puts its whole
+// clipboard inside `<b style="font-weight:normal" id="docs-internal-guid-…">`; read as inline,
+// every list and paragraph inside it would be skipped and the paste would land nothing.
+const wrapsBlocks = (node: Node): boolean =>
+  node instanceof HTMLElement && !BLOCK_TAGS.has(node.tagName) && node.querySelector(BLOCK_SELECTOR) !== null;
+const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
 
 const parsedBody = (source: string): HTMLElement | null => {
@@ -32,7 +39,10 @@ export const htmlPasteOf = (source: string, plain: string): HtmlPaste | undefine
   const body = parsedBody(source);
   if (body === null || !body.querySelector(RICH_SELECTOR)) return undefined;
   const top = [...body.childNodes].filter(meaningful);
-  const block = top.some((node) => node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName));
+  // A <br> outside code is a line break the author made: it means what Enter means, so the
+  // paste is block content even when no block element carries it ("one<br>two").
+  const breaks = [...body.querySelectorAll("br")].some((br) => br.closest("pre") === null);
+  const block = breaks || top.some((node) => (node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName)) || wrapsBlocks(node));
   return {
     source,
     plain,
@@ -92,6 +102,49 @@ const blockInlineOf = (nodes: Iterable<Node>): InlineContent => {
   return fillerOnly ? { text: "", marks: [] } : inlineOf(values);
 };
 
+// Leading and trailing whitespace inside a pasted block is source formatting (indentation,
+// "<li>\n  red\n</li>", a GitHub task's " red" after its checkbox), never the author's text.
+const trimmed = (value: InlineContent): InlineContent => {
+  const start = value.text.length - value.text.trimStart().length;
+  const text = value.text.trim();
+  if (text === value.text) return value;
+  return {
+    text,
+    marks: value.marks
+      .map((mark) => ({ ...mark, from: Math.max(0, mark.from - start), to: Math.min(text.length, mark.to - start) }))
+      .filter((mark) => mark.to > mark.from),
+  };
+};
+
+/** `value` cut at each "\n" into lines, each with the marks that fall inside it. */
+const linesOf = (value: InlineContent): InlineContent[] => {
+  const out: InlineContent[] = [];
+  let from = 0;
+  for (const text of value.text.split("\n")) {
+    const to = from + text.length;
+    out.push({
+      text,
+      marks: value.marks
+        .map((mark) => ({ ...mark, from: Math.max(mark.from, from) - from, to: Math.min(mark.to, to) - from }))
+        .filter((mark) => mark.to > mark.from),
+    });
+    from = to + 1;
+  }
+  return out;
+};
+
+/** The inverse of `linesOf`, for lines that stay together in one `block` call. */
+const joinLines = (lines: readonly InlineContent[]): InlineContent => {
+  let text = "";
+  const marks: InlineContent["marks"][number][] = [];
+  for (const [i, line] of lines.entries()) {
+    if (i > 0) text += "\n";
+    for (const mark of line.marks) marks.push({ ...mark, from: mark.from + text.length, to: mark.to + text.length });
+    text += line.text;
+  }
+  return { text, marks };
+};
+
 const directInlineNodes = (el: HTMLElement): Node[] => [...el.childNodes].filter((node) =>
   !(node instanceof HTMLElement) || (!BLOCK_TAGS.has(node.tagName) && node.tagName !== "BR") || node.tagName === "BR",
 );
@@ -112,7 +165,17 @@ class Builder {
     }
   }
 
+  /** A block, split at its line breaks into same-type blocks (the model holds no in-block
+   *  newline; a pasted <br> means Enter). Code keeps its newlines. Returns the LAST block, so a
+   *  nested list after "a<br>b" in an item follows "b". */
   block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Record<string, unknown> = {}): PositionId {
+    if (type === "code" || !value.text.includes("\n")) return this.oneBlock(type, value, parent, attrs);
+    let id: PositionId | undefined;
+    for (const [i, line] of linesOf(value).entries()) id = this.oneBlock(type, line, parent, i === 0 ? attrs : {});
+    return id!;
+  }
+
+  private oneBlock(type: string, value: InlineContent, parent?: PositionId, attrs: Record<string, unknown> = {}): PositionId {
     const id = this.alloc.alloc(1)[0]!;
     this.content.push(marker(id, type, {}, parent));
     const off = this.at + this.inserted++;
@@ -131,6 +194,9 @@ class Builder {
       if (node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName)) {
         flush();
         this.element(node, parent);
+      } else if (wrapsBlocks(node)) {
+        flush();
+        this.blocks(node.childNodes, parent);
       } else {
         loose.push(node);
       }
@@ -167,7 +233,7 @@ class Builder {
       case "UL": case "OL": {
         const attrs = el.tagName === "OL" && el.hasAttribute("start") ? { start: Number(el.getAttribute("start")) } : {};
         const id = this.block(el.tagName === "OL" ? "ordered-list" : "list", { text: "", marks: [] }, parent, attrs);
-        for (const item of el.querySelectorAll(":scope > li")) this.listItem(item as HTMLElement, id);
+        this.listChildren(el, id);
         return;
       }
       case "FIGURE": this.figure(el, parent); return;
@@ -182,11 +248,120 @@ class Builder {
     }
   }
 
-  listItem(el: HTMLElement, parent: PositionId): void {
+  /**
+   * A list's children. Google Docs (and some other exporters) write a sub-list as a `<ul>`
+   * directly inside the parent `<ul>`, beside the `<li>`s rather than inside one: that sub-list
+   * belongs to the item before it. Reading only `:scope > li` dropped every nested item.
+   */
+  listChildren(el: HTMLElement, list: PositionId, make?: (value: InlineContent, attrs: Record<string, unknown>) => PositionId): void {
+    let last: PositionId | null = null;
+    for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
+      if (child.tagName === "LI") {
+        last = this.listItem(child, list, make);
+      } else if (child.tagName === "UL" || child.tagName === "OL") {
+        if (last === null) last = make ? make({ text: "", marks: [] }, {}) : this.block("list-item", { text: "", marks: [] }, list);
+        this.element(child, last);
+      }
+    }
+  }
+
+  /**
+   * One `<li>`. A list item holds text and nested lists, never paragraphs, so text that arrives
+   * wrapped in a block (`<li><p>red</p></li>`, which Google Docs and many editors emit) is the
+   * item's own text; a second text block in the same `<li>` becomes the next item. `make` is how
+   * an item is minted, so a paste into a list can join its first item to the caret's item.
+   */
+  listItem(el: HTMLElement, parent: PositionId, make = (value: InlineContent, attrs: Record<string, unknown>): PositionId => this.block("list-item", value, parent, attrs)): PositionId {
+    // A todo's state: its own box when the copy brought one, else the state this editor writes on
+    // the item itself (render.ts's appendTaskCheckbox), which survives a copy that began mid-text.
     const box = el.querySelector(":scope > input[type=checkbox]") as HTMLInputElement | null;
-    const attrs = box ? { checked: box.checked } : {};
-    const id = this.block("list-item", blockInlineOf(directInlineNodes(el)), parent, attrs);
-    for (const child of el.children) if (BLOCK_TAGS.has(child.tagName)) this.element(child as HTMLElement, id);
+    const stated = el.getAttribute("data-z-checked");
+    const attrs = box ? { checked: box.checked } : stated === "true" || stated === "false" ? { checked: stated === "true" } : {};
+    const own = blockInlineOf(directInlineNodes(el));
+    const blockKids = ([...el.children] as HTMLElement[]).filter((child) => BLOCK_TAGS.has(child.tagName) || wrapsBlocks(child));
+    let id: PositionId | null = null;
+    const textOf = (child: HTMLElement): InlineContent | null =>
+      TEXT_BLOCKS.has(child.tagName) || (child.tagName === "DIV" && !child.querySelector(BLOCK_SELECTOR))
+        ? blockInlineOf(child.childNodes)
+        : null;
+    if (own.text.trim().length > 0 || blockKids.length === 0) id = make(trimmed(own), attrs);
+    for (const child of blockKids) {
+      const lifted = textOf(child);
+      if (lifted !== null) { id = id === null ? make(trimmed(lifted), attrs) : this.block("list-item", trimmed(lifted), parent); continue; }
+      if (wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make, attrs); continue; }
+      id ??= make({ text: "", marks: [] }, attrs);
+      this.element(child, id);
+    }
+    return id ?? make({ text: "", marks: [] }, attrs);
+  }
+
+  /** A wrapper inside an `<li>` (`<div>`, or an inline element around blocks): its blocks read as the item's. */
+  private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value: InlineContent, attrs: Record<string, unknown>) => PositionId, attrs: Record<string, unknown>): void {
+    for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
+      if (TEXT_BLOCKS.has(child.tagName)) {
+        const value = trimmed(blockInlineOf(child.childNodes));
+        set(current() === null ? make(value, attrs) : this.block("list-item", value, parent));
+      } else if (BLOCK_TAGS.has(child.tagName)) {
+        const id = current() ?? make({ text: "", marks: [] }, attrs);
+        set(id);
+        this.element(child, id);
+      }
+    }
+  }
+
+  /**
+   * Blocks pasted INTO a list item. Pasting into a list means what typing there means: every
+   * pasted block becomes an item of the caret's list, in place. Without this a pasted `<ul>` was a
+   * list inside a list and a pasted `<p>` a paragraph inside one -- both uncontainable, so both
+   * were carried to after the whole list. The first pasted block's text joins the caret's own
+   * item (`join`), exactly as the first line of a plain multi-line paste does; with no `join`
+   * (the caret's item was empty and is being replaced) it is minted like the rest.
+   */
+  listBlocks(nodes: Iterable<Node>, list: PositionId, join?: PositionId, checked?: boolean): void {
+    let joined = join === undefined;
+    const item = (value: InlineContent, attrs: Record<string, unknown> = {}): PositionId => {
+      const box = "checked" in attrs || checked === undefined ? attrs : { ...attrs, checked };
+      if (!joined) {
+        joined = true;
+        const [first, ...rest] = linesOf(value);
+        this.inline(first!);
+        return rest.length === 0 ? join! : this.block("list-item", joinLines(rest), list, box);
+      }
+      return this.block("list-item", value, list, box);
+    };
+    const loose: Node[] = [];
+    const flush = (): void => {
+      if (loose.some(meaningful)) item(trimmed(inlineOf(loose)));
+      loose.length = 0;
+    };
+    const visit = (node: Node): void => {
+      if (!(node instanceof HTMLElement)) { loose.push(node); return; }
+      if (!BLOCK_TAGS.has(node.tagName)) {
+        if (wrapsBlocks(node)) { flush(); for (const child of node.childNodes) visit(child); }
+        else loose.push(node);
+        return;
+      }
+      flush();
+      switch (node.tagName) {
+        case "UL": case "OL":
+          this.listChildren(node, list, item);
+          return;
+        case "DIV": case "ARTICLE": case "ASIDE": case "SECTION":
+          if ([...node.children].some((child) => BLOCK_TAGS.has(child.tagName))) for (const child of node.childNodes) visit(child);
+          else item(trimmed(blockInlineOf(node.childNodes)));
+          return;
+        case "BLOCKQUOTE": case "DETAILS":
+          for (const child of node.childNodes) visit(child);
+          return;
+        case "PRE": item({ text: node.textContent ?? "", marks: [] }); return;
+        case "HR": return;
+        default:
+          if (TEXT_BLOCKS.has(node.tagName)) { item(trimmed(blockInlineOf(node.childNodes))); return; }
+          this.element(node, list);
+      }
+    };
+    for (const node of nodes) visit(node);
+    flush();
   }
 
   private slot(nodes: Iterable<Node>): Doc {
@@ -266,11 +441,21 @@ class Builder {
   }
 }
 
-export const htmlContent = (paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
+/** Where a block paste lands when the caret is in a list item: that item's list, and the item the
+ *  first pasted block joins (absent when the caret's item is empty and is replaced instead). */
+export interface ListLanding {
+  readonly list: PositionId;
+  readonly join?: PositionId;
+  /** The box an item gets when it brings none of its own: pasting into a todo list makes todos. */
+  readonly checked?: boolean;
+}
+
+export const htmlContent = (paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId, list?: ListLanding): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;
   const builder = new Builder(alloc, at);
-  if (paste.block) builder.blocks(body.childNodes, parent);
+  if (paste.block && list !== undefined) builder.listBlocks(body.childNodes, list.list, list.join, list.checked);
+  else if (paste.block) builder.blocks(body.childNodes, parent);
   else {
     let rich = inlineOf(body.childNodes);
     if (rich.text !== paste.plain && rich.text.trim() === paste.plain.trim()) {

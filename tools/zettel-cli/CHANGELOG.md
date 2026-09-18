@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.165.1 — 2026-09-18
+
+- Lists pasted from Google Docs and other apps keep their text and nesting instead of arriving as empty bullets.
+- Pasting a list, paragraphs or text with line breaks into the middle of a list puts the items where the caret is, not after the whole list.
+- Pressing Enter on an empty item in the middle of a list leaves the list at that spot, splitting it in two; in a nested list it moves the item out one level.
+- Lines pasted into a todo list become todos, and copied todos keep their check marks when pasted.
+- Pasted lines no longer carry leading tabs or spaces into list items.
+
 ## 0.165.0 — 2026-09-18
 
 - Agents can give themselves a small picture: `zettel_introduce` takes an optional `avatar` (raw

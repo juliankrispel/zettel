@@ -74,7 +74,7 @@ export default defineConfig({
     {
       name: "newsprint-webkit",
       testDir: "tools/newsprint/e2e",
-      testMatch: ["**/last-block-backspace.e2e.ts", "**/zero-block.e2e.ts", "**/quote-editing.e2e.ts"],
+      testMatch: ["**/last-block-backspace.e2e.ts", "**/zero-block.e2e.ts", "**/quote-editing.e2e.ts", "**/list-edges.e2e.ts"],
       fullyParallel: false,
       timeout: 90_000,
       use: { ...devices["Desktop Safari"] },

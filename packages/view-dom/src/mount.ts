@@ -2346,7 +2346,10 @@ export const mount = (
         // toggleList-off case. Callers reparenting the leaving item itself (e.g. outdentItem's sub-list
         // branch) pass `newListParent` = the leaving item's OWN id, so trailing siblings become ITS
         // children instead of stranding at root.
-        ops.push(spliceAt(doc, trailing[0]!.off, 0, [newListParent ? marker(newListId, "list", {}, newListParent) : marker(newListId, "list")]));
+        // The continuation keeps the list's own kind: splitting a numbered list must not turn its
+        // second half into bullets.
+        const kind = infoForMarker(listId, doc)?.type === "ordered-list" ? "ordered-list" : "list";
+        ops.push(spliceAt(doc, trailing[0]!.off, 0, [newListParent ? marker(newListId, kind, {}, newListParent) : marker(newListId, kind)]));
         for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
       }
       let caretShift = 0;
@@ -3071,6 +3074,10 @@ export const mount = (
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        plainEnterPending = true;
+        setTimeout(() => { plainEnterPending = false; }, 0);
+      }
       if (isCardPartEvent(e.target)) return;
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
@@ -3302,6 +3309,27 @@ export const mount = (
       }
     };
 
+    // CHROMIUM DROPS THE HTML FROM A PASTE'S beforeinput. Its `paste` event carries both
+    // flavours, but the `insertFromPaste` beforeinput that follows it carries only text/plain
+    // -- measured 2026-09-18 on a copy made inside this editor: paste types=[text/plain,
+    // text/html], beforeinput types=[text/plain]. Reading beforeinput alone turned every
+    // in-editor copy into a plain-text paste there: formatting, nesting and todo state lost.
+    // WebKit carries both on beforeinput. The `paste` event always fires first, so its HTML
+    // is held for exactly the beforeinput it announces and dropped on the next task.
+    let pendingPasteHtml: string | undefined;
+    // Set by a plain (unshifted, uncomposed) Enter keydown, for the beforeinput it produces.
+    let plainEnterPending = false;
+    const onPasteEvent = (e: ClipboardEvent): void => {
+      const html = e.clipboardData?.getData("text/html");
+      pendingPasteHtml = html || undefined;
+      if (pendingPasteHtml !== undefined) setTimeout(() => { pendingPasteHtml = undefined; }, 0);
+    };
+    const takePasteHtml = (): string | undefined => {
+      const html = pendingPasteHtml;
+      pendingPasteHtml = undefined;
+      return html;
+    };
+
     const onInput = (e: InputEvent): void => {
       if (isCardPartEvent(e.target)) return;
       // ROUTING (carry-in 3): a beforeinput fired at a cell host bubbles to
@@ -3460,7 +3488,7 @@ export const mount = (
         ? e.dataTransfer?.getData("text/plain") ?? null
         : e.data;
       const htmlPayload = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation"
-        ? e.dataTransfer?.getData("text/html") ?? undefined
+        ? (e.dataTransfer?.getData("text/html") || takePasteHtml()) ?? undefined
         : undefined;
 
       // The caret's EFFECTIVE block type — what Enter means depends on it (a fence
@@ -3468,7 +3496,14 @@ export const mount = (
       // the caret sits under; with no resolvable block there is nothing fence-like to
       // be inside, so "paragraph" is the honest answer rather than a guess.
       const caretBlockType = blockInfo(lo)?.type ?? "paragraph";
-      let intent = intentOf(e.inputType, payload, lo, hi, caretBlockType, htmlPayload);
+      // A PLAIN Enter is a paragraph break whatever inputType the engine chose for it. Chromium
+      // reports Enter in an empty todo item -- caret beside the item's non-editable checkbox -- as
+      // `insertLineBreak` (measured 2026-09-18), which this surface refuses as Shift+Enter; the
+      // Enter did nothing and the todo list could not be left. The keydown just before says which
+      // key it really was.
+      const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
+      plainEnterPending = false;
+      let intent = intentOf(inputType, payload, lo, hi, caretBlockType, htmlPayload);
       if (!intent) {
         // REFUSED, not declined. An inputType we cannot model is cancelled here,
         // so the browser's default never runs and the DOM cannot acquire content
@@ -3544,6 +3579,17 @@ export const mount = (
         // empty-inline drop, so a stray `"> "` line the author never typed is PERSISTED into the
         // markdown. Both arms below therefore stay live whatever this capability says.
         const quoteFold = opts?.capabilities?.inheritQuoteContextOnSplit !== false;
+        if (bi && bi.type === "list-item" && bi.parent !== "root" && isBlockEmpty(bi) && lo === hi) {
+          // ENTER ON AN EMPTY ITEM IS SHIFT+TAB. It leaves ONE level, in place: a nested item
+          // becomes an item of the list above (its later siblings nest under it), and a top-level
+          // item becomes a paragraph that splits its list in two (outdentOne). The old path
+          // (`emptyExit`) re-parented the item straight to the root and left its later
+          // siblings in the list it left -- so the list rendered whole and the new paragraph
+          // appeared AFTER all of it, and a nested item skipped every level at once.
+          e.preventDefault();
+          outdentItem();
+          return;
+        }
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
@@ -3600,7 +3646,9 @@ export const mount = (
         if (bi && bi.type === "blockquote") {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.markerId } };
         } else if (bi && bi.type === "list-item" && bi.parent !== "root") {
-          intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+          // `into`: the item a block paste's first block joins (input.ts's ListLanding).
+          const box = typeof attributesAt(ctx.getDoc(), bi.off)["checked"] === "boolean" ? { checked: false } : {};
+          intent = { ...intent, sibling: { type: "list-item", parent: bi.parent, ...box }, into: bi.markerId };
         } else if (bi && bi.parent !== "root" && canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         }
@@ -4011,6 +4059,7 @@ export const mount = (
       return out;
     };
 
+    hostEl.addEventListener("paste", onPasteEvent);
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
@@ -4346,6 +4395,7 @@ export const mount = (
       debugWriteSelection: writeSelection,
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
+        hostEl.removeEventListener("paste", onPasteEvent);
         hostEl.removeEventListener("keydown", onKeyDown);
         hostEl.removeEventListener("click", onClick);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
