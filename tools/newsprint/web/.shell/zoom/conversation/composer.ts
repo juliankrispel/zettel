@@ -60,6 +60,8 @@ export interface Composer {
    * put characters on screen that the model never saw, and the reply would send without them.
    */
   insertText(text: string): void;
+  hasUnsent(): boolean;
+  showUnsent(): void;
   destroy(): void;
 }
 
@@ -607,6 +609,8 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       draft.type(typed);
       afterInput(true);
     },
+    hasUnsent: () => unsentTarget() !== null,
+    showUnsent,
     destroy: () => {
       generation += 1; knownRead = null;
       host.ownerDocument.defaultView?.removeEventListener("colophon:prepare-rename", beforeRename);

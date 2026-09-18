@@ -12,6 +12,8 @@ export interface RecordMenuOptions {
   readonly trash?: (() => void) | null;
   readonly rename: (() => void) | null;
   readonly people?: () => void;
+  readonly hasUnsentReply?: () => boolean;
+  readonly showUnsentReply?: () => void;
   readonly win: Window;
 }
 
@@ -77,6 +79,14 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
   const archiveAct = itemFor("archive-record");
   const renameAct = itemFor("rename-record");
   name(renameAct, "rename-record", "Rename this record…");
+  const draftAct = page.createElement("button");
+  draftAct.type = "button";
+  draftAct.className = "zoom-record-menu-item";
+  draftAct.setAttribute("role", "menuitem");
+  draftAct.textContent = "Return to unsent reply";
+  draftAct.hidden = true;
+  draftAct.addEventListener("click", () => { close(); opts.showUnsentReply?.(); });
+  sheet.prepend(draftAct);
   if (opts.people) {
     const people = page.createElement("button");
     people.type = "button"; people.className = "zoom-record-menu-item";
@@ -118,9 +128,10 @@ export const mountRecordMenu = (opts: RecordMenuOptions): RecordMenu => {
 
   const open = (focus: HTMLButtonElement = archiveAct): void => {
     if (wrap.hidden) return;
+    draftAct.hidden = !opts.hasUnsentReply?.();
     sheet.hidden = false; sheet.inert = false;
     trigger.setAttribute("aria-expanded", "true");
-    focus.focus();
+    (focus === archiveAct && !draftAct.hidden ? draftAct : focus).focus();
   };
 
   trigger.addEventListener("click", () => { if (sheet.hidden) open(); else close(); });

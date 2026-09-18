@@ -2201,6 +2201,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   cursor: pointer;
 }
 .zoom-record-menu-item { display: flex; align-items: baseline; gap: 18px; justify-content: space-between; }
+.zoom-record-menu-item[hidden] { display: none; }
 .zoom-record-menu-item:hover { color: var(--action); }
 /* THE KEY, WHERE THE ACT IS. The registry's rule is that a shortcut is discoverable at the
    control that performs it, so the hint is beside the words rather than in an index nobody opens.

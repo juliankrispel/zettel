@@ -70,6 +70,8 @@ export interface TopBarOptions {
   readonly trash?: (() => void) | null;
   readonly rename?: (() => void) | null;
   readonly people?: () => void;
+  readonly hasUnsentReply?: () => boolean;
+  readonly showUnsentReply?: () => void;
 }
 
 export const mountTopBar = (opts: TopBarOptions): TopBar => {
@@ -244,7 +246,8 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   // Mounted before the discs so the presence discs stay the rightmost thing, which is where the
   // eye already looks for them.
   const menu = opts.setArchived === undefined ? null : mountRecordMenu({
-    host: right, setArchived: opts.setArchived, rename: opts.rename ?? null, trash: opts.trash, people: opts.people, win: doc.defaultView ?? window,
+    host: right, setArchived: opts.setArchived, rename: opts.rename ?? null, trash: opts.trash, people: opts.people,
+    hasUnsentReply: opts.hasUnsentReply, showUnsentReply: opts.showUnsentReply, win: doc.defaultView ?? window,
   });
   right.append(degraded, dot, discs);
   host.replaceChildren(crumb, right);

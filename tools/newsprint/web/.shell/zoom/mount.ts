@@ -187,6 +187,8 @@ export const withZoomPage = (
     rename: desktopRename(win),
     trash: desktopTrash(win),
     people: opts.openPeople,
+    hasUnsentReply: () => composer?.hasUnsent() ?? false,
+    showUnsentReply: () => composer?.showUnsent(),
   });
 
   const openRecord = (record: string): void => {

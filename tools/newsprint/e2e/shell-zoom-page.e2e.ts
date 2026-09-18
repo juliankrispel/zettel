@@ -1458,7 +1458,7 @@ const replyToTurn = (session: Session, seat: string, turn: string, text: string)
 // assertion in this scene vacuous -- Level 2 would show all three turns, there would be no door,
 // and a page that never learned about branches at all would pass the "both turns render" half.
 // `replyToTurn` checks the receipt says "in reply to reply=" before the browser is opened.
-test("Show reply returns from the document to the hidden draft that blocked an update", async ({ page }) => {
+test("Acts and Show reply return from the document to a hidden draft", async ({ page }) => {
   const session = await startSession({ prefix: "zoom-update-draft-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -1477,6 +1477,9 @@ test("Show reply returns from the document to the hidden draft that blocked an u
       observer.observe(document, { childList: true });
     });
     await zoomReady(page, session);
+    await page.getByRole("button", { name: "Acts for this record" }).click();
+    await expect(page.getByRole("menuitem", { name: "Return to unsent reply" })).toBeHidden();
+    await page.keyboard.press("Escape");
     await page.evaluate((turn) => { location.hash = `#t/${turn}`; }, turn);
     const input = page.locator(".zoom-composer-input");
     await input.click();
@@ -1488,6 +1491,17 @@ test("Show reply returns from the document to the hidden draft that blocked an u
     await expect(page.locator("#zoom-composer")).toBeHidden();
     const prepare = readFileSync("apps/desktop/src/prepare-update.js", "utf8");
     await expect.poll(() => page.evaluate((source) => window.eval(`(${source})(location.href)`), prepare)).toBe("unsent-reply");
+    await page.getByRole("button", { name: "Acts for this record" }).click();
+    await expect(page.getByRole("menuitem", { name: "Return to unsent reply" })).toBeFocused();
+    await page.getByRole("menuitem", { name: "Return to unsent reply" }).click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
+    await expect(input).toHaveText("Keep this unsent branch reply.");
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#zoom-composer")).toBeHidden();
     await page.evaluate(() => window.dispatchEvent(new Event("colophon:show-unsent-reply")));
     await expect.poll(() => new URL(page.url()).hash).toBe(`#t/${turn}`);
     await expect(input).toHaveText("Keep this unsent branch reply.");
