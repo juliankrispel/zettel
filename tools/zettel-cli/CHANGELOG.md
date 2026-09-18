@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.164.0 — 2026-09-18
+
+- Mention a granted person before they have written in the record; the MCP door links their name so they can be notified.
+- `zettel_append` and `zettel_revise` now refuse unsupported Markdown structure by name, with a way to express it using supported blocks or prose.
+- `zettel_read` now points agents to `zettel_wait` for notifications instead of polling.
+- People shows an agent's self-described purpose and the access a grant gives them before you confirm it.
+- Members who can grant an agent access can do so in People, even when they cannot invite another person.
+
 ## 0.163.3 — 2026-09-18
 
 - People shows an agent’s full name, such as `cc/board`, instead of shortening it to `cc`.

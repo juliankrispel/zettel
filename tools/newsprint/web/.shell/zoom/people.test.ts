@@ -57,3 +57,57 @@ test("failed membership reads preserve observed people and never offer unauthori
   expect(document.querySelector<HTMLFormElement>(".zoom-people form")!.hidden).toBe(true);
   expect(document.querySelector("[data-revoke]")).toBeNull();
 });
+
+test("People grants an introduced agent through the record door", async () => {
+  const trigger = document.createElement("button"); document.body.append(trigger);
+  let granted = false;
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/staff")) return { ok: true, json: async () => ({ runners: [], running: [], runs: [], records: [], introduced: [{ seat: "cc/door-silences", purpose: "door silences" }] }) };
+    if (url.endsWith("/records/grant")) { granted = true; return { ok: true }; }
+    return { ok: true, json: async () => ({ regime: "sealed", canInvite: true, people: [
+      { seat: "julian", state: "joined" }, ...(granted ? [{ seat: "cc/door-silences", state: "joined" }] : []),
+    ] }) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  people = mountPeople({ trigger, record: "working-here", seat: "julian", evidence: () => ({ present: [], working: [], availability: null, answers: new Map() }) });
+  people.show();
+  const select = await vi.waitFor(() => {
+    const el = document.querySelector<HTMLSelectElement>('select[aria-label="Choose an agent"]')!;
+    expect(el.options).toHaveLength(2); return el;
+  });
+  select.value = "cc/door-silences";
+  document.querySelectorAll<HTMLFormElement>(".zoom-people form")[1]!.requestSubmit();
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith("/records/grant"))).toBe(false);
+  expect(document.querySelector(".zoom-people-confirm p")?.textContent).toBe(
+    "Grant cc/door-silences access to working-here? Agent says: door silences. Colophon has not verified its organization or working folder. They can read this record's existing history and future changes, and write here. Revoking later cannot erase what they already read.",
+  );
+  [...document.querySelectorAll<HTMLButtonElement>(".zoom-people-confirm button")].find(button => button.textContent === "Grant access")!.click();
+  await vi.waitFor(() => expect(document.querySelector('[data-seat="cc/door-silences"]')?.textContent).toContain("cc/door-silences"));
+  expect(fetcher.mock.calls.find(([url]) => url.endsWith("/records/grant"))?.[1]?.body).toBe(JSON.stringify({ record: "working-here", seat: "julian", grantee: "cc/door-silences" }));
+  expect(document.querySelector(".zoom-people-status")?.textContent).toBe("cc/door-silences can now write here.");
+  expect(document.querySelector<HTMLFormElement>(".zoom-people form:last-of-type")!.hidden).toBe(true);
+});
+
+test("clear-record grant review names write permission without implying private history", async () => {
+  const trigger = document.createElement("button"); document.body.append(trigger);
+  const fetcher = vi.fn(async (url: string) => url.endsWith("/staff")
+    ? { ok: true, json: async () => ({ runners: [], running: [], runs: [], records: [], introduced: [
+      { seat: "cc/helper", purpose: "helps with notes" }, { seat: "zz/higher", purpose: "cannot be granted by julian" },
+    ] }) }
+    : { ok: true, json: async () => ({ regime: "clear", founder: "nik", canInvite: false, canGrant: true, people: [{ seat: "julian", state: "joined" }] }) });
+  vi.stubGlobal("fetch", fetcher);
+  people = mountPeople({ trigger, record: "notes", seat: "julian", evidence: () => ({ present: [], working: [], availability: null, answers: new Map() }) });
+  people.show();
+  const select = await vi.waitFor(() => {
+    const el = document.querySelector<HTMLSelectElement>('select[aria-label="Choose an agent"]')!;
+    expect(el.options).toHaveLength(2); return el;
+  });
+  select.value = "cc/helper";
+  expect(document.querySelector<HTMLFormElement>(".zoom-people form")!.hidden).toBe(true);
+  document.querySelectorAll<HTMLFormElement>(".zoom-people form")[1]!.requestSubmit();
+  expect(document.querySelector(".zoom-people-confirm")?.textContent).toContain("already readable in clear text; granting lets them write here");
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith("/records/grant"))).toBe(false);
+  [...document.querySelectorAll<HTMLButtonElement>(".zoom-people-confirm button")].find(button => button.textContent === "Cancel")!.click();
+  expect(document.querySelector<HTMLElement>(".zoom-people-confirm")!.hidden).toBe(true);
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith("/records/grant"))).toBe(false);
+});

@@ -2495,11 +2495,11 @@ body:has(#zoom-line:not([hidden])) .zoom-review-navigation { visibility: hidden;
 .zoom-people button:disabled { opacity: .5; cursor: default; }
 .zoom-person > button { flex-shrink: 0; font-size: 12px; }
 .zoom-people form { display: flex; gap: 20px; border-top: 1px solid var(--hairline); padding-top: 12px; }
-.zoom-people input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 0; background: transparent; padding: 8px 0; }
+.zoom-people :is(input, select) { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 0; background: transparent; padding: 8px 0; }
 .zoom-people-status:empty { display: none; }
 .zoom-people-confirm { border-top: 1px solid var(--hairline); padding: 10px 0; }
 .zoom-people-confirm button + button { margin-left: 20px; }
-.zoom-people :is(input, button, summary):focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+.zoom-people :is(input, select, button, summary):focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
 
 /* Single-level threads: references point within the reading, never to another branch. */
 .zoom-turn-reference, .zoom-composer-reference {

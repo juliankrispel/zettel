@@ -2,7 +2,7 @@
 // record writes -- `composer.ts` owns both.
 
 import type { Doc } from "@zettel/model";
-import { parseMentions, unlinkedMentions, type ReplyInputBlock } from "@zettel/marginalia";
+import { mentionableSeats, parseMentions, unlinkedMentions, type ReplyInputBlock } from "@zettel/marginalia";
 import { replyBlocksAreEmpty, replyBlocksFromDoc } from "../../../reply-doc.ts";
 import { unansweredFor } from "../../../../../zettel-cli/src/unanswered.ts";
 import { displayFormOf } from "./view.ts";
@@ -50,22 +50,20 @@ export const mentionVocabulary = (parts: {
   readonly granted: readonly string[];
   readonly self: string;
 }): readonly MentionableSeat[] =>
-  mentionableFrom(parts.roster, parts.working, [...parts.authors, ...parts.granted], parts.self);
+  mentionableFrom(parts.roster, parts.working, parts.authors, parts.self, parts.granted);
 
 /**
- * WHAT SEND MAY LINK: the record-derived union, the same two halves a door would use. Kept as one
- * function so the menu can never offer a seat that send then refuses to link (the invariant
- * `mentions.ts`'s header states in so many words). Roster and working seats are deliberately NOT
- * here: presence is ephemeral and a door cannot see it, so linking against it would make the same
- * draft link on one reload and not the next.
+ * WHAT SEND MAY LINK: the same four halves as the door and menu, through marginalia's one union.
  */
-export const linkableSeats = (authors: readonly string[], granted: readonly string[]): readonly string[] =>
-  [...new Set([...authors, ...granted])];
+export const linkableSeats = (
+  authors: readonly string[], granted: readonly string[], roster: readonly string[] = [], working: readonly string[] = [],
+): readonly string[] => mentionableSeats(authors, granted, roster, working);
 
 /** A seat this host has MET: introduced through `zettel_introduce`, or hired. With its one line. */
 export interface KnownSeat {
   readonly seat: string;
   readonly purpose: string;
+  readonly source?: "introduced" | "hired";
 }
 
 /**

@@ -35,6 +35,11 @@ test("mentionableFrom keeps a working seat reachable after its watcher disconnec
   ]);
 });
 
+test("mentionableFrom offers a granted seat before its first write", () => {
+  expect(mentionableFrom([], [], [], "julian", ["archivist/claude"]))
+    .toEqual([{ seat: "archivist/claude", present: false }]);
+});
+
 test("mentionableFrom offers record authors, absent unless live", () => {
   // The ruling on testing-colophon Finding 3: a seat that has WRITTEN here is mentionable with
   // autocomplete even when it holds no live connection and no working claim — an MCP-side
