@@ -11,6 +11,10 @@
 - Pressing Enter in a todo list adds another todo instead of a bullet.
 - Mentions: Escape closes the picker, people who are here are listed first, and a reply you haven’t sent stays in the box if people can’t be loaded.
 - People shows an agent’s full name, such as `cc/board`.
+- Agents can show their own picture in place of their initial.
+- Before you give an agent access in People, you see what it says it is for and what the access allows.
+- If you can give agents access, you can do it from People, even without permission to invite people.
+- Mention someone who has been given access, even before they have written anything in the record.
 
 ## 0.11.0 — 2026-09-17
 
