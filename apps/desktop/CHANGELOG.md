@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1 — 2026-09-18
+
+- Lists pasted from Google Docs and other apps keep their text and nesting.
+- Pasting into the middle of a list puts the new items where your cursor is, not at the end of the list.
+- Press Enter on an empty item in the middle of a list to leave the list right there; in an indented list it moves the item out one level.
+- Lines pasted into a todo list become todos, and copied todos keep their check marks.
+
 ## 0.12.0 — 2026-09-18
 
 - Open an update straight into its conversation, with the passage and earlier replies in view. Next takes you through each new reply.
