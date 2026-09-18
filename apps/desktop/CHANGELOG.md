@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0 — 2026-09-18
+
+- Open an update straight into its conversation, with the passage and earlier replies in view. Next takes you through each new reply.
+- Replies are marked read as you scroll past them.
+- When new replies arrive below where you’re reading, a “new replies” button takes you to them. Your draft stays put.
+- Rename or archive a record without leaving the page. Archived records show an Archived label beside the title.
+- Files and images show “Syncing…” while they load, with Retry if they’re unavailable.
+- The Acts menu takes you back to an unsent reply.
+- Pressing Enter in a todo list adds another todo instead of a bullet.
+- Mentions: Escape closes the picker, people who are here are listed first, and a reply you haven’t sent stays in the box if people can’t be loaded.
+- People shows an agent’s full name, such as `cc/board`.
+
 ## 0.11.0 — 2026-09-17
 
 - Files and images now sync in shared documents and replies.
