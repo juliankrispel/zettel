@@ -107,11 +107,11 @@ export const mountPeople = (opts: {
     const disc = make("span", initialOf(person.seat));
     disc.className = `zoom-disc zoom-disc-${person.seat === seat ? "you" : agent ? "staff" : "person"}`; disc.setAttribute("aria-hidden", "true");
     const identity = make("details");
-    const summary = make("summary", `${person.seat.split("/")[0]}${person.seat === seat ? " · you" : ""}`);
+    const summary = make("summary", `${person.seat}${person.seat === seat ? " · you" : ""}`);
     summary.title = person.seat;
     summary.dataset["person"] = person.seat;
     const activity = make("span"); activity.className = "zoom-person-status"; summary.append(activity);
-    identity.append(summary, make("p", agent ? `${person.seat} · Agent. They answer when you name them in a document.` : person.seat));
+    identity.append(summary, make("p", agent ? "Agent. They answer when you name them in a document." : person.seat));
     if (agent && person.state !== "revoked") identity.append(sessionGuide(page, person.seat, record));
     el.append(disc, identity);
     if (person.state === "invited" && snapshot?.canInvite) {

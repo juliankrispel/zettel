@@ -1,6 +1,26 @@
 import { expect, test } from "@playwright/test";
 import { startSession, zettel } from "./harness.ts";
 
+test("People names a namespaced agent by its full seat", async ({ page }) => {
+  const session = await startSession({ prefix: "people-label-", seat: "agent" });
+  await page.route("**/.well-known/zettel/invitations/people", route => route.fulfill({ json: {
+    title: "A document", regime: "sealed", canInvite: false,
+    people: [{ seat: "cc/board", state: "joined" }, { seat: "cc/perf", state: "joined" }],
+  } }));
+  try {
+    await page.goto(`${session.origin}/r/?view=zoom&as=${session.seat}`);
+    await expect(page.locator("#editor")).toHaveAttribute("contenteditable", "true");
+    await page.getByRole("button", { name: "People on this document" }).click();
+    const row = page.locator('.zoom-person[data-seat="cc/board"]');
+    const name = row.locator(":scope > details > summary");
+    await expect(row.locator(".zoom-disc")).toHaveText("B");
+    await expect(name).toContainText("cc/board");
+    await expect(page.locator('.zoom-person[data-seat="cc/perf"] > details > summary')).toContainText("cc/perf");
+    await name.click();
+    await expect(row.locator(":scope > details > p")).toHaveText("Agent. They answer when you name them in a document.");
+  } finally { await session.stop(); }
+});
+
 test("People keeps a staged name, copies from a WebKit gesture, and leaves the document in place", async ({ page }, info) => {
   const session = await startSession({ prefix: "people-e2e-", seat: "agent" });
   if (info.project.name === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: session.origin });
