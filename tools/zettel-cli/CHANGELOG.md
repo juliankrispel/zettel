@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.167.0 — 2026-09-21
+
+- Opening a record no longer waits while your folders are scanned: a slow folder is scanned at most once a second.
+- `zettel serve` now names a folder that is slow to scan, and what it costs, so you can point your roots somewhere smaller.
+
 ## 0.166.1 — 2026-09-21
 
 - Click a reply to mark it read.

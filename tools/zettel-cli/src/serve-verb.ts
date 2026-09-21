@@ -948,6 +948,13 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
 
   const server = serveRoots(() => readRootsChecked(opts), {
+    // A ROOT'S PRICE, SAID OUT LOUD. The shelf walk answers from a short window now (serve.ts), but
+    // a root that costs seconds a walk is still a root worth knowing about: before this the cost
+    // was invisible, and a 44GB folder holding two records made the app look hung.
+    onSlowShelf: ({ root, ms }) => log(
+      `serve: walking ${root} takes ${ms}ms and it is walked whenever your records are listed. ` +
+      `If it holds few records, point a root at the folder that does (zettel roots remove ${root}).`,
+    ),
     listeningPresence: {
       ...waits,
       availability: (dir) => {
