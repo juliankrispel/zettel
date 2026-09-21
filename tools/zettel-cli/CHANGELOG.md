@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.166.1 — 2026-09-21
+
+- Click a reply to mark it read.
+- Read replies fade to a softer ink; unread replies stay full strength.
+
 ## 0.166.0 — 2026-09-21
 
 - Reply and finish a conversation in one step: the caret beside Send offers “Send and resolve”.

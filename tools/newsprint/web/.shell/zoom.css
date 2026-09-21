@@ -2476,14 +2476,19 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-review-navigation[hidden] { display: none; }
 /* Reserve the update slot for the whole conversation: live replies never shift its passage. */
 #zoom-conversation[data-update-space] #zoom-passage { padding-top: 64px; }
-.zoom-review-navigation button, .zoom-review-read { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }
-.zoom-review-navigation button:hover, .zoom-review-read:hover { color: var(--ink); text-decoration: underline; }
-.zoom-review-navigation button:focus-visible, .zoom-review-read:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.zoom-review-navigation button { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }
+.zoom-review-navigation button:hover { color: var(--ink); text-decoration: underline; }
+.zoom-review-navigation button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 body:has(#zoom-line:not([hidden])) .zoom-review-navigation { visibility: hidden; }
-.zoom-turn[data-review-past] .zoom-turn-body { color: var(--ink-soft); }
-.zoom-turn-actions:has(.zoom-review-read) { justify-self: stretch; }
-.zoom-turn > .zoom-review-read { grid-column: 2 / -1; grid-row: 5; justify-self: end; }
-.zoom-review-read { margin-left: auto; font: 13px/20px var(--font-talk); }
+/* READ IS INK WEIGHT (ruled 2026-09-21). Unread keeps full-strength ink; a turn you have read
+   settles back to soft. It replaces `data-review-past`, which could only dress the run ABOVE the
+   divider -- so a turn read out of order looked unread where it stood. The divider still says
+   where you stopped; this says what you have read.
+   The whole turn is the control that marks itself read, so an unread one takes a pointer. */
+.zoom-turn[data-read="false"] .zoom-turn-body { color: var(--ink); }
+.zoom-turn[data-read="true"] .zoom-turn-body { color: var(--ink-soft); }
+.zoom-turn[data-read="false"] { cursor: pointer; }
+.zoom-turn[data-read="false"]:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .zoom-review-boundary { display: flex; align-items: center; gap: 14px; margin: 24px 0; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
 .zoom-review-boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
 
