@@ -23,13 +23,19 @@ const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // Same containment rules as serve-verb.test.ts: every fixture injects configDir, stateDir,
 // heldRoot, keysRoot, staticDir so nothing touches the developer's real XDG homes.
+//
+// syncRoot BELONGS IN THAT LIST and was missing (2026-09-21). Without it `cmdServe` subscribed to
+// the DEVELOPER'S OWN sync bindings, so results depended on whose machine ran the suite — gate 4b
+// failed only for a developer who happened to have a relay that was down. A test that reads live
+// personal state is not isolated even while it passes.
 interface Sandbox extends ServeVerbOpts { readonly configDir: string; readonly stateDir: string; readonly lines: string[]; }
 const sandbox = (): Sandbox => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "stable-port-")));
   const lines: string[] = [];
   return {
     configDir: join(base, "config"), stateDir: join(base, "state"), staticDir: join(base, "static"),
-    heldRoot: join(base, "held"), keysRoot: join(base, "keys"), noBrowser: true,
+    heldRoot: join(base, "held"), keysRoot: join(base, "keys"), syncRoot: join(base, "sync"),
+    noBrowser: true,
     lines, log: (line: string) => { lines.push(line); },
   };
 };

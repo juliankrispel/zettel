@@ -74,6 +74,16 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   /** When this server came up, ISO — same value the discovery note carries. */
   readonly startedAt?: string;
   /**
+   * Sync bindings that are failing right now, asked FRESH on every request — the butler holds no
+   * sync state of its own, and a snapshot taken at startup would report an outage that has since
+   * healed. Absent means the caller runs no sync; an empty result means it runs sync and all of
+   * it is well, and the two must not collapse into one another.
+   */
+  readonly syncTrouble?: () => readonly {
+    readonly recordId: string; readonly dormant: boolean;
+    readonly reason: string; readonly consecutiveFailures: number;
+  }[];
+  /**
    * The editor's static chrome — `index.html`, its stylesheet and its bundle.
    *
    * Absent means this server relays records and serves no page, which is what every test that
@@ -492,7 +502,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // walker (see the `const build = (roots) => ...` a few lines down) -- a second `const build`
     // in the same scope would be a duplicate declaration, not a shadow.
     heldRoot: _heldRoot, custody: _custody, mcp: _mcp, invitations: _invitations, grantAtDoor: _grantAtDoor, revokeAtDoor: _revokeAtDoor, staff: _staff, build: buildStamp,
-    startedAt, ...recordOpts
+    startedAt, syncTrouble, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
@@ -763,6 +773,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // a body without the keys — absence must read as "did not say", never as null-the-string.
       ...(buildStamp === undefined ? {} : { build: buildStamp }),
       ...(startedAt === undefined ? {} : { startedAt }),
+      // OPTIONAL, AND NOT A PROTOCOL BUMP: the client reads it when present and never insists on
+      // it, so a host that predates this field still satisfies a new client. (The v2 bump for
+      // `unreachableRoots` was forced by the opposite choice — that client REQUIRES the field.)
+      ...(syncTrouble === undefined ? {} : { syncTrouble: syncTrouble() }),
     });
   };
 
