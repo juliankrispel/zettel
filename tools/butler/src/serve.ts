@@ -1418,8 +1418,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // into a `void` context and its rejections would escape that catch entirely. The
       // `/backlinks` route below already solved this: `void ...then(onResolved, onRejected)`, with
       // the failure arm answering rather than throwing. Same shape here, for the same reason.
-      void stateSweeper.conversationsFor(paths, viewer).then(
-        (swept) => {
+      // BOTH QUESTIONS AT ONCE. The conversation is per-reader and the activity is not, but they
+      // are answered by the same child from the same replay -- asking in parallel means the
+      // second one is a cache hit rather than a second read (state-sweeper-child.ts's `stateOf`).
+      void Promise.all([stateSweeper.conversationsFor(paths, viewer), stateSweeper.activityFor(paths)]).then(
+        ([swept, activityByPath]) => {
           const states: ShelfRecordState[] = docs.map((doc) => {
             const conversation = swept.get(doc.path) ?? { unknown: "this record was not in the sweep's answer" };
             // PRESENCE IS READ FROM RECORDS ALREADY SERVED, NEVER `recordFor(dir)`. That function
@@ -1437,7 +1440,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
               active: newestActivity(doc.path) ?? undefined,
               now: Date.now(),
             });
-            return { record: doc.name, waiting: isWaiting(reason), reason, owed: owedFor(conversation) };
+            // `?? null` is "the sweep could not read this record", the same absence the child
+            // reports -- never an empty summary, which would read as "nothing has happened here".
+            return {
+              record: doc.name,
+              waiting: isWaiting(reason),
+              reason,
+              owed: owedFor(conversation),
+              activity: activityByPath.get(doc.path) ?? null,
+            };
           });
           sendJson(res, 200, JSON.stringify({ states }));
         },
