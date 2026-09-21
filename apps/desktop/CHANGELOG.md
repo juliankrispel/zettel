@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 — 2026-09-21
+
+- Reply and finish a conversation in one step: the caret beside Send offers “Send and resolve”. The separate Resolve link is gone.
+- Click a reply to mark it read. Read replies fade to a softer ink; unread replies stay full strength.
+- The line under the reply box only appears when a conversation is waiting on you.
+- Opening a record no longer waits while your folders are scanned.
+- An unreachable relay no longer retries every two seconds in the background; Colophon backs off and reconnects on its own when the relay returns.
+
 ## 0.12.1 — 2026-09-18
 
 - Pasting a list from Google Docs or a web page no longer leaves empty bullets.
