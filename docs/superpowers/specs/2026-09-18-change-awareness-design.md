@@ -6,6 +6,14 @@ Surface: the Newsprint zoom shell (`tools/newsprint/web/.shell/zoom/`), the page
 Touches: `2026-09-07-zoom-shell.md` §2 (levels), §3 (Level 0), §7 (news versus debt);
 task-board rows 135, 149, 159, 164.
 
+## The quiet contract
+
+1. **One ledger.** Every mark is a projection of the attention ledger; reading writes nothing.
+2. **Nothing in the top bar counts in print.** The state dot's sentence carries the number.
+3. **The pill speaks for this page only.** No other record may take that slot.
+4. **The shelf states, never announces.** Marks and one short meta at rest; the sentence on hover.
+5. **No list page.** A sequence is a line; the library is the list.
+
 ## Why
 
 A reader working in one record has no quiet way to learn that other records moved. The shelf shows
@@ -91,7 +99,16 @@ interface RecordActivity {
   `RecordConversation`. No new loading, no new process.
 - **Filenames, not counters**, because the ledger stores filenames (`attention-persistence.ts`).
 - A transaction counts when it touches body or title positions; one that writes only reply or
-  thread content is excluded. The classifier is named in the plan and unit-tested on both sides.
+  thread content is excluded.
+- **One function with `zettel_read {since}` (row 170).** The scan that walks a record's
+  transactions after a point, classifies each as body/title or margin, and stops at a cap is
+  written once, in the CLI, and both callers use it:
+  - this summary maps its result to `{file, seat}` pairs;
+  - row 170's read maps the same result to changed blocks and turns.
+  - **The cap and `truncated` are the same constant and the same meaning in both.** A caller that
+    sees `truncated` knows older changes exist and must not read the list as complete.
+  - Row 170 is unbuilt, so slice 1 writes this function and row 170 consumes it. Its tests cover
+    both mappings, so the second caller cannot drift.
 - An unreadable record yields `UnreadableRecord` (a reason), never a zeroed summary.
 - Types live in `shelf-state-kernel.ts`, so the butler's zero-dependency gate holds.
 
@@ -117,10 +134,19 @@ New module `zoom/record-marks.ts`. Pure functions over (activity, ledger state):
 - **Rows:** title, then two fixed 16px columns — activity (○ new, ● changed) and waiting
   (obligation ●). No carets on rows; the selected record is semibold, not raised. Each mark has an
   `aria-label` ("New", "Changed", "Waiting on you").
-- **On hover and keyboard focus**, the row states what moved and when, from the summary and the
-  server's observed `active` time: "Alex changed this · 8m ago", "nik created this · 2m ago",
-  "Nik renamed this · 1h ago". The same sentence is the row's accessible description. Nothing is
-  printed at rest.
+- **A changed row prints, at rest, the changer's 16px disc followed by the short time** it last
+  moved ("8m"), using the server's observed `active` — the disc vocabulary of §3, at the size the
+  shelf can carry. The row prints no time today (`documents-view.ts` renders the title alone), so
+  this slice adds it and delivers §2's level −1 promise ("title, when it last moved, a dot").
+  - The disc says *who*; its presence says *changed*. The ink ● is therefore not drawn beside a
+    disc — it would say the same thing twice — and remains for the case with no single changer: a
+    collapsed section's roll-up, and a record changed by seats the shelf cannot name.
+  - Several changers: the most recent seat's disc, and the sentence names the rest.
+  - ○ (new) and the obligation ● (waiting on you) keep their own columns and are never replaced.
+- **On hover and keyboard focus**, the row states what moved and when in words: "Alex changed this
+  · 8m ago", "nik created this · 2m ago", "Nik renamed this · 1h ago", "Alex and Nik changed this
+  · 8m ago". That sentence is also the row's accessible description, so the disc is never the only
+  carrier of who.
 - **Staff** leaves `footer.zoom-sidebar-foot`. `shell-zoom-staff.e2e.ts`'s entry step is rewritten
   or retired with row 159; this slice does not add a replacement door.
 
