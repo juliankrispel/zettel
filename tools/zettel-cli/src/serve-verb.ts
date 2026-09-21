@@ -40,6 +40,8 @@ import { version, versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { canonicalDir, listBindings, loadBinding, saveBinding, syncRootDefault, RecordIdCollision, type SyncBinding } from "./sync-state.ts";
+import { SyncHealth } from "./sync-backoff.ts";
+import { abortableSleep, runSseSubscription } from "./sync-subscription.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { detectRunners, discoverAccounts } from "./staff-hire.ts";
@@ -833,49 +835,21 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // immediately, with no restart required, closing the scope limit an earlier slice of this file
   // named here.
   const sseAborts: AbortController[] = [];
+  // ONE HEALTH LEDGER FOR THE WHOLE HOST, so `--status` reports every failing binding from one
+  // place, and so each binding's backoff is its own (a dead relay must not put a healthy one on
+  // a slow poll). Deliberately NOT in the startup banner: nothing has failed yet when that
+  // prints. See sync-backoff.ts for the policy and why it exists.
+  const syncHealth = new SyncHealth();
   const subscribeSse = (binding: SyncBinding): void => {
     const controller = new AbortController();
     sseAborts.push(controller);
-    const RETRY_MS = 2000;
-    const url = `${binding.relay}/.well-known/zettel/relay/records/${binding.recordId}/events`;
-    void (async () => {
-      while (!controller.signal.aborted) {
-        try {
-          const res = await fetch(url, { signal: controller.signal });
-          if (res.status !== 200 || res.body === null) {
-            await new Promise((r) => setTimeout(r, RETRY_MS));
-            continue;
-          }
-          // ON (RE)CONNECT, A MANIFEST DIFF BOTH DIRECTIONS (spec §4) — not only the events this
-          // stream happens to replay: a connection opened after this host was offline for a
-          // while must catch up on everything it missed, and a manifest diff is what already
-          // does that (`eventsSince`/SSE replay is a wake-up signal only, never the catch-up
-          // mechanism itself — the fold is the decider, see sync-engine.ts).
-          await runSync(binding);
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buf = "";
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            let boundary: number;
-            let changed = false;
-            while ((boundary = buf.indexOf("\n\n")) !== -1) {
-              const frame = buf.slice(0, boundary);
-              buf = buf.slice(boundary + 2);
-              if (frame.startsWith("event: txn")) changed = true;
-            }
-            // One manifest covers every complete event already delivered in this chunk.
-            if (changed) await runSync(binding);
-          }
-        } catch (err) {
-          if (controller.signal.aborted) return;
-          log(`sync: SSE for ${binding.recordId} dropped (${(err as Error).message}); retrying`);
-        }
-        if (!controller.signal.aborted) await new Promise((r) => setTimeout(r, RETRY_MS));
-      }
-    })();
+    void runSseSubscription(binding, controller.signal, {
+      fetch: (target, init) => fetch(target, init),
+      sleep: abortableSleep,
+      runSync,
+      log,
+      health: syncHealth,
+    });
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
@@ -948,6 +922,18 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
 
   const server = serveRoots(() => readRootsChecked(opts), {
+    // Asked fresh per request: the ledger is live, and a snapshot would report a healed outage.
+    syncTrouble: () => syncHealth.troubled().map(t => ({
+      recordId: t.recordId, dormant: t.dormant,
+      reason: t.reason, consecutiveFailures: t.consecutiveFailures,
+    })),
+    // A ROOT'S PRICE, SAID OUT LOUD. The shelf walk answers from a short window now (serve.ts), but
+    // a root that costs seconds a walk is still a root worth knowing about: before this the cost
+    // was invisible, and a 44GB folder holding two records made the app look hung.
+    onSlowShelf: ({ root, ms }) => log(
+      `serve: walking ${root} takes ${ms}ms and it is walked whenever your records are listed. ` +
+      `If it holds few records, point a root at the folder that does (zettel roots remove ${root}).`,
+    ),
     listeningPresence: {
       ...waits,
       availability: (dir) => {

@@ -126,14 +126,14 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     for (const [index, el] of rows.entries()) {
       const handle = el.dataset["handle"]!, isUnread = known.has(handle);
       el.toggleAttribute("data-review-past", at >= 0 && index < at);
-      const action = el.querySelector<HTMLElement>(".zoom-review-read");
-      if (!isUnread) { action?.remove(); continue; }
-      if (!action) {
-        const mark = page.createElement("button"); mark.type = "button";
-        mark.className = "zoom-review-read"; mark.textContent = "Mark read";
-        mark.addEventListener("click", () => acknowledge([handle]));
-        (el.querySelector(".zoom-turn-actions") ?? el).append(mark);
-      }
+      // EVERY TURN SAYS WHICH IT IS. `data-review-past` only ever described the run above the
+      // divider; the ink weight in zoom.css keys off THIS, so a turn read out of order looks read
+      // where it stands rather than only once the divider has moved past it.
+      el.dataset["read"] = String(!isUnread);
+      // An unread turn is the control that marks itself read, so it is reachable by keyboard; a
+      // read one is not actionable (reading is one-way here) and leaves the tab order.
+      el.tabIndex = isUnread ? 0 : -1;
+      el.querySelector<HTMLElement>(".zoom-review-read")?.remove();
     }
     if (!first) boundary.remove();
     else if (boundary.nextElementSibling !== first) first.before(boundary);
@@ -165,6 +165,34 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     readingUntil = win.performance.now() + 1500; lastY = win.scrollY; observeReading(false);
   };
   const stopReading = () => { readingUntil = 0; };
+  /**
+   * THE TURN IS THE CONTROL (ruled 2026-09-21). A click on a turn marks it read -- and only read:
+   * clicking again does nothing, because putting something back on your list is a heavier act than
+   * a stray click deserves, and it will get its own door when it gets one.
+   *
+   * TWO CLICKS ARE NOT THIS ONE. A click on a control inside the turn ("N replies ›", Reply, a
+   * mention, a suggestion's Accept) belongs to that control; and a click that ENDS a selection is
+   * the end of a drag across the words, which is quoting, not acknowledging.
+   */
+  const claimable = (target: EventTarget | null): HTMLElement | null => {
+    const el = target instanceof win.HTMLElement ? target : null;
+    if (el === null || el.closest('button, a, input, textarea, select, [contenteditable="true"], [role="button"]')) return null;
+    const turn = el.closest<HTMLElement>(".zoom-turn[data-handle]");
+    return turn !== null && turn.dataset["read"] === "false" ? turn : null;
+  };
+  const readByHand = (event: Event): void => {
+    const turn = claimable(event.target);
+    if (turn === null) return;
+    const selection = win.getSelection();
+    if (selection !== null && !selection.isCollapsed && selection.toString().trim().length > 0) return;
+    acknowledge([turn.dataset["handle"]!]);
+  };
+  const readByKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (claimable(event.target) === null) return;
+    event.preventDefault();
+    readByHand(event);
+  };
   const scroll = () => {
     const down = win.scrollY > lastY; lastY = win.scrollY;
     if (down && win.performance.now() < readingUntil && !page.hidden) observeReading(true);
@@ -183,6 +211,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   page.addEventListener("touchmove", readGesture, { passive: false });
   page.addEventListener("keydown", readGesture);
   page.addEventListener("focusin", stopReading); page.addEventListener("pointerdown", stopReading);
+  page.addEventListener("click", readByHand); page.addEventListener("keydown", readByKey);
   const observer = new win.MutationObserver(decorate);
   const host = page.getElementById("zoom-convo-body");
   if (host) observer.observe(host, { childList: true, subtree: true });
@@ -246,6 +275,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
       win.removeEventListener("storage", sync); win.removeEventListener("scroll", scroll);
       page.removeEventListener("focusin", stopReading); page.removeEventListener("pointerdown", stopReading);
       page.removeEventListener("wheel", readGesture); page.removeEventListener("touchmove", readGesture); page.removeEventListener("keydown", readGesture);
+      page.removeEventListener("click", readByHand); page.removeEventListener("keydown", readByKey);
     },
   };
 };

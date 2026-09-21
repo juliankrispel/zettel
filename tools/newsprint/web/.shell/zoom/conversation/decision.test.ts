@@ -275,10 +275,13 @@ test("suggestion marks disappear in every aperture and return at Level 0", async
   expect(mark.hidden).toBe(false);
 });
 
+// Resolve moved into the composer's send menu (2026-09-21); the foot row below states the debt
+// and carries no act. The navigation this asserts is the same one it always was.
 test("resolving the mounted conversation navigates to the record", () => {
   const { go, suggestion, zoom, editor } = setup();
   zoom.setComposerTarget({ thread: suggestion.handle, replyTo: null, answering: null });
-  document.querySelector<HTMLButtonElement>(".zoom-foot-resolve")!.click();
+  document.querySelector<HTMLButtonElement>(".zoom-composer-more")!.click();
+  document.querySelector<HTMLButtonElement>('.zoom-composer-menu [data-act="resolve"]')!.click();
   expect(readThreads(editor.doc)[0]!.resolved).toBe(true);
   expect(go).toHaveBeenCalledWith({ kind: "document" });
 });

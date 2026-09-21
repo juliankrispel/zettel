@@ -973,3 +973,105 @@ test("changing a draft during people lookup does not send the changed draft", as
   expect(dispatch).not.toHaveBeenCalled(); expect(shownText()).toBe("Ask @nobody later");
   expect(host.querySelector<HTMLButtonElement>(".zoom-composer-send")!.disabled).toBe(false);
 });
+
+// ---- the send menu (2026-09-21) -------------------------------------------------------------
+//
+// Resolve moved OFF the foot row and into the composer's own send control: one place to act, and
+// replying and resolving are one gesture. The rule for who may resolve did not move with it --
+// `canResolve` in compose.ts is the one copy, and these tests drive it through the menu.
+
+/** A setup whose editor APPLIES what it is given, so a test can read the thread's real state. */
+const applying = (over: Partial<ComposerOptions> = {}) => {
+  host = document.body.appendChild(document.createElement("div"));
+  const { alloc, thread, current } = seeded();
+  let live = current;
+  const dispatch = vi.fn((ops: unknown) => {
+    live = apply(live, tx({ origin: "test", agent: "julian" }, ...(ops as Op[])));
+  });
+  const onRefusal = vi.fn();
+  const onResolved = vi.fn();
+  const composer = mountComposer({
+    host, editor: () => fakeEditor(() => live, dispatch), alloc, self: "julian", onRefusal, onResolved, ...over,
+  });
+  composers.push(composer);
+  return { composer, thread, dispatch, onRefusal, onResolved, doc: () => live };
+};
+
+const menuTrigger = (): HTMLButtonElement => host.querySelector<HTMLButtonElement>(".zoom-composer-more")!;
+const act = (name: "send-resolve" | "resolve"): HTMLButtonElement =>
+  host.querySelector<HTMLButtonElement>(`.zoom-composer-menu [data-act="${name}"]`)!;
+const threadState = (live: ReturnType<typeof seeded>["current"], handle: string) =>
+  readThreads(live).find((t) => t.handle === handle)!;
+
+test("the send menu is absent for a seat that may not resolve", () => {
+  const { composer, thread } = applying({ self: "nik" });
+  composer.setThread(at(thread));
+  expect(menuTrigger().hidden).toBe(true);
+});
+
+test("the send menu is offered to the seat that opened the conversation", () => {
+  const { composer, thread } = applying();
+  composer.setThread(at(thread));
+  expect(menuTrigger().hidden).toBe(false);
+  expect(menuTrigger().getAttribute("aria-expanded")).toBe("false");
+  menuTrigger().click();
+  expect(menuTrigger().getAttribute("aria-expanded")).toBe("true");
+});
+
+test("Resolve alone resolves the conversation and writes no reply", () => {
+  const { composer, thread, dispatch, doc, onResolved } = applying();
+  composer.setThread(at(thread));
+  menuTrigger().click();
+  act("resolve").click();
+  expect(threadState(doc(), thread).resolved).toBe(true);
+  expect(threadState(doc(), thread).replies).toHaveLength(0);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(onResolved).toHaveBeenCalled();
+});
+
+test("Send and resolve writes the reply FIRST, then resolves", () => {
+  const { composer, thread, dispatch, doc } = applying();
+  composer.setThread(at(thread));
+  composer.insertText("I hand checked and was happy with this");
+  menuTrigger().click();
+  act("send-resolve").click();
+  const state = threadState(doc(), thread);
+  expect(state.replies.map((reply) => reply.text ?? "")).toEqual(["I hand checked and was happy with this"]);
+  expect(state.resolved).toBe(true);
+  expect(dispatch).toHaveBeenCalledTimes(2);
+});
+
+test("a refused send resolves nothing and keeps the draft", () => {
+  host = document.body.appendChild(document.createElement("div"));
+  const { alloc, thread, current } = seeded();
+  const dispatch = vi.fn(() => { throw new Error("the door refused this write"); });
+  const onRefusal = vi.fn();
+  const composer = mountComposer({ host, editor: () => fakeEditor(() => current, dispatch), alloc, self: "julian", onRefusal });
+  composers.push(composer);
+  composer.setThread(at(thread));
+  composer.insertText("this reply will be refused");
+  menuTrigger().click();
+  act("send-resolve").click();
+  expect(dispatch).toHaveBeenCalledTimes(1); // the reply only; no resolve followed it
+  expect(onRefusal).toHaveBeenCalledWith("the door refused this write");
+  expect(shownText()).toContain("this reply will be refused");
+});
+
+test("Escape closes the menu and puts focus back on its trigger", () => {
+  const { composer, thread } = applying();
+  composer.setThread(at(thread));
+  menuTrigger().click();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(menuTrigger().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(menuTrigger());
+});
+
+test("an already-resolved conversation offers no send menu", () => {
+  const { composer, thread, doc } = applying();
+  composer.setThread(at(thread));
+  menuTrigger().click();
+  act("resolve").click();
+  composer.setThread(at(thread));
+  expect(threadState(doc(), thread).resolved).toBe(true);
+  expect(menuTrigger().hidden).toBe(true);
+});

@@ -10,6 +10,34 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.168.0 — 2026-09-21
+
+- A relay that stops answering is now retried on a widening delay, up to five minutes apart,
+  instead of every two seconds. A tunnel that went down no longer keeps a core busy, and it still
+  reconnects on its own when it comes back.
+- `zettel serve --status` lists sync bindings that cannot reach their relay, so bindings left over
+  from a finished demo stop piling up unnoticed.
+- A record ID that names more than one local directory stops its sync instead of refusing over and
+  over. `zettel serve --status` shows it as dormant and names the directories; point the ID at one
+  directory to bring it back.
+- The butler log records an outage when it starts and when it settles, not once per attempt.
+
+## 0.167.0 — 2026-09-21
+
+- Opening a record no longer waits while your folders are scanned: a slow folder is scanned at most once a second.
+- `zettel serve` now names a folder that is slow to scan, and what it costs, so you can point your roots somewhere smaller.
+
+## 0.166.1 — 2026-09-21
+
+- Click a reply to mark it read.
+- Read replies fade to a softer ink; unread replies stay full strength.
+
+## 0.166.0 — 2026-09-21
+
+- Reply and finish a conversation in one step: the caret beside Send offers “Send and resolve”.
+- Finish a conversation from the Send button's menu; the separate Resolve link is gone.
+- The line under the reply box only shows up when a conversation is waiting on you.
+
 ## 0.165.1 — 2026-09-18
 
 - Lists pasted from Google Docs and other apps keep their text and nesting instead of arriving as empty bullets.

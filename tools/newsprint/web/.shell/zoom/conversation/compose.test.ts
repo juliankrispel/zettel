@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
-import { apply, createAllocator, doc, marker, pid, text } from "@zettel/model";
-import { buildRecordThread, buildReplyRich, parseMentions, readThreads } from "@zettel/marginalia";
+import { apply, createAllocator, doc, marker, pid, serialize, text } from "@zettel/model";
+import { buildRecordThread, buildReplyRich, buildResolve, parseMentions, readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { Client } from "@zettel/collaboration";
 import type { ReplyBlock } from "@zettel/marginalia";
 import { replyBlocksToDoc } from "../../../reply-doc.ts";
 import {
-  blocksFromDraft, composerOwed, draftIsEmpty, grantOffers, linkableSeats, mentionVocabulary, unlinkedKnownRefusal, unlinkedKnownSeats,
+  blocksFromDraft, canResolve, composerOwed, draftIsEmpty, grantOffers, linkableSeats, mentionVocabulary,
+  unlinkedKnownRefusal, unlinkedKnownSeats,
 } from "./compose.ts";
 
 registerCommentIsland();
@@ -214,4 +216,53 @@ test("unlinkedKnownSeats: a raw @seat the host knows but this record cannot link
   expect(unlinkedKnownRefusal(["cc/rafyo-payments"])).toBe(
     'cc/rafyo-payments is known here but holds no grant in this record — pick "grant and mention" from the @ menu, or leave the name out.',
   );
+});
+
+// ---- canResolve (moved here from foot.ts with the act, 2026-09-21) ---------------------------
+//
+// Who may finish a conversation. These walked through the foot row's Resolve button until the act
+// moved into the composer's send menu; they are the RULE's tests, so they live beside the rule and
+// both surfaces inherit them.
+
+const resolvable = () => {
+  const base = serialize(doc(marker(pid("nik", 0), "paragraph"), text(pid("nik", 1), "Insulin is a peptide hormone.")));
+  const client = new Client("nik", base);
+  const thread = client.comment(1, 8, "nik", 1_785_000_000_000).handle;
+  return { client, thread };
+};
+
+test("the seat that opened the conversation may resolve it", () => {
+  const { client, thread } = resolvable();
+  expect(canResolve(client.doc, thread, "nik")).toBe(true);
+});
+
+test("an unrelated viewer may not", () => {
+  const { client, thread } = resolvable();
+  expect(canResolve(client.doc, thread, "mara")).toBe(false);
+});
+
+test("the record's founder may resolve another seat's unaddressed conversation", () => {
+  const { client, thread } = resolvable();
+  client.replyMarkdown(thread, "The suggested wording is accepted.", "test", 1_785_000_000_005);
+  expect(canResolve(client.doc, thread, "julian", "julian")).toBe(true);
+  expect(canResolve(client.doc, thread, "mara", "julian")).toBe(false);
+});
+
+test("a seat the last turn named may resolve it", () => {
+  const { client, thread } = resolvable();
+  client.replyMarkdown(thread, "@julian please finish this", "test", 1_785_000_000_005);
+  expect(canResolve(client.doc, thread, "julian")).toBe(true);
+});
+
+// A CONVERSATION THAT IS FINISHED OFFERS NOTHING TO FINISH: the control disappearing is the only
+// feedback a resolve gets, and an act over a resolved thread would write a value the record holds.
+test("an already-resolved conversation may not be resolved again", () => {
+  const { client, thread } = resolvable();
+  const resolved = apply(client.doc, buildResolve(client.doc, "nik", createAllocator("nik", 901), thread));
+  expect(canResolve(resolved, thread, "nik")).toBe(false);
+});
+
+test("a handle no thread holds is not resolvable", () => {
+  const { client } = resolvable();
+  expect(canResolve(client.doc, "999.bm9ib2R5", "nik")).toBe(false);
 });

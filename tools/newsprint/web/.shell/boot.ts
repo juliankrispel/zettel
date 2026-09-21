@@ -504,7 +504,7 @@ export const bootShell = async (
       anchorPreview: opts.anchorPreview,
     });
     // Inert disables composers and action controls without tearing down their live reading.
-    const writingControls = '#margin textarea, #margin input, #margin button, #zoom-composer, .zoom-float, .zoom-decision button, .zoom-foot-resolve, .shell-block-plus, .shell-block-menu, [role="toolbar"]';
+    const writingControls = '#margin textarea, #margin input, #margin button, #zoom-composer, .zoom-float, .zoom-decision button, .shell-block-plus, .shell-block-menu, [role="toolbar"]';
     const inertBefore = new Map<HTMLElement, boolean>();
     const editableBefore = new Map<HTMLElement, string>();
     const restoreInput = (): void => {

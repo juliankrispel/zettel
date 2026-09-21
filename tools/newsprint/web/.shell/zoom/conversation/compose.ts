@@ -1,8 +1,8 @@
 // What a plain draft becomes, and whether this thread is waiting on this seat. Pure: no DOM, no
 // record writes -- `composer.ts` owns both.
 
-import type { Doc } from "@zettel/model";
-import { mentionableSeats, parseMentions, unlinkedMentions, type ReplyInputBlock } from "@zettel/marginalia";
+import { parsePositionId, type Doc } from "@zettel/model";
+import { mentionableSeats, mentionsIn, parseMentions, readThreads, unlinkedMentions, type ReplyInputBlock } from "@zettel/marginalia";
 import { replyBlocksAreEmpty, replyBlocksFromDoc } from "../../../reply-doc.ts";
 import { unansweredFor } from "../../../../../zettel-cli/src/unanswered.ts";
 import { displayFormOf } from "./view.ts";
@@ -139,4 +139,16 @@ export const composerOwed = (
   const row = unansweredFor(doc, self).find((r) => r.thread === handle);
   if (row === undefined || !row.mentioned) return null;
   return { reason: `${displayFormOf(row.lastAuthor)} named you ${shortTime(timeOf(row.lastReply), now)}` };
+};
+
+/**
+ * Who may finish a conversation: the record's founder, the seat that opened it, and any seat the
+ * last turn named. This lived in `foot.ts` until the act moved into the composer's send menu
+ * (2026-09-21). One rule, one copy: both surfaces ask it rather than agreeing with each other.
+ */
+export const canResolve = (doc: Doc, handle: string, self: string, founder?: string): boolean => {
+  const thread = readThreads(doc).find((entry) => entry.handle === handle);
+  if (thread === undefined || thread.resolved || thread.deleted) return false;
+  const last = thread.replies.filter((reply) => !reply.deleted).at(-1);
+  return self === founder || parsePositionId(handle).agent === self || (last !== undefined && mentionsIn(last, self));
 };

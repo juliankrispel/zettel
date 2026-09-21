@@ -27,8 +27,11 @@ const record = (dir: string): string => {
   return dir;
 };
 
-const serving = async (rootsNow: () => RootsRead): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server: Server = serveRoots(rootsNow);
+const serving = async (
+  rootsNow: () => RootsRead,
+  opts: Parameters<typeof serveRoots>[1] = {},
+): Promise<{ base: string; stop: () => Promise<void> }> => {
+  const server: Server = serveRoots(rootsNow, opts);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return {

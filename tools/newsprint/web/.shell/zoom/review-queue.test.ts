@@ -57,16 +57,84 @@ test("updates open in context, count individual replies and end on the last repl
   expect(f.me.files()).toEqual(before);
   expect(document.querySelector(".zoom-review-boundary")?.textContent).toBe("New since you last read");
 });
-test("mark read lives with the response, disappears after use, and never resolves or writes the record", () => {
+// THE TURN IS THE CONTROL (Julian, 2026-09-21: "I'd like to be able to mark something as read by
+// clicking on it"). The per-turn "Mark read" button is gone: the whole turn takes the click, and
+// reading still writes nothing to the record.
+const turnEl = (handle: string) => document.querySelector<HTMLElement>(`.zoom-turn[data-handle="${handle}"]`)!;
+
+test("clicking a turn marks it read, writes nothing to the record, and leaves no button behind", () => {
   const f = fixture(), before = f.me.files(); const { q, opened } = mount(f); q.start();
-  const mark = document.querySelector<HTMLButtonElement>(".zoom-turn .zoom-review-read")!;
-  mark.focus(); mark.click();
+  expect(document.querySelector(".zoom-review-read"), "no per-turn button any more").toBeNull();
+  turnEl(f.first).click();
   expect(q.count()).toBe(1); expect(opened).toHaveLength(1);
-  expect(document.querySelector(".zoom-review-read")).toBeNull();
-  expect(document.activeElement?.className).toBe("zoom-turn");
   expect(unansweredFor(f.me.doc, "julian")).toHaveLength(1); expect(f.me.files()).toEqual(before);
-  click("Next →"); click("Mark read"); expect(q.count()).toBe(0);
+  click("Next →"); turnEl(f.second).click(); expect(q.count()).toBe(0);
   q.start(); expect(opened).toHaveLength(2); expect(nav().hidden).toBe(true);
+});
+
+// ONE WAY ONLY (ruled 2026-09-21): "marking something as unread should be reversible, at least not
+// via clicking again... it should go in something that provides more friction".
+test("a second click does not put a turn back to unread", () => {
+  const f = fixture(); const { q } = mount(f); q.start();
+  turnEl(f.first).click();
+  const after = q.count();
+  turnEl(f.first).click();
+  turnEl(f.first).click();
+  expect(q.count()).toBe(after);
+  expect(turnEl(f.first).dataset["read"]).toBe("true");
+});
+
+// A CLICK ON A CONTROL IS THAT CONTROL'S. Opening a branch or pressing Reply must not also spend
+// the read marker of the turn it sits in.
+test("a click on a control inside a turn does not mark the turn read", () => {
+  const f = fixture(); const { q } = mount(f); q.start();
+  const before = q.count();
+  const inner = document.createElement("button");
+  inner.textContent = "2 replies ›";
+  turnEl(f.first).append(inner);
+  inner.click();
+  expect(q.count()).toBe(before);
+  expect(turnEl(f.first).dataset["read"]).toBe("false");
+});
+
+// SELECTING A QUOTE IS READING, NOT ACKNOWLEDGING. The click that ends a drag-selection would
+// otherwise silently spend the marker of the turn you were quoting from.
+test("a click that ends a text selection does not mark the turn read", () => {
+  const f = fixture(); const { q } = mount(f); q.start();
+  const before = q.count();
+  const turn = turnEl(f.first);
+  turn.append(document.createTextNode("First fix is ready."));
+  const range = document.createRange();
+  range.selectNodeContents(turn);
+  getSelection()!.removeAllRanges(); getSelection()!.addRange(range);
+  turn.click();
+  expect(q.count()).toBe(before);
+  getSelection()!.removeAllRanges();
+});
+
+// EVERY TURN SAYS WHICH IT IS, not only the ones above the divider: `data-read` is what the ink
+// weight in zoom.css keys off, and a turn read out of order must look read where it stands.
+test("every turn carries its read state", () => {
+  const f = fixture(); const sibling = f.post("A second answer in the same list.");
+  const { q } = mount(f); q.start();
+  expect(turnEl(f.first).dataset["read"]).toBe("false");
+  expect(turnEl(sibling).dataset["read"]).toBe("false");
+  // Read out of order: the LATER turn is clicked, and only it changes.
+  turnEl(sibling).click();
+  expect(turnEl(sibling).dataset["read"]).toBe("true");
+  expect(turnEl(f.first).dataset["read"]).toBe("false");
+});
+
+test("a focused turn takes Enter and Space for the same act, and is reachable by Tab", () => {
+  const f = fixture(); const sibling = f.post("A second answer in the same list.");
+  const { q } = mount(f); q.start();
+  const before = q.count();
+  expect(turnEl(f.first).tabIndex, "an unread turn is in the tab order").toBe(0);
+  turnEl(f.first).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(q.count()).toBe(before - 1);
+  expect(turnEl(f.first).tabIndex, "a read turn leaves it -- reading is one-way").toBe(-1);
+  turnEl(sibling).dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+  expect(q.count()).toBe(before - 2);
 });
 test("successful reply acknowledges only its level from the pre-send snapshot; other branches and later arrivals stay unread", () => {
   const f = fixture(); const { q, update } = mount(f);
@@ -106,7 +174,8 @@ test("leaving a conversation hides navigation without acknowledging replies", ()
 test("unavailable storage keeps markers for the session; cross-tab reads remain scoped to the seat", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("blocked"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("blocked"); });
-  const f = fixture(); const { q, trigger, update } = mount(f); q.start(); click("Mark read");
+  const f = fixture(); const { q, trigger, update } = mount(f); q.start();
+  document.querySelector<HTMLElement>(".zoom-turn[data-handle]")!.click();
   f.post("Late"); update(); expect(q.count()).toBe(2); q.start(); expect(trigger.getAttribute("aria-description")).toContain("this session");
   window.dispatchEvent(new StorageEvent("storage", { key: 'colophon:review:["r","julian"]:' + f.second, newValue: "read" }));
   expect(q.count()).toBe(1);

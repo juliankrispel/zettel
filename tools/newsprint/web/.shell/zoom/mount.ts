@@ -503,7 +503,9 @@ export const withZoomPage = (
         editor: () => editor,
         alloc: session.alloc,
         self: opts.seat,
+        founder: session.founder,
         onRefusal: callbacks.onRefusal,
+        onResolved: () => opts.go({ kind: "document" }),
         onSent: (target, before) => {
           review.replied(target, before);
           opts.onReplySent?.(target);
@@ -521,16 +523,9 @@ export const withZoomPage = (
         grant: grantThenCatchUp(globalThis.fetch, { record: () => name, seat: opts.seat, alloc: session.alloc }),
       });
       composer = composerInstance;
-      // THE SAME GUARD AGAIN, AND FOR THE SAME REASON: Resolve is a write.
-      const footInstance = session.alloc === undefined ? null : mountConversationFoot({
-        onResolved: () => opts.go({ kind: "document" }),
-        host: opts.footRowHost,
-        editor: () => editor,
-        alloc: session.alloc,
-        self: opts.seat,
-        founder: session.founder,
-        onRefusal: callbacks.onRefusal,
-      });
+      // The foot is a READING now (it states the debt and nothing else), so it needs no allocator
+      // and no guard: the act that was here moved into the composer's send menu.
+      const footInstance = mountConversationFoot({ host: opts.footRowHost, self: opts.seat });
       convoFoot = footInstance;
 
       // The record changes under the reader as peers write; the chrome derives from the doc, so

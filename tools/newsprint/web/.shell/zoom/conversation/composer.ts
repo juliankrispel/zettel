@@ -1,7 +1,7 @@
 // A reply draft with the shared, format-bounded selection toolbar and a typed @ menu.
 import type { Editor } from "@zettel/editor";
 import { createAllocator, inlineObject, spliceAt, type Allocator, type Doc } from "@zettel/model";
-import { buildReplyRich, parseMentions, seatsInDoc, unlinkedMentions } from "@zettel/marginalia";
+import { buildReplyRich, buildResolve, parseMentions, seatsInDoc, unlinkedMentions } from "@zettel/marginalia";
 import { attachFloatingToolbar } from "../../../floating-toolbar.tsx";
 import { handleMarkdownKeydown } from "../../../input-rules-wiring.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../../shortcuts.ts";
@@ -9,9 +9,10 @@ import { REPLY_FEATURES, registerSurface } from "../../../surfaces.ts";
 import { createReplyEditor } from "../../../reply-editor.ts";
 import type { MentionableSeat } from "../../../mention-menu.ts";
 import {
-  blocksFromDraft, draftIsEmpty, grantOffers, linkableSeats, mentionVocabulary, unlinkedKnownRefusal, unlinkedKnownSeats,
-  type KnownSeat,
+  blocksFromDraft, canResolve, draftIsEmpty, grantOffers, linkableSeats, mentionVocabulary, unlinkedKnownRefusal,
+  unlinkedKnownSeats, type KnownSeat,
 } from "./compose.ts";
+import { mountSendMenu, type SendMenu } from "./send-menu.ts";
 import { headBeforeCaret, mentionQueryIn, mountMentionMenu, type MentionMenu } from "./mentions.ts";
 
 /**
@@ -65,6 +66,9 @@ export interface Composer {
   destroy(): void;
 }
 
+/** Which act the send path is performing: Send, or the menu's "Send and resolve". */
+type SendIntent = "send" | "send-resolve";
+
 export interface ComposerOptions {
   readonly host: HTMLElement;
   readonly editor: () => Editor | null;
@@ -72,6 +76,10 @@ export interface ComposerOptions {
   readonly self: string;
   readonly onRefusal: (reason?: string) => void;
   readonly onSent?: (target: ComposerTarget, before: Doc) => void;
+  /** The record's founder, who may finish any conversation in it (`canResolve` in compose.ts). */
+  readonly founder?: string;
+  /** Fired after a resolve lands, from either act of the send menu. */
+  readonly onResolved?: () => void;
   /** Open the conversation or branch containing a draft that blocked a native restart. */
   readonly onShowDraft?: (target: ComposerTarget) => void;
   readonly onClearReference?: () => void;
@@ -132,6 +140,14 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   const actions = doc.createElement("div");
   actions.className = "zoom-composer-actions";
   actions.append(hint, sendButton);
+  // Resolve lives HERE now, behind the caret beside Send (send-menu.ts). The foot row below keeps
+  // only the sentence that says what is owed.
+  const sendMenu: SendMenu = mountSendMenu({
+    host: actions,
+    win: doc.defaultView ?? window,
+    sendAndResolve: () => send("send-resolve"),
+    resolve: () => resolveNow(),
+  });
   const reference = doc.createElement("div");
   reference.className = "zoom-composer-reference";
   reference.hidden = true;
@@ -334,9 +350,24 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
 
   // ---- painting -----------------------------------------------------------------------------
 
+  // WHO MAY RESOLVE, READ ONCE PER DOCUMENT. `canResolve` walks every thread in the record, and
+  // `paintEmpty` runs on every keystroke -- that product is the quadratic-reading class that cost
+  // ~100ms a keystroke here once before. A Doc is immutable, so its identity plus the thread is a
+  // sound cache key: a peer's commit mints a new Doc and the answer is recomputed then.
+  let resolveMemo: { doc: Doc; thread: string; value: boolean } | null = null;
+  const mayResolve = (): boolean => {
+    const ed = opts.editor();
+    if (ed === null || target === null) return false;
+    if (resolveMemo === null || resolveMemo.doc !== ed.doc || resolveMemo.thread !== target.thread) {
+      resolveMemo = { doc: ed.doc, thread: target.thread, value: canResolve(ed.doc, target.thread, opts.self, opts.founder) };
+    }
+    return resolveMemo.value;
+  };
+
   const paintEmpty = (): void => {
     const blocks = blocksFromDraft(draft.doc, []);
     sendButton.disabled = sending || draftIsEmpty(blocks);
+    sendMenu.render({ offered: !sending && mayResolve(), hasDraft: !draftIsEmpty(blocks) });
     field.dataset["empty"] = String(blocks.length === 1 && blocks[0]!.kind === "paragraph"
       && blocks[0]!.text === "" && draftIsEmpty(blocks));
   };
@@ -372,10 +403,26 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
   /** The draft's prose, chips excluded -- what a raw `@name` still reads as. */
   const draftText = (): string => blocksFromDraft(draft.doc, []).map((block) => block.text).join("\n");
 
-  const send = (): void => {
+  /** Finish the conversation with no reply of its own. */
+  const resolveNow = (): void => {
+    const ed = opts.editor();
+    if (ed === null || target === null || sending) return;
+    if (!mayResolve()) return;
+    try {
+      ed.dispatchRoot(buildResolve(ed.doc, ed.agent, opts.alloc, target.thread).ops);
+      reportRefusal();
+      paintEmpty();
+      opts.onResolved?.();
+    } catch (error) {
+      reportRefusal(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const send = (intent: SendIntent = "send"): void => {
     const ed = opts.editor();
     if (ed === null || target === null || draft.isComposing() || sending) return;
     menu.close();
+    sendMenu.close();
     // A draft that names anyone decides against who the host has MET, so the refusal half below
     // cannot depend on a menu having opened at the caret: read once, then proceed. A draft naming
     // nobody sends synchronously, exactly as before.
@@ -387,15 +434,15 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       void learnKnown(true).then(loaded => {
         setSending(false);
         if (generation !== currentGeneration || draft.doc !== snapshot) return;
-        if (loaded) decideAndSend();
+        if (loaded) decideAndSend(intent);
         else reportRefusal("Couldn’t load people. Your reply hasn’t been sent. Try Send again.");
       });
       return;
     }
-    decideAndSend();
+    decideAndSend(intent);
   };
 
-  const decideAndSend = (): void => {
+  const decideAndSend = (intent: SendIntent): void => {
     const ed = opts.editor();
     if (ed === null || target === null || draft.isComposing() || sending) return;
     const linkable = linkableSeats(seatsInDoc(ed.doc), granted, roster, working);
@@ -411,7 +458,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       return;
     }
     if (hires.length === 0 && (pending.length === 0 || opts.grant === undefined)) {
-      write(ed, linkable);
+      write(ed, linkable, intent);
       return;
     }
     const grant = opts.grant;
@@ -441,11 +488,11 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       for (const grantee of pending) pendingGrants.delete(grantee);
       const now = opts.editor();
       if (now === null || target === null) return;
-      write(now, linkableSeats(seatsInDoc(now.doc), granted, roster, working));
+      write(now, linkableSeats(seatsInDoc(now.doc), granted, roster, working), intent);
     })();
   };
 
-  const write = (ed: Editor, linkable: readonly string[]): void => {
+  const write = (ed: Editor, linkable: readonly string[], intent: SendIntent = "send"): void => {
     if (target === null) return;
     let blocks;
     try {
@@ -476,12 +523,16 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       reseed(undefined);
       field.focus();
       opts.onSent?.(sentTarget, before);
+      // THE REPLY FIRST, THE RESOLVE SECOND, AND ONLY IF THE REPLY LANDED. A refused write throws
+      // out of `dispatchRoot` above into the catch below, so this line is never reached and the
+      // conversation stays open with the draft still in the field.
+      if (intent === "send-resolve") resolveNow();
     } catch (error) {
       reportRefusal(error instanceof Error ? error.message : String(error));
     }
   };
 
-  sendButton.addEventListener("click", send);
+  sendButton.addEventListener("click", () => send("send"));
 
   /** Tear the draft editor down and build a fresh one, optionally over a stored draft Doc. */
   const reseed = (seed: Doc | undefined): void => {
@@ -597,6 +648,10 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
         "aria-label",
         target.answering === null ? "Reply to this conversation" : `Reply to ${target.answering}`,
       );
+      // EVERY CALL REPAINTS THE SEND CONTROL, including a peer's commit on the same target (the
+      // `else` arm above). The reply that lands right now may be the one that first names this
+      // seat, and the caret must appear without the reader navigating away and back.
+      paintEmpty();
     },
     setPresent: (nextRoster, nextWorking, nextGranted = []) => {
       roster = nextRoster;
@@ -620,6 +675,7 @@ export const mountComposer = (opts: ComposerOptions): Composer => {
       field.removeEventListener("input", onInput);
       row.removeEventListener("focusout", onBlurOut);
       menu.destroy();
+      sendMenu.destroy();
       detachToolbar();
       surface.unregister();
       draft.destroy();

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>read state — four treatments</title>
+<style>
+/* Tokens lifted from .shell/tokens.css so the mockup reads as the app, not as a demo. */
+:root {
+  color-scheme: light;
+  --ink: #1A1712; --ink-strong: #0E0C09; --ink-soft: #4A4137; --ink-muted: #8D867A;
+  --paper: #EFEBE0; --paper-chrome: #F4F0E6; --paper-soft: #F7F3E9; --paper-raised: #FFFDF8;
+  --hairline: rgb(26 23 18 / 16%); --action: #2E6152; --obligation: #9E4A0F;
+  --font-talk: "Iowan Old Style", Palatino, Charter, Georgia, serif;
+  --font-address: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 16px/1.6 var(--font-talk); font-variant-numeric: oldstyle-nums;
+}
+header { padding: 28px 32px 8px; }
+h1 { margin: 0 0 4px; font: 600 19px/26px var(--font-talk); }
+.lede { margin: 0; max-width: 62ch; color: var(--ink-soft); font-size: 14px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(360px, 1fr)); gap: 18px; padding: 18px 32px 60px; }
+@media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+.card { background: var(--paper-chrome); border: 1px solid var(--hairline); border-radius: 3px; padding: 18px 20px 22px; }
+.card h2 { margin: 0 0 2px; font: 600 14px/20px var(--font-talk); }
+.card p.note { margin: 0 0 14px; color: var(--ink-soft); font-size: 13px; line-height: 18px; }
+
+/* ---- a turn, as the conversation draws it ---- */
+.turn { position: relative; padding: 8px 0 8px 14px; cursor: pointer; }
+.turn + .turn { margin-top: 10px; }
+.who { display: flex; align-items: baseline; gap: 8px; }
+.name { font: 600 13px/18px var(--font-talk); }
+.when { color: var(--ink-muted); font: 11px/18px var(--font-address); }
+.body { margin: 2px 0 0; }
+.disc {
+  position: absolute; left: -22px; top: 10px; width: 16px; height: 16px; border-radius: 999px;
+  background: var(--paper-raised); border: 1px solid currentColor; color: var(--ink-muted);
+  font: 9px/14px var(--font-address); text-align: center;
+}
+.boundary { display: flex; align-items: center; gap: 14px; margin: 20px 0 14px; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
+.boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
+.hint { margin: 14px 0 0; color: var(--ink-muted); font-size: 12px; }
+
+/* ===== A — today: read turns above the divider go soft ===================================== */
+.a .turn[data-read="true"] .body { color: var(--ink-soft); }
+
+/* ===== B — unread carries a mark in the margin; read is plain ============================== */
+.b .turn[data-read="false"]::before {
+  content: ""; position: absolute; left: 0; top: 12px; width: 6px; height: 6px;
+  border-radius: 999px; background: var(--obligation);
+}
+.b .turn[data-read="true"] { opacity: 1; }
+
+/* ===== C — ink weight carries it: unread is full ink, read settles back ==================== */
+.c .turn[data-read="true"] .body,
+.c .turn[data-read="true"] .name { color: var(--ink-soft); }
+.c .turn[data-read="false"] .body { color: var(--ink-strong); }
+.c .turn[data-read="false"] .name { color: var(--ink-strong); }
+
+/* ===== D — unread sits on raised paper; read lies flat on the page ========================= */
+.d .turn[data-read="false"] {
+  background: var(--paper-raised); border-radius: 3px;
+  box-shadow: inset 2px 0 0 var(--obligation);
+  padding-left: 16px;
+}
+.d .turn[data-read="true"] .body { color: var(--ink-soft); }
+
+.turn:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+kbd { font: 11px/1 var(--font-address); border: 1px solid var(--hairline); border-radius: 3px; padding: 2px 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Read and unread — four treatments</h1>
+  <p class="lede">
+    Click any turn to toggle it between read and unread. Today a turn is marked read by scrolling
+    past it, and only the turns above the “New since you last read” divider change appearance.
+    Each card below keeps the same conversation and changes only how read differs from unread.
+  </p>
+</header>
+
+<div class="grid">
+  <section class="card a">
+    <h2>A · Today</h2>
+    <p class="note">Read turns above the divider go soft grey. Below the divider, everything looks the same whether or not you have read it.</p>
+    <div class="thread"></div>
+  </section>
+
+  <section class="card b">
+    <h2>B · A mark in the margin</h2>
+    <p class="note">Unread carries a small dot in the margin, in the same rust the page already uses for “waiting on you”. The words never change colour, so nothing looks faded.</p>
+    <div class="thread"></div>
+  </section>
+
+  <section class="card c">
+    <h2>C · Ink weight</h2>
+    <p class="note">Unread is full-strength ink; read settles back to soft. The difference is the text itself, with nothing added to the margin.</p>
+    <div class="thread"></div>
+  </section>
+
+  <section class="card d">
+    <h2>D · Raised paper</h2>
+    <p class="note">Unread sits on raised paper with a rust edge; read lies flat on the page. The strongest signal of the four, and the loudest.</p>
+    <div class="thread"></div>
+  </section>
+</div>
+
+<script>
+const TURNS = [
+  { who: "nik", when: "09:12", read: true, text: "I have gone through the tables and the numbers line up with the appendix." },
+  { who: "archivist/claude", when: "09:41", read: true, text: "Two of the citations point at the 2019 edition. Shall I update them to the current one?" },
+  { who: "nik", when: "11:02", read: false, text: "Yes please — and check whether the figure captions moved with them." },
+  { who: "mara", when: "11:20", read: false, text: "Captions are fine. The one on page four still reads oddly to me, but that is older than this draft." },
+];
+const initial = (seat) => (seat.split("/").pop() ?? seat)[0].toUpperCase();
+for (const thread of document.querySelectorAll(".thread")) {
+  let dividerPlaced = false;
+  for (const turn of TURNS) {
+    if (!turn.read && !dividerPlaced) {
+      dividerPlaced = true;
+      const boundary = document.createElement("div");
+      boundary.className = "boundary";
+      boundary.textContent = "New since you last read";
+      thread.append(boundary);
+    }
+    const el = document.createElement("article");
+    el.className = "turn";
+    el.tabIndex = 0;
+    el.dataset.read = String(turn.read);
+    el.innerHTML = `<span class="disc">${initial(turn.who)}</span>
+      <div class="who"><span class="name">${turn.who}</span><span class="when">${turn.when}</span></div>
+      <p class="body">${turn.text}</p>`;
+    const toggle = () => {
+      el.dataset.read = el.dataset.read === "true" ? "false" : "true";
+      el.setAttribute("aria-label", `${turn.who}: ${el.dataset.read === "true" ? "read" : "unread"}`);
+    };
+    el.addEventListener("click", toggle);
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+    });
+    thread.append(el);
+  }
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.innerHTML = 'Click a turn (or press <kbd>Enter</kbd>) to toggle read.';
+  thread.append(hint);
+}
+</script>
+</body>
+</html>

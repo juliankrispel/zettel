@@ -1434,23 +1434,6 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   white-space: nowrap;
 }
 
-/*
- * RESOLVE, AT THE FAR END. `margin-left: auto` is what puts it there, so the row needs no spacer
- * element and the reason can take whatever width is left. Ink-soft, not identity and not
- * obligation: it is an act on the conversation, not a person and not a debt.
- */
-.zoom-foot-resolve {
-  flex: 0 0 auto;
-  margin-left: auto;
-  padding: 0;
-  background: none;
-  border: 0;
-  color: var(--ink-soft);
-  font: var(--size-ui)/16px var(--font-talk);
-  cursor: pointer;
-}
-
-.zoom-foot-resolve:hover { color: var(--ink); }
 
 /* =============================================================================================
  * ===== MOTION (spec §11, board 2DQ-0) — ONE BLOCK, ON PURPOSE ================================
@@ -2345,6 +2328,47 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   gap: 10px;
 }
 .zoom-doc-create-actions { margin-top: 8px; }
+/* THE SEND CONTROL'S SECOND HALF (2026-09-21). Resolve came off the foot row and sits behind this
+   caret, so the composer is a field and ONE control. The sheet is the record menu's, drawn up
+   rather than down -- the composer sits at the foot of the page and a sheet below it would open
+   off-screen. Its trigger only appears for a seat that may resolve, so nothing here disables. */
+.zoom-composer-more-wrap { position: relative; display: flex; align-items: center; }
+.zoom-composer-more {
+  padding: 4px 4px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+.zoom-composer-more:hover,
+.zoom-composer-more[aria-expanded="true"] { color: var(--ink); }
+.zoom-composer-more[hidden] { display: none; }
+.zoom-composer-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  min-width: 160px;
+  padding: 4px 0;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+}
+.zoom-composer-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.zoom-composer-menu-item[hidden] { display: none; }
+.zoom-composer-menu-item:hover { color: var(--action); }
+.zoom-composer-menu-item:focus-visible { outline: 2px solid var(--action); }
 .zoom-action {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sheet);
@@ -2452,14 +2476,19 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-review-navigation[hidden] { display: none; }
 /* Reserve the update slot for the whole conversation: live replies never shift its passage. */
 #zoom-conversation[data-update-space] #zoom-passage { padding-top: 64px; }
-.zoom-review-navigation button, .zoom-review-read { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }
-.zoom-review-navigation button:hover, .zoom-review-read:hover { color: var(--ink); text-decoration: underline; }
-.zoom-review-navigation button:focus-visible, .zoom-review-read:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.zoom-review-navigation button { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }
+.zoom-review-navigation button:hover { color: var(--ink); text-decoration: underline; }
+.zoom-review-navigation button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 body:has(#zoom-line:not([hidden])) .zoom-review-navigation { visibility: hidden; }
-.zoom-turn[data-review-past] .zoom-turn-body { color: var(--ink-soft); }
-.zoom-turn-actions:has(.zoom-review-read) { justify-self: stretch; }
-.zoom-turn > .zoom-review-read { grid-column: 2 / -1; grid-row: 5; justify-self: end; }
-.zoom-review-read { margin-left: auto; font: 13px/20px var(--font-talk); }
+/* READ IS INK WEIGHT (ruled 2026-09-21). Unread keeps full-strength ink; a turn you have read
+   settles back to soft. It replaces `data-review-past`, which could only dress the run ABOVE the
+   divider -- so a turn read out of order looked unread where it stood. The divider still says
+   where you stopped; this says what you have read.
+   The whole turn is the control that marks itself read, so an unread one takes a pointer. */
+.zoom-turn[data-read="false"] .zoom-turn-body { color: var(--ink); }
+.zoom-turn[data-read="true"] .zoom-turn-body { color: var(--ink-soft); }
+.zoom-turn[data-read="false"] { cursor: pointer; }
+.zoom-turn[data-read="false"]:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .zoom-review-boundary { display: flex; align-items: center; gap: 14px; margin: 24px 0; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
 .zoom-review-boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
 

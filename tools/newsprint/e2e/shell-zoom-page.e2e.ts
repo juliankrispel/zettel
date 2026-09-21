@@ -1990,7 +1990,7 @@ test("Reply on a turn targets the composer there, and sending makes a branch", a
  * merely hid itself and wrote nothing -- which is the exact failure mode of a `.txn.ops` read on a
  * builder that returns a bare Transaction. `zettel read --comments` is what makes it real.
  */
-test("Resolve sits beside the debt in the foot, and finishes the conversation", async ({ page }, info) => {
+test("the debt sits in the foot, Resolve in the send menu, and it finishes the conversation", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-resolve-", seat: "agent" });
   const quiet = quietPage(page);
   try {
@@ -2011,16 +2011,18 @@ test("Resolve sits beside the debt in the foot, and finishes the conversation", 
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
 
     const footRow = page.locator("#zoom-foot-row");
-    const resolve = footRow.locator(".zoom-foot-resolve");
     await expect(footRow).toBeVisible();
-    await expect(resolve).toBeVisible();
-    // THE ACT BESIDE ITS REASON, ON ONE ROW. Both on the same element is the whole placement claim;
+    // THE DEBT AND ITS REASON, ON ONE ROW. Both on the same element is the whole placement claim;
     // asserting each is visible somewhere on the page would pass with them a screen apart.
     await expect(footRow.locator(".zoom-foot-owed")).toHaveText("waiting on you");
     await expect(footRow.locator(".zoom-foot-reason")).toContainText("nik named you");
-    // ...AND NOT IN THE COMPOSER, because resolving is not a way of writing.
-    await expect(page.locator("#zoom-composer .zoom-foot-resolve")).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath("zoom-foot-resolve.png") });
+    // THE ACT IS IN THE COMPOSER NOW (2026-09-21), behind the caret beside Send, and the foot row
+    // carries none of its own.
+    await expect(footRow.locator("button")).toHaveCount(0);
+    const resolve = page.locator('#zoom-composer .zoom-composer-menu [data-act="resolve"]');
+    await page.locator("#zoom-composer .zoom-composer-more").click();
+    await expect(resolve).toBeVisible();
+    await page.screenshot({ path: info.outputPath("zoom-send-menu-resolve.png") });
 
     const before = txnNames(session.rec);
     await resolve.click();
@@ -3241,15 +3243,15 @@ for (const decide of ["accept", "reject"] as const) test(`walk 9: ${decide} answ
     await zoomReady(page, session);
     await page.evaluate(hash => { location.hash = hash; }, `#c/${thread}`);
     await expect(page.locator(".zoom-foot-owed")).toBeVisible();
-    await expect(page.locator(".zoom-foot-resolve")).toBeVisible();
+    await expect(page.locator(".zoom-composer-more")).toBeVisible();
     await page.locator(`.zoom-decision-${decide}`).click();
     await expect(page.locator(".zoom-foot-owed")).toBeHidden();
-    await expect(page.locator(".zoom-foot-resolve")).toBeVisible(); // opener still may finish it
+    await expect(page.locator(".zoom-composer-more")).toBeVisible(); // opener still may finish it
     await staffTool(session, "zettel_reply", { handle: thread, markdown: `@${session.seat} Another question.`, seat: "archivist/claude" });
     await expect(page.locator(".zoom-foot-owed")).toBeVisible();
     await page.goto(`${session.origin}/r/?view=zoom&as=other#c/${thread}`);
     await expect(page.locator(".zoom-turn")).not.toHaveCount(0);
-    await expect(page.locator(".zoom-foot-resolve")).toBeHidden();
+    await expect(page.locator(".zoom-composer-more")).toBeHidden();
   } finally { await session.stop(); }
 });
 
