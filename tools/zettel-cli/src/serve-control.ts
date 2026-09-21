@@ -252,6 +252,14 @@ export const cmdServeStatus = async (opts: ServeControlOpts = {}): Promise<Statu
   for (const t of facts.unreachableRoots) {
     log(`  ! ${displayRoot(t.root)} could not be read — ${t.reason}`);
   }
+  // A BINDING THAT STOPPED WORKING HAS TO BE VISIBLE HERE. Six of them pointed at expired demo
+  // tunnels on 2026-09-21 and nothing said so, because the only evidence was in a log. Dormant
+  // and merely-failing are printed differently: one needs a person, the other is retrying itself.
+  for (const t of facts.syncTrouble ?? []) {
+    log(t.dormant
+      ? `  ! sync for ${t.recordId} is dormant — ${t.reason}`
+      : `  ! sync for ${t.recordId} could not reach its relay (${t.consecutiveFailures} attempts) — ${t.reason}`);
+  }
   log("Stop it with `zettel serve --stop`.");
   return { kind: "running", origin, facts };
 };

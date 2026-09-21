@@ -27,6 +27,14 @@ export interface ServerFacts {
   readonly roots: readonly string[];
   readonly documents: readonly string[];
   readonly unreachableRoots: readonly { readonly root: string; readonly reason: string }[];
+  /**
+   * Sync bindings the host says are failing. Optional BY DESIGN: undefined means "this host did
+   * not say" (it predates the field, or runs no sync), which is not the same as "all is well".
+   */
+  readonly syncTrouble?: readonly {
+    readonly recordId: string; readonly dormant: boolean;
+    readonly reason: string; readonly consecutiveFailures: number;
+  }[];
   readonly rootsProblem: string | null;
   /** The host's build stamp, or null: the host did not say (a build that predates § 7). */
   readonly build: string | null;
@@ -79,6 +87,26 @@ const isTroubleArray = (
     typeof t === "object" && t !== null &&
     typeof (t as { root?: unknown }).root === "string" &&
     typeof (t as { reason?: unknown }).reason === "string");
+
+/**
+ * Read the optional `syncTrouble` field, or undefined if the host did not say — or said something
+ * malformed. A DIAGNOSTIC FIELD NEVER FAILS A HANDSHAKE: refusing to talk to a server because its
+ * advisory list is the wrong shape would turn a reporting nicety into an outage, so a bad value is
+ * dropped here rather than escalated the way a missing required field is.
+ */
+const parseSyncTrouble = (v: unknown): readonly {
+  readonly recordId: string; readonly dormant: boolean;
+  readonly reason: string; readonly consecutiveFailures: number;
+}[] | undefined => {
+  if (!Array.isArray(v)) return undefined;
+  const ok = v.every((t) =>
+    typeof t === "object" && t !== null &&
+    typeof (t as { recordId?: unknown }).recordId === "string" &&
+    typeof (t as { dormant?: unknown }).dormant === "boolean" &&
+    typeof (t as { reason?: unknown }).reason === "string" &&
+    typeof (t as { consecutiveFailures?: unknown }).consecutiveFailures === "number");
+  return ok ? v as readonly { recordId: string; dormant: boolean; reason: string; consecutiveFailures: number }[] : undefined;
+};
 
 /**
  * Ask a server who it is.
@@ -146,6 +174,7 @@ export const handshake = async (
   // refusal. Absence refuses; it never substitutes -- a missing `documents` must not become an
   // empty shelf, which would report "your document is not here" about a server that never said so.
   const { epoch, pid, roots, documents, unreachableRoots, rootsProblem } = said;
+  const syncTrouble = parseSyncTrouble((said as Record<string, unknown>)["syncTrouble"]);
   if (typeof epoch !== "string" || epoch === "") return notUs(`${origin} answered without an "epoch"`);
   if (typeof pid !== "number" || !Number.isInteger(pid)) return notUs(`${origin} answered without a numeric "pid"`);
   if (!isStringArray(roots)) return notUs(`${origin} answered without a "roots" array of strings`);
@@ -172,6 +201,7 @@ export const handshake = async (
     ok: true,
     facts: {
       protocol: theirs, epoch, pid, roots, documents, unreachableRoots, rootsProblem,
+      ...(syncTrouble === undefined ? {} : { syncTrouble }),
       build: build ?? null, startedAt: startedAt ?? null,
       ...(version === undefined ? {} : { version }),
       ...(seat === undefined ? {} : { seat }),
