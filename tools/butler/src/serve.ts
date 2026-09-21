@@ -55,6 +55,35 @@ import { shelfStateFor, owedFor, isWaiting, type ShelfRecordState } from "../../
 export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly idleExit?: IdleExit;
   /**
+   * How long one root walk answers for, in ms (default 1000; 0 walks every time).
+   *
+   * A listing used to be worked out from disk on EVERY request. Measured on the owner's machine
+   * 2026-09-21: a configured root holding 24,600 directories and 2 records cost 2046ms a walk, the
+   * app's own server sat at 100% CPU while idle, and clicking a record in the sidebar queued behind
+   * walks and looked like a hang. Within the window the last walk answers; a record THIS server
+   * makes drops the cache through `invalidateShelf` at once, so only a change made outside the app
+   * waits, and never longer than this.
+   */
+  readonly shelfCacheMs?: number;
+  /**
+   * The walk cost, in ms, above which the window applies at all (default 50; 0 caches always).
+   *
+   * THE CACHE IS THE PRICE OF A SLOW WALK, AND NOTHING ELSE PAYS IT. A shelf that answers in a
+   * millisecond keeps the old rule -- every listing worked out from disk, so a record made in a
+   * terminal is on the shelf the instant it exists. A shelf that costs tens of milliseconds a walk
+   * is one where re-walking per request is the bigger lie, and it trades up to `shelfCacheMs` of
+   * staleness for an app that answers.
+   */
+  readonly shelfSlowMs?: number;
+  /** The clock the shelf window and its slow-walk report read. Injected so tests own time. */
+  readonly now?: () => number;
+  /**
+   * Told when one walk crossed `SLOW_SHELF_MS`, once per process, with the root that cost the most.
+   * The cost of a root was invisible before this: nothing told the owner that one folder was
+   * charging two seconds a click.
+   */
+  readonly onSlowShelf?: (report: { readonly root: string; readonly ms: number }) => void;
+  /**
    * The name of THIS PROCESS'S MEMORY, when the caller has somewhere else to write it down.
    *
    * `zettel serve` puts the epoch in the discovery file and this server reports it at
@@ -494,6 +523,10 @@ const refuseBody = (req: IncomingMessage, res: ServerResponse, err: Error): void
   res.end(JSON.stringify({ error: err.message }));
 };
 
+/** A walk slower than this is worth naming: a shelf that costs a fifth of a second per request is
+ *  a configured root the owner cannot see the price of. */
+const SLOW_SHELF_MS = 250;
+
 export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
   const {
@@ -524,9 +557,34 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   const custodyOf = (path: string): "held" | "file" =>
     heldRoot !== null && (path === heldRoot || path.startsWith(heldRoot + sep)) ? "held" : "file";
 
+  const now = opts.now ?? Date.now;
+  const shelfCacheMs = opts.shelfCacheMs ?? 1_000;
+  const shelfSlowMs = opts.shelfSlowMs ?? 50;
+  /** What the last walk cost: the window only applies once a walk has proved itself expensive. */
+  let lastWalkMs = 0;
+  let saidSlow = false;
+
   /** Everything one walk produces: the names, and the roots that could not be walked. */
   const build = (roots: readonly string[]): { shelf: Shelf; unreachable: readonly RootTrouble[] } => {
-    const scanned = scan(heldRoot === null ? roots : [...roots, heldRoot], { onUnreachableRoot: "report" });
+    const all = heldRoot === null ? roots : [...roots, heldRoot];
+    const began = now();
+    const scanned = scan(all, { onUnreachableRoot: "report" });
+    const ms = now() - began;
+    lastWalkMs = ms;
+    // WHICH ROOT COST IT, not merely that something did. Attributing means walking the roots one
+    // at a time, which is why it happens ONCE per process and only after a walk has already proved
+    // itself slow: a report nobody can act on is worth less than the walk it costs.
+    if (ms >= SLOW_SHELF_MS && !saidSlow && opts.onSlowShelf !== undefined) {
+      saidSlow = true;
+      let worst = { root: all[0] ?? "", ms: 0 };
+      for (const root of all) {
+        const at = now();
+        try { scan([root], { onUnreachableRoot: "report" }); } catch { continue; }
+        const cost = now() - at;
+        if (cost > worst.ms) worst = { root, ms: cost };
+      }
+      opts.onSlowShelf({ root: worst.root, ms: Math.max(worst.ms, ms) });
+    }
     return { shelf: shelve(scanned.docs), unreachable: scanned.unreachable };
   };
 
@@ -600,12 +658,25 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return resolveName(built.shelf, name);
   };
 
-  /** Re-read the roots and re-walk. Every answer that LISTS documents is worked out from disk. */
+  /**
+   * Re-read the roots, and re-walk when the last walk has aged out (`shelfCacheMs`).
+   *
+   * A CHANGE OF ROOTS IS NEVER HELD BACK: `currentShelf()` above walks unconditionally when the
+   * configured roots differ, because that is a different shelf, not a staler one.
+   */
+  let walkedAt = -Infinity;
   const refreshed = (): Shelf => {
+    const before = built;
     currentShelf();
+    const at = now();
+    if (built !== before) { walkedAt = at; return built.shelf; }
+    if (lastWalkMs >= shelfSlowMs && at - walkedAt < shelfCacheMs) return built.shelf;
     built = build(cachedRoots);
+    walkedAt = at;
     return built.shelf;
   };
+  /** Forget the last walk: this server just changed which records exist. */
+  const invalidateShelf = (): void => { walkedAt = -Infinity; };
 
   const invitationContext = (): McpCtx => ({
     list: () => refreshed().docs.map(doc => ({ name: doc.name, dir: doc.path, custody: custodyOf(doc.path) })),
@@ -675,7 +746,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     },
     pauseRuntime: opts.pauseRecordMove ?? (async () => () => {}),
     rekey: (source, destination, record) => {
-      records.delete(source); records.set(destination, record); refreshed();
+      records.delete(source); records.set(destination, record); invalidateShelf(); refreshed();
     },
   });
 
@@ -928,6 +999,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         }
         try {
           const receipt = custody.birth(asked.name, asked.seat);
+          // THIS PROCESS JUST CHANGED WHICH RECORDS EXIST, so the walk window does not apply: a
+          // record you made is on the shelf the moment you ask for it, not up to a second later.
+          invalidateShelf();
           // SPREAD, NOT PICKED: a signed birth's receipt carries `keyPath`/`keyNote` (spec §5's
           // key-loss sentence, "your key lives at …"), and this is the one door a caller with no
           // MCP client (a plain curl, a future non-MCP lifecycle client) has to receive it
@@ -1748,5 +1822,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // the second layer for the case where this line never runs.
     stateSweeper.close();
   });
+  // The record-making doors above this one (a birth through custody, an adoption, an archive) are
+  // this process changing which records exist; they drop the walk rather than waiting out the
+  // window. `zettel serve` wires its own doors to this same handle.
+  (server as Server & { invalidateShelf: () => void }).invalidateShelf = invalidateShelf;
   return server;
 };

@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.167.0 — 2026-09-21
+## 0.168.0 — 2026-09-21
 
 - A relay that stops answering is now retried on a widening delay, up to five minutes apart,
   instead of every two seconds. A tunnel that went down no longer keeps a core busy, and it still
@@ -21,6 +21,11 @@ now does what its help already said — visible bug fixes included. When in doub
   over. `zettel serve --status` shows it as dormant and names the directories; point the ID at one
   directory to bring it back.
 - The butler log records an outage when it starts and when it settles, not once per attempt.
+
+## 0.167.0 — 2026-09-21
+
+- Opening a record no longer waits while your folders are scanned: a slow folder is scanned at most once a second.
+- `zettel serve` now names a folder that is slow to scan, and what it costs, so you can point your roots somewhere smaller.
 
 ## 0.166.1 — 2026-09-21
 
