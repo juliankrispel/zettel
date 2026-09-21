@@ -1434,23 +1434,6 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   white-space: nowrap;
 }
 
-/*
- * RESOLVE, AT THE FAR END. `margin-left: auto` is what puts it there, so the row needs no spacer
- * element and the reason can take whatever width is left. Ink-soft, not identity and not
- * obligation: it is an act on the conversation, not a person and not a debt.
- */
-.zoom-foot-resolve {
-  flex: 0 0 auto;
-  margin-left: auto;
-  padding: 0;
-  background: none;
-  border: 0;
-  color: var(--ink-soft);
-  font: var(--size-ui)/16px var(--font-talk);
-  cursor: pointer;
-}
-
-.zoom-foot-resolve:hover { color: var(--ink); }
 
 /* =============================================================================================
  * ===== MOTION (spec §11, board 2DQ-0) — ONE BLOCK, ON PURPOSE ================================
@@ -2345,6 +2328,47 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   gap: 10px;
 }
 .zoom-doc-create-actions { margin-top: 8px; }
+/* THE SEND CONTROL'S SECOND HALF (2026-09-21). Resolve came off the foot row and sits behind this
+   caret, so the composer is a field and ONE control. The sheet is the record menu's, drawn up
+   rather than down -- the composer sits at the foot of the page and a sheet below it would open
+   off-screen. Its trigger only appears for a seat that may resolve, so nothing here disables. */
+.zoom-composer-more-wrap { position: relative; display: flex; align-items: center; }
+.zoom-composer-more {
+  padding: 4px 4px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+.zoom-composer-more:hover,
+.zoom-composer-more[aria-expanded="true"] { color: var(--ink); }
+.zoom-composer-more[hidden] { display: none; }
+.zoom-composer-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  min-width: 160px;
+  padding: 4px 0;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+}
+.zoom-composer-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: var(--size-ui)/var(--leading-ui) var(--font-talk);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.zoom-composer-menu-item[hidden] { display: none; }
+.zoom-composer-menu-item:hover { color: var(--action); }
+.zoom-composer-menu-item:focus-visible { outline: 2px solid var(--action); }
 .zoom-action {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sheet);

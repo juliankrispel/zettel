@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.166.0 — 2026-09-21
+
+- Reply and finish a conversation in one step: the caret beside Send offers “Send and resolve”.
+- Finish a conversation from the Send button's menu; the separate Resolve link is gone.
+- The line under the reply box only shows up when a conversation is waiting on you.
+
 ## 0.165.1 — 2026-09-18
 
 - Lists pasted from Google Docs and other apps keep their text and nesting instead of arriving as empty bullets.

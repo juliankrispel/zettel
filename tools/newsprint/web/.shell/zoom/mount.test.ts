@@ -328,11 +328,15 @@ test("setComposerTarget before any editor mount is a no-op, not a throw", () => 
   expect(composerHost.children, "no editor, so no composer to build into the host").toHaveLength(0);
 });
 
+// The founder's route to Resolve is the composer's send menu now (2026-09-21), and the page must
+// hand the composer the founder for `canResolve` to say so -- the wiring this asserts.
 test("the record founder reaches the conversation Resolve control", () => {
   const { page, thread, mount } = composerPage({ alloc: true, founder: "julian" });
   mount();
   page.setComposerTarget({ thread, replyTo: null, answering: null });
-  expect(document.querySelector<HTMLElement>(".zoom-foot-resolve")!.hidden).toBe(false);
+  expect(document.querySelector<HTMLElement>(".zoom-composer-more")!.hidden).toBe(false);
+  document.querySelector<HTMLButtonElement>(".zoom-composer-more")!.click();
+  expect(document.querySelector<HTMLElement>('.zoom-composer-menu [data-act="resolve"]')).not.toBeNull();
 });
 
 test("setComposerTarget(handle) shows the composer under a mounted editor, and null hides it", () => {
