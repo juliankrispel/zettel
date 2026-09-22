@@ -104,11 +104,12 @@ export interface ArchiveView {
 }
 
 /**
- * The two acts a marked row offers, revealed with its sentence on hover and keyboard focus.
+ * The two acts a marked row offers.
  *
- * NOT A MENU, AND NOT A THIRD COLUMN. The shelf's own rule is that a row states rather than
- * announces, so these live where the sentence lives: out of sight at rest, present the moment the
- * row is reached by pointer or by Tab.
+ * THEY LIVE IN A POPOVER, NOT IN THE ROW (owner, 2026-09-22, after seeing it on screen). Revealing
+ * them inline grew the row by a line and pushed every row below it down as the pointer travelled,
+ * which made a list of records move under the hand reading it. A float costs no layout at all --
+ * the same reasoning the discs popover carries (task-board row 159): a glance, not a place.
  */
 export interface RowActs {
   /** Open the record and walk the passages somebody else changed (slice 2). */
@@ -230,6 +231,8 @@ export const renderDocuments = (
     }
     seen.add(row.title);
     if (row.current) button.setAttribute("aria-current", "page");
+    button.dataset["record"] = row.name;
+    if (row.mark !== undefined) button.dataset["mark"] = row.mark;
     // WHAT MOVED, IN TWO FIXED COLUMNS. The activity column carries the ring (new) or the
     // changer's disc (changed); the waiting column below carries the obligation dot. Both keep
     // their width whether or not they hold anything, so the marks line up down the pane instead
@@ -260,33 +263,6 @@ export const renderDocuments = (
         activity.append(when);
       }
       button.append(activity);
-    }
-    // THE ACTS SIT WITH THE SENTENCE, and only on a row that has something to act on: a quiet
-    // record offers nothing, because there is nothing to show or dismiss.
-    if (acts !== undefined && row.mark !== undefined) {
-      const bar = page.createElement("span");
-      bar.className = "zoom-doc-acts";
-      if (row.mark === "changed") {
-        const show = page.createElement("button");
-        show.type = "button";
-        show.className = "zoom-doc-show-changes";
-        show.textContent = "Show changes →";
-        show.setAttribute("aria-label", `Show changes in ${row.title}`);
-        show.addEventListener("click", (event) => { event.stopPropagation(); acts.onShowChanges(row.name); });
-        bar.append(show);
-      }
-      const dismiss = page.createElement("button");
-      dismiss.type = "button";
-      dismiss.className = "zoom-doc-dismiss";
-      dismiss.textContent = "Dismiss";
-      // "Dismiss" alone is the same word on every row; a screen reader hears them in a list and
-      // cannot tell which record it would clear.
-      dismiss.setAttribute("aria-label", row.mark === "new"
-        ? `Dismiss ${row.title}, a record new to this device`
-        : `Dismiss changes in ${row.title}`);
-      dismiss.addEventListener("click", (event) => { event.stopPropagation(); acts.onDismiss(row.name); });
-      bar.append(dismiss);
-      button.append(bar);
     }
     if (row.said !== undefined) {
       const said = page.createElement("span");

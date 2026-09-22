@@ -433,57 +433,45 @@ test("without sections the shelf is one flat list, exactly as before", () => {
   expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(2);
 });
 
-// ---- row acts for a changed record (slice 2) --------------------------------------------------
+// ---- what a marked row carries for the float (slice 2) ----------------------------------------
+// The acts themselves left the row (owner, 2026-09-22: a row that grows on hover moves the list
+// under the reader). They live in `row-detail.ts`, which reads these attributes; the row's job is
+// to say what it is.
 
-test("a changed row offers Show changes and Dismiss; a quiet one offers neither", () => {
+test("a marked row names itself and its mark, so the float can speak for it", () => {
   const host = document.createElement("div");
-  const asked: string[] = [];
   const rows = documentRows(
     [{ ...doc("release-notes"), active: EIGHT_MINUTES }, doc("nik-demo")],
     [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
     null,
     { seen: seenState(["release-notes", "nik-demo"], [["release-notes", []]]), reader: "julian", now: NOW },
   );
-  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, undefined, {
-    onShowChanges: (name) => asked.push(`show:${name}`),
-    onDismiss: (name) => asked.push(`dismiss:${name}`),
-  });
+  renderDocuments(host, rows, () => {});
 
-  const changed = host.querySelector(".zoom-doc-entry:has(.zoom-doc-changer)")!;
-  changed.querySelector<HTMLButtonElement>(".zoom-doc-show-changes")!.click();
-  changed.querySelector<HTMLButtonElement>(".zoom-doc-dismiss")!.click();
-  expect(asked).toEqual(["show:release-notes", "dismiss:release-notes"]);
-  expect(host.querySelectorAll(".zoom-doc-show-changes")).toHaveLength(1);
+  const marked = host.querySelector<HTMLElement>(".zoom-doc-row[data-mark]")!;
+  expect(marked.dataset["record"]).toBe("release-notes");
+  expect(marked.dataset["mark"]).toBe("changed");
+  expect(host.querySelectorAll(".zoom-doc-row[data-mark]")).toHaveLength(1);
 });
 
-test("a new record offers Dismiss but nothing to step through", () => {
+test("a quiet row carries no mark for the float to find", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, documentRows([doc("margin")], [], "margin"), () => {});
+
+  expect(host.querySelector(".zoom-doc-row")!.hasAttribute("data-mark")).toBe(false);
+});
+
+test("the row keeps its sentence as a description, whatever the float does", () => {
   const host = document.createElement("div");
   const rows = documentRows(
     [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
     [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
     null,
-    { seen: seenState([]), reader: "julian", now: NOW },
-  );
-  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, undefined,
-    { onShowChanges: () => {}, onDismiss: () => {} });
-
-  expect(host.querySelector(".zoom-doc-show-changes")).toBeNull();
-  expect(host.querySelector(".zoom-doc-dismiss")).not.toBeNull();
-});
-
-test("the acts are named for a screen reader, not left as bare words on a row", () => {
-  const host = document.createElement("div");
-  const rows = documentRows(
-    [{ ...doc("release-notes"), active: EIGHT_MINUTES, title: "Release notes" }],
-    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
-    null,
     { seen: seenState(["release-notes"], [["release-notes", []]]), reader: "julian", now: NOW },
   );
-  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, undefined,
-    { onShowChanges: () => {}, onDismiss: () => {} });
+  renderDocuments(host, rows, () => {});
 
-  expect(host.querySelector(".zoom-doc-show-changes")!.getAttribute("aria-label"))
-    .toBe("Show changes in Release notes");
-  expect(host.querySelector(".zoom-doc-dismiss")!.getAttribute("aria-label"))
-    .toBe("Dismiss changes in Release notes");
+  const row = host.querySelector(".zoom-doc-row")!;
+  expect(host.querySelector(`#${row.getAttribute("aria-describedby")}`)!.textContent)
+    .toBe("alex changed this · 8m ago");
 });

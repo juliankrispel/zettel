@@ -236,6 +236,21 @@ raise the count but do not join the sequence (row 164's derivation is unchanged)
 - **Every slice:** the shell typecheck ratchet may only shrink; CLI version bump plus CHANGELOG
   entry; a browser check at 1440 and 768 before claiming done.
 
+## Known gaps, named rather than forgotten
+
+- **The shelf learns nothing without a navigation.** State is fetched on mount, on a record swap,
+  and when a record is created or archived — there is no poll and no subscription, so a record
+  that changes while the reader sits on one page stays unmarked until they move or reload. Found
+  on screen 2026-09-22. (Slice 4's text once said the pill was "driven by the existing shelf-state
+  poll"; no such poll exists, and that clause was wrong when written.) The cheapest honest fix is
+  to re-ask when the window regains focus.
+- **The row's float is desktop-only.** It opens on hover and on keyboard focus; a touch reader
+  never sees it, so "Show changes" and "Dismiss" have no touch path. The marks themselves still
+  paint at rest, so touch informs but cannot act. Deferred by the owner, 2026-09-22 — desktop
+  first. The shell's existing answer to this shape of problem is
+  `@media (hover: none) { … opacity: 1 }` (zoom.css, the reply control), and the likely fix is to
+  make the mark column itself a target on coarse pointers.
+
 ## What this design does not do
 
 - No cross-record list page, panel or inbox (§3, row 164).

@@ -175,7 +175,10 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   flex-shrink: 0;
 }
 /* THE SENTENCE IS ALWAYS THERE FOR A SCREEN READER, and shows to the eye on hover or keyboard
-   focus. At rest the shelf states with marks; it does not announce in prose. */
+   focus -- ON ITS OWN LINE, never beside the title. Sharing the line squeezed the title to zero
+   (it ellipsises at min-width: 0), so a hovered row read "Show changes → Dismiss alex changed
+   this · just no…" with no way to tell WHICH record was being offered. Seen on screen, 2026-09-22. */
+
 .zoom-doc-said {
   position: absolute;
   width: 1px;
@@ -184,18 +187,8 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.zoom-doc-row:hover .zoom-doc-said,
-.zoom-doc-row:focus-visible .zoom-doc-said {
-  position: static;
-  width: auto;
-  height: auto;
-  overflow: visible;
-  clip-path: none;
-  color: var(--ink-muted);
-  font: 11px/1 var(--font-talk);
-}
-.zoom-doc-row:hover .zoom-doc-activity,
-.zoom-doc-row:focus-visible .zoom-doc-activity { display: none; }
+/* IT NEVER BECOMES VISIBLE IN THE ROW. The eye's version is the float below; this is the
+   description a screen reader reads with the row, always present, costing no layout. */
 
 /* ---- sections (change awareness, slice 1) --------------------------------------------------
    A section is a quiet label, not a row: small caps in muted ink, with the caret hidden until
@@ -2037,6 +2030,11 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 
 /* ---- Reading polish: library rows (owner, 2026-09-11) ---- */
 .zoom-doc-title {
+  /* THE TITLE TAKES THE ROW AND THE MARKS TAKE THE EDGE. Without `flex: 1` the marks hugged the
+     end of each title, so a ring, a disc and a dot landed at three different x-positions down the
+     list and read as debris rather than a column. Found on screen, 2026-09-22: the unit tests
+     asserted the marks EXIST, which they did, in the wrong place. */
+  flex: 1 1 auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -2594,10 +2592,36 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   box-shadow: -14px 0 0 -12px var(--ink-soft);
 }
 
-/* The row's acts appear with its sentence -- at rest the shelf states, it does not offer. */
-.zoom-doc-acts { display: none; gap: 12px; }
-.zoom-doc-row:hover .zoom-doc-acts,
-.zoom-doc-row:focus-visible .zoom-doc-acts { display: inline-flex; }
+/* ---- the float a marked row speaks through -------------------------------------------------
+   Beside the shelf, not inside it: the rows never move (owner, 2026-09-22). Same dress as the
+   other floats this shell permits -- raised paper, hairline, pill -- so it reads as one family. */
+.zoom-row-detail {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 340px;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  font: 12px/18px var(--font-talk);
+}
+.zoom-row-detail[hidden] { display: none; }
+.zoom-row-detail-said { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zoom-row-detail button {
+  flex-shrink: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--action);
+  font: inherit;
+}
+.zoom-row-detail button[hidden] { display: none; }
+.zoom-row-detail button:hover { text-decoration: underline; }
 .zoom-doc-acts button {
   border: 0; background: none; padding: 0; cursor: pointer;
   color: var(--action); font: 11px/16px var(--font-talk);

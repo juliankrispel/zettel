@@ -26,6 +26,7 @@ import { fetchShelfState, type ShelfState } from "../../shelf-state.ts";
 import type { ArrangedGroup } from "../../documents.ts";
 import { acknowledgeRecord, baselineFresh, readSeenState, type SeenState } from "./record-marks.ts";
 import { collapsed, sectionsFrom, setCollapsed } from "./sections.ts";
+import { mountRowDetail } from "./row-detail.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
@@ -297,20 +298,21 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
         collapsed: collapsed(),
         onCollapse: (name, shut) => { setCollapsed(name, shut); paintRows(); },
       },
-      {
-        onShowChanges: (name) => (opts.showChanges ?? openRecord)(name),
-        // DISMISS READS NOTHING AND OPENS NOTHING. It acknowledges this record's current edits in
-        // the attention ledger -- the same door reading uses -- so the row goes quiet without
-        // pretending anybody looked. It never touches replies, and never clears what is owed.
-        onDismiss: (name) => {
-          const state = lastStates.find((row) => row.record === name);
-          const files = (state?.activity?.edits ?? []).map((edit: { readonly file: string }) => edit.file);
-          void acknowledgeRecord(name, seat, files)
-            .then(() => { if (!destroyed) void refreshMarks(); });
-        },
-      },
     );
   };
+
+  // The float that speaks for a marked row, mounted once over the whole list rather than per row.
+  const rowDetail = mountRowDetail(body, {
+    onShowChanges: (name) => (opts.showChanges ?? openRecord)(name),
+    // DISMISS READS NOTHING AND OPENS NOTHING. It acknowledges this record's current edits in the
+    // attention ledger -- the same door reading uses -- so the row goes quiet without pretending
+    // anybody looked. It never touches replies, and never clears what is owed.
+    onDismiss: (name) => {
+      const state = lastStates.find((row) => row.record === name);
+      const files = (state?.activity?.edits ?? []).map((edit: { readonly file: string }) => edit.file);
+      void acknowledgeRecord(name, seat, files).then(() => { if (!destroyed) void refreshMarks(); });
+    },
+  });
 
   /** Re-project the marks from the ledger and repaint, without asking the server again. */
   const refreshMarks = async (): Promise<void> => {
@@ -406,6 +408,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       destroyed = true;
       win.document.removeEventListener("keydown", onNavKey, true);
       toggleButton.removeEventListener("click", onToggle);
+      // The float lives on `body`, outside this host: clearing children would leave it on screen.
+      rowDetail.destroy();
       // NO theme?.destroy() HERE. This module never installs a controller of its own (see the
       // ADOPTED comment above) -- boot's is the only one, and boot owns its lifecycle, not a
       // sidebar that merely borrowed its node for layout.
