@@ -2,7 +2,9 @@
 //
 // Numbers from Paper node 1JE-0; the discs' fills and initials from 1JL-0 / 1JN-0, read with
 // get_computed_styles. Nothing here prints a connection word except "Degraded", and the
-// waiting button names the count and opens the first waiting conversation.
+// waiting button names the count and opens the first waiting conversation. Its accessible
+// sentence may carry a cross-record clause (change awareness, slice 3); that clause is never
+// printed, and the printed label is unchanged by it.
 
 import { agentShaped } from "../../attribution.ts";
 import { paintSeatInitial } from "../../seat-avatars.ts";
@@ -23,6 +25,8 @@ export interface TopBarModel {
   readonly self: string;
   readonly owed: OwedState;
   readonly unread?: number;
+  /** Other records whose shelf projection is changed; absence makes no cross-record claim. */
+  readonly changedRecords?: number;
   readonly degraded: boolean;
   /**
    * Breadcrumb segments after the record, one per zoom level. Empty at the document;
@@ -283,7 +287,13 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       dot.hidden = model.root === "staff" || (model.unread === undefined && model.owed.count === 0);
       waitingLabel.textContent = model.unread === undefined ? `${model.owed.count} waiting on you` : model.unread ? `${model.unread} update${model.unread === 1 ? "" : "s"} for you` : "Caught up";
       if (model.owed.count > 0 || model.unread !== undefined) {
-        const sentence = model.unread === undefined ? owedSentence(model.owed.count) : model.unread === 0 ? "No unread responses" : `${model.unread} unread responses · Review updates for you`;
+        let sentence = model.unread === undefined ? owedSentence(model.owed.count) : model.unread === 0 ? "No unread responses" : `${model.unread} unread responses · Review updates for you`;
+        // THE CLAUSE STATES, IT NEVER NAVIGATES, AND IT IS NEVER PRINTED. Activating the dot still
+        // goes to the first thing it counts, which is this record's news -- other records are one
+        // keystroke away in the shelf, which shows them per row. A positive count earns the claim:
+        // an unreadable ledger yields `undefined` here, never 0, because "0 records changed" is a
+        // statement about other people's work that nobody checked.
+        if (model.changedRecords) sentence += ` · ${model.changedRecords} record${model.changedRecords === 1 ? "" : "s"} changed`;
         dot.setAttribute("aria-label", sentence);
         dot.title = sentence;
       }

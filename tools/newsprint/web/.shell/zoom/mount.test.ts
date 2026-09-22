@@ -13,6 +13,8 @@
 // the real thing, not a stand-in for it.
 
 import { afterEach, expect, test, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { openAttentionReadLedger, type AttentionReadLedger } from "../../attention-persistence.ts";
 import type { Editor } from "@zettel/editor";
 import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -271,9 +273,9 @@ const owedFixture = () => {
 };
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
-const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void }) => {
+const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void; readonly net?: typeof fetch }) => {
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", opts.net ?? vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (new URL(url).pathname === "/") return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
@@ -321,6 +323,61 @@ const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean
   };
   return { page, client, thread, composerHost, mount, commit: () => commit };
 };
+
+test("the dot follows the shelf's delayed projection, excludes this record, and forgets unreadable storage", async () => {
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const names = ["r", "other", "second", "new", "read", "mine", "legacy"];
+  const ledgers = new Map<string, AttentionReadLedger>();
+  for (const record of names.filter(name => name !== "new")) {
+    const ledger = await openAttentionReadLedger({
+      indexedDB, record, reader: "julian", initialFiles: record === "read" ? ["nik.1.json"] : [],
+    });
+    await ledger.flushed();
+    ledgers.set(record, ledger);
+  }
+  let release!: () => void;
+  const shelfReady = new Promise<void>(resolve => { release = resolve; });
+  const net = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/") return new Response(JSON.stringify(names.map(name => ({ name, path: `/${name}.zettel`, root: "/" }))));
+    if (path === "/.shelf/state") {
+      await shelfReady;
+      return new Response(JSON.stringify({ states: names.map(record => ({
+        record, waiting: false, reason: { rule: "silent" },
+        activity: record === "legacy" ? null : {
+          edits: [{ file: "nik.1.json", seat: record === "mine" ? "julian" : "nik" }],
+          truncated: false, retitledBy: null, createdBy: "nik",
+        },
+      })) }));
+    }
+    return new Response(JSON.stringify({ groups: [], archived: [] }));
+  }) as typeof fetch;
+  const { page, client, mount } = composerPage({ alloc: false, net });
+  mount();
+  page.opened("r", client);
+  const dot = document.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  expect(dot.title).not.toContain("records changed");
+  // The state answer follows the usable list; no editor commit comes along to repaint the bar.
+  release();
+  await vi.waitFor(() => expect(dot.title).toBe("No unread responses · 2 records changed"));
+  expect(dot.getAttribute("aria-label")).toBe(dot.title);
+  // The printed label is this record's own state and this slice does not touch it; the clause
+  // rides in the sentence beside it.
+  expect(dot.textContent).toBe("Caught up→");
+
+  page.opened("read", client);
+  await vi.waitFor(() => expect(dot.title).toBe("No unread responses · 3 records changed"));
+  ledgers.get("other")!.markRead(["nik.1.json"]);
+  await ledgers.get("other")!.flushed();
+  page.opened("r", client);
+  await vi.waitFor(() => expect(dot.title).toBe("No unread responses · 1 record changed"));
+
+  vi.stubGlobal("indexedDB", undefined);
+  page.opened("r", client);
+  await vi.waitFor(() => expect(dot.title).toBe("No unread responses"));
+  expect(dot.getAttribute("aria-label")).toBe("No unread responses");
+});
 
 test("setComposerTarget before any editor mount is a no-op, not a throw", () => {
   const { page, composerHost } = setup();
