@@ -327,8 +327,14 @@ export const withZoomPage = (
     pageDoc.body.dataset["nav"] = sidebarHost.hidden ? "closed" : "open";
   };
   syncNav();
-  const navObserver = new MutationObserver(syncNav);
+  const navObserver = new MutationObserver((changes) => {
+    syncNav();
+    if (changes.some(change => change.type === "childList")) repaint();
+  });
   navObserver.observe(sidebarHost, { attributes: true, attributeFilter: ["hidden"] });
+  // THE SHELF'S MARKS ARRIVE AFTER ITS LIST. Read that same projection when the rows land,
+  // so the sentence never needs a second ledger read or waits for an unrelated editor commit.
+  navObserver.observe(sidebarHost.querySelector(".zoom-sidebar-body")!, { childList: true });
   // THE SIDEBAR SLIDES WHEN THE READER TOGGLES IT, NOT WHEN THE PAGE LOADS. The slide's transitions
   // live under `body[data-nav-motion]`, set only after the initial state has painted: without it
   // every load animated the frame's margin from 0 to 260px -- the whole page slid in from the left,
@@ -389,6 +395,7 @@ export const withZoomPage = (
     topbar.render({
       title,
       unread: review.count(),
+      changedRecords: sidebar.rows().filter(row => row.name !== name && row.mark === "changed").length,
       present,
       self: opts.seat,
       owed: owedState(doc, opts.seat),
