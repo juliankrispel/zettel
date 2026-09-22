@@ -162,9 +162,15 @@ record.
   line, not a place, and the shelf is already the list.
 - Choosing it opens the record and puts one line in the pill's slot:
   "Alex changed this passage · 1 of N · Next change ↓ · Close changes".
-- Changed passages carry a 2px rule in the left gutter. The set comes from `buildChangeActs`
-  against the in-record attention ledger — the same ledger the shelf projected, so the counts agree
-  by construction.
+- Changed passages carry a rule in the left gutter. The set is built from the record's own
+  transactions against the in-record attention ledger — the same ledger the shelf projected, so
+  the counts agree by construction.
+  - **Correction, 2026-09-22 (built).** This section first said "from `buildChangeActs`". It
+    cannot: `web/changes.ts` is on the zoom entry's FORBIDDEN list
+    (`.shell/zoom/fence.test.ts`), because importing it pulls the classic surface's chrome graph
+    in beside the reading page. The shared primitive underneath it is what this uses instead —
+    `footprintOf` from `@zettel/marginalia`, which `changes.ts` is itself built on — so there is
+    still one derivation of "which blocks did this transaction touch", and no fence is broken.
 - **Next change** moves through the record in document order. Reaching a passage marks its files
   read, which clears the shelf mark when the last one is reached; nothing else writes.
 - **Close changes** ends the line and writes nothing.
