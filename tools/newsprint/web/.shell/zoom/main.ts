@@ -187,7 +187,11 @@ let client: Client | null = null;
 let working: readonly AgentWorkClaim[] = [];
 let present: readonly PresenceSeat[] = [];
 let availability: readonly SeatAvailability[] | null = null;
+// Replies and editor links must resolve against the same reading of the served shelf.
+const shelfIndex = seat ? mountShelfIndex({ origin: location.origin }) : null;
 const conversation = mountConversationPage({
+  records: shelfIndex,
+  openRecord: (name) => shell?.follow(name),
   host: convoBodyHost,
   header: passageHeader,
   doc: () => client!.doc,
@@ -572,9 +576,7 @@ void bootShell(page.mount, {
    * version of this page. Without `?as=` there is no reading to resolve against, as on the classic
    * page, so none is mounted.
    */
-  shelf: new URL(location.href).searchParams.get("as")?.trim()
-    ? mountShelfIndex({ origin: location.origin })
-    : null,
+  shelf: shelfIndex,
   pathForRecord: (name) => `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`,
   recordTravel,
   /*

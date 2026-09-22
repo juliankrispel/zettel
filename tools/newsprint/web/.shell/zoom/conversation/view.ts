@@ -21,6 +21,8 @@ import { discKindFor } from "../topbar.ts";
 import { replyCountLabel } from "./branch.ts";
 import { clockTime, shortTime } from "./times.ts";
 import type { Turn } from "./turns.ts";
+import type { Shelf } from "../../../../../zettel-cli/src/shelf-names.ts";
+import { renderRecordMentions } from "./record-mentions.ts";
 
 /**
  * LEVEL 3's HEAD (board 22W-0): "the turn itself, in full -- same disc, name, body -- with its
@@ -37,6 +39,8 @@ export interface BranchHead {
 }
 
 export interface ConversationModel {
+  readonly shelf?: Shelf | null;
+  readonly openRecord?: (name: string) => void;
   readonly turns: readonly Turn[];
   readonly suggestions?: ReadonlyMap<string, readonly AttachedSuggestion[]>;
   readonly decide?: (handle: string, verb: "accept" | "reject") => void;
@@ -166,6 +170,7 @@ const buildTurn = (
       // Mentions, like author labels, identify the whole seat.
       chip.textContent = `@${chip.title}`;
     }
+    if (model.shelf) renderRecordMentions(body, model.shelf);
   }
   const reference = model.reference?.(reply.handle);
   if (reference) {
@@ -367,6 +372,13 @@ const reconcileChildren = (host: HTMLElement, children: readonly Element[]): voi
  * replies `conversation/mount.ts` put in `model.turns` -- nothing else on this page changes.
  */
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
+  // Bodies survive equal repaints; delegation keeps their navigation on the current model.
+  host.onclick = (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const mention = target.closest<HTMLElement>(".record-link[data-record]");
+    if (mention) model.openRecord?.(mention.dataset["record"]!);
+  };
   const doc = host.ownerDocument;
   // Read before building so only genuinely new turns enter.
   const onScreen = onScreenIn(host);

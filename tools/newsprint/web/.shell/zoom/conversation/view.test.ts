@@ -2,6 +2,7 @@
 import { expect, test, vi } from "vitest";
 import { displayFormOf, renderConversation, type ConversationModel } from "./view.ts";
 import type { Turn } from "./turns.ts";
+import { shelfFromEntries } from "../../../record-links.ts";
 
 test("displayFormOf preserves the complete seat", () => {
   for (const seat of ["julian", "cc/board", "cc/zoom/conversation", "agent/session-margin-b71c"])
@@ -46,6 +47,91 @@ test("a turn renders its text, its speaker and its time", () => {
   expect(t.querySelector(".zoom-turn-name")!.textContent).toBe("nik");
   expect(t.querySelector(".zoom-turn-body")!.textContent).toContain("Is “strongly” doing any work?");
   expect(t.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
+});
+
+test("a resolved record mention is inline body ink and opens its record", () => {
+  const host = document.createElement("div");
+  const openRecord = vi.fn();
+  renderConversation(host, model([turn("nik", "See [[notes/other]] next.")], "julian", {
+    shelf: shelfFromEntries([{ path: "/notes/other.zettel" }]), openRecord,
+  }));
+  const body = host.querySelector(".zoom-turn-body")!;
+  const mention = body.querySelector<HTMLButtonElement>(".record-link")!;
+  expect(body.textContent).toBe("See notes/other next.");
+  expect(mention.textContent).toBe("notes/other");
+  expect(mention.style.color).toBe("var(--ink)");
+  expect(mention.style.textDecorationColor).toBe("var(--ink-muted)");
+  expect(mention.style.textDecorationThickness).toBe("1px");
+  mention.click();
+  expect(openRecord).toHaveBeenCalledExactlyOnceWith("other");
+  expect(host.textContent).not.toContain("Open other");
+});
+
+test("dangling and ambiguous record mentions retain brackets and explain why they cannot open", () => {
+  const host = document.createElement("div");
+  const openRecord = vi.fn();
+  renderConversation(host, model([turn("nik", "[[missing]] and [[same]]")], "julian", {
+    shelf: shelfFromEntries([{ path: "/a/same.zettel" }, { path: "/b/same.zettel" }]), openRecord,
+  }));
+  const body = host.querySelector(".zoom-turn-body")!;
+  expect(body.textContent).toBe("[[missing]] and [[same]]");
+  expect(body.querySelector("button, a")).toBeNull();
+  const dangling = body.querySelector<HTMLElement>(".record-link-dangling")!;
+  expect(dangling.title).toBe("no record by this name");
+  const ambiguous = body.querySelector<HTMLElement>(".record-link-ambiguous")!;
+  expect(ambiguous.title).toBe('"same" names 2 documents:\n  a/same  (/a/same.zettel)\n  b/same  (/b/same.zettel)\nUse one of the longer names above.');
+  dangling.click();
+  ambiguous.click();
+  expect(openRecord).not.toHaveBeenCalled();
+});
+
+test("a record mention keeps formatting even when the brackets straddle mark boundaries", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "[[other]]");
+  renderConversation(host, model([{ ...t, reply: { ...t.reply, blocks: [{
+    kind: "paragraph", text: "[[other]]", marks: [{ type: "bold", from: 0, to: 7 }],
+  }] } }], "julian", { shelf: shelfFromEntries([{ path: "/other.zettel" }]) }));
+  const mention = host.querySelector(".record-link")!;
+  expect(mention.textContent).toBe("other");
+  expect(mention.querySelector("strong")?.textContent).toBe("other");
+});
+
+test("adjacent mentions preserve escaped ink, seat chips and the existing reply wrappers", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "");
+  const openRecord = vi.fn();
+  renderConversation(host, model([{ ...t, reply: { ...t.reply, blocks: [
+    { kind: "list-item", text: " [[other]][[A & <B>]]", marks: [], objects: [{ offset: 0, seat: "cc/peer" }] },
+    { kind: "heading", text: "[[other]]", marks: [] },
+    { kind: "paragraph", text: "[[other]]", marks: [], objects: [{ offset: 4, seat: "cc/peer" }] },
+    { kind: "paragraph", text: "[[other|alias]] [[]]", marks: [] },
+  ] } }], "julian", { shelf: shelfFromEntries([
+    { path: "/other.zettel" }, { path: "/A & <B>.zettel" }, { path: "/ot@cc/peerher.zettel" },
+  ]), openRecord }));
+  const body = host.querySelector(".zoom-turn-body")!;
+  expect(body.querySelector("ul > li")?.textContent).toBe("@cc/peer otherA & <B>");
+  expect(body.querySelector("h1 .record-link")?.textContent).toBe("other");
+  expect(body.querySelectorAll(".record-link")).toHaveLength(3);
+  expect(body.querySelector("b")).toBeNull();
+  expect(body.querySelectorAll(".mention")).toHaveLength(2);
+  expect(body.querySelectorAll("p")[0]!.textContent).toBe("[[ot@cc/peerher]]");
+  expect(body.querySelectorAll("p")[0]!.querySelector("[class^='record-link']")).toBeNull();
+  expect(body.querySelectorAll("p")[1]!.textContent).toBe("[[other|alias]] [[]]");
+  expect(body.querySelectorAll(".record-link-dangling")).toHaveLength(1);
+});
+
+test("an unchanged mention keeps its node but uses the latest navigation callback", () => {
+  const host = document.createElement("div");
+  const shelf = shelfFromEntries([{ path: "/other.zettel" }]);
+  const first = vi.fn(), next = vi.fn();
+  const turns = [turn("nik", "[[other]]")];
+  renderConversation(host, model(turns, "julian", { shelf, openRecord: first }));
+  const mention = host.querySelector<HTMLButtonElement>(".record-link")!;
+  renderConversation(host, model(turns, "julian", { shelf, openRecord: next }));
+  expect(host.querySelector(".record-link")).toBe(mention);
+  mention.click();
+  expect(first).not.toHaveBeenCalled();
+  expect(next).toHaveBeenCalledExactlyOnceWith("other");
 });
 
 // Owner finding, 2026-09-08: a returning speaker used to render a bare disc and no second name --
