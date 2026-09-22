@@ -2573,6 +2573,36 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
 }
 .zoom-review-navigation[hidden] { display: none; }
+
+/* ---- the change stepper (change awareness, slice 2) ------------------------------------------
+   THE SAME SLOT, THE SAME DRESS as the reply review's line: one floating line is all the shell
+   permits, and only one review owns it at a time (`yieldSlot`). Anything that looked different
+   here would read as a second kind of thing. */
+.zoom-change-navigation {
+  position: fixed; top: 65px; left: 50%; transform: translateX(-50%); z-index: 24;
+  display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 32px);
+  padding: 4px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-pill);
+  background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
+}
+.zoom-change-navigation button {
+  border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0;
+}
+.zoom-change-navigation button:hover { color: var(--ink); }
+/* The passage the walk is on, marked in the GUTTER rather than washed in a hue: the text is the
+   record's own and stays the ink it always was (the same reasoning that took amber off marks). */
+.zoom-change-here {
+  box-shadow: -14px 0 0 -12px var(--ink-soft);
+}
+
+/* The row's acts appear with its sentence -- at rest the shelf states, it does not offer. */
+.zoom-doc-acts { display: none; gap: 12px; }
+.zoom-doc-row:hover .zoom-doc-acts,
+.zoom-doc-row:focus-visible .zoom-doc-acts { display: inline-flex; }
+.zoom-doc-acts button {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--action); font: 11px/16px var(--font-talk);
+}
+.zoom-doc-acts button:hover { text-decoration: underline; }
 /* Reserve the update slot for the whole conversation: live replies never shift its passage. */
 #zoom-conversation[data-update-space] #zoom-passage { padding-top: 64px; }
 .zoom-review-navigation button { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }

@@ -18,13 +18,13 @@ import { documentRows, renderDocuments, type DocumentRow } from "./documents-vie
 import { renderOutline } from "./outline-view.ts";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
-import { fetchArrangement, fetchDocuments, type ArchivedRecord } from "../../documents.ts";
+import { fetchArrangement, fetchDocuments, type ArchivedRecord, type ShelfDocument } from "../../documents.ts";
 import type { Doc } from "@zettel/model";
 import { titleOf } from "../../../../zettel-cli/src/shelf-state.ts";
 import { birthRecord, untitledName } from "./new-record.ts";
-import { fetchShelfState } from "../../shelf-state.ts";
+import { fetchShelfState, type ShelfState } from "../../shelf-state.ts";
 import type { ArrangedGroup } from "../../documents.ts";
-import { baselineFresh, readSeenState, type SeenState } from "./record-marks.ts";
+import { acknowledgeRecord, baselineFresh, readSeenState, type SeenState } from "./record-marks.ts";
 import { collapsed, sectionsFrom, setCollapsed } from "./sections.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
@@ -70,6 +70,13 @@ export interface MountSidebarOptions {
   readonly origin: string;
   readonly win: Window;
   readonly openRecord: (name: string) => void;
+  /**
+   * Open a record and walk the passages somebody else changed (change awareness, slice 2).
+   *
+   * Separate from `openRecord` because the two are different acts: opening reads, and this one
+   * reads THROUGH a sequence. The host wires it; the shelf only says which record was asked for.
+   */
+  readonly showChanges?: (name: string) => void;
   readonly openFind?: () => void;
   readonly onRecordsChanged?: () => void;
   readonly fetch?: typeof fetch;
@@ -86,6 +93,10 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   let archived: readonly ArchivedRecord[] = [];
   /** The arrangement's headings, when a root carries a `shelf.zettel`; empty means one flat list. */
   let groups: readonly ArrangedGroup[] = [];
+  /** The last shelf-state answer, kept so a row act knows which files it is acknowledging. */
+  let lastStates: readonly ShelfState[] = [];
+  /** The last document list, so a marks-only repaint does not re-ask the server for it. */
+  let lastDocs: readonly ShelfDocument[] = [];
   // Archive browsing is an explicit act in this page, never inherited startup work.
   let archivedOpen = false;
   let archivesRequested = false;
@@ -286,7 +297,27 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
         collapsed: collapsed(),
         onCollapse: (name, shut) => { setCollapsed(name, shut); paintRows(); },
       },
+      {
+        onShowChanges: (name) => (opts.showChanges ?? openRecord)(name),
+        // DISMISS READS NOTHING AND OPENS NOTHING. It acknowledges this record's current edits in
+        // the attention ledger -- the same door reading uses -- so the row goes quiet without
+        // pretending anybody looked. It never touches replies, and never clears what is owed.
+        onDismiss: (name) => {
+          const state = lastStates.find((row) => row.record === name);
+          const files = (state?.activity?.edits ?? []).map((edit: { readonly file: string }) => edit.file);
+          void acknowledgeRecord(name, seat, files)
+            .then(() => { if (!destroyed) void refreshMarks(); });
+        },
+      },
     );
+  };
+
+  /** Re-project the marks from the ledger and repaint, without asking the server again. */
+  const refreshMarks = async (): Promise<void> => {
+    const seen: SeenState | null = await readSeenState(seat);
+    if (destroyed) return;
+    rows = documentRows(lastDocs, lastStates, record, { seen, reader: seat });
+    paintRows();
   };
 
   let paintGeneration = 0;
@@ -323,6 +354,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     // every record on the shelf.
     void stateReading.then(async (answer) => {
       if (destroyed || generation !== paintGeneration || docsAnswer.error !== undefined) return;
+      lastStates = answer.states;
+      lastDocs = docsAnswer.docs;
       // A device that has opened nothing yet starts quiet rather than ringing every row; this
       // writes through the ledger's own door and only when it is empty (see `baselineFresh`).
       await baselineFresh(answer.states, seat);

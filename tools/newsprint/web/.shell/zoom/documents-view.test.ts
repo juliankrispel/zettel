@@ -432,3 +432,58 @@ test("without sections the shelf is one flat list, exactly as before", () => {
   expect(host.querySelectorAll(".zoom-doc-section-label")).toHaveLength(0);
   expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(2);
 });
+
+// ---- row acts for a changed record (slice 2) --------------------------------------------------
+
+test("a changed row offers Show changes and Dismiss; a quiet one offers neither", () => {
+  const host = document.createElement("div");
+  const asked: string[] = [];
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }, doc("nik-demo")],
+    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
+    null,
+    { seen: seenState(["release-notes", "nik-demo"], [["release-notes", []]]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, undefined, {
+    onShowChanges: (name) => asked.push(`show:${name}`),
+    onDismiss: (name) => asked.push(`dismiss:${name}`),
+  });
+
+  const changed = host.querySelector(".zoom-doc-entry:has(.zoom-doc-changer)")!;
+  changed.querySelector<HTMLButtonElement>(".zoom-doc-show-changes")!.click();
+  changed.querySelector<HTMLButtonElement>(".zoom-doc-dismiss")!.click();
+  expect(asked).toEqual(["show:release-notes", "dismiss:release-notes"]);
+  expect(host.querySelectorAll(".zoom-doc-show-changes")).toHaveLength(1);
+});
+
+test("a new record offers Dismiss but nothing to step through", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
+    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
+    null,
+    { seen: seenState([]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, undefined,
+    { onShowChanges: () => {}, onDismiss: () => {} });
+
+  expect(host.querySelector(".zoom-doc-show-changes")).toBeNull();
+  expect(host.querySelector(".zoom-doc-dismiss")).not.toBeNull();
+});
+
+test("the acts are named for a screen reader, not left as bare words on a row", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES, title: "Release notes" }],
+    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
+    null,
+    { seen: seenState(["release-notes"], [["release-notes", []]]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, undefined,
+    { onShowChanges: () => {}, onDismiss: () => {} });
+
+  expect(host.querySelector(".zoom-doc-show-changes")!.getAttribute("aria-label"))
+    .toBe("Show changes in Release notes");
+  expect(host.querySelector(".zoom-doc-dismiss")!.getAttribute("aria-label"))
+    .toBe("Dismiss changes in Release notes");
+});

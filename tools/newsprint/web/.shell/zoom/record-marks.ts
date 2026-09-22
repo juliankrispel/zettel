@@ -187,3 +187,32 @@ export const baselineFresh = async (
     await ledger.flushed();
   }
 };
+
+/**
+ * Acknowledge one record's edits WITHOUT opening it -- the shelf row's "Dismiss".
+ *
+ * THROUGH THE LEDGER'S OWN DOOR, like `baselineFresh`: `openAttentionReadLedger` is the only
+ * writer of that store, and a second one would be the drift this design exists to avoid.
+ *
+ * DISMISS IS NOT READING, AND SAYS SO ELSEWHERE. It marks these transaction files read on this
+ * device, which is what makes the row go quiet; it never marks a reply read and never clears what
+ * a conversation is owed, because neither is a fact about this record's text.
+ */
+export const acknowledgeRecord = async (
+  record: string,
+  reader: string,
+  files: readonly string[],
+  factory: IDBFactory | null = typeof indexedDB === "undefined" ? null : indexedDB,
+): Promise<void> => {
+  if (factory === null || files.length === 0) return;
+  try {
+    const ledger = await openAttentionReadLedger({
+      indexedDB: factory, record, reader, initialFiles: [],
+    });
+    ledger.markRead([...files]);
+    await ledger.flushed();
+  } catch {
+    // Persistence is advisory here as everywhere: a device that cannot record the acknowledgement
+    // shows the mark again, which is noisy rather than wrong.
+  }
+};

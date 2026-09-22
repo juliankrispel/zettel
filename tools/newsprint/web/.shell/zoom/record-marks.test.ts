@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 import type { ShelfState } from "../../shelf-state.ts";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { baselineFresh, changerOf, markFor, readSeenState, type SeenState } from "./record-marks.ts";
+import { acknowledgeRecord, baselineFresh, changerOf, markFor, readSeenState, type SeenState } from "./record-marks.ts";
 
 const state = (over: Partial<ShelfState> = {}): ShelfState => ({
   record: "notes",
@@ -162,5 +162,30 @@ describe("record marks · a fresh device starts quiet", () => {
     const after = await readSeenState("julian", indexedDB);
     expect(after?.opened.has("notes")).toBe(false);
     expect(markFor(state(), after, "julian")).toBe("new");
+  });
+});
+
+describe("record marks · dismissing without opening", () => {
+  it("marks the named files read, so the row goes quiet", async () => {
+    const indexedDB = new IDBFactory();
+    await baselineFresh([state({ record: "other" })], "julian", indexedDB);
+
+    await acknowledgeRecord("notes", "julian", ["alex.4-9.json"], indexedDB);
+
+    const seen = await readSeenState("julian", indexedDB);
+    expect(markFor(state(), seen, "julian")).toBe("quiet");
+  });
+
+  it("acknowledges only what it was given, leaving later work unread", async () => {
+    const indexedDB = new IDBFactory();
+    await acknowledgeRecord("notes", "julian", ["alex.4-9.json"], indexedDB);
+
+    const later = state({
+      activity: {
+        edits: [{ file: "alex.4-9.json", seat: "alex" }, { file: "alex.10.json", seat: "alex" }],
+        truncated: false, retitledBy: null, createdBy: "julian",
+      },
+    });
+    expect(markFor(later, await readSeenState("julian", indexedDB), "julian")).toBe("changed");
   });
 });
