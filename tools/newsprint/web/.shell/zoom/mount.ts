@@ -27,6 +27,11 @@ import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
 import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
+import { footprintOf } from "@zettel/marginalia";
+import { txnFromJson } from "@zettel/collaboration";
+import { openAttentionReadLedger } from "../../attention-persistence.ts";
+import { changeStops } from "./change-review.ts";
+import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
@@ -210,11 +215,52 @@ export const withZoomPage = (
     origin: win.location.origin,
     win,
     openRecord,
+    // SHOW CHANGES OPENS, THEN WALKS. The record has to be on screen before its passages can be
+    // stepped through, and the walk is built from the record's OWN acts -- so the request is held
+    // here until `opened` hands back the client that can answer it.
+    showChanges: (record) => { walkWhenOpen = record; openRecord(record); },
     openFind: () => quickFind.open(),
     onRecordsChanged: () => repaint(),
     // Read the editor, whose synchronous subscription precedes the client's commit fold.
     document: () => editor?.doc ?? null,
   });
+
+  /** A shelf row asked to walk this record's changes; honoured once its client arrives. */
+  let walkWhenOpen: string | null = null;
+  let walk: ChangeReview | null = null;
+
+  const startWalk = async (record: string, client: Client): Promise<void> => {
+    walk?.close();
+    walk = null;
+    const files = client.files();
+    const ledger = await openAttentionReadLedger({
+      record, reader: client.agent, initialFiles: files.map((file) => file.name),
+    });
+    // ONE FACT PER TRANSACTION: who wrote it, and which blocks it touched. `footprintOf` is the
+    // shared primitive for the second half -- the same one the classic surface's change model is
+    // built on -- so this reads the record the same way without importing that fenced module.
+    const acts = files.flatMap((file) => {
+      try {
+        const txn = txnFromJson(file.json);
+        return [{ file: file.name, seat: txn.agent, blocks: footprintOf(client.doc, [txn]) }];
+      } catch {
+        // A file this build cannot parse contributes no stop; the replay owns the visible warning.
+        return [];
+      }
+    });
+    // DOCUMENT ORDER COMES FROM THE PAGE, not from the acts: the rendered blocks are what the
+    // reader will scroll through, and a block the document no longer holds has nowhere to go.
+    const order = [...pageDoc.querySelectorAll<HTMLElement>("#editor [data-z]")]
+      .map((node) => node.dataset["z"]!);
+    const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
+    walk = mountChangeReview({
+      host: pageDoc.body,
+      stops,
+      // THE SAME LEDGER THE SHELF PROJECTS FROM: reaching a passage clears its files here, which is
+      // what makes the row go quiet. Nothing is written to the record.
+      markRead: (marked) => { ledger.markRead([...marked]); void ledger.flushed(); },
+    });
+  };
 
   const archiveNotice = pageDoc.createElement("div");
   archiveNotice.className = "zoom-archive-notice";
@@ -569,7 +615,12 @@ export const withZoomPage = (
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
     setGranted: (seats) => { granted = seats; repaint(); },
-    opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
+    opened: (record, client) => {
+      name = record; currentClient = client; sidebar.setRecord(record); repaint();
+      if (walkWhenOpen !== record) return;
+      walkWhenOpen = null;
+      void startWalk(record, client);
+    },
     closed: () => { review.reset(); decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; review.setView(next); repaint(); },

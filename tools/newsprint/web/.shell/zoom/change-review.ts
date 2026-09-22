@@ -11,7 +11,12 @@
 // attention ledger's read files; this walks the acts that projection counted, against that same
 // set. Two derivations of "unread" would drift -- the shelf would say changed while the stepper
 // found nothing to show, and neither would be wrong on its own terms.
-import type { ChangeAct } from "../../changes.ts";
+
+// NO EDGE TO `web/changes.ts` FROM HERE. That module is the CLASSIC surface's change model and the
+// zoom entry is fenced off from it (`fence.test.ts`'s FORBIDDEN list) -- an import would drag the
+// classic chrome's graph in beside this page's text. What this needs from it is one fact per
+// transaction -- which blocks it touched -- and that comes from `footprintOf`, the shared
+// primitive `changes.ts` itself is built on. One derivation, no fence broken.
 
 /** One passage to stop at, with everything the line needs to speak and the walk needs to clear. */
 export interface ChangeStop {
@@ -23,8 +28,17 @@ export interface ChangeStop {
   readonly files: readonly string[];
 }
 
+/** One transaction, reduced to what a walk needs to know about it. */
+export interface ChangeWrite {
+  /** The transaction filename -- the attention ledger's own identity for it. */
+  readonly file: string;
+  readonly seat: string;
+  /** Block keys this transaction touched, as `footprintOf` reports them. */
+  readonly blocks: readonly string[];
+}
+
 export interface ChangeStopsInput {
-  readonly acts: readonly ChangeAct[];
+  readonly acts: readonly ChangeWrite[];
   /** Transaction filenames this reader has already read, from the attention ledger. */
   readonly read: ReadonlySet<string>;
   readonly reader: string;
@@ -47,12 +61,12 @@ export const changeStops = (input: ChangeStopsInput): readonly ChangeStop[] => {
   const byBlock = new Map<string, { seats: string[]; files: string[] }>();
   for (const act of input.acts) {
     if (act.seat === input.reader || input.read.has(act.file)) continue;
-    for (const block of act.blocks) {
-      if (!position.has(block.key)) continue;
-      const entry = byBlock.get(block.key) ?? { seats: [], files: [] };
+    for (const key of act.blocks) {
+      if (!position.has(key)) continue;
+      const entry = byBlock.get(key) ?? { seats: [], files: [] };
       if (!entry.seats.includes(act.seat)) entry.seats.push(act.seat);
       if (!entry.files.includes(act.file)) entry.files.push(act.file);
-      byBlock.set(block.key, entry);
+      byBlock.set(key, entry);
     }
   }
   return [...byBlock.entries()]

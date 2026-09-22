@@ -4,31 +4,17 @@
 // says are decided here from change acts plus the read-file set that `record-marks.ts` already
 // projects the shelf from -- so the shelf's "changed" and the stepper's "1 of N" cannot disagree.
 import { describe, expect, it } from "vitest";
-import type { ActBlock, ChangeAct } from "../../changes.ts";
+import type { ChangeWrite } from "./change-review.ts";
 import { changeStops, stepperLabel } from "./change-review.ts";
 
-// Blocks are given as plain keys here and widened to `ActBlock` below: a fixture that spelled out
-// every field would be asserting the shape of `changes.ts`, which is that module's own gate.
-const act = (over: {
-  readonly file: string;
-  readonly seat: string;
-  readonly blocks: readonly string[];
-  readonly logIndex?: number | null;
-}): ChangeAct => ({
-  file: over.file,
-  seat: over.seat,
-  agentShaped: false,
-  kind: "revision",
-  logIndex: over.logIndex === undefined ? 0 : over.logIndex,
-  blocks: over.blocks.map((key): ActBlock => ({ key, handle: key, text: "" })),
-});
+const act = (over: ChangeWrite): ChangeWrite => over;
 
 describe("change review · which passages to walk", () => {
   it("walks the blocks other seats changed, in document order", () => {
     const stops = changeStops({
       acts: [
-        act({ file: "alex.9.json", seat: "alex", blocks: ["m:4"], logIndex: 1 }),
-        act({ file: "alex.4.json", seat: "alex", blocks: ["m:2"], logIndex: 0 }),
+        act({ file: "alex.9.json", seat: "alex", blocks: ["m:4"] }),
+        act({ file: "alex.4.json", seat: "alex", blocks: ["m:2"] }),
       ],
       read: new Set(),
       reader: "julian",
@@ -71,9 +57,12 @@ describe("change review · which passages to walk", () => {
     expect(stops[0]!.files).toEqual(["alex.2.json", "nik.3.json"]);
   });
 
-  it("skips an act with no canonical position rather than guessing where it landed", () => {
+  // A transaction whose footprint resolves to nothing -- every id it named is gone, or it never
+  // touched the body at all -- has nowhere to send a reader, so it yields no stop rather than a
+  // guess at where it landed.
+  it("skips a write whose footprint names no block the document still holds", () => {
     const stops = changeStops({
-      acts: [act({ file: "alex.2.json", seat: "alex", blocks: [], logIndex: null })],
+      acts: [act({ file: "alex.2.json", seat: "alex", blocks: [] })],
       read: new Set(),
       reader: "julian",
       order: ["m:2"],
