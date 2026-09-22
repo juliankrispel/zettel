@@ -5,7 +5,8 @@ import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountPassageHeader, type PassageHeader } from "../passage-header.ts";
-import { mountConversationPage, type ConversationPage } from "./mount.ts";
+import { mountConversationPage, type ConversationPage, type ConversationPageOptions } from "./mount.ts";
+import { mountShelfIndex } from "../shelf-index.ts";
 
 // WITHOUT THIS EVERY ASSERTION BELOW PASSES WHILE MEASURING NOTHING. `readThreads` decodes
 // comment-thread islands through a registry that is empty until this runs, and an unregistered
@@ -28,7 +29,7 @@ const mountHeader = () => {
 };
 
 /** A doc with two live comment threads, each with one reply of distinguishing text. */
-const setup = () => {
+const setup = (over: Partial<ConversationPageOptions> = {}) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const client = new Client("julian", base);
   const a = client.comment(1, 8, "julian", T0).handle;   // "Insulin"
@@ -50,6 +51,7 @@ const setup = () => {
     self: "julian",
     open: (turn) => opened.push(turn),
     answered: () => answers.push(page.composerTarget()),
+    ...over,
   });
   return { base, client, page, host, headerHost, a, b, opened, answers };
 };
@@ -59,6 +61,39 @@ afterEach(() => {
   pages.splice(0).forEach((p) => p.destroy());
   headers.splice(0).forEach((h) => h.destroy());
   document.body.replaceChildren();
+});
+
+test("the served shelf updates reply mentions in the thread and branch without writing", async () => {
+  let paths = ["/a/other.zettel"];
+  const index = mountShelfIndex({ origin: "http://localhost", fetch: vi.fn(async () =>
+    new Response(JSON.stringify(paths.map(path => ({ name: path.slice(3, -7), path, root: "/", seat: null, active: null })))),
+  ) });
+  const openRecord = vi.fn();
+  const { page, host, client, a } = setup({ records: index, openRecord });
+  pages.push(page);
+  client.replyMarkdown(a, "See [[other]].", "julian", T0 + 4);
+  const root = readThreads(client.doc).find(thread => thread.handle === a)!.replies.at(-1)!.handle;
+  client.replyMarkdown(a, "And [[other]].", "julian", T0 + 5, [], root);
+  const files = client.files();
+  page.show(a);
+  expect(host.textContent).toContain("[[other]]");
+  expect(host.querySelector(".record-link-dangling")).toBeNull();
+  await index.refresh();
+  expect(host.querySelector(".record-link")?.textContent).toBe("other");
+  page.showTurn(root);
+  expect(host.querySelectorAll(".record-link")).toHaveLength(2);
+  host.querySelector<HTMLButtonElement>("[data-head] .record-link")!.click();
+  expect(openRecord).toHaveBeenCalledExactlyOnceWith("other");
+  paths = ["/a/other.zettel", "/b/other.zettel"];
+  await index.refresh();
+  expect(host.querySelectorAll(".record-link")).toHaveLength(0);
+  expect(host.querySelectorAll(".record-link-ambiguous")).toHaveLength(2);
+  expect(client.files()).toEqual(files);
+  page.destroy();
+  paths = ["/a/other.zettel"];
+  await index.refresh();
+  expect(host.childNodes).toHaveLength(0);
+  index.destroy();
 });
 
 test("show(handle) renders that thread's turns, not another's", () => {
