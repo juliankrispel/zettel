@@ -2573,6 +2573,24 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
 }
 .zoom-review-navigation[hidden] { display: none; }
+
+/* ---- a record named inside a reply (change awareness, slice 5) --------------------------------
+   IN THE DOCUMENT A RECORD LINK IS IDENTITY-BROWN (document.css); IN SPEECH IT IS INK. A reply is
+   somebody talking, and a coloured word inside a sentence reads as emphasis they did not write.
+   The underline carries the affordance instead, which is also why `--identity` stays out of it:
+   that hue answers WHO, and a record is not a who. */
+#zoom-convo-body button.record-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-decoration-color: var(--ink-muted);
+  text-decoration-thickness: 1px;
+}
+#zoom-convo-body button.record-link:hover { text-decoration-color: var(--ink); }
 /* Reserve the update slot for the whole conversation: live replies never shift its passage. */
 #zoom-conversation[data-update-space] #zoom-passage { padding-top: 64px; }
 .zoom-review-navigation button { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }

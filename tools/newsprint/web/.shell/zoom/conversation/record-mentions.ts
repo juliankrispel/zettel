@@ -56,7 +56,6 @@ export const renderRecordMentions = (body: HTMLElement, shelf: Shelf): void => {
       mention.className = "record-link";
       mention.dataset["record"] = outcome.doc.name;
       mention.title = outcome.doc.name;
-      mention.style.cssText = "border: 0; background: none; padding: 0; font: inherit; cursor: pointer; color: var(--ink); text-decoration-line: underline; text-decoration-color: var(--ink-muted); text-decoration-thickness: 1px";
       // Keep the whole range alive while removing its brackets. Cloning only the name loses a
       // mark whose boundary sits between the name and a bracket (e.g. <strong>[[name</strong>]]).
       const opening = rangeFor(from, from + 2);

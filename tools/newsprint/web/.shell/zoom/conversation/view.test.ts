@@ -49,7 +49,10 @@ test("a turn renders its text, its speaker and its time", () => {
   expect(t.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
 });
 
-test("a resolved record mention is inline body ink and opens its record", () => {
+// WHAT IT IS AND WHAT IT DOES, not what it is painted: the dress lives in zoom.css, where the
+// css-contract gate can see it, and a unit test that asserted inline styles would pass just as
+// well with a stylesheet that never loaded.
+test("a resolved record mention reads as the name alone and opens its record", () => {
   const host = document.createElement("div");
   const openRecord = vi.fn();
   renderConversation(host, model([turn("nik", "See [[notes/other]] next.")], "julian", {
@@ -59,9 +62,9 @@ test("a resolved record mention is inline body ink and opens its record", () => 
   const mention = body.querySelector<HTMLButtonElement>(".record-link")!;
   expect(body.textContent).toBe("See notes/other next.");
   expect(mention.textContent).toBe("notes/other");
-  expect(mention.style.color).toBe("var(--ink)");
-  expect(mention.style.textDecorationColor).toBe("var(--ink-muted)");
-  expect(mention.style.textDecorationThickness).toBe("1px");
+  expect(mention.tagName).toBe("BUTTON");
+  expect(mention.className).toBe("record-link");
+  expect(mention.dataset["record"]).toBe("other");
   mention.click();
   expect(openRecord).toHaveBeenCalledExactlyOnceWith("other");
   expect(host.textContent).not.toContain("Open other");
