@@ -23,6 +23,7 @@ import type { Doc } from "@zettel/model";
 import { titleOf } from "../../../../zettel-cli/src/shelf-state.ts";
 import { birthRecord, untitledName } from "./new-record.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
+import { baselineFresh, readSeenState, type SeenState } from "./record-marks.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
@@ -297,9 +298,17 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     if (arrangement.error === undefined) archived = arrangement.archived;
     paintRows();
     opts.onRecordsChanged?.();
-    void stateReading.then((answer) => {
+    // THE MARKS ARE THE LEDGER'S ANSWER, READ ONCE PER PAINT -- not once per row. `readSeenState`
+    // makes one pass over the attention store; a per-row query would open the same database for
+    // every record on the shelf.
+    void stateReading.then(async (answer) => {
       if (destroyed || generation !== paintGeneration || docsAnswer.error !== undefined) return;
-      rows = documentRows(docsAnswer.docs, answer.states, record);
+      // A device that has opened nothing yet starts quiet rather than ringing every row; this
+      // writes through the ledger's own door and only when it is empty (see `baselineFresh`).
+      await baselineFresh(answer.states, seat);
+      const seen: SeenState | null = await readSeenState(seat);
+      if (destroyed || generation !== paintGeneration) return;
+      rows = documentRows(docsAnswer.docs, answer.states, record, { seen, reader: seat });
       paintRows();
     });
     return error;

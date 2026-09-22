@@ -138,6 +138,65 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   flex-shrink: 0;
 }
 
+/* ---- what moved, in two fixed columns (change awareness, slice 1) --------------------------
+   The columns keep their width whether or not they hold anything, so a mark never slides left
+   when its neighbour is quiet. The activity column carries the ring or the changer's disc; the
+   owed dot above keeps its own. */
+.zoom-doc-activity {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  min-width: 16px;
+  justify-content: flex-end;
+}
+/* A ring is "you have never opened this"; a filled ink dot is "somebody changed it and this row
+   cannot name them" (a collapsed section, or a writer the shelf has no seat for). Neither is
+   --obligation: that hue means one thing only, and this is not it. */
+.zoom-doc-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+.zoom-doc-mark-new { border: 1.5px solid var(--ink); }
+.zoom-doc-mark-changed { background: var(--ink); }
+.zoom-doc-changer {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+  line-height: 16px;
+  flex-shrink: 0;
+}
+.zoom-doc-when {
+  color: var(--ink-muted);
+  font: 11px/1 var(--font-talk);
+  font-variant-numeric: oldstyle-nums;
+  flex-shrink: 0;
+}
+/* THE SENTENCE IS ALWAYS THERE FOR A SCREEN READER, and shows to the eye on hover or keyboard
+   focus. At rest the shelf states with marks; it does not announce in prose. */
+.zoom-doc-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.zoom-doc-row:hover .zoom-doc-said,
+.zoom-doc-row:focus-visible .zoom-doc-said {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  color: var(--ink-muted);
+  font: 11px/1 var(--font-talk);
+}
+.zoom-doc-row:hover .zoom-doc-activity,
+.zoom-doc-row:focus-visible .zoom-doc-activity { display: none; }
+
 .zoom-sidebar-foot {
   display: flex;
   align-items: center;

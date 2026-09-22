@@ -207,6 +207,35 @@ export const formatClaimedTime = (
   return { text, exact: new Date(time).toISOString() };
 };
 
+/**
+ * HOW LONG AGO THE SERVER SAW THIS RECORD CHANGE -- an OBSERVATION, not a claim.
+ *
+ * `formatClaimedTime` above exists because a transaction's `meta.time` is whatever clock the
+ * writer felt like carrying, so it refuses to fill an absent claim. This is the other kind: the
+ * server's own `stat` of its own filesystem (`ShelfDocument.active`), which can be stated plainly
+ * and ordered on. Two functions, because the difference between them is the whole point.
+ *
+ * `short` is what a shelf row prints beside a disc ("8m"); `long` is the sentence's tail
+ * ("8m ago"). An unparseable or absent observation yields null -- the row then says nothing about
+ * time rather than inventing a moment.
+ */
+export const formatObservedTime = (
+  observed: string | undefined,
+  now: number = Date.now(),
+): { readonly short: string; readonly long: string } | null => {
+  if (observed === undefined) return null;
+  const seen = Date.parse(observed);
+  if (!Number.isFinite(seen)) return null;
+  const delta = Math.max(0, now - seen);
+  const minute = 60_000, hour = 60 * minute, day = 24 * hour;
+  if (delta < minute) return { short: "now", long: "just now" };
+  if (delta < hour) return { short: `${Math.floor(delta / minute)}m`, long: `${Math.floor(delta / minute)}m ago` };
+  if (delta < day) return { short: `${Math.floor(delta / hour)}h`, long: `${Math.floor(delta / hour)}h ago` };
+  if (delta < 7 * day) return { short: `${Math.floor(delta / day)}d`, long: `${Math.floor(delta / day)}d ago` };
+  const date = new Date(seen).toISOString().slice(0, 10);
+  return { short: date.slice(5), long: `on ${date}` };
+};
+
 export const captionText = (caption: BlockCaption, now?: number): string => {
   const owner = caption.others === 0 ? caption.seat : `${caption.seat} +${caption.others}`;
   return `${owner} · ${formatClaimedTime(caption.time, now).text}`;

@@ -260,3 +260,110 @@ test("the name field keeps a draft through repaint, reports refusal, and Escape 
     expect(asked).toEqual(["Notes"]);
   } finally { host.remove(); }
 });
+
+// ---- change awareness (slice 1, task 4) -------------------------------------------------------
+// The marks are a PROJECTION of the attention ledger (record-marks.ts); these tests give the
+// projection's answer directly and check only what a row draws for it.
+
+const seenState = (opened: readonly string[], read: readonly (readonly [string, readonly string[]])[] = []) => ({
+  opened: new Set(opened),
+  read: new Map(read.map(([record, files]) => [record, new Set(files)])),
+});
+
+const changedBy = (seat: string, file = `${seat}.4-9.json`) => ({
+  edits: [{ file, seat }],
+  truncated: false,
+  retitledBy: null,
+  createdBy: "julian",
+});
+
+const EIGHT_MINUTES = new Date(Date.UTC(2026, 8, 21, 11, 52)).toISOString();
+const NOW = Date.UTC(2026, 8, 21, 12, 0);
+
+test("a record this device never opened shows a ring named New, and no disc", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
+    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
+    null,
+    { seen: seenState([]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {});
+
+  expect(host.querySelector(".zoom-doc-mark")!.getAttribute("aria-label")).toBe("New");
+  expect(host.querySelector(".zoom-doc-changer")).toBeNull();
+});
+
+test("a changed record shows the changer's disc and how long ago, and no ink mark", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
+    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
+    null,
+    { seen: seenState(["release-notes"], [["release-notes", []]]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {});
+
+  expect(host.querySelector(".zoom-doc-changer")!.textContent).toBe("A");
+  expect(host.querySelector(".zoom-doc-when")!.textContent).toBe("8m");
+  expect(host.querySelector(".zoom-doc-mark")).toBeNull();
+});
+
+test("the row says who changed it and when, for a reader who cannot see the disc", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
+    [{
+      record: "release-notes", waiting: false, reason: { rule: "silent" },
+      activity: {
+        edits: [{ file: "nik.2.json", seat: "nik" }, { file: "alex.4-9.json", seat: "alex" }],
+        truncated: false, retitledBy: null, createdBy: "julian",
+      },
+    }],
+    null,
+    { seen: seenState(["release-notes"], [["release-notes", []]]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {});
+
+  const row = host.querySelector(".zoom-doc-row")!;
+  const said = host.querySelector(`#${row.getAttribute("aria-describedby")}`)!;
+  expect(said.textContent).toBe("alex and 1 other changed this · 8m ago");
+});
+
+test("waiting on you keeps its own column beside a changed record", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
+    [{ record: "release-notes", waiting: true, reason: { rule: "owed", count: 1 } as never, activity: changedBy("alex") }],
+    null,
+    { seen: seenState(["release-notes"], [["release-notes", []]]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {});
+
+  expect(host.querySelector(".zoom-doc-dot")!.getAttribute("aria-label")).toBe("waiting on you");
+  expect(host.querySelector(".zoom-doc-changer")).not.toBeNull();
+});
+
+test("a ledger that cannot be read draws no marks at all", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("release-notes"), active: EIGHT_MINUTES }],
+    [{ record: "release-notes", waiting: false, reason: { rule: "silent" }, activity: changedBy("alex") }],
+    null,
+    { seen: null, reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {});
+
+  expect(host.querySelector(".zoom-doc-mark")).toBeNull();
+  expect(host.querySelector(".zoom-doc-changer")).toBeNull();
+  expect(host.querySelector(".zoom-doc-when")).toBeNull();
+});
+
+test("without a projection the shelf draws exactly what it drew before", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, documentRows([doc("margin")], [], "margin"), () => {});
+
+  expect(host.querySelector(".zoom-doc-mark")).toBeNull();
+  expect(host.querySelector(".zoom-doc-when")).toBeNull();
+  expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(1);
+});
