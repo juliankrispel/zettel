@@ -367,3 +367,68 @@ test("without a projection the shelf draws exactly what it drew before", () => {
   expect(host.querySelector(".zoom-doc-when")).toBeNull();
   expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(1);
 });
+
+// ---- sections (slice 1, task 5) ---------------------------------------------------------------
+
+const section = (name: string, records: readonly string[]) => ({ name, records });
+
+test("records sit under their section's label, and the ungrouped ones below a rule", () => {
+  const host = document.createElement("div");
+  const rows = documentRows([doc("staff-identity"), doc("scratchpad")], [], null);
+  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, {
+    sections: [section("Rafyo", ["staff-identity"])],
+    ungrouped: ["scratchpad"],
+    collapsed: new Set<string>(),
+    onCollapse: () => {},
+  });
+
+  const labels = [...host.querySelectorAll(".zoom-doc-section-label")].map((node) => node.textContent);
+  expect(labels).toEqual(["Rafyo"]);
+  expect(host.querySelector(".zoom-doc-section")!.textContent).toContain("staff-identity");
+  expect(host.querySelector(".zoom-doc-ungrouped")!.textContent).toContain("scratchpad");
+});
+
+test("a collapsed section hides its rows, shows its count, and keeps their marks", () => {
+  const host = document.createElement("div");
+  const rows = documentRows(
+    [{ ...doc("staff-identity"), active: EIGHT_MINUTES }, doc("staff-messaging")],
+    [{ record: "staff-identity", waiting: true, reason: { rule: "owed", count: 1 } as never, activity: changedBy("alex") }],
+    null,
+    { seen: seenState(["staff-identity"], [["staff-identity", []]]), reader: "julian", now: NOW },
+  );
+  renderDocuments(host, rows, () => {}, undefined, undefined, undefined, {
+    sections: [section("Rafyo", ["staff-identity", "staff-messaging"])],
+    ungrouped: [],
+    collapsed: new Set(["Rafyo"]),
+    onCollapse: () => {},
+  });
+
+  expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(0);
+  expect(host.querySelector(".zoom-doc-section-count")!.textContent).toBe("2");
+  expect(host.querySelector(".zoom-doc-section-head .zoom-doc-mark")!.getAttribute("aria-label")).toBe("Changed");
+  expect(host.querySelector(".zoom-doc-section-head .zoom-doc-dot")!.getAttribute("aria-label")).toBe("waiting on you");
+});
+
+test("the caret says whether its section is open, and asks for the change", () => {
+  const host = document.createElement("div");
+  const asked: (readonly [string, boolean])[] = [];
+  renderDocuments(host, documentRows([doc("staff-identity")], [], null), () => {}, undefined, undefined, undefined, {
+    sections: [section("Rafyo", ["staff-identity"])],
+    ungrouped: [],
+    collapsed: new Set<string>(),
+    onCollapse: (name, value) => asked.push([name, value]),
+  });
+
+  const caret = host.querySelector<HTMLButtonElement>(".zoom-doc-caret")!;
+  expect(caret.getAttribute("aria-expanded")).toBe("true");
+  caret.click();
+  expect(asked).toEqual([["Rafyo", true]]);
+});
+
+test("without sections the shelf is one flat list, exactly as before", () => {
+  const host = document.createElement("div");
+  renderDocuments(host, documentRows([doc("a"), doc("b")], [], null), () => {});
+
+  expect(host.querySelectorAll(".zoom-doc-section-label")).toHaveLength(0);
+  expect(host.querySelectorAll(".zoom-doc-row")).toHaveLength(2);
+});

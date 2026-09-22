@@ -197,6 +197,55 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 .zoom-doc-row:hover .zoom-doc-activity,
 .zoom-doc-row:focus-visible .zoom-doc-activity { display: none; }
 
+/* ---- sections (change awareness, slice 1) --------------------------------------------------
+   A section is a quiet label, not a row: small caps in muted ink, with the caret hidden until
+   the pointer or the keyboard arrives. A closed one carries its members' count and marks. */
+.zoom-doc-section + .zoom-doc-section { margin-top: 10px; }
+.zoom-doc-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 0 2px;
+}
+.zoom-doc-section-label {
+  font: 500 10.5px/16px var(--font-talk);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.zoom-doc-section-count {
+  font: 11px/16px var(--font-talk);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ink-muted);
+  margin-right: auto;
+}
+.zoom-doc-section-head .zoom-doc-mark,
+.zoom-doc-section-head .zoom-doc-dot { margin-left: auto; }
+.zoom-doc-section-head .zoom-doc-mark + .zoom-doc-dot { margin-left: 5px; }
+.zoom-doc-caret {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: 10px/1 var(--font-talk);
+  cursor: pointer;
+  opacity: 0;
+}
+.zoom-doc-caret::before { content: "\2304"; }
+.zoom-doc-section-head:hover .zoom-doc-caret,
+.zoom-doc-caret:focus-visible { opacity: 1; }
+.zoom-doc-caret[aria-expanded="false"]::before { content: "\203A"; }
+/* The ungrouped records sit below one hairline: they belong to no section, and saying so with a
+   rule costs less than inventing a heading for them ("Unfiled" is a name nobody chose). */
+.zoom-doc-ungrouped {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
 .zoom-sidebar-foot {
   display: flex;
   align-items: center;

@@ -8,7 +8,8 @@ import { byActivity, type ShelfDocument } from "../../documents.ts";
 import type { ShelfState } from "../../shelf-state.ts";
 import type { ContentsEntry } from "../../table-of-contents.ts";
 import { renderOutline } from "./outline-view.ts";
-import { changerOf, markFor, type SeenState } from "./record-marks.ts";
+import { changerOf, markFor, type Mark, type SeenState } from "./record-marks.ts";
+import { rollUp, type Section } from "./sections.ts";
 import { formatObservedTime } from "../../attribution.ts";
 import { initialOf } from "../../mention-menu.ts";
 import { discKindFor } from "./topbar.ts";
@@ -102,6 +103,14 @@ export interface ArchiveView {
   readonly onToggle: () => void;
 }
 
+/** How the shelf is arranged, when `shelf.zettel` says so. Absent means one flat list. */
+export interface SectionView {
+  readonly sections: readonly Section[];
+  readonly ungrouped: readonly string[];
+  readonly collapsed: ReadonlySet<string>;
+  readonly onCollapse: (name: string, collapsed: boolean) => void;
+}
+
 export const renderDocuments = (
   host: HTMLElement,
   rows: readonly DocumentRow[],
@@ -109,6 +118,7 @@ export const renderDocuments = (
   outline?: { readonly entries: readonly ContentsEntry[]; readonly onOpen: (key: string) => void },
   archive?: ArchiveView,
   onNew?: (name: string) => Promise<string | null>,
+  sections?: SectionView,
 ): void => {
   const page = host.ownerDocument;
   const seen = new Set<string>();
@@ -189,7 +199,7 @@ export const renderDocuments = (
     });
     return button;
   })()];
-  host.replaceChildren(...opener, ...rows.map((row) => {
+  const entryFor = (row: DocumentRow): HTMLElement => {
     const button = page.createElement("button");
     button.type = "button";
     button.className = "zoom-doc-row";
@@ -290,7 +300,82 @@ export const renderDocuments = (
       entry.append(nested);
     }
     return entry;
-  }));
+  };
+
+  // ONE FLAT LIST UNLESS `shelf.zettel` SAYS OTHERWISE. A shelf with no arrangement draws exactly
+  // what it drew before sections existed -- the absence of an arrangement is not an empty one.
+  if (sections === undefined) {
+    host.replaceChildren(...opener, ...rows.map(entryFor));
+  } else {
+    const byName = new Map(rows.map((row) => [row.name, row]));
+    const parts: HTMLElement[] = [];
+    for (const section of sections.sections) {
+      const members = section.records.flatMap((name) => {
+        const row = byName.get(name);
+        return row === undefined ? [] : [row];
+      });
+      if (members.length === 0) continue;
+      const shut = sections.collapsed.has(section.name);
+      const block = page.createElement("div");
+      block.className = "zoom-doc-section";
+
+      const head = page.createElement("div");
+      head.className = "zoom-doc-section-head";
+      const label = page.createElement("span");
+      label.className = "zoom-doc-section-label";
+      label.textContent = section.name;
+      // THE CARET IS NOT DRAWN AT REST -- CSS reveals it on hover and keyboard focus. It is a
+      // button at all times, so the keyboard reaches it and its state is announced.
+      const caret = page.createElement("button");
+      caret.type = "button";
+      caret.className = "zoom-doc-caret";
+      caret.setAttribute("aria-expanded", shut ? "false" : "true");
+      caret.setAttribute("aria-label", `${shut ? "Expand" : "Collapse"} ${section.name}`);
+      caret.addEventListener("click", () => sections.onCollapse(section.name, !shut));
+      head.append(label, caret);
+
+      if (shut) {
+        // A CLOSED SECTION STILL SAYS WHAT IS INSIDE IT. Hiding rows must not hide news, so the
+        // members' marks roll up onto the label -- the strongest one, and any obligation.
+        const count = page.createElement("span");
+        count.className = "zoom-doc-section-count";
+        count.textContent = String(members.length);
+        head.append(count);
+        const rolled = rollUp(
+          members.map((row): Mark => row.mark ?? "quiet"),
+          members.map((row) => row.owed),
+        );
+        if (rolled.mark === "new" || rolled.mark === "changed") {
+          const mark = page.createElement("span");
+          mark.className = `zoom-doc-mark zoom-doc-mark-${rolled.mark}`;
+          mark.setAttribute("aria-label", rolled.mark === "new" ? "New" : "Changed");
+          head.append(mark);
+        }
+        if (rolled.waiting) {
+          const dot = page.createElement("span");
+          dot.className = "zoom-doc-dot";
+          dot.setAttribute("aria-label", "waiting on you");
+          head.append(dot);
+        }
+      }
+
+      block.append(head);
+      if (!shut) for (const row of members) block.append(entryFor(row));
+      parts.push(block);
+    }
+
+    const loose = sections.ungrouped.flatMap((name) => {
+      const row = byName.get(name);
+      return row === undefined ? [] : [entryFor(row)];
+    });
+    if (loose.length > 0) {
+      const block = page.createElement("div");
+      block.className = "zoom-doc-ungrouped";
+      block.append(...loose);
+      parts.push(block);
+    }
+    host.replaceChildren(...opener, ...parts);
+  }
   focused?.focus();
   if (archive === undefined) return;
 

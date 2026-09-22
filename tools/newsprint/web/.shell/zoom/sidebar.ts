@@ -23,7 +23,9 @@ import type { Doc } from "@zettel/model";
 import { titleOf } from "../../../../zettel-cli/src/shelf-state.ts";
 import { birthRecord, untitledName } from "./new-record.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
+import type { ArrangedGroup } from "../../documents.ts";
 import { baselineFresh, readSeenState, type SeenState } from "./record-marks.ts";
+import { collapsed, sectionsFrom, setCollapsed } from "./sections.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
@@ -82,6 +84,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   let open = readSidebarOpen(win.localStorage);
   let rows: readonly DocumentRow[] = [];
   let archived: readonly ArchivedRecord[] = [];
+  /** The arrangement's headings, when a root carries a `shelf.zettel`; empty means one flat list. */
+  let groups: readonly ArrangedGroup[] = [];
   // Archive browsing is an explicit act in this page, never inherited startup work.
   let archivedOpen = false;
   let archivesRequested = false;
@@ -262,13 +266,26 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     // AN ARCHIVED RECORD LEAVES THE LIST AND JOINS THE GROUP -- one place at a time, derived from
     // the arrangement rather than from a second flag the pane keeps for itself.
     const away = new Set(archived.map((row) => row.name));
+    const visible = rows
+      .filter((row) => !away.has(row.name))
+      .map((row) => ({ ...row, current: row.name === record }));
+    // NO ARRANGEMENT, NO SECTIONS. A shelf whose roots carry no `shelf.zettel` (or whose groups
+    // named nothing on it) is one flat list, which is what it was before this existed.
+    const arranged = groups.length === 0
+      ? undefined
+      : sectionsFrom(groups, visible.map((row) => row.name));
     renderDocuments(
       body,
-      rows.filter((row) => !away.has(row.name)).map((row) => ({ ...row, current: row.name === record })),
+      visible,
       openRecord,
       outline(),
       archiveView(),
       createRecord,
+      arranged === undefined || arranged.sections.length === 0 ? undefined : {
+        ...arranged,
+        collapsed: collapsed(),
+        onCollapse: (name, shut) => { setCollapsed(name, shut); paintRows(); },
+      },
     );
   };
 
@@ -295,7 +312,10 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     loadStatus.hidden = error === undefined;
     // A failed refresh leaves the last good list usable, with the failure shown beside it.
     if (docsAnswer.error === undefined) rows = documentRows(docsAnswer.docs, [], record);
-    if (arrangement.error === undefined) archived = arrangement.archived;
+    if (arrangement.error === undefined) {
+      archived = arrangement.archived;
+      groups = arrangement.groups;
+    }
     paintRows();
     opts.onRecordsChanged?.();
     // THE MARKS ARE THE LEDGER'S ANSWER, READ ONCE PER PAINT -- not once per row. `readSeenState`
