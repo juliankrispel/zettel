@@ -68,7 +68,12 @@ test("Staff keeps the actual shell mounted, routes the finder, and stops reading
     expect(document.getElementById("zoom-sidebar")!.hidden).toBe(false);
     expect(document.getElementById("editor")).toBe(editor);
   };
-  document.querySelector<HTMLAnchorElement>(".zoom-staff")!.click();
+  // THE HASH IS THE DOOR THIS TEST IS ABOUT. The sidebar's Staff link left the foot with change
+  // awareness (slice 1) and ⌘P's "place" row is the door a person uses; both arrive here, at
+  // `#staff`, which is what the level itself answers to. The finder's own routing is covered by
+  // `shell-zoom-staff.e2e.ts`, end to end, in a browser.
+  location.hash = "#staff";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
   await vi.waitFor(() => expect(document.querySelectorAll("#zoom-page .staff-row")).toHaveLength(1));
   expect(location.hash).toBe("#staff");
   chromeStayed();

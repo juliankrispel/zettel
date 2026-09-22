@@ -137,11 +137,11 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   seatName.textContent = seat;
   seatEl.append(disc, seatName);
 
-  const staff = el("a", "zoom-staff");
-  staff.href = "#staff";
-  staff.textContent = "Staff";
-
-  foot.append(themeHost, seatEl, staff);
+  // NO STAFF LINK HERE (change awareness, slice 1, decision 12). The shelf lists records; a door
+  // to a different room was the one thing on it that was not one. Staff is reached by ⌘P's
+  // "place" row and by `#staff` directly -- and row 159 retires the page itself in favour of the
+  // discs popover, which is why nothing replaces the link rather than something quieter.
+  foot.append(themeHost, seatEl);
 
   const search = el("button", "zoom-sidebar-search");
   search.type = "button";

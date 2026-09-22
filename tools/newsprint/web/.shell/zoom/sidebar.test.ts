@@ -73,9 +73,12 @@ test("the stale Outline preference cannot hide the record list or revive tabs", 
 });
 
 test("collapse makes the sidebar inert and hides it from assistive technology", () => {
-  const { bar, host, toggle } = setup();
+  // `openFind` gives the panel its search button, which is what this test focuses: it needs SOME
+  // focusable descendant to prove focus leaves an inert panel, and the Staff link it used to
+  // focus left the foot in slice 1.
+  const { bar, host, toggle } = setup({ openFind: () => {} });
   bar.toggle();
-  host.querySelector<HTMLAnchorElement>(".zoom-staff")!.focus();
+  host.querySelector<HTMLButtonElement>(".zoom-sidebar-search")!.focus();
   bar.toggle();
   expect(document.activeElement).toBe(toggle);
   expect(host.inert).toBe(true);
@@ -126,18 +129,17 @@ test("the outline re-derives from the editor rather than snapshotting it", async
     .toEqual(["§01 The Margin", "Regulation"]);
 });
 
-test("the foot carries the theme control, the seat and Staff", async () => {
+// THE FOOT IS THE THEME CONTROL AND THE SEAT, AND NOTHING ELSE. Staff left it with change
+// awareness (slice 1): a list of records should hold records, and the door to a different room
+// is ⌘P's "place" row -- covered end to end by `shell-zoom-staff.e2e.ts`.
+test("the foot carries the theme control and the seat, and no door to another room", async () => {
   const { host, bar } = setup();
   bar.setRecord("notes/r");
   await Promise.resolve();
   expect(host.querySelector("#theme-control-host")).not.toBeNull();
   expect(host.querySelector(".zoom-seat")!.textContent).toContain("julian");
-  const staff = host.querySelector<HTMLAnchorElement>(".zoom-staff")!;
-  expect(staff.getAttribute("href")).toBe("#staff");
-  const resolved = new URL(staff.getAttribute("href")!, "https://x.test/r/zoom/?as=julian");
-  expect(resolved.pathname).toBe("/r/zoom/");
-  expect(resolved.hash).toBe("#staff");
-  expect(resolved.searchParams.get("as")).toBe("julian");
+  expect(host.querySelector(".zoom-staff")).toBeNull();
+  expect(host.querySelector('.zoom-sidebar-foot a[href^="#"]')).toBeNull();
 });
 
 // FINDING I1 (final review). `bootShell` installs the real controller into this exact node,

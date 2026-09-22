@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.0 — 2026-09-22
+
+- The shelf now shows what moved while you were elsewhere: a ring on a record this device has
+  never opened, and the initial of whoever changed one, with how long ago. Hover a row, or reach
+  it by keyboard, to read it in words.
+- Records can be grouped into sections by writing headings and `[[links]]` in a root's
+  `shelf.zettel`. Click a section's name to collapse it; a closed section keeps its members' marks.
+- Marks clear as you read, on this device only. Nothing about what you have read is written to the
+  record.
+- Staff has left the sidebar's foot. Open it with the quick find (⌘P) or `#staff`.
+- `/.shelf/state` now reports each record's recent text and title transactions, so a client can
+  work out what it has not seen. Replies are not counted there; they are already unread replies.
+
 ## 0.168.0 — 2026-09-21
 
 - A relay that stops answering is now retried on a widening delay, up to five minutes apart,

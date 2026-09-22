@@ -271,15 +271,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   white-space: nowrap;
 }
 
-.zoom-staff {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--ink-soft);
-  text-decoration: none;
-}
-
-.zoom-staff:hover { text-decoration: underline; }
-
 /* ---- Sidebar slide and nested outline — owner ruling 2026-09-10 ---- */
 /* Keep the fixed panel painted during departure; hidden still drives mount's frame offset.
  * Inert/aria-hidden take effect immediately. Opening shows it at once (visibility is not
