@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.3 — 2026-09-23
+
+- An image already on screen no longer reloads while you type near it, and an image still
+  loading no longer restarts and pushes the text below it around.
+
 ## 0.169.2 — 2026-09-23
 
 - An image you add to a reply no longer carries an empty caption. Hover the image and a
