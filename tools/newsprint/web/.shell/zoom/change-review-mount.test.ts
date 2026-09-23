@@ -104,3 +104,65 @@ describe("change review · the line", () => {
     expect(document.querySelector(".zoom-change-here")).toBeNull();
   });
 });
+
+// ---- what it said before, from the reading rather than from a reconstruction -----------------
+
+import { diffPieces } from "@zettel/projection";
+import { pid, text, marker, doc, applyOp } from "@zettel/model";
+import { readBlockProjection } from "@zettel/projection";
+
+// THE CASE THE OLD QUOTE REFUSED. Two unread writes overlapping in one passage could not be
+// unwound from tombstones -- a character inserted by one and deleted by the next belongs to both
+// sets, and the result wove the two versions together ("was Notingisfthmexcepaatk", on screen,
+// 2026-09-23), so the quote was guarded off to single-write stops and simply went missing.
+//
+// A diff reading does not reconstruct: it classifies each character by WHICH WRITE touched it, so
+// overlap is not a special case and the guard is gone.
+const overlapping = () => {
+  // "one two three": alex removes "two" (alex.20), then nik removes "three" (nik.30) and adds
+  // "four" -- two writes, one passage.
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("A", 1), "one "),
+    text(pid("A", 5), "two "),
+    text(pid("A", 9), "three"),
+  );
+  const d1 = applyOp(d0, { op: "splice", deleteIds: [pid("A", 5), pid("A", 6), pid("A", 7), pid("A", 8)], livenessId: pid("alex", 20) });
+  const d2 = applyOp(d1, {
+    op: "splice",
+    deleteIds: [pid("A", 9), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("nik", 30),
+  });
+  // nik's replacement text, inserted after the run its removal ended in.
+  return applyOp(d2, {
+    op: "splice",
+    deleteIds: [],
+    insert: { after: pid("A", 13), content: [text(pid("nik", 40), "four")] },
+  });
+};
+
+const piecesFor = (writes: readonly { agent: string; from: number; to: number }[]) => {
+  const block = readBlockProjection(overlapping(), pid("m", 0), { changes: { writes } })!.block;
+  return diffPieces(block, (node) => node.kind === "text" ? node.text : "￼");
+};
+
+it("reads two overlapping writes without weaving their versions together", () => {
+  const pieces = piecesFor([{ agent: "alex", from: 20, to: 29 }, { agent: "nik", from: 30, to: 49 }]);
+  const changed = pieces.filter((p) => p.kind === "changed");
+
+  // ONE REGION, because the two removals are contiguous: the space between them was itself
+  // removed, so no LIVE whitespace separates them and they are one change to one stretch of the
+  // sentence. The reader is told what that stretch said and what it says now -- not which write
+  // is to blame for which letter, which is the question that produced the weaving.
+  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["two three", "four"]]);
+  // Both hands are named on the region they share.
+  expect(changed.map((p) => p.kind === "changed" && p.seats)).toEqual([["alex", "nik"]]);
+});
+
+it("scopes to the writes it was asked about, not to every deletion the passage ever had", () => {
+  const pieces = piecesFor([{ agent: "nik", from: 30, to: 49 }]);
+  const changed = pieces.filter((p) => p.kind === "changed");
+
+  // alex's removal is not nik's news: it is absent, not merely unstyled.
+  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["three", "four"]]);
+});

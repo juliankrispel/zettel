@@ -161,37 +161,7 @@ export interface PassageRun {
   readonly deleted?: boolean;
 }
 
-/**
- * The passage as it read BEFORE these writes -- reconstructed from the store, not from a replay.
- *
- * THE OLD WORDS ARE STILL THERE. A delete tombstones text rather than dropping it, so the previous
- * wording of one passage can be read straight off its runs: put back what THESE writes deleted,
- * take out what THEY inserted, and keep everything both versions share. That costs one walk over
- * one block, where replaying the record without the unread transactions would cost a whole
- * document -- per stop.
- *
- * A TOMBSTONE SOMEBODY ELSE MADE STAYS BURIED. Only ids these writes deleted come back; older cuts
- * are not part of what this reader has not seen, and resurrecting them would show a wording that
- * was never on screen for anybody.
- */
-export const beforeTextOf = (
-  runs: readonly PassageRun[],
-  writes: { readonly inserted: ReadonlySet<string>; readonly deleted: ReadonlySet<string> },
-): string => {
-  let text = "";
-  for (const run of runs) {
-    const touched = (set: ReadonlySet<string>): boolean => run.ids.some((id) => set.has(id));
-    if (run.deleted === true) {
-      if (touched(writes.deleted)) text += run.text;
-      continue;
-    }
-    if (touched(writes.inserted)) continue;
-    text += run.text;
-  }
-  return text;
-};
-
-/** The ids these writes inserted and deleted, for `beforeTextOf`. */
+/** The ids these writes inserted and deleted: which blocks a walk stops at. */
 export const writtenIds = (
   txn: { readonly ops: readonly unknown[] },
 ): { readonly inserted: Set<string>; readonly deleted: Set<string> } => {

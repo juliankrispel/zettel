@@ -12,7 +12,7 @@
 // whole record at the start: a reader who opens the walk and closes it after one passage has read
 // one passage, and tomorrow's shelf should still say so.
 import { stepperLabel, type ChangeStop } from "./change-review.ts";
-import { textDiffHunks } from "@zettel/text-diff";
+import type { DiffPiece } from "@zettel/projection";
 
 export interface ChangeReviewOptions {
   readonly host: HTMLElement;
@@ -29,7 +29,14 @@ export interface ChangeReviewOptions {
    * Absent (or equal strings) means there is nothing to compare: an added passage has no previous
    * wording, and showing "Before: (nothing)" would be a statement about a version that never was.
    */
-  readonly wording?: (stop: ChangeStop) => { readonly before: string; readonly after: string } | null;
+  /**
+   * WHAT THIS PASSAGE SAID BEFORE THE WRITES THIS READER HAS NOT SEEN — as the diff reading's own
+   * pieces, never a reconstruction.
+   *
+   * Absent for a stop that only ADDED text: there is no previous wording, and "was (nothing)"
+   * would be a statement about a version that never existed.
+   */
+  readonly wording?: (stop: ChangeStop) => readonly DiffPiece[] | null;
 }
 
 export interface ChangeReview {
@@ -79,9 +86,21 @@ const onTo = (text: string, at: number, words: number): number => {
  */
 const CONTEXT_WORDS = 3;
 
-const previousWording = (page: Document, before: string, after: string): HTMLElement | null => {
-  const hunks = textDiffHunks(before, after, "word").filter((hunk) => hunk.deleteCount > 0);
-  if (hunks.length === 0) return null;
+/** The last `words` words of a run of unchanged text, with a leading ellipsis if it was cut. */
+const tailOf = (text: string, words: number): string => {
+  const from = backTo(text, text.length, words);
+  return from > 0 ? `… ${text.slice(from)}` : text;
+};
+
+/** The first `words` words, with a trailing ellipsis if there is more after them. */
+const headOf = (text: string, words: number): string => {
+  const to = onTo(text, 0, words);
+  return to < text.length ? `${text.slice(0, to)} …` : text;
+};
+
+const previousWording = (page: Document, pieces: readonly DiffPiece[]): HTMLElement | null => {
+  const changed = pieces.filter((piece) => piece.kind === "changed");
+  if (changed.length === 0 || changed.every((piece) => piece.kind === "changed" && piece.old === "")) return null;
   const quote = page.createElement("p");
   quote.className = "zoom-change-diff";
   const said = page.createElement("span");
@@ -89,27 +108,29 @@ const previousWording = (page: Document, before: string, after: string): HTMLEle
   said.textContent = "was";
   quote.append(said);
 
-  const removed = hunks.reduce((sum, hunk) => sum + hunk.deleteCount, 0);
-  // Nearly all of it went: there is no surrounding text left to place it in, so the old wording
-  // stands on its own, unmarked.
-  if (removed >= before.trim().length * 0.8) {
-    quote.append(before.trim());
-    return quote;
-  }
-
-  let reach = 0;
-  hunks.forEach((hunk, at) => {
-    const from = backTo(before, hunk.oldStart, CONTEXT_WORDS);
-    const to = onTo(before, hunk.oldStart + hunk.deleteCount, CONTEXT_WORDS);
-    if (at > 0) quote.append(from > reach ? " … " : " ");
-    else if (from > 0) quote.append("… ");
-    quote.append(before.slice(Math.max(from, reach), hunk.oldStart));
-    const gone = page.createElement("del");
-    gone.textContent = before.slice(hunk.oldStart, hunk.oldStart + hunk.deleteCount);
-    quote.append(gone);
-    quote.append(before.slice(hunk.oldStart + hunk.deleteCount, to));
-    if (at === hunks.length - 1 && to < before.length) quote.append(" …");
-    reach = to;
+  // A FEW WORDS EITHER SIDE, NEVER THE PARAGRAPH. Printing every unchanged piece would republish
+  // the passage sitting directly beneath the bubble -- "asking the user to read two things twice"
+  // (owner, on screen, 2026-09-22). Printing the removals alone read as nonsense ("was the"), for
+  // the opposite reason: the words a sentence loses often mean nothing out of place.
+  pieces.forEach((piece, at) => {
+    if (piece.kind === "changed") {
+      if (piece.old === "") return;   // a pure addition has no previous wording to quote
+      const gone = page.createElement("del");
+      gone.textContent = piece.old;
+      quote.append(gone);
+      return;
+    }
+    const after = pieces[at + 1];
+    const before = pieces[at - 1];
+    if (before?.kind === "changed" && after?.kind === "changed") {
+      // Between two changes: keep it whole rather than eliding its middle, which would cut the
+      // one stretch of text that shows how the two changes relate.
+      quote.append(piece.text);
+    } else if (before?.kind === "changed") {
+      quote.append(headOf(piece.text, CONTEXT_WORDS));
+    } else if (after?.kind === "changed") {
+      quote.append(tailOf(piece.text, CONTEXT_WORDS));
+    }
   });
   return quote;
 };
@@ -178,7 +199,7 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     diff?.remove();
     diff = null;
     const wording = stop.kind === "rewrote" ? opts.wording?.(stop) ?? null : null;
-    const was = wording === null ? null : previousWording(page, wording.before, wording.after);
+    const was = wording === null ? null : previousWording(page, wording);
     if (was !== null) {
       diff = was;
       line.insertBefore(was, controls);

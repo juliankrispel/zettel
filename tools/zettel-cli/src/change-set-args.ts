@@ -6,7 +6,7 @@
 // `zettel_wait`'s `since` is an opaque resume cursor (mcp-wait.ts). A cursor answers "what moved
 // after this point"; this answers "what did THESE WRITES do". The two compose in the obvious
 // direction -- a cursor yields the set of files that moved, and that set is a `--changes` argument.
-import { rangeStart, rangeEnd } from "@zettel/collaboration";
+import { writeRangeOfName } from "@zettel/collaboration";
 import type { ChangeSet, WriteRange } from "@zettel/projection";
 
 /**
@@ -31,9 +31,17 @@ export const changeSetFromNames = (
     }
     // The LAST dot, not the first: a seat is namespaced (`cc/perf`, `advisor/claude`), and only
     // the range token is guaranteed dot-free.
-    const dot = name.lastIndexOf(".");
-    const agent = name.slice(0, dot), range = name.slice(dot + 1);
-    writes.push({ agent, from: rangeStart(range), to: rangeEnd(range) });
+    // ONE PARSER, in @zettel/collaboration beside the range helpers: the browser's change walk
+    // reads the same names to build the same sets, and two readings of one filename would make
+    // "what did these writes do" mean something different at each door.
+    const write = writeRangeOfName(name);
+    if (write === null) {
+      throw new Error(
+        `read --changes: ${JSON.stringify(name)} is not a write's name. ` +
+        "Writes are named <seat>.<counter-range>, exactly as the record's txn files are named.",
+      );
+    }
+    writes.push(write);
   }
   return { writes };
 };

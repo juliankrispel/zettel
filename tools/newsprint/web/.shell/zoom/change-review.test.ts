@@ -5,7 +5,7 @@
 // projects the shelf from -- so the shelf's "changed" and the stepper's "1 of N" cannot disagree.
 import { describe, expect, it } from "vitest";
 import type { ChangeWrite } from "./change-review.ts";
-import { beforeTextOf, blocksWritten, changeStops, kindOf, stepperLabel } from "./change-review.ts";
+import { blocksWritten, changeStops, kindOf, stepperLabel } from "./change-review.ts";
 
 const act = (over: Omit<ChangeWrite, "kind"> & { readonly kind?: ChangeWrite["kind"] }): ChangeWrite =>
   ({ kind: "added", ...over });
@@ -161,47 +161,5 @@ describe("what kind of change it was", () => {
 
     expect(kindOf(added)).toBe("added");
     expect(kindOf(rewrote)).toBe("rewrote");
-  });
-});
-
-// ---- what the passage said before ------------------------------------------------------------
-// NO REPLAY, NO BASE DOCUMENT. The words a transaction removed are still in the store as
-// tombstones, so the previous wording of ONE passage can be read straight off its runs: keep what
-// the unread writes deleted, drop what they inserted. Everything else is the text both versions
-// share.
-
-describe("the passage as it was", () => {
-  const run = (text: string, ids: string[], deleted = false) => ({ text, ids, deleted });
-
-  it("puts back what was deleted and takes out what was added", () => {
-    const before = beforeTextOf(
-      [
-        run("The update ", ["alex:1"]),
-        run("failed", ["alex:2"], true),
-        run("installed", ["nik:9"]),
-        run(" cleanly.", ["alex:3"]),
-      ],
-      { inserted: new Set(["nik:9"]), deleted: new Set(["alex:2"]) },
-    );
-
-    expect(before).toBe("The update failed cleanly.");
-  });
-
-  it("leaves tombstones somebody else made buried", () => {
-    const before = beforeTextOf(
-      [run("Live text", ["a:1"]), run(" and an older cut", ["a:2"], true)],
-      { inserted: new Set(), deleted: new Set() },
-    );
-
-    expect(before).toBe("Live text");
-  });
-
-  it("returns the passage unchanged when the writes only added", () => {
-    const before = beforeTextOf(
-      [run("First. ", ["a:1"]), run("Second.", ["b:2"])],
-      { inserted: new Set(["b:2"]), deleted: new Set() },
-    );
-
-    expect(before).toBe("First. ");
   });
 });

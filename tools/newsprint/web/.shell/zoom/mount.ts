@@ -28,9 +28,10 @@ import { mountSelectionFloat } from "./select.ts";
 import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { offsetOf, readingOf } from "@zettel/model";
-import { txnFromJson } from "@zettel/collaboration";
+import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
+import { diffPieces, readBlockProjection } from "@zettel/projection";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { beforeTextOf, blocksWritten, changeStops, kindOf, writtenIds, type PassageRun } from "./change-review.ts";
+import { blocksWritten, changeStops, kindOf, writtenIds, type PassageRun } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
@@ -318,19 +319,30 @@ export const withZoomPage = (
       dim: pageDoc.getElementById("editor"),
       stops,
       wording: (stop) => {
-        // ONE WRITE, OR NO QUOTE. Reconstructing the previous wording from tombstones holds for a
-        // single write: keep what it deleted, drop what it inserted. It does NOT hold when several
-        // unread writes overlap in one passage -- `revise` splices at CHARACTER granularity, and a
-        // character inserted by one write and deleted by the next belongs to both sets, so the
-        // result interleaves the two versions. On screen that read "was Notingisfthmexcepaatk"
-        // (2026-09-23): the same weaving this repository has met before, and nonsense is worse
-        // than silence. A trustworthy before-image for the overlapping case needs a real replay of
-        // the record without those writes; until that exists, the quote is simply absent.
-        if (stop.files.length !== 1) return null;
-        const runs = runsOfBlock(stop.block);
-        const before = beforeTextOf(runs, writes);
-        const after = runs.filter((run) => run.deleted !== true).map((run) => run.text).join("");
-        return { before, after };
+        // FROM THE READING, NOT FROM A RECONSTRUCTION. This used to rebuild the previous wording
+        // out of tombstones -- keep what the write deleted, drop what it inserted -- which holds
+        // for ONE write and fails for two: `revise` splices at CHARACTER granularity, so a
+        // character inserted by one write and deleted by the next belongs to both sets and the
+        // result wove the two versions together ("was Notingisfthmexcepaatk", on screen,
+        // 2026-09-23). The quote was guarded off to single-write stops and simply went missing.
+        //
+        // A diff reading classifies each character by WHICH WRITE touched it, so overlap is not a
+        // special case: the guard is gone, and a passage several unread writes have worked over
+        // quotes as correctly as one.
+        const changes = { writes: stop.files.flatMap((file) => {
+          const write = writeRangeOfName(file);
+          return write === null ? [] : [write];
+        }) };
+        if (changes.writes.length === 0) return null;
+        // `stop.block` is this walk's own key for a marker -- `agent:counter`, the same spelling
+        // `runsOfBlock` matches on above -- and the reading wants the id itself. A seat may carry
+        // a namespace (`cc/perf`) but never a colon, so the split is the last one.
+        const cut = stop.block.lastIndexOf(":");
+        if (cut <= 0) return null;
+        const marker = { agent: stop.block.slice(0, cut), counter: Number(stop.block.slice(cut + 1)) };
+        if (!Number.isSafeInteger(marker.counter)) return null;
+        const block = readBlockProjection(client.doc, marker, { changes })?.block;
+        return block === undefined ? null : diffPieces(block, (node) => node.kind === "text" ? node.text : "\uFFFC");
       },
       // THE SAME LEDGER THE SHELF PROJECTS FROM: reaching a passage clears its files here, which is
       // what makes the row go quiet. Nothing is written to the record.
