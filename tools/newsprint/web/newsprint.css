@@ -2112,6 +2112,7 @@ a.floating-link-target:focus-visible {
   position: relative;
   margin: 1.5rem 0;
 }
+.composer-input figure, .turn-edit-host figure { position: relative; }
 #editor figure:focus {
   outline: 2px solid rgb(var(--accent-rgb) / 0.5);
   outline-offset: 0.35rem;
@@ -2157,7 +2158,8 @@ a.floating-link-target:focus-visible {
   outline: 2px solid rgb(var(--accent-rgb) / 0.24);
   outline-offset: 2px;
 }
-#editor figure figcaption {
+#editor figure figcaption,
+:is(.composer-input, .turn-edit-host) figure figcaption {
   position: relative;
   min-height: 1.5rem;
   margin-top: 0.35rem;
@@ -2167,19 +2169,20 @@ a.floating-link-target:focus-visible {
   font-size: 0.72rem;
   line-height: 1.45;
 }
-#editor figure figcaption > p {
+#editor figure figcaption > p,
+:is(.composer-input, .turn-edit-host) figure figcaption > p {
   min-height: 1.05rem;
   margin: 0;
   font: inherit;
   line-height: inherit;
 }
-#editor figure figcaption:has(> p:only-child > br:only-child) {
+figure figcaption:has(> p:only-child > br:only-child) {
   display: none;
 }
-#editor figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
+figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
   display: block;
 }
-#editor .figure-caption-door {
+.figure-caption-door {
   position: absolute;
   right: 0.45rem;
   bottom: 0.45rem;
@@ -2200,25 +2203,26 @@ a.floating-link-target:focus-visible {
   text-transform: uppercase;
   transition: opacity 120ms ease, background-color 120ms ease;
 }
-#editor figure > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door {
+figure > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door {
   display: block;
 }
-#editor figure:hover > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door,
-#editor .figure-caption-door:focus-visible {
+figure:hover > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door,
+.figure-caption-door:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
-#editor figure.is-caption-intent > .figure-caption-door {
+figure.is-caption-intent > .figure-caption-door {
   opacity: 0;
   pointer-events: none;
 }
-#editor .figure-caption-door:hover,
-#editor .figure-caption-door:focus-visible {
+.figure-caption-door:hover,
+.figure-caption-door:focus-visible {
   background: var(--paper-raised);
   outline: 2px solid rgb(var(--ink-rgb) / 0.22);
   outline-offset: 2px;
 }
-#editor figure figcaption:has(> p:only-child > br:only-child)::before {
+#editor figure figcaption:has(> p:only-child > br:only-child)::before,
+:is(.composer-input, .turn-edit-host) figure figcaption:has(> p:only-child > br:only-child)::before {
   content: attr(data-placeholder);
   position: absolute;
   top: 0;
@@ -2226,7 +2230,8 @@ a.floating-link-target:focus-visible {
   color: rgb(var(--ink-caption-rgb) / 0.62);
   pointer-events: none;
 }
-#editor figure figcaption:focus-within {
+#editor figure figcaption:focus-within,
+:is(.composer-input, .turn-edit-host) figure figcaption:focus-within {
   outline: 1px solid rgb(var(--accent-rgb) / 0.22);
   outline-offset: 0.2rem;
 }

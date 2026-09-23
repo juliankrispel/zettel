@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.2 — 2026-09-23
+
+- An image you add to a reply no longer carries an empty caption. Hover the image and a
+  "+ Caption" button appears, the same way it already worked in the document.
+
 ## 0.169.1 — 2026-09-23
 
 - A code block inside a reply now wraps instead of running past the edge of the conversation, and
