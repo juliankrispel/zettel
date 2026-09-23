@@ -4,6 +4,7 @@ import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
 import { buildMarkIndex } from "./mark-index.js";
 import { getIslandProjection } from "./island-registry.js";
+import { membershipOf, type ChangeSet } from "./change-set.js";
 
 export type { RawBlock };
 
@@ -69,7 +70,15 @@ export const resolveDecorations = (doc: Doc, decorations: readonly Decoration[])
 // showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
 // deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
 // WITHOUT advancing the live offset. Absent / false ⇒ byte-identical to the live projection.
-export interface ProjectOpts { readonly showDeleted?: boolean }
+export interface ProjectOpts {
+  readonly showDeleted?: boolean;
+  /**
+   * A DIFF READING: emit only the tombstones whose DELETER falls inside these writes, and flag
+   * the live text those writes minted. `showDeleted` is the unscoped special case and is
+   * unaffected by this; an empty change set reads byte-identically to the live projection.
+   */
+  readonly changes?: ChangeSet;
+}
 
 // Sweep decorations into a per-offset canonical class lookup: for an offset, the class is
 // ALL covering decorations' classNames split on whitespace, collected into a Set, sorted,
@@ -104,6 +113,8 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
   // pays those resolutions ONCE per doc, which is the same trick `projector.ts`'s main-doc
   // text path already uses via `foldAttrsAt`. Pinned by segment-scaling.test.ts.
   const marks = buildMarkIndex(doc);
+  // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
+  const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted === true) {
@@ -113,7 +124,11 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // agent (the deleter, ADR 006) — never a live-space mark fold, since a
       // tombstone has no live offset (its marks are a named deferral). Deleted
       // markers/islands/inline-objects stay fully skipped (v1 = text).
-      if (opts?.showDeleted === true && r.kind === "text") {
+      // A DIFF READING shows a tombstone when a change set names the write that REMOVED it --
+      // `livenessId` is the deleter (ADR 006), and "did these writes remove this text" is a
+      // question about the deleter, never about the author who first typed it.
+      const named = opts?.changes !== undefined && r.livenessId !== undefined && inSet(r.livenessId);
+      if ((opts?.showDeleted === true || named) && r.kind === "text") {
         for (const ch of r.text) {
           items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
         }
