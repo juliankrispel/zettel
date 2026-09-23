@@ -13,6 +13,8 @@ test("a pasted file uses record image ingest and an image-only draft is sendable
   document.body.append(host);
   const editor = createReplyEditor(host);
   try {
+    // Let the initial caption scan finish before inserting a figure: this needs a refresh.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     const event = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", { value: { files: [new File(["image"], "diagram.png", { type: "image/png" })], getData: () => "" } });
     host.dispatchEvent(event);
@@ -21,6 +23,7 @@ test("a pasted file uses record image ingest and an image-only draft is sendable
     expect(block).toMatchObject({ asset, alt: "diagram" });
     expect(replyBlocksAreEmpty([block])).toBe(false);
     expect(host.querySelector("figure img")?.getAttribute("src")).toBe(asset);
+    await vi.waitFor(() => expect(host.querySelectorAll("figure > .figure-caption-door")).toHaveLength(1));
   } finally { editor.destroy(); }
 });
 

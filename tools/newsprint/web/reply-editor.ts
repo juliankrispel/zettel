@@ -23,6 +23,7 @@ import { installFileIngest } from "./file-ingest.ts";
 import { boundaryAfterBlock, blockKeyAt, createEditor, type Editor } from "@zettel/editor";
 import { createAllocator, doc as makeDoc, island, marker, positionCount, serializePositionId, spliceAt, type Allocator, type Doc } from "@zettel/model";
 import { installImageIngest } from "./image-ingest.ts";
+import { createFigureCaptionDoors } from "./figure-caption.ts";
 import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
 
 /**
@@ -51,6 +52,9 @@ export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocato
     // only call site of it in the reply half of the app.
     capabilities: capabilitiesFor(REPLY_FEATURES),
   }).mount(host);
+  const captionDoors = createFigureCaptionDoors({ host });
+  captionDoors.refresh();
+  const detachCaptionDoors = editor.onCommit(captionDoors.refresh);
   // This draft belongs to the record in its URL and dies on a thread/record switch. An upload
   // may finish afterwards; its bytes may stay, but it must never insert into a replacement draft.
   const recordUrl = host.ownerDocument.location.pathname;
@@ -93,6 +97,6 @@ export const createReplyEditor = (host: HTMLElement, doc?: Doc, alloc?: Allocato
   });
   const detachFiles = installFileIngest(host, editor, alloc, REPLY_FEATURES);
   const destroy = editor.destroy;
-  editor.destroy = () => { destroyed = true; detachFiles(); ingest.destroy(); notice?.remove(); destroy(); };
+  editor.destroy = () => { destroyed = true; detachCaptionDoors(); detachFiles(); ingest.destroy(); notice?.remove(); destroy(); };
   return editor;
 };
