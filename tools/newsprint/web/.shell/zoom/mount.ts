@@ -246,7 +246,7 @@ export const withZoomPage = (
     walk = null;
     const files = client.files();
     const ledger = await openAttentionReadLedger({
-      record, reader: client.agent, initialFiles: files.map((file) => file.name),
+      record, reader: opts.seat, initialFiles: files.map((file) => file.name),
     });
     // WHICH BLOCKS EACH TRANSACTION WROTE -- not every block it named. `footprintOf` answers the
     // second question (it exists for fading, where an append's ANCHOR block is rightly included),
@@ -731,6 +731,28 @@ export const withZoomPage = (
     setGranted: (seats) => { granted = seats; repaint(); },
     opened: (record, client) => {
       name = record; currentClient = client; sidebar.setRecord(record); repaint();
+      // OPENING A RECORD IS HAVING OPENED IT. `markFor` reads "new" from the ABSENCE of this
+      // record's ledger scope, and the zoom shell is its own entry -- it does not go through
+      // `main.ts`, which opens the ledger as part of opening a record -- so until this line the
+      // scope was created only by `startWalk`. A record you had open and were reading kept its
+      // ring, offered only Dismiss (a merely-new record has no walk), and, while it stayed new,
+      // could never report what anyone changed in it afterwards (owner, on screen, 2026-09-23).
+      //
+      // Only the FIRST open baselines: `openAttentionReadLedger` treats history already present as
+      // read on its first use for a record, which is honest -- you are looking at it -- and on
+      // every later open `initialFiles` is ignored, so what arrived since stays unread and the
+      // walk still has something to show.
+      //
+      // THE READER IS THIS PAGE'S SEAT, not the client's agent. The shelf reads and writes this
+      // ledger under `opts.seat` (`baselineFresh`, `acknowledgeRecord`), so keying a write by
+      // anything else files it where the shelf will never look. The two are the same string in
+      // the running app, which is exactly why the divergence could sit here unnoticed.
+      void openAttentionReadLedger({
+        record, reader: opts.seat, initialFiles: client.files().map((file) => file.name),
+      }).then((opening) => opening.flushed()).then(() => sidebar.refreshMarks(), () => {
+        // A tab-local ledger that will not open is already reported by the shelf's own read path;
+        // an open must not fail because attention state is unavailable.
+      });
       if (walkWhenOpen !== record) return;
       walkWhenOpen = null;
       void startWalk(record, client);

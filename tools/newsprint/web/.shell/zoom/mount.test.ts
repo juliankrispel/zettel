@@ -19,6 +19,7 @@ import type { Editor } from "@zettel/editor";
 import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { owedSentence } from "./topbar.ts";
+import { readSeenState } from "./record-marks.ts";
 import { createAllocator, doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
@@ -629,4 +630,50 @@ test("archive notices dismiss after eight seconds, pause for interaction, and re
   await vi.advanceTimersByTimeAsync(30_000);
   expect(notice.textContent).toContain("Unavailable");
   expect(notice.hidden).toBe(false);
+});
+
+// OPENING A RECORD IS HAVING OPENED IT (owner, on screen, 2026-09-23: a record he had open, read,
+// and was looking at still wore a ring saying "nik created this", offering only Dismiss).
+//
+// The zoom shell is its own entry -- it does not go through `main.ts`, which opens the attention
+// ledger as part of opening a record -- and here the ledger was opened ONLY inside `startWalk`.
+// So `seen.opened` never gained the record, `markFor` answered "new" forever, and because a merely
+// new record offers no walk, the only way out was Dismiss. Worse: while it stayed "new", later
+// writes by other people could never read as "changed", so the whole walk was unreachable on
+// exactly the records someone else had just created and edited.
+test("opening a record records it as opened, so the shelf stops calling it new", async () => {
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const { page, client, mount } = composerPage({ alloc: false });
+  mount();
+
+  page.opened("ops-notes", client);
+
+  await vi.waitFor(async () => {
+    const seen = await readSeenState("julian", indexedDB);
+    expect(seen?.opened.has("ops-notes")).toBe(true);
+  });
+});
+
+// AND ONLY THE FIRST OPEN BASELINES. `openAttentionReadLedger` treats history already present as
+// read on its FIRST use for a record, which is what makes a first open honest -- you are looking
+// at it. A later open must not swallow what arrived since, or a glance would clear the very marks
+// the walk exists to show.
+test("a second open does not mark what arrived since as read", async () => {
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const { page, client, mount } = composerPage({ alloc: false });
+  mount();
+
+  page.opened("ops-notes", client);
+  await vi.waitFor(async () => expect((await readSeenState("julian", indexedDB))?.opened.has("ops-notes")).toBe(true));
+
+  const ledger = await openAttentionReadLedger({ indexedDB, record: "ops-notes", reader: "julian", initialFiles: ["late.1.json"] });
+  await ledger.flushed();
+  page.opened("ops-notes", client);
+
+  await vi.waitFor(async () => {
+    const seen = await readSeenState("julian", indexedDB);
+    expect(seen?.read.get("ops-notes")?.has("late.1.json") ?? false).toBe(false);
+  });
 });
