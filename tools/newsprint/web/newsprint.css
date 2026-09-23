@@ -3310,16 +3310,30 @@ body.is-resizing-pane {
   border-left: 2px solid rgb(var(--accent-rgb) / 0.25);
   color: var(--ink-mid);
 }
+/* A fence in a reply is the SAME object as a fence in the document, at reply density. The
+   tint, the left rule and the address face are what make it read as a fence, so they match
+   `#editor pre` exactly; only the padding, size and leading are tightened for the pane.
+   `white-space: pre-wrap` is load-bearing here for the same reason it is on `#editor pre` --
+   a fence is one block holding its own newlines -- and it is also what keeps spaced code
+   inside the reply instead of running past it. `overflow-x` stays: an unbroken token has no
+   break opportunity, so it must remain scrollable rather than be clipped away. */
 .turn-bodies pre {
   box-sizing: border-box;
   max-width: 100%;
   padding: 0.4rem 0.6rem;
-  background: rgb(var(--accent-rgb) / 0.06);
-  border-radius: 3px;
+  background: rgb(var(--ink-rgb) / 0.045);
+  border-left: 1px solid rgb(var(--ink-rgb) / 0.18);
   overflow-x: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-address);
   font-size: 0.85rem;
   line-height: 1.5;
+  font-variant-numeric: lining-nums;
+  font-feature-settings: "onum" 0;
 }
+/* The fence's interior inherits the face; an inline code span elsewhere in a reply keeps its
+   own tint, exactly as `#editor :not(pre) > code` does in the document. */
+.turn-bodies pre code { font-family: inherit; font-size: inherit; }
 
 /* ONE DOCK, MANY ROOTS -- and only the CONTENTS fork. `#pane-body` and `#pane-composer` are
    THREAD organs and they are not merely idle elsewhere: `#pane-body` is `flex: 1 0 auto`, so it

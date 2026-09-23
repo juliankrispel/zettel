@@ -3555,3 +3555,48 @@ for (const signed of [false, true]) test(`MCP replies to members stay in one fla
   assert.equal(branches[0]!.rootHandle, root);
   assert.deepEqual(branches[0]!.turns.map(t => [t.reply.handle, t.pointsAt]), [[middle, null], [last, middle]]);
 });
+
+// THE THIRD DOOR (reviewer's pin, 2026-09-23): after row 162 agents act through MCP, and "what
+// did nik change" is an agent's question as often as a person's. The door returns the same spans
+// the CLI's --json prints, from the same reading -- not a second answer to the same question.
+test("zettel_read names writes and returns what they did", async () => {
+  const held = tmp("tools-changes-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+
+  await toolNamed(tools, "zettel_create_record").call({ name: "diffdoc", seat: "cc/host-test" }, ctx);
+  const dir = join(held, "diffdoc.zettel");
+  await toolNamed(tools, "zettel_append").call(
+    { record: "diffdoc", seat: "cc/host-test", blocks: [{ kind: "paragraph", text: "the quick brown fox" }] }, ctx);
+
+  // A NAMESPACED SEAT writes into a subdirectory (txns/cc/host-test.N.json), so a write's name
+  // carries its namespace -- which is exactly why the seat/range split is the LAST dot.
+  const names = (): string[] => readdirSync(join(dir, "txns"), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(".json"))
+    .map((e) => join(e.parentPath, e.name).slice(join(dir, "txns").length + 1));
+  const before = names();
+  const reading = JSON.parse(await toolNamed(tools, "zettel_read").call({ record: "diffdoc", format: "json" }, ctx));
+  const block = reading.blocks.find((b: { text: string }) => b.text.includes("quick"))!;
+  await toolNamed(tools, "zettel_edit").call(
+    { record: "diffdoc", seat: "cc/host-test", reading: reading.reading, edits: [{ block: block.handle, old: "quick brown fox", new: "slow grey badger" }] }, ctx);
+
+  // The write that just landed, named the way the record names it.
+  const written = names().find((n) => !before.includes(n));
+  assert.ok(written, `no new txn file; before=${before.join(",")} after=${names().join(",")}`);
+  const named = written.replace(/\.json$/, "");
+
+  const diffed = JSON.parse(await toolNamed(tools, "zettel_read").call(
+    { record: "diffdoc", format: "json", changes: [named] }, ctx));
+  const changed = diffed.blocks.find((b: { text: string }) => b.text.includes("badger"))!;
+
+  assert.deepEqual(changed.changes.map((c: { old: string; now: string }) => [c.old, c.now]),
+    [["quick", "slow grey"], ["brown fox", "badger"]],
+    "grouped into words, not shredded into the letters the two versions share");
+
+  // A name the record does not carry REFUSES: in the output, a write that does not exist is
+  // indistinguishable from one that changed nothing.
+  await assert.rejects(
+    () => toolNamed(tools, "zettel_read").call({ record: "diffdoc", format: "json", changes: ["nobody.9-9"] }, ctx),
+    /nobody\.9-9/);
+});
