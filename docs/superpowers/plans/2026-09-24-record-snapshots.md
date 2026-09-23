@@ -284,7 +284,7 @@ git commit -m "feat(collaboration): name a transaction by agent and range, and f
 **Interfaces:**
 - Consumes: `txnIdentity`, `identitySetOf`, `sigDigestOf` (Task 2); `replayRecord` → `{doc, cls, sealedAbsent}`; `serialize`; `readDir`; `classifyRecord` + `epochsOf`.
 - Produces:
-  - `type Snapshot = { readonly version: 1; readonly baseJson: string; readonly absorbed: readonly string[]; readonly digest: string; readonly epoch: string | null }`
+  - `type Snapshot = { readonly version: 1; readonly baseJson: string; readonly absorbed: readonly string[]; readonly digest: string; readonly epochTips: readonly string[] | null }`
   - `buildSnapshot(baseJson, txns, subject, opts?): Snapshot | null`
   - `tailOf(snapshot, txns): TxnFile[]`
   - `absorbedOnDisk(snapshot, txns): TxnFile[]` — the files whose identities the snapshot claims, for digest re-verification by Task 5.
@@ -293,7 +293,7 @@ git commit -m "feat(collaboration): name a transaction by agent and range, and f
 
 **A snapshot is never built from an incomplete replay (Pin 3).** `replayRecord` returns `sealedAbsent`. A reader lacking an epoch key would absorb the *identities* of transactions whose content it never applied; a later reader holding the key trusts the set, skips them, and gets a document missing edits — **with no disagreement to detect, because identity and digest both match**. This is the one failure the "log wins" fallback cannot catch, so it is refused at build time: non-empty `sealedAbsent` → `null`.
 
-**`epoch` comes from the record's fold, not the latest envelope (Pin 6).** Reading `epoch` off the newest transaction misses a rotation with no write after it, and the snapshot would validate under a retired epoch. Use `epochsOf(classifyRecord(txns), txns)`; `readSnapshot` must compare with the same function.
+**The epoch is a TIP SET, not a value (Pin 6, corrected at implementation).** The plan first wrote `epoch: string | null` and guessed `epochsOf(...).current`. **There is no `current`.** `EpochView` exposes `tips: readonly string[]` — "sorted by name" — because epochs form a DAG and a record can legitimately stand on several at once; `zettel read` prints them as `tips: …` for exactly this reason. So a snapshot records `epochTips`, the sorted tip set, and is invalid the moment that set differs. A record with no epoch fold at all (unsigned, or not sealed) records `null`. Read `packages/collaboration/src/epochs.ts` — `EpochView` also carries `tainted`, which a later task may need and this one deliberately does not use.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -326,11 +326,11 @@ test("a replay that could not open every sealed transaction builds NO snapshot",
 test("epoch is the record's fold, not the newest envelope's field", () => {
   // A rotation with no write after it: the newest transaction still names the OLD epoch.
   const snap = buildSnapshot(baseJson, txnsWithRotationButNoWriteAfter, rec)!;
-  assert.equal(snap.epoch, epochsOf(classifyRecord(txnsWithRotationButNoWriteAfter), txnsWithRotationButNoWriteAfter).current);
+  assert.deepEqual(snap.epochTips, [...epochsOf(classifyRecord(txnsWithRotationButNoWriteAfter), txnsWithRotationButNoWriteAfter).tips].sort());
 });
 ```
 
-> The last test's `.current` accessor is the one name this plan could not verify — `epochsOf`'s return shape was not read. **Read `packages/collaboration/src/epochs.ts` first and correct this line in place.** Do not guess it into the implementation.
+> **Corrected 2026-09-24 by reading the source, as this note instructed.** `epochsOf` returns an `EpochView` whose epoch state is `tips: readonly string[]`, not a single `current`. The guess was wrong in kind, not just in spelling — which is why the plan told its implementer to read rather than trust it.
 
 - [ ] **Step 2: Run and watch them fail.**
 
@@ -357,7 +357,7 @@ export const buildSnapshot = (
     baseJson: serialize(doc),
     absorbed: [...identitySetOf(txns)].sort(),
     digest: sigDigestOf(txns),
-    epoch: currentEpochOf(cls, txns),
+    epochTips: epochTipsOf(cls, txns),
   };
 };
 
@@ -434,7 +434,7 @@ test("dropping a snapshot alters nothing about the record", () => {
 ```
 
 - [ ] **Step 2: Run and watch them fail.**
-- [ ] **Step 3: Implement.** A clear record's snapshot is plain JSON. A sealed record's is sealed under the current epoch by the base primitive. `readSnapshot` returns `null` — never throws — when the file is absent, unparseable, `version !== 1`, or its `epoch` differs from what `epochsOf` reports now.
+- [ ] **Step 3: Implement.** A clear record's snapshot is plain JSON. A sealed record's is sealed under the current epoch by the base primitive. `readSnapshot` returns `null` — never throws — when the file is absent, unparseable, `version !== 1`, or its `epochTips` differ as a SET from what `epochsOf(...).tips` reports now.
 - [ ] **Step 4: Run and watch them pass.**
 - [ ] **Step 5: Commit**
 
