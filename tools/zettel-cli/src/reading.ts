@@ -2,7 +2,10 @@ import {
   attributesAt, authorOf, pidEquals, serializePositionId, scopedReading,
   type Doc, type MarkOp, type PositionId, type ReadingScope,
 } from "@zettel/model";
-import { project, readBlockProjection, type BlockNode, type ChildNode } from "@zettel/projection";
+import {
+  project, readBlockProjection, serializeChangeSet,
+  type BlockNode, type ChangeSet, type ChildNode,
+} from "@zettel/projection";
 import {
   isBodyBlock,
   foldBranches,
@@ -33,7 +36,20 @@ const PREFIX: Record<string, (text: string) => string> = {
 const displayOf = (node: BlockNode["inline"][number]): string =>
   node.kind === "text" ? node.text : node.kind === "island" ? "🗨" : "￼";
 
-const inlineText = (block: BlockNode): string => block.inline.map(displayOf).join("");
+/**
+ * A node shown ONLY because a diff reading was asked for: text some named write removed.
+ *
+ * It occupies no live position, so it is part of `rendered` and of nothing else. `text` and
+ * `inlineSegments` -- the sequence a `revise --old` quotes against and the record offsets it
+ * writes at -- must be identical to the live reading's, or every named write against a diffed
+ * reading lands at the wrong offset, silently, under a clean receipt.
+ */
+const isTombstone = (node: BlockNode["inline"][number]): boolean =>
+  node.kind === "text" && node.attrs["deleted"] === true;
+
+const liveInline = (block: BlockNode): BlockNode["inline"] => block.inline.filter((n) => !isTombstone(n));
+
+const inlineText = (block: BlockNode): string => liveInline(block).map(displayOf).join("");
 
 // CRITICMARKUP FOR A PENDING PROPOSAL (spec §4): `rendered` shows the proposal in place; `text`
 // stays the sequence, because it is what `--old` quotes against.
@@ -44,6 +60,22 @@ const criticOf = (node: BlockNode["inline"][number]): string => {
   return node.text;
 };
 const criticText = (block: BlockNode): string => block.inline.map(criticOf).join("");
+
+// WDIFF FOR WHAT HAPPENED. `criticOf` above renders a PENDING proposal; this renders a LANDED
+// change, and the two never share a delimiter:
+//
+//   CriticMarkup is proposed   {--…--} / {++…++}   a suggestion awaiting a decision
+//   wdiff is happened          [-…-]   / {+…+}     an edit that has already landed
+//
+// A node carrying neither falls through to `criticOf`, which is what lets one reading show a
+// pending suggestion and a landed change at once, each in its own syntax.
+const wdiffOf = (node: BlockNode["inline"][number]): string => {
+  if (node.kind !== "text") return displayOf(node);
+  if (node.attrs["deleted"] === true) return `[-${node.text}-]`;
+  if (node.attrs["inserted"] === true) return `{+${node.text}+}`;
+  return criticOf(node);
+};
+const wdiffText = (block: BlockNode): string => block.inline.map(wdiffOf).join("");
 const proposalsOf = (block: BlockNode): string[] => {
   const out: string[] = [];
   for (const n of block.inline) {
@@ -79,7 +111,9 @@ const inlineSegmentsOf = (block: BlockNode): readonly InlineSegment[] => {
   const out: InlineSegment[] = [];
   let display = 0;
   let record = 0;
-  for (const node of block.inline) {
+  // LIVE nodes only: a tombstone shown by a diff reading occupies neither coordinate system, and
+  // letting one contribute a width here would move every subsequent named write by that width.
+  for (const node of liveInline(block)) {
     const shown = displayOf(node).length;
     const held = node.kind === "text" ? node.text.length : 1;
     out.push({
@@ -229,10 +263,13 @@ const bodyLayout = (doc: Doc): readonly BodyLayout[] => scopedReading(doc, "cli:
   return layout;
 });
 
-const scopedBodyRow = (doc: Doc, layout: BodyLayout): BlockReading | null => {
+const scopedBodyRow = (doc: Doc, layout: BodyLayout, changes?: ChangeSet): BlockReading | null => {
   const key = serializePositionId(layout.id);
-  const row = scopedReading(doc, `cli:body-row:${key}`, [`block:${key}`, ...bodyScopes(doc)], () => {
-    const projected = readBlockProjection(doc, layout.id);
+  // The change set joins the SCOPE KEY, never just the value: two readings of one block that
+  // answer different questions must not share a cache entry.
+  const asked = changes === undefined ? "" : `:${serializeChangeSet(changes)}`;
+  const row = scopedReading(doc, `cli:body-row:${key}${asked}`, [`block:${key}`, ...bodyScopes(doc)], () => {
+    const projected = readBlockProjection(doc, layout.id, changes === undefined ? undefined : { changes });
     if (!projected) return null;
     return rowOfBlock(projected.block, { id: layout.id, markerOffset: 0, markerType: projected.block.blockType,
       from: 1, to: projected.width, parent: layout.parent }, layout.parentType, layout.ordinal);
@@ -242,7 +279,13 @@ const scopedBodyRow = (doc: Doc, layout: BodyLayout): BlockReading | null => {
   return { ...row, markerOffset: offset, from: offset + row.from, to: offset + row.to };
 };
 
-export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
+export const bodyReadings = (doc: Doc, changes?: ChangeSet): readonly BlockReading[] => {
+  // The memo holds the LIVE reading only. It is the one read repeatedly -- every keystroke path
+  // goes through it -- while a diff reading is asked for once per command, and keying the memo by
+  // a question that varies per call would evict the reading that must stay hot.
+  if (changes !== undefined) {
+    return bodyLayout(doc).flatMap(layout => { const row = scopedBodyRow(doc, layout, changes); return row ? [row] : []; });
+  }
   const cached = readingsMemo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.rows;
   const rows = bodyLayout(doc).flatMap(layout => { const row = scopedBodyRow(doc, layout); return row ? [row] : []; });
@@ -279,7 +322,7 @@ const rowOfBlock = (block: BlockNode, span: BlockSpan, parentType: string | unde
   // of the prose it is supposed to annotate.
   const checked = block.blockType === "list-item" ? block.checked : undefined;
   const box = checked === undefined ? "" : checked ? "[x] " : "[ ] ";
-  const shown = criticText(block);
+  const shown = wdiffText(block); // == criticText(block) when no diff attrs are present
   const rendered = block.blockType === "list-item" && parentType === "ordered-list"
     ? `  ${ordinal}. ${box}${shown}`
     : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${shown}`);
