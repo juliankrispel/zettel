@@ -826,6 +826,12 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           is dead the moment that butler restarts — it is accepted, then silently
           resolves to a cold start. The live one is printed by 'watch --next --json'
           under 'resume'; paste that, never a token from a transcript.
+          WRITE-NAME names one WRITE of a record — a seat and the counter range it
+          spent, spelled exactly as the record's own transaction files are named
+          (julian.695-705, cc/perf.7-9). 'read <dir> --changes WRITE-NAME' shows what
+          those writes did: text they removed in place as [-gone-], text they added as
+          {+new+}. A name the record does not carry is refused, because a write that
+          does not exist and a write that changed nothing would otherwise read alike.
           ROOT-DIR is a folder your documents live in — 'zettel roots add ~/notes'
           takes a real path, and adding one can lengthen a name that used to be
           short, because a name is only as long as it must be to be unambiguous.
