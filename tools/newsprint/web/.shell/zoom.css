@@ -2577,6 +2577,7 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
    permits, and only one review owns it at a time (`yieldSlot`). Anything that looked different
    here would read as a second kind of thing. */
 .zoom-change-navigation {
+  --change-gutter: 16px;
   position: fixed; top: 65px; left: 50%; transform: translateX(-50%); z-index: 24;
   display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 32px);
   padding: 4px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-pill);
@@ -2585,11 +2586,110 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 .zoom-change-navigation button {
   border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0;
 }
+/* ANCHORED TO THE PASSAGE while walking (owner, 2026-09-22). It keeps the same dress; only its
+   place changes, and only for as long as the walk lasts. */
+/* In the margin the card reads as a note beside the text, so it keeps the stroke on its LEFT and
+   lets the sentence run to the reading column. */
+/* THE BUBBLE'S PARTS. Who: context, small and muted. What it said: the content, in the document's
+   own face. The acts: controls, under a hairline that belongs to the quote. */
+.zoom-change-navigation.is-anchored .zoom-change-label {
+  font: var(--size-meta)/16px var(--font-talk);
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+}
+.zoom-change-navigation.is-anchored .zoom-change-controls { gap: 16px; padding: 0 0 10px; }
+.zoom-change-navigation.is-anchored .zoom-change-controls.has-quote {
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.zoom-change-navigation.is-anchored .zoom-change-next { color: var(--action); }
+.zoom-change-navigation.is-anchored .zoom-change-close { color: var(--ink-muted); }
+.zoom-change-navigation.is-anchored .zoom-change-diff {
+  font: 15px/150% var(--font-document);
+  color: var(--ink);
+  margin: 9px 0 0;
+  max-height: min(34vh, 300px);
+  overflow-y: auto;
+}
+.zoom-change-navigation.is-anchored .zoom-change-diff del {
+  color: var(--ink-muted);
+  text-decoration-color: var(--ink-muted);
+}
+/* The tail, level with the passage's tick. GEOMETRY READ OFF THE COMPONENT (Colophon quiet,
+   "Change bubble"), where the owner set it by hand: anchored at the bubble's right EDGE, 14px
+   down, turned about its top-left corner so the point juts ~8.5px past the edge. Taking these by
+   eye is how a drawing and a build quietly diverge. */
+.zoom-change-tail { display: none; }
+.zoom-change-navigation.is-margin .zoom-change-tail {
+  display: block;
+  position: absolute;
+  left: 100%;
+  top: 14px;
+  width: 12px;
+  height: 12px;
+  background: var(--paper-raised);
+  transform: rotate(45deg);
+  transform-origin: 0 0;
+}
+.zoom-change-navigation.is-anchored {
+  left: auto;
+  transform: none;
+  box-sizing: border-box;
+  max-width: 340px;
+  /* A BUBBLE: paper raised off paper, one square corner where the tail leaves, and no outline --
+     this app distinguishes surfaces by paper and rule, never by a box. */
+  border: 0;
+  border-radius: 12px 12px 4px 12px;
+  background: var(--paper-raised);
+  box-shadow: 0 1px 2px rgb(26 23 18 / 10%);
+  padding: 12px 16px 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  border-radius: var(--radius-sheet);
+  max-width: min(640px, calc(100vw - 48px));
+  /* THE BUBBLE MUST NOT SCROLL: a scroll box clips what sticks out of it, and what sticks out is
+     the tail -- which is why the triangle was missing entirely. The QUOTE carries the cap instead
+     (below), so a long previous wording is bounded without taking the tail with it. */
+}
+.zoom-change-controls { display: flex; align-items: center; gap: 16px; }
+/* The previous wording, in the review's own surface -- never woven into the document, which stays
+   the record's own text (the 2026-09-11 ruling on suggestions). `del` and `ins` are the suggestion
+   decisions' marks, so a reader meets one vocabulary for "these words changed". */
+/* ONE STROKE, NOT TWO. The card's left edge is already a rule; a second one inside it was two
+   marks for one passage. */
+.zoom-change-diff {
+  margin: 0;
+  padding: 0;
+  color: var(--ink-soft);
+  font: var(--size-ui)/1.5 var(--font-talk);
+}
+.zoom-change-diff del { text-decoration-color: var(--ink-muted); }
+.zoom-change-was {
+  margin-right: 6px;
+  color: var(--ink-muted);
+  font: var(--size-meta)/1 var(--font-talk);
+  font-style: italic;
+}
 .zoom-change-navigation button:hover { color: var(--ink); }
-/* The passage the walk is on, marked in the GUTTER rather than washed in a hue: the text is the
-   record's own and stays the ink it always was (the same reasoning that took amber off marks). */
-.zoom-change-here {
-  box-shadow: -14px 0 0 -12px var(--ink-soft);
+/* NO MARK ON THE PASSAGE (owner, 2026-09-23). It went from a full-height rule, to a tick beside
+   the first line, to nothing: the bubble's triangle already points at the passage, and a second
+   mark in the text was two marks saying one thing. The class stays on the element -- the walk
+   uses it to find and scroll to the passage, and the tests assert it -- it simply paints nothing. */
+.zoom-change-here { position: relative; }
+
+/* ONE PASSAGE IN HAND, THE REST OF THE RECORD A STEP BACK. The text is never re-coloured -- it is
+   the record's own ink at its own weight; what changes is how much of it is present. The passage
+   the walk is on keeps full presence, so the eye lands there without anything being drawn on it. */
+#editor.zoom-walking [data-z] {
+  opacity: 0.4;
+  /* The shell's own travel duration: this file may not mint a time of its own (motion.test.ts). */
+  transition: opacity var(--travel) ease;
+}
+#editor.zoom-walking [data-z].zoom-change-here { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  #editor.zoom-walking [data-z] { transition: none; }
 }
 
 /* ---- the float a marked row speaks through -------------------------------------------------

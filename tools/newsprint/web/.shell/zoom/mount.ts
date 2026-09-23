@@ -27,10 +27,10 @@ import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
 import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
-import { footprintOf } from "@zettel/marginalia";
+import { offsetOf, readingOf } from "@zettel/model";
 import { txnFromJson } from "@zettel/collaboration";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { changeStops } from "./change-review.ts";
+import { beforeTextOf, blocksWritten, changeStops, kindOf, writtenIds, type PassageRun } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
@@ -218,7 +218,18 @@ export const withZoomPage = (
     // SHOW CHANGES OPENS, THEN WALKS. The record has to be on screen before its passages can be
     // stepped through, and the walk is built from the record's OWN acts -- so the request is held
     // here until `opened` hands back the client that can answer it.
-    showChanges: (record) => { walkWhenOpen = record; openRecord(record); },
+    // THE RECORD MAY ALREADY BE THE ONE ON SCREEN, and then nothing opens: `opened` fires on a
+    // record SWAP, so waiting for it meant "Show changes" on the record you are already reading
+    // did nothing at all (seen on screen, 2026-09-22). Walk what is here; otherwise open it and
+    // walk when its client arrives.
+    showChanges: (record) => {
+      // THE SHELF HAS SAID ITS PIECE. A walk is about the text, and the margin the bubble hangs in
+      // is the space the open shelf was taking (owner, 2026-09-23).
+      if (sidebar.isOpen()) sidebar.toggle();
+      if (record === name && currentClient !== null) return void startWalk(record, currentClient);
+      walkWhenOpen = record;
+      openRecord(record);
+    },
     openFind: () => quickFind.open(),
     onRecordsChanged: () => repaint(),
     // Read the editor, whose synchronous subscription precedes the client's commit fold.
@@ -236,13 +247,28 @@ export const withZoomPage = (
     const ledger = await openAttentionReadLedger({
       record, reader: client.agent, initialFiles: files.map((file) => file.name),
     });
-    // ONE FACT PER TRANSACTION: who wrote it, and which blocks it touched. `footprintOf` is the
-    // shared primitive for the second half -- the same one the classic surface's change model is
-    // built on -- so this reads the record the same way without importing that fenced module.
+    // WHICH BLOCKS EACH TRANSACTION WROTE -- not every block it named. `footprintOf` answers the
+    // second question (it exists for fading, where an append's ANCHOR block is rightly included),
+    // and using it here stopped the reader at paragraphs nobody had touched. `blocksWritten` walks
+    // inserted content and deleted ids only; the id-to-block lookup below is `footprintOf`'s own,
+    // including its documented hazard: `blockInfo` FIRST, because `blockAt` is a caret lookup and
+    // returns the block BEFORE a marker when handed that marker's own offset.
+    const reading = readingOf(client.doc);
+    const blockOf = (id: { readonly agent: string; readonly counter: number }): string | null => {
+      if (offsetOf(client.doc, id) === null) return null;
+      const info = reading.blockInfo(id);
+      const marker = info !== null ? info.markerId : reading.blockAt(offsetOf(client.doc, id)!);
+      return marker === null || marker === undefined ? null : `${marker.agent}:${marker.counter}`;
+    };
     const acts = files.flatMap((file) => {
       try {
         const txn = txnFromJson(file.json);
-        return [{ file: file.name, seat: txn.agent, blocks: footprintOf(client.doc, [txn]) }];
+        return [{
+          file: file.name,
+          seat: txn.agent,
+          blocks: blocksWritten(txn, blockOf),
+          kind: kindOf(txn),
+        }];
       } catch {
         // A file this build cannot parse contributes no stop; the replay owns the visible warning.
         return [];
@@ -253,12 +279,81 @@ export const withZoomPage = (
     const order = [...pageDoc.querySelectorAll<HTMLElement>("#editor [data-z]")]
       .map((node) => node.dataset["z"]!);
     const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
+    // WHAT THE PASSAGE SAID BEFORE, read off the store's tombstones rather than by replaying the
+    // record: the words these writes removed are still there, marked dead.
+    const unread = new Set(stops.flatMap((stop) => stop.files));
+    const writes = { inserted: new Set<string>(), deleted: new Set<string>() };
+    for (const file of files) {
+      if (!unread.has(file.name)) continue;
+      try {
+        const ids = writtenIds(txnFromJson(file.json));
+        for (const id of ids.inserted) writes.inserted.add(id);
+        for (const id of ids.deleted) writes.deleted.add(id);
+      } catch { /* unparseable here is unparseable above too; the replay owns the warning */ }
+    }
+    const runsOfBlock = (block: string): readonly PassageRun[] => {
+      const out: PassageRun[] = [];
+      let inside = false;
+      for (const run of client.doc.store.runs()) {
+        if (run.kind === "marker") {
+          if (inside) break;
+          inside = `${run.id.agent}:${run.id.counter}` === block;
+          continue;
+        }
+        if (!inside || run.kind !== "text") continue;
+        out.push({
+          text: run.text,
+          ids: [...run.text].map((_, i) => `${run.startId.agent}:${run.startId.counter + i}`),
+          ...(run.deleted === true ? { deleted: true } : {}),
+        });
+      }
+      return out;
+    };
+
     walk = mountChangeReview({
       host: pageDoc.body,
+      // THE RECORD STEPS BACK WHILE ONE PASSAGE IS IN HAND (owner, 2026-09-23). The editor's own
+      // DOM is not ours to rewrite, but a class on its host is: the dimming is CSS over the
+      // blocks it already renders, and it leaves with the walk.
+      dim: pageDoc.getElementById("editor"),
       stops,
+      wording: (stop) => {
+        // ONE WRITE, OR NO QUOTE. Reconstructing the previous wording from tombstones holds for a
+        // single write: keep what it deleted, drop what it inserted. It does NOT hold when several
+        // unread writes overlap in one passage -- `revise` splices at CHARACTER granularity, and a
+        // character inserted by one write and deleted by the next belongs to both sets, so the
+        // result interleaves the two versions. On screen that read "was Notingisfthmexcepaatk"
+        // (2026-09-23): the same weaving this repository has met before, and nonsense is worse
+        // than silence. A trustworthy before-image for the overlapping case needs a real replay of
+        // the record without those writes; until that exists, the quote is simply absent.
+        if (stop.files.length !== 1) return null;
+        const runs = runsOfBlock(stop.block);
+        const before = beforeTextOf(runs, writes);
+        const after = runs.filter((run) => run.deleted !== true).map((run) => run.text).join("");
+        return { before, after };
+      },
       // THE SAME LEDGER THE SHELF PROJECTS FROM: reaching a passage clears its files here, which is
       // what makes the row go quiet. Nothing is written to the record.
-      markRead: (marked) => { ledger.markRead([...marked]); void ledger.flushed(); },
+      // THE SHELF IS TOLD, NOT LEFT TO NOTICE. Marking files read changes what the projection
+      // would say, and the shelf only re-projects when it paints -- so a reader who walked every
+      // change still saw the row wearing its disc (owner, 2026-09-23).
+      markRead: (marked) => {
+        ledger.markRead([...marked]);
+        void ledger.flushed().then(() => sidebar.refreshMarks());
+      },
+      // EVERY STOP REACHED MEANS THE RECORD HAS NOTHING LEFT TO SHOW. Some unread writes never
+      // become stops -- a write whose blocks the document no longer holds, or one that touched
+      // only an anchor -- and leaving those unacknowledged left the row marked for changes the
+      // walk could never reach, with no way to clear it but Dismiss.
+      onWalked: () => {
+        const unreachable = files
+          .map((file) => file.name)
+          .filter((name) => unread.has(name) === false && ledger.readFiles.has(name) === false);
+        const mine = new Set(acts.filter((act) => act.seat === client.agent).map((act) => act.file));
+        const leftover = unreachable.filter((name) => !mine.has(name));
+        if (leftover.length > 0) { ledger.markRead(leftover); }
+        void ledger.flushed().then(() => sidebar.refreshMarks());
+      },
     });
   };
 

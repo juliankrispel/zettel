@@ -9,8 +9,8 @@ import { mountChangeReview } from "./change-review-mount.ts";
 import type { ChangeStop } from "./change-review.ts";
 
 const stops: ChangeStop[] = [
-  { block: "m:2", seats: ["alex"], files: ["alex.2.json"] },
-  { block: "m:7", seats: ["alex", "nik"], files: ["alex.7.json", "nik.7.json"] },
+  { block: "m:2", seats: ["alex"], files: ["alex.2.json"], kind: "added" },
+  { block: "m:7", seats: ["alex", "nik"], files: ["alex.7.json", "nik.7.json"], kind: "rewrote" },
 ];
 
 const withPassages = () => {
@@ -29,7 +29,7 @@ describe("change review · the line", () => {
     const review = mountChangeReview({ host: document.body, stops, markRead: () => {} });
     const line = document.querySelector(".zoom-change-navigation")!;
 
-    expect(line.textContent).toContain("alex changed this passage · 1 of 2");
+    expect(line.textContent).toContain("alex added this passage · 1 of 2");
     review.close();
   });
 
@@ -48,7 +48,7 @@ describe("change review · the line", () => {
     document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
 
     expect(document.querySelector(".zoom-change-navigation")!.textContent)
-      .toContain("alex and nik changed this passage · 2 of 2");
+      .toContain("alex and nik rewrote this passage · 2 of 2");
     expect(read).toEqual([["alex.2.json"], ["alex.7.json", "nik.7.json"]]);
     review.close();
   });

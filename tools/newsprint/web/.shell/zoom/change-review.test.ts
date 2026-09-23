@@ -5,9 +5,10 @@
 // projects the shelf from -- so the shelf's "changed" and the stepper's "1 of N" cannot disagree.
 import { describe, expect, it } from "vitest";
 import type { ChangeWrite } from "./change-review.ts";
-import { changeStops, stepperLabel } from "./change-review.ts";
+import { beforeTextOf, blocksWritten, changeStops, kindOf, stepperLabel } from "./change-review.ts";
 
-const act = (over: ChangeWrite): ChangeWrite => over;
+const act = (over: Omit<ChangeWrite, "kind"> & { readonly kind?: ChangeWrite["kind"] }): ChangeWrite =>
+  ({ kind: "added", ...over });
 
 describe("change review · which passages to walk", () => {
   it("walks the blocks other seats changed, in document order", () => {
@@ -84,18 +85,123 @@ describe("change review · which passages to walk", () => {
 });
 
 describe("change review · what the line says", () => {
-  const stop = { block: "m:2", seats: ["alex"], files: ["alex.2.json"] };
+  const stop = { block: "m:2", seats: ["alex"], files: ["alex.2.json"], kind: "rewrote" as const };
 
-  it("names the writer and the place in the walk", () => {
-    expect(stepperLabel(stop, 0, 2)).toBe("alex changed this passage · 1 of 2");
+  it("names the writer, what they did, and the place in the walk", () => {
+    expect(stepperLabel(stop, 0, 2)).toBe("alex rewrote this passage · 1 of 2");
+  });
+
+  // THE VERB IS THE ANSWER TO "what changed?" a line can give: added means nothing you had read
+  // has moved, rewrote means read it again.
+  it("says added when nothing was taken away", () => {
+    expect(stepperLabel({ ...stop, kind: "added" }, 0, 1)).toBe("alex added this passage · 1 of 1");
   });
 
   it("names two writers without inventing a third", () => {
-    expect(stepperLabel({ ...stop, seats: ["alex", "nik"] }, 1, 2)).toBe("alex and nik changed this passage · 2 of 2");
+    expect(stepperLabel({ ...stop, seats: ["alex", "nik"] }, 1, 2)).toBe("alex and nik rewrote this passage · 2 of 2");
   });
 
   it("counts the rest rather than listing everyone", () => {
     expect(stepperLabel({ ...stop, seats: ["alex", "nik", "edith"] }, 0, 1))
-      .toBe("alex and 2 others changed this passage · 1 of 1");
+      .toBe("alex and 2 others rewrote this passage · 1 of 1");
+  });
+});
+
+// ---- which blocks a transaction actually WROTE ------------------------------------------------
+// `footprintOf` was the first answer and it is the wrong one HERE: it collects every position id an
+// op names, INCLUDING the `after` anchor an append is hung from, because it exists for fading --
+// where marking the block that contains an edit is exactly right. For a walk it sent the reader to
+// a paragraph nobody had touched and counted it as a stop. Seen on screen, 2026-09-22:
+// `alex.154-209.json -> "Sections come from shelf.zettel…"  "One more line from alex…"`, for an
+// append that wrote only the second.
+
+describe("what a transaction wrote", () => {
+  const blockOf = (id: { readonly agent: string; readonly counter: number }): string | null =>
+    id.agent === "ghost" ? null : `${id.agent}:${id.counter}`;
+
+  it("counts inserted content, not the anchor it was hung from", () => {
+    const append = {
+      ops: [{
+        op: "splice",
+        insert: {
+          after: { agent: "alex", counter: 153 },
+          content: [
+            { kind: "marker", id: { agent: "alex", counter: 154 }, markerType: "paragraph" },
+            { kind: "text", startId: { agent: "alex", counter: 155 }, text: "hello" },
+          ],
+        },
+        deleteIds: [],
+      }],
+    };
+
+    expect(blocksWritten(append, blockOf)).toEqual(["alex:154", "alex:155"]);
+  });
+
+  it("counts what a delete removed, so a rewrite still has somewhere to stop", () => {
+    const rewrite = {
+      ops: [{ op: "splice", deleteIds: [{ agent: "nik", counter: 20 }], insert: null }],
+    };
+
+    expect(blocksWritten(rewrite, blockOf)).toEqual(["nik:20"]);
+  });
+
+  it("drops an id the document cannot place rather than guessing", () => {
+    const stray = {
+      ops: [{ op: "splice", deleteIds: [{ agent: "ghost", counter: 1 }], insert: null }],
+    };
+
+    expect(blocksWritten(stray, blockOf)).toEqual([]);
+  });
+});
+
+describe("what kind of change it was", () => {
+  it("calls an insert-only write an addition, and one that removed text a rewrite", () => {
+    const added = { ops: [{ op: "splice", deleteIds: [], insert: { content: [] } }] };
+    const rewrote = { ops: [{ op: "splice", deleteIds: [{ agent: "nik", counter: 3 }], insert: null }] };
+
+    expect(kindOf(added)).toBe("added");
+    expect(kindOf(rewrote)).toBe("rewrote");
+  });
+});
+
+// ---- what the passage said before ------------------------------------------------------------
+// NO REPLAY, NO BASE DOCUMENT. The words a transaction removed are still in the store as
+// tombstones, so the previous wording of ONE passage can be read straight off its runs: keep what
+// the unread writes deleted, drop what they inserted. Everything else is the text both versions
+// share.
+
+describe("the passage as it was", () => {
+  const run = (text: string, ids: string[], deleted = false) => ({ text, ids, deleted });
+
+  it("puts back what was deleted and takes out what was added", () => {
+    const before = beforeTextOf(
+      [
+        run("The update ", ["alex:1"]),
+        run("failed", ["alex:2"], true),
+        run("installed", ["nik:9"]),
+        run(" cleanly.", ["alex:3"]),
+      ],
+      { inserted: new Set(["nik:9"]), deleted: new Set(["alex:2"]) },
+    );
+
+    expect(before).toBe("The update failed cleanly.");
+  });
+
+  it("leaves tombstones somebody else made buried", () => {
+    const before = beforeTextOf(
+      [run("Live text", ["a:1"]), run(" and an older cut", ["a:2"], true)],
+      { inserted: new Set(), deleted: new Set() },
+    );
+
+    expect(before).toBe("Live text");
+  });
+
+  it("returns the passage unchanged when the writes only added", () => {
+    const before = beforeTextOf(
+      [run("First. ", ["a:1"]), run("Second.", ["b:2"])],
+      { inserted: new Set(["b:2"]), deleted: new Set() },
+    );
+
+    expect(before).toBe("First. ");
   });
 });

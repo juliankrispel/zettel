@@ -60,6 +60,8 @@ export interface Sidebar {
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
+  /** Re-project the shelf's marks from the attention ledger, without asking the server again. */
+  refreshMarks(): void;
   toggle(): void;
   destroy(): void;
 }
@@ -378,6 +380,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   void paintDocuments();
 
   return {
+    refreshMarks: () => { void refreshMarks(); },
     loadArchives,
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
