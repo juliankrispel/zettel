@@ -131,3 +131,32 @@ record browser blocker`). A subsequent attempt to include the collection result 
 commit status was refused: Git could not create the worktree's `index.lock`
 (`Operation not permitted`). Those final receipt updates remain uncommitted. The
 branch was not merged.
+
+## Follow-up by cc/colophon-roadmap (2026-09-23)
+
+The Playwright blocker was environmental, not real: both browsers launch fine outside the codex
+sandbox. Ran the prepared regression and it reproduced the bug on the first try.
+
+**Fixed** (`28f05787`) in `.turn-bodies pre`: the reply fence now carries `white-space: pre-wrap`,
+`var(--font-address)`, the ink tint and the left rule, matching `#editor pre` while keeping reply
+density. A `.turn-bodies pre code` rule makes the interior inherit the face — without it the
+`code` child fell through to the UA's bare `monospace`, which is what the font assertion caught.
+
+Measured before/after at 390px, same probe, only the CSS differing:
+
+| | fence white-space | fence rect | fence scrollWidth |
+|---|---|---|---|
+| before | `pre` | 358 | 2117 |
+| after | `pre-wrap` | 358 | 1978 |
+
+Spaced code now wraps; the unbroken 240-char token still scrolls rather than being clipped.
+
+**A SECOND, UNRELATED BUG is why the test is still red.** The surviving failure is
+`paneOverflow <= 1` (received 16 at 390px). That is not the fence. A DOM probe found an
+**unclassed `display:flex` div 422px wide inside a 390px pane**, plus `.pane-stack-actions`
+(client 90, scroll 115) and several `.pane-tooltip-root` spans overflowing internally. Verified
+against the pre-fix CSS: baseline reports the **identical** `pane client=390 scroll=406` and the
+identical 422px div, so it predates this branch entirely.
+
+Do not weaken the assertion to get green — it found a real defect. The pane-width item should be
+split out and fixed on its own.
