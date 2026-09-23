@@ -25,11 +25,11 @@ Filenames are `<agent>.<counter-range>.json`. Agent-owned counter spaces mean na
 | Method & path | Behaviour |
 |---|---|
 | `GET /doc` | `{ base, txns: [{ name, content }, …] }` — the base body plus every txn file, ordered by name. `404` if `base.json` is absent. |
-| `GET /txns?since=<name>` | `{ txns: [{ name, content }, …] }` — only files whose name sorts after `<name>`. Omit `since` for all. |
+| `GET /txns` | `{ txns: [{ name, content }, …] }` — every txn file. A `since` parameter is **refused with 400**: it compared filenames, which is neither causal nor arrival order (row 171). |
 | `POST /txn?name=<agent>.<range>.json` | Append-only write of the raw request body. `201` on success; **`409` if the name already exists** (never overwritten); `400` for a malformed or path-escaping name. |
 | `GET /events` | SSE. Emits `event: txn` / `data: <name>` when a new txn file appears (via an `fs` watcher), so a browser sees the advisor's writes live. |
 
-`since` ordering and the `/doc` txn order are filename-lexicographic — a convenience for clients, never a correctness dependency.
+`/doc` and `/txns` are ordered by filename, which is neither causal nor arrival order: `julian.10-12.json` sorts BEFORE `julian.5-7.json`. Never derive a cursor from it — select by an explicit set of `{agent, range}` identities, or resume a live stream from `/events?since=<seq>`, which is host-assigned arrival order.
 
 ## Run it
 
@@ -52,4 +52,4 @@ not extend a life; a resident `zettel watch` holds a real SSE connection and the
 npm test        # node --test against real tmp directories
 ```
 
-Covers: `/doc` bundling + ordering, missing `base.json`, append, verbatim bytes, **reject-overwrite (409)**, filename validation + traversal rejection, `since` filtering, and SSE emission on a new file.
+Covers: `/doc` bundling + ordering, missing `base.json`, append, verbatim bytes, **reject-overwrite (409)**, filename validation + traversal rejection, `since` refusal, and SSE emission on a new file.

@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.173.0 — 2026-09-24
+
+- `GET /txns?since=<name>` is refused with a 400 instead of filtering. It compared filenames as
+  text, so a transaction that arrived later but sorts earlier was dropped silently — ask for all
+  transactions and select the ones you want, or follow `/events?since=<seq>` for arrival order.
+
 ## 0.172.0 — 2026-09-23
 
 - `zettel_read` takes `thread`: read one conversation and the block it hangs on, instead of the

@@ -368,13 +368,26 @@ test("POST /asset refuses bytes that do not match the declared image type", asyn
   assert.deepEqual(listAll(join(docDir, "assets")), []);
 });
 
-test("GET /txns?since filters to lexicographically-newer files", async (t) => {
+test("GET /txns returns a file that sorts earlier but arrived later", async (t) => {
   t.after(cleanup);
-  await startWith({ "a.0-0.json": txnBytes(1), "b.0-0.json": txnBytes(2), "c.0-0.json": txnBytes(3) });
-  const res = await fetch(`${base}/txns?since=a.0-0.json`);
+  // THE REASON `since` IS GONE. `julian.10-12.json` sorts BEFORE `julian.5-7.json` -- names are
+  // seat plus counter range, compared as text -- and it arrived after it. A filename high-water
+  // mark drops it silently, and the record opens missing edits with no error anywhere (row 171).
+  await startWith({ "julian.5-7.json": txnBytes(1), "julian.10-12.json": txnBytes(2) });
+  const res = await fetch(`${base}/txns`);
   assert.equal(res.status, 200);
   const body = (await res.json()) as { txns: { name: string }[] };
-  assert.deepEqual(body.txns.map((t) => t.name), ["b.0-0.json", "c.0-0.json"]);
+  assert.deepEqual(body.txns.map((t) => t.name).sort(), ["julian.10-12.json", "julian.5-7.json"]);
+});
+
+test("GET /txns?since= is refused by name, and the refusal names the remedy", async (t) => {
+  t.after(cleanup);
+  await startWith({ "a.0-0.json": txnBytes(1) });
+  const res = await fetch(`${base}/txns?since=a.0-0.json`);
+  assert.equal(res.status, 400);
+  const text = await res.text();
+  assert.match(text, /explicit set/);
+  assert.match(text, /\/events\?since=/);
 });
 
 test("GET /txns with no since returns all files", async (t) => {
