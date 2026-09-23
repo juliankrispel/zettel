@@ -257,7 +257,15 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   host.replaceChildren(crumb, right);
 
   let owedTarget: string | null = null;
-  const onDot = (): void => { if (opts.openUpdates) opts.openUpdates(); else if (owedTarget !== null) opts.openOwed(owedTarget); };
+  // THE DOOR GOES WHERE THE WORDS POINT. The label is chosen by the same precedence below
+  // (waiting first, then updates), so a dot reading "1 waiting on you" must open that
+  // conversation rather than the review queue it would have opened when updates always won.
+  let dotOpensOwed = false;
+  const onDot = (): void => {
+    if (dotOpensOwed && owedTarget !== null) return opts.openOwed(owedTarget);
+    if (opts.openUpdates) return opts.openUpdates();
+    if (owedTarget !== null) opts.openOwed(owedTarget);
+  };
   const onRecord = (): void => opts.openDocument();
   dot.addEventListener("click", onDot);
   record.addEventListener("click", onRecord);
@@ -281,13 +289,34 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       menu?.render({ archived: model.archived === true, hidden: model.root === "staff" });
       rebuildTail(model.title, model.trail, model.root === "staff");
 
-      // With no unread responses there is no review sequence to open.
+      // TWO KINDS OF STATE, ONE CONTROL, AND AN OBLIGATION OUTRANKS NEWS. `owed` is someone
+      // blocked on you; `unread` is someone answering you. The shelf already ranks them that way
+      // -- its WAITING ON YOU band sits above the records that merely changed -- so this cannot
+      // invert the order two panes away.
+      //
+      // The owed branch used to be reachable only when `unread` was absent, and `mount.ts` always
+      // passes `review.count()`, a number. So in the running app it was DEAD: a record with three
+      // conversations waiting on you printed "Caught up", with the door disabled, while the shelf
+      // said the opposite (owner, on screen, 2026-09-23).
       owedTarget = model.owed.first;
-      dot.disabled = model.unread === 0;
-      dot.hidden = model.root === "staff" || (model.unread === undefined && model.owed.count === 0);
-      waitingLabel.textContent = model.unread === undefined ? `${model.owed.count} waiting on you` : model.unread ? `${model.unread} update${model.unread === 1 ? "" : "s"} for you` : "Caught up";
-      if (model.owed.count > 0 || model.unread !== undefined) {
-        let sentence = model.unread === undefined ? owedSentence(model.owed.count) : model.unread === 0 ? "No unread responses" : `${model.unread} unread responses · Review updates for you`;
+      const waiting = model.owed.count > 0;
+      dotOpensOwed = waiting;
+      const updates = (model.unread ?? 0) > 0;
+      // SILENCE, NOT REASSURANCE. "Caught up" was a claim scoped to this record, sitting next to a
+      // shelf that might be showing five changed records -- and a disabled button making it. When
+      // there is no state, there is no dot: spec §2/§3, one state dot whose sentence is never
+      // printed.
+      dot.hidden = model.root === "staff" || (!waiting && !updates);
+      // A VISIBLE DOT ALWAYS HAS SOMEWHERE TO GO -- which is the same condition as being visible,
+      // so the two states are one expression. Disabled as well as hidden, because `hidden` stops a
+      // reader reaching it but not a script, and a control with nowhere to go must do nothing by
+      // both routes.
+      dot.disabled = dot.hidden;
+      waitingLabel.textContent = waiting
+        ? `${model.owed.count} waiting on you`
+        : `${model.unread ?? 0} update${model.unread === 1 ? "" : "s"} for you`;
+      if (waiting || updates) {
+        let sentence = waiting ? owedSentence(model.owed.count) : `${model.unread} unread responses · Review updates for you`;
         // THE CLAUSE STATES, IT NEVER NAVIGATES, AND IT IS NEVER PRINTED. Activating the dot still
         // goes to the first thing it counts, which is this record's news -- other records are one
         // keystroke away in the shelf, which shows them per row. A positive count earns the claim:

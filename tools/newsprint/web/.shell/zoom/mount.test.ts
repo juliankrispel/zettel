@@ -18,6 +18,7 @@ import { openAttentionReadLedger, type AttentionReadLedger } from "../../attenti
 import type { Editor } from "@zettel/editor";
 import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { owedSentence } from "./topbar.ts";
 import { createAllocator, doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
@@ -353,30 +354,40 @@ test("the dot follows the shelf's delayed projection, excludes this record, and 
     }
     return new Response(JSON.stringify({ groups: [], archived: [] }));
   }) as typeof fetch;
-  const { page, client, mount } = composerPage({ alloc: false, net });
+  const { page, client, thread, mount } = composerPage({ alloc: false, net });
   mount();
+  // THIS RECORD MUST HAVE SOMETHING OF ITS OWN TO SAY, or there is no dot for the cross-record
+  // clause to ride on: since 2026-09-23 a record with nothing owed and nothing unread shows no
+  // dot at all, rather than a disabled one claiming "Caught up" beside a shelf full of marks.
+  // A mention is what makes a record wait on you (the shelf's own rule, row 94).
+  client.replyMarkdown(thread, "@julian what do you think?", "nik", T0 + 5);
   page.opened("r", client);
   const dot = document.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
   expect(dot.title).not.toContain("records changed");
   // The state answer follows the usable list; no editor commit comes along to repaint the bar.
   release();
-  await vi.waitFor(() => expect(dot.title).toBe("No unread responses · 2 records changed"));
+  await vi.waitFor(() => expect(dot.title).toBe(`${owedSentence(1)} · 2 records changed`));
   expect(dot.getAttribute("aria-label")).toBe(dot.title);
-  // The printed label is this record's own state and this slice does not touch it; the clause
-  // rides in the sentence beside it.
-  expect(dot.textContent).toBe("Caught up→");
+  // The printed label is this record's OWN state -- here, the one conversation nik left waiting on
+  // julian (owedFixture) -- and the cross-record clause rides in the sentence beside it, never in
+  // the words. Before 2026-09-23 this printed "Caught up" over that same waiting conversation,
+  // because the owed branch was unreachable whenever `unread` was a number, which it always is.
+  expect(dot.textContent).toBe("1 waiting on you→");
 
   page.opened("read", client);
-  await vi.waitFor(() => expect(dot.title).toBe("No unread responses · 3 records changed"));
+  await vi.waitFor(() => expect(dot.title).toBe(`${owedSentence(1)} · 3 records changed`));
   ledgers.get("other")!.markRead(["nik.1.json"]);
   await ledgers.get("other")!.flushed();
   page.opened("r", client);
-  await vi.waitFor(() => expect(dot.title).toBe("No unread responses · 1 record changed"));
+  await vi.waitFor(() => expect(dot.title).toBe(`${owedSentence(1)} · 1 record changed`));
 
   vi.stubGlobal("indexedDB", undefined);
   page.opened("r", client);
-  await vi.waitFor(() => expect(dot.title).toBe("No unread responses"));
-  expect(dot.getAttribute("aria-label")).toBe("No unread responses");
+  // NO LEDGER, NO CLAIM. With storage unreadable the clause is absent entirely -- the sentence
+  // falls back to this record's own state, which is still the waiting conversation. "0 records
+  // changed" is a statement about other people's work that nobody was able to check.
+  await vi.waitFor(() => expect(dot.title).toBe(owedSentence(1)));
+  expect(dot.getAttribute("aria-label")).toBe(owedSentence(1));
 });
 
 test("setComposerTarget before any editor mount is a no-op, not a throw", () => {
