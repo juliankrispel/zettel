@@ -726,6 +726,14 @@ export const zettelTools = (
         record: { type: "string" },
         format: { type: "string", enum: ["json", "text"], description: "Use json for structured editing; text is the legacy presentation." },
         view: { type: "string", enum: ["body", "comments", "handles"], description: "default: body" },
+        threads: {
+          type: "string", enum: ["open", "all"],
+          description:
+            "default \"open\": conversations that are still live. \"all\" adds the resolved ones, " +
+            "which on a busy board are most of the bytes and are finished. A `since` read is " +
+            "unaffected: something closing IS news, so a thread that resolved after your cursor is " +
+            "reported either way.",
+        },
         since: {
           type: "string",
           description:
@@ -762,6 +770,15 @@ export const zettelTools = (
       }
       const changeSet = asked === undefined ? undefined : changeSetFromNames(asked as string[], txns);
       if (args.format !== undefined && args.format !== "json" && args.format !== "text") throw new Error("format must be json or text");
+      const wanted = args["threads"] ?? "open";
+      if (wanted !== "open" && wanted !== "all") throw new Error('threads must be "open" or "all"');
+      // A RESOLVED CONVERSATION IS FINISHED. Measured on one board 2026-09-23: 54 of 90 threads
+      // resolved, carrying 639 KB of 947 KB -- 67% of the thread payload, on the FIRST read, which
+      // is the one `since` can do nothing for. Applied to the whole-record answer ONLY: under
+      // `since` the question is "what moved", and a thread closing is precisely something that
+      // moved, so filtering it there would turn a closure into silence.
+      const live = <T extends { resolved?: boolean }>(rows: readonly T[]): readonly T[] =>
+        wanted === "all" ? rows : rows.filter(row => row.resolved !== true);
       const since = args["since"];
       if (since !== undefined) {
         if (typeof since !== "string") throw new Error("since must be a reading token, as returned by this tool's `reading`");
@@ -787,7 +804,7 @@ export const zettelTools = (
         return JSON.stringify({
           reading,
           ...(view === "comments" ? {} : { blocks: structuredBody(doc, changeSet) }),
-          ...(view === "handles" ? {} : { threads: structuredThreads(doc) }),
+          ...(view === "handles" ? {} : { threads: live(structuredThreads(doc)) }),
           ...(sealedAbsent.length ? { sealedAbsent } : {}),
         }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
       }
@@ -802,10 +819,10 @@ export const zettelTools = (
       }
       lines.push(...sealedAbsent.map((a) => `${a.name}: ${sealedToOthers(a.epoch)}`));
       const reading = (body: string): string => [...lines, body].join("\n");
-      if (view === "comments") return reading(renderThreads(readThreads(doc)));
+      if (view === "comments") return reading(renderThreads(live(readThreads(doc))));
       const body = renderBody(bodyReadings(doc, changeSet), { handles: true, authors: true });
       if (view === "handles") return reading(body);
-      const threads = readThreads(doc);
+      const threads = live(readThreads(doc));
       return reading(threads.length === 0 ? body : `${body}\n\n${renderThreads(threads)}`);
     },
   },
