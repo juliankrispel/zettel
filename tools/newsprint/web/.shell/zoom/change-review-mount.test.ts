@@ -14,7 +14,7 @@ const stops: ChangeStop[] = [
 ];
 
 const withPassages = () => {
-  document.body.innerHTML = `<div id="editor">
+  document.body.innerHTML = `<div id="zoom-frame"></div><div id="editor">
     <p data-z="m:2">first</p><p data-z="m:5">quiet</p><p data-z="m:7">second</p>
   </div>`;
   for (const node of document.querySelectorAll<HTMLElement>("[data-z]")) {
@@ -165,4 +165,27 @@ it("scopes to the writes it was asked about, not to every deletion the passage e
 
   // alex's removal is not nik's news: it is absent, not merely unstyled.
   expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["three", "four"]]);
+});
+
+// THE BUBBLE IS PLACED BEFORE THE PAGE HAS FINISHED MOVING (owner, on screen, 2026-09-23: "I
+// think the position gets calculated before the sidebar is closed"). "Show changes" closes the
+// shelf and starts the walk in the same breath, and the shelf's close animates
+// `#zoom-frame { margin-left: 260px -> 0 }` over `--travel` -- so the passage keeps moving for the
+// whole transition while the WINDOW never resizes. `scroll` and `resize` both stay silent, and the
+// bubble kept the position the page had before it moved: over the text.
+it("follows the passage while the page is still moving", () => {
+  const passage = document.querySelector<HTMLElement>("[data-z='m:2']")!;
+  let left = 600;
+  passage.getBoundingClientRect = () => ({ top: 100, bottom: 130, left, right: left + 400, width: 400, height: 30, x: left, y: 100, toJSON: () => ({}) }) as DOMRect;
+
+  const review = mountChangeReview({ host: document.body, stops, markRead: () => {} });
+  const line = document.querySelector<HTMLElement>(".zoom-change-navigation")!;
+  const before = line.style.left;
+
+  // The shelf's close has begun: the frame's margin is animating, and the passage moves with it.
+  left = 340;
+  document.getElementById("zoom-frame")!.dispatchEvent(new Event("transitionend", { bubbles: true }));
+
+  expect(line.style.left).not.toBe(before);
+  review.close();
 });

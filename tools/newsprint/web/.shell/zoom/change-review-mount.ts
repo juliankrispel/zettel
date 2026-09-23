@@ -295,12 +295,28 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     line.style.left = `${rect.left - gutter}px`;
   };
 
+  // THE PAGE MOVES WITHOUT THE WINDOW RESIZING. "Show changes" closes the shelf and starts the
+  // walk in the same breath, and that close animates `#zoom-frame`'s margin over `--travel`: the
+  // passage travels the whole way while `scroll` and `resize` stay silent, so the bubble kept the
+  // position the page had BEFORE it moved -- over the text (owner, on screen, 2026-09-23).
+  //
+  // Watched by geometry rather than by knowing about the shelf: anything that moves the reading
+  // column -- a pane opening, a font arriving late, the window's own chrome -- is the same event
+  // to a bubble anchored beside a passage, and a list of causes is a list to keep up to date.
+  const frame = page.getElementById("zoom-frame") ?? page.body;
+  const settle = (): void => place();
+  frame.addEventListener("transitionend", settle);
+  const watcher = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(settle) : null;
+  watcher?.observe(frame);
+
   const end = (): void => {
     opts.dim?.classList.remove("zoom-walking");
     leave();
     diff?.remove();
     win.removeEventListener("scroll", place, true);
     win.removeEventListener("resize", place);
+    frame.removeEventListener("transitionend", settle);
+    watcher?.disconnect();
     line.remove();
   };
 
