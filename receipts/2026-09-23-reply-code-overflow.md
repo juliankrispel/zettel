@@ -56,6 +56,7 @@ No `pnpm` command was run.
 | New Playwright regression, Chromium, one worker | **1 reported failed, 0 test bodies executed**. Chromium aborted before fixture setup: `bootstrap_check_in ... MachPortRendezvousServer ... Permission denied (1100)`. |
 | Same regression, WebKit, one worker | **1 reported failed, 0 test bodies executed**. WebKit aborted at startup (`Abort trap: 6`, exit 134). |
 | Available connected browser | Computer-use discovery reported no available browser connection. |
+| `npx playwright test --project=newsprint tools/newsprint/e2e/reply-code.e2e.ts --list` | Collection succeeded: **1 test in 1 file**. This checks discovery only. |
 | `git diff --check` | Passed. |
 
 Both Playwright attempts used a temporary config importing the root configuration and
@@ -123,3 +124,10 @@ Run the new browser regression in an environment that permits browser startup, i
 the live ancestor widths, and prove a relevant assertion red. Then apply the measured
 containment/style fix, preserve reply density, verify editor/composer appearance,
 adjust the old scrolling fixture only if necessary, and run the focused tests again.
+
+The pending regression and the initial receipt were committed with explicit paths on
+`cc/reply-code-overflow` as `64baecbf` (`test: prepare reply fence layout regression and
+record browser blocker`). A subsequent attempt to include the collection result and
+commit status was refused: Git could not create the worktree's `index.lock`
+(`Operation not permitted`). Those final receipt updates remain uncommitted. The
+branch was not merged.
