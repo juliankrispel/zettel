@@ -4,30 +4,47 @@
 
 **Goal:** Make opening a record cost O(what changed since the last snapshot) instead of O(its entire history), without ever touching the transaction log.
 
-**Architecture:** A snapshot is a derived cache stored outside the record directory, naming the exact set of transactions it absorbed by `{agent, range}` identity. A reader applies it and replays only the transactions it does not name. Any disagreement, corruption, staleness or epoch change deletes the cache and falls back to a full replay, which is always correct.
+**Architecture:** A snapshot is a derived cache stored outside the record directory, naming the exact set of transactions it absorbed by `{agent, range}` identity and carrying a digest over their signatures. A reader verifies the digest, applies the snapshot, and replays only the transactions the set does not name. Any disagreement, corruption, staleness, incompleteness or epoch change deletes the cache and falls back to a full replay, which is always correct.
 
-**Tech Stack:** TypeScript, Node's built-in test runner (`node --import tsx --test`) for `tools/`, vitest for `packages/`, the existing `replayRecord` / `parseAnyTxn` / epoch-key primitives.
+**Tech Stack:** TypeScript; `node --import tsx --test` for `tools/`, vitest for `packages/`; the existing `replayRecord`, `parseAnyTxn`, `epochsOf`, `serialize` and epoch-key primitives.
 
 **Spec:** `docs/superpowers/specs/2026-09-24-record-snapshot-design.md`
 
-## Global Constraints
+**Review:** revised 2026-09-24 against `advisor/claude`'s six pins on `dd8d2b6d`. Pins 3, 4 and 5 were holes, not polish.
 
-Copied verbatim from the spec. Every task's requirements implicitly include these.
+## Global Constraints
 
 - **This is not compaction.** Nothing in `txns/` is ever rewritten, merged, re-serialized or removed.
 - A snapshot is a **derived cache** — deletable at any moment, by anyone, with no harm to the record.
 - A snapshot names **the exact set of transactions it absorbed**, by transaction identity — never a high-water mark, never a filename comparison.
-- **A cursor is the host's own arrival order — a sequence number the host assigns and never reuses — or an explicit set. Never a filename comparison.**
-- A snapshot lives **under its record's regime**: clear record → plaintext; sealed record → sealed under the current epoch's per-file subkey; **any epoch change invalidates it**.
+- **A cursor is the host's own arrival order, or an explicit set. Never a filename comparison.**
+- A snapshot lives **under its record's regime**: clear → plaintext; sealed → sealed under the current epoch; **any epoch change invalidates it**.
 - A snapshot lives **outside the record directory** — never in `txns/`, never inside the record folder, never in an export, never in git. A record must still export as a plain folder that reads correctly with no server.
 - If snapshot and log disagree, **the log is right and the snapshot is deleted.**
 - Version and changelog: any user-visible change bumps `tools/zettel-cli/package.json` and gains a `CHANGELOG.md` entry in the same commit. When in doubt, patch.
 
 ### Facts established by measurement (do not re-derive)
 
-- A transaction envelope carries `{agent, range, seq, tv, key, sig}` plus `epoch` when sealed and `meta`/`ops` when clear. **`agent` and `range` are readable without unsealing.** Verified against real records, 2026-09-24.
-- `seq` is the **writer's Lamport clock**, not host arrival order. It is not a safe cursor across agents. Do not reach for it.
+- A transaction envelope carries `{agent, range, seq, tv, key, sig}` plus `epoch` when sealed, `meta`/`ops` when clear. **`agent`, `range` and `sig` are all readable without unsealing** — verified against real records; `sig` is an 86-character string.
+- `seq` on a transaction is the **writer's Lamport clock**, not host arrival order. Not a safe cursor across agents.
+- **A host-assigned arrival-order sequence does exist**: `nextEventSeq` (`tools/butler/src/server.ts:724`, incremented at `:731`), consumed by `GET /events?since=<seq>&epoch=`, which already refuses with `409` and a `retainedFloor` when a cursor falls below what is retained. What does **not** exist is a *durable* one — the event log is in-memory, bounded by `eventRetentionLimit` (`:408`) and epoch-scoped. So it is a correct cursor for resuming a live stream and not a foundation for a snapshot boundary.
 - `listTxnFiles` (`tools/butler/src/server.ts:58`) sorts lexicographically, and `julian.10-12.json` sorts **before** `julian.5-7.json`.
+- **There is no existing on-disk derived cache in this codebase.** `unsealTxnCached` / `unsealBaseCached` (`packages/collaboration/src/doc-dir.ts:160`) are an **in-memory** memo (`unsealMemo`), so they are not a precedent for `stateRoot`. The snapshot would be the first artifact of its kind, which is why its location is a contract line rather than a detail.
+
+### Names that already exist — use them, do not re-create them
+
+| Name | Where | Shape |
+|---|---|---|
+| `readDir` | `tools/zettel-cli/src/doc-io.ts:14` | `(dir) => { baseJson: string; txns: TxnFile[] }` |
+| `serialize` | `packages/model/src/serialize.ts:49` | `(d: Doc) => string` |
+| `replayRecord` | `tools/zettel-cli/src/read-record.ts:73` | `(baseJson, txns, subject, opts) => { doc, cls, sealedAbsent }` |
+| `epochsOf` | `packages/collaboration/src/epochs.ts` | `(cls, txns) => …` — the record's epoch fold |
+| `classifyRecord` | `packages/collaboration` | `(txns) => RecordClass` |
+| `sealForWriter` | `tools/zettel-cli/src/identity-door.ts:198` | the sealing entry point to read first |
+
+**`TxnFile` is ambiguous — two are exported.** This plan means **`packages/collaboration/src/doc-dir.ts:15`**, the one `readDir` and `replayRecord` already use. Not `tools/zettel-cli/src/relay-store.ts:12`.
+
+**Read before writing Task 3 or 4:** `packages/collaboration/src/doc-dir.ts` (base sealing and the memo), `tools/zettel-cli/src/identity-door.ts` (`sealForWriter`), `tools/zettel-cli/src/epoch-keys.ts` (`epochsOf` usage, `unsealBase`). `epochOf` and `openRecord` did **not** exist when this plan was written; Tasks 3 and 5 create them.
 
 ---
 
@@ -35,30 +52,28 @@ Copied verbatim from the spec. Every task's requirements implicitly include thes
 
 | File | Responsibility |
 |---|---|
-| `tools/butler/src/server.ts` (modify, ~104) | `handleGetTxns` — stop filtering by filename; refuse `since=` by name. |
-| `tools/butler/test/butler.test.ts` (modify, ~371) | Replace the test that pins the lexicographic contract. |
-| `packages/collaboration/src/txn-identity.ts` (create) | `txnIdentity` / `identitySetOf` — the one definition of a transaction's name. |
-| `packages/collaboration/src/txn-identity.test.ts` (create) | Its tests, including sealed envelopes. |
-| `tools/zettel-cli/src/snapshot.ts` (create) | Pure build/apply over bytes already in hand. No IO. |
-| `tools/zettel-cli/test/snapshot.test.ts` (create) | Round-trip and fallback properties. |
-| `tools/zettel-cli/src/snapshot-store.ts` (create) | Where a snapshot lives on disk, and its regime. |
-| `tools/zettel-cli/test/snapshot-store.test.ts` (create) | Location, sealing, epoch invalidation, deletion. |
+| `tools/butler/src/server.ts` (modify, ~104) | `handleGetTxns` — stop filtering by filename; refuse `since=` naming the remedy. |
+| `tools/butler/README.md` (modify, ~28, ~32, ~55) | The door's documented contract must stop advertising `since`. |
+| `tools/butler/test/butler.test.ts` (modify, ~371) | Replace the test pinning the lexicographic contract. |
+| `packages/collaboration/src/txn-identity.ts` (create) | `txnIdentity` / `identitySetOf` / `sigDigestOf` — the one definition of a transaction's name and of the absorbed set's fingerprint. |
+| `tools/zettel-cli/src/snapshot.ts` (create) | Pure build/apply over bytes in hand. No IO. |
+| `tools/zettel-cli/src/snapshot-store.ts` (create) | Where a snapshot lives, and its regime. |
+| `tools/zettel-cli/src/open-record.ts` (create) | The reader: verify, choose snapshot-plus-tail or full replay, drop on failure. |
 
 ---
 
 ### Task 1: Disarm `GET /txns?since=` (row 171)
 
-Independent of everything else. Mergeable alone. Do this first.
+Independent of everything else. Mergeable alone. Start here.
 
 **Files:**
 - Modify: `tools/butler/src/server.ts:104-107`
+- Modify: `tools/butler/README.md` (the `/txns` row, the "convenience" sentence, the coverage list)
 - Modify: `tools/butler/test/butler.test.ts:371-378`
 
-**Interfaces:**
-- Consumes: nothing.
-- Produces: nothing. `/txns` returns every transaction, always.
+**Interfaces:** consumes nothing; produces nothing. `/txns` returns every transaction, always.
 
-**Why removal rather than a correct cursor:** no caller passes `since=` today (`known.has(f.name)` at `tools/newsprint/web/main.ts:2273` is Set membership). A correct arrival-order cursor needs a sequence the host assigns, which does not exist yet. Removing the wrong one now is smaller than building the right one before anything needs it, and leaves nothing to trust by mistake. Refusing by name rather than ignoring silently is this codebase's law — silence is the expensive part.
+**Why removal rather than a correct cursor:** no caller passes `since=` today. A *durable* arrival-order cursor does not exist — `nextEventSeq` is in-memory and epoch-scoped — so there is nothing to migrate the parameter onto. Removing the wrong semantics is smaller than inventing durable ones before anything needs them. The refusal **names the remedy that does exist**, because a refusal that does not is the failure row 167 is about.
 
 - [ ] **Step 1: Re-run the audit. Do not take "no caller" as settled.**
 
@@ -67,11 +82,11 @@ grep -rIn "since=" tools packages --exclude-dir=node_modules | grep -v "\.test\.
 grep -rIn "/txns" tools packages --exclude-dir=node_modules | grep -v "\.test\."
 ```
 
-Expected: no caller passes `since=` to `/txns`. **If you find one, stop and report it** — this task changes from "disarm" to "migrate that caller first", and the plan is wrong.
+Expected: the only `since=` hits are `read --since`, `GET /events?since=`, and a changes-pane prop — none of them this route. **If you find a caller of `/txns?since=`, stop and report**: this task becomes "migrate that caller first" and the plan is wrong.
 
 - [ ] **Step 2: Replace the test that pins the bug**
 
-Delete the existing `GET /txns?since filters to lexicographically-newer files` test and write these two in its place:
+Delete `GET /txns?since filters to lexicographically-newer files` and write:
 
 ```ts
 test("GET /txns returns a file that sorts earlier but arrived later", async (t) => {
@@ -83,12 +98,14 @@ test("GET /txns returns a file that sorts earlier but arrived later", async (t) 
   assert.deepEqual(body.txns.map((t) => t.name).sort(), ["julian.10-12.json", "julian.5-7.json"]);
 });
 
-test("GET /txns?since= is refused by name, never silently ignored", async (t) => {
+test("GET /txns?since= is refused by name, and the refusal names the remedy", async (t) => {
   t.after(cleanup);
   await startWith({ "a.0-0.json": txnBytes(1) });
   const res = await fetch(`${base}/txns?since=a.0-0.json`);
   assert.equal(res.status, 400);
-  assert.match(await res.text(), /arrival order|explicit set/);
+  const text = await res.text();
+  assert.match(text, /explicit set/);
+  assert.match(text, /\/events\?since=/);
 });
 ```
 
@@ -98,53 +115,61 @@ test("GET /txns?since= is refused by name, never silently ignored", async (t) =>
 node --import tsx --test tools/butler/test/butler.test.ts
 ```
 
-Expected: the first test FAILS (the route filters `julian.10-12.json` away, returning one name); the second FAILS with status 200 instead of 400.
+Expected: the first FAILS (one name returned, `julian.10-12.json` filtered away); the second FAILS with 200 instead of 400.
 
 - [ ] **Step 4: Change the route**
 
 ```ts
 const handleGetTxns = (res: ServerResponse, docDir: string, since: string | null, opts: RecordOptions): void => {
-  // `since` USED TO FILTER BY FILENAME, and a filename is not a cursor: names are seat plus
-  // counter range, so `julian.10-12.json` sorts BEFORE `julian.5-7.json`. A caller treating that
-  // as a high-water mark silently loses every transaction that arrived later but sorts earlier --
-  // no error, just a record missing edits. Nothing in this repository passed it (the browser
-  // de-duplicates with a Set of names), so the wrong semantics are removed rather than corrected
-  // in place. A cursor here will be the host's own arrival order or an explicit set (row 171).
+  // `since` USED TO FILTER BY FILENAME, and a filename is not a cursor: names are seat plus counter
+  // range, so `julian.10-12.json` sorts BEFORE `julian.5-7.json`. A caller treating that as a
+  // high-water mark silently loses every transaction that arrived later but sorts earlier -- no
+  // error, just a record missing edits. Nothing passed it (the browser de-duplicates with a Set of
+  // names), so the wrong semantics are removed rather than corrected. Row 171.
+  //
+  // The remedy is named because a refusal that does not name one gets an invented one (row 167).
+  // `/events?since=<seq>` IS host-assigned arrival order -- in-memory and epoch-scoped, so it
+  // resumes a live stream rather than bounding a history.
   if (since !== null) {
-    return sendError(res, 400, "since= compared filenames, which is not arrival order; ask for all transactions and select by an explicit set, or wait for a host-assigned arrival-order cursor");
+    return sendError(res, 400, "since= compared filenames, which is neither causal nor arrival order; ask for all transactions and select by an explicit set of {agent, range} identities, or resume a live stream from /events?since=<seq>");
   }
   const view = readView(docDir, opts);
   sendJson(res, 200, `{"txns":${txnsArray(view.txns)}}`);
 };
 ```
 
-- [ ] **Step 5: Run the whole butler suite, not just this file**
+- [ ] **Step 5: Change the README in the same commit**
+
+Three edits. A refused parameter still advertised in prose is the silent landing in another form:
+1. The `GET /txns?since=<name>` row becomes `GET /txns` — "every txn file. A `since` parameter is refused; see row 171."
+2. Delete the sentence *"`since` ordering and the `/doc` txn order are filename-lexicographic — a convenience for clients, never a correctness dependency."* It is the sentence that made this a hazard: it invites a client to depend on the order while promising it is safe. Replace with: *"`/doc` and `/txns` are ordered by filename, which is neither causal nor arrival order. Never derive a cursor from it; select by an explicit set of `{agent, range}` identities."*
+3. In the coverage list, replace "`since` filtering" with "`since` refusal".
+
+- [ ] **Step 6: Run the whole butler suite and compare against main by NAME**
 
 ```bash
 node --import tsx --test tools/butler/test/*.test.ts
 ```
 
-Expected: both new tests PASS. Compare the failure count against `main` before believing it — run the same command on a clean `main` checkout and diff the failing test NAMES, not the counts.
+Run the identical command on a clean `main` checkout and diff the failing test **names**, not the counts. Equal counts with different names is a regression wearing a disguise.
 
-- [ ] **Step 6: Bump and changelog**
-
-`tools/zettel-cli/package.json` patch bump, and an entry whose bullet a reader can act on:
+- [ ] **Step 7: Bump and changelog**
 
 ```markdown
 - `GET /txns?since=` is refused instead of filtering by filename. It compared names as text, so a
   transaction that arrived later but sorts earlier could be skipped silently.
 ```
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add tools/butler/src/server.ts tools/butler/test/butler.test.ts tools/zettel-cli/package.json tools/zettel-cli/CHANGELOG.md
+git add tools/butler/src/server.ts tools/butler/README.md tools/butler/test/butler.test.ts tools/zettel-cli/package.json tools/zettel-cli/CHANGELOG.md
 git commit -m "fix(butler): refuse GET /txns?since=, which compared filenames as a cursor"
 ```
 
 ---
 
-### Task 2: Transaction identity
+### Task 2: Transaction identity, and the absorbed set's fingerprint
 
 **Files:**
 - Create: `packages/collaboration/src/txn-identity.ts`
@@ -152,59 +177,62 @@ git commit -m "fix(butler): refuse GET /txns?since=, which compared filenames as
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `txnIdentity(json: string): string` returning `"<agent>:<range>"`, and `identitySetOf(txns: readonly {name: string; json: string}[]): Set<string>`. Tasks 3–6 name transactions **only** through these.
+- Produces:
+  - `txnIdentity(json: string): string` → `"<agent>:<range>"`
+  - `identitySetOf(txns: readonly TxnFile[]): Set<string>`
+  - `sigDigestOf(txns: readonly TxnFile[]): string` → sha256 over each transaction's `sig`, sorted by identity, so the digest is order-independent.
+
+`sigDigestOf` exists because identity alone cannot detect disagreement (Pin 4): a file whose bytes changed but whose `{agent, range}` did not would be excluded from the tail by identity and never read. `sig` is in the clear on every envelope and covers content, so a digest over the absorbed set's signatures is determined by the bytes without unsealing anything.
 
 - [ ] **Step 1: Write the failing test**
 
 ```ts
 import { expect, test } from "vitest";
-import { txnIdentity, identitySetOf } from "./txn-identity.js";
+import { txnIdentity, identitySetOf, sigDigestOf } from "./txn-identity.js";
 
-const clear = JSON.stringify({ agent: "julian", range: "1-914", seq: 2, tv: 2, ops: [], meta: {} });
-const sealed = JSON.stringify({ agent: "claude", range: "0-87", seq: 93, tv: 2, epoch: "julian.0.json", enc: "…" });
+const clear  = JSON.stringify({ agent: "julian", range: "1-914", seq: 2, tv: 2, sig: "sig-a", ops: [], meta: {} });
+const sealed = JSON.stringify({ agent: "claude", range: "0-87", seq: 93, tv: 2, epoch: "julian.0.json", sig: "sig-b", enc: "…" });
+const f = (name: string, json: string) => ({ name, json });
 
 test("identity is agent and range, and a sealed envelope needs no unsealing", () => {
   expect(txnIdentity(clear)).toBe("julian:1-914");
   expect(txnIdentity(sealed)).toBe("claude:0-87");
 });
 
-test("identity does not depend on the filename", () => {
-  // The same transaction under a different filename is the same transaction. This is the whole
-  // reason identity exists: when segments land, one file may hold many transactions.
-  expect(txnIdentity(clear)).toBe(txnIdentity(clear));
-});
-
 test("a set of identities is order-independent", () => {
-  const a = { name: "julian.5-7.json", json: clear };
-  const b = { name: "claude.0-87.json", json: sealed };
+  const a = f("julian.5-7.json", clear), b = f("claude.0-87.json", sealed);
   expect(identitySetOf([a, b])).toEqual(identitySetOf([b, a]));
 });
 
-test("an envelope missing agent or range throws rather than inventing a name", () => {
+test("the digest is order-independent but byte-sensitive", () => {
+  const a = f("a.json", clear), b = f("b.json", sealed);
+  expect(sigDigestOf([a, b])).toBe(sigDigestOf([b, a]));
+  const tampered = f("a.json", JSON.stringify({ ...JSON.parse(clear), sig: "sig-z" }));
+  expect(sigDigestOf([tampered, b])).not.toBe(sigDigestOf([a, b]));
+});
+
+test("an envelope missing agent, range or sig throws rather than inventing a name", () => {
   expect(() => txnIdentity(JSON.stringify({ agent: "julian" }))).toThrow(/range/);
   expect(() => txnIdentity(JSON.stringify({ range: "0" }))).toThrow(/agent/);
+  expect(() => sigDigestOf([f("x", JSON.stringify({ agent: "a", range: "0" }))])).toThrow(/sig/);
 });
 ```
 
-- [ ] **Step 2: Run it and watch it fail**
+- [ ] **Step 2: Run and watch it fail** — `npx vitest run packages/collaboration/src/txn-identity.test.ts`. Expected: module not found.
 
-```bash
-npx vitest run packages/collaboration/src/txn-identity.test.ts
-```
-
-Expected: FAIL — module not found.
-
-- [ ] **Step 3: Write the minimal implementation**
+- [ ] **Step 3: Implement**
 
 ```ts
+import { createHash } from "node:crypto";
+import type { TxnFile } from "./doc-dir.js";
+
 /**
- * A transaction's NAME, independent of the file that carries it.
+ * A transaction's NAME, independent of the file carrying it.
  *
  * Filenames are not names: `julian.10-12.json` sorts before `julian.5-7.json`, so any ordering or
- * high-water comparison over them is wrong (row 171). And when segments land (row 107) one file
- * may hold many transactions, at which point filenames stop being one-to-one with transactions at
- * all. `{agent, range}` is stable across both, and both fields sit in the clear on a sealed
- * envelope, so identity never requires a key.
+ * high-water comparison over them is wrong (row 171). And when segments land (row 107) one file may
+ * hold many transactions, at which point filenames stop being one-to-one with transactions at all.
+ * `{agent, range}` is stable across both and sits in the clear on a sealed envelope.
  */
 export const txnIdentity = (json: string): string => {
   const env = JSON.parse(json) as { agent?: unknown; range?: unknown };
@@ -213,37 +241,36 @@ export const txnIdentity = (json: string): string => {
   return `${env.agent}:${env.range}`;
 };
 
-export const identitySetOf = (txns: readonly { name: string; json: string }[]): Set<string> =>
+export const identitySetOf = (txns: readonly TxnFile[]): Set<string> =>
   new Set(txns.map((t) => txnIdentity(t.json)));
+
+/**
+ * A fingerprint of a SET of transactions, determined by their bytes.
+ *
+ * Identity cannot detect disagreement: a file whose content changed while its `{agent, range}` did
+ * not would be excluded from a snapshot's tail by identity and never read. `sig` is in the clear on
+ * every envelope and covers content, so this is byte-sensitive without unsealing. Sorted by
+ * identity so the digest does not depend on directory order.
+ */
+export const sigDigestOf = (txns: readonly TxnFile[]): string => {
+  const rows = txns.map((t) => {
+    const env = JSON.parse(t.json) as { sig?: unknown };
+    if (typeof env.sig !== "string") throw new Error(`transaction ${txnIdentity(t.json)} has no sig; cannot fingerprint it`);
+    return `${txnIdentity(t.json)} ${env.sig}`;
+  }).sort();
+  return createHash("sha256").update(rows.join("")).digest("hex");
+};
 ```
 
-- [ ] **Step 4: Run it and watch it pass**
+- [ ] **Step 4: Run and watch it pass.**
 
-```bash
-npx vitest run packages/collaboration/src/txn-identity.test.ts
-```
-
-Expected: 4 passed.
-
-- [ ] **Step 5: Prove it on a real record, not fixtures**
-
-```bash
-node --import tsx -e '
-import { txnIdentity } from "./packages/collaboration/src/txn-identity.ts";
-import { readdirSync, readFileSync } from "node:fs";
-const dir = process.env.REC + "/txns";
-const ids = new Set(readdirSync(dir).filter(f => f.endsWith(".json")).map(f => txnIdentity(readFileSync(dir + "/" + f, "utf8"))));
-console.log("files:", readdirSync(dir).length, "identities:", ids.size);
-' 
-```
-
-Run with `REC` pointing at a real record. Expected: identity count equals file count today (one txn per file). **Record the two numbers in the commit message** — when segments land they will diverge, and that is the point.
+- [ ] **Step 5: Prove it on a real record.** Count files vs identities on the largest record on the machine and **put both numbers in the commit message** — they are equal today (one txn per file) and will diverge when segments land, which is the point.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add packages/collaboration/src/txn-identity.ts packages/collaboration/src/txn-identity.test.ts
-git commit -m "feat(collaboration): name a transaction by agent and range, not by filename"
+git commit -m "feat(collaboration): name a transaction by agent and range, and fingerprint a set by sig"
 ```
 
 ---
@@ -255,47 +282,57 @@ git commit -m "feat(collaboration): name a transaction by agent and range, not b
 - Test: `tools/zettel-cli/test/snapshot.test.ts`
 
 **Interfaces:**
-- Consumes: `txnIdentity` / `identitySetOf` (Task 2); `replayRecord(baseJson, txns, subject, opts)` from `tools/zettel-cli/src/read-record.ts`, which returns `{doc, cls, sealedAbsent}`.
+- Consumes: `txnIdentity`, `identitySetOf`, `sigDigestOf` (Task 2); `replayRecord` → `{doc, cls, sealedAbsent}`; `serialize`; `readDir`; `classifyRecord` + `epochsOf`.
 - Produces:
-  - `type Snapshot = { readonly version: 1; readonly baseJson: string; readonly absorbed: readonly string[]; readonly epoch: string | null }`
-  - `buildSnapshot(baseJson: string, txns: readonly TxnFile[], subject: string, opts?: ReadOpts): Snapshot`
-  - `tailOf(snapshot: Snapshot, txns: readonly TxnFile[]): TxnFile[]`
+  - `type Snapshot = { readonly version: 1; readonly baseJson: string; readonly absorbed: readonly string[]; readonly digest: string; readonly epoch: string | null }`
+  - `buildSnapshot(baseJson, txns, subject, opts?): Snapshot | null`
+  - `tailOf(snapshot, txns): TxnFile[]`
+  - `absorbedOnDisk(snapshot, txns): TxnFile[]` — the files whose identities the snapshot claims, for digest re-verification by Task 5.
 
-`baseJson` on a snapshot is the **serialized document state** at the absorbed set — the same shape a record's `base.json` has, so `replayRecord` can consume it unchanged. That is why no new replay path is needed.
+**Two refusals this type carries, both from review:**
 
-- [ ] **Step 1: Write the failing test**
+**A snapshot is never built from an incomplete replay (Pin 3).** `replayRecord` returns `sealedAbsent`. A reader lacking an epoch key would absorb the *identities* of transactions whose content it never applied; a later reader holding the key trusts the set, skips them, and gets a document missing edits — **with no disagreement to detect, because identity and digest both match**. This is the one failure the "log wins" fallback cannot catch, so it is refused at build time: non-empty `sealedAbsent` → `null`.
+
+**`epoch` comes from the record's fold, not the latest envelope (Pin 6).** Reading `epoch` off the newest transaction misses a rotation with no write after it, and the snapshot would validate under a retired epoch. Use `epochsOf(classifyRecord(txns), txns)`; `readSnapshot` must compare with the same function.
+
+- [ ] **Step 1: Write the failing tests**
 
 ```ts
 test("snapshot plus tail equals full replay", () => {
   const { baseJson, txns } = readDir(rec);
   const full = replayRecord(baseJson, txns, rec).doc;
-  const snap = buildSnapshot(baseJson, txns.slice(0, 3), rec);
-  const tail = tailOf(snap, txns);
-  const viaSnapshot = replayRecord(snap.baseJson, tail, rec).doc;
-  assert.deepEqual(serialize(viaSnapshot), serialize(full));
+  const snap = buildSnapshot(baseJson, txns.slice(0, 3), rec)!;
+  const viaSnapshot = replayRecord(snap.baseJson, tailOf(snap, txns), rec).doc;
+  assert.equal(serialize(viaSnapshot), serialize(full));
 });
 
-test("the tail is chosen by identity, not by filename order", () => {
-  // `julian.10-12` arrived after `julian.5-7` but sorts before it. A filename comparison drops it;
-  // set membership keeps it.
+test("the tail is chosen by identity, not filename order", () => {
   const txns = [file("julian.5-7.json"), file("julian.10-12.json")];
-  const snap = buildSnapshot(baseJson, [txns[0]!], rec);
+  const snap = buildSnapshot(baseJson, [txns[0]!], rec)!;
   assert.deepEqual(tailOf(snap, txns).map((t) => t.name), ["julian.10-12.json"]);
 });
 
 test("an empty absorbed set is a full replay", () => {
-  const snap = buildSnapshot(baseJson, [], rec);
+  const snap = buildSnapshot(baseJson, [], rec)!;
   assert.equal(tailOf(snap, txns).length, txns.length);
+});
+
+test("a replay that could not open every sealed transaction builds NO snapshot", () => {
+  // No key: replayRecord reports sealedAbsent, so the identities are known and the content is not.
+  // Absorbing them would be undetectable later -- identity and digest would both match.
+  assert.equal(buildSnapshot(sealedBase, sealedTxns, rec, { /* no keysRoot */ }), null);
+});
+
+test("epoch is the record's fold, not the newest envelope's field", () => {
+  // A rotation with no write after it: the newest transaction still names the OLD epoch.
+  const snap = buildSnapshot(baseJson, txnsWithRotationButNoWriteAfter, rec)!;
+  assert.equal(snap.epoch, epochsOf(classifyRecord(txnsWithRotationButNoWriteAfter), txnsWithRotationButNoWriteAfter).current);
 });
 ```
 
-- [ ] **Step 2: Run and watch it fail**
+> The last test's `.current` accessor is the one name this plan could not verify — `epochsOf`'s return shape was not read. **Read `packages/collaboration/src/epochs.ts` first and correct this line in place.** Do not guess it into the implementation.
 
-```bash
-node --import tsx --test tools/zettel-cli/test/snapshot.test.ts
-```
-
-Expected: FAIL — module not found.
+- [ ] **Step 2: Run and watch them fail.**
 
 - [ ] **Step 3: Implement**
 
@@ -304,44 +341,48 @@ export interface Snapshot {
   readonly version: 1;
   readonly baseJson: string;
   readonly absorbed: readonly string[];
+  readonly digest: string;
   readonly epoch: string | null;
 }
 
 export const buildSnapshot = (
   baseJson: string, txns: readonly TxnFile[], subject: string, opts: ReadOpts = {},
-): Snapshot => {
-  const { doc } = replayRecord(baseJson, txns, subject, opts);
+): Snapshot | null => {
+  const { doc, cls, sealedAbsent } = replayRecord(baseJson, txns, subject, opts);
+  // PIN 3. See the note above this task: absorbing an identity whose content was never applied is
+  // undetectable downstream, so it is refused here rather than cached.
+  if (sealedAbsent.length > 0) return null;
   return {
     version: 1,
     baseJson: serialize(doc),
     absorbed: [...identitySetOf(txns)].sort(),
-    epoch: epochOf(txns),
+    digest: sigDigestOf(txns),
+    epoch: currentEpochOf(cls, txns),
   };
 };
 
-/** Every transaction the snapshot did NOT absorb, in the order given. Set membership, never a
- *  name comparison -- see row 171. */
+/** Every transaction the snapshot did NOT absorb. Set membership, never a name comparison. */
 export const tailOf = (snapshot: Snapshot, txns: readonly TxnFile[]): TxnFile[] => {
   const absorbed = new Set(snapshot.absorbed);
   return txns.filter((t) => !absorbed.has(txnIdentity(t.json)));
 };
+
+/** The files on disk whose identities the snapshot claims — what Task 5 re-digests. */
+export const absorbedOnDisk = (snapshot: Snapshot, txns: readonly TxnFile[]): TxnFile[] => {
+  const absorbed = new Set(snapshot.absorbed);
+  return txns.filter((t) => absorbed.has(txnIdentity(t.json)));
+};
 ```
 
-- [ ] **Step 4: Run and watch it pass**
+- [ ] **Step 4: Run and watch them pass.**
 
-```bash
-node --import tsx --test tools/zettel-cli/test/snapshot.test.ts
-```
-
-- [ ] **Step 5: Prove the property on a real record, not a fixture**
-
-Run the round-trip test against the largest record on the machine. Expected: byte-identical documents. **If it differs, stop** — a snapshot that does not reproduce the log is the one failure this design cannot absorb.
+- [ ] **Step 5: Prove the round-trip on the largest real record.** Byte-identical documents. **If it differs, stop** — a snapshot that cannot reproduce the log is the one failure this design cannot absorb.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add tools/zettel-cli/src/snapshot.ts tools/zettel-cli/test/snapshot.test.ts
-git commit -m "feat(cli): build a snapshot and derive its tail by transaction identity"
+git commit -m "feat(cli): build a snapshot, refuse an incomplete one, derive its tail by identity"
 ```
 
 ---
@@ -353,28 +394,36 @@ git commit -m "feat(cli): build a snapshot and derive its tail by transaction id
 - Test: `tools/zettel-cli/test/snapshot-store.test.ts`
 
 **Interfaces:**
-- Consumes: `Snapshot`, `buildSnapshot`, `tailOf` (Task 3); the epoch-key primitives that seal a transaction.
-- Produces: `snapshotPathFor(recordDir: string, stateRoot: string): string`, `readSnapshot(recordDir, stateRoot, opts): Snapshot | null`, `writeSnapshot(recordDir, stateRoot, snap, regime, opts): void`, `dropSnapshot(recordDir, stateRoot): void`.
+- Consumes: `Snapshot` (Task 3); `sealForWriter` and the base-sealing path.
+- Produces: `snapshotPathFor(recordDir, stateRoot)`, `readSnapshot(recordDir, stateRoot, opts): Snapshot | null`, `writeSnapshot(recordDir, stateRoot, snap, cls, opts): void`, `dropSnapshot(recordDir, stateRoot): void`.
 
-- [ ] **Step 1: Write the failing tests — location first, because it is a property of the record format**
+**Read first, then correct this task in place if the signatures differ:** `packages/collaboration/src/doc-dir.ts` (`unsealBase`, `unsealBaseCached`), `tools/zettel-cli/src/identity-door.ts:198` (`sealForWriter`), `tools/zettel-cli/src/epoch-keys.ts`.
+
+**For a sealed record, `base.json` is itself sealed (Pin 6).** So the snapshot's `baseJson` is a **sealed base envelope under the current epoch**, produced by the *base* sealing primitive — not the transaction one. Get that right and `replayRecord` consumes a snapshot's base exactly as it consumes a record's, with no new unseal path.
+
+- [ ] **Step 1: Write the failing tests — location first; it is a property of the record format**
 
 ```ts
 test("a snapshot is never written inside the record directory", () => {
-  writeSnapshot(recordDir, stateRoot, snap, "clear");
-  // The record must still export as a plain folder that reads with no server.
+  writeSnapshot(recordDir, stateRoot, snap, clearCls);
   assert.deepEqual(listAll(recordDir).filter((f) => f.includes("snapshot")), []);
   assert.ok(snapshotPathFor(recordDir, stateRoot).startsWith(stateRoot));
 });
 
 test("a sealed record's snapshot is not readable as plaintext on disk", () => {
-  writeSnapshot(recordDir, stateRoot, snap, "sealed", { keysRoot });
+  writeSnapshot(recordDir, stateRoot, sealedSnap, sealedCls, { keysRoot });
   const bytes = readFileSync(snapshotPathFor(recordDir, stateRoot), "utf8");
   assert.ok(!bytes.includes(knownPlaintextFromTheRecord));
 });
 
 test("an epoch change invalidates the snapshot", () => {
-  writeSnapshot(recordDir, stateRoot, { ...snap, epoch: "julian.0.json" }, "sealed", { keysRoot });
-  assert.equal(readSnapshot(recordDir, stateRoot, { epoch: "julian.9.json", keysRoot }), null);
+  writeSnapshot(recordDir, stateRoot, { ...sealedSnap, epoch: oldEpoch }, sealedCls, { keysRoot });
+  assert.equal(readSnapshot(recordDir, stateRoot, { epoch: newEpoch, keysRoot }), null);
+});
+
+test("readSnapshot returns null rather than throwing on rubbish", () => {
+  writeFileSync(snapshotPathFor(recordDir, stateRoot), "{not json");
+  assert.equal(readSnapshot(recordDir, stateRoot, {}), null);
 });
 
 test("dropping a snapshot alters nothing about the record", () => {
@@ -384,18 +433,9 @@ test("dropping a snapshot alters nothing about the record", () => {
 });
 ```
 
-- [ ] **Step 2: Run and watch them fail**
-
-```bash
-node --import tsx --test tools/zettel-cli/test/snapshot-store.test.ts
-```
-
-- [ ] **Step 3: Implement, sealing under the current epoch's subkey for a sealed record**
-
-The sealing primitive is the one that seals a transaction, applied to one blob; do not write a second one. A clear record's snapshot is written as plain JSON. Reading returns `null` — never throws — when the file is absent, unparseable, or its `epoch` differs from the record's current epoch.
-
-- [ ] **Step 4: Run and watch them pass**
-
+- [ ] **Step 2: Run and watch them fail.**
+- [ ] **Step 3: Implement.** A clear record's snapshot is plain JSON. A sealed record's is sealed under the current epoch by the base primitive. `readSnapshot` returns `null` — never throws — when the file is absent, unparseable, `version !== 1`, or its `epoch` differs from what `epochsOf` reports now.
+- [ ] **Step 4: Run and watch them pass.**
 - [ ] **Step 5: Commit**
 
 ```bash
@@ -405,51 +445,125 @@ git commit -m "feat(cli): store a snapshot outside the record, under the record'
 
 ---
 
-### Task 5: The fallback suite — the whole safety story
+### Task 5: The reader (Pin 5)
 
-Every case here must be **exercised**, not assumed. This task adds no production behaviour of its own; it proves the behaviour Tasks 3 and 4 claim. It is a task rather than steps inside them because a reviewer should be able to reject the proof while accepting the mechanism.
+The previous revision called `openRecord` in every fallback test and claimed to add no production behaviour. Something has to consult the store, verify, choose, and drop on failure. This is it.
 
 **Files:**
-- Modify: `tools/zettel-cli/test/snapshot-store.test.ts`
+- Create: `tools/zettel-cli/src/open-record.ts`
+- Test: `tools/zettel-cli/test/open-record.test.ts`
 
-- [ ] **Step 1: Write all five, each asserting the same thing — the reader gets the right document**
+**Interfaces:**
+- Consumes: `readDir`; `readSnapshot`/`dropSnapshot` (Task 4); `tailOf`/`absorbedOnDisk` (Task 3); `sigDigestOf` (Task 2); `replayRecord`.
+- Produces: `openRecord(recordDir, stateRoot, opts?): { doc: Doc; usedSnapshot: boolean }`.
+
+`usedSnapshot` is returned so tests can assert **which path ran**, not merely that the answer was right. A fallback test that cannot tell the two apart passes when the snapshot is silently never used, which would hide the whole feature failing closed.
+
+- [ ] **Step 1: Write the failing test**
 
 ```ts
-const casesThatMustFallBack = {
-  absent:      () => dropSnapshot(recordDir, stateRoot),
-  corrupt:     () => writeFileSync(snapshotPathFor(recordDir, stateRoot), "{not json"),
-  staleSet:    () => writeSnapshot(recordDir, stateRoot, { ...snap, absorbed: ["nobody:0-0"] }, "clear"),
-  epochMoved:  () => writeSnapshot(recordDir, stateRoot, { ...snap, epoch: "julian.0.json" }, "sealed", { keysRoot }),
-};
+test("a good snapshot is used, and the document matches a full replay", () => {
+  writeSnapshot(recordDir, stateRoot, goodSnap, cls, opts);
+  const out = openRecord(recordDir, stateRoot, opts);
+  assert.equal(out.usedSnapshot, true);
+  assert.equal(serialize(out.doc), serialize(replayRecord(baseJson, txns, recordDir, opts).doc));
+});
 
-for (const [name, sabotage] of Object.entries(casesThatMustFallBack)) {
-  test(`${name}: the reader still produces the log's document`, () => {
-    sabotage();
-    const viaReader = openRecord(recordDir, stateRoot);
-    assert.deepEqual(serialize(viaReader), serialize(replayRecord(baseJson, txns, recordDir).doc));
-  });
-}
-
-test("disagreement: the log wins and the snapshot is deleted", () => {
-  // A transaction on disk whose identity IS in the snapshot's claimed set, but whose bytes differ.
-  // This is the one case where a cache could plausibly be treated as authoritative. It must not be.
-  writeSnapshot(recordDir, stateRoot, snap, "clear");
-  writeFileSync(join(recordDir, "txns", "julian.1-914.json"), differentBytesSameIdentity);
-  const viaReader = openRecord(recordDir, stateRoot);
-  assert.deepEqual(serialize(viaReader), serialize(replayRecord(baseJson, readDir(recordDir).txns, recordDir).doc));
+test("a digest mismatch drops the snapshot and falls back", () => {
+  writeSnapshot(recordDir, stateRoot, { ...goodSnap, digest: "0".repeat(64) }, cls, opts);
+  const out = openRecord(recordDir, stateRoot, opts);
+  assert.equal(out.usedSnapshot, false);
   assert.equal(existsSync(snapshotPathFor(recordDir, stateRoot)), false);
-  assert.deepEqual(listAll(join(recordDir, "txns")).length, txnCountBefore); // nothing removed
+  assert.equal(serialize(out.doc), serialize(replayRecord(baseJson, txns, recordDir, opts).doc));
 });
 ```
 
-- [ ] **Step 2: Run, watch each fail for its own reason, then make each pass**
+- [ ] **Step 2: Run and watch them fail.**
 
-Do not batch this. A fallback test that passes for the wrong reason is worse than none — run each case, read the failure, and confirm it fails because of the sabotage rather than a broken fixture.
+- [ ] **Step 3: Implement**
+
+```ts
+export const openRecord = (
+  recordDir: string, stateRoot: string, opts: ReadOpts = {},
+): { readonly doc: Doc; readonly usedSnapshot: boolean } => {
+  const { baseJson, txns } = readDir(recordDir);
+  const full = () => ({ doc: replayRecord(baseJson, txns, recordDir, opts).doc, usedSnapshot: false });
+
+  const snap = readSnapshot(recordDir, stateRoot, opts);
+  if (snap === null) return full();
+
+  // EVERY CLAIM THE SNAPSHOT MAKES IS CHECKED AGAINST DISK BEFORE ANY OF IT IS TRUSTED.
+  const claimed = absorbedOnDisk(snap, txns);
+  // Stale set: it names identities that are not on disk any more.
+  if (claimed.length !== snap.absorbed.length) { dropSnapshot(recordDir, stateRoot); return full(); }
+  // Disagreement: the identities match but the bytes do not. The log wins (Pin 4).
+  if (sigDigestOf(claimed) !== snap.digest) { dropSnapshot(recordDir, stateRoot); return full(); }
+
+  try {
+    return { doc: replayRecord(snap.baseJson, tailOf(snap, txns), recordDir, opts).doc, usedSnapshot: true };
+  } catch {
+    // A snapshot that cannot be replayed from is a broken cache, never a broken record.
+    dropSnapshot(recordDir, stateRoot);
+    return full();
+  }
+};
+```
+
+- [ ] **Step 4: Run and watch them pass.**
+- [ ] **Step 5: Commit**
+
+```bash
+git add tools/zettel-cli/src/open-record.ts tools/zettel-cli/test/open-record.test.ts
+git commit -m "feat(cli): open a record through a verified snapshot, falling back to the log"
+```
+
+---
+
+### Task 6: The fallback suite — the whole safety story
+
+Proves what Tasks 3–5 claim. A separate task because a reviewer should be able to reject the proof while accepting the mechanism.
+
+**Files:** modify `tools/zettel-cli/test/open-record.test.ts`
+
+- [ ] **Step 1: Write all six, each asserting BOTH the document and which path ran**
+
+```ts
+const mustFallBack = {
+  absent:      () => dropSnapshot(recordDir, stateRoot),
+  corrupt:     () => writeFileSync(snapshotPathFor(recordDir, stateRoot), "{not json"),
+  wrongVersion:() => writeFileSync(snapshotPathFor(recordDir, stateRoot), JSON.stringify({ ...goodSnap, version: 2 })),
+  staleSet:    () => writeSnapshot(recordDir, stateRoot, { ...goodSnap, absorbed: ["nobody:0-0"] }, cls, opts),
+  epochMoved:  () => writeSnapshot(recordDir, stateRoot, { ...goodSnap, epoch: retiredEpoch }, cls, opts),
+};
+
+for (const [name, sabotage] of Object.entries(mustFallBack)) {
+  test(`${name}: falls back, and still produces the log's document`, () => {
+    sabotage();
+    const out = openRecord(recordDir, stateRoot, opts);
+    assert.equal(out.usedSnapshot, false, "must NOT have trusted the snapshot");
+    assert.equal(serialize(out.doc), serialize(replayRecord(baseJson, txns, recordDir, opts).doc));
+  });
+}
+
+test("disagreement: identity matches, bytes differ, the log wins and nothing is removed", () => {
+  writeSnapshot(recordDir, stateRoot, goodSnap, cls, opts);
+  const txnCountBefore = listAll(join(recordDir, "txns")).length;
+  // Same {agent, range}, different content -- invisible to identity, caught by the sig digest.
+  writeFileSync(join(recordDir, "txns", "julian.1-914.json"), differentBytesSameIdentity);
+  const out = openRecord(recordDir, stateRoot, opts);
+  assert.equal(out.usedSnapshot, false);
+  assert.equal(existsSync(snapshotPathFor(recordDir, stateRoot)), false);
+  assert.equal(listAll(join(recordDir, "txns")).length, txnCountBefore); // nothing removed
+  assert.equal(serialize(out.doc), serialize(replayRecord(...readDirTuple(recordDir), recordDir, opts).doc));
+});
+```
+
+- [ ] **Step 2: Run each case one at a time.** Do not batch. Read every failure and confirm it fails because of the sabotage, not a broken fixture — a fallback test that passes for the wrong reason is worse than none, which is exactly how the previous revision of this plan claimed a disagreement test it had no mechanism for.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add tools/zettel-cli/test/snapshot-store.test.ts
+git add tools/zettel-cli/test/open-record.test.ts
 git commit -m "test(cli): prove every snapshot fallback, including disagreement"
 ```
 
@@ -457,12 +571,12 @@ git commit -m "test(cli): prove every snapshot fallback, including disagreement"
 
 ## Gated — do not start
 
-**Wire and browser delivery** (`GET /doc` gains the snapshot and its absorbed set; the client applies it and asks for the remainder) is **blocked on the spec's open question 1**: does the snapshot ship to the browser, or only shorten the server's own work? Shipping is the bigger win and the bigger surface, and the answer changes whether a sealed snapshot crosses a process boundary. It is deliberately absent rather than sketched.
+**Wire and browser delivery** is blocked on the spec's **open question 1**: does the snapshot ship to the browser, or only shorten the server's own work? The answer decides whether a sealed snapshot crosses a process boundary. Deliberately absent rather than sketched.
 
-**The rebuild trigger** (open question 2 — tail length, wall-clock age, or explicit only) gates the "who builds it, and when" half of Task 4. Tasks 1–5 hold with an explicit-only trigger, which is why they can proceed.
+**The rebuild trigger** (open question 2) gates the "who builds it, and when" half. Tasks 1–6 hold under explicit-only triggering, which is why they proceed.
 
 ## Self-review
 
-- **Spec coverage:** contract lines 1, 2, 3, 4, 6, 7 → Tasks 2–5. Line 5 (regime) → Task 4. The cursor rule → Task 1. The wire → gated above, by the spec's own open question. No requirement is silently unimplemented.
-- **Type consistency:** `txnIdentity` / `identitySetOf` (Task 2) are the only namers used in Tasks 3–5; `Snapshot` keeps one shape throughout; `tailOf` takes the snapshot first in every use.
-- **Known soft spots:** Task 4 steps 3 names the sealing primitive without quoting its signature, because the epoch-key API was not read while writing this plan. **Its implementer must read `epoch-keys.ts` before writing that step and correct this plan in place if the signature differs.** Flagged rather than invented.
+- **Spec coverage:** contract lines 1–4, 6, 7 → Tasks 2, 3, 5, 6. Line 5 (regime) → Task 4. Cursor rule → Task 1. Wire → gated by the spec's own open question.
+- **Type consistency:** `Snapshot` carries `{version, baseJson, absorbed, digest, epoch}` in every task that touches it; `tailOf`/`absorbedOnDisk` take the snapshot first everywhere; `TxnFile` means `doc-dir.ts:15` throughout.
+- **Known soft spots, named rather than invented:** `epochsOf`'s return shape (Task 3 step 1 marks the one line to correct), and the base-sealing signature (Task 4's read-first list). Both instruct the implementer to read the source and fix this plan in place.
