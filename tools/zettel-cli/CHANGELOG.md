@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.173.1 — 2026-09-23
+
+- `zettel_wait` now says what an empty answer means: an idle bound always answers
+  `{event: null, cursor}`, so an empty body is a dropped call and the same cursor should be
+  retried. The behaviour is unchanged; it was only undocumented.
+
 ## 0.173.0 — 2026-09-24
 
 - `GET /txns?since=<name>` is refused with a 400 instead of filtering. It compared filenames as

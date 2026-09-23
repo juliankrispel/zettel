@@ -561,7 +561,9 @@ export const zettelTools = (
       "Wait up to 45 seconds for an unanswered mention of your introduced, granted agent seat. " +
       "Use the record name from zettel_list_records, including app-held records; no local path or export is needed. " +
       "Returns {event, cursor}, plus your granted notebook on the first call (without since); read it before working. Event names the thread, passage and exact last turn, or null at the bound. " +
-      "Pass the returned cursor as since on the next call; retry the SAME cursor if a call disconnects. " +
+      "Pass the returned cursor as since on the next call. AN ANSWER THAT ARRIVES EMPTY IS A "
+      + "DROPPED CALL, NOT AN IDLE ONE: an idle bound always answers {event: null, cursor}, so an "
+      + "empty body means the connection went, and the SAME cursor should be retried. " +
       "Omit since to recover all still-outstanding mentions, including after a restart. " +
       "Listening is presence and takes precedence over a hired runner. Delivery acknowledges nothing: " +
       "read the thread, answer with zettel_reply (handle=event.thread, plus replyTo when supplied), " +
