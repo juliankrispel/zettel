@@ -175,7 +175,17 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       const base = marks.attrsAt(off);
       const cls = classAt(off);
       const a = cls === undefined ? base : { ...base, class: cls };
-      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });
+      // A DIFF READING flags the characters a named write minted. PER CHARACTER, because
+      // `apply()` coalesces adjacent runs: one TextRun's characters can belong to two batches,
+      // so a per-run test would be right on an op-built document and wrong on the same record
+      // after a serialize/load round trip. `mergeInline` folds the equal-attrs neighbours back
+      // into one node afterwards, so this costs nothing and the split lands exactly where the
+      // write stopped.
+      const flagged = opts?.changes !== undefined
+        && inSet({ agent: r.startId.agent, counter: r.startId.counter + i })
+        ? { ...a, inserted: true, insertedBy: r.startId.agent }
+        : a;
+      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: flagged } });
     }
   }
   return { items };

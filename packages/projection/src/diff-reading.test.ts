@@ -66,3 +66,33 @@ test("shown removals consume no live offset", () => {
   expect(nodes.filter((n) => n.attrs["deleted"] !== true).map((n) => n.text).join("")).toBe("one");
   expect(inline(project(d)).map((n) => n.text).join("")).toBe("one");
 });
+
+// PER-CHARACTER, not per-run: `apply()` coalesces adjacent runs, so one run's characters can come
+// from two different batches. Testing per-run would pass on a fixture built op-by-op and fail on
+// the same record after a serialize/load round trip.
+test("live text minted by a named write is flagged, character-exactly", () => {
+  const d = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("alex", 12), "new"),   // counters 12,13,14 -- inside
+    text(pid("alex", 40), "old"),   // counters 40,41,42 -- outside
+  );
+  const nodes = inline(diffReading(d, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+
+  expect(nodes.map((n) => n.text)).toEqual(["new", "old"]);
+  expect(nodes[0]!.attrs).toEqual({ inserted: true, insertedBy: "alex" });
+  expect(nodes[1]!.attrs).toEqual({});
+});
+
+test("a run straddling the boundary splits at the character the write stopped at", () => {
+  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 18), "abcd")); // 18,19 in; 20,21 out
+  const nodes = inline(diffReading(d, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+
+  expect(nodes.map((n) => n.text)).toEqual(["ab", "cd"]);
+  expect(nodes[0]!.attrs).toEqual({ inserted: true, insertedBy: "alex" });
+  expect(nodes[1]!.attrs).toEqual({});
+});
+
+test("an empty change set flags nothing, byte-identically to the live projection", () => {
+  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 12), "new"));
+  expect(JSON.stringify(diffReading(d, { writes: [] }))).toBe(JSON.stringify(project(d)));
+});
