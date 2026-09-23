@@ -124,8 +124,14 @@ divergence first, in its own slice, with that note as the starting point.
 range}` — so the change set is one `map` away. The flag takes txn identities, repeatable:
 
 ```
-zettel read <dir> --changes alex.12-19 --changes nik.4
+zettel read <dir> --changes alex.12-19,nik.4
 ```
+
+**Comma-separated, not repeated** (settled in implementation, 2026-09-23). This CLI's parser holds
+one value per option — `options[name] = v`, args.ts — so a second `--changes` would silently
+replace the first, and the reader would get a narrower answer than they asked for under a
+successful exit. That is the exact failure the parser's own "loud, not ignored" rule exists to
+prevent. One value, several names inside it.
 
 **It is not `--since`.** `since` in this codebase already means *cursor* — "what moved after
 this point" — on `zettel_wait`, which takes an opaque base64url one
@@ -146,16 +152,53 @@ later. The CLI `read` stays (row 162 kept it) — it simply is not the only door
 The shape, per block, alongside its existing reading:
 
 ```ts
-readonly changes?: readonly (
-  | { readonly kind: "inserted"; readonly from: number; readonly to: number; readonly seat: string }
-  | { readonly kind: "deleted";  readonly at: number;   readonly text: string; readonly seat: string }
-)[];
+readonly changes?: readonly {
+  readonly old: string;             // the words as they stood before these writes
+  readonly now: string;             // the words as they stand now
+  readonly from: number;            // the region's extent in the LIVE reading
+  readonly to: number;              // `from === to` for a pure removal: a point
+  readonly seats: readonly string[];
+}[];
 ```
 
-An insertion is a **range** in the block's live reading. A removal is a **point plus its
-words**, because a tombstone consumes no live offset — there is no range in the live reading
-to name. Forcing removals into `{from, to}` would invent positions the model does not have,
-and every consumer would have to un-invent them.
+One shape, holding both of the cases the design separates. An addition has a **range** in the
+live reading. A pure removal has **`from === to`** — a point, because a tombstone consumes no
+live offset and there is no range in the live reading to name. Forcing a removal into a
+`{from, to}` that covers the text which happens to follow it would invent positions the model
+does not have, and name text nobody touched.
+
+The field is **absent**, not empty, on a block those writes never touched: an empty array on
+every untouched block would make "nothing happened here" and "you did not ask about this" the
+same JSON.
+
+### Word granularity, over a character-granularity record
+
+Found by running the built flag against a real record, 2026-09-23 — not by reading the code.
+
+`revise` diffs at the **character**, so a real edit reuses whatever letters the two versions
+happen to share. Rendered faithfully, node by node, a genuine `revise` of "the quick brown fox"
+into "the slow grey badger" reads:
+
+```
+The {+slow grey+}[-quick-] b{+adge+}r[-own fox-] jumps over the lazy dog
+```
+
+True, and unreadable — and the same shredding that sank the change-awareness bubble's
+previous-wording quote through four attempts. A diff **reading** is character-exact, because
+that is what the record holds; its **presentation** groups into words:
+
+```
+The [-quick-]{+slow grey+} [-brown fox-]{+badger+} jumps over the lazy dog
+```
+
+The rule: **split the character stream at LIVE whitespace**, and render any region holding a
+change as its old text and its new text, whole. Whitespace inside inserted or deleted text
+splits nothing — a phrase someone added is one addition, however many words it spans.
+
+This lives in `packages/projection` (`diffPieces`), not in the CLI's renderer, because the MCP
+door and later the browser must group identically. Two renderers coalescing by eye would drift
+the first time one met an edit the other had not seen — which is line 5 of the contract, in its
+sharpest form. `wdiff` is a *word* diff; this is what earns the name.
 
 ### Two diff syntaxes, one rule
 
@@ -202,8 +245,12 @@ Gates, each red before its implementation:
 6. **Cost.** Interval probes per reading stay O(runs · log writes); the count is asserted,
    not timed.
 7. **CLI.** `read --changes` on a fixture record prints `[-…-]`/`{+…+}` in the right places,
-   and `--json` carries the same spans, removals as `{at, text}` and insertions as
-   `{from, to}`.
+   and `--json` carries the same regions, a removal collapsing to `from === to`.
+7b. **Words, not letters.** A character-level edit reads as the words it changed; proved by
+   mutation (removing the live-whitespace rule fails this and only this).
+7c. **Addressing is unchanged.** A diffed reading answers `recordRangeIn` identically to the
+   live reading at every offset — the coordinates a `revise --old` writes against cannot move
+   because a removal was shown.
 8. **Two syntaxes stay apart.** A record with both a pending suggestion and a change set
    prints the suggestion as CriticMarkup and the landed change as wdiff, in one reading,
    neither leaking into the other's delimiters.
