@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.169.0 — 2026-09-22
+## 0.170.0 — 2026-09-23
 
 - The shelf now shows what moved while you were elsewhere: a ring on a record this device has
   never opened, and the initial of whoever changed one, with how long ago. Hover a row, or reach
@@ -22,6 +22,16 @@ now does what its help already said — visible bug fixes included. When in doub
 - Staff has left the sidebar's foot. Open it with the quick find (⌘P) or `#staff`.
 - `/.shelf/state` now reports each record's recent text and title transactions, so a client can
   work out what it has not seen. Replies are not counted there; they are already unread replies.
+
+## 0.169.0 — 2026-09-23
+
+- `zettel read <dir> --changes julian.695-705` shows what those writes did: text they removed is
+  shown in place as `[-gone-]`, text they added as `{+new+}`. Name several writes at once by
+  separating them with commas.
+- Changes read by the word, so an edit that replaced "brown fox" with "badger" reads as those two
+  words rather than as the letters they happen to share.
+- Pending suggestions keep CriticMarkup (`{--…--}` / `{++…++}`), so a proposal awaiting a decision
+  never looks like an edit that has already landed.
 
 ## 0.168.0 — 2026-09-21
 

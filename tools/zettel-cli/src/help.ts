@@ -62,7 +62,7 @@ export interface VerbHelp {
 // RESUME-TOKEN above: no live process is needed to mint it, so the gate takes a real one straight
 // off its own fixture (`read <dir> --handles --json`'s `reading` field) and `--reading`/`--batch`
 // get a genuinely executable Example instead of the gap a prior review named and left open.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR", "WRITE-NAME"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -188,7 +188,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "alt text; identical bytes are stored once.",
   },
   read: {
-    usage: "zettel read <dir> [--markdown] [--handles] [--json] [--authors] [--comments] [--show-deleted] [--block <handle>] [--context N] [--thread <handle>] [--since <seq>]",
+    usage: "zettel read <dir> [--markdown] [--handles] [--json] [--authors] [--comments] [--show-deleted] [--block <handle>] [--context N] [--thread <handle>] [--since <seq>] [--changes <seat.range,…>]",
     example: "zettel read thesis.zettel --handles",
     additionalExamples: [
       "zettel read thesis.zettel --handles --json",
@@ -196,6 +196,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "zettel read thesis.zettel --block BLOCK-HANDLE --marks",
       "zettel read thesis.zettel --thread THREAD-HANDLE",
       "zettel read thesis.zettel --since 0",
+      "zettel read thesis.zettel --changes WRITE-NAME",
     ],
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
@@ -207,6 +208,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "--comments adds the threads; --comments --json emits one structured thread per line, including reply blocks.\n" +
       "--authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
+      "--changes reads what named writes DID: text they removed is shown in place\n" +
+      "as [-gone-], text they added as {+new+}, grouped into words. Name writes the\n" +
+      "way the record names them -- its txn filenames, <seat>.<counter-range> --\n" +
+      "separated by commas: --changes julian.695-705,cc/perf.7-9\n" +
+      "CriticMarkup is proposed, wdiff is happened: {--…--}/{++…++} is a suggestion\n" +
+      "awaiting a decision, [-…-]/{+…+} is an edit that already landed.\n" +
+      "--changes is not --since: --since reads a watermark (what moved after a seq),\n" +
+      "--changes reads named writes (what those writes did).\n" +
       "Threads print stored-placed first (document order), then unplaced\n" +
       "threads by anchor; list position is not document order in a mixed\n" +
       "record.\n" +
@@ -817,6 +826,12 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           is dead the moment that butler restarts — it is accepted, then silently
           resolves to a cold start. The live one is printed by 'watch --next --json'
           under 'resume'; paste that, never a token from a transcript.
+          WRITE-NAME names one WRITE of a record — a seat and the counter range it
+          spent, spelled exactly as the record's own transaction files are named
+          (julian.695-705, cc/perf.7-9). 'read <dir> --changes WRITE-NAME' shows what
+          those writes did: text they removed in place as [-gone-], text they added as
+          {+new+}. A name the record does not carry is refused, because a write that
+          does not exist and a write that changed nothing would otherwise read alike.
           ROOT-DIR is a folder your documents live in — 'zettel roots add ~/notes'
           takes a real path, and adding one can lengthen a name that used to be
           short, because a name is only as long as it must be to be unambiguous.

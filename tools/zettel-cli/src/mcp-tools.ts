@@ -1,5 +1,6 @@
 import { editBlocks, wrapBlocks } from "./mcp-edits.ts";
 import { bodyBlocksSchema, replyBlocksSchema, bodyBlocks, replyBlocks, structuredBody, structuredThreads, spanSchema } from "./mcp-blocks.ts";
+import { changeSetFromNames } from "./change-set-args.ts";
 import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
 import { recordCopies } from "./shelf-names.ts";
@@ -721,6 +722,14 @@ export const zettelTools = (
         record: { type: "string" },
         format: { type: "string", enum: ["json", "text"], description: "Use json for structured editing; text is the legacy presentation." },
         view: { type: "string", enum: ["body", "comments", "handles"], description: "default: body" },
+        changes: {
+          type: "array", items: { type: "string" },
+          description:
+            "Read what these writes DID, each named <seat>.<counter-range> exactly as the record's " +
+            "txn files are named. Text they removed is shown in place, text they added is flagged, " +
+            "grouped into words. Pending suggestions stay in CriticMarkup ({--…--}/{++…++}); changes " +
+            "that already landed read as wdiff ([-…-]/{+…+}).",
+        },
       },
       required: ["record"],
     },
@@ -731,10 +740,18 @@ export const zettelTools = (
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
       const { doc, cls, txns, baseJson, sealedAbsent } = readRecord(dir, { keysRoot: identity?.keysRoot });
+      // `changes` NAMES WRITES; it is not a cursor. `zettel_wait`'s `since` is the cursor in this
+      // family, and row 170's `since` on this tool is another -- keeping the two words apart is
+      // what stops "what moved after this point" and "what did these writes do" sharing a name.
+      const asked = args["changes"];
+      if (asked !== undefined && (!Array.isArray(asked) || asked.some((n) => typeof n !== "string"))) {
+        throw new Error("changes must be an array of strings, each <seat>.<counter-range>");
+      }
+      const changeSet = asked === undefined ? undefined : changeSetFromNames(asked as string[], txns);
       if (args.format !== undefined && args.format !== "json" && args.format !== "text") throw new Error("format must be json or text");
       if (args.format === "json") return JSON.stringify({
         reading: currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token,
-        ...(view === "comments" ? {} : { blocks: structuredBody(doc) }),
+        ...(view === "comments" ? {} : { blocks: structuredBody(doc, changeSet) }),
         ...(view === "handles" ? {} : { threads: structuredThreads(doc) }),
         ...(sealedAbsent.length ? { sealedAbsent } : {}),
       }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
@@ -750,7 +767,7 @@ export const zettelTools = (
       lines.push(...sealedAbsent.map((a) => `${a.name}: ${sealedToOthers(a.epoch)}`));
       const reading = (body: string): string => [...lines, body].join("\n");
       if (view === "comments") return reading(renderThreads(readThreads(doc)));
-      const body = renderBody(bodyReadings(doc), { handles: true, authors: true });
+      const body = renderBody(bodyReadings(doc, changeSet), { handles: true, authors: true });
       if (view === "handles") return reading(body);
       const threads = readThreads(doc);
       return reading(threads.length === 0 ? body : `${body}\n\n${renderThreads(threads)}`);
