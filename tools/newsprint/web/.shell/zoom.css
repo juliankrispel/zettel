@@ -2484,10 +2484,10 @@ body:has(#zoom-line:not([hidden])) .zoom-review-navigation { visibility: hidden;
    settles back to soft. It replaces `data-review-past`, which could only dress the run ABOVE the
    divider -- so a turn read out of order looked unread where it stood. The divider still says
    where you stopped; this says what you have read.
-   The whole turn is the control that marks itself read, so an unread one takes a pointer. */
+   Clicking the reading region marks it read; its own buttons keep their action cursors. */
 .zoom-turn[data-read="false"] .zoom-turn-body { color: var(--ink); }
 .zoom-turn[data-read="true"] .zoom-turn-body { color: var(--ink-soft); }
-.zoom-turn[data-read="false"] { cursor: pointer; }
+.zoom-turn[data-read="false"] { cursor: default; }
 .zoom-turn[data-read="false"]:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .zoom-review-boundary { display: flex; align-items: center; gap: 14px; margin: 24px 0; color: var(--ink-soft); font: 12px/20px var(--font-talk); }
 .zoom-review-boundary::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }

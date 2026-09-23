@@ -636,8 +636,9 @@ for (const branch of [false, true]) test(`walk 6: mounted level ${branch ? 3 : 2
   const continuation = turns.find(t => t.textContent?.includes("Same run."))!;
   expect(today.previousElementSibling?.textContent).toBe("Thursday 10 September");
   expect(today.querySelector(".zoom-turn-time")?.textContent).toBe("09:07");
-  expect(continuation.querySelector(".zoom-turn-time")).toBeNull();
-  expect(continuation.title).not.toBe("");
+  expect(continuation.querySelector(".zoom-turn-time")?.textContent).toBe("09:08");
+  expect(continuation.hasAttribute("title")).toBe(false);
+  expect(continuation.getAttribute("aria-label")).toBe("Reply by julian");
   if (branch) expect(host.querySelector(".zoom-branch-rule")?.textContent).toMatch(/^3 replies · /);
   else expect(host.querySelector(".zoom-branch-rule")).toBeNull();
 });
