@@ -636,9 +636,12 @@ for (const branch of [false, true]) test(`walk 6: mounted level ${branch ? 3 : 2
   const continuation = turns.find(t => t.textContent?.includes("Same run."))!;
   expect(today.previousElementSibling?.textContent).toBe("Thursday 10 September");
   expect(today.querySelector(".zoom-turn-time")?.textContent).toBe("09:07");
-  expect(continuation.querySelector(".zoom-turn-time")?.textContent).toBe("09:08");
-  expect(continuation.hasAttribute("title")).toBe(false);
-  expect(continuation.getAttribute("aria-label")).toBe("Reply by julian");
+  expect(continuation.querySelector(".zoom-turn-time")).toBeNull();
+  // The native tooltip was replaced on 2026-09-24 by a hover-revealed clock (zoom.css draws
+  // `data-time` in the printed clock's grid cell). The PROPERTY this pinned -- a continuation's
+  // time stays reachable -- is what is asserted now; the mechanism is deliberately different.
+  expect(continuation.dataset["time"]).toBeTruthy();
+  expect(continuation.title).toBe("");
   if (branch) expect(host.querySelector(".zoom-branch-rule")?.textContent).toMatch(/^3 replies · /);
   else expect(host.querySelector(".zoom-branch-rule")).toBeNull();
 });

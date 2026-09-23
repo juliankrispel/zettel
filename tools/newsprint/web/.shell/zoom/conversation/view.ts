@@ -130,6 +130,11 @@ const buildTurn = (
   // which is the only surviving record of what the reader already had on screen.
   article.dataset["handle"] = reply.handle;
   article.setAttribute("aria-label", `Reply by ${displayFormOf(reply.author)}`);
+  // A continuation prints no clock (§5 run rule, below), and this used to be the article's native
+  // `title` -- the one way a reader could still find out when it was said. The tooltip is gone
+  // (2026-09-24), so the time moves here and zoom.css reveals it on hover in the same grid cell
+  // the printed clock uses. Set on every turn: the CSS only draws it when no clock was printed.
+  article.dataset["time"] = shortTime(turn.time);
 
   article.append(buildDisc(doc, reply.author, self));
 
@@ -178,13 +183,34 @@ const buildTurn = (
   }
   article.append(body);
 
-  // Every reply keeps its time visible: continuations formerly exposed it only through the
-  // article's native tooltip. Branch heads still spell out the date supplied by `timeText`.
-  const time = doc.createElement("span");
-  time.className = "zoom-turn-time";
-  time.textContent = timeText ?? (clockTime(turn.time) || shortTime(turn.time));
-  time.title = shortTime(turn.time);
-  article.append(time);
+  // Spec §5: "A second turn in a run prints no time -- it is the turn's second level." The name
+  // rule above prints on every turn regardless (2026-09-08 amendment); the run boundary still
+  // governs the clock, which is why this is gated on `startsRun` and the name element above is
+  // not.
+  //
+  // `|| dayLabel !== undefined` is a RULING (2026-09-08), not a reading: §5 states the run rule
+  // and the day rule as separate bullets and never says which wins when one turn is both -- a
+  // speaker's run carrying over midnight. Suppression is a redundancy saving, justified because a
+  // continuation sits directly beneath its predecessor. A day rule destroys that redundancy: it
+  // announces that time has passed, and a turn printed under "Monday 7 September" with no clock is
+  // the one place on this page a reader most needs one. So the day boundary wins. Reverting this
+  // is one clause if Julian rules otherwise.
+  //
+  // `timeText` is the HEAD's override (board 22W-0: its date spelled out, because a branch may
+  // span days), and it also forces the element to exist -- a head prints when it was said whether
+  // or not it happens to start a run.
+  //
+  // RULED AGAIN 2026-09-24. The hover-affordance work deleted this gate, to recover the time that
+  // a continuation used to expose only through the article's native tooltip. Julian saw the result
+  // -- a run of three replies stamped 16:42, 16:42, 16:42 -- and ruled the run rule stands. The
+  // run start two lines up already carries the clock; repeating it is the redundancy §5 removes.
+  if (timeText !== undefined || turn.startsRun || turn.dayLabel !== undefined) {
+    const time = doc.createElement("span");
+    time.className = "zoom-turn-time";
+    time.textContent = timeText ?? clockTime(turn.time);
+    time.title = shortTime(turn.time);
+    article.append(time);
+  }
 
   // One door per turn: its branch summary, or Reply disclosed on hover/focus.
   const suggestions = model.suggestions?.get(reply.handle) ?? [];

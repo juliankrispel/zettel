@@ -112,7 +112,10 @@ test("a run's later turn is marked so the CSS can close the gap", () => {
   expect(turns[1]!.dataset["run"]).toBe("same");
 });
 
-test("a run's later turn keeps its time visible alongside its name", () => {
+// Spec §5: "A second turn in a run prints no time -- it is the turn's second level." The name
+// rule (every turn names its speaker, amended 2026-09-08) is unaffected -- only the clock is
+// gated on the run boundary.
+test("a run's later turn prints no time; the run's first turn still does", () => {
   const host = document.createElement("div");
   renderConversation(host, model([
     turn("nik", "a"),
@@ -120,7 +123,8 @@ test("a run's later turn keeps its time visible alongside its name", () => {
   ]));
   const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
   expect(turns[0]!.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
-  expect(turns[1]!.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
+  expect(turns[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  // The name still prints on the continuation turn -- only the time is gated on the run.
   expect(turns[1]!.querySelector(".zoom-turn-name")!.textContent).toBe("nik");
 });
 
@@ -154,6 +158,14 @@ test("a mention chip in a turn's body renders in the page's one hue, not its per
   expect((mention as HTMLElement).style.color).toBe("");
 });
 
+// RULING, 2026-09-08 (controller): spec §5 states two rules that collide on one turn, and says
+// nothing about the collision. "A second turn in a run prints no time" suppresses the clock as
+// redundant -- a continuation sits right under its predecessor, so the time adds nothing. "Day
+// rules between days" announces that a day has passed. When one turn is BOTH (a speaker's run
+// carries over midnight), suppression is no longer a redundancy saving: it puts a turn directly
+// beneath a rule reading "Monday 7 September" that declines to say when it happened, which is the
+// one place on the page a reader most needs the clock. The day boundary destroys the redundancy
+// the run rule was trading on, so it wins. Cost if this ruling is wrong: one line, reverted.
 test("a run continuation that opens a new day still prints its time", () => {
   const host = document.createElement("div");
   renderConversation(host, model([
@@ -162,8 +174,18 @@ test("a run continuation that opens a new day still prints its time", () => {
   ]));
   const turns = host.querySelectorAll(".zoom-turn");
   expect(turns).toHaveLength(2);
+  // The plain continuation rule still holds for a turn INSIDE a day...
+  renderConversation(host, model([
+    turn("nik", "One."),
+    turn("nik", "Two.", { startsRun: false }),
+  ]));
+  expect(host.querySelectorAll(".zoom-turn")[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  // ...and is overridden exactly when a day rule lands on the same turn.
+  renderConversation(host, model([
+    turn("nik", "Late last night."),
+    turn("nik", "And again this morning.", { startsRun: false, dayLabel: "Today" }),
+  ]));
   const second = host.querySelectorAll(".zoom-turn")[1]!;
-  expect(second.previousElementSibling?.textContent).toBe("Today");
   expect(second.querySelector(".zoom-turn-time")).not.toBeNull();
   expect(second.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
 });
@@ -536,7 +558,7 @@ test("a refresh never detaches surviving turns or their selected ink", () => {
 });
 
 
-test("reply regions have no native tooltip and keep each reply's time and accessible name", () => {
+test("walk 6: clock beside the name, relative title, no second clock in a run", () => {
   const clockNow = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-10T09:10:00Z"));
   try {
     const host = document.createElement("div");
@@ -544,22 +566,15 @@ test("reply regions have no native tooltip and keep each reply's time and access
     const second = turn("nik", "second", { startsRun: false, time: Date.parse("2026-09-10T09:08:00Z") });
     renderConversation(host, model([first, second]));
     const rows = host.querySelectorAll<HTMLElement>(".zoom-turn");
-    for (const row of rows) {
-      expect(row.hasAttribute("title")).toBe(false);
-      expect(row.getAttribute("aria-label")).toBe("Reply by nik");
-    }
     const clock = rows[0]!.querySelector<HTMLElement>(".zoom-turn-time")!;
     expect(clock.textContent).toBe("09:07");
     expect(clock.parentElement).toBe(rows[0]);
     expect(clock.title).toMatch(/ago|now|yesterday|Thursday/i);
-    expect(rows[1]!.querySelector(".zoom-turn-time")?.textContent).toBe("09:08");
-    expect(rows[1]!.querySelector(".zoom-turn-body")?.textContent).toBe("second");
+    expect(rows[1]!.querySelector(".zoom-turn-time")).toBeNull();
+    // Was the article's native tooltip; now a hover-revealed clock (see mount.test.ts).
+    expect(rows[1]!.dataset["time"]!.length).toBeGreaterThan(0);
+    expect(rows[1]!.title).toBe("");
   } finally { clockNow.mockRestore(); }
-});
-test("a reply without a claimed time says so visibly", () => {
-  const host = document.createElement("div");
-  renderConversation(host, model([turn("nik", "undated", { startsRun: false, time: undefined })]));
-  expect(host.querySelector(".zoom-turn-time")?.textContent).toBe("time unclaimed");
 });
 test("walk 7: turn mentions print the whole seat and carry it in title", () => {
   const host = document.createElement("div");

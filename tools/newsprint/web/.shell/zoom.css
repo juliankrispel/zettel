@@ -940,6 +940,27 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   white-space: nowrap;
 }
 
+/* THE CONTINUATION'S CLOCK, ON DEMAND. A second turn in a run prints no time (§5), and until
+   2026-09-24 the only way to recover it was the article's native `title` tooltip -- slow, unstyled,
+   and the thing Julian asked to be rid of. Removing it without a replacement would have made a
+   continuation's time simply unreachable, so it is drawn here instead: same grid cell as the
+   printed clock, so revealing it moves nothing, and only ever on a turn that printed none. */
+.zoom-turn:not(:has(.zoom-turn-time))::after {
+  content: attr(data-time);
+  grid-column: 3;
+  grid-row: 1;
+  align-self: baseline;
+  justify-self: start;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--settle) var(--ease);
+  pointer-events: none;
+}
+.zoom-turn:not(:has(.zoom-turn-time)):hover::after,
+.zoom-turn:not(:has(.zoom-turn-time)):focus-within::after { opacity: 1; }
+
 /*
  * "N replies ›" -- the reply summary, and a DOOR down to Level 3 (spec §5's "words after a turn,
  * one line, 11px … then doors ('3 replies ›' as the reply summary)"; spec §3 puts the count in

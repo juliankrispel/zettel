@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.5 — 2026-09-24
+
+- Hovering a reply no longer pops a grey system tooltip, and an unread reply no longer shows the
+  link cursor. A reply that prints no time of its own shows one when you hover it.
+
 ## 0.169.4 — 2026-09-24
 
 - Typing in a list item that has nested items under it no longer redraws the item's own content
