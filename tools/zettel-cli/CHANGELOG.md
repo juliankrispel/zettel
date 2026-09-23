@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.171.0 — 2026-09-23
+
+- `zettel_read` now leaves resolved conversations out. Pass `threads:"all"` to get them back. On a
+  busy board that is most of what a read was carrying: 54 of 90 threads resolved, 639 KB of 947 KB.
+- A `since` read is unaffected: a thread that resolved after your cursor is still reported, because
+  something closing is news.
+
 ## 0.170.0 — 2026-09-23
 
 - `zettel_read` takes `since`: pass the `reading` token from your last read and get back only the
