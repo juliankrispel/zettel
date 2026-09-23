@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.6 — 2026-09-24
+
+- The @-mention list now opens wherever the reply box sits, not only near the top of a
+  conversation. It stays inside the pane, scrolls to the option you arrow to, and re-fits itself
+  when the window changes size.
+
 ## 0.169.5 — 2026-09-24
 
 - Hovering a reply no longer pops a grey system tooltip, and an unread reply no longer shows the
