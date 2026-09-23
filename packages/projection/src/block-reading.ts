@@ -2,13 +2,17 @@ import {
   anchorAt, arrayStore, resolveAnchor, serializePositionId, scopedReading, retiredSet, isLiveClaim,
   blockContent, type Doc, type PositionId,
 } from "@zettel/model";
-import { segment, mergeInline } from "./segment.js";
+import { segment, mergeInline, type ProjectOpts } from "./segment.js";
 import type { BlockNode } from "./tree.js";
 
 // A block fold uses the same segmentation as a whole projection. Only its input is narrowed:
 // stable claims are selected once per structural/mark version, then clipped into this block's
 // live coordinate space. No incrementally maintained mark index or second rendering rule lives here.
-export const readBlockProjection = (doc: Doc, id: PositionId): { block: BlockNode; width: number } | null => {
+// `opts` reaches `segment` unchanged, so a DIFF READING of one block is the same reading the
+// whole-document path gives: `blockContent` already carries this block's tombstones in its runs
+// (model/src/block-reading.ts pushes a deleted run before skipping it), and a tombstone advances
+// no live offset, so `width` and every offset below are unchanged by showing one.
+export const readBlockProjection = (doc: Doc, id: PositionId, opts?: ProjectOpts): { block: BlockNode; width: number } | null => {
   const offset = doc.store.offsetOf(id);
   if (offset === null || doc.store.isDeleted(id)) return null;
   const content = blockContent(doc, id);
@@ -36,7 +40,7 @@ export const readBlockProjection = (doc: Doc, id: PositionId): { block: BlockNod
     start: anchorAt(local, clip(resolveAnchor(doc, op.start)), "before"),
     end: anchorAt(local, clip(resolveAnchor(doc, op.end)), "before"),
   })) };
-  const items = segment(marked).items;
+  const items = segment(marked, undefined, opts).items;
   const marker = items[0];
   if (marker?.kind !== "marker") return null;
   const { parent: _parent, ...props } = marker.block;

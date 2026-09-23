@@ -229,11 +229,25 @@ const freshReply = (label: string): string => {
 // An example carries exactly two kinds of token the gate must replace: the record's name, whose
 // spelling is fixed by a gate in help.test.ts, and a handle placeholder from EXAMPLE_PLACEHOLDERS.
 // Everything else is executed byte-for-byte as a reader would paste it.
+// The record's first write, named the way the record names it: `<seat>.<counter-range>`, with the
+// `.json` dropped and any seat namespace kept as a directory prefix.
+const firstWriteIn = (dir: string): string => {
+  const root = join(dir, "txns");
+  const names = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(".json"))
+    .map((e) => join(e.parentPath, e.name).slice(root.length + 1).replace(/\.json$/, ""))
+    .sort();
+  const first = names[0];
+  assert.ok(first, `no txn files under ${root}: WRITE-NAME has nothing real to resolve to`);
+  return first;
+};
+
 const substitute = (
   argv: readonly string[],
   ctx: { dir: string; thread: () => string; reply: () => string; reading: () => string; block?: string },
 ): string[] => {
   let thread: string | null = null;
+  let write: string | null = null;
   let rootDir: string | undefined;
   let reply: string | null = null;
   let reading: string | null = null;
@@ -243,6 +257,16 @@ const substitute = (
     if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
     if (tok === "REPLY-HANDLE") return (reply ??= ctx.reply());
     if (tok === "READING-TOKEN") return (reading ??= ctx.reading());
+    // SHAPE-VALID, and deliberately not a live token: `watch --resume` refuses a malformed one
+    // before it connects, so the example could not even start with the placeholder left literal.
+    // Nothing here can mint a real token (that needs a butler this gate never starts), and the
+    // example's own butler URL contacts nothing — what is under test is that the example RUNS.
+    // A REAL WRITE OF THIS RECORD: `--changes` refuses a name the record does not carry (a typo
+    // must not read as "nothing changed"), so a placeholder resolving to an imaginary write would
+    // make this gate assert that a refusal runs rather than that the verb does. Read from the
+    // record's own txns directory -- namespaced seats live in subdirectories, so the walk is
+    // recursive and the name keeps its namespace.
+    if (tok === "WRITE-NAME") return (write ??= firstWriteIn(ctx.dir));
     // SHAPE-VALID, and deliberately not a live token: `watch --resume` refuses a malformed one
     // before it connects, so the example could not even start with the placeholder left literal.
     // Nothing here can mint a real token (that needs a butler this gate never starts), and the
@@ -264,7 +288,13 @@ const substitute = (
 // A placeholder with no substitution above would silently execute as the literal string and the
 // verb would refuse — a green-looking gate that never ran the example. Fail loudly instead.
 test("the gate substitutes every placeholder the vocabulary declares", () => {
-  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: "d", thread: () => "T", reply: () => "R", reading: () => "READING" });
+  // A record-SHAPED directory, because WRITE-NAME resolves against a real txns directory: this
+  // gate asks whether every placeholder HAS a substitution, and a substitution that reads the
+  // record is still a substitution.
+  const shaped = mkdtempSync(join(tmpdir(), "example-vocab-"));
+  mkdirSync(join(shaped, "txns"), { recursive: true });
+  writeFileSync(join(shaped, "txns", "seat.0.json"), "{}");
+  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: shaped, thread: () => "T", reply: () => "R", reading: () => "READING" });
   for (let i = 0; i < EXAMPLE_PLACEHOLDERS.length; i++) {
     assert.notEqual(
       substituted[i], EXAMPLE_PLACEHOLDERS[i],
