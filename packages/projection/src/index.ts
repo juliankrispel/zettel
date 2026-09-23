@@ -24,3 +24,5 @@ export { readBlockProjection } from "./block-reading.js";
 export { diffReading } from "./diff-reading.js";
 export type { ChangeSet, WriteRange } from "./change-set.js";
 export { membershipOf, serializeChangeSet } from "./change-set.js";
+export { diffPieces } from "./change-regions.js";
+export type { DiffPiece, ChangeRegion } from "./change-regions.js";

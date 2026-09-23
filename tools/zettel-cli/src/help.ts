@@ -188,7 +188,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "alt text; identical bytes are stored once.",
   },
   read: {
-    usage: "zettel read <dir> [--markdown] [--handles] [--json] [--authors] [--comments] [--show-deleted] [--block <handle>] [--context N] [--thread <handle>] [--since <seq>]",
+    usage: "zettel read <dir> [--markdown] [--handles] [--json] [--authors] [--comments] [--show-deleted] [--block <handle>] [--context N] [--thread <handle>] [--since <seq>] [--changes <seat.range,…>]",
     example: "zettel read thesis.zettel --handles",
     additionalExamples: [
       "zettel read thesis.zettel --handles --json",
@@ -196,6 +196,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "zettel read thesis.zettel --block BLOCK-HANDLE --marks",
       "zettel read thesis.zettel --thread THREAD-HANDLE",
       "zettel read thesis.zettel --since 0",
+      "zettel read thesis.zettel --changes julian.695-705",
     ],
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
@@ -207,6 +208,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "--comments adds the threads; --comments --json emits one structured thread per line, including reply blocks.\n" +
       "--authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
+      "--changes reads what named writes DID: text they removed is shown in place\n" +
+      "as [-gone-], text they added as {+new+}. Name writes the way the record\n" +
+      "names them, <seat>.<counter-range>, separated by commas:\n" +
+      "  --changes julian.695-705,cc/perf.7-9\n" +
+      "CriticMarkup is proposed, wdiff is happened: {--…--}/{++…++} is a suggestion\n" +
+      "awaiting a decision, [-…-]/{+…+} is an edit that already landed.\n" +
+      "--changes is not --since: --since reads a watermark (what moved after a seq),\n" +
+      "--changes reads named writes (what those writes did).\n" +
       "Threads print stored-placed first (document order), then unplaced\n" +
       "threads by anchor; list position is not document order in a mixed\n" +
       "record.\n" +

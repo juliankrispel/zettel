@@ -46,6 +46,7 @@ import {
   renderThreads, unlabeledHandle,
   type BlockReading,
 } from "./reading.ts";
+import { changeSetFromNames } from "./change-set-args.ts";
 import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
@@ -176,6 +177,8 @@ interface ReadScopeOptions {
   readonly thread: string | null;
   readonly context: string | null;
   readonly since: string | null;
+  /** Writes named by `--changes`, each `<seat>.<counter-range>`. Empty when none were named. */
+  readonly changes: readonly string[];
 }
 
 const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOptions): void => {
@@ -245,6 +248,27 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     }
     const doc = clientFor(dir, seat).doc; // views on a sealed record (spec §8.2)
     console.log(renderUnanswered(unansweredFor(doc, seat), seat));
+    return;
+  }
+
+  // WHAT DID THESE WRITES DO. Its own reading, like `--since` and `--unanswered` beside it: a
+  // combination with the others would have to invent a precedence nobody specified.
+  if (scope.changes.length > 0) {
+    for (const other of ["markdown", "comments", "show-deleted", "handles", "marks", "unanswered"]) {
+      if (flags.has(other)) throw new Error(`read --changes: it is its own reading; remove --${other}`);
+    }
+    if (scope.since !== null) {
+      throw new Error(
+        "read --changes: --since reads a watermark (what moved after a seq), --changes reads " +
+        "named writes (what those writes did). Choose one.",
+      );
+    }
+    if (scope.block !== null || scope.thread !== null) {
+      throw new Error("read --changes: it reads the whole record; remove --block/--thread");
+    }
+    const { txns } = readDir(dir);
+    const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+    console.log(renderBody(bodyReadings(c.doc, changeSetFromNames(scope.changes, txns)), { handles: true, authors: true }));
     return;
   }
 
@@ -1486,6 +1510,10 @@ const READ_BLOCK = PARSED.options["block"] ?? null;
 const READ_THREAD = PARSED.options["thread"] ?? null;
 const READ_CONTEXT = PARSED.options["context"] ?? null;
 const READ_SINCE = PARSED.options["since"] ?? null;
+// COMMA-SEPARATED, not repeated. This parser holds ONE value per option and a second `--changes`
+// would silently replace the first (args.ts: `options[name] = v`) -- a command that answered a
+// narrower question than it was asked, reporting success. One value, several names inside it.
+const READ_CHANGES = (PARSED.options["changes"] ?? "").split(",").map((n) => n.trim()).filter((n) => n !== "");
 const APPEND_BEFORE = PARSED.options["before"] ?? null;
 const APPEND_AFTER = PARSED.options["after"] ?? null;
 const APPEND_BLOCKS = PARSED.options["blocks"] ?? null;
@@ -1964,7 +1992,7 @@ const main = async (): Promise<void> => {
   }
   else if (verb === "read") {
     warnIfUnbootstrapped(verb, dir);
-    cmdRead(dir, flags, { block: READ_BLOCK, thread: READ_THREAD, context: READ_CONTEXT, since: READ_SINCE });
+    cmdRead(dir, flags, { block: READ_BLOCK, thread: READ_THREAD, context: READ_CONTEXT, since: READ_SINCE, changes: READ_CHANGES });
   }
   else if (verb === "find") {
     warnIfUnbootstrapped(verb, dir);

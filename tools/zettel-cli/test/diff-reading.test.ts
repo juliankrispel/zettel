@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pid, text, marker, doc, applyOp, type Doc } from "@zettel/model";
 import { bodyReadings, recordRangeIn } from "../src/reading.ts";
+import { changeSetFromNames } from "../src/change-set-args.ts";
 
 // "keep old new": alex.12-19 removed "old" (livenessId alex.18) and added " new" (alex.12-15).
 const record = (): Doc => {
@@ -66,4 +67,32 @@ test("a diffed reading addresses exactly where the live reading addresses", () =
 test("naming no write of this record changes nothing about the reading", () => {
   const [row] = bodyReadings(record(), { writes: [{ agent: "nik", from: 900, to: 999 }] });
   assert.equal(row!.rendered, "keep  new");
+});
+
+// --- naming a write on the command line -------------------------------------------------------
+
+const txns = [{ name: "alex.12-19.json" }, { name: "nik.4.json" }];
+
+test("a write is named the way the record names it: seat and range", () => {
+  assert.deepEqual(changeSetFromNames(["alex.12-19"], txns), { writes: [{ agent: "alex", from: 12, to: 19 }] });
+});
+
+test("a single-counter write needs no range token", () => {
+  assert.deepEqual(changeSetFromNames(["nik.4"], txns), { writes: [{ agent: "nik", from: 4, to: 4 }] });
+});
+
+test("the .json suffix is accepted, because that is what a shell tab-completes", () => {
+  assert.deepEqual(changeSetFromNames(["alex.12-19.json"], txns), { writes: [{ agent: "alex", from: 12, to: 19 }] });
+});
+
+// A TYPO MUST NOT READ AS "NOTHING CHANGED". An unknown write is indistinguishable, in the output,
+// from a write that did nothing -- so it refuses, naming what it could not find.
+test("a name no txn file carries is refused, not silently empty", () => {
+  assert.throws(() => changeSetFromNames(["alex.99-100"], txns), /alex\.99-100/);
+});
+
+// A SEAT IS NAMESPACED (cc/perf, advisor/claude), so the seat/range split cannot be the FIRST dot.
+test("a namespaced seat keeps its namespace", () => {
+  assert.deepEqual(changeSetFromNames(["cc/perf.7-9"], [{ name: "cc/perf.7-9.json" }]),
+    { writes: [{ agent: "cc/perf", from: 7, to: 9 }] });
 });

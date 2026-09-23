@@ -3,7 +3,7 @@ import {
   type Doc, type MarkOp, type PositionId, type ReadingScope,
 } from "@zettel/model";
 import {
-  project, readBlockProjection, serializeChangeSet,
+  diffPieces, project, readBlockProjection, serializeChangeSet,
   type BlockNode, type ChangeSet, type ChildNode,
 } from "@zettel/projection";
 import {
@@ -69,13 +69,15 @@ const criticText = (block: BlockNode): string => block.inline.map(criticOf).join
 //
 // A node carrying neither falls through to `criticOf`, which is what lets one reading show a
 // pending suggestion and a landed change at once, each in its own syntax.
-const wdiffOf = (node: BlockNode["inline"][number]): string => {
-  if (node.kind !== "text") return displayOf(node);
-  if (node.attrs["deleted"] === true) return `[-${node.text}-]`;
-  if (node.attrs["inserted"] === true) return `{+${node.text}+}`;
-  return criticOf(node);
-};
-const wdiffText = (block: BlockNode): string => block.inline.map(wdiffOf).join("");
+//
+// GROUPED INTO WORDS by `diffPieces`, not rendered node by node. `revise` diffs at the character,
+// so a faithful per-node rendering of "brown fox" -> "badger" reads `b{+adge+}r[-own fox-]`: true,
+// and unreadable. Measured on a real record, 2026-09-23.
+const wdiffText = (block: BlockNode): string => diffPieces(block, criticOf)
+  .map((piece) => piece.kind === "same"
+    ? piece.text
+    : `${piece.old === "" ? "" : `[-${piece.old}-]`}${piece.now === "" ? "" : `{+${piece.now}+}`}`)
+  .join("");
 const proposalsOf = (block: BlockNode): string[] => {
   const out: string[] = [];
   for (const n of block.inline) {

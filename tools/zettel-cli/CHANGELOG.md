@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.0 — 2026-09-23
+
+- `zettel read <dir> --changes julian.695-705` shows what those writes did: text they removed is
+  shown in place as `[-gone-]`, text they added as `{+new+}`. Name several writes at once by
+  separating them with commas.
+- Changes read by the word, so an edit that replaced "brown fox" with "badger" reads as those two
+  words rather than as the letters they happen to share.
+- Pending suggestions keep CriticMarkup (`{--…--}` / `{++…++}`), so a proposal awaiting a decision
+  never looks like an edit that has already landed.
+
 ## 0.168.0 — 2026-09-21
 
 - A relay that stops answering is now retried on a widening delay, up to five minutes apart,

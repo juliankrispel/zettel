@@ -220,7 +220,7 @@ export const parseArgv = (
  */
 export const CLI_OPTIONS: OptionSpec = {
   value: [
-    "agent", "server", "port", "butler-port", "block", "thread", "context", "since",
+    "agent", "server", "port", "butler-port", "block", "thread", "context", "since", "changes",
     "message", "before", "after", "reading", "old", "new", "at", "expect", "set", "unset", "resume",
     "blocks", "batch", "codex-thread", "max-turns", "state-dir", "config-dir", "runner", "account", "command", "seat",
   ],
