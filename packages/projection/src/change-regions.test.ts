@@ -91,3 +91,60 @@ test("a region names every seat that wrote it", () => {
   const changed = diffPieces(b, display).find((p) => p.kind === "changed")!;
   expect(changed.kind === "changed" && changed.seats).toEqual(["nik"]);
 });
+
+// ---- the same grouping, for a surface that paints nodes ---------------------------------------
+
+import { wordAlignedTree } from "./change-regions.js";
+import type { ProjTree } from "./tree.js";
+
+const treeOf = (inline: BlockNode["inline"]): ProjTree => ({
+  kind: "root",
+  children: [{ kind: "block", id: pid("m", 0), blockType: "paragraph", inline, children: [] }],
+});
+const inlineOf = (t: ProjTree) => (t.children[0] as BlockNode).inline;
+
+// THE DEFECT, MEASURED IN A BROWSER (2026-09-23): the record rendered a real edit as the letters
+// its two versions share -- <del>oe</del>, <del>ot</del> -- because each character-granular run
+// became its own node.
+test("a rendered diff groups into whole words", () => {
+  const aligned = wordAlignedTree(treeOf([
+    { kind: "text", text: "the ", attrs: {} },
+    { kind: "text", text: "the desktop ", attrs: { inserted: true, insertedBy: "alex" } },
+    { kind: "text", text: "app", attrs: {} },
+    { kind: "text", text: " does not", attrs: { deleted: true, deletedBy: "alex" } },
+    { kind: "text", text: " needs a nudge", attrs: { inserted: true, insertedBy: "alex" } },
+  ]));
+
+  expect(inlineOf(aligned).map((n) => [n.kind === "text" ? n.text : "?", n.kind === "text" ? n.attrs : {}]))
+    .toEqual([
+      ["the ", {}],
+      ["app does not", { deleted: true, deletedBy: "alex" }],
+      ["the desktop app needs a nudge", { inserted: true, insertedBy: "alex" }],
+    ]);
+});
+
+// AN ISLAND IS NOT A CHARACTER. Folding one into the stream would render a comment anchor, a
+// figure or a question card as the placeholder it displays as, and take the conversation hanging
+// off it with it.
+test("objects survive whole, and the text between them is grouped around them", () => {
+  const island = { kind: "island" as const, id: pid("i", 1), islandType: "comment-thread", props: {}, slots: {} };
+  const aligned = wordAlignedTree(treeOf([
+    { kind: "text", text: "before", attrs: { deleted: true, deletedBy: "nik" } },
+    island,
+    { kind: "text", text: "after", attrs: { inserted: true, insertedBy: "nik" } },
+  ]));
+
+  const nodes = inlineOf(aligned);
+  expect(nodes[1]).toBe(island);
+  expect(nodes[0]).toEqual({ kind: "text", text: "before", attrs: { deleted: true, deletedBy: "nik" } });
+  expect(nodes[2]).toEqual({ kind: "text", text: "after", attrs: { inserted: true, insertedBy: "nik" } });
+});
+
+// UNTOUCHED TEXT KEEPS ITS OWN NODES, marks and all: regrouping is for the parts that changed, and
+// flattening a bold run into plain text would edit the record's appearance to report on it.
+test("a block with no change is returned with its marks intact", () => {
+  const marked = { kind: "text" as const, text: "bold", attrs: { bold: true } };
+  const aligned = wordAlignedTree(treeOf([{ kind: "text", text: "plain ", attrs: {} }, marked]));
+
+  expect(inlineOf(aligned)[1]).toBe(marked);
+});

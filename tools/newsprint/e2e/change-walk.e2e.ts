@@ -1,0 +1,108 @@
+import { expect, test } from "@playwright/test";
+import { startSession, zettel } from "./harness.ts";
+
+// WALKING SOMEBODY ELSE'S CHANGES, IN THE RECORD ITSELF.
+//
+// THIS SCENE EXISTS BECAUSE EVERY UNIT TEST WAS GREEN WHILE THE FEATURE WAS DEAD. On 2026-09-23
+// "Show changes" did nothing at all on every click: `startWalk` read a `const` three lines before
+// its declaration, from inside a closure that runs immediately -- legal to TypeScript (a closure
+// may name a later binding), fatal at runtime. Nothing below the click was covered end to end, so
+// 800 passing tests said nothing about whether the button worked. The pieces were also each tested
+// against an injected fake: a fake ledger cannot tell you that OPENING a record counts as having
+// opened it, which was the other defect found by hand the same afternoon.
+//
+// So this asserts the whole path, in the browser, against a real ledger and a real record: seed a
+// change as somebody else, click the row's own button, and read what the page says.
+
+const handleFor = (record: string, home: string, words: string): string => {
+  const read = zettel(["read", record, "--handles"], home);
+  expect(read.status, read.stderr || read.stdout).toBe(0);
+  const row = read.stdout.split("\n").find((line) => line.includes(words));
+  if (row === undefined) throw new Error(`no block contains ${JSON.stringify(words)}:\n${read.stdout}`);
+  return row.trim().split(/\s+/)[0]!;
+};
+
+// A surgical edit through the CLI's own door: `--old`/`--new` against a frozen reading, which is
+// how a real collaborator's write arrives -- character-granular, not a whole-block replacement.
+const rewrite = (record: string, home: string, agent: string, handle: string, old: string, now: string): void => {
+  const json = zettel(["read", record, "--handles", "--json"], home);
+  expect(json.status, json.stderr || json.stdout).toBe(0);
+  const reading = JSON.parse(json.stdout.split("\n")[0]!).reading as string;
+  const result = zettel(
+    ["--agent", agent, "revise", "--reading", reading, "--old", old, "--new", now, record, handle],
+    home,
+  );
+  expect(result.status, result.stderr || result.stdout).toBe(0);
+};
+
+test("a change somebody else made is shown in the record, and the editor comes back after", async ({ page }) => {
+  const s = await startSession({ prefix: "change-walk-" });
+  const rec = s.rec;
+
+  // A heading, so the shelf row is findable by what it SHOWS (its title), and a paragraph for
+  // somebody else to rewrite.
+  expect(zettel(["append", rec, "# Ops notes"], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "The relay restarts itself; the app does not."], s.home,
+    { ZETTEL_AGENT: "alex" }).status).toBe(0);
+
+  // ARRIVE FIRST, so this device has a baseline to measure against. Opening a record is what
+  // records it as opened -- before 2026-09-23 it was not, and the row stayed "new" forever, which
+  // meant a walk was never even offered.
+  await page.goto(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("#editor")).toContainText("The relay restarts itself");
+
+  // Somebody else rewrites a passage while this reader is looking elsewhere.
+  const handle = handleFor(rec, s.home, "The relay restarts");
+  rewrite(rec, s.home, "alex", handle, "the app does not", "the desktop app needs a nudge");
+
+  await page.reload();
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await page.locator("#zoom-nav-toggle").click();
+
+  const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+  await row.locator(".zoom-doc-row").hover();
+  const show = page.locator(".zoom-doc-show-changes");
+  await expect(show).toBeVisible();
+  await show.click();
+
+  // THE DIFF IS IN THE RECORD, and the test of that is that BOTH VERSIONS are legible in place:
+  // read the passage without its <ins> and you get the sentence as it stood; read it without its
+  // <del> and you get the sentence as it stands. That invariant is what a reader is actually
+  // getting, and it survives any later change to how the regions are grouped.
+  // THE WALK IS ASYNC: it opens the ledger before it renders anything, so every assertion below
+  // waits for the bubble first rather than racing the click.
+  await expect(page.locator(".zoom-change-navigation")).toBeVisible();
+
+  const versions = await page.evaluate(() => {
+    const passage = [...document.querySelectorAll("#editor [data-z]")]
+      .find((el) => el.textContent?.includes("relay restarts"))!;
+    const without = (tag: string): string => {
+      const copy = passage.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(tag).forEach((node) => node.remove());
+      return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+    };
+    return { before: without("ins"), now: without("del") };
+  });
+  expect(versions.before).toBe("The relay restarts itself; the app does not.");
+  expect(versions.now).toBe("The relay restarts itself; the desktop app needs a nudge.");
+
+  // GROUPED INTO WORDS, NOT LETTERS. Before this was fixed the same edit rendered as <del>oe</del>
+  // and <del>ot</del> -- the letters the two versions happen to share, struck one at a time --
+  // because `revise` splices at the character and the surface painted each run as its own node.
+  const struck = await page.locator("#editor del").allInnerTexts();
+  expect(struck).toEqual(["app", "does", "not."]);
+
+  await expect(page.locator(".zoom-change-navigation")).toContainText("alex rewrote this passage");
+
+  // AND THE EDITOR COMES BACK. The live host is parked while the walk runs; a walk that failed to
+  // hand it back would leave the record unreadable and uneditable with no way out but a reload.
+  await page.locator(".zoom-change-close").click();
+  await expect(page.locator(".zoom-change-navigation")).toHaveCount(0);
+  await expect(page.locator("#editor")).toHaveAttribute("contenteditable", "true");
+  await expect(page.locator("#editor del")).toHaveCount(0);
+  await expect(page.locator("#editor")).toContainText("the desktop app needs a nudge");
+  await expect(page.locator("#editor-parked")).toHaveCount(0);
+
+  await s.stop();
+});

@@ -16,7 +16,7 @@
 // THE RULE: split the character stream at LIVE whitespace, and render any region holding a change
 // as its old text and its new text, whole. Whitespace INSIDE inserted or deleted text splits
 // nothing -- a phrase someone added is one addition, however many words it spans.
-import type { BlockNode } from "./tree.js";
+import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 
 export interface ChangeRegion {
   /** Text as it stood before these writes: live characters plus the ones they removed. */
@@ -55,11 +55,17 @@ const kindOf = (node: BlockNode["inline"][number]): Kind =>
 export const diffPieces = (
   block: BlockNode,
   display: (node: BlockNode["inline"][number]) => string,
+): readonly DiffPiece[] => diffPiecesOf(block.inline, display);
+
+/** The same grouping over a bare inline list — what a tree transform has in hand. */
+export const diffPiecesOf = (
+  inline: BlockNode["inline"],
+  display: (node: BlockNode["inline"][number]) => string,
 ): readonly DiffPiece[] => {
   // One pass to characters, so a region can span node boundaries -- which is the whole point:
   // the shredding above IS a region spanning five nodes.
   const chars: { ch: string; kind: Kind; seat: string | undefined }[] = [];
-  for (const node of block.inline) {
+  for (const node of inline) {
     const kind = kindOf(node);
     const seat = node.kind === "text"
       ? (typeof node.attrs["deletedBy"] === "string" ? node.attrs["deletedBy"]
@@ -98,4 +104,67 @@ export const diffPieces = (
   closeRegion();
   if (same !== "") pieces.push({ kind: "same", text: same });
   return pieces;
+};
+
+/**
+ * A diff reading, regrouped into words for a surface that RENDERS it.
+ *
+ * `diffPieces` above serves a reader that prints strings; this serves one that paints nodes. Same
+ * rule, same reason: rendered node by node, a character-granularity diff shows "the app does not"
+ * becoming "the desktop app needs a nudge" as `<del>oe</del>` and `<del>ot</del>` -- the letters
+ * the two versions happen to share, struck one at a time (measured in a browser, 2026-09-23).
+ *
+ * NON-TEXT NODES SURVIVE WHOLE. An island is a comment anchor, a figure, a question card; folding
+ * one into the character stream would render it as the placeholder character it displays as and
+ * take the conversation hanging off it with it. So the walk regroups the text BETWEEN objects and
+ * leaves every object exactly where it stood.
+ *
+ * Marks inside a changed region do not survive it -- a region's two versions are plain text by
+ * construction, as a tombstone's already are (segment.ts's named deferral).
+ */
+export const wordAlignedTree = (tree: ProjTree): ProjTree => ({
+  ...tree,
+  children: tree.children.map(alignChild),
+});
+
+const alignChild = (child: ChildNode): ChildNode =>
+  child.kind === "block" ? alignBlock(child) : { ...child, children: child.children.map(alignBlock) };
+
+const alignBlock = (block: BlockNode): BlockNode =>
+  ({ ...block, inline: alignInline(block.inline), children: block.children.map(alignBlock) });
+
+const textOf = (node: BlockNode["inline"][number]): string => node.kind === "text" ? node.text : "";
+
+const alignInline = (inline: BlockNode["inline"]): BlockNode["inline"] => {
+  const out: BlockNode["inline"][number][] = [];
+  let run: BlockNode["inline"][number][] = [];
+  const flush = (): void => {
+    if (run.length === 0) return;
+    // Untouched text keeps its own nodes, marks and all: regrouping is for the parts that CHANGED.
+    if (!run.some((node) => node.kind === "text"
+      && (node.attrs["deleted"] === true || node.attrs["inserted"] === true))) {
+      out.push(...run);
+    } else {
+      for (const piece of diffPiecesOf(run, textOf)) {
+        if (piece.kind === "same") {
+          if (piece.text !== "") out.push({ kind: "text", text: piece.text, attrs: {} });
+          continue;
+        }
+        const seat = piece.seats[0];
+        if (piece.old !== "") {
+          out.push({ kind: "text", text: piece.old, attrs: { deleted: true, ...(seat === undefined ? {} : { deletedBy: seat }) } });
+        }
+        if (piece.now !== "") {
+          out.push({ kind: "text", text: piece.now, attrs: { inserted: true, ...(seat === undefined ? {} : { insertedBy: seat }) } });
+        }
+      }
+    }
+    run = [];
+  };
+  for (const node of inline) {
+    if (node.kind === "text") run.push(node);
+    else { flush(); out.push(node); }
+  }
+  flush();
+  return out;
 };

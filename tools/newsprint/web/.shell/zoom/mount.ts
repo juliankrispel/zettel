@@ -29,10 +29,10 @@ import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.
 import { mountSidebar } from "./sidebar.ts";
 import { offsetOf, readingOf } from "@zettel/model";
 import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
-import { project } from "@zettel/projection";
+import { project, wordAlignedTree } from "@zettel/projection";
 import { renderInert } from "@zettel/view-dom";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { blocksWritten, changeStops, kindOf, writtenIds, type PassageRun } from "./change-review.ts";
+import { blocksWritten, changeStops, kindOf } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
@@ -280,46 +280,23 @@ export const withZoomPage = (
     // reader will scroll through, and a block the document no longer holds has nowhere to go.
     const order = [...pageDoc.querySelectorAll<HTMLElement>("#editor [data-z]")]
       .map((node) => node.dataset["z"]!);
-    // EVERY UNREAD WRITE AT ONCE, not one stop's. The surface shows the record as it changed while
-    // this reader was away; the stepper walks between those changes rather than revealing them.
+    const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
+    const unread = new Set(stops.flatMap((stop) => stop.files));
+
+    // EVERY UNREAD WRITE AT ONCE, not one stop's: the surface shows the record as it changed
+    // while this reader was away, and the stepper walks between those changes rather than
+    // revealing them one at a time.
+    //
+    // DECLARED AFTER `unread`, and that is not cosmetic: written above it, this read `unread`
+    // from inside a closure that runs immediately -- which TypeScript allows (a closure may
+    // legally name a later binding) and the runtime does not. `startWalk` threw on every click,
+    // so "Show changes" did nothing at all, with every unit test still green (2026-09-23).
     const unreadChanges = {
       writes: files.flatMap((file) => {
         if (!unread.has(file.name)) return [];
         const write = writeRangeOfName(file.name);
         return write === null ? [] : [write];
       }),
-    };
-
-    const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
-    // WHAT THE PASSAGE SAID BEFORE, read off the store's tombstones rather than by replaying the
-    // record: the words these writes removed are still there, marked dead.
-    const unread = new Set(stops.flatMap((stop) => stop.files));
-    const writes = { inserted: new Set<string>(), deleted: new Set<string>() };
-    for (const file of files) {
-      if (!unread.has(file.name)) continue;
-      try {
-        const ids = writtenIds(txnFromJson(file.json));
-        for (const id of ids.inserted) writes.inserted.add(id);
-        for (const id of ids.deleted) writes.deleted.add(id);
-      } catch { /* unparseable here is unparseable above too; the replay owns the warning */ }
-    }
-    const runsOfBlock = (block: string): readonly PassageRun[] => {
-      const out: PassageRun[] = [];
-      let inside = false;
-      for (const run of client.doc.store.runs()) {
-        if (run.kind === "marker") {
-          if (inside) break;
-          inside = `${run.id.agent}:${run.id.counter}` === block;
-          continue;
-        }
-        if (!inside || run.kind !== "text") continue;
-        out.push({
-          text: run.text,
-          ids: [...run.text].map((_, i) => `${run.startId.agent}:${run.startId.counter + i}`),
-          ...(run.deleted === true ? { deleted: true } : {}),
-        });
-      }
-      return out;
     };
 
     // THE DIFF GOES IN THE RECORD, NOT BESIDE IT (owner's ruling, 2026-09-23). While the walk is
@@ -337,7 +314,14 @@ export const withZoomPage = (
     // record's typography. The live host is parked -- hidden, renamed, otherwise untouched -- and
     // handed back whole when the walk ends; there is exactly one `#editor` at any moment.
     const live = pageDoc.getElementById("editor");
-    const surface = renderInert(client.doc, project(client.doc, undefined, { changes: unreadChanges }));
+    // GROUPED INTO WORDS before it is painted. `revise` splices at the character, so the reading
+    // is character-exact and a surface that renders it node by node shows the letters two versions
+    // share -- <del>oe</del>, <del>ot</del> -- struck one at a time (measured in a browser,
+    // 2026-09-23). Same rule as the CLI's own rendering, from the same place.
+    const surface = renderInert(
+      client.doc,
+      wordAlignedTree(project(client.doc, undefined, { changes: unreadChanges })),
+    );
     if (live !== null) {
       surface.id = "editor";
       surface.className = live.className;

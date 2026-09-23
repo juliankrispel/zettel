@@ -26,3 +26,4 @@ export type { ChangeSet, WriteRange } from "./change-set.js";
 export { membershipOf, serializeChangeSet } from "./change-set.js";
 export { diffPieces } from "./change-regions.js";
 export type { DiffPiece, ChangeRegion } from "./change-regions.js";
+export { wordAlignedTree } from "./change-regions.js";
