@@ -75,17 +75,53 @@ export const diffPiecesOf = (
   }
 
   const pieces: DiffPiece[] = [];
+  // Adjacent unchanged text is ONE piece, however many regions it took to walk past: a consumer
+  // that renders pieces should never see a split that is an artifact of how they were found.
+  const pushSame = (text: string): void => {
+    if (text === "") return;
+    const last = pieces[pieces.length - 1];
+    if (last?.kind === "same") pieces[pieces.length - 1] = { kind: "same", text: last.text + text };
+    else pieces.push({ kind: "same", text });
+  };
   let same = "";        // live text since the last region, waiting to be emitted
   let old = "", now = "", changed = false;
+  // A REGION ONLY CLAIMS THE LIVE WORD AROUND IT WHEN IT IS A REPLACEMENT. Merging live text into
+  // both versions is what makes "b{+adge+}r[-own fox-]" read as "brown fox" -> "badger". Do it for
+  // a PURE ADDITION and the surviving word is rendered struck: a heading that gained " -- relay"
+  // showed as "Ops [-notes-]{+notes -- relay+}", saying nik removed a word he never touched, on a
+  // stop the line correctly called "added" (owner, on screen, 2026-09-23).
+  let removed = false, arrived = false;
+  const run: { text: string; kind: Kind }[] = [];
   let live = 0;         // the live offset: advances on every character a reader can see NOW
   let start = 0;        // where the open region began, in live offsets
   const seats: string[] = [];
 
   const closeRegion = (): void => {
-    if (!changed) { same += old; old = now = ""; seats.length = 0; start = live; return; }
-    if (same !== "") { pieces.push({ kind: "same", text: same }); same = ""; }
-    pieces.push({ kind: "changed", old, now, from: start, to: live, seats: [...seats] });
-    old = now = ""; changed = false; seats.length = 0; start = live;
+    const reset = (): void => {
+      old = now = ""; changed = removed = arrived = false; seats.length = 0; run.length = 0; start = live;
+    };
+    if (!changed) { same += old; reset(); return; }
+    pushSame(same); same = "";
+    if (removed && arrived) {
+      pieces.push({ kind: "changed", old, now, from: start, to: live, seats: [...seats] });
+      reset();
+      return;
+    }
+    // Not a replacement: the region's own runs, each as itself. Live text that merely sat beside
+    // an addition or a removal is unchanged text, and says so.
+    let at = start;
+    for (const part of run) {
+      if (part.kind === "same") { pushSame(part.text); at += part.text.length; continue; }
+      const width = part.kind === "new" ? part.text.length : 0;
+      pieces.push({
+        kind: "changed",
+        old: part.kind === "old" ? part.text : "",
+        now: part.kind === "new" ? part.text : "",
+        from: at, to: at + width, seats: [...seats],
+      });
+      at += width;
+    }
+    reset();
   };
 
   for (const { ch, kind, seat } of chars) {
@@ -97,12 +133,14 @@ export const diffPiecesOf = (
       live += ch.length; start = live;
       continue;
     }
-    if (kind === "old") { old += ch; changed = true; continue; } // a tombstone advances no live offset
-    if (kind === "new") { now += ch; changed = true; live += ch.length; continue; }
+    const last = run[run.length - 1];
+    if (last !== undefined && last.kind === kind) last.text += ch; else run.push({ text: ch, kind });
+    if (kind === "old") { old += ch; changed = removed = true; continue; } // a tombstone holds no live offset
+    if (kind === "new") { now += ch; changed = arrived = true; live += ch.length; continue; }
     old += ch; now += ch; live += ch.length; // live text inside a word being edited is in BOTH
   }
   closeRegion();
-  if (same !== "") pieces.push({ kind: "same", text: same });
+  pushSame(same);
   return pieces;
 };
 

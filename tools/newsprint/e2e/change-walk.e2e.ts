@@ -90,8 +90,12 @@ test("a change somebody else made is shown in the record, and the editor comes b
   // GROUPED INTO WORDS, NOT LETTERS. Before this was fixed the same edit rendered as <del>oe</del>
   // and <del>ot</del> -- the letters the two versions happen to share, struck one at a time --
   // because `revise` splices at the character and the surface painted each run as its own node.
+  // "app" is NOT among them, and that is the second half of the rule: it survives in both
+  // versions, so striking it would report a removal nobody made. Only a REPLACEMENT claims the
+  // live word around it; a pure addition leaves it alone (the heading that gained " — relay"
+  // rendered as "Ops [struck notes] notes — relay" until this was fixed).
   const struck = await page.locator("#editor del").allInnerTexts();
-  expect(struck).toEqual(["app", "does", "not."]);
+  expect(struck).toEqual(["does", "not."]);
 
   await expect(page.locator(".zoom-change-navigation")).toContainText("alex rewrote this passage");
 

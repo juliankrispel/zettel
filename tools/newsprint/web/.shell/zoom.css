@@ -2714,6 +2714,12 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   text-decoration-color: var(--ink-muted);
   text-underline-offset: 3px;
 }
+/* AIR BETWEEN THE TWO VERSIONS. A replacement renders as the old words then the new ones, and
+   with nothing between them they read as one run: "Ops notesnotes — relay" (owner, on screen,
+   2026-09-23). The gap is MARGIN, never a space in the text: the words are what the record holds,
+   and a rendering may not add to them -- reading the passage without its <del> has to give back
+   the sentence exactly as it stands. */
+#editor.zoom-walking del:not(.zsuggest) + ins:not(.zsuggest) { margin-inline-start: 0.28em; }
 
 /* ---- the float a marked row speaks through -------------------------------------------------
    Beside the shelf, not inside it: the rows never move (owner, 2026-09-22). Same dress as the

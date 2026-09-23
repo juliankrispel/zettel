@@ -148,3 +148,35 @@ test("a block with no change is returned with its marks intact", () => {
 
   expect(inlineOf(aligned)[1]).toBe(marked);
 });
+
+// THE DEFECT ON SCREEN (owner, 2026-09-23): a heading that GAINED " — relay" rendered as
+// "Ops [-notes-]{+notes — relay+}" -- saying nik removed a word he never touched, on a stop the
+// line correctly called "added". The transaction was `del=0, ins=" — relay"`: a pure insertion.
+//
+// Merging the live word into both versions is what makes a REPLACEMENT legible ("brown fox" ->
+// "badger"); doing it to a pure addition invents a removal. So the merge is for replacements only.
+test("a pure addition leaves the word it grew from alone", () => {
+  const pieces = diffPieces(block([["Ops notes", "same"], [" — relay", "new"]]), display);
+
+  expect(pieces).toEqual([
+    { kind: "same", text: "Ops notes" },
+    { kind: "changed", old: "", now: " — relay", from: 9, to: 17, seats: ["nik"] },
+  ]);
+});
+
+test("a pure removal leaves the words around it alone", () => {
+  const pieces = diffPieces(block([["keep", "same"], ["ing", "old"]]), display);
+
+  expect(pieces).toEqual([
+    { kind: "same", text: "keep" },
+    { kind: "changed", old: "ing", now: "", from: 4, to: 4, seats: ["nik"] },
+  ]);
+});
+
+// And a replacement still merges, which is the whole reason the merge exists.
+test("a replacement still reads as its two whole versions", () => {
+  const b = block([["b", "same"], ["adge", "new"], ["r", "same"], ["own fox", "old"]]);
+  const changed = diffPieces(b, display).filter((p) => p.kind === "changed");
+
+  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["brown fox", "badger"]]);
+});
