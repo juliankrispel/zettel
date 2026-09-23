@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.170.0 — 2026-09-23
+
+- `zettel_read` takes `since`: pass the `reading` token from your last read and get back only the
+  blocks and turns that moved, plus `removed` naming any block that is gone, and a fresh `reading`.
+  Omit it for the whole record. On a 400-block record with one paragraph changed, a read goes from
+  49 KB to 221 B.
+- `zettel_read`'s description now says which call is expensive. Reading a busy board's body runs to
+  hundreds of kilobytes, most of it comment threads; `view="handles"` stays the cheap way to orient,
+  and `format="json"` costs about twice the text form.
+
 ## 0.169.5 — 2026-09-24
 
 - Hovering a reply no longer pops a grey system tooltip, and an unread reply no longer shows the
