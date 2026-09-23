@@ -99,6 +99,21 @@ test("a change somebody else made is shown in the record, and the editor comes b
 
   await expect(page.locator(".zoom-change-navigation")).toContainText("alex rewrote this passage");
 
+  // ONE PASSAGE'S DIFF AT A TIME. Every unread write is rendered, but only the passage the walk is
+  // ON shows its marks: elsewhere the record reads as it stands, so stepping feels like reading
+  // one change rather than auditing a document.
+  const shown = await page.evaluate(() => {
+    const visible = (el: Element): boolean => getComputedStyle(el).display !== "none";
+    const here = document.querySelector("#editor .zoom-change-here")!;
+    const elsewhere = [...document.querySelectorAll("#editor [data-z]")].filter((el) => el !== here);
+    return {
+      here: [...here.querySelectorAll("del")].filter(visible).length,
+      elsewhere: elsewhere.flatMap((el) => [...el.querySelectorAll("del")]).filter(visible).length,
+    };
+  });
+  expect(shown.here).toBeGreaterThan(0);
+  expect(shown.elsewhere).toBe(0);
+
   // AND THE EDITOR COMES BACK. The live host is parked while the walk runs; a walk that failed to
   // hand it back would leave the record unreadable and uneditable with no way out but a reload.
   await page.locator(".zoom-change-close").click();

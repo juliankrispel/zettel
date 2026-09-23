@@ -2721,6 +2721,18 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
    the sentence exactly as it stands. */
 #editor.zoom-walking del:not(.zsuggest) + ins:not(.zsuggest) { margin-inline-start: 0.28em; }
 
+/* ONE PASSAGE'S DIFF AT A TIME (owner, on screen, 2026-09-23: "lets only show the diff for the
+   change we're looking at"). The surface renders every unread write, because the walk steps
+   between them and re-rendering per stop would throw the page's scroll away -- but a passage the
+   reader is not on reads as the record STANDS: its removals are taken out of the flow and its
+   additions stop announcing themselves. The marks come back when the walk arrives, which is what
+   makes stepping feel like reading one change rather than auditing a document. */
+#editor.zoom-walking [data-z]:not(.zoom-change-here) del:not(.zsuggest) { display: none; }
+#editor.zoom-walking [data-z]:not(.zoom-change-here) ins:not(.zsuggest) {
+  text-decoration-line: none;
+  margin-inline-start: 0;
+}
+
 /* ---- the float a marked row speaks through -------------------------------------------------
    Beside the shelf, not inside it: the rows never move (owner, 2026-09-22). Same dress as the
    other floats this shell permits -- raised paper, hairline, pill -- so it reads as one family. */
