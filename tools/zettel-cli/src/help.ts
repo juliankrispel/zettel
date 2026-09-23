@@ -62,7 +62,7 @@ export interface VerbHelp {
 // RESUME-TOKEN above: no live process is needed to mint it, so the gate takes a real one straight
 // off its own fixture (`read <dir> --handles --json`'s `reading` field) and `--reading`/`--batch`
 // get a genuinely executable Example instead of the gap a prior review named and left open.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR", "WRITE-NAME"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -196,7 +196,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "zettel read thesis.zettel --block BLOCK-HANDLE --marks",
       "zettel read thesis.zettel --thread THREAD-HANDLE",
       "zettel read thesis.zettel --since 0",
-      "zettel read thesis.zettel --changes julian.695-705",
+      "zettel read thesis.zettel --changes WRITE-NAME",
     ],
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
@@ -209,9 +209,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "--authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
       "--changes reads what named writes DID: text they removed is shown in place\n" +
-      "as [-gone-], text they added as {+new+}. Name writes the way the record\n" +
-      "names them, <seat>.<counter-range>, separated by commas:\n" +
-      "  --changes julian.695-705,cc/perf.7-9\n" +
+      "as [-gone-], text they added as {+new+}, grouped into words. Name writes the\n" +
+      "way the record names them -- its txn filenames, <seat>.<counter-range> --\n" +
+      "separated by commas: --changes julian.695-705,cc/perf.7-9\n" +
       "CriticMarkup is proposed, wdiff is happened: {--…--}/{++…++} is a suggestion\n" +
       "awaiting a decision, [-…-]/{+…+} is an edit that already landed.\n" +
       "--changes is not --since: --since reads a watermark (what moved after a seq),\n" +
