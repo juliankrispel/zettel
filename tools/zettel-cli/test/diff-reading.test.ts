@@ -3,7 +3,7 @@
 // addressed against.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pid, text, marker, doc, applyOp, type Doc } from "@zettel/model";
+import { addMark, pid, text, marker, doc, applyOp, type Doc } from "@zettel/model";
 import { bodyReadings, recordRangeIn } from "../src/reading.ts";
 import { changeSetFromNames } from "../src/change-set-args.ts";
 
@@ -95,4 +95,36 @@ test("a name no txn file carries is refused, not silently empty", () => {
 test("a namespaced seat keeps its namespace", () => {
   assert.deepEqual(changeSetFromNames(["cc/perf.7-9"], [{ name: "cc/perf.7-9.json" }]),
     { writes: [{ agent: "cc/perf", from: 7, to: 9 }] });
+});
+
+// --- the two syntaxes, in one reading --------------------------------------------------------
+
+// THE GATE THE REVIEWER ASKED FOR. CriticMarkup is PROPOSED, wdiff is HAPPENED. Asserted as one
+// exact string, not two `toContain`s: a pair of contains would also pass on a reading that printed
+// the landed removal in CriticMarkup and the proposal in wdiff -- the exact confusion this exists
+// to catch.
+test("a pending suggestion and a landed change print in their own syntaxes, in one reading", () => {
+  // "keep old new" as above, plus a pending proposal to delete "keep".
+  const d = record();
+  const withProposal = applyOp(d, addMark(d, 1, 5, "suggest-delete", pid("nik", 700), "thread-1"));
+
+  const [row] = bodyReadings(withProposal, changes);
+
+  assert.equal(row!.rendered, "{--keep--} [-old-]{+ new+}");
+});
+
+// --- the shape both doors read ---------------------------------------------------------------
+
+test("a changed block carries its regions: where, what, and who", () => {
+  const [row] = bodyReadings(record(), changes);
+  assert.deepEqual(row!.changes, [
+    // "keep " is untouched; the region begins at live offset 5 and covers the four characters of
+    // " new" that a reader sees now. The removed "old" holds no live position, so it adds none.
+    { old: "old", now: " new", from: 5, to: 9, seats: ["alex"] },
+  ]);
+});
+
+test("a block those writes never touched carries no regions at all", () => {
+  const [row] = bodyReadings(record(), { writes: [{ agent: "nik", from: 900, to: 999 }] });
+  assert.equal(row!.changes, undefined);
 });

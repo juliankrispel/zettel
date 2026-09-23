@@ -67,10 +67,27 @@ test("separate edits stay separate", () => {
 
 // The pieces are the same data both doors read, so the CLI's string and a caller's spans cannot
 // disagree about where a change begins.
-test("pieces carry both versions, not a rendering", () => {
+test("pieces carry both versions, where they sit, and who wrote them", () => {
   const pieces = diffPieces(block([["was ", "same"], ["old", "old"], ["new", "new"]]), display);
   expect(pieces).toEqual([
     { kind: "same", text: "was " },
-    { kind: "changed", old: "old", now: "new" },
+    // from 4 (after "was ") to 7 (the three characters of "new" that a reader sees NOW). The
+    // removed "old" advances nothing, because it holds no live position.
+    { kind: "changed", old: "old", now: "new", from: 4, to: 7, seats: ["nik"] },
   ]);
+});
+
+// A PURE REMOVAL IS A POINT. There is no live extent to name: the words are not in the reading
+// any more, and a range over the text that happens to follow them would name text nobody touched.
+test("a removal collapses to a point at the live offset it left behind", () => {
+  const pieces = diffPieces(block([["keep ", "same"], ["gone", "old"], [" tail", "same"]]), display);
+  const changed = pieces.find((p) => p.kind === "changed")!;
+  expect(changed).toEqual({ kind: "changed", old: "gone", now: "", from: 5, to: 5, seats: ["nik"] });
+});
+
+// Two seats in one region: a word one person removed and another replaced.
+test("a region names every seat that wrote it", () => {
+  const b = block([["a ", "same"], ["X", "old"], ["Y", "new"]]);
+  const changed = diffPieces(b, display).find((p) => p.kind === "changed")!;
+  expect(changed.kind === "changed" && changed.seats).toEqual(["nik"]);
 });

@@ -4,6 +4,7 @@ import {
 } from "@zettel/model";
 import {
   diffPieces, project, readBlockProjection, serializeChangeSet,
+  type ChangeRegion,
   type BlockNode, type ChangeSet, type ChildNode,
 } from "@zettel/projection";
 import {
@@ -185,6 +186,11 @@ export interface BlockReading {
   readonly checked?: boolean;
   /** Thread handles of proposals painting this block; absent when none. */
   readonly proposals?: readonly string[];
+  /**
+   * What the writes a DIFF READING was asked about did to this block, grouped into words.
+   * Absent unless a change set was named, and absent on a block those writes never touched.
+   */
+  readonly changes?: readonly ChangeRegion[];
   /** The existing human reading of this logical block. May contain newlines. */
   readonly rendered: string;
   readonly author: string;
@@ -329,6 +335,11 @@ const rowOfBlock = (block: BlockNode, span: BlockSpan, parentType: string | unde
     ? `  ${ordinal}. ${box}${shown}`
     : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${shown}`);
   const proposals = proposalsOf(block);
+  // Present only when this block actually holds a change: an empty array on every untouched block
+  // would make "nothing happened here" and "you did not ask about this" the same JSON.
+  const regions = diffPieces(block, criticOf)
+    .filter((piece): piece is Extract<typeof piece, { kind: "changed" }> => piece.kind === "changed")
+    .map(({ old, now, from, to, seats }) => ({ old, now, from, to, seats }));
   return {
     handle: serializePositionId(block.id),
     markerId: block.id,
@@ -336,6 +347,7 @@ const rowOfBlock = (block: BlockNode, span: BlockSpan, parentType: string | unde
     text: value,
     ...(checked === undefined ? {} : { checked }),
     ...(proposals.length === 0 ? {} : { proposals }),
+    ...(regions.length === 0 ? {} : { changes: regions }),
     rendered,
     // THE ADDRESS IS THE BYLINE (attribution.ts's own first rule): a PositionId's agent
     // is its author, "a field read that cannot drift". A block's address is its marker,
@@ -442,6 +454,7 @@ export const renderBodyJson = (rows: readonly BlockReading[], reading?: string):
     text: row.text,
     ...(row.checked === undefined ? {} : { checked: row.checked }),
     ...(row.proposals === undefined ? {} : { proposals: row.proposals }),
+    ...(row.changes === undefined ? {} : { changes: row.changes }),
     author: row.author,
     ...(reading === undefined ? {} : { reading }),
   }))

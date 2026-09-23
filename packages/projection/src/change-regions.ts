@@ -23,6 +23,17 @@ export interface ChangeRegion {
   readonly old: string;
   /** Text as it stands now: live characters plus the ones they added. */
   readonly now: string;
+  /**
+   * The region's extent in the LIVE reading -- offsets into the block's own `text`.
+   *
+   * A pure removal has `from === to`: it is a point, because the text it names is not in the live
+   * reading to have an extent there. That is the model's own shape, not a convention -- a
+   * tombstone occupies no live offset -- and it is why this cannot be a range for every case.
+   */
+  readonly from: number;
+  readonly to: number;
+  /** The seats that wrote this region, deleters and inserters alike, in first-seen order. */
+  readonly seats: readonly string[];
 }
 
 /** Unchanged text reads as itself; a changed region carries both of its versions. */
@@ -47,33 +58,42 @@ export const diffPieces = (
 ): readonly DiffPiece[] => {
   // One pass to characters, so a region can span node boundaries -- which is the whole point:
   // the shredding above IS a region spanning five nodes.
-  const chars: { ch: string; kind: Kind }[] = [];
+  const chars: { ch: string; kind: Kind; seat: string | undefined }[] = [];
   for (const node of block.inline) {
     const kind = kindOf(node);
-    for (const ch of display(node)) chars.push({ ch, kind });
+    const seat = node.kind === "text"
+      ? (typeof node.attrs["deletedBy"] === "string" ? node.attrs["deletedBy"]
+        : typeof node.attrs["insertedBy"] === "string" ? node.attrs["insertedBy"] : undefined)
+      : undefined;
+    for (const ch of display(node)) chars.push({ ch, kind, seat });
   }
 
   const pieces: DiffPiece[] = [];
   let same = "";        // live text since the last region, waiting to be emitted
   let old = "", now = "", changed = false;
+  let live = 0;         // the live offset: advances on every character a reader can see NOW
+  let start = 0;        // where the open region began, in live offsets
+  const seats: string[] = [];
 
   const closeRegion = (): void => {
-    if (!changed) { same += old; old = now = ""; return; } // a region with no change is just text
+    if (!changed) { same += old; old = now = ""; seats.length = 0; start = live; return; }
     if (same !== "") { pieces.push({ kind: "same", text: same }); same = ""; }
-    pieces.push({ kind: "changed", old, now });
-    old = now = ""; changed = false;
+    pieces.push({ kind: "changed", old, now, from: start, to: live, seats: [...seats] });
+    old = now = ""; changed = false; seats.length = 0; start = live;
   };
 
-  for (const { ch, kind } of chars) {
+  for (const { ch, kind, seat } of chars) {
+    if (seat !== undefined && kind !== "same" && !seats.includes(seat)) seats.push(seat);
     // A LIVE space ends the region it follows: words are what a reader compares.
     if (kind === "same" && /\s/.test(ch)) {
       closeRegion();
       same += ch;
+      live += ch.length; start = live;
       continue;
     }
-    if (kind === "old") { old += ch; changed = true; continue; }
-    if (kind === "new") { now += ch; changed = true; continue; }
-    old += ch; now += ch; // live text inside a word being edited belongs to BOTH versions
+    if (kind === "old") { old += ch; changed = true; continue; } // a tombstone advances no live offset
+    if (kind === "new") { now += ch; changed = true; live += ch.length; continue; }
+    old += ch; now += ch; live += ch.length; // live text inside a word being edited is in BOTH
   }
   closeRegion();
   if (same !== "") pieces.push({ kind: "same", text: same });

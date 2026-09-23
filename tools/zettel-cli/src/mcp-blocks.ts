@@ -1,4 +1,4 @@
-import { readBlockProjection } from "@zettel/projection";
+import { readBlockProjection, type ChangeSet } from "@zettel/projection";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { APPEND_ALLOWED_MARKS, listDepthOf } from "@zettel/collaboration";
@@ -83,9 +83,13 @@ export const replyBlocks = (value: unknown, dir: string, seats: readonly string[
   return parseMentions(blocks, seats);
 };
 
-export const structuredBody = (doc: Doc) => bodyReadings(doc).map(row => {
+export const structuredBody = (doc: Doc, changes?: ChangeSet) => bodyReadings(doc, changes).map(row => {
   const spans: { type: string; from: number; to: number; value?: string }[] = [];
   const active = new Map<string, typeof spans[number]>();
+  // The LIVE projection, deliberately, even under a change set: the loop below pairs each inline
+  // node with `row.inlineSegments[i]`, and a diff reading's shown tombstones are in the nodes but
+  // (rightly) not in the segments, so pairing against them would shift every mark span after the
+  // first removal. The diff travels as `row.changes`, which carries its own offsets.
   const inline = readBlockProjection(doc, row.markerId)?.block.inline ?? [];
   inline.forEach((node, i) => {
     const segment = row.inlineSegments[i]!;
@@ -103,6 +107,7 @@ export const structuredBody = (doc: Doc) => bodyReadings(doc).map(row => {
   });
   const lang = attributesAt(doc, row.markerOffset)["lang"];
   return { handle: row.handle, kind: row.blockType, text: row.text, spans,
+    ...(row.changes === undefined ? {} : { changes: row.changes }),
     ...(row.parent === undefined ? {} : { parent: serializePositionId(row.parent) }),
     ...(row.checked === undefined ? {} : { checked: row.checked }), ...(typeof lang === "string" ? { lang } : {}),
     ...(row.textOnly ? {} : { objects: row.inlineSegments.filter(s => s.object).map(s => ({ from: s.displayFrom, to: s.displayTo })) }),

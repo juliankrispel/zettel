@@ -196,7 +196,7 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
   }
 
   const json = flags.has("json");
-  if (json) {
+  if (json && scope.changes.length === 0) {
     if (flags.has("comments")) {
       if (flags.has("handles") || flags.has("marks") || flags.has("markdown") || selected.length > 0) {
         throw new Error("read: --comments --json cannot be mixed with handles, marks, markdown, or scoped output");
@@ -268,7 +268,8 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     }
     const { txns } = readDir(dir);
     const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
-    console.log(renderBody(bodyReadings(c.doc, changeSetFromNames(scope.changes, txns)), { handles: true, authors: true }));
+    const rows = bodyReadings(c.doc, changeSetFromNames(scope.changes, txns));
+    console.log(json ? renderBodyJson(rows) : renderBody(rows, { handles: true, authors: true }));
     return;
   }
 
