@@ -5,7 +5,9 @@
 // projects the shelf from -- so the shelf's "changed" and the stepper's "1 of N" cannot disagree.
 import { describe, expect, it } from "vitest";
 import type { ChangeWrite } from "./change-review.ts";
-import { blocksWritten, changeStops, kindOf, stepperLabel } from "./change-review.ts";
+import { blocksWithRemovals, blocksWritten, changeStops, kindOf, stepperLabel } from "./change-review.ts";
+import type { BlockNode } from "@zettel/projection";
+import { pid } from "@zettel/model";
 
 const act = (over: Omit<ChangeWrite, "kind"> & { readonly kind?: ChangeWrite["kind"] }): ChangeWrite =>
   ({ kind: "added", ...over });
@@ -161,5 +163,37 @@ describe("what kind of change it was", () => {
 
     expect(kindOf(added)).toBe("added");
     expect(kindOf(rewrote)).toBe("rewrote");
+  });
+});
+
+// THE WORD FOLLOWS THE RENDERING (owner, on screen, 2026-09-23: "this one says nik rewrote the
+// passage but I can't see a diff, should it say 'added'?"). It should: the text nik removed there
+// was added and deleted inside the same unread window, so it was never live for this reader and
+// nothing is struck. `kindOf` reads the transaction and is right about the WRITE; this reads the
+// tree the surface paints, which is what the reader is being told about.
+describe("what the line can claim", () => {
+  const blockOf = (inline: BlockNode["inline"]): BlockNode =>
+    ({ kind: "block", id: pid("m", 7), blockType: "paragraph", inline, children: [] });
+
+  it("names a passage with something struck in it", () => {
+    const tree = { kind: "root" as const, children: [blockOf([
+      { kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "nik" } },
+    ])] };
+    expect([...blocksWithRemovals(tree)]).toEqual(["m:7"]);
+  });
+
+  it("does not name a passage that only gained text", () => {
+    const tree = { kind: "root" as const, children: [blockOf([
+      { kind: "text", text: "new", attrs: { inserted: true, insertedBy: "nik" } },
+    ])] };
+    expect([...blocksWithRemovals(tree)]).toEqual([]);
+  });
+
+  it("looks inside nested blocks, where a list item's removal lives", () => {
+    const item = blockOf([{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "nik" } }]);
+    const tree = { kind: "root" as const, children: [
+      { kind: "block" as const, id: pid("m", 1), blockType: "list", inline: [], children: [item] },
+    ] };
+    expect([...blocksWithRemovals(tree)]).toEqual(["m:7"]);
   });
 });

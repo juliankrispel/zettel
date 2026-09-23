@@ -32,7 +32,7 @@ import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
 import { project, wordAlignedTree } from "@zettel/projection";
 import { renderInert } from "@zettel/view-dom";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { blocksWritten, changeStops, kindOf } from "./change-review.ts";
+import { blocksWithRemovals, blocksWritten, changeStops, kindOf } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
@@ -318,10 +318,8 @@ export const withZoomPage = (
     // is character-exact and a surface that renders it node by node shows the letters two versions
     // share -- <del>oe</del>, <del>ot</del> -- struck one at a time (measured in a browser,
     // 2026-09-23). Same rule as the CLI's own rendering, from the same place.
-    const surface = renderInert(
-      client.doc,
-      wordAlignedTree(project(client.doc, undefined, { changes: unreadChanges })),
-    );
+    const aligned = wordAlignedTree(project(client.doc, undefined, { changes: unreadChanges }));
+    const surface = renderInert(client.doc, aligned);
     if (live !== null) {
       surface.id = "editor";
       surface.className = live.className;
@@ -336,6 +334,13 @@ export const withZoomPage = (
       live.hidden = false;
     };
 
+    // THE WORD FOLLOWS THE RENDERING. `kindOf` reads the transaction, which is right about the
+    // WRITE and can be wrong about the screen: a passage added and then partly deleted, both while
+    // this reader was away, shows nothing struck -- the removed text was never live for them -- yet
+    // the line said "rewrote this passage" over it (owner, on screen, 2026-09-23).
+    const removals = blocksWithRemovals(aligned);
+    const shown = stops.map((stop) => ({ ...stop, kind: removals.has(stop.block) ? "rewrote" as const : "added" as const }));
+
     walk = mountChangeReview({
       host: pageDoc.body,
       // THE RECORD STEPS BACK WHILE ONE PASSAGE IS IN HAND (owner, 2026-09-23): the dimming is CSS
@@ -346,7 +351,7 @@ export const withZoomPage = (
       // find those -- scrolling a hidden element and lighting a passage nobody can see.
       root: surface,
       onEnd: restore,
-      stops,
+      stops: shown,
       // THE SAME LEDGER THE SHELF PROJECTS FROM: reaching a passage clears its files here, which is
       // what makes the row go quiet. Nothing is written to the record.
       // THE SHELF IS TOLD, NOT LEFT TO NOTICE. Marking files read changes what the projection

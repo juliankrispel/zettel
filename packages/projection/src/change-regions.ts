@@ -102,24 +102,49 @@ export const diffPiecesOf = (
     };
     if (!changed) { same += old; reset(); return; }
     pushSame(same); same = "";
-    if (removed && arrived) {
-      pieces.push({ kind: "changed", old, now, from: start, to: live, seats: [...seats] });
-      reset();
-      return;
-    }
-    // Not a replacement: the region's own runs, each as itself. Live text that merely sat beside
-    // an addition or a removal is unchanged text, and says so.
-    let at = start;
+
+    // THE UNIT IS THE WORD, and one rule decides where a word ends.
+    //
+    // Live text is split into words first, so a word can join a change on one side without
+    // dragging its neighbours in. Then two tokens JOIN when:
+    //   - both are changed (a removal and its replacement belong together, however the record
+    //     happens to have split them), or
+    //   - neither side has whitespace at the junction (the change starts or ends MID-WORD, so it
+    //     takes the rest of that word with it).
+    //
+    // That is what makes "about thirty" -> "a minute" read as those words rather than
+    // "a[-bout thirty-]", and "does" -> "needs" read whole rather than "[-doe-]{+need+}s", while a
+    // heading that merely GAINED " — relay" leaves the word it grew from alone -- the addition
+    // begins at a space, so it never reaches back (all three seen on screen, 2026-09-23).
+    interface Token { readonly text: string; readonly kind: Kind }
+    const tokens: Token[] = [];
     for (const part of run) {
-      if (part.kind === "same") { pushSame(part.text); at += part.text.length; continue; }
-      const width = part.kind === "new" ? part.text.length : 0;
-      pieces.push({
-        kind: "changed",
-        old: part.kind === "old" ? part.text : "",
-        now: part.kind === "new" ? part.text : "",
-        from: at, to: at + width, seats: [...seats],
-      });
+      if (part.kind !== "same") { tokens.push(part); continue; }
+      for (const piece of part.text.split(/(\s+)/)) if (piece !== "") tokens.push({ text: piece, kind: "same" });
+    }
+    const joins = (left: Token, right: Token): boolean =>
+      (left.kind !== "same" && right.kind !== "same")
+      || (!/\s$/.test(left.text) && !/^\s/.test(right.text));
+
+    let at = start;
+    let from = 0;
+    while (from < tokens.length) {
+      let to = from + 1;
+      while (to < tokens.length && joins(tokens[to - 1]!, tokens[to]!)) to += 1;
+      const group = tokens.slice(from, to);
+      const width = group.reduce((sum, t) => sum + (t.kind === "old" ? 0 : t.text.length), 0);
+      if (group.every((t) => t.kind === "same")) {
+        pushSame(group.map((t) => t.text).join(""));
+      } else {
+        pieces.push({
+          kind: "changed",
+          old: group.filter((t) => t.kind !== "new").map((t) => t.text).join(""),
+          now: group.filter((t) => t.kind !== "old").map((t) => t.text).join(""),
+          from: at, to: at + width, seats: [...seats],
+        });
+      }
       at += width;
+      from = to;
     }
     reset();
   };

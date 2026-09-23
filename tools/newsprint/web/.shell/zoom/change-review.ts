@@ -18,6 +18,8 @@
 // transaction -- which blocks it touched -- and that comes from `footprintOf`, the shared
 // primitive `changes.ts` itself is built on. One derivation, no fence broken.
 
+import type { ChildNode as ProjChild, ProjTree } from "@zettel/projection";
+
 /** One passage to stop at, with everything the line needs to speak and the walk needs to clear. */
 export interface ChangeStop {
   /** The `agent:counter` block key -- what `data-z` carries in the rendered document. */
@@ -186,4 +188,31 @@ export const writtenIds = (
     }
   }
   return { inserted, deleted };
+};
+
+/**
+ * The blocks whose diff a reader can actually SEE a removal in.
+ *
+ * `kindOf` reads a transaction's ops, which is the honest answer about the WRITE -- but not about
+ * what is on screen. A passage somebody added and somebody else then partly deleted, both inside
+ * the window this reader was away, shows no removal at all: the deleted text was never live for
+ * them (born and buried). The line said "rewrote this passage" over a passage with nothing struck
+ * in it (owner, on screen, 2026-09-23).
+ *
+ * So the word follows the rendering: this walks the very tree the surface paints.
+ */
+export const blocksWithRemovals = (tree: ProjTree): Set<string> => {
+  const found = new Set<string>();
+  const visit = (child: ProjChild): void => {
+    if (child.kind === "block") {
+      if (child.inline.some((node) => node.kind === "text" && node.attrs["deleted"] === true)) {
+        found.add(`${child.id.agent}:${child.id.counter}`);
+      }
+      child.children.forEach(visit);
+      return;
+    }
+    child.children.forEach(visit);
+  };
+  tree.children.forEach(visit);
+  return found;
 };

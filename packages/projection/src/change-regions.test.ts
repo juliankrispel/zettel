@@ -115,11 +115,14 @@ test("a rendered diff groups into whole words", () => {
     { kind: "text", text: " needs a nudge", attrs: { inserted: true, insertedBy: "alex" } },
   ]));
 
+  // "app" is untouched and says so; the words either side of it carry their own two versions.
   expect(inlineOf(aligned).map((n) => [n.kind === "text" ? n.text : "?", n.kind === "text" ? n.attrs : {}]))
     .toEqual([
       ["the ", {}],
-      ["app does not", { deleted: true, deletedBy: "alex" }],
-      ["the desktop app needs a nudge", { inserted: true, insertedBy: "alex" }],
+      ["the desktop ", { inserted: true, insertedBy: "alex" }],
+      ["app", {}],
+      [" does not", { deleted: true, deletedBy: "alex" }],
+      [" needs a nudge", { inserted: true, insertedBy: "alex" }],
     ]);
 });
 
@@ -164,12 +167,20 @@ test("a pure addition leaves the word it grew from alone", () => {
   ]);
 });
 
-test("a pure removal leaves the words around it alone", () => {
+// A removal that eats the END of a word takes the whole word with it: the reader is shown
+// "keeping" becoming "keep", not the word "keep" with three letters struck after it.
+test("a removal inside a word shows the whole word, both ways", () => {
   const pieces = diffPieces(block([["keep", "same"], ["ing", "old"]]), display);
 
-  expect(pieces).toEqual([
-    { kind: "same", text: "keep" },
-    { kind: "changed", old: "ing", now: "", from: 4, to: 4, seats: ["nik"] },
+  expect(pieces).toEqual([{ kind: "changed", old: "keeping", now: "keep", from: 0, to: 4, seats: ["nik"] }]);
+});
+
+// But a removal of a WHOLE word leaves its neighbours alone -- they are words nobody edited.
+test("a removal of a whole word leaves its neighbours alone", () => {
+  const pieces = diffPieces(block([["keep ", "same"], ["gone", "old"], [" tail", "same"]]), display);
+
+  expect(pieces.filter((p) => p.kind === "changed")).toEqual([
+    { kind: "changed", old: "gone", now: "", from: 5, to: 5, seats: ["nik"] },
   ]);
 });
 
