@@ -29,7 +29,8 @@ import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.
 import { mountSidebar } from "./sidebar.ts";
 import { offsetOf, readingOf } from "@zettel/model";
 import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
-import { diffPieces, readBlockProjection } from "@zettel/projection";
+import { project } from "@zettel/projection";
+import { renderInert } from "@zettel/view-dom";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
 import { blocksWritten, changeStops, kindOf, writtenIds, type PassageRun } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
@@ -279,6 +280,16 @@ export const withZoomPage = (
     // reader will scroll through, and a block the document no longer holds has nowhere to go.
     const order = [...pageDoc.querySelectorAll<HTMLElement>("#editor [data-z]")]
       .map((node) => node.dataset["z"]!);
+    // EVERY UNREAD WRITE AT ONCE, not one stop's. The surface shows the record as it changed while
+    // this reader was away; the stepper walks between those changes rather than revealing them.
+    const unreadChanges = {
+      writes: files.flatMap((file) => {
+        if (!unread.has(file.name)) return [];
+        const write = writeRangeOfName(file.name);
+        return write === null ? [] : [write];
+      }),
+    };
+
     const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
     // WHAT THE PASSAGE SAID BEFORE, read off the store's tombstones rather than by replaying the
     // record: the words these writes removed are still there, marked dead.
@@ -311,39 +322,47 @@ export const withZoomPage = (
       return out;
     };
 
+    // THE DIFF GOES IN THE RECORD, NOT BESIDE IT (owner's ruling, 2026-09-23). While the walk is
+    // up, the record is a READ-ONLY rendering of the diff reading: removed words struck where they
+    // stood, added words marked, every unread write at once.
+    //
+    // A `render()`, never a `mount()`. A tombstone occupies no live offset, so a DOM carrying one
+    // cannot back an editing surface -- `blockTextOf` and `blockModelTextOf` would disagree over
+    // it by construction (packages/view-dom/src/block-text.ts:98-121, which states this as binding
+    // on exactly this work). `renderInert` is view-dom's own answer: everything `render()` does
+    // minus the line that makes a subtree editable.
+    //
+    // IT TAKES THE EDITOR'S ID rather than sitting beside it, because 135 selectors across
+    // document.css and zoom.css hang off `#editor` and a sibling would inherit none of the
+    // record's typography. The live host is parked -- hidden, renamed, otherwise untouched -- and
+    // handed back whole when the walk ends; there is exactly one `#editor` at any moment.
+    const live = pageDoc.getElementById("editor");
+    const surface = renderInert(client.doc, project(client.doc, undefined, { changes: unreadChanges }));
+    if (live !== null) {
+      surface.id = "editor";
+      surface.className = live.className;
+      live.id = "editor-parked";
+      live.hidden = true;
+      live.after(surface);
+    }
+    const restore = (): void => {
+      surface.remove();
+      if (live === null) return;
+      live.id = "editor";
+      live.hidden = false;
+    };
+
     walk = mountChangeReview({
       host: pageDoc.body,
-      // THE RECORD STEPS BACK WHILE ONE PASSAGE IS IN HAND (owner, 2026-09-23). The editor's own
-      // DOM is not ours to rewrite, but a class on its host is: the dimming is CSS over the
-      // blocks it already renders, and it leaves with the walk.
-      dim: pageDoc.getElementById("editor"),
+      // THE RECORD STEPS BACK WHILE ONE PASSAGE IS IN HAND (owner, 2026-09-23): the dimming is CSS
+      // over the blocks the review surface renders, and it leaves with the walk.
+      dim: surface,
+      // Passages are looked up HERE, not in the page: the parked editor still holds a block for
+      // every `data-z` this walk names, earlier in document order, and a page-wide query would
+      // find those -- scrolling a hidden element and lighting a passage nobody can see.
+      root: surface,
+      onEnd: restore,
       stops,
-      wording: (stop) => {
-        // FROM THE READING, NOT FROM A RECONSTRUCTION. This used to rebuild the previous wording
-        // out of tombstones -- keep what the write deleted, drop what it inserted -- which holds
-        // for ONE write and fails for two: `revise` splices at CHARACTER granularity, so a
-        // character inserted by one write and deleted by the next belongs to both sets and the
-        // result wove the two versions together ("was Notingisfthmexcepaatk", on screen,
-        // 2026-09-23). The quote was guarded off to single-write stops and simply went missing.
-        //
-        // A diff reading classifies each character by WHICH WRITE touched it, so overlap is not a
-        // special case: the guard is gone, and a passage several unread writes have worked over
-        // quotes as correctly as one.
-        const changes = { writes: stop.files.flatMap((file) => {
-          const write = writeRangeOfName(file);
-          return write === null ? [] : [write];
-        }) };
-        if (changes.writes.length === 0) return null;
-        // `stop.block` is this walk's own key for a marker -- `agent:counter`, the same spelling
-        // `runsOfBlock` matches on above -- and the reading wants the id itself. A seat may carry
-        // a namespace (`cc/perf`) but never a colon, so the split is the last one.
-        const cut = stop.block.lastIndexOf(":");
-        if (cut <= 0) return null;
-        const marker = { agent: stop.block.slice(0, cut), counter: Number(stop.block.slice(cut + 1)) };
-        if (!Number.isSafeInteger(marker.counter)) return null;
-        const block = readBlockProjection(client.doc, marker, { changes })?.block;
-        return block === undefined ? null : diffPieces(block, (node) => node.kind === "text" ? node.text : "\uFFFC");
-      },
       // THE SAME LEDGER THE SHELF PROJECTS FROM: reaching a passage clears its files here, which is
       // what makes the row go quiet. Nothing is written to the record.
       // THE SHELF IS TOLD, NOT LEFT TO NOTICE. Marking files read changes what the projection

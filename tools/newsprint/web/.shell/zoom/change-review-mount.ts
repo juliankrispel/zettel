@@ -12,7 +12,6 @@
 // whole record at the start: a reader who opens the walk and closes it after one passage has read
 // one passage, and tomorrow's shelf should still say so.
 import { stepperLabel, type ChangeStop } from "./change-review.ts";
-import type { DiffPiece } from "@zettel/projection";
 
 export interface ChangeReviewOptions {
   readonly host: HTMLElement;
@@ -30,13 +29,15 @@ export interface ChangeReviewOptions {
    * wording, and showing "Before: (nothing)" would be a statement about a version that never was.
    */
   /**
-   * WHAT THIS PASSAGE SAID BEFORE THE WRITES THIS READER HAS NOT SEEN — as the diff reading's own
-   * pieces, never a reconstruction.
+   * Where passages are looked up, when the walk renders its own surface.
    *
-   * Absent for a stop that only ADDED text: there is no previous wording, and "was (nothing)"
-   * would be a statement about a version that never existed.
+   * The review surface takes the editor's place while a walk is up, and the parked editor still
+   * holds a block for every `data-z` the walk names -- earlier in document order. A page-wide
+   * query would find those: scrolling a hidden element, lighting a passage nobody can see.
    */
-  readonly wording?: (stop: ChangeStop) => readonly DiffPiece[] | null;
+  readonly root?: HTMLElement;
+  /** Called when the walk ends, however it ends: the caller puts the editor back. */
+  readonly onEnd?: () => void;
 }
 
 export interface ChangeReview {
@@ -47,93 +48,6 @@ export interface ChangeReview {
 }
 
 const HERE = "zoom-change-here";
-
-/** Back up to a word boundary, at most `words` words, so a fragment starts where a word does. */
-const backTo = (text: string, at: number, words: number): number => {
-  let cursor = at;
-  for (let taken = 0; taken < words && cursor > 0; taken += 1) {
-    const space = text.lastIndexOf(" ", Math.max(0, cursor - 2));
-    if (space < 0) return 0;
-    cursor = space + 1;
-  }
-  return cursor;
-};
-
-/** Forward to a word boundary, at most `words` words. */
-const onTo = (text: string, at: number, words: number): number => {
-  let cursor = at;
-  for (let taken = 0; taken < words && cursor < text.length; taken += 1) {
-    const space = text.indexOf(" ", cursor + 1);
-    if (space < 0) return text.length;
-    cursor = space;
-  }
-  return cursor;
-};
-
-/**
- * WHAT WENT, WITH JUST ENOUGH OF WHAT IT SAT IN.
- *
- * Three versions of this were wrong on screen before this one. The whole old passage with changed
- * words struck read as confetti; the whole old passage plain asked the reader to read the same
- * paragraph twice; the removals ALONE came out as "was on day one … are asked to" -- true, and
- * meaningless, because the words a sentence loses are often the ones that only mean anything in
- * place (owner, 2026-09-23).
- *
- * So: each removal shown struck, inside a few words of its own context, fragments joined by an
- * ellipsis. Enough to recognise where in the sentence it was; not so much that the sentence is
- * republished. A passage whose whole text went has no context to show, so it is shown plain --
- * there, repeating it IS the information.
- */
-const CONTEXT_WORDS = 3;
-
-/** The last `words` words of a run of unchanged text, with a leading ellipsis if it was cut. */
-const tailOf = (text: string, words: number): string => {
-  const from = backTo(text, text.length, words);
-  return from > 0 ? `… ${text.slice(from)}` : text;
-};
-
-/** The first `words` words, with a trailing ellipsis if there is more after them. */
-const headOf = (text: string, words: number): string => {
-  const to = onTo(text, 0, words);
-  return to < text.length ? `${text.slice(0, to)} …` : text;
-};
-
-const previousWording = (page: Document, pieces: readonly DiffPiece[]): HTMLElement | null => {
-  const changed = pieces.filter((piece) => piece.kind === "changed");
-  if (changed.length === 0 || changed.every((piece) => piece.kind === "changed" && piece.old === "")) return null;
-  const quote = page.createElement("p");
-  quote.className = "zoom-change-diff";
-  const said = page.createElement("span");
-  said.className = "zoom-change-was";
-  said.textContent = "was";
-  quote.append(said);
-
-  // A FEW WORDS EITHER SIDE, NEVER THE PARAGRAPH. Printing every unchanged piece would republish
-  // the passage sitting directly beneath the bubble -- "asking the user to read two things twice"
-  // (owner, on screen, 2026-09-22). Printing the removals alone read as nonsense ("was the"), for
-  // the opposite reason: the words a sentence loses often mean nothing out of place.
-  pieces.forEach((piece, at) => {
-    if (piece.kind === "changed") {
-      if (piece.old === "") return;   // a pure addition has no previous wording to quote
-      const gone = page.createElement("del");
-      gone.textContent = piece.old;
-      quote.append(gone);
-      return;
-    }
-    const after = pieces[at + 1];
-    const before = pieces[at - 1];
-    if (before?.kind === "changed" && after?.kind === "changed") {
-      // Between two changes: keep it whole rather than eliding its middle, which would cut the
-      // one stretch of text that shows how the two changes relate.
-      quote.append(piece.text);
-    } else if (before?.kind === "changed") {
-      quote.append(headOf(piece.text, CONTEXT_WORDS));
-    } else if (after?.kind === "changed") {
-      quote.append(tailOf(piece.text, CONTEXT_WORDS));
-    }
-  });
-  return quote;
-};
 
 export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
   const page = opts.host.ownerDocument;
@@ -173,7 +87,6 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
 
   let at = -1;
   let here: Element | null = null;
-  let diff: Element | null = null;
 
   const leave = (): void => {
     here?.classList.remove(HERE);
@@ -186,26 +99,15 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     at = index;
     label.textContent = stepperLabel(stop, index, opts.stops.length);
     leave();
-    here = page.querySelector(`[data-z="${stop.block}"]`);
+    here = (opts.root ?? page).querySelector(`[data-z="${stop.block}"]`);
     here?.classList.add(HERE);
     // NEAR THE TOP, NOT THE MIDDLE: the line sits just above the passage, so bringing the passage
     // to the middle would leave the line stranded over the text above it.
     here?.scrollIntoView({ block: "start", behavior: "smooth" });
 
-    // ONLY WHAT IT SAID BEFORE. The first version of this showed Before AND After, which meant
-    // reading the same paragraph twice -- the After was the passage sitting directly beneath the
-    // card, in the document, where it already was. "It is terrible" (owner, on screen,
-    // 2026-09-22), and rightly: the new wording is not news to somebody looking straight at it.
-    diff?.remove();
-    diff = null;
-    const wording = stop.kind === "rewrote" ? opts.wording?.(stop) ?? null : null;
-    const was = wording === null ? null : previousWording(page, wording);
-    if (was !== null) {
-      diff = was;
-      line.insertBefore(was, controls);
-    }
-    // The hairline over the acts belongs to the quote: an addition has neither.
-    controls.classList.toggle("has-quote", was !== null);
+    // THE DIFF IS IN THE RECORD (owner's ruling, 2026-09-23): the surface behind this bubble
+    // renders the passage with its removals struck where they stood and its additions marked, so
+    // the bubble says who and how far along, and nothing the reader can already see.
     place();
     // REACHED IS READ. The passage is on screen and named in the line; the ledger records exactly
     // that, for every file that touched it -- a passage half-acknowledged comes back tomorrow
@@ -309,10 +211,17 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
   const watcher = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(settle) : null;
   watcher?.observe(frame);
 
+  // ONCE, HOWEVER IT IS REACHED. Three paths end a walk -- the Close button, the caller's own
+  // `close()`, and the reply review claiming the slot -- and they overlap: a caller that closes
+  // after the reader already did would otherwise put the editor back a second time, over whatever
+  // the next walk had just set up.
+  let ended = false;
   const end = (): void => {
+    if (ended) return;
+    ended = true;
+    opts.onEnd?.();
     opts.dim?.classList.remove("zoom-walking");
     leave();
-    diff?.remove();
     win.removeEventListener("scroll", place, true);
     win.removeEventListener("resize", place);
     frame.removeEventListener("transitionend", settle);

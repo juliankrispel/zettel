@@ -497,3 +497,45 @@ test("a well-formed list renders with no shadow element", () => {
   expect(root.querySelectorAll("[data-z-shadow]")).toHaveLength(0);
   expect(root.children[0]!.getAttribute("data-z")).toBe("a:0");
 });
+
+// THE OTHER HALF OF A DIFF READING. A tombstone renders inside <del> (above); text a named write
+// ADDED renders inside <ins>, coloured by the same author-slug rule -- so a read-only surface
+// showing what changed can show BOTH halves, in place, without a second renderer inventing its
+// own paint. Live text outside a change set carries neither attribute and is untouched.
+const changedTree = (): ProjTree => ({
+  kind: "root",
+  children: [
+    {
+      kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
+      inline: [
+        { kind: "text", text: "kept ", attrs: {} },
+        { kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "alex" } },
+        { kind: "text", text: "new", attrs: { inserted: true, insertedBy: "nik" } },
+      ],
+    },
+  ],
+});
+
+test("an inserted TextNode renders inside <ins>, coloured by the seat that added it", () => {
+  const { root } = render(doc(), changedTree());
+
+  const ins = root.querySelector("ins.ins-author-nik");
+  expect(ins).not.toBeNull();
+  expect(ins!.textContent).toBe("new");
+  // The removal keeps its own paint, and the untouched text gets neither.
+  expect(root.querySelector("del.del-author-alex")!.textContent).toBe("gone");
+  expect(root.querySelectorAll("ins").length).toBe(1);
+});
+
+test("an inserted node with no seat renders a bare <ins>", () => {
+  const { root } = render(doc(), {
+    kind: "root",
+    children: [{
+      kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
+      inline: [{ kind: "text", text: "new", attrs: { inserted: true } }],
+    }],
+  });
+  const ins = root.querySelector("ins")!;
+  expect(ins.className).toBe("");
+  expect(ins.textContent).toBe("new");
+});

@@ -454,7 +454,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   }
 };
 
-// A deleted TextNode's deleter agent → a CSS-class slug for `del-author-<slug>`
+// A changed TextNode's seat → a CSS-class slug for `del-author-<slug>` / `ins-author-<slug>`
 // (the showDeleted reading colours struck text by its deleter). Non-string / empty
 // ⇒ undefined ⇒ a bare <del> with no colour class.
 const slugOf = (deletedBy: unknown): string | undefined => {
@@ -630,6 +630,20 @@ export const captureInline = (
       if (slug !== undefined) del.className = `del-author-${slug}`;
       del.appendChild(inner);
       inner = del;
+    }
+    // THE OTHER HALF OF A DIFF READING (2026-09-23): text a NAMED WRITE added, in a reading
+    // scoped to a set of writes. <ins> is <del>'s semantic pair and takes the same author-slug
+    // rule, so a read-only surface can show both halves of what changed without a second
+    // renderer inventing its own paint. Absent from the live editor's DOM for the same reason
+    // <del> is: nothing sets `inserted` unless a change set was asked for, and a change set
+    // never reaches a `mount()` -- a tombstone occupies no live offset, so the DOM and the model
+    // would disagree over it (block-text.ts's binding note).
+    if (inl.kind === "text" && inl.attrs["inserted"] === true) {
+      const ins = document.createElement("ins");
+      const slug = slugOf(inl.attrs["insertedBy"]);
+      if (slug !== undefined) ins.className = `ins-author-${slug}`;
+      ins.appendChild(inner);
+      inner = ins;
     }
     // The two coalescing wrappers, closed then opened OUTERMOST-FIRST. A run that leaves the
     // anchor (different or absent link) also leaves any span nested inside it, so closing the

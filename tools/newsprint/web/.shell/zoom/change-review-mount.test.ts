@@ -189,3 +189,41 @@ it("follows the passage while the page is still moving", () => {
   expect(line.style.left).not.toBe(before);
   review.close();
 });
+
+// ---- the surface the walk speaks over ---------------------------------------------------------
+
+// Passages are found in the WALK'S OWN SURFACE, not in the page. While a walk is up the parked
+// editor still holds a block for every `data-z` the walk names, earlier in document order, so a
+// page-wide query would find those instead: scrolling a hidden element, and lighting a passage
+// nobody can see.
+it("looks passages up in its own surface, not in the parked editor", () => {
+  document.body.innerHTML = `
+    <div id="editor-parked" hidden><p data-z="m:2">stale</p><p data-z="m:7">stale</p></div>
+    <div id="editor"><p data-z="m:2">fresh</p><p data-z="m:7">fresh</p></div>`;
+  for (const node of document.querySelectorAll<HTMLElement>("[data-z]")) node.scrollIntoView = vi.fn();
+  const surface = document.getElementById("editor")!;
+
+  const review = mountChangeReview({ host: document.body, root: surface, stops, markRead: () => {} });
+
+  const lit = document.querySelectorAll(".zoom-change-here");
+  expect(lit).toHaveLength(1);
+  expect(lit[0]!.textContent).toBe("fresh");
+  review.close();
+});
+
+// THE EDITOR COMES BACK, however the walk ends. It is handed to the walk parked -- hidden, renamed
+// -- and a walk that forgot to give it back would leave the record unreadable and uneditable with
+// no way out but a reload.
+it("tells its caller to put the editor back, on Close and on yielding the slot", () => {
+  withPassages();
+  const ends: string[] = [];
+
+  const first = mountChangeReview({ host: document.body, stops, markRead: () => {}, onEnd: () => ends.push("closed") });
+  document.querySelector<HTMLButtonElement>(".zoom-change-close")!.click();
+  expect(ends).toEqual(["closed"]);
+  first.close();
+
+  const second = mountChangeReview({ host: document.body, stops, markRead: () => {}, onEnd: () => ends.push("yielded") });
+  second.yieldSlot();
+  expect(ends).toEqual(["closed", "yielded"]);
+});
