@@ -121,3 +121,44 @@ const editableReply = (blocks: readonly ReplyBlock[]): ReplyInputBlock[] => bloc
 export const structuredThreads = (doc: Doc) => readThreads(doc).map(thread => ({
   ...thread, replies: thread.replies.map(reply => ({ ...reply, blocks: editableReply(reply.blocks) })),
 }));
+
+/**
+ * WHAT MOVED SINCE A READING, rather than the document (row 170).
+ *
+ * An agent working a record over time re-read the whole thing on every turn. Measured through
+ * the live MCP door on 2026-09-23: one board's `view:"body"` is 385 KB, of which 373 KB is the
+ * comment threads -- so scoping BLOCKS alone would have left almost all of the cost in place.
+ * Turns are scoped here for that reason, not for symmetry.
+ *
+ * The comparison is a plain structural diff of the two readings rather than a seq filter, and
+ * deliberately: neither `structuredBody` nor `structuredThreads` carries a seq, and threading one
+ * through every row to save a replay would buy a little speed for a lot of new bookkeeping in the
+ * one family (readings) this repo has already had to un-quadratic once.
+ *
+ * REMOVALS ARE NAMED, never merely absent. A changed-blocks-only answer cannot distinguish "this
+ * block is unchanged" from "this block is gone", and an agent that cannot tell carries a stale
+ * picture forward -- absence refusing rather than substituting (house law).
+ */
+export const movedSince = (before: Doc, now: Doc) => {
+  const wasBlock = new Map(structuredBody(before).map(b => [b.handle, JSON.stringify(b)]));
+  const nowBlocks = structuredBody(now);
+  const live = new Set(nowBlocks.map(b => b.handle));
+  const blocks = nowBlocks.filter(b => wasBlock.get(b.handle) !== JSON.stringify(b));
+  const removed = [...wasBlock.keys()].filter(handle => !live.has(handle));
+
+  const beforeThreads = structuredThreads(before);
+  const wasReply = new Map<string, string>();
+  for (const thread of beforeThreads) for (const reply of thread.replies) wasReply.set(reply.handle, JSON.stringify(reply));
+  // A thread's OWN state (resolved, retracted, its anchor) moves independently of its replies,
+  // so it is compared with the replies stripped -- otherwise a thread that was merely resolved
+  // would either be missed or drag every reply it holds back across the wire.
+  const wasThread = new Map(beforeThreads.map(t => [t.handle, JSON.stringify({ ...t, replies: [] })]));
+
+  const threads = structuredThreads(now).flatMap(thread => {
+    const replies = thread.replies.filter(r => wasReply.get(r.handle) !== JSON.stringify(r));
+    const settled = wasThread.get(thread.handle) === JSON.stringify({ ...thread, replies: [] });
+    return replies.length === 0 && settled ? [] : [{ ...thread, replies }];
+  });
+
+  return { blocks, removed, threads };
+};

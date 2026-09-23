@@ -1,10 +1,10 @@
 import { editBlocks, wrapBlocks } from "./mcp-edits.ts";
-import { bodyBlocksSchema, replyBlocksSchema, bodyBlocks, replyBlocks, structuredBody, structuredThreads, spanSchema } from "./mcp-blocks.ts";
+import { bodyBlocksSchema, replyBlocksSchema, bodyBlocks, replyBlocks, movedSince, structuredBody, structuredThreads, spanSchema } from "./mcp-blocks.ts";
 import { changeSetFromNames } from "./change-set-args.ts";
 import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
 import { recordCopies } from "./shelf-names.ts";
-import { appendPlacement, currentReading } from "./structured-writes.ts";
+import { appendPlacement, currentReading, resolveReading } from "./structured-writes.ts";
 import { parse as parseMarkdown } from "@zettel/markdown";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -713,15 +713,28 @@ export const zettelTools = (
   {
     name: "zettel_read",
     description:
-      "Read a record. Use format=json for Colophon blocks, spans, threads and a reading token for zettel_edit. view=\"body\" (default): every block with its handle and author, then the " +
-      "comment threads. view=\"comments\": just the comment threads. view=\"handles\": just the " +
-      "blocks, for picking a handle to comment or reply against. To be told when you are named, loop on zettel_wait; do not poll this tool.",
+      "Read a record. READING IT AGAIN IS THE EXPENSIVE CALL: a busy board's body runs to hundreds of " +
+      "kilobytes, most of it comment threads. Pass since=<the `reading` from your last read> to get only " +
+      "what moved, plus `removed`; that is the call to reach for on every turn after the first. " +
+      "view=\"handles\" is the cheap way to orient when you only need a handle to write against; " +
+      "view=\"comments\" is the threads alone. format=\"json\" gives blocks, spans and the reading token " +
+      "zettel_edit needs, and costs about twice the text form, so ask for it when you are going to write. " +
+      "To be told when you are named, loop on zettel_wait; do not poll this tool.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" },
         format: { type: "string", enum: ["json", "text"], description: "Use json for structured editing; text is the legacy presentation." },
         view: { type: "string", enum: ["body", "comments", "handles"], description: "default: body" },
+        since: {
+          type: "string",
+          description:
+            "A reading token from an earlier read of THIS record (the `reading` field). Returns only " +
+            "the blocks and turns that moved at or after it, plus `removed` naming any block that is " +
+            "gone, and a fresh `reading` to pass next time. Omit it for the whole record. Requires " +
+            "format:\"json\". This is NOT zettel_wait's cursor: that one tracks which mentions you " +
+            "have been told about, this one tracks how far you have read.",
+        },
         changes: {
           type: "array", items: { type: "string" },
           description:
@@ -749,12 +762,35 @@ export const zettelTools = (
       }
       const changeSet = asked === undefined ? undefined : changeSetFromNames(asked as string[], txns);
       if (args.format !== undefined && args.format !== "json" && args.format !== "text") throw new Error("format must be json or text");
-      if (args.format === "json") return JSON.stringify({
-        reading: currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token,
-        ...(view === "comments" ? {} : { blocks: structuredBody(doc, changeSet) }),
-        ...(view === "handles" ? {} : { threads: structuredThreads(doc) }),
-        ...(sealedAbsent.length ? { sealedAbsent } : {}),
-      }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
+      const since = args["since"];
+      if (since !== undefined) {
+        if (typeof since !== "string") throw new Error("since must be a reading token, as returned by this tool's `reading`");
+        // REFUSED, not half-applied: `format:"text"` has no `reading` to have come from and no
+        // shape to express `removed` in, so a text-format `since` could only ever be a guess.
+        if (args.format !== "json") throw new Error('since requires format: "json" — the reading token it takes is only reported there');
+        if (changeSet !== undefined) throw new Error("since and changes answer different questions; ask one at a time");
+      }
+      if (args.format === "json") {
+        const reading = currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token;
+        if (since !== undefined) {
+          // Throws by itself when the token is newer than this replica or names a reading this
+          // record cannot reproduce -- the same guard `zettel_edit` leans on, not a second one.
+          const before = resolveReading(baseJson, txns, since, { dir, keysRoot: identity?.keysRoot }).doc;
+          const moved = movedSince(before, doc);
+          return JSON.stringify({
+            reading,
+            ...(view === "comments" ? {} : { blocks: moved.blocks, removed: moved.removed }),
+            ...(view === "handles" ? {} : { threads: moved.threads }),
+            ...(sealedAbsent.length ? { sealedAbsent } : {}),
+          }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
+        }
+        return JSON.stringify({
+          reading,
+          ...(view === "comments" ? {} : { blocks: structuredBody(doc, changeSet) }),
+          ...(view === "handles" ? {} : { threads: structuredThreads(doc) }),
+          ...(sealedAbsent.length ? { sealedAbsent } : {}),
+        }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
+      }
       const lines: string[] = [];
       if (cls.kind === "signed") {
         if (cls.regime === "sealed") {
