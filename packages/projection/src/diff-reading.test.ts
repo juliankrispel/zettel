@@ -96,3 +96,49 @@ test("an empty change set flags nothing, byte-identically to the live projection
   const d = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 12), "new"));
   expect(JSON.stringify(diffReading(d, { writes: [] }))).toBe(JSON.stringify(project(d)));
 });
+
+// THE RULE A READER COULD NOT GUESS: text that arrived and left inside the window the reader is
+// asking about was never live for them. Showing it struck through reports a keystroke, not a
+// change.
+test("text inserted and deleted within the same change set is emitted by neither arm", () => {
+  const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 12), "gone"), text(pid("C", 40), "kept"));
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("alex", 12), pid("alex", 13), pid("alex", 14), pid("alex", 15)],
+    livenessId: pid("alex", 16),
+  });
+  const nodes = inline(diffReading(d1, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+
+  expect(nodes.map((n) => n.text)).toEqual(["kept"]);
+  expect(nodes[0]!.attrs).toEqual({});
+});
+
+// The companion case, and a KNOWN GAP rather than a rule: inserted inside the set, removed by a
+// write OUTSIDE it. It is not live, and its deleter is not named, so it is invisible. Pinned so
+// that the day someone changes it, they change it deliberately.
+test("text a later, unnamed write removed is invisible (known gap, v1)", () => {
+  const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 12), "gone"), text(pid("C", 40), "kept"));
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("alex", 12), pid("alex", 13), pid("alex", 14), pid("alex", 15)],
+    livenessId: pid("nik", 200),
+  });
+  const nodes = inline(diffReading(d1, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+
+  expect(nodes.map((n) => n.text)).toEqual(["kept"]);
+});
+
+// The rule is about the DELETED run's own birth, not about the set containing the author's name:
+// text this agent wrote in an EARLIER write and removed in a named one is a real removal.
+test("text written earlier and removed by a named write is still shown", () => {
+  const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 5), "old"), text(pid("C", 40), "kept"));
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("alex", 5), pid("alex", 6), pid("alex", 7)],
+    livenessId: pid("alex", 16),
+  });
+  const nodes = inline(diffReading(d1, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+
+  expect(nodes.map((n) => n.text)).toEqual(["old", "kept"]);
+  expect(nodes[0]!.attrs).toEqual({ deleted: true, deletedBy: "alex" });
+});

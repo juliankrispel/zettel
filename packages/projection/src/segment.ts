@@ -127,7 +127,14 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // A DIFF READING shows a tombstone when a change set names the write that REMOVED it --
       // `livenessId` is the deleter (ADR 006), and "did these writes remove this text" is a
       // question about the deleter, never about the author who first typed it.
-      const named = opts?.changes !== undefined && r.livenessId !== undefined && inSet(r.livenessId);
+      //
+      // BORN AND BURIED inside the same set: the reader never saw this text live, so neither arm
+      // claims it -- showing it struck through would report a keystroke, not a change. Tested on
+      // the run's FIRST character, which is what identifies a wholly-deleted run here; a splice
+      // addresses characters, so the store has already split any run that straddles the boundary.
+      const bornHere = r.kind === "text" && inSet(r.startId);
+      const named = opts?.changes !== undefined && r.livenessId !== undefined
+        && inSet(r.livenessId) && !bornHere;
       if ((opts?.showDeleted === true || named) && r.kind === "text") {
         for (const ch of r.text) {
           items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
