@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.169.4 — 2026-09-24
+
+- Typing in a list item that has nested items under it no longer redraws the item's own content
+  on every keystroke. This was one cause of text briefly flickering at the start of a line.
+
 ## 0.169.3 — 2026-09-23
 
 - An image already on screen no longer reloads while you type near it, and an image still

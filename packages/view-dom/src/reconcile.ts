@@ -177,17 +177,30 @@ const reconcileBlockInto = (
   const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
   const inlines = captureInline(inlineHost, b, doc, { texts: textNodes, br, islands });
   if (firstBlockChildEl && inlineHost === el) {
-    // Move every non-block-child node captureInline just appended back in front of the block
-    // children, preserving their relative order — `insertBefore(node, firstBlockChildEl)` for
-    // each one in document order lands them contiguously right before it. This only ever
-    // relocates BRAND-NEW nodes (captureInline never reuses a wrapper element, and any reused
-    // Text node was already detached above by the staleInlineNodes removal) before anything
-    // else has observed them this call, so it costs nothing selection-wise. The block-child
-    // elements themselves are only ever the (untouched) reference node here, never the node
-    // being moved.
+    // Move any non-block-child that is still SITTING AFTER the block children back in front of
+    // them, preserving relative order. Two things this loop used to get wrong:
+    //
+    // It claimed to relocate "only BRAND-NEW nodes ... so it costs nothing selection-wise". That
+    // was never true of an island shell: partitionChildren deliberately keeps one attached and
+    // reused, so it arrives here as an existing node. Moving it is a remove-then-insert per the
+    // DOM insert algorithm -- the very thing this file's MINIMAL-MOVE comment exists to avoid --
+    // and it detached a live `<img loading="lazy">`, re-arming its deferred load.
+    //
+    // And it asked only for `data-z`, while partitionChildren counts BOTH `data-z` and
+    // `data-z-shadow` as block children (render.ts sets the latter on a shadow container, and the
+    // cursor walk below tests for both). A shadow container therefore failed the test, was taken
+    // for inline content, and was dragged to the front of the block.
+    //
+    // Now: skip real block children under the same predicate the cursor walk uses, and move a
+    // node only when it is genuinely out of order. With captureInline placing inline content
+    // through its own cursor this is usually a no-op pass, which is the point.
     for (const node of Array.from(el.childNodes)) {
-      const isBlockChild = node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute("data-z");
-      if (!isBlockChild) el.insertBefore(node, firstBlockChildEl);
+      const isBlockChild = node.nodeType === Node.ELEMENT_NODE
+        && ((node as Element).hasAttribute("data-z") || (node as Element).hasAttribute("data-z-shadow"));
+      if (isBlockChild) continue;
+      // firstBlockChildEl FOLLOWS this node => the node already precedes the block children.
+      if (node.compareDocumentPosition(firstBlockChildEl) & Node.DOCUMENT_POSITION_FOLLOWING) continue;
+      el.insertBefore(node, firstBlockChildEl);
     }
   }
 
