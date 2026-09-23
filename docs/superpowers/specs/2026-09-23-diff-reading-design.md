@@ -13,8 +13,8 @@
 3. Deletions from writes **outside** the set stay invisible. A reader asked about three
    writes is not shown the record's whole history of removals.
 4. It is **read-only**. It never backs an editing mount.
-5. **One definition, two consumers.** The CLI and the browser read "what changed" from the
-   same function, or they will drift.
+5. **One definition, three doors.** The CLI, the MCP and the browser read "what changed"
+   from the same function and report it in the same shape, or they will drift.
 
 ## Why
 
@@ -88,9 +88,9 @@ projection memos. Node attributes:
 it, and the demo track-changes panel keeps working unchanged.
 
 **Insertion attribution belongs in the reading, not in caller-supplied decorations.**
-Decorations would serve the browser and leave `zettel read --since` unable to say what was
-added, which puts the two consumers back on separate definitions of the same word — the
-thing line 5 of the contract exists to prevent.
+Decorations would serve the browser and leave `zettel read --changes` and its MCP twin
+unable to say what was added, which puts the three doors back on separate definitions of the
+same word — the thing line 5 of the contract exists to prevent.
 
 ### Born and buried inside the same set
 
@@ -118,19 +118,58 @@ as a read-only view swapped in for the duration of a walk and swapped out when t
 closes. Anyone who later wants to edit while deletions are shown must resolve that
 divergence first, in its own slice, with that note as the starting point.
 
-## The first consumer: `zettel read <dir> --since`
+## The doors: `read --changes`, and its MCP twin
 
 `readRecord(dir)` already returns `{ baseJson, txns, doc }`, and each txn carries `{agent,
 range}` — so the change set is one `map` away. The flag takes txn identities, repeatable:
 
 ```
-zettel read <dir> --since alex.12-19 --since nik.4
+zettel read <dir> --changes alex.12-19 --changes nik.4
 ```
 
-Output is the existing body reading with the diff marked in plain text — removals as
-`[-…-]`, insertions as `{+…+}` — so the shape a script sees is the shape it already parses,
-with two unambiguous delimiters added. `--json` carries the spans per block rather than the
-marked-up string.
+**It is not `--since`.** `since` in this codebase already means *cursor* — "what moved after
+this point" — on `zettel_wait`, which takes an opaque base64url one
+(tools/zettel-cli/src/mcp-wait.ts:56-68), and row 170 gives `zettel_read` the same word with
+the same meaning. This flag asks a different question: *what did these writes do*. One word
+for two questions inside one verb family is precisely the drift line 5 forbids. The two
+compose in the obvious direction: a `since` cursor yields the set of files that moved, and
+that set is a `--changes` argument.
+
+### Three doors, one shape
+
+After row 162 agents act through the MCP door, and "what did nik change" is an agent's
+question at least as often as a person's. So `zettel_read` takes `changes: ["alex.12-19",
+…]` and returns the same spans `--json` carries. The wrapper is thin enough to ship in this
+slice; if it is not, the JSON shape is fixed here regardless, so the twin adds no design
+later. The CLI `read` stays (row 162 kept it) — it simply is not the only door.
+
+The shape, per block, alongside its existing reading:
+
+```ts
+readonly changes?: readonly (
+  | { readonly kind: "inserted"; readonly from: number; readonly to: number; readonly seat: string }
+  | { readonly kind: "deleted";  readonly at: number;   readonly text: string; readonly seat: string }
+)[];
+```
+
+An insertion is a **range** in the block's live reading. A removal is a **point plus its
+words**, because a tombstone consumes no live offset — there is no range in the live reading
+to name. Forcing removals into `{from, to}` would invent positions the model does not have,
+and every consumer would have to un-invent them.
+
+### Two diff syntaxes, one rule
+
+`zettel_read` already prints pending suggestions as CriticMarkup — `{--up--}{++down++}`
+(tools/zettel-cli/src/reading.ts:42-43, from the `suggest-insert` / `suggest-delete` attrs).
+This slice adds wdiff markers for what a write did. Two syntaxes in one output are fine only
+if the rule is stated, so it is stated here, in `read --help`, and in the MCP tool
+description:
+
+> **CriticMarkup is proposed. wdiff is happened.** `{--…--}` / `{++…++}` are a suggestion
+> awaiting a decision; `[-…-]` / `{+…+}` are an edit that has already landed.
+
+A record carrying both a pending suggestion and a change set prints each in its own syntax,
+and that is a gate, not a hope.
 
 This is the slice's proof that the reading is usable outside a browser, and the surface that
 makes it testable without a DOM.
@@ -162,11 +201,26 @@ Gates, each red before its implementation:
    scope).
 6. **Cost.** Interval probes per reading stay O(runs · log writes); the count is asserted,
    not timed.
-7. **CLI.** `read --since` on a fixture record prints `[-…-]`/`{+…+}` in the right places,
-   and `--json` carries the same spans.
+7. **CLI.** `read --changes` on a fixture record prints `[-…-]`/`{+…+}` in the right places,
+   and `--json` carries the same spans, removals as `{at, text}` and insertions as
+   `{from, to}`.
+8. **Two syntaxes stay apart.** A record with both a pending suggestion and a change set
+   prints the suggestion as CriticMarkup and the landed change as wdiff, in one reading,
+   neither leaking into the other's delimiters.
 
 ## Known gaps
 
+- **Removed by a write outside the set.** Text inserted by a write in the set and deleted by
+  a write outside it is invisible: it is not live, so it carries no `inserted`; its
+  `livenessId` is outside the set, so it is not emitted as `deleted` either. A reader asking
+  "what did alex change" will not see alex's paragraph if nik removed it afterwards. That is
+  the v1 reading — the reader is being shown the record as it stands, annotated, not a
+  replay — but it is not guessable from the table, so it is written here. The remedy, if it
+  is ever wanted, is a third arm (`{ kind: "withdrawn" }`) and not a change to scope.
+- **Format-only writes read as no change.** A change set whose writes touched only marks
+  inserts and deletes nothing, so the reading is byte-identical to the live one and the
+  answer is "nothing changed" — though the bold did. Marks are a named deferral throughout
+  this design (see tombstone marks above); this is the same deferral seen from the other end.
 - A change set names writes, so a reader who wants "everything since I last looked" must
   turn a watermark into a set of writes themselves. The attention ledger already stores
   unseen files per record, so its consumer has that list; nothing else does.
