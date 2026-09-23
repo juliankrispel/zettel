@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.172.0 — 2026-09-23
+
+- `zettel_read` takes `thread`: read one conversation and the block it hangs on, instead of the
+  whole record. Takes a thread or a reply handle. This is the call for answering a mention — you
+  are handed the handle and never need the document.
+
 ## 0.171.0 — 2026-09-23
 
 - `zettel_read` now leaves resolved conversations out. Pass `threads:"all"` to get them back. On a
