@@ -37,7 +37,10 @@ import { withShellToolbar } from "./toolbar.ts";
 
 const source = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.ts"), "utf8");
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.css"), "utf8");
-const mentionSource = source.slice(source.indexOf("const mentionOptions"), source.indexOf("const choose"));
+// End-marker is the FULL declaration, not a prefix: `indexOf("const choose")` matched the
+// first `const choose*` in the file, so adding `chooseOption` above silently inverted this
+// slice and the gate began reading the wrong region.
+const mentionSource = source.slice(source.indexOf("const mentionOptions"), source.indexOf("const choose = (seat: string)"));
 const paragraph = (value: string): ReplyInputBlock => ({ kind: "paragraph", text: value, spans: [] });
 const BASE = doc(
   marker(pid("seed", 0), "paragraph"),
@@ -692,7 +695,15 @@ test("one fresh derivation paints record threads first, exact-range clusters, an
   expect(mounted.margin.querySelectorAll(".margin-waiting")).toHaveLength(1);
   expect(mounted.margin.textContent).toContain("waiting on you");
   expect(mounted.margin.textContent).not.toMatch(/your turn|needs you|awaits/i);
-  expect((source.match(/readThreads\(editor\.doc\)/g) ?? [])).toHaveLength(1);
+  // ONE derivation on the PAINT path, plus one deliberate cold-path re-read: the Choose tap
+  // re-reads at MINT time on purpose, because two hosts may race an edit to a still-un-ruled
+  // question against a ruling on another ordinal, and the only text that write may honour is
+  // the record's own, then. Reusing the painted threads there would reintroduce exactly that
+  // race. This gate counts source occurrences, so it cannot tell a repaint from a click —
+  // hence the count is stated with its reason rather than raised silently.
+  expect((source.match(/readThreads\(editor\.doc\)/g) ?? [])).toHaveLength(2);
+  expect(source.slice(source.indexOf("const tapOptionToRule"), source.indexOf("marginHost.addEventListener(\"click\", tapOptionToRule)")))
+    .toContain("readThreads(editor.doc)");
   expect((source.match(/unansweredFor\(editor\.doc/g) ?? [])).toHaveLength(1);
   expect(css).toMatch(/\.margin-seat,[^}]*color:\s*var\(--identity\)/s);
   expect(css).not.toMatch(/\.margin-seat[^}]*var\(--action\)/s);
@@ -992,7 +1003,7 @@ test("click and Enter at a decorated caret open anchored threads without moving 
   mounted.mounted.destroy();
 });
 
-test("open cards contract long histories by default and render existing questions without a Choose door", () => {
+test("open cards contract long histories by default and offer a Choose door on an undecided question", () => {
   const alloc = createAllocator("cc/asker", 200);
   const seeded = addThread(BASE, alloc, "record", [paragraph("first turn")]);
   let current = seeded.doc;
@@ -1024,8 +1035,11 @@ test("open cards contract long histories by default and render existing question
   expect(mounted.margin.textContent).toContain("Ship now or wait?");
   expect(mounted.margin.querySelectorAll(".margin-option")).toHaveLength(2);
   expect(mounted.margin.querySelector(".margin-option-recommended")?.textContent).toBe("Recommended");
-  expect(mounted.margin.querySelector("[data-margin-option-tap], .margin-option-tap")).toBeNull();
-  expect([...mounted.margin.querySelectorAll("button")].some((node) => node.textContent === "Choose")).toBe(false);
+  // The shell shipped without this door: `renderOptionsFor` returned `decided: true` on every
+  // path, so the tap was retired for cards that had never been decided. Julian, 2026-09-23:
+  // "clicking choose on one of those doesnt work" — there was nothing to click.
+  expect(mounted.margin.querySelectorAll("[data-margin-option-tap]")).toHaveLength(2);
+  expect([...mounted.margin.querySelectorAll("button")].filter((node) => node.textContent === "Choose")).toHaveLength(2);
   mounted.mounted.destroy();
 });
 
@@ -1276,5 +1290,43 @@ test("an open mention menu sees a human arriving in the document without editing
   await vi.waitFor(() => expect(mounted.margin.querySelector('.margin-mention-option[aria-label^="zoe"]')).not.toBeNull());
   expect(field.value).toBe("@");
   expect(mounted.margin.querySelector('[aria-selected="true"]')).toBeNull();
+  mounted.mounted.destroy();
+});
+
+test("choosing an option writes the ruling, names the option's live text, and retires the door", () => {
+  const alloc = createAllocator("reader", 1_000);
+  const question = addThread(BASE, alloc, "anchored", [
+    { kind: "question", text: "Ship now or wait?", spans: [] },
+    { kind: "option", text: "Ship now", spans: [] },
+    { kind: "option", text: "Wait", spans: [], recommended: true },
+  ], 16, 20);
+  const mounted = scene(question.doc);
+  openMarginThreads([question.handle]);
+
+  const taps = [...mounted.margin.querySelectorAll<HTMLElement>("[data-margin-option-tap]")];
+  expect(taps).toHaveLength(2);
+  taps[1]!.click();
+
+  const thread = marginalia.readThreads(mounted.fake.editor.doc).find((row) => row.handle === question.handle)!;
+  const ruling = thread.replies.find((reply) => reply.blocks[0]?.kind === "ruling");
+  expect(ruling, "the tap must write a ruling turn").toBeDefined();
+  // The text is read from the record at mint time, not from the rendered label.
+  expect(ruling!.blocks[0]!.text).toBe("Wait");
+  expect(marginalia.questionCardOf(thread, thread.replies[0]!)?.decided?.ordinal).toBe(1);
+  mounted.mounted.destroy();
+});
+
+test("a decided card offers no door, so the same question cannot be ruled twice", () => {
+  const alloc = createAllocator("reader", 1_000);
+  const question = addThread(BASE, alloc, "anchored", [
+    { kind: "question", text: "Ship now or wait?", spans: [] },
+    { kind: "option", text: "Ship now", spans: [] },
+    { kind: "option", text: "Wait", spans: [] },
+  ], 16, 20);
+  const mounted = scene(question.doc);
+  openMarginThreads([question.handle]);
+  [...mounted.margin.querySelectorAll<HTMLElement>("[data-margin-option-tap]")][0]!.click();
+  openMarginThreads([question.handle]);
+  expect(mounted.margin.querySelectorAll("[data-margin-option-tap]")).toHaveLength(0);
   mounted.mounted.destroy();
 });

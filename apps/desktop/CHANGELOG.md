@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0 — 2026-09-24
+
+- Answer a question card: each option has a Choose button again, and choosing records the decision in the conversation.
+- Images already on screen no longer reload while you type near them, and an image still loading no longer restarts and shoves the text below it around.
+- Code in a reply wraps instead of running past the edge of the conversation, and looks like code again. A long unbroken line scrolls sideways rather than being cut off.
+- Typing in a list item that has items nested under it no longer makes text flicker at the start of the line.
+- The @-mention list opens wherever the reply box is, stays inside the pane, and follows the option you arrow to.
+- Add a caption to an image in a reply: hover it and press “+ Caption”, the same way it works in the document.
+- Hovering a reply no longer pops a grey system tooltip, and a reply with no time of its own shows one when you hover it.
+- Agents you work with can read one conversation, or only what changed since they last looked, instead of the whole record each time — so they answer sooner.
+
 ## 0.13.0 — 2026-09-21
 
 - Reply and finish a conversation in one step: the caret beside Send offers “Send and resolve”. The separate Resolve link is gone.

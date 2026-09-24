@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { deserialize, serialize, apply, doc as emptyDocOf, type Doc, type AgentId, type Skip, type Op } from "@zettel/model";
 import { txnFromJson, type TxnMeta } from "./txn-io.ts";
-import { classifyRecord, clearEnvelopeOf, parseAnyTxn, type AnyEnvelope, type TxnEnvelopeV2 } from "./identity.ts";
+import { classifyRecord, clearEnvelopeOf, parseAnyTxn, type AnyEnvelope, type RecordClass, type TxnEnvelopeV2 } from "./identity.ts";
 import { parseSealedBase, BASE_FILE_NAME } from "./seal.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
@@ -283,8 +283,22 @@ export const loadDoc = (
   onQuarantine: (bad: readonly QuarantinedTxn[]) => void = warnQuarantine,
   onSkips: (skips: readonly LoadSkip[]) => void = warnSkips,
   seal?: { readonly unseal: Unsealer; readonly onSealed?: (absent: readonly SealedAbsence[]) => void },
+  /**
+   * A classification computed over a DIFFERENT (larger) set of transactions than the ones being
+   * applied -- the whole log, when `txns` here is only a tail.
+   *
+   * Validation and application are not the same question. The signature chain is rooted in the
+   * founding self-grant, which lives in the transactions; classify a tail alone and there is no
+   * birth to trust, so every transaction is withheld. Not hypothetical: six real records replayed
+   * to the wrong document that way before this parameter existed (`dfc117a3`).
+   *
+   * PASSED FROM `read-record.ts` AND NOWHERE ELSE, gated by token in `read-record.test.ts`. A
+   * classification arriving from a caller that cannot vouch for it is a second source of truth for
+   * who may write -- the one thing a cache must never become.
+   */
+  precomputed?: RecordClass,
 ): Doc => {
-  const classified = classifyRecord(txns);
+  const classified = precomputed ?? classifyRecord(txns);
 
   if (classified.kind === "malformed-signed") {
     const bad = classified.withheld.map((name) => ({ name, reason: classified.reason }));

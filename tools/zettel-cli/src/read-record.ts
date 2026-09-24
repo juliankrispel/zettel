@@ -76,7 +76,35 @@ export const replayRecord = (
   subject: string,
   opts: ReadOpts = {},
 ): { readonly doc: Doc; readonly cls: RecordClass; readonly sealedAbsent: readonly SealedAbsence[] } => {
+  // VALIDATE OVER THE LOG, APPLY WHAT YOU WERE GIVEN. The composition is the whole of this
+  // function now; `applyFrom` below holds what used to be inline here.
   const cls = classifyRecord(txns);
+  return { ...applyFrom(baseJson, txns, cls, txns, subject, opts), cls };
+};
+
+/**
+ * Apply `apply`'s transactions onto `baseJson`, under a classification computed elsewhere.
+ *
+ * The split exists because **validation and application are not the same question**. The signature
+ * chain is rooted in the founding self-grant, which lives in the transactions, so validation needs
+ * the WHOLE log; applying a document's state forward needs only the transactions not yet applied.
+ * Before this, both came from one `classifyRecord(txns)` call, so a tail-only replay classified the
+ * tail, found no birth, and withheld everything — six real records replayed to the wrong document
+ * that way (`dfc117a3`).
+ *
+ * `chain` is the full log, used ONLY to build the key ring and to vouch for `cls`; nothing in it is
+ * applied unless it is also in `apply`. `cls` must have been computed over `chain`, and callers are
+ * gated by `read-record.test.ts` for exactly that reason: a classification from a caller that
+ * cannot vouch for it is a second source of truth for who may write.
+ */
+export const applyFrom = (
+  baseJson: string,
+  apply: readonly TxnFile[],
+  cls: RecordClass,
+  chain: readonly TxnFile[],
+  subject: string,
+  opts: ReadOpts = {},
+): { readonly doc: Doc; readonly sealedAbsent: readonly SealedAbsence[] } => {
   const sealedAbsent: SealedAbsence[] = [];
   // Read `cls.salt` off the narrowed value rather than re-reading it inside the branch: it is
   // `string | null` on the signed arm, and a sealed record always carries one
@@ -86,12 +114,17 @@ export const replayRecord = (
   if (cls.kind === "signed" && cls.regime === "sealed" && salt !== null) {
     const unseal = opts.keysRoot === undefined
       ? null
-      : unsealerFrom(cls, salt, txns, opts.keysRoot, opts.warn);
+      // THE KEY RING IS BUILT FROM THE WHOLE LOG, not from what is being applied. Epoch mints and
+      // grants may sit anywhere in a record's history, so a ring folded from a tail alone would be
+      // missing the key its own transactions were sealed under.
+      : unsealerFrom(cls, salt, chain, opts.keysRoot, opts.warn);
     if (unseal === null) throw new Error(noKeyToReadSentence(subject));
     seal = { unseal, onSealed: (absent) => { sealedAbsent.push(...absent); } };
   }
-  const doc = loadDoc(baseJson, txns, opts.onQuarantine, opts.onSkips, seal);
-  return { doc, cls, sealedAbsent };
+  // `cls` is handed through so `loadDoc` does not re-classify what it was given. This is the ONLY
+  // call site allowed to pass it; see the parameter's own note in doc-dir.ts.
+  const doc = loadDoc(baseJson, apply, opts.onQuarantine, opts.onSkips, seal, cls);
+  return { doc, sealedAbsent };
 };
 
 /**
