@@ -313,6 +313,29 @@ const clearQuestionDecoration = (el: HTMLElement, b: BlockNode, preserveOtherSlo
 // nothing called this on that path, and partitionChildren had no escape branch for its nodes
 // so they were swept as ordinary stale inline content in the meantime. Both gaps are fixed
 // here and in reconcile.ts's partitionChildren.).
+/**
+ * Could ANY block in this document be a question? Memoized per Doc.
+ *
+ * A Doc is immutable -- every edit produces a new one -- so this is keyed on identity and a
+ * WeakMap lets the answer die with the document it describes. One markOps scan per Doc replaces
+ * one attributesAt pass per parent list-item per repaint; see decorateQuestion for why that
+ * matters and why the test is existence rather than LWW victory.
+ */
+const questionPossible = new WeakMap<Doc, boolean>();
+const mayHoldAQuestion = (doc: Doc): boolean => {
+  const known = questionPossible.get(doc);
+  if (known !== undefined) return known;
+  let possible = false;
+  for (const op of doc.markOps) {
+    // `?? true` is attributesAt's own reading of a valueless add, so an add with no value is a
+    // `kind` of `true`, never "question" -- matching it here would resurrect the slow path for
+    // every document carrying any other kind mark.
+    if (op.type === "kind" && op.action === "add" && op.value === "question") { possible = true; break; }
+  }
+  questionPossible.set(doc, possible);
+  return possible;
+};
+
 export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
   // FINDING 2 (perf, fix round 1): a question is a list-item, full stop -- short-circuit on
   // blockType BEFORE ever touching the doc, mirroring syncOrderedListStart's own blockType
@@ -340,6 +363,24 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   // clearQuestionDecoration still runs and the stale `data-z-question` doesn't survive.
   const wasQuestion = el.hasAttribute("data-z-question");
   if (!wasQuestion && b.children.length === 0) return;
+
+  // THE LEAF EXIT ABOVE CANNOT SEE A NESTED LIST, which is where real documents live. Its
+  // condition is `b.children.length === 0`, so every list-item that OWNS a sub-list falls
+  // through to the record-wide pass below -- question or not, on every repaint. In a deeply
+  // nested board that is one offsetOf + attributesAt per parent item per KEYSTROKE: measured
+  // 400 parents -> 400 attributesAt calls, ~16ms a keystroke, every call for a block that is
+  // not a question. Reported as "typing has got slow, especially in deeply nested list items"
+  // (2026-09-24); Gate 1b could not catch it because its corpus is all leaves, and Gate 1c is
+  // the nested twin that does.
+  //
+  // `attributesAt` reads ONLY markOps (through resolvedClaims -- it never consults a marker
+  // run's own attrs), so a document in which no op ever sets kind=question cannot resolve one
+  // at any offset, and the whole pass is waste. Asking that question is a scan of markOps with
+  // NO anchor resolution, memoized per Doc, so it costs once per document rather than once per
+  // block. Deliberately conservative: it asks whether such an op EXISTS, not whether it still
+  // wins its LWW key, so a superseded question keeps the old path rather than risking a second,
+  // divergent reading of mark semantics here.
+  if (!wasQuestion && !mayHoldAQuestion(doc)) return;
 
   const off = offsetOf(doc, b.id);
   const attrs = off === null ? EMPTY_ATTRS : attributesAt(doc, off);
