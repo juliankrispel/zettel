@@ -180,7 +180,10 @@ git commit -m "fix(butler): refuse GET /txns?since=, which compared filenames as
 - Produces:
   - `txnIdentity(json: string): string` → `"<agent>:<range>"`
   - `identitySetOf(txns: readonly TxnFile[]): Set<string>`
-  - `sigDigestOf(txns: readonly TxnFile[]): string` → sha256 over each transaction's `sig`, sorted by identity, so the digest is order-independent.
+  - `sigDigestOf(txns: readonly TxnFile[]): string` → sha256 over each transaction's **envelope bytes**, sorted by identity, so the digest is order-independent.
+  - **Exported from `packages/collaboration/src/index.ts`.** Not optional: the first pass created the module, passed its own tests, and broke Task 3 with "does not provide an export named `identitySetOf`". A task that creates a module is not done until something *outside its own test file* imports it — here, `tools/zettel-cli/src/snapshot.ts` in Task 3.
+
+**Digest over envelope bytes, not over `sig`.** The review suggested `sig`, which is sound for signed records and absent on unsigned ones: `zettel init` makes an unsigned record, and the first fixture built that way threw "has no sig". Hashing the bytes is equally byte-sensitive, needs no key either, and assumes nothing about which dialect the envelope is written in.
 
 `sigDigestOf` exists because identity alone cannot detect disagreement (Pin 4): a file whose bytes changed but whose `{agent, range}` did not would be excluded from the tail by identity and never read. `sig` is in the clear on every envelope and covers content, so a digest over the absorbed set's signatures is determined by the bytes without unsealing anything.
 
@@ -283,6 +286,8 @@ git commit -m "feat(collaboration): name a transaction by agent and range, and f
 
 **Interfaces:**
 - Consumes: `txnIdentity`, `identitySetOf`, `sigDigestOf` (Task 2); `replayRecord` → `{doc, cls, sealedAbsent}`; `serialize`; `readDir`; `classifyRecord` + `epochsOf`.
+
+**A snapshot's base is document state, and is NOT a drop-in for `base.json`.** `buildSnapshot` and `tailOf` stand as written, but nothing may replay a tail against `snap.baseJson` through `replayRecord` — that validates the chain from the founding self-grant, which lives in the transactions, so a tail-only replay withholds everything. Proven on six real records (`dfc117a3`). **Task 3½ builds the apply entry point this needs; Task 3 is not finished until it lands.**
 - Produces:
   - `type Snapshot = { readonly version: 1; readonly baseJson: string; readonly absorbed: readonly string[]; readonly digest: string; readonly epochTips: readonly string[] | null }`
   - `buildSnapshot(baseJson, txns, subject, opts?): Snapshot | null`
@@ -386,6 +391,40 @@ git commit -m "feat(cli): build a snapshot, refuse an incomplete one, derive its
 ```
 
 ---
+
+### Task 3½: Split validation from application in `read-record`
+
+**Ruled 2026-09-24:** validate over the log, apply only the tail. A snapshot never carries chain
+material, because that would make it a second source of truth for who may write — the one thing
+"log wins on disagreement" cannot check without redoing the work it exists to skip.
+
+**Gate already measured (spec § "The gate this ruling was conditional on"):** apply is 63.2% /
+74.0% / 82.9% of a cold open on Colophon Roadmap / Guru Board / meki, and its share grows with
+record size. Shortening application alone delivers the win, so **no separate memo of the
+classification result is to be built.**
+
+**Files:**
+- Modify: `tools/zettel-cli/src/read-record.ts:73` (`replayRecord`)
+- Test: the existing `tools/zettel-cli/test/read-record.test.ts` is the regression suite — every
+  current test of `replayRecord` gates this change for free.
+
+**Interfaces:**
+- Produces: `applyFrom(baseState, tail, cls, opts) => { doc, sealedAbsent }`, and `replayRecord`
+  **reimplemented as the composition** `classifyRecord(all) → applyFrom(...)`, so no other call
+  site moves. Blast radius is one file.
+
+- [ ] **Step 1: Prove the equivalence before changing anything.** Write a test asserting
+  `replayRecord(base, txns, dir)` and `applyFrom(base, txns, classifyRecord(txns))` produce
+  byte-identical documents. It cannot pass yet; `applyFrom` does not exist.
+- [ ] **Step 2: Extract `applyFrom`** from `replayRecord`'s body, taking a pre-computed `cls`
+  instead of computing one. `unsealerFrom` already accepts a pre-computed `cls` for exactly this
+  reason ("must not pay for a second fold"), so the seam exists.
+- [ ] **Step 3: Reimplement `replayRecord` as the composition.** Run the whole
+  `tools/zettel-cli` suite and compare failing test NAMES against main.
+- [ ] **Step 4: Prove it on all six real records.** `classify ∘ apply` ≡ `replayRecord`, byte for
+  byte, on Colophon Roadmap, Guru Board, meki, Rafyo board, Nik demo and Testing things. **This is
+  the gate that `dfc117a3` failed.** If any record differs, stop.
+- [ ] **Step 5: Commit.** No version bump — nothing user-visible changes.
 
 ### Task 4: Where a snapshot lives, and its regime
 
@@ -545,7 +584,7 @@ for (const [name, sabotage] of Object.entries(mustFallBack)) {
   });
 }
 
-test("disagreement: identity matches, bytes differ, the log wins and nothing is removed", () => {
+test("disagreement: identity is in the absorbed set, bytes differ, digest mismatch, log wins", () => {
   writeSnapshot(recordDir, stateRoot, goodSnap, cls, opts);
   const txnCountBefore = listAll(join(recordDir, "txns")).length;
   // Same {agent, range}, different content -- invisible to identity, caught by the sig digest.
@@ -579,4 +618,10 @@ git commit -m "test(cli): prove every snapshot fallback, including disagreement"
 
 - **Spec coverage:** contract lines 1–4, 6, 7 → Tasks 2, 3, 5, 6. Line 5 (regime) → Task 4. Cursor rule → Task 1. Wire → gated by the spec's own open question.
 - **Type consistency:** `Snapshot` carries `{version, baseJson, absorbed, digest, epoch}` in every task that touches it; `tailOf`/`absorbedOnDisk` take the snapshot first everywhere; `TxnFile` means `doc-dir.ts:15` throughout.
+- **A module is not done until something outside its own test file imports it.** Task 2 passed its
+  own tests and was not exported from the package barrel; Task 3 found it. Every task that creates
+  a module names its first external consumer.
+- **Fixtures are signed.** Tasks 3, 3½, 4, 5 and 6 build records with `zettel init` **plus at least
+  one grant**. The first implementation passed nine tests on an unsigned fixture while being wrong
+  on all six real records: unsigned is the exception, and the exception hid the defect.
 - **Known soft spots, named rather than invented:** `epochsOf`'s return shape (Task 3 step 1 marks the one line to correct), and the base-sealing signature (Task 4's read-first list). Both instruct the implementer to read the source and fix this plan in place.
