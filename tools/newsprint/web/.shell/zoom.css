@@ -2662,7 +2662,9 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
    a character the pointer has to hunt for: these are square, centred, and as tall as the row they
    share with the label. The words are the accessible name and the hover title, so nothing is lost
    to a reader who cannot see a glyph or is unsure what one means. */
+.zoom-change-back,
 .zoom-change-next,
+.zoom-change-accept,
 .zoom-change-close {
   display: inline-flex;
   align-items: center;
@@ -2673,8 +2675,18 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   font-size: 15px;
   line-height: 1;
 }
+.zoom-change-back:hover,
 .zoom-change-next:hover,
+.zoom-change-accept:hover,
 .zoom-change-close:hover { background: var(--hairline); }
+/* A CONTROL THAT GOES NOWHERE SAYS SO, and stops taking the pointer: at the ends of the walk the
+   arrow that has nothing to reach stands back rather than disappearing, so the row does not
+   reflow under the reader's hand as they step. */
+.zoom-change-back:disabled,
+.zoom-change-next:disabled { opacity: 0.3; cursor: default; }
+/* ACCEPTING IS THE CONSEQUENTIAL ONE -- it writes -- so it carries the action colour the walk's
+   own Next used to, and leaving does not. */
+.zoom-change-accept { color: var(--action); }
 /* The previous wording, in the review's own surface -- never woven into the document, which stays
    the record's own text (the 2026-09-11 ruling on suggestions). `del` and `ins` are the suggestion
    decisions' marks, so a reader meets one vocabulary for "these words changed". */

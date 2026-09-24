@@ -123,7 +123,7 @@ test("a change somebody else made is shown in the record, and the editor comes b
 
   // AND THE EDITOR COMES BACK. The live host is parked while the walk runs; a walk that failed to
   // hand it back would leave the record unreadable and uneditable with no way out but a reload.
-  await page.locator(".zoom-change-close").click();
+  await page.locator(".zoom-change-accept").click();
   await expect(page.locator(".zoom-change-navigation")).toHaveCount(0);
   await expect(page.locator("#editor")).toHaveAttribute("contenteditable", "true");
   await expect(page.locator("#editor del")).toHaveCount(0);
@@ -383,6 +383,61 @@ test("a list arriving whole is one stop per item, never one for the list itself"
   await expect(page.locator(".zoom-change-place")).toHaveText("1 of 2");
   // And the passage the walk is on has words in it.
   await expect(page.locator("#editor .zoom-change-here")).not.toBeEmpty();
+
+  await s.stop();
+});
+
+// REVIEWING IS NOT ACCEPTING (owner's ruling, 2026-09-24). Walking marks nothing: a reader who
+// steps through and leaves has not told the record anything, and the changes are still theirs to
+// read. One deliberate act clears them -- and it clears the WHOLE walk, including the passages
+// they chose not to visit.
+test("leaving a walk keeps the changes; accepting one clears them", async ({ page }) => {
+  const s = await startSession({ prefix: "change-walk-accept-" });
+  const rec = s.rec;
+
+  expect(zettel(["append", rec, "# Ops notes"], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "The relay restarts itself."], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "The tunnel is checked hourly."], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+
+  await page.goto(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("#editor")).toContainText("The tunnel is checked hourly");
+
+  const first = handleFor(rec, s.home, "The relay restarts itself");
+  rewrite(rec, s.home, "alex", first, "restarts itself", "restarts itself in under a minute");
+  const second = handleFor(rec, s.home, "The tunnel is checked");
+  rewrite(rec, s.home, "alex", second, "hourly", "every ten minutes");
+
+  const openWalk = async (): Promise<void> => {
+    await page.locator("#zoom-nav-toggle").click();
+    const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+    await row.locator(".zoom-doc-row").hover();
+    await page.locator(".zoom-doc-show-changes").click();
+    await expect(page.locator(".zoom-change-navigation")).toBeVisible();
+  };
+
+  await page.reload();
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await openWalk();
+  await expect(page.locator(".zoom-change-place")).toHaveText("1 of 2");
+
+  // Walk the first passage and LEAVE. Nothing is claimed.
+  await page.locator(".zoom-change-next").click();
+  await page.locator(".zoom-change-close").click();
+  await expect(page.locator(".zoom-change-navigation")).toHaveCount(0);
+
+  await openWalk();
+  await expect(page.locator(".zoom-change-place")).toHaveText("1 of 2");
+
+  // ACCEPT FROM THE FIRST PASSAGE: the second was never visited, and is cleared all the same.
+  await page.locator(".zoom-change-accept").click();
+  await expect(page.locator(".zoom-change-navigation")).toHaveCount(0);
+
+  // The row has nothing left to say, so it offers no walk.
+  await page.locator("#zoom-nav-toggle").click();
+  const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+  await row.locator(".zoom-doc-row").hover();
+  await expect(page.locator(".zoom-doc-show-changes")).toBeHidden();
 
   await s.stop();
 });

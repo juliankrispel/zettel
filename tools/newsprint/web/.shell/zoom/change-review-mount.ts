@@ -3,7 +3,7 @@
 // The stepper's surface: ONE LINE in the slot the "new" pill uses, and a rule in the gutter beside
 // the passage it is on. `change-review.ts` decides what to walk; this walks it.
 //
-// READING IS THE ONLY WRITE. Arriving at a passage marks that passage's transaction files read in
+// ACCEPTING IS THE ONLY WRITE. Accepting the walk marks its transaction files read in
 // the attention ledger -- the same set `record-marks.ts` projects the shelf's marks from, which is
 // why reaching the last passage clears the row. Nothing here writes to the record: no transaction,
 // no receipt, no "seen" flag of its own (ONE LEDGER).
@@ -17,11 +17,20 @@ export interface ChangeReviewOptions {
   readonly host: HTMLElement;
   readonly stops: readonly ChangeStop[];
   /** Acknowledge a passage's files in the attention ledger. Called once per passage reached. */
+  /**
+   * Write these files to the attention ledger. Called ONCE, when the reader accepts the walk --
+   * never on arrival.
+   *
+   * REVIEWING IS NOT READING (owner's ruling, 2026-09-24). Walking used to mark each passage as it
+   * was reached, which made stepping back and forth consume the very changes the reader was still
+   * looking at, and made leaving halfway a silent decision. One deliberate act clears them.
+   */
   readonly markRead: (files: readonly string[]) => void;
+  /** The reader accepted the walk: the caller acknowledges anything the walk could not reach. */
+  readonly onAccepted?: () => void;
   /** The editor host, dimmed while the walk holds one passage. Absent means no dimming. */
   readonly dim?: HTMLElement | null;
   /** Every stop has been reached: there is nothing further this record can show. */
-  readonly onWalked?: () => void;
   /**
    * What this passage said before these writes, and what it says now -- for a rewrite only.
    *
@@ -72,18 +81,30 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
   // and close"). Two controls, both of them ordinary gestures a reader already knows: down to the
   // next thing, a cross to stop. The words stay as the accessible NAME and the hover title, so
   // nothing is lost to a reader who cannot see a glyph or is not sure what one means.
+  const back = page.createElement("button");
+  back.type = "button";
+  back.className = "zoom-change-back";
+  back.textContent = "↑";
+  back.title = "Previous change";
+  back.setAttribute("aria-label", "Previous change");
   const next = page.createElement("button");
   next.type = "button";
   next.className = "zoom-change-next";
   next.textContent = "↓";
   next.title = "Next change";
   next.setAttribute("aria-label", "Next change");
+  const accept = page.createElement("button");
+  accept.type = "button";
+  accept.className = "zoom-change-accept";
+  accept.textContent = "✓";
+  accept.title = "Mark all these changes as reviewed";
+  accept.setAttribute("aria-label", "Mark all these changes as reviewed");
   const close = page.createElement("button");
   close.type = "button";
   close.className = "zoom-change-close";
   close.textContent = "✕";
-  close.title = "Close changes";
-  close.setAttribute("aria-label", "Close changes");
+  close.title = "Close without marking these as reviewed";
+  close.setAttribute("aria-label", "Close without marking these as reviewed");
   // WHERE THE WALK IS BELONGS WITH THE NAVIGATION, not with the attribution: "2 of 9" answers
   // "how much further", which is the question the two controls beside it answer too. The kicker is
   // then one statement -- who changed this, and when -- rather than a line with three clauses.
@@ -91,7 +112,7 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
   progress.className = "zoom-change-place";
   const controls = page.createElement("div");
   controls.className = "zoom-change-controls";
-  controls.append(next, close, progress);
+  controls.append(back, next, accept, close, progress);
   const tail = page.createElement("span");
   tail.className = "zoom-change-tail";
   tail.setAttribute("aria-hidden", "true");
@@ -127,16 +148,13 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     // renders the passage with its removals struck where they stood and its additions marked, so
     // the bubble says who and how far along, and nothing the reader can already see.
     place();
-    // REACHED IS READ. The passage is on screen and named in the line; the ledger records exactly
-    // that, for every file that touched it -- a passage half-acknowledged comes back tomorrow
-    // saying the same thing.
-    opts.markRead(stop.files);
-    // A NEXT THAT GOES NOWHERE IS NOT OFFERED. At the last passage the walk is done; what remains
-    // is a way out, which `close` already is.
-    if (index === opts.stops.length - 1) {
-      next.remove();
-      opts.onWalked?.();
-    }
+    // NOTHING IS MARKED BY ARRIVING. Walking is looking, and a reader who steps back over a
+    // passage has not read it twice, nor consumed it by passing through. `accept` is the one act
+    // that writes.
+    back.disabled = index === 0;
+    // A NEXT THAT GOES NOWHERE IS NOT OFFERED. At the last passage what remains is to accept the
+    // walk, or to leave it.
+    next.disabled = index === opts.stops.length - 1;
   };
 
   /**
@@ -247,7 +265,16 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     line.remove();
   };
 
+  back.addEventListener("click", () => arrive(at - 1));
   next.addEventListener("click", () => arrive(at + 1));
+  // ONE DELIBERATE ACT, AND IT TAKES THE WHOLE WALK -- not the passages that happened to be
+  // visited. "I have reviewed these" is a statement about the record's changes, and a reader who
+  // read four of seven and judged the rest not worth visiting has still reviewed them.
+  accept.addEventListener("click", () => {
+    opts.markRead([...new Set(opts.stops.flatMap((stop) => stop.files))]);
+    opts.onAccepted?.();
+    end();
+  });
   close.addEventListener("click", end);
   win.addEventListener("scroll", place, true);
   win.addEventListener("resize", place);

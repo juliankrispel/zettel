@@ -367,7 +367,7 @@ export const withZoomPage = (
     // A STOP MUST HAVE SOMETHING TO SHOW. A block whose only change is in its CHILDREN -- a list
     // that arrived whole -- marks nothing of its own, so walking to it shows the reader an empty
     // element and counts it against them. Its items are stops in their own right; the files it
-    // touched are acknowledged by `onWalked` like any other passage the walk cannot reach.
+    // touched are acknowledged on acceptance, like any other passage the walk cannot reach.
     const visible = blocksShowingChange(aligned);
     const shown = stops.filter((stop) => visible.has(stop.block)).map((stop) => ({
       ...stop,
@@ -396,11 +396,12 @@ export const withZoomPage = (
         ledger.markRead([...marked]);
         void ledger.flushed().then(() => sidebar.refreshMarks());
       },
-      // EVERY STOP REACHED MEANS THE RECORD HAS NOTHING LEFT TO SHOW. Some unread writes never
-      // become stops -- a write whose blocks the document no longer holds, or one that touched
-      // only an anchor -- and leaving those unacknowledged left the row marked for changes the
-      // walk could never reach, with no way to clear it but Dismiss.
-      onWalked: () => {
+      // ACCEPTING THE WALK CLEARS THE RECORD, not only the passages it could show. Some unread
+      // writes never become stops -- a write whose blocks the document no longer holds, one that
+      // touched only an anchor, one whose passage arrived and left while this reader was away --
+      // and leaving those unacknowledged left the row marked for changes no walk could ever
+      // reach, with no way out but Dismiss.
+      onAccepted: () => {
         const walked = new Set(stops.flatMap((stop) => stop.files));
         const unreachable = files
           .map((file) => file.name)

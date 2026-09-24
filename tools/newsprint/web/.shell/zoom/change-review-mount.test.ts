@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The stepper as a LINE in the pill's slot (row 164), and what walking it writes.
 //
-// READING IS THE ONLY THING THAT CLEARS A MARK. Reaching a passage marks that passage's files read
+// ACCEPTING IS THE ONLY THING THAT CLEARS A MARK. Accepting the walk marks its files read
 // in the attention ledger -- the same set the shelf projects from -- and nothing else writes. No
 // transaction, no receipt, no second ledger.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,11 +39,75 @@ describe("change review · the line", () => {
     review.close();
   });
 
-  it("marks the first passage read on arrival, without being asked to move", () => {
+  // REVIEWING IS NOT READING, AND READING IS NOT ACCEPTING (owner's ruling, 2026-09-24). Walking
+  // marks nothing: a reader who steps back and forth over the same passages has not thereby
+  // consumed them, and the walk is theirs to leave. One deliberate act clears them.
+  it("marks nothing on arrival", () => {
     const read: string[][] = [];
     const review = mountChangeReview({ host: document.body, stops, markRead: (files) => read.push([...files]) });
 
-    expect(read).toEqual([["alex.2.json"]]);
+    expect(read).toEqual([]);
+    review.close();
+  });
+
+  it("marks nothing when the walk moves, forwards or back", () => {
+    const read: string[][] = [];
+    const review = mountChangeReview({ host: document.body, stops, markRead: (files) => read.push([...files]) });
+
+    document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
+    document.querySelector<HTMLButtonElement>(".zoom-change-back")!.click();
+
+    expect(read).toEqual([]);
+    review.close();
+  });
+
+  // ACCEPTING TAKES THE WHOLE WALK, not the passages that happened to be visited: "I have reviewed
+  // these" is a statement about the record's changes, and a reader who read four of seven and
+  // judged the rest not worth visiting has still reviewed them.
+  it("accepting marks every passage's files, visited or not", () => {
+    const read: string[][] = [];
+    let accepted = 0;
+    const review = mountChangeReview({
+      host: document.body, stops, markRead: (files) => read.push([...files]), onAccepted: () => { accepted += 1; },
+    });
+
+    document.querySelector<HTMLButtonElement>(".zoom-change-accept")!.click();
+
+    expect(read).toEqual([["alex.2.json", "alex.7.json", "nik.7.json"]]);
+    expect(accepted).toBe(1);
+    expect(document.querySelector(".zoom-change-navigation")).toBeNull();
+    review.close();
+  });
+
+  it("leaving without accepting marks nothing at all", () => {
+    const read: string[][] = [];
+    const review = mountChangeReview({ host: document.body, stops, markRead: (files) => read.push([...files]) });
+
+    document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
+    document.querySelector<HTMLButtonElement>(".zoom-change-close")!.click();
+
+    expect(read).toEqual([]);
+    review.close();
+  });
+
+  // BACK IS ONLY OFFERED WHERE IT GOES SOMEWHERE.
+  it("offers no way back from the first passage", () => {
+    const review = mountChangeReview({ host: document.body, stops, markRead: () => {} });
+
+    expect(document.querySelector<HTMLButtonElement>(".zoom-change-back")!.disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
+    expect(document.querySelector<HTMLButtonElement>(".zoom-change-back")!.disabled).toBe(false);
+    review.close();
+  });
+
+  it("back returns to the passage before, and the line follows it", () => {
+    const review = mountChangeReview({ host: document.body, stops, markRead: () => {} });
+
+    document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
+    document.querySelector<HTMLButtonElement>(".zoom-change-back")!.click();
+
+    expect(document.querySelector("[data-z='m:2']")!.classList.contains("zoom-change-here")).toBe(true);
+    expect(document.querySelector(".zoom-change-place")!.textContent).toBe("1 of 2");
     review.close();
   });
 
@@ -55,7 +119,7 @@ describe("change review · the line", () => {
 
     expect(document.querySelector(".zoom-change-label")!.textContent).toContain("alex and nik");
     expect(document.querySelector(".zoom-change-place")!.textContent).toBe("2 of 2");
-    expect(read).toEqual([["alex.2.json"], ["alex.7.json", "nik.7.json"]]);
+    expect(read).toEqual([]);
     review.close();
   });
 
@@ -69,15 +133,21 @@ describe("change review · the line", () => {
     review.close();
   });
 
-  it("ends itself at the last passage rather than offering a Next that goes nowhere", () => {
+  // A NEXT THAT GOES NOWHERE IS NOT OFFERED -- but the walk no longer ENDS itself at the last
+  // passage, because ending is now the reader's act: accept, or leave.
+  it("stops offering a next at the last passage, and keeps both ways out", () => {
     const review = mountChangeReview({ host: document.body, stops, markRead: () => {} });
 
     document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
 
-    expect(document.querySelector(".zoom-change-next")).toBeNull();
-    // The way out stays, and is still NAMED even though it prints a glyph: the words live in the
-    // accessible name now, not in the button's text.
-    expect(document.querySelector(".zoom-change-close")!.getAttribute("aria-label")).toBe("Close changes");
+    expect(document.querySelector<HTMLButtonElement>(".zoom-change-next")!.disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>(".zoom-change-back")!.disabled).toBe(false);
+    // Both ways out are NAMED even though they print glyphs: the words live in the accessible
+    // name, and the difference between them is exactly what a reader needs to know.
+    expect(document.querySelector(".zoom-change-accept")!.getAttribute("aria-label"))
+      .toBe("Mark all these changes as reviewed");
+    expect(document.querySelector(".zoom-change-close")!.getAttribute("aria-label"))
+      .toBe("Close without marking these as reviewed");
     review.close();
   });
 

@@ -251,6 +251,20 @@ raise the count but do not join the sequence (row 164's derivation is unchanged)
   `@media (hover: none) { … opacity: 1 }` (zoom.css, the reply control), and the likely fix is to
   make the mark column itself a target on coarse pointers.
 
+## Ruled: reviewing is not accepting
+
+Owner's ruling, 2026-09-24. The walk used to mark each passage read AS IT ARRIVED -- "reached is
+read". That made two things true that should not have been: stepping BACK over a passage consumed
+it, and leaving a walk halfway was a silent decision, clearing whatever had scrolled past.
+
+Now walking marks nothing. One deliberate act -- accept -- clears the whole walk, INCLUDING the
+passages the reader chose not to visit: "I have reviewed these" is a statement about the record's
+changes, not a log of which ones were scrolled to. Leaving without accepting leaves every mark
+exactly as it was, so an interrupted review starts again rather than half-vanishing.
+
+The walk therefore offers four gestures, all of them glyphs with named accessible labels: back,
+next, accept, and leave. Only accept writes.
+
 ## Ruled: the walk shows what you have not read, never history
 
 Owner's ruling, 2026-09-24, on a question that had been opened more than once. Re-opened
