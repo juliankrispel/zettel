@@ -190,3 +190,28 @@ test("a block removed by a write outside the set is not resurrected", () => {
   expect(blocks).toHaveLength(1);
   expect(JSON.stringify(diffReading(d1, { writes: [] }))).toBe(JSON.stringify(project(d1)));
 });
+
+// A REMOVED BLOCK SAYS SO ON THE NODE, so a surface can show it as gone rather than inferring it
+// from "every word in here happens to be struck" -- which is also true of a paragraph somebody
+// rewrote from scratch.
+test("a removed block is marked as removed; an edited one is not", () => {
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("A", 1), "edited"),
+    marker(pid("m", 1), "paragraph"), text(pid("A", 10), "gone"),
+  );
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("m", 1), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("nik", 50),
+  });
+  const d2 = applyOp(d1, {
+    op: "splice",
+    deleteIds: [pid("A", 1), pid("A", 2), pid("A", 3), pid("A", 4), pid("A", 5), pid("A", 6)],
+    livenessId: pid("nik", 60),
+  });
+
+  const blocks = rootBlocks(diffReading(d2, { writes: [{ agent: "nik", from: 50, to: 69 }] }));
+
+  expect(blocks[0]!.removed).toBeUndefined();  // every word struck, but the passage is still there
+  expect(blocks[1]!.removed).toBe(true);
+});

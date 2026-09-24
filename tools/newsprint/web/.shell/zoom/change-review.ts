@@ -29,7 +29,7 @@ export interface ChangeStop {
   /** Every transaction file that touched it: reaching the passage marks all of them read. */
   readonly files: readonly string[];
   /** Whether the newest write here added text or rewrote what was already there. */
-  readonly kind: "added" | "rewrote";
+  readonly kind: ChangeKind;
 }
 
 /** One transaction, reduced to what a walk needs to know about it. */
@@ -39,7 +39,7 @@ export interface ChangeWrite {
   readonly seat: string;
   /** Block keys this transaction WROTE -- see `blocksWritten`, never `footprintOf`. */
   readonly blocks: readonly string[];
-  readonly kind: "added" | "rewrote";
+  readonly kind: ChangeKind;
 }
 
 export interface ChangeStopsInput {
@@ -63,7 +63,7 @@ export interface ChangeStopsInput {
  */
 export const changeStops = (input: ChangeStopsInput): readonly ChangeStop[] => {
   const position = new Map(input.order.map((block, at) => [block, at]));
-  const byBlock = new Map<string, { seats: string[]; files: string[]; kind: "added" | "rewrote" }>();
+  const byBlock = new Map<string, { seats: string[]; files: string[]; kind: ChangeKind }>();
   for (const act of input.acts) {
     if (act.seat === input.reader || input.read.has(act.file)) continue;
     for (const key of act.blocks) {
@@ -97,6 +97,15 @@ export const stepperLabel = (stop: ChangeStop, at: number, total: number): strin
         : `${first} and ${second}`;
   return `${who} ${stop.kind} this passage · ${at + 1} of ${total}`;
 };
+
+/**
+ * The three things that can have happened to a passage, in the one word a line can carry.
+ *
+ * "removed" is not a stronger "rewrote": a rewritten passage is still there to read, and a removed
+ * one is not. The line said "nik rewrote this passage" over a paragraph that was gone entirely
+ * (owner, on screen, 2026-09-24).
+ */
+export type ChangeKind = "added" | "rewrote" | "removed";
 
 /** A position id, as an op carries it. Kept structural: this walks untrusted op shapes. */
 interface Id { readonly agent: string; readonly counter: number }
@@ -149,7 +158,7 @@ export const blocksWritten = (
  * passage again, and a reader who sees "added" knows they have not lost anything they had read.
  * Saying more than this would mean rendering a diff, which is a surface, not a word.
  */
-export const kindOf = (txn: { readonly ops: readonly unknown[] }): "added" | "rewrote" =>
+export const kindOf = (txn: { readonly ops: readonly unknown[] }): ChangeKind =>
   txn.ops.some((op) => {
     const deletes = (op as { deleteIds?: unknown }).deleteIds;
     return Array.isArray(deletes) && deletes.length > 0;
@@ -201,6 +210,21 @@ export const writtenIds = (
  *
  * So the word follows the rendering: this walks the very tree the surface paints.
  */
+/** The blocks a diff reading marks as gone entirely — the passage, not just some of its words. */
+export const blocksRemoved = (tree: ProjTree): Set<string> => {
+  const found = new Set<string>();
+  const visit = (child: ProjChild): void => {
+    if (child.kind === "block") {
+      if (child.removed === true) found.add(`${child.id.agent}:${child.id.counter}`);
+      child.children.forEach(visit);
+      return;
+    }
+    child.children.forEach(visit);
+  };
+  tree.children.forEach(visit);
+  return found;
+};
+
 export const blocksWithRemovals = (tree: ProjTree): Set<string> => {
   const found = new Set<string>();
   const visit = (child: ProjChild): void => {

@@ -2722,10 +2722,18 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 #editor.zoom-walking del:not(.zsuggest) + ins:not(.zsuggest) { margin-inline-start: 0.28em; }
 
 /* A PASSAGE THAT IS GONE (owner's ruling, 2026-09-24). A block somebody removed keeps its own
-   boundary in the diff reading, so it renders as a block whose every word is struck. It stands
-   further back than an edited passage does -- there is nothing in it to read for meaning any more,
-   only to recognise -- and it takes the same rule as the rest: nothing here is re-coloured. */
-#editor.zoom-walking [data-z]:has(> del:only-child):not(:has(ins)) { opacity: 0.55; }
+   boundary in the diff reading and says so on the element, so it does not have to be guessed at
+   from "every word in here is struck" -- which is also true of a paragraph rewritten from scratch.
+
+   ON THE PASSAGE THE WALK IS ON it is the subject, so it reads at the record's own ink, struck:
+   at the muted colour the rest of the diff uses it sat at the same weight as the dimmed paragraphs
+   around it and did not look like the thing being shown (owner, on screen, 2026-09-24).
+
+   ANYWHERE ELSE IT IS SIMPLY NOT THERE. The record as it stands has no such paragraph, and with
+   removals hidden outside the walked passage the block would otherwise render as an empty gap --
+   a paragraph-shaped lie. */
+#editor.zoom-walking [data-z-removed].zoom-change-here del:not(.zsuggest) { color: var(--ink); }
+#editor.zoom-walking [data-z-removed]:not(.zoom-change-here) { display: none; }
 
 /* ONE PASSAGE'S DIFF AT A TIME (owner, on screen, 2026-09-23: "lets only show the diff for the
    change we're looking at"). The surface renders every unread write, because the walk steps

@@ -539,3 +539,18 @@ test("an inserted node with no seat renders a bare <ins>", () => {
   expect(ins.className).toBe("");
   expect(ins.textContent).toBe("new");
 });
+
+test("a removed block is named on the element, so a surface can show it as gone", () => {
+  const { root } = render(doc(), {
+    kind: "root",
+    children: [
+      { kind: "block", id: pid("m", 0), blockType: "paragraph", children: [], inline: [{ kind: "text", text: "here", attrs: {} }] },
+      { kind: "block", id: pid("m", 1), blockType: "paragraph", children: [], removed: true,
+        inline: [{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "nik" } }] },
+    ],
+  });
+
+  const removed = root.querySelectorAll("[data-z-removed]");
+  expect(removed).toHaveLength(1);
+  expect(removed[0]!.textContent).toBe("gone");
+});

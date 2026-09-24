@@ -197,3 +197,11 @@ describe("what the line can claim", () => {
     expect([...blocksWithRemovals(tree)]).toEqual(["m:7"]);
   });
 });
+
+// "REMOVED" IS NOT A STRONGER "REWROTE" (owner, on screen, 2026-09-24: the line said "nik rewrote
+// this passage" over a paragraph that was gone entirely). A rewritten passage is still there to
+// read; a removed one is not, and the reader is owed that difference in the one word the line has.
+it("says a passage was removed when the whole passage is gone", () => {
+  expect(stepperLabel({ block: "m:1", seats: ["nik"], files: ["nik.1.json"], kind: "removed" }, 0, 2))
+    .toBe("nik removed this passage · 1 of 2");
+});

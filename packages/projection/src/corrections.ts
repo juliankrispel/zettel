@@ -5,6 +5,8 @@ export interface RawBlock {
   readonly blockType: string;
   readonly parent: PositionId | undefined;
   readonly checked?: boolean;
+  /** This whole block is gone: a DIFF READING is showing the passage a named write removed. */
+  readonly removed?: true;
 }
 
 // Which block types may contain which. Absent key => leaf (contains no blocks).

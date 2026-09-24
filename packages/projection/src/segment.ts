@@ -153,7 +153,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // the live offset, which here is the NEXT block's, and would file this one under its
       // neighbour's parent.
       if (named && r.kind === "marker") {
-        items.push({ kind: "marker", block: { id: r.id, blockType: r.markerType, parent: r.parent } });
+        items.push({ kind: "marker", block: { id: r.id, blockType: r.markerType, parent: r.parent, removed: true } });
       }
       continue; // a tombstone advances NO live offset (offset only counts live positions)
     }
@@ -241,6 +241,8 @@ export interface AssembledBlock {
   readonly blockType: string;
   readonly parent: PositionId | undefined;
   readonly checked?: boolean;
+  /** The passage a named write removed; carried to the node so a surface can show it as gone. */
+  readonly removed?: true;
   readonly inline: readonly InlineNode[];
 }
 
@@ -257,7 +259,8 @@ export const buildForestFromCorrectedParents = (
 ): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => {
-    const base = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const withRemoved = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const base = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
     const n = b.checked === undefined ? base : { ...base, checked: b.checked };
     nodeOf.set(key(b.id), n);
     return n;
@@ -274,7 +277,8 @@ export const buildForestFromCorrectedParents = (
   }
   // freeze _children into children
   const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
-    const base = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
+    const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
+    const base = n.removed === true ? { ...core, removed: true as const } : core;
     return n.checked === undefined ? base : { ...base, checked: n.checked };
   };
   return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf) };
@@ -365,7 +369,7 @@ export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
 // IMPLICIT paragraph when there's no leading marker), seam-merge each block's
 // inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeResolver): ProjTree => {
-  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; inline: InlineNode[] };
+  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; removed?: true; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
     if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
@@ -378,6 +382,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeR
         markerType: item.block.blockType,
         parent: item.block.parent,
         ...(item.block.checked === undefined ? {} : { checked: item.block.checked }),
+        ...(item.block.removed === true ? { removed: true as const } : {}),
         inline: [],
       });
       continue;
@@ -391,6 +396,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeR
     blockType: r.markerType,
     parent: r.parent,
     ...(r.checked === undefined ? {} : { checked: r.checked }),
+    ...(r.removed === true ? { removed: true as const } : {}),
     inline: mergeInline(r.inline),
   })), deadTypeOf);
 };

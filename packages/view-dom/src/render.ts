@@ -708,6 +708,11 @@ export const captureInline = (
 export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
   setBlockIdentity(el, b.id);
+  // A PASSAGE A NAMED WRITE REMOVED, named on the element so a surface can show it as gone rather
+  // than inferring it from "every word in here is struck" -- which is also true of a paragraph
+  // somebody rewrote from scratch. Absent from the live editor's DOM: only a diff reading marks
+  // a block this way.
+  if (b.removed === true) el.setAttribute("data-z-removed", "true");
   syncOrderedListStart(el, b, doc);
   const inlines = captureInline(inlineHostForBlock(el, b), b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc));

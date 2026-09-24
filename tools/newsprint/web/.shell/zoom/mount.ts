@@ -32,7 +32,7 @@ import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
 import { project, wordAlignedTree } from "@zettel/projection";
 import { renderInert } from "@zettel/view-dom";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { blocksWithRemovals, blocksWritten, changeStops, kindOf } from "./change-review.ts";
+import { blocksRemoved, blocksWithRemovals, blocksWritten, changeStops, kindOf } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
@@ -359,7 +359,13 @@ export const withZoomPage = (
     // this reader was away, shows nothing struck -- the removed text was never live for them -- yet
     // the line said "rewrote this passage" over it (owner, on screen, 2026-09-23).
     const removals = blocksWithRemovals(aligned);
-    const shown = stops.map((stop) => ({ ...stop, kind: removals.has(stop.block) ? "rewrote" as const : "added" as const }));
+    const gone = blocksRemoved(aligned);
+    const shown = stops.map((stop) => ({
+      ...stop,
+      // "removed" is not a stronger "rewrote": a rewritten passage is still there to read.
+      kind: gone.has(stop.block) ? "removed" as const
+        : removals.has(stop.block) ? "rewrote" as const : "added" as const,
+    }));
 
     walk = mountChangeReview({
       host: pageDoc.body,

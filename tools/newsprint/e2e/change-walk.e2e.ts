@@ -171,8 +171,10 @@ test("a passage somebody removed is shown as its own struck block", async ({ pag
   expect(shape.struckText).toEqual(["Escalation ladder: on-call, then the relay owner."]);
   expect(shape.previous).toBe("The relay restarts itself.");
 
-  // And the walk can reach it: it is the passage the line is speaking for.
+  // And the walk can reach it: it is the passage the line is speaking for -- and the line says
+  // REMOVED, not "rewrote". A rewritten passage is still there to read; this one is not.
   await expect(page.locator("#editor .zoom-change-here")).toContainText("Escalation ladder");
+  await expect(page.locator(".zoom-change-navigation")).toContainText("alex removed this passage");
 
   await s.stop();
 });
