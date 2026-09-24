@@ -3279,7 +3279,7 @@ test("walk 11/14: two conversation heads at normal width; sidebar defaults to th
 
 import { build } from "esbuild";
 import { resolve } from "node:path";
-test("walk 6: computed clock beside names, day boundaries and run suppression at levels 2 and 3", async ({ page }, info) => {
+test("walk 6: visible reply times and named regions without native tooltips at levels 2 and 3", async ({ page }, info) => {
   const css = ["tokens.css", "zoom.css"].map(file => readFileSync(`tools/newsprint/web/.shell/${file}`, "utf8")).join("\n");
   await page.setContent(`<style>${css}</style><main id="zoom-page"><div id="zoom-conversation"><div id="level2"></div><div id="level3"></div></div></main>`);
   // THE SAME `node:crypto` STUB THE SHIPPING BUNDLES USE (tools/zettel-cli/build.mjs:131, and its
@@ -3309,8 +3309,11 @@ test("walk 6: computed clock beside names, day boundaries and run suppression at
     await expect(host.locator(".zoom-day-rule")).toHaveText("Thursday 10 September");
     const turns = host.locator(".zoom-turn:not([data-head])");
     await expect(turns.nth(0).locator(".zoom-turn-time")).toHaveText("09:07");
-    await expect(turns.nth(1).locator(".zoom-turn-time")).toHaveCount(0);
-    await expect(turns.nth(1)).toHaveAttribute("title", /.+/);
+    await expect(turns.nth(1).locator(".zoom-turn-time")).toHaveText("09:08");
+    for (const turn of await turns.all()) {
+      await expect(turn).not.toHaveAttribute("title");
+      await expect(turn).toHaveAccessibleName("Reply by nik");
+    }
     await expect(turns.nth(2).locator(".zoom-turn-time")).toHaveText("10:09");
     const rects = await turns.nth(0).evaluate(el => {
       const name = el.querySelector(".zoom-turn-name")!.getBoundingClientRect();

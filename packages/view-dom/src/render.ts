@@ -151,7 +151,11 @@ const classOf = (attrs: Attrs): string | undefined => {
 // the item. A copy is serialized from attributes, never properties -- with the property alone
 // every copied todo pasted unchecked -- and a selection that starts in an item's text leaves the
 // box itself out of the copy while its <li> stays in, so the item carries the state too.
-const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
+// Builds the checkbox and marks the host, but does NOT attach it: captureInline places every
+// direct child of `el` through its minimal-move cursor, and a plain append here would land the
+// box after whatever the stale-inline sweep left standing (an island shell), putting it last
+// instead of first.
+const taskCheckbox = (el: HTMLElement, checked: boolean): HTMLInputElement => {
   el.classList.add("z-task-list-item");
   el.setAttribute("data-z-checked", String(checked));
   const box = document.createElement("input");
@@ -162,7 +166,7 @@ const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
   box.setAttribute("data-z-task-checkbox", "true");
   box.setAttribute("contenteditable", "false");
   box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
-  el.appendChild(box);
+  return box;
 };
 
 // Question cards (Task 5, docs/question-cards spec, ruled 2026-08-17; fix round 1 addressed
@@ -520,8 +524,37 @@ export const captureInline = (
   _doc?: Doc,
   existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined; readonly islands?: ReadonlyMap<string, HTMLElement> },
 ): { node: Node; len: number }[] => {
+  // MINIMAL MOVE, same discipline as reconcileChildren's cursor. Every direct child of `el` is
+  // placed through `place` rather than appended, because appending an ALREADY-ATTACHED node is a
+  // remove-then-insert per the DOM insert algorithm -- not the "no-op move" the island branch
+  // below used to claim. The node that pays for this is the island shell: partitionChildren
+  // deliberately leaves it attached (it is reference-stable, reused via `existing.islands`) while
+  // sweeping the text around it, so an append-based pass put the new text AFTER it and then had
+  // to move the island back into order. That move detached the shell -- and with it a live
+  // `<img loading="lazy">`, which re-arms its deferred load on re-insertion. Inserting before the
+  // cursor instead means the island never has to move at all, so it is never detached.
+  // `Node`, NOT `ChildNode`: this file imports `ChildNode` from `@zettel/projection`, so the bare
+  // name here means a PROJECTION node, not a DOM one. Typed wrong it still ran (esbuild strips
+  // types) and `tsc` rejected it -- shipped in 0.169.3 and caught later by a typecheck nobody had
+  // run. `Node` carries `parentNode`, `nextSibling` and `nodeType`, which is all this cursor uses.
+  let cursor: Node | null = el.firstChild;
+  const place = (node: Node): void => {
+    // The cursor can be orphaned mid-pass -- a stale island shell is removed at the end of this
+    // function, a leftover text node is dropped. insertBefore against a reference that is no
+    // longer our child throws NotFoundError, so fall back to appending.
+    if (cursor !== null && cursor.parentNode !== el) cursor = null;
+    // A CARD PART (decorateQuestion's asked/ruled/recommended spans, the details toggle that
+    // inlineHostForBlock prepends into <summary>) is owned by its builder, not by this function.
+    // partitionChildren skips these for the same reason. Step OVER them: inserting in front of
+    // one would put this block's text before its own disclosure toggle.
+    while (cursor !== null && cursor.nodeType === Node.ELEMENT_NODE
+      && (cursor as Element).hasAttribute(CARD_PART_ATTR)) cursor = cursor.nextSibling;
+    if (cursor === node) { cursor = node.nextSibling; return; } // already exactly where it belongs
+    el.insertBefore(node, cursor);
+  };
+
   const checked = b.blockType === "list-item" ? b.checked : undefined;
-  if (checked !== undefined) appendTaskCheckbox(el, checked);
+  if (checked !== undefined) place(taskCheckbox(el, checked));
 
   const existingTexts = existing?.texts ?? [];
   const existingIslands = existing?.islands;
@@ -585,7 +618,7 @@ export const captureInline = (
           islandEl = facet.render(inl, islandRenderCtx);
           islandPropsSeen.set(islandEl, propsJson);
         }
-        el.appendChild(islandEl);
+        place(islandEl);
         inlines.push({ node: islandEl, len: 1 }); // ONE opaque inline position, same as a live island offset
         anyText = true;
         lastText = ""; // an island is not text: it paints its own box, so it ends no line
@@ -603,7 +636,7 @@ export const captureInline = (
       // -- "the /perf seems to get stripped" (2026-09-14) -- though the object held the full seat.
       // Under this repo's agent-first grammar the first segment is the least informative part.
       chip.textContent = `@${inl.props["seat"]}`;
-      el.append(chip);
+      place(chip);
       inlines.push({ node: chip, len: 1 });
       anyText = true; lastText = "";
       continue;
@@ -661,16 +694,18 @@ export const captureInline = (
       openAnchor = document.createElement("a");
       const href = safeHref(link);
       if (href !== undefined) openAnchor.setAttribute("href", href);
-      el.appendChild(openAnchor);
+      place(openAnchor);
       openLink = link;
     }
     if (cls !== undefined && !openSpan) {
       openSpan = document.createElement("span");
       openSpan.className = cls;
-      (openAnchor ?? el).appendChild(openSpan);
+      if (openAnchor) openAnchor.appendChild(openSpan); else place(openSpan);
       openClass = cls;
     }
-    (openSpan ?? openAnchor ?? el).appendChild(inner);
+    if (openSpan) openSpan.appendChild(inner);
+    else if (openAnchor) openAnchor.appendChild(inner);
+    else place(inner);
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
     if (target.length > 0) lastText = target;
@@ -696,7 +731,7 @@ export const captureInline = (
   // the first child item and typing edits that child instead.
   const endsWithNewline = lastText.endsWith("\n");
   const needsBr = (!anyText || endsWithNewline) && (b.children.length === 0 || b.blockType === "list-item" || b.blockType === "details");
-  if (needsBr) el.appendChild(existing?.br ?? document.createElement("br"));
+  if (needsBr) place(existing?.br ?? document.createElement("br"));
   else if (existing?.br) existing.br.remove();
 
   return inlines;

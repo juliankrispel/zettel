@@ -2112,6 +2112,7 @@ a.floating-link-target:focus-visible {
   position: relative;
   margin: 1.5rem 0;
 }
+.composer-input figure, .turn-edit-host figure { position: relative; }
 #editor figure:focus {
   outline: 2px solid rgb(var(--accent-rgb) / 0.5);
   outline-offset: 0.35rem;
@@ -2157,7 +2158,8 @@ a.floating-link-target:focus-visible {
   outline: 2px solid rgb(var(--accent-rgb) / 0.24);
   outline-offset: 2px;
 }
-#editor figure figcaption {
+#editor figure figcaption,
+:is(.composer-input, .turn-edit-host) figure figcaption {
   position: relative;
   min-height: 1.5rem;
   margin-top: 0.35rem;
@@ -2167,19 +2169,20 @@ a.floating-link-target:focus-visible {
   font-size: 0.72rem;
   line-height: 1.45;
 }
-#editor figure figcaption > p {
+#editor figure figcaption > p,
+:is(.composer-input, .turn-edit-host) figure figcaption > p {
   min-height: 1.05rem;
   margin: 0;
   font: inherit;
   line-height: inherit;
 }
-#editor figure figcaption:has(> p:only-child > br:only-child) {
+figure figcaption:has(> p:only-child > br:only-child) {
   display: none;
 }
-#editor figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
+figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
   display: block;
 }
-#editor .figure-caption-door {
+.figure-caption-door {
   position: absolute;
   right: 0.45rem;
   bottom: 0.45rem;
@@ -2200,25 +2203,26 @@ a.floating-link-target:focus-visible {
   text-transform: uppercase;
   transition: opacity 120ms ease, background-color 120ms ease;
 }
-#editor figure > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door {
+figure > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door {
   display: block;
 }
-#editor figure:hover > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door,
-#editor .figure-caption-door:focus-visible {
+figure:hover > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door,
+.figure-caption-door:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
-#editor figure.is-caption-intent > .figure-caption-door {
+figure.is-caption-intent > .figure-caption-door {
   opacity: 0;
   pointer-events: none;
 }
-#editor .figure-caption-door:hover,
-#editor .figure-caption-door:focus-visible {
+.figure-caption-door:hover,
+.figure-caption-door:focus-visible {
   background: var(--paper-raised);
   outline: 2px solid rgb(var(--ink-rgb) / 0.22);
   outline-offset: 2px;
 }
-#editor figure figcaption:has(> p:only-child > br:only-child)::before {
+#editor figure figcaption:has(> p:only-child > br:only-child)::before,
+:is(.composer-input, .turn-edit-host) figure figcaption:has(> p:only-child > br:only-child)::before {
   content: attr(data-placeholder);
   position: absolute;
   top: 0;
@@ -2226,7 +2230,8 @@ a.floating-link-target:focus-visible {
   color: rgb(var(--ink-caption-rgb) / 0.62);
   pointer-events: none;
 }
-#editor figure figcaption:focus-within {
+#editor figure figcaption:focus-within,
+:is(.composer-input, .turn-edit-host) figure figcaption:focus-within {
   outline: 1px solid rgb(var(--accent-rgb) / 0.22);
   outline-offset: 0.2rem;
 }
@@ -3305,16 +3310,30 @@ body.is-resizing-pane {
   border-left: 2px solid rgb(var(--accent-rgb) / 0.25);
   color: var(--ink-mid);
 }
+/* A fence in a reply is the SAME object as a fence in the document, at reply density. The
+   tint, the left rule and the address face are what make it read as a fence, so they match
+   `#editor pre` exactly; only the padding, size and leading are tightened for the pane.
+   `white-space: pre-wrap` is load-bearing here for the same reason it is on `#editor pre` --
+   a fence is one block holding its own newlines -- and it is also what keeps spaced code
+   inside the reply instead of running past it. `overflow-x` stays: an unbroken token has no
+   break opportunity, so it must remain scrollable rather than be clipped away. */
 .turn-bodies pre {
   box-sizing: border-box;
   max-width: 100%;
   padding: 0.4rem 0.6rem;
-  background: rgb(var(--accent-rgb) / 0.06);
-  border-radius: 3px;
+  background: rgb(var(--ink-rgb) / 0.045);
+  border-left: 1px solid rgb(var(--ink-rgb) / 0.18);
   overflow-x: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-address);
   font-size: 0.85rem;
   line-height: 1.5;
+  font-variant-numeric: lining-nums;
+  font-feature-settings: "onum" 0;
 }
+/* The fence's interior inherits the face; an inline code span elsewhere in a reply keeps its
+   own tint, exactly as `#editor :not(pre) > code` does in the document. */
+.turn-bodies pre code { font-family: inherit; font-size: inherit; }
 
 /* ONE DOCK, MANY ROOTS -- and only the CONTENTS fork. `#pane-body` and `#pane-composer` are
    THREAD organs and they are not merely idle elsewhere: `#pane-body` is `flex: 1 0 auto`, so it

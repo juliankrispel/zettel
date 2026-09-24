@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.170.1 — 2026-09-24
+## 0.173.3 — 2026-09-24
 
 - `read --changes` reads by the word rather than by the letter: an edit that turned "about thirty"
   into "a minute" no longer strikes from the middle of a word.
@@ -20,18 +20,76 @@ now does what its help already said — visible bug fixes included. When in doub
   saw it, so there is nothing to compare.
 - A word that survives an edit is no longer struck: only a replacement claims the word around it.
 
+## 0.173.2 — 2026-09-24
+
+- No behaviour change. Fixes a type error that made the repository's own typecheck fail.
+
+## 0.173.1 — 2026-09-23
+
+- `zettel_wait` now says what an empty answer means: an idle bound always answers
+  `{event: null, cursor}`, so an empty body is a dropped call and the same cursor should be
+  retried. The behaviour is unchanged; it was only undocumented.
+
+## 0.173.0 — 2026-09-24
+
+- `GET /txns?since=<name>` is refused with a 400 instead of filtering. It compared filenames as
+  text, so a transaction that arrived later but sorts earlier was dropped silently — ask for all
+  transactions and select the ones you want, or follow `/events?since=<seq>` for arrival order.
+
+## 0.172.0 — 2026-09-23
+
+- `zettel_read` takes `thread`: read one conversation and the block it hangs on, instead of the
+  whole record. Takes a thread or a reply handle. This is the call for answering a mention — you
+  are handed the handle and never need the document.
+
+## 0.171.0 — 2026-09-23
+
+- `zettel_read` now leaves resolved conversations out. Pass `threads:"all"` to get them back. On a
+  busy board that is most of what a read was carrying: 54 of 90 threads resolved, 639 KB of 947 KB.
+- A `since` read is unaffected: a thread that resolved after your cursor is still reported, because
+  something closing is news.
+
 ## 0.170.0 — 2026-09-23
 
-- The shelf now shows what moved while you were elsewhere: a ring on a record this device has
-  never opened, and the initial of whoever changed one, with how long ago. Hover a row, or reach
-  it by keyboard, to read it in words.
-- Records can be grouped into sections by writing headings and `[[links]]` in a root's
-  `shelf.zettel`. Click a section's name to collapse it; a closed section keeps its members' marks.
-- Marks clear as you read, on this device only. Nothing about what you have read is written to the
-  record.
-- Staff has left the sidebar's foot. Open it with the quick find (⌘P) or `#staff`.
-- `/.shelf/state` now reports each record's recent text and title transactions, so a client can
-  work out what it has not seen. Replies are not counted there; they are already unread replies.
+- `zettel_read` takes `since`: pass the `reading` token from your last read and get back only the
+  blocks and turns that moved, plus `removed` naming any block that is gone, and a fresh `reading`.
+  Omit it for the whole record. On a 400-block record with one paragraph changed, a read goes from
+  49 KB to 221 B.
+- `zettel_read`'s description now says which call is expensive. Reading a busy board's body runs to
+  hundreds of kilobytes, most of it comment threads; `view="handles"` stays the cheap way to orient,
+  and `format="json"` costs about twice the text form.
+
+## 0.169.6 — 2026-09-24
+
+- The @-mention list now opens wherever the reply box sits, not only near the top of a
+  conversation. It stays inside the pane, scrolls to the option you arrow to, and re-fits itself
+  when the window changes size.
+
+## 0.169.5 — 2026-09-24
+
+- Hovering a reply no longer pops a grey system tooltip, and an unread reply no longer shows the
+  link cursor. A reply that prints no time of its own shows one when you hover it.
+
+## 0.169.4 — 2026-09-24
+
+- Typing in a list item that has nested items under it no longer redraws the item's own content
+  on every keystroke. This was one cause of text briefly flickering at the start of a line.
+
+## 0.169.3 — 2026-09-23
+
+- An image already on screen no longer reloads while you type near it, and an image still
+  loading no longer restarts and pushes the text below it around.
+
+## 0.169.2 — 2026-09-23
+
+- An image you add to a reply no longer carries an empty caption. Hover the image and a
+  "+ Caption" button appears, the same way it already worked in the document.
+
+## 0.169.1 — 2026-09-23
+
+- A code block inside a reply now wraps instead of running past the edge of the conversation, and
+  looks like a code block again: same face, tint and left rule as one in the document. A long
+  unbroken line still scrolls sideways rather than being cut off.
 
 ## 0.169.0 — 2026-09-23
 

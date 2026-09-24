@@ -660,7 +660,9 @@ test("walk 6: clock beside the name, relative title, no second clock in a run", 
     expect(clock.parentElement).toBe(rows[0]);
     expect(clock.title).toMatch(/ago|now|yesterday|Thursday/i);
     expect(rows[1]!.querySelector(".zoom-turn-time")).toBeNull();
-    expect(rows[1]!.title.length).toBeGreaterThan(0);
+    // Was the article's native tooltip; now a hover-revealed clock (see mount.test.ts).
+    expect(rows[1]!.dataset["time"]!.length).toBeGreaterThan(0);
+    expect(rows[1]!.title).toBe("");
   } finally { clockNow.mockRestore(); }
 });
 test("walk 7: turn mentions print the whole seat and carry it in title", () => {

@@ -235,12 +235,32 @@ export const createComposer = (opts: {
     const anchor = caretAnchorRect(editorHost) ?? fieldRect;
     const menuRect = menuEl.getBoundingClientRect();
     const viewportHeight = editorHost.ownerDocument.defaultView?.innerHeight ?? 0;
-    const place = menuPlacement(anchor.top, anchor.bottom, menuRect.height, viewportHeight);
+    // FIT THE PANE, NOT THE WINDOW. This measured against `innerHeight`, but the menu lives inside
+    // the pane's scroll box -- and when the pane is inset from the window (a shorter frame, a
+    // narrower device) the two differ by hundreds of pixels. The menu was then sized and placed
+    // for room the window had and the pane did not, so it hung past the pane's edge and was
+    // clipped away: present in the DOM, invisible on screen. That is the whole of "the
+    // autocomplete only works when the composer is at the top" -- near the top the two boxes
+    // happen to agree, further down they do not.
+    const paneEl = el.closest<HTMLElement>("#pane");
+    const bounds = paneEl === null
+      ? { top: 0, bottom: viewportHeight }
+      : (() => {
+        const rect = paneEl.getBoundingClientRect();
+        const top = rect.top + paneEl.clientTop;
+        return { top: Math.max(0, top), bottom: Math.min(viewportHeight, top + paneEl.clientHeight) };
+      })();
+    // menuPlacement is handed pane-relative coordinates and the pane's height as its "viewport",
+    // so its above/below rule and its roomier-side fallback both reason about the box the menu is
+    // actually confined to. No signature change: it already takes whatever frame it is given.
+    const place = menuPlacement(
+      anchor.top - bounds.top, anchor.bottom - bounds.top, menuRect.height, bounds.bottom - bounds.top,
+    );
     const left = Math.min(
       Math.max(0, anchor.left - composerRect.left - 12),
       Math.max(0, composerRect.width - menuRect.width),
     );
-    const available = place === "above" ? anchor.top - 4 : viewportHeight - anchor.bottom - 4;
+    const available = place === "above" ? anchor.top - bounds.top - 4 : bounds.bottom - anchor.bottom - 4;
     menu = {
       matches: menuMatches,
       active: menuActive,
@@ -253,7 +273,27 @@ export const createComposer = (opts: {
       },
     };
     paintChrome();
+
+    // KEEP THE CHOSEN ROW ON SCREEN. The menu shrinks to the room the pane has, so with 24 seats
+    // it scrolls -- and arrowing to a row below the fold (or wrapping to the last one) moved the
+    // selection somewhere the reader could not see. Scrolled by hand rather than with
+    // scrollIntoView, which walks ancestors and would drag the pane itself.
+    const painted = el.querySelector<HTMLElement>(".mention-menu");
+    const active = painted?.querySelector<HTMLElement>('[aria-selected="true"]') ?? null;
+    if (painted !== null && active !== null) {
+      const row = active.getBoundingClientRect();
+      const box = painted.getBoundingClientRect();
+      if (row.top < box.top) painted.scrollTop -= box.top - row.top;
+      else if (row.bottom > box.bottom) painted.scrollTop += row.bottom - box.bottom;
+    }
   };
+
+  // A MENU OUTLIVES THE GEOMETRY IT WAS PLACED FOR. Its position and height are measured once, so
+  // a window resize (or a rotate) left it sized for a pane that no longer exists -- off the edge,
+  // or taller than the room it now has. Re-measure while it is open; `paintMenu` is idempotent.
+  const relayoutMenu = (): void => { if (menu !== null) paintMenu(); };
+  const menuView = el.ownerDocument.defaultView;
+  menuView?.addEventListener("resize", relayoutMenu);
 
   const refreshMenu = (): void => {
     const query = activeEditorQuery(editorHost);
@@ -372,6 +412,7 @@ export const createComposer = (opts: {
       refreshMentions();
     },
     destroy() {
+      menuView?.removeEventListener("resize", relayoutMenu);
       editorHost.removeEventListener("keydown", onKeyDown);
       editorHost.removeEventListener("keyup", onRefreshMenu);
       editorHost.removeEventListener("pointerup", onRefreshMenu);

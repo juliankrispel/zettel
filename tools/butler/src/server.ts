@@ -102,8 +102,23 @@ const handleGetDoc = (res: ServerResponse, docDir: string, opts: RecordOptions):
   sendJson(res, 200, `{"base":${view.baseJson},"txns":${txnsArray(view.txns)}${view.regime === undefined ? "" : `,"regime":${JSON.stringify(view.regime)}`}${view.granted === undefined ? "" : `,"granted":${JSON.stringify(view.granted)}`}${view.founder === undefined ? "" : `,"founder":${JSON.stringify(view.founder)}`}}`);
 };
 const handleGetTxns = (res: ServerResponse, docDir: string, since: string | null, opts: RecordOptions): void => {
+  // `since` USED TO FILTER BY FILENAME, and a filename is not a cursor: names are seat plus counter
+  // range, compared as text, so `julian.10-12.json` sorts BEFORE `julian.5-7.json`. A caller
+  // treating that as a high-water mark loses every transaction that arrived later but sorts
+  // earlier -- no error, just a record missing edits. Demonstrated 2026-09-24 before removal:
+  // `?since=julian.5-7.json` over those two files returned the empty list. Nothing in this
+  // repository passed it (the three callers -- main.ts, .shell/margin.ts, .shell/boot.ts -- all
+  // ask for the whole log and de-duplicate with a Set of names), so the wrong semantics are
+  // removed rather than corrected in place. Row 171.
+  //
+  // The refusal names the remedies that exist, because a refusal that names none gets an invented
+  // one (row 167). `/events?since=<seq>` IS host-assigned arrival order -- but it is in-memory and
+  // epoch-scoped, so it resumes a live stream rather than bounding a history.
+  if (since !== null) {
+    return sendError(res, 400, "since= compared filenames, which is neither causal nor arrival order; ask for all transactions and select by an explicit set of {agent, range} identities, or resume a live stream from /events?since=<seq>");
+  }
   const view = readView(docDir, opts);
-  sendJson(res, 200, `{"txns":${txnsArray(since === null ? view.txns : view.txns.filter((t) => t.name > since))}}`);
+  sendJson(res, 200, `{"txns":${txnsArray(view.txns)}}`);
 };
 
 const readBody = (req: IncomingMessage, limit = Infinity): Promise<Buffer> =>

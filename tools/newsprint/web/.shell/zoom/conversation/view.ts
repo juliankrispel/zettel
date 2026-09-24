@@ -133,7 +133,12 @@ const buildTurn = (
   // answered. `renderConversation` below reads this one back off the DOM it is about to replace,
   // which is the only surviving record of what the reader already had on screen.
   article.dataset["handle"] = reply.handle;
-  article.title = shortTime(turn.time);
+  article.setAttribute("aria-label", `Reply by ${displayFormOf(reply.author)}`);
+  // A continuation prints no clock (§5 run rule, below), and this used to be the article's native
+  // `title` -- the one way a reader could still find out when it was said. The tooltip is gone
+  // (2026-09-24), so the time moves here and zoom.css reveals it on hover in the same grid cell
+  // the printed clock uses. Set on every turn: the CSS only draws it when no clock was printed.
+  article.dataset["time"] = shortTime(turn.time);
 
   article.append(buildDisc(doc, reply.author, self));
 
@@ -199,6 +204,11 @@ const buildTurn = (
   // `timeText` is the HEAD's override (board 22W-0: its date spelled out, because a branch may
   // span days), and it also forces the element to exist -- a head prints when it was said whether
   // or not it happens to start a run.
+  //
+  // RULED AGAIN 2026-09-24. The hover-affordance work deleted this gate, to recover the time that
+  // a continuation used to expose only through the article's native tooltip. Julian saw the result
+  // -- a run of three replies stamped 16:42, 16:42, 16:42 -- and ruled the run rule stands. The
+  // run start two lines up already carries the clock; repeating it is the redundancy §5 removes.
   if (timeText !== undefined || turn.startsRun || turn.dayLabel !== undefined) {
     const time = doc.createElement("span");
     time.className = "zoom-turn-time";

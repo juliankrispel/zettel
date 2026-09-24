@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createFigureCaptionDoors } from "./figure-caption.ts";
+import { replyBlocksToDoc } from "./reply-doc.ts";
+import { createReplyEditor } from "./reply-editor.ts";
 
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
@@ -71,4 +73,33 @@ test("a written caption remains visible while its figure is idle", () => {
   const { caption } = figureWith("<p>A useful caption</p>");
 
   expect(getComputedStyle(caption).display).not.toBe("none");
+});
+
+test.each(["composer-input", "turn-edit-host"])("%s mounts a collapsed caption and its existing door", async (className) => {
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
+  const host = document.createElement("div");
+  host.className = className;
+  document.body.append(host);
+  const editor = createReplyEditor(host, replyBlocksToDoc([
+    { kind: "image", asset: `assets/${"a".repeat(64)}.png`, alt: "Diagram", text: "", marks: [] },
+  ]));
+  try {
+    const figure = host.querySelector<HTMLElement>("figure")!;
+    const caption = figure.querySelector<HTMLElement>("figcaption")!;
+    expect.soft(getComputedStyle(caption).display).toBe("none");
+    await vi.waitFor(() => expect(figure.querySelector(".figure-caption-door")).not.toBeNull());
+    const door = figure.querySelector<HTMLButtonElement>(".figure-caption-door")!;
+    expect(getComputedStyle(figure).position).toBe("relative");
+    expect(getComputedStyle(door).position).toBe("absolute");
+    expect(getComputedStyle(door).opacity).toBe("0");
+    expect(getComputedStyle(door).pointerEvents).toBe("none");
+    door.click();
+    expect(getComputedStyle(caption).display).toBe("block");
+    expect(document.activeElement).toBe(caption);
+    caption.blur();
+    await Promise.resolve();
+    expect(getComputedStyle(caption).display).toBe("none");
+  } finally { editor.destroy(); }
 });
