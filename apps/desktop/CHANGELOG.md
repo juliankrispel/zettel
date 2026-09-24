@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.15.0 — 2026-09-24
+
+- The shelf says which records moved while you were away: a mark beside every record someone else has changed, and beside one this device has never opened. Hover a row and it says who changed it and when.
+- Walk a record's changes: hover a changed row and press “Show changes →”. Colophon opens the record and steps you from one changed passage to the next with ↓ and ↑.
+- While you walk, the change is shown in the passage itself — removed words struck through, added words underlined — instead of beside it.
+- Nothing is marked as reviewed until you say so. ✓ marks the record's changes reviewed and clears its mark; ✕ closes the walk and leaves every mark as it was, so a review you break off starts again rather than half-vanishing.
+- “Dismiss”, beside Show changes, marks a record's changes reviewed without opening it.
+- Group the shelf into sections by arranging `shelf.zettel`. A collapsed section stays collapsed on that device and shows its count.
+- Leave a reply review with “Close review” and keep your place.
+- A `[[record name]]` in a reply is now a link that opens that record. A name matching nothing, or more than one record, stays plain text and explains itself on hover.
+- Hovering the dot in the top bar also says how many other records have changed.
+- Edits read by the word rather than the letter, so a small correction no longer strikes out the middle of a word, and a passage someone rewrote shows its two versions whole.
+- After this update, agents reading your records take one fresh reading: a reading made before the update is refused once, and the next one works.
+
 ## 0.14.0 — 2026-09-24
 
 - Answer a question card: each option has a Choose button again, and choosing records the decision in the conversation.
