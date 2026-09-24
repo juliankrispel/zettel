@@ -226,6 +226,40 @@ const sources = (): readonly { readonly file: string; readonly code: string }[] 
 
 const countOf = (code: string, needle: RegExp): number => code.match(needle)?.length ?? 0;
 
+// THE SECOND TOKEN GATE (2026-09-24). `loadDoc` now takes a pre-computed classification, and the
+// gate above already keeps every other module away from `loadDoc` entirely — so the parameter
+// cannot be reached from outside. What CAN be reached is `applyFrom`, which takes a `cls` from its
+// caller and trusts it. A classification computed over a different set than the one it vouches for
+// is a second source of truth for who may write: validate a tail, find no founding self-grant,
+// withhold everything — or worse, validate the wrong set and apply what it should not.
+//
+// So `applyFrom(` is allow-listed by file, not banned outright: the reader in Task 5 needs it.
+// Adding a name here is the deliberate act of saying "this caller can vouch for its cls".
+const APPLY_FROM_CALLERS = new Set(["read-record.ts", "open-record.ts"]);
+
+test("applyFrom is called only where the caller can vouch for its classification", () => {
+  const files = sources();
+  assert.equal(files.length > 0, true, "the source tree must not be empty");
+
+  // POSITIVE FIRST, so this cannot pass by finding nothing: `replayRecord` is itself the
+  // composition `classifyRecord -> applyFrom`, so read-record.ts must contain a call.
+  const own = files.find((f) => f.file === "read-record.ts");
+  assert.ok(own, "read-record.ts must exist");
+  assert.equal(
+    countOf(own!.code, /\bapplyFrom\(/g) >= 1, true,
+    "read-record.ts should call applyFrom -- replayRecord is defined as its composition",
+  );
+
+  const strangers = files
+    .filter((f) => !APPLY_FROM_CALLERS.has(f.file))
+    .map((f) => ({ file: f.file, n: countOf(f.code, /\bapplyFrom\b/g) }))
+    .filter((x) => x.n > 0);
+  assert.deepEqual(
+    strangers, [],
+    "applyFrom takes a classification on trust; add the file to APPLY_FROM_CALLERS deliberately, or use readRecord",
+  );
+});
+
 test("no read path in src/ calls or imports loadDoc except read-record.ts", () => {
   const files = sources();
   assert.equal(files.length > 0, true, "the source tree must not be empty");
