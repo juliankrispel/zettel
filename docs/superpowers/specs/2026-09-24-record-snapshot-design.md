@@ -177,6 +177,31 @@ A second measured fact is owed alongside it: **what `apply` does when an op cann
 the op, drop the whole transaction, or fall back to a position. Nobody currently knows, and it is
 the failure mode of every future incomplete state, snapshot or not.
 
+### Is it worth building? Measured, and yes
+
+Arrival order versus causal key, by file mtime, across every local record:
+
+| record | txns | late arrivals | worst rewind |
+|---|---|---|---|
+| Colophon Roadmap | 2,143 | **0** | 0 |
+| Guru Board | 1,900 | 1 | 1 |
+| meki | 1,654 | 2 | 2 |
+| Rafyo board | 310 | 0 | 0 |
+| Nik demo 2026-09-16 (**relayed**) | 200 | **16 (8%)** | 5 |
+
+**`meki`'s 2 in 1,654 is the answer: the high-key rule would discard a snapshot roughly once every
+eight hundred transactions.** That settles the build-or-not question — the rule is cheap enough
+that having it costs almost nothing, and the record it protects is exactly the kind this feature
+exists for.
+
+Out-of-order arrival tracks **remoteness**, not size: every record above is local-only except
+`Nik demo`, the one that synced across a relay, which is 8%. So a relayed record will discard more
+often, which argues for a cheap rebuild trigger (open question 2) rather than against the feature.
+
+**Name-order inversions are NOT late arrivals.** `meki` has 16 by filename sort and 2 by arrival.
+The danger was never that transactions arrive late; it is that `readDir` returns a name-sorted list
+and any prefix of it is wrong.
+
 ### The gate this ruling was conditional on — measured, and it holds
 
 One cold open, median of three, phases timed separately:
