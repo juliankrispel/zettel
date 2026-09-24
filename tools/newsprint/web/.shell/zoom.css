@@ -2653,7 +2653,25 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
      the tail -- which is why the triangle was missing entirely. The QUOTE carries the cap instead
      (below), so a long previous wording is bounded without taking the tail with it. */
 }
-.zoom-change-controls { display: flex; align-items: center; gap: 16px; }
+.zoom-change-controls { display: flex; align-items: center; gap: 4px; }
+
+/* TWO GESTURES, NOT TWO SENTENCES (owner, 2026-09-24). A glyph needs a target to sit in, or it is
+   a character the pointer has to hunt for: these are square, centred, and as tall as the row they
+   share with the label. The words are the accessible name and the hover title, so nothing is lost
+   to a reader who cannot see a glyph or is unsure what one means. */
+.zoom-change-next,
+.zoom-change-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  font-size: 15px;
+  line-height: 1;
+}
+.zoom-change-next:hover,
+.zoom-change-close:hover { background: var(--hairline); }
 /* The previous wording, in the review's own surface -- never woven into the document, which stays
    the record's own text (the 2026-09-11 ruling on suggestions). `del` and `ins` are the suggestion
    decisions' marks, so a reader meets one vocabulary for "these words changed". */
@@ -2741,10 +2759,21 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
    reader is not on reads as the record STANDS: its removals are taken out of the flow and its
    additions stop announcing themselves. The marks come back when the walk arrives, which is what
    makes stepping feel like reading one change rather than auditing a document. */
-#editor.zoom-walking [data-z]:not(.zoom-change-here) del:not(.zsuggest) { display: none; }
-#editor.zoom-walking [data-z]:not(.zoom-change-here) ins:not(.zsuggest) {
+   HIDDEN BY DEFAULT AND SHOWN ON THE WALKED PASSAGE, never the other way round. Written as
+   `[data-z]:not(.zoom-change-here) del` it is a DESCENDANT selector, so a list ITEM the walk was
+   standing on still sat inside a list its parent block did not match -- and the item's own marks
+   were hidden by its container. A list of alex's additions read as ordinary text with the bubble
+   pointing at it (owner, on screen, 2026-09-24). Shown by the more specific rule, the current
+   passage wins wherever it is nested. */
+#editor.zoom-walking del:not(.zsuggest) { display: none; }
+#editor.zoom-walking ins:not(.zsuggest) {
   text-decoration-line: none;
   margin-inline-start: 0;
+}
+#editor.zoom-walking .zoom-change-here del:not(.zsuggest) { display: inline; }
+#editor.zoom-walking .zoom-change-here ins:not(.zsuggest) {
+  text-decoration-line: underline;
+  margin-inline-start: 0.28em;
 }
 
 /* ---- the float a marked row speaks through -------------------------------------------------

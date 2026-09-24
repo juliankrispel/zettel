@@ -73,7 +73,9 @@ describe("change review · the line", () => {
     document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
 
     expect(document.querySelector(".zoom-change-next")).toBeNull();
-    expect(document.querySelector(".zoom-change-navigation")!.textContent).toContain("Close changes");
+    // The way out stays, and is still NAMED even though it prints a glyph: the words live in the
+    // accessible name now, not in the button's text.
+    expect(document.querySelector(".zoom-change-close")!.getAttribute("aria-label")).toBe("Close changes");
     review.close();
   });
 

@@ -68,14 +68,22 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
   // The line replaces itself as the walk moves, so a screen reader hears each passage announced
   // rather than only the first.
   label.setAttribute("aria-live", "polite");
+  // ICONS, NOT SENTENCES (owner, 2026-09-24: "lets not spell things out use icons instead for next
+  // and close"). Two controls, both of them ordinary gestures a reader already knows: down to the
+  // next thing, a cross to stop. The words stay as the accessible NAME and the hover title, so
+  // nothing is lost to a reader who cannot see a glyph or is not sure what one means.
   const next = page.createElement("button");
   next.type = "button";
   next.className = "zoom-change-next";
-  next.textContent = "Next change ↓";
+  next.textContent = "↓";
+  next.title = "Next change";
+  next.setAttribute("aria-label", "Next change");
   const close = page.createElement("button");
   close.type = "button";
   close.className = "zoom-change-close";
-  close.textContent = "Close changes";
+  close.textContent = "✕";
+  close.title = "Close changes";
+  close.setAttribute("aria-label", "Close changes");
   const controls = page.createElement("div");
   controls.className = "zoom-change-controls";
   controls.append(next, close);

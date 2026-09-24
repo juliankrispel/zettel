@@ -181,3 +181,61 @@ test("a passage somebody removed is shown as its own struck block", async ({ pag
 
   await s.stop();
 });
+
+// A CHANGE INSIDE A LIST ITEM (owner, on screen, 2026-09-24: a list of additions read as ordinary
+// text while the bubble pointed straight at it).
+//
+// The rule that shows one passage's diff at a time was written as a DESCENDANT selector -- marks
+// hidden inside every `[data-z]` that is not the walked passage -- and a list item sits inside a
+// list, which is a block too. The item the walk was standing on had its own marks hidden by its
+// container. Shown by the more specific rule instead, the current passage wins wherever it nests.
+test("a change inside a list item is shown when the walk is on that item", async ({ page }) => {
+  const s = await startSession({ prefix: "change-walk-list-" });
+  const rec = s.rec;
+
+  expect(zettel(["append", rec, "# Ops notes"], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "- Check the shelf paints\n- Check the relay log"], s.home,
+    { ZETTEL_AGENT: "alex" }).status).toBe(0);
+
+  await page.goto(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("#editor")).toContainText("Check the relay log");
+
+  const item = handleFor(rec, s.home, "Check the shelf paints");
+  // A REPLACEMENT, so the item holds both a removal and an addition: the two are hidden by
+  // different means outside the walked passage (display for one, the underline for the other), and
+  // a gate that watched only one of them would not have caught this.
+  rewrite(rec, s.home, "alex", item, "the shelf paints", "the sidebar renders");
+
+  await page.reload();
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await page.locator("#zoom-nav-toggle").click();
+  const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+  await row.locator(".zoom-doc-row").hover();
+  await page.locator(".zoom-doc-show-changes").click();
+  await expect(page.locator(".zoom-change-navigation")).toBeVisible();
+
+  // The walked item is a <li> inside a <ul>: its own marks must be visible, container or no.
+  const shown = await page.evaluate(() => {
+    const here = document.querySelector("#editor .zoom-change-here")!;
+    const marked = (el: Element): boolean => {
+      const style = getComputedStyle(el);
+      // A removal is hidden by `display`, an addition by dropping its underline: a gate that
+      // watched only one of the two would pass while the other stayed invisible.
+      return style.display !== "none"
+        && (el.tagName === "DEL" || style.textDecorationLine.includes("underline"));
+    };
+    return {
+      tag: here.tagName.toLowerCase(),
+      nested: here.parentElement?.hasAttribute("data-z") ?? false,
+      struck: [...here.querySelectorAll("del")].filter(marked).length,
+      added: [...here.querySelectorAll("ins")].filter(marked).length,
+    };
+  });
+  expect(shown.tag).toBe("li");
+  expect(shown.nested).toBe(true);
+  expect(shown.struck).toBeGreaterThan(0);
+  expect(shown.added).toBeGreaterThan(0);
+
+  await s.stop();
+});
