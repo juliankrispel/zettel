@@ -10,6 +10,31 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.173.1 — 2026-09-23
+
+- `zettel_wait` now says what an empty answer means: an idle bound always answers
+  `{event: null, cursor}`, so an empty body is a dropped call and the same cursor should be
+  retried. The behaviour is unchanged; it was only undocumented.
+
+## 0.173.0 — 2026-09-24
+
+- `GET /txns?since=<name>` is refused with a 400 instead of filtering. It compared filenames as
+  text, so a transaction that arrived later but sorts earlier was dropped silently — ask for all
+  transactions and select the ones you want, or follow `/events?since=<seq>` for arrival order.
+
+## 0.172.0 — 2026-09-23
+
+- `zettel_read` takes `thread`: read one conversation and the block it hangs on, instead of the
+  whole record. Takes a thread or a reply handle. This is the call for answering a mention — you
+  are handed the handle and never need the document.
+
+## 0.171.0 — 2026-09-23
+
+- `zettel_read` now leaves resolved conversations out. Pass `threads:"all"` to get them back. On a
+  busy board that is most of what a read was carrying: 54 of 90 threads resolved, 639 KB of 947 KB.
+- A `since` read is unaffected: a thread that resolved after your cursor is still reported, because
+  something closing is news.
+
 ## 0.170.0 — 2026-09-23
 
 - `zettel_read` takes `since`: pass the `reading` token from your last read and get back only the

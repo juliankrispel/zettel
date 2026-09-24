@@ -561,7 +561,9 @@ export const zettelTools = (
       "Wait up to 45 seconds for an unanswered mention of your introduced, granted agent seat. " +
       "Use the record name from zettel_list_records, including app-held records; no local path or export is needed. " +
       "Returns {event, cursor}, plus your granted notebook on the first call (without since); read it before working. Event names the thread, passage and exact last turn, or null at the bound. " +
-      "Pass the returned cursor as since on the next call; retry the SAME cursor if a call disconnects. " +
+      "Pass the returned cursor as since on the next call. AN ANSWER THAT ARRIVES EMPTY IS A "
+      + "DROPPED CALL, NOT AN IDLE ONE: an idle bound always answers {event: null, cursor}, so an "
+      + "empty body means the connection went, and the SAME cursor should be retried. " +
       "Omit since to recover all still-outstanding mentions, including after a restart. " +
       "Listening is presence and takes precedence over a hired runner. Delivery acknowledges nothing: " +
       "read the thread, answer with zettel_reply (handle=event.thread, plus replyTo when supplied), " +
@@ -726,6 +728,21 @@ export const zettelTools = (
         record: { type: "string" },
         format: { type: "string", enum: ["json", "text"], description: "Use json for structured editing; text is the legacy presentation." },
         view: { type: "string", enum: ["body", "comments", "handles"], description: "default: body" },
+        thread: {
+          type: "string",
+          description:
+            "Read ONE conversation: the thread, and the block it hangs on. Takes a thread or a reply " +
+            "handle (a reply resolves to its thread). This is the call for answering a mention — you " +
+            "are handed the thread's handle and do not need the record. Cannot be combined with since.",
+        },
+        threads: {
+          type: "string", enum: ["open", "all"],
+          description:
+            "default \"open\": conversations that are still live. \"all\" adds the resolved ones, " +
+            "which on a busy board are most of the bytes and are finished. A `since` read is " +
+            "unaffected: something closing IS news, so a thread that resolved after your cursor is " +
+            "reported either way.",
+        },
         since: {
           type: "string",
           description:
@@ -762,6 +779,20 @@ export const zettelTools = (
       }
       const changeSet = asked === undefined ? undefined : changeSetFromNames(asked as string[], txns);
       if (args.format !== undefined && args.format !== "json" && args.format !== "text") throw new Error("format must be json or text");
+      const wanted = args["threads"] ?? "open";
+      if (wanted !== "open" && wanted !== "all") throw new Error('threads must be "open" or "all"');
+      // A RESOLVED CONVERSATION IS FINISHED. Measured on one board 2026-09-23: 54 of 90 threads
+      // resolved, carrying 639 KB of 947 KB -- 67% of the thread payload, on the FIRST read, which
+      // is the one `since` can do nothing for. Applied to the whole-record answer ONLY: under
+      // `since` the question is "what moved", and a thread closing is precisely something that
+      // moved, so filtering it there would turn a closure into silence.
+      const live = <T extends { resolved?: boolean }>(rows: readonly T[]): readonly T[] =>
+        wanted === "all" ? rows : rows.filter(row => row.resolved !== true);
+      // Carried down to the text path rather than returned here: `reading` below is a const
+      // arrow, so calling it from this branch would read it before its declaration.
+      let scopedThread: ReturnType<typeof readThreads>[number] | undefined;
+      const onlyThread = args["thread"];
+      if (onlyThread !== undefined && typeof onlyThread !== "string") throw new Error("thread must be a thread or reply handle");
       const since = args["since"];
       if (since !== undefined) {
         if (typeof since !== "string") throw new Error("since must be a reading token, as returned by this tool's `reading`");
@@ -770,24 +801,53 @@ export const zettelTools = (
         if (args.format !== "json") throw new Error('since requires format: "json" — the reading token it takes is only reported there');
         if (changeSet !== undefined) throw new Error("since and changes answer different questions; ask one at a time");
       }
+      if (onlyThread !== undefined) {
+        // ONE SCOPE AT A TIME, the same rule `zettel read` states for --block/--thread/--since:
+        // "what moved" and "this conversation" are different questions and a caller who asked
+        // both would not know which answer they got.
+        if (since !== undefined) throw new Error("thread and since are two scopes; ask one at a time");
+        if (changeSet !== undefined) throw new Error("thread and changes are two scopes; ask one at a time");
+        // The SHARED resolver, so this door's refusals are the ones the rest of the CLI teaches
+        // with -- a reply handle resolves to its owning thread, a block handle is refused by
+        // grain ("names a BLOCK"), an absent one by name.
+        const target = requireHandle(doc, dir, onlyThread, { accept: ["thread", "reply"], door: "zettel_read thread", surface: "mcp" });
+        const one = target.kind === "block" ? undefined : target.thread;
+        if (one === undefined) throw new Error(`zettel_read thread: ${onlyThread} names a BLOCK`);
+        // ...AND THE BLOCK IT HANGS ON. The ask this serves is "what did my human just say, and
+        // what is directly above it"; a thread without its anchor answers only half of that.
+        // A record-scoped thread has no anchor, and says so by carrying no block rather than a
+        // stand-in one.
+        const anchorHandle = one.anchor === null ? null : bodyReadings(doc)
+          .filter(row => row.markerOffset <= one.anchor!.from)
+          .reduce<{ handle: string; markerOffset: number } | null>((best, row) => best === null || row.markerOffset > best.markerOffset ? row : best, null)
+          ?.handle ?? null;
+        if (args.format === "json") {
+          return JSON.stringify({
+            reading: currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token,
+            blocks: anchorHandle === null ? [] : structuredBody(doc).filter(b => b.handle === anchorHandle),
+            threads: structuredThreads(doc).filter(t => t.handle === one.handle),
+          }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
+        }
+        scopedThread = one;
+      }
       if (args.format === "json") {
-        const reading = currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token;
+        const readingToken = currentReading(baseJson, txns, doc, { dir, keysRoot: identity?.keysRoot }).token;
         if (since !== undefined) {
           // Throws by itself when the token is newer than this replica or names a reading this
           // record cannot reproduce -- the same guard `zettel_edit` leans on, not a second one.
           const before = resolveReading(baseJson, txns, since, { dir, keysRoot: identity?.keysRoot }).doc;
           const moved = movedSince(before, doc);
           return JSON.stringify({
-            reading,
+            reading: readingToken,
             ...(view === "comments" ? {} : { blocks: moved.blocks, removed: moved.removed }),
             ...(view === "handles" ? {} : { threads: moved.threads }),
             ...(sealedAbsent.length ? { sealedAbsent } : {}),
           }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
         }
         return JSON.stringify({
-          reading,
+          reading: readingToken,
           ...(view === "comments" ? {} : { blocks: structuredBody(doc, changeSet) }),
-          ...(view === "handles" ? {} : { threads: structuredThreads(doc) }),
+          ...(view === "handles" ? {} : { threads: live(structuredThreads(doc)) }),
           ...(sealedAbsent.length ? { sealedAbsent } : {}),
         }, (_key, value: unknown) => value instanceof Map ? Object.fromEntries(value) : value);
       }
@@ -802,10 +862,11 @@ export const zettelTools = (
       }
       lines.push(...sealedAbsent.map((a) => `${a.name}: ${sealedToOthers(a.epoch)}`));
       const reading = (body: string): string => [...lines, body].join("\n");
-      if (view === "comments") return reading(renderThreads(readThreads(doc)));
+      if (scopedThread !== undefined) return reading(renderThreads([scopedThread]));
+      if (view === "comments") return reading(renderThreads(live(readThreads(doc))));
       const body = renderBody(bodyReadings(doc, changeSet), { handles: true, authors: true });
       if (view === "handles") return reading(body);
-      const threads = readThreads(doc);
+      const threads = live(readThreads(doc));
       return reading(threads.length === 0 ? body : `${body}\n\n${renderThreads(threads)}`);
     },
   },
