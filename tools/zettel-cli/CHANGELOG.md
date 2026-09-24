@@ -10,6 +10,10 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.173.2 — 2026-09-24
+
+- No behaviour change. Fixes a type error that made the repository's own typecheck fail.
+
 ## 0.173.1 — 2026-09-23
 
 - `zettel_wait` now says what an empty answer means: an idle bound always answers
