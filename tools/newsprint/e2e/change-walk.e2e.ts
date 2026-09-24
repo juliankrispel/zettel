@@ -237,5 +237,24 @@ test("a change inside a list item is shown when the walk is on that item", async
   expect(shown.struck).toBeGreaterThan(0);
   expect(shown.added).toBeGreaterThan(0);
 
+  // AND IT IS IN THE FOREGROUND. Opacity is not inherited, it COMPOSITES: the item was set to 1
+  // and still could not be brighter than the list around it, so the walked passage read at exactly
+  // the weight of the dimmed page behind it. The number that matters is the PRODUCT up the
+  // ancestor chain, which is what a reader actually sees.
+  const presence = await page.evaluate(() => {
+    const product = (from: Element | null): number => {
+      let value = 1;
+      for (let el = from; el !== null && el !== document.body; el = el.parentElement) {
+        value *= Number.parseFloat(getComputedStyle(el).opacity || "1");
+      }
+      return value;
+    };
+    const here = document.querySelector("#editor .zoom-change-here")!;
+    const other = [...document.querySelectorAll("#editor li[data-z]")].find((el) => el !== here)!;
+    return { walked: product(here), neighbour: product(other) };
+  });
+  expect(presence.walked).toBeCloseTo(1, 2);
+  expect(presence.neighbour).toBeLessThan(0.8);
+
   await s.stop();
 });

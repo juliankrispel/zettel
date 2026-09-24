@@ -2706,6 +2706,12 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   transition: opacity var(--travel) ease;
 }
 #editor.zoom-walking [data-z].zoom-change-here { opacity: 1; }
+/* AND ITS CONTAINER, because OPACITY IS NOT INHERITED -- it composites. A list item the walk is
+   standing on is set to 1 and still cannot be brighter than the list around it, so a passage in
+   the foreground read at exactly the weight of the dimmed page behind it (owner, on screen,
+   2026-09-24). The block that HOLDS the walked passage keeps full presence; its other children are
+   dimmed on their own account by the rule above. */
+#editor.zoom-walking [data-z]:has(.zoom-change-here) { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   #editor.zoom-walking [data-z] { transition: none; }
 }
