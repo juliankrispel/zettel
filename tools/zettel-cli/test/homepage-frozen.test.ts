@@ -45,8 +45,24 @@ test("the comments reading and its --show-deleted form are byte-identical to the
   assert.equal(sha256(run(["read", "--comments", "--show-deleted", RECORD])), "2043ca1d57557c060298489e00e5224f9b6da85c3dc2a10b4fee0fc0231035ae");
 });
 
+// UPDATED ONCE, BY RULING (row 173, 2026-09-24). `serialize` now coalesces adjacent text runs, so
+// every digest taken over its output shifts exactly once. This is the declared one-time cost, and
+// the three tests above are the proof that it costs nothing else: the vendored record's own bytes,
+// the ordinary reading and both comments readings are all still byte-identical to revision 4. The
+// FROZEN ARTIFACT IS UNTOUCHED — `base.json` is neither compacted nor re-serialized on disk, which
+// is what CLAUDE.md's freeze forbids. What moved is a value DERIVED from it.
+//
+// Previous token, kept so the shift is legible rather than merely overwritten:
+//   r1:177:1c002b4353901cb8ac9fd728bf2f55e5906b5310163a5233b416319b7d8a53fb
 test("serialization is unchanged: the reading token digests the canonical serialize", () => {
   const first = run(["read", "--handles", "--json", RECORD]).split("\n")[0]!;
   const token = (JSON.parse(first) as { reading: string }).reading;
-  assert.equal(token, "r1:177:1c002b4353901cb8ac9fd728bf2f55e5906b5310163a5233b416319b7d8a53fb");
+  assert.equal(token, "r1:177:b0c4aafbdf67e0d58899150ec47c36f42c318fd2f883dad792420d13edd3eac8");
+});
+
+// And the point of the row: the new token is STABLE. A digest that shifted on every read would make
+// the reading-token refusal ("read again") loop, which is the failure this change exists to prevent.
+test("the reading token is now a fixpoint — a second read yields the same token", () => {
+  const read = () => (JSON.parse(run(["read", "--handles", "--json", RECORD]).split("\n")[0]!) as { reading: string }).reading;
+  assert.equal(read(), read());
 });
