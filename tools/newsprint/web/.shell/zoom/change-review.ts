@@ -82,21 +82,33 @@ export const changeStops = (input: ChangeStopsInput): readonly ChangeStop[] => {
     .map(([block, { seats, files, kind }]) => ({ block, seats, files, kind }));
 };
 
-/**
- * "alex rewrote this passage · 2 of 4" -- who, WHAT KIND, then where in the walk.
- *
- * THE VERB IS THE ANSWER TO "what changed?" that a line can give (owner, on screen, 2026-09-22).
- * A reader who sees "added" knows nothing they had already read has moved; one who sees "rewrote"
- * knows to read it again. Anything finer than that is a diff, and a diff is a surface.
- */
-export const stepperLabel = (stop: ChangeStop, at: number, total: number): string => {
+const whoOf = (stop: ChangeStop): string => {
   const [first, second, ...rest] = stop.seats;
-  const who = first === undefined ? "Somebody"
+  return first === undefined ? "Somebody"
     : rest.length > 0 ? `${first} and ${rest.length + 1} others`
       : second === undefined ? first
         : `${first} and ${second}`;
-  return `${who} ${stop.kind} this passage · ${at + 1} of ${total}`;
 };
+
+/**
+ * "alex · 2 of 4" -- who, and where in the walk. NOT what happened.
+ *
+ * The verb was printed here until the diff moved into the record (owner, on screen, 2026-09-24:
+ * "wondering if we really need to spell everything out"). Beside a passage whose words are struck
+ * through, "removed this passage" tells the reader what their eye already has -- the same
+ * redundancy that retired this bubble's quote two days earlier. What the page cannot show is WHO,
+ * so that is what the line says.
+ *
+ * The sentence is not lost, only unprinted: `stepperSentence` carries it for a reader who is not
+ * seeing the strike at all. That split is the zoom shell's own rule for the state dot, one level
+ * down (spec §2/§3).
+ */
+export const stepperLabel = (stop: ChangeStop, at: number, total: number): string =>
+  `${whoOf(stop)} · ${at + 1} of ${total}`;
+
+/** The same line in full words, for a reader the strikethrough cannot reach. */
+export const stepperSentence = (stop: ChangeStop, at: number, total: number): string =>
+  `${whoOf(stop)} ${stop.kind} this passage · ${at + 1} of ${total}`;
 
 /**
  * The three things that can have happened to a passage, in the one word a line can carry.

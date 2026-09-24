@@ -97,7 +97,10 @@ test("a change somebody else made is shown in the record, and the editor comes b
   const struck = await page.locator("#editor del").allInnerTexts();
   expect(struck).toEqual(["does", "not."]);
 
-  await expect(page.locator(".zoom-change-navigation")).toContainText("alex rewrote this passage");
+  // WHO AND WHERE is what the line prints; what happened is on the page. The verb survives as the
+  // accessible name, for a reader the strikethrough cannot reach.
+  await expect(page.locator(".zoom-change-navigation")).toContainText("alex · 1 of 1");
+  await expect(page.locator(".zoom-change-label")).toHaveAttribute("aria-label", "alex rewrote this passage · 1 of 1");
 
   // ONE PASSAGE'S DIFF AT A TIME. Every unread write is rendered, but only the passage the walk is
   // ON shows its marks: elsewhere the record reads as it stands, so stepping feels like reading
@@ -174,7 +177,7 @@ test("a passage somebody removed is shown as its own struck block", async ({ pag
   // And the walk can reach it: it is the passage the line is speaking for -- and the line says
   // REMOVED, not "rewrote". A rewritten passage is still there to read; this one is not.
   await expect(page.locator("#editor .zoom-change-here")).toContainText("Escalation ladder");
-  await expect(page.locator(".zoom-change-navigation")).toContainText("alex removed this passage");
+  await expect(page.locator(".zoom-change-label")).toHaveAttribute("aria-label", /alex removed this passage/);
 
   await s.stop();
 });

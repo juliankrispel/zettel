@@ -11,7 +11,7 @@
 // AND ONLY WHAT WAS REACHED. `markRead` is called per passage on arrival rather than once for the
 // whole record at the start: a reader who opens the walk and closes it after one passage has read
 // one passage, and tomorrow's shelf should still say so.
-import { stepperLabel, type ChangeStop } from "./change-review.ts";
+import { stepperLabel, stepperSentence, type ChangeStop } from "./change-review.ts";
 
 export interface ChangeReviewOptions {
   readonly host: HTMLElement;
@@ -98,6 +98,10 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     if (stop === undefined) return;
     at = index;
     label.textContent = stepperLabel(stop, index, opts.stops.length);
+    // WHAT HAPPENED IS ON THE PAGE, NOT IN THE WORDS -- unless the page is not what you are
+    // reading. The printed label says who and where; the accessible name says what, for a reader
+    // who cannot see a struck passage.
+    label.setAttribute("aria-label", stepperSentence(stop, index, opts.stops.length));
     leave();
     here = (opts.root ?? page).querySelector(`[data-z="${stop.block}"]`);
     here?.classList.add(HERE);
