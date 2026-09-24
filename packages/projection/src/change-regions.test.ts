@@ -108,7 +108,7 @@ const inlineOf = (t: ProjTree) => (t.children[0] as BlockNode).inline;
 // became its own node.
 test("a rendered diff groups into whole words", () => {
   const aligned = wordAlignedTree(treeOf([
-    { kind: "text", text: "the ", attrs: {} },
+    { kind: "text", text: "The relay restarts itself; the ", attrs: {} },
     { kind: "text", text: "the desktop ", attrs: { inserted: true, insertedBy: "alex" } },
     { kind: "text", text: "app", attrs: {} },
     { kind: "text", text: " does not", attrs: { deleted: true, deletedBy: "alex" } },
@@ -118,7 +118,7 @@ test("a rendered diff groups into whole words", () => {
   // "app" is untouched and says so; the words either side of it carry their own two versions.
   expect(inlineOf(aligned).map((n) => [n.kind === "text" ? n.text : "?", n.kind === "text" ? n.attrs : {}]))
     .toEqual([
-      ["the ", {}],
+      ["The relay restarts itself; the ", {}],
       ["the desktop ", { inserted: true, insertedBy: "alex" }],
       ["app", {}],
       [" does not", { deleted: true, deletedBy: "alex" }],
@@ -190,4 +190,33 @@ test("a replacement still reads as its two whole versions", () => {
   const changed = diffPieces(b, display).filter((p) => p.kind === "changed");
 
   expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["brown fox", "badger"]]);
+});
+
+// A PASSAGE SOMEBODY REWROTE OUTRIGHT (measured on a real record, 2026-09-24). Two unrelated
+// sentences share letters by coincidence, and pairing them reports the coincidences:
+//   [-Pos-]{+Every incident gets+}[-tmortems-]{+ a written+} [-belong-]{+record+} …
+// Past half the passage there is no sentence left to anchor a comparison to, so it is shown whole
+// both ways instead.
+test("a wholesale rewrite reads as its two versions, not as twenty fragments", () => {
+  const b = block([
+    ["Pos", "old"], ["Every incident gets", "new"], ["tmortems", "old"], [" a written", "new"],
+    [" ", "same"], ["belong", "old"], ["record", "new"],
+  ]);
+
+  const changed = diffPieces(b, display).filter((p) => p.kind === "changed");
+  expect(changed).toHaveLength(1);
+  expect(changed[0]!.kind === "changed" && changed[0]!.old).toBe("Postmortems belong");
+  expect(changed[0]!.kind === "changed" && changed[0]!.now).toBe("Every incident gets a written record");
+});
+
+// AN EDIT IS NOT A REWRITE. Below the line, pairing is exactly what makes a change legible, and
+// this is the shape that decided where the line sits: three words replaced in a sentence whose
+// other half is untouched.
+test("an edit that leaves most of the sentence standing still pairs its words", () => {
+  const b = block([
+    ["Runbook: check the ", "same"], ["tunnel", "old"], ["process", "new"],
+    [" first, then the ", "same"], ["tunnel,", "old"], ["relay log,", "new"],
+  ]);
+
+  expect(diffPieces(b, display).filter((p) => p.kind === "changed")).toHaveLength(2);
 });

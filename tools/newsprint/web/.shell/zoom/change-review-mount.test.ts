@@ -150,11 +150,11 @@ it("reads two overlapping writes without weaving their versions together", () =>
   const pieces = piecesFor([{ agent: "alex", from: 20, to: 29 }, { agent: "nik", from: 30, to: 49 }]);
   const changed = pieces.filter((p) => p.kind === "changed");
 
-  // ONE REGION, because the two removals are contiguous: the space between them was itself
-  // removed, so no LIVE whitespace separates them and they are one change to one stretch of the
-  // sentence. The reader is told what that stretch said and what it says now -- not which write
-  // is to blame for which letter, which is the question that produced the weaving.
-  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["two three", "four"]]);
+  // ONE REGION: the reader is told what this passage said and what it says now -- not which write
+  // is to blame for which letter, which is the question that produced the weaving. (Most of this
+  // short passage changed, so it collapses to its two whole versions rather than pairing words;
+  // either way the point stands, and neither version is woven from both.)
+  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["one two three", "one four"]]);
   // Both hands are named on the region they share.
   expect(changed.map((p) => p.kind === "changed" && p.seats)).toEqual([["alex", "nik"]]);
 });
@@ -163,8 +163,9 @@ it("scopes to the writes it was asked about, not to every deletion the passage e
   const pieces = piecesFor([{ agent: "nik", from: 30, to: 49 }]);
   const changed = pieces.filter((p) => p.kind === "changed");
 
-  // alex's removal is not nik's news: it is absent, not merely unstyled.
-  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["three", "four"]]);
+  // alex's removal is not nik's news: "two " is absent from BOTH versions here, not merely
+  // unstyled -- scoping happens in the reading, before any of this grouping.
+  expect(changed.map((p) => p.kind === "changed" && [p.old, p.now])).toEqual([["one three", "one four"]]);
 });
 
 // THE BUBBLE IS PLACED BEFORE THE PAGE HAS FINISHED MOVING (owner, on screen, 2026-09-23: "I

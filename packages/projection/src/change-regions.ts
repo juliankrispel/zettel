@@ -55,7 +55,7 @@ const kindOf = (node: BlockNode["inline"][number]): Kind =>
 export const diffPieces = (
   block: BlockNode,
   display: (node: BlockNode["inline"][number]) => string,
-): readonly DiffPiece[] => diffPiecesOf(block.inline, display);
+): readonly DiffPiece[] => collapseIfRewritten(diffPiecesOf(block.inline, display));
 
 /** The same grouping over a bare inline list — what a tree transform has in hand. */
 export const diffPiecesOf = (
@@ -208,7 +208,7 @@ const alignInline = (inline: BlockNode["inline"]): BlockNode["inline"] => {
       && (node.attrs["deleted"] === true || node.attrs["inserted"] === true))) {
       out.push(...run);
     } else {
-      for (const piece of diffPiecesOf(run, textOf)) {
+      for (const piece of collapseIfRewritten(diffPiecesOf(run, textOf))) {
         if (piece.kind === "same") {
           if (piece.text !== "") out.push({ kind: "text", text: piece.text, attrs: {} });
           continue;
@@ -230,4 +230,41 @@ const alignInline = (inline: BlockNode["inline"]): BlockNode["inline"] => {
   }
   flush();
   return out;
+};
+
+/**
+ * How much of a passage must change before pairing words stops helping.
+ *
+ * Word pairing is what makes an EDIT legible: "does" -> "needs", "about thirty" -> "a minute".
+ * Applied to a passage somebody rewrote outright it produces nonsense, because two unrelated
+ * sentences still share letters by coincidence and the pairing dutifully reports them:
+ *
+ *   [-Pos-]{+Every incident gets+}[-tmortems-]{+ a written+} [-belong-]{+record+} [-in-]{+within+}
+ *
+ * (measured on a real record, 2026-09-24). Past this share, the passage is shown whole both ways:
+ * what it said, then what it says. Half is the line because an edit that changes less than half of
+ * a sentence still has a sentence for the reader to recognise; beyond that there is nothing left to
+ * anchor a comparison to, and two clean versions are easier than twenty fragments.
+ */
+const REWRITTEN = 0.5;
+
+/** Both versions of a passage, when pairing its words would report coincidences. */
+export const collapseIfRewritten = (pieces: readonly DiffPiece[]): readonly DiffPiece[] => {
+  const changed = pieces.filter((piece) => piece.kind === "changed");
+  if (changed.length === 0) return pieces;
+  const same = pieces.reduce((sum, p) => sum + (p.kind === "same" ? p.text.length : 0), 0);
+  const goneLen = changed.reduce((sum, p) => sum + (p.kind === "changed" ? p.old.length : 0), 0);
+  const cameLen = changed.reduce((sum, p) => sum + (p.kind === "changed" ? p.now.length : 0), 0);
+  const share = (part: number): number => (part + same === 0 ? 0 : part / (part + same));
+  // BOTH SIDES, never one. A passage that only GAINED text has not been rewritten -- reprinting
+  // the sentence the addition landed in would ask the reader to read it twice -- and neither has
+  // one that only lost text, which reads perfectly well struck in place.
+  if (Math.min(share(goneLen), share(cameLen)) < REWRITTEN) return pieces;
+
+  const old = pieces.map((p) => p.kind === "same" ? p.text : p.old).join("");
+  const now = pieces.map((p) => p.kind === "same" ? p.text : p.now).join("");
+  if (old === now) return pieces;
+  const seats = [...new Set(changed.flatMap((p) => p.kind === "changed" ? p.seats : []))];
+  const first = changed[0]!;
+  return [{ kind: "changed", old, now, from: first.kind === "changed" ? first.from : 0, to: now.length, seats }];
 };
