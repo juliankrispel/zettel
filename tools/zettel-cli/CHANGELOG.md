@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.170.1 — 2026-09-24
+
+- `read --changes` reads by the word rather than by the letter: an edit that turned "about thirty"
+  into "a minute" no longer strikes from the middle of a word.
+- A passage somebody rewrote outright now shows its two versions whole, instead of pairing words
+  that two unrelated sentences happen to share.
+- Text that arrived and left inside the writes you asked about is no longer shown at all: you never
+  saw it, so there is nothing to compare.
+- A word that survives an edit is no longer struck: only a replacement claims the word around it.
+
 ## 0.170.0 — 2026-09-23
 
 - The shelf now shows what moved while you were elsewhere: a ring on a record this device has
