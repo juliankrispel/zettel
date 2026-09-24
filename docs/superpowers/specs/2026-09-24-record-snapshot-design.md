@@ -127,6 +127,56 @@ Validating over the log on every open is also the strongest form of the disagree
 asked for. The digest then only has to cover what validation does not: that the bytes applied into
 the snapshot are the bytes on disk.
 
+### What a serialized document is NOT a base for — four numbers, and one open question
+
+**Ruled 2026-09-24:** a snapshot's base is the complete CRDT state — every character with its
+identity including the deleted ones, the deleted set, and the counters application consults —
+**never the reading serialization**. There is no point in a history where nothing anchors
+backwards, so "snapshot only at safe points" is dead.
+
+`meki`, 1,654 transactions, snapshot taken at the midpoint and the tail applied onto it:
+
+| | live | dead | total |
+|---|---|---|---|
+| full replay | 11,557 | 49,995 | **61,552** |
+| snapshot + tail | 12,909 | 32,605 | **45,514** |
+
+**81% of `meki`'s state is tombstones** (49,995 of 61,552). That single number is why a
+reading-shaped base cannot work and why no prefix is safe: the anchors outnumber the text four to
+one, and a tail reaches into them.
+
+Characters of the snapshot path bucketed against the full replay **by identity**, not by text:
+
+| bucket | count |
+|---|---|
+| absent from full entirely — identity re-minted | **0** |
+| live in snapshot path, DEAD in full — a delete missed | **3,256** |
+| same liveness, different position — an anchor lost | **9,623** |
+| identical id *and* position | **30** |
+| present in full, missing from the snapshot path entirely | **16,038** |
+
+**Bucket 1 is zero: `serialize` preserves every identity it emits.** Nothing is re-minted, and
+nothing is misplaced *into* existence. It also emits tombstones — 8,413 of the 10,783 runs in the
+bytes are marked deleted — so "a reading loses the tombstones" is **false as written**.
+
+**OPEN, and `stateOf`'s specification waits on it.** `serialize` preserves every identity it emits
+(bucket 1 = 0), but the snapshot-path state lacks 16,038 characters that the full replay has.
+**Whether they were pruned at serialization or dropped during tail application on missing anchors
+is unmeasured**, and the two stories imply different fixes:
+
+- *Pruned at serialization* — a third of the tombstones are dropped on the way through, and the
+  question becomes which and why (born-and-buried in one transaction? merged runs losing inner
+  ids? run boundaries?).
+- *Dropped during application* — `serialize` prunes almost nothing, and apply, meeting an insert
+  whose anchor is absent, **drops it**, cascading to every later insert anchored to it.
+
+The partition that settles it is one lookup per missing id: was its inserting transaction in the
+absorbed set, or in the tail? Until that is run, no sentence here claims which.
+
+A second measured fact is owed alongside it: **what `apply` does when an op cannot resolve** — drop
+the op, drop the whole transaction, or fall back to a position. Nobody currently knows, and it is
+the failure mode of every future incomplete state, snapshot or not.
+
 ### The gate this ruling was conditional on — measured, and it holds
 
 One cold open, median of three, phases timed separately:
