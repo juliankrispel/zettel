@@ -533,7 +533,11 @@ export const captureInline = (
   // to move the island back into order. That move detached the shell -- and with it a live
   // `<img loading="lazy">`, which re-arms its deferred load on re-insertion. Inserting before the
   // cursor instead means the island never has to move at all, so it is never detached.
-  let cursor: ChildNode | null = el.firstChild;
+  // `Node`, NOT `ChildNode`: this file imports `ChildNode` from `@zettel/projection`, so the bare
+  // name here means a PROJECTION node, not a DOM one. Typed wrong it still ran (esbuild strips
+  // types) and `tsc` rejected it -- shipped in 0.169.3 and caught later by a typecheck nobody had
+  // run. `Node` carries `parentNode`, `nextSibling` and `nodeType`, which is all this cursor uses.
+  let cursor: Node | null = el.firstChild;
   const place = (node: Node): void => {
     // The cursor can be orphaned mid-pass -- a stale island shell is removed at the end of this
     // function, a leftover text node is dropped. insertBefore against a reference that is no

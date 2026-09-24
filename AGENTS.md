@@ -107,6 +107,33 @@ Rules that follow:
 - Never `git add -A` or `git add .` in this repo — stage paths explicitly. Record files may appear at any moment from other live seats, and sweeping them into an unrelated commit misattributes them.
 - Never delete, rewrite, or "clean up" txn files. The record is append-only; there is nothing to tidy.
 
+## Before You Merge — Run The Typecheck, Not Just The Tests
+
+`node scripts/typecheck-all.mjs` is a gate this repository already has, and running the test
+suites does not run it. Vitest and `node --test` go through esbuild/tsx, which **strip types
+without checking them**, so a file can be type-incorrect, pass every test, and merge.
+
+That is not hypothetical. On 2026-09-24 a one-line declaration in `packages/view-dom/src/render.ts`
+typed a DOM cursor as `ChildNode` — a name that file imports from `@zettel/projection`, so it meant
+a *projection* node. It ran correctly, 661 view-dom tests passed, and it shipped in 0.169.0's line.
+`main` then carried **88 counted type errors** for four further releases, because every session
+after it verified the same way: suite green, merge. Nobody caused it twice; nobody would have seen
+it either.
+
+So, before any merge to `main`:
+
+1. `node scripts/typecheck-all.mjs` — expect `typecheck-all: clean`. If it is red, find out whether
+   it is red on `main` too before assuming it is yours; if it is red on both, say so rather than
+   merging over it.
+2. The relevant test suites, compared against `main` **by failing test NAME**, not by count. Equal
+   counts with different names is a regression wearing a disguise.
+
+**Derive the version bump; do not type it.** Read the live `tools/zettel-cli/package.json`, assert
+it matches the newest `CHANGELOG.md` heading, and increment from there. `main` moves under long
+pieces of work — three times on 2026-09-24 alone — and a number you read twenty minutes ago is a
+collision waiting to happen. An assertion that aborts costs nothing; a duplicate version entry has
+to be found first.
+
 ## Version And Changelog — Every User-Visible Change
 
 `tools/zettel-cli` carries a semver in `package.json` and a `CHANGELOG.md` beside it. **A change
