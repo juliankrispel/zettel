@@ -142,3 +142,51 @@ test("text written earlier and removed by a named write is still shown", () => {
   expect(nodes.map((n) => n.text)).toEqual(["old", "kept"]);
   expect(nodes[0]!.attrs).toEqual({ deleted: true, deletedBy: "alex" });
 });
+
+// A WHOLE BLOCK SOMEBODY REMOVED (owner's ruling, 2026-09-24: "lets render a removed block yes").
+//
+// Deleting a paragraph deletes its MARKER too, and a marker is what separates one block from the
+// next. Skipped -- which is what every other reading rightly does with a dead marker -- its words
+// flow into the paragraph above and read as though they had always been part of it: on a real
+// record, a removed "Escalation ladder…" sentence turned up inside the previous paragraph's struck
+// version (2026-09-24).
+//
+// So a diff reading emits a NAMED deletion's marker as the boundary it was. The block it opens
+// holds only tombstones, which is exactly how it should read: a passage that is gone.
+test("a block a named write removed keeps its own boundary", () => {
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("A", 1), "kept"),
+    marker(pid("m", 1), "paragraph"), text(pid("A", 10), "gone"),
+  );
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("m", 1), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("nik", 50),
+  });
+
+  const blocks = rootBlocks(diffReading(d1, { writes: [{ agent: "nik", from: 50, to: 59 }] }));
+
+  expect(blocks).toHaveLength(2);
+  expect(blocks[0]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["kept"]);
+  expect(blocks[1]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["gone"]);
+  expect(blocks[1]!.inline[0]!.kind === "text" && blocks[1]!.inline[0]!.attrs).toEqual({ deleted: true, deletedBy: "nik" });
+});
+
+// UNNAMED, UNCHANGED. A block removed by a write this reader has already seen is not news: it stays
+// skipped, exactly as every other reading has it, and the live projection is untouched.
+test("a block removed by a write outside the set is not resurrected", () => {
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("A", 1), "kept"),
+    marker(pid("m", 1), "paragraph"), text(pid("A", 10), "gone"),
+  );
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("m", 1), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("alex", 90),
+  });
+
+  const blocks = rootBlocks(diffReading(d1, { writes: [{ agent: "nik", from: 50, to: 59 }] }));
+
+  expect(blocks).toHaveLength(1);
+  expect(JSON.stringify(diffReading(d1, { writes: [] }))).toBe(JSON.stringify(project(d1)));
+});

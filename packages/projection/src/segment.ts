@@ -140,6 +140,21 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
           items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
         }
       }
+      // A WHOLE BLOCK SOMEBODY REMOVED KEEPS ITS OWN BOUNDARY (owner's ruling, 2026-09-24).
+      // Deleting a paragraph deletes its marker, and the marker is what separates one block from
+      // the next; skipped, its words flow into the paragraph above and read as though they had
+      // always been part of it (seen on a real record the same day). A diff reading emits the dead
+      // marker as the boundary it was, opening a block that holds only tombstones -- which is
+      // exactly how a passage that is gone should read.
+      //
+      // ONLY FOR A NAMED DELETION, and never under `showDeleted`: that reading's contract is
+      // "text, and markers stay skipped" (v1), and every other reading treats a dead marker as
+      // absent. The block type and parent come from the RUN, not from a mark fold: a fold reads
+      // the live offset, which here is the NEXT block's, and would file this one under its
+      // neighbour's parent.
+      if (named && r.kind === "marker") {
+        items.push({ kind: "marker", block: { id: r.id, blockType: r.markerType, parent: r.parent } });
+      }
       continue; // a tombstone advances NO live offset (offset only counts live positions)
     }
     if (r.kind === "marker") {

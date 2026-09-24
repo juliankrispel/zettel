@@ -256,7 +256,33 @@ export const withZoomPage = (
     // including its documented hazard: `blockInfo` FIRST, because `blockAt` is a caret lookup and
     // returns the block BEFORE a marker when handed that marker's own offset.
     const reading = readingOf(client.doc);
+    // A WORD FROM A BLOCK SOMEBODY REMOVED still belongs to that block. The live reading cannot
+    // say so -- a dead marker has no live offset, and `blockInfo` answers with the block BEFORE it
+    // -- so a removed passage's stop landed on the paragraph above, which is where its words
+    // looked like they belonged too (owner, on screen, 2026-09-24). One pass over the store,
+    // tracking the last marker seen alive OR dead, is the answer the tombstones themselves give.
+    const buried = new Map<string, string>();
+    {
+      let block: string | null = null;
+      for (const run of client.doc.store.runs()) {
+        if (run.kind === "marker") {
+          block = `${run.id.agent}:${run.id.counter}`;
+          // A DEAD MARKER NAMES ITS OWN BLOCK. `remove` deletes the marker along with the words,
+          // so the marker's id is one of the ids the walk looks up -- and the live reading answers
+          // with the block BEFORE it, which is how a removed passage's stop landed on its
+          // neighbour while its own struck block sat right below, unvisited.
+          if (run.deleted === true) buried.set(block, block);
+          continue;
+        }
+        if (run.deleted !== true || run.kind !== "text" || block === null) continue;
+        for (let i = 0; i < run.text.length; i += 1) {
+          buried.set(`${run.startId.agent}:${run.startId.counter + i}`, block);
+        }
+      }
+    }
     const blockOf = (id: { readonly agent: string; readonly counter: number }): string | null => {
+      const gone = buried.get(`${id.agent}:${id.counter}`);
+      if (gone !== undefined) return gone;
       if (offsetOf(client.doc, id) === null) return null;
       const info = reading.blockInfo(id);
       const marker = info !== null ? info.markerId : reading.blockAt(offsetOf(client.doc, id)!);
@@ -276,26 +302,14 @@ export const withZoomPage = (
         return [];
       }
     });
-    // DOCUMENT ORDER COMES FROM THE PAGE, not from the acts: the rendered blocks are what the
-    // reader will scroll through, and a block the document no longer holds has nowhere to go.
-    const order = [...pageDoc.querySelectorAll<HTMLElement>("#editor [data-z]")]
-      .map((node) => node.dataset["z"]!);
-    const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
-    const unread = new Set(stops.flatMap((stop) => stop.files));
-
-    // EVERY UNREAD WRITE AT ONCE, not one stop's: the surface shows the record as it changed
-    // while this reader was away, and the stepper walks between those changes rather than
-    // revealing them one at a time.
-    //
-    // DECLARED AFTER `unread`, and that is not cosmetic: written above it, this read `unread`
-    // from inside a closure that runs immediately -- which TypeScript allows (a closure may
-    // legally name a later binding) and the runtime does not. `startWalk` threw on every click,
-    // so "Show changes" did nothing at all, with every unit test still green (2026-09-23).
+    // EVERY WRITE THIS READER HAS NOT SEEN, read straight off the ledger rather than off the
+    // stops: the surface is built from this, and the stops are then ordered by the surface, so
+    // taking it from them would be a cycle. A reader's own writes are not news to them.
     const unreadChanges = {
       writes: files.flatMap((file) => {
-        if (!unread.has(file.name)) return [];
+        if (ledger.readFiles.has(file.name)) return [];
         const write = writeRangeOfName(file.name);
-        return write === null ? [] : [write];
+        return write === null || write.agent === opts.seat ? [] : [write];
       }),
     };
 
@@ -327,6 +341,12 @@ export const withZoomPage = (
       live.hidden = true;
       live.after(surface);
     }
+    // DOCUMENT ORDER COMES FROM THE SURFACE, which is what the reader will actually scroll
+    // through -- and it is the only rendering that holds a block somebody removed, so a stop there
+    // has somewhere to go.
+    const order = [...surface.querySelectorAll<HTMLElement>("[data-z]")].map((node) => node.dataset["z"]!);
+    const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
+
     const restore = (): void => {
       surface.remove();
       if (live === null) return;
@@ -366,9 +386,10 @@ export const withZoomPage = (
       // only an anchor -- and leaving those unacknowledged left the row marked for changes the
       // walk could never reach, with no way to clear it but Dismiss.
       onWalked: () => {
+        const walked = new Set(stops.flatMap((stop) => stop.files));
         const unreachable = files
           .map((file) => file.name)
-          .filter((name) => unread.has(name) === false && ledger.readFiles.has(name) === false);
+          .filter((name) => walked.has(name) === false && ledger.readFiles.has(name) === false);
         const mine = new Set(acts.filter((act) => act.seat === client.agent).map((act) => act.file));
         const leftover = unreachable.filter((name) => !mine.has(name));
         if (leftover.length > 0) { ledger.markRead(leftover); }

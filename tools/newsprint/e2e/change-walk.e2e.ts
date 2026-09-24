@@ -125,3 +125,54 @@ test("a change somebody else made is shown in the record, and the editor comes b
 
   await s.stop();
 });
+
+// A WHOLE PASSAGE SOMEBODY REMOVED (owner's ruling, 2026-09-24: "lets render a removed block").
+//
+// Deleting a paragraph deletes its marker, and the marker is what separates one block from the
+// next -- so with the marker skipped, its words flowed into the paragraph above and read as though
+// they had always been part of it. A removed block now keeps its own boundary, the walk stops at
+// it, and it is struck whole.
+test("a passage somebody removed is shown as its own struck block", async ({ page }) => {
+  const s = await startSession({ prefix: "change-walk-gone-" });
+  const rec = s.rec;
+
+  expect(zettel(["append", rec, "# Ops notes"], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "The relay restarts itself."], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "Escalation ladder: on-call, then the relay owner."], s.home,
+    { ZETTEL_AGENT: "alex" }).status).toBe(0);
+
+  await page.goto(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("#editor")).toContainText("Escalation ladder");
+
+  const gone = handleFor(rec, s.home, "Escalation ladder");
+  expect(zettel(["--agent", "alex", "remove", rec, gone], s.home).status).toBe(0);
+
+  await page.reload();
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await page.locator("#zoom-nav-toggle").click();
+  const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+  await row.locator(".zoom-doc-row").hover();
+  await page.locator(".zoom-doc-show-changes").click();
+  await expect(page.locator(".zoom-change-navigation")).toBeVisible();
+
+  // ITS OWN BLOCK, not swallowed by the paragraph above: the struck words sit in an element of
+  // their own, and the paragraph before them still reads as itself.
+  const shape = await page.evaluate(() => {
+    const blocks = [...document.querySelectorAll("#editor [data-z]")];
+    const struck = blocks.filter((b) => b.querySelector("del") !== null);
+    return {
+      struckBlocks: struck.length,
+      struckText: struck.map((b) => b.textContent?.trim()),
+      previous: blocks[blocks.indexOf(struck[0]!) - 1]?.textContent?.trim(),
+    };
+  });
+  expect(shape.struckBlocks).toBe(1);
+  expect(shape.struckText).toEqual(["Escalation ladder: on-call, then the relay owner."]);
+  expect(shape.previous).toBe("The relay restarts itself.");
+
+  // And the walk can reach it: it is the passage the line is speaking for.
+  await expect(page.locator("#editor .zoom-change-here")).toContainText("Escalation ladder");
+
+  await s.stop();
+});
