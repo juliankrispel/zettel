@@ -381,6 +381,25 @@ test("a list arriving whole is one stop per item, never one for the list itself"
 
   // Two items arrived, so there are two stops -- not three.
   await expect(page.locator(".zoom-change-place")).toHaveText("1 of 2");
+
+  // AND A WHOLLY-ADDED PASSAGE STARTS WHERE ITS NEIGHBOURS DO. The gap that separates a removal
+  // from its replacement was carried by every insertion, which indented any passage that began
+  // with one (owner, on screen, 2026-09-24).
+  //
+  // MEASURED ON THE TEXT, not on the block: an inline margin moves the words INSIDE a passage and
+  // leaves its box exactly where it was, so a gate that compared block edges could not see this at
+  // all -- which is how it was written the first time.
+  const edges = await page.evaluate(() => {
+    const here = document.querySelector("#editor .zoom-change-here")!;
+    const range = document.createRange();
+    range.selectNodeContents(here);
+    const style = getComputedStyle(here);
+    return {
+      text: range.getBoundingClientRect().left,
+      content: here.getBoundingClientRect().left + Number.parseFloat(style.paddingInlineStart || "0"),
+    };
+  });
+  expect(Math.abs(edges.text - edges.content)).toBeLessThan(1);
   // And the passage the walk is on has words in it.
   await expect(page.locator("#editor .zoom-change-here")).not.toBeEmpty();
 

@@ -2797,8 +2797,12 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   margin-inline-start: 0;
 }
 #editor.zoom-walking .zoom-change-here del:not(.zsuggest) { display: inline; }
-#editor.zoom-walking .zoom-change-here ins:not(.zsuggest) {
-  text-decoration-line: underline;
+#editor.zoom-walking .zoom-change-here ins:not(.zsuggest) { text-decoration-line: underline; }
+/* THE GAP BELONGS BETWEEN THE TWO VERSIONS, and nowhere else. Carried by every insertion instead,
+   it indents a wholly-added passage away from the text above it -- a paragraph that starts a few
+   pixels to the right of its neighbours for no reason a reader can see (owner, on screen,
+   2026-09-24). Only an addition that FOLLOWS a removal needs air. */
+#editor.zoom-walking .zoom-change-here del:not(.zsuggest) + ins:not(.zsuggest) {
   margin-inline-start: 0.28em;
 }
 
