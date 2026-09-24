@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1 — 2026-09-24
+
+- Typing in a record you have been keeping for a while is quick again. Every keystroke was re-reading the record's whole history to work out who wrote what, so the longer a record had been going, the slower it got to type in — on a busy board, about half a second per character.
+
 ## 0.15.0 — 2026-09-24
 
 - The shelf says which records moved while you were away: a mark beside every record someone else has changed, and beside one this device has never opened. Hover a row and it says who changed it and when.
