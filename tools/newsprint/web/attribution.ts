@@ -76,15 +76,78 @@ export const buildAttributionIndex = (claims: readonly TxnClaim[]): AttributionI
   return newestRecordTime === undefined ? { byId } : { byId, newestRecordTime };
 };
 
+/** Fold claims into an existing index in place, preserving buildAttributionIndex's first-wins rule. */
+const foldClaimsInto = (
+  byId: Map<string, { seat: AgentId; time?: number }>,
+  claims: readonly TxnClaim[],
+  newestSoFar: number | undefined,
+): number | undefined => {
+  let newest = newestSoFar;
+  for (const claim of claims) {
+    if (claim.time !== undefined && (newest === undefined || claim.time > newest)) newest = claim.time;
+    const { from, to } = rangeBounds(claim.range);
+    for (let counter = from; counter <= to; counter++) {
+      const key = `${claim.agent}:${counter}`;
+      // FIRST WINS, exactly as buildAttributionIndex does. Sound incrementally because the
+      // earlier claims were folded in on an earlier call, in order -- so "first" still means
+      // the same claim it would have in a whole-history rebuild.
+      if (!byId.has(key)) {
+        byId.set(key, claim.time === undefined ? { seat: claim.agent } : { seat: claim.agent, time: claim.time });
+      }
+    }
+  }
+  return newest;
+};
+
+/**
+ * THE CACHE KEY WAS THE THING THAT ALWAYS CHANGES.
+ *
+ * This memoized on `files.length`, so it hit only while the record stood still -- and a keystroke
+ * appends a transaction. Every keystroke therefore re-parsed EVERY transaction in the record
+ * (`claimsFromFiles` -> `parseAnyTxn` over the whole log) and rebuilt the index by walking every
+ * counter of every claim. Cost is O(entire history) per character, so it degrades as a record
+ * grows and is invisible on a young one. Measured in Chrome on a real board (2,000 transactions,
+ * counters to ~43,800) on 2026-09-24: one keystroke = 459ms, of which buildAttributionIndex was
+ * 139ms self (59%) and parseAnyTxn 39ms (17%) -- 77% of the frame, reported as "typing has got
+ * slow".
+ *
+ * Transactions are APPEND-ONLY (the record's central invariant), so the previous answer is never
+ * wrong, only short: when the file list has grown and the prefix we already folded in is still
+ * intact, parse and fold ONLY the new tail. A shrunk list, or a changed prefix (a different
+ * record, a reload), falls back to the full `build` -- which stays injectable for callers and is
+ * still the only path on a cold start.
+ */
 export const createAttributionIndexCache = (
   build: (claims: readonly TxnClaim[]) => AttributionIndex = buildAttributionIndex,
 ): ((files: readonly { readonly json: string }[]) => AttributionIndex) => {
   let seenLength = -1;
+  let lastFile: { readonly json: string } | null = null;
+  let lastJson: string | null = null;
+  let byId: Map<string, { seat: AgentId; time?: number }> | null = null;
+  let newestRecordTime: number | undefined;
   let cached: AttributionIndex | null = null;
   return (files) => {
     if (cached !== null && files.length === seenLength) return cached;
+    // The prefix is intact when the file that ENDED it is still the same file. Identity first --
+    // a caller that keeps its array costs nothing to check -- then the text, for one that rebuilds
+    // its wrappers around the same append-only log. Either way one comparison, never a scan.
+    const boundary = seenLength > 0 ? files[seenLength - 1] : undefined;
+    const prefixIntact = seenLength === 0
+      || (boundary !== undefined && (boundary === lastFile || boundary.json === lastJson));
+    if (cached !== null && byId !== null && files.length > seenLength && prefixIntact) {
+      const tail = files.slice(seenLength);
+      newestRecordTime = foldClaimsInto(byId, claimsFromFiles(tail), newestRecordTime);
+    } else {
+      const fresh = build(claimsFromFiles(files));
+      byId = new Map(fresh.byId);
+      newestRecordTime = fresh.newestRecordTime;
+    }
     seenLength = files.length;
-    cached = build(claimsFromFiles(files));
+    lastFile = files.length > 0 ? (files[files.length - 1] ?? null) : null;
+    lastJson = lastFile === null ? null : lastFile.json;
+    // A NEW wrapper each time the content changed, so a caller memoizing on the index's identity
+    // still sees a change; the map inside is shared, which is what makes the fold O(new claims).
+    cached = newestRecordTime === undefined ? { byId } : { byId, newestRecordTime };
     return cached;
   };
 };
