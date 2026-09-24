@@ -2704,7 +2704,7 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
    the record's own ink at its own weight; what changes is how much of it is present. The passage
    the walk is on keeps full presence, so the eye lands there without anything being drawn on it. */
 #editor.zoom-walking [data-z] {
-  opacity: 0.4;
+  opacity: var(--walk-dim);
   /* The shell's own travel duration: this file may not mint a time of its own (motion.test.ts). */
   transition: opacity var(--travel) ease;
 }
@@ -2715,6 +2715,11 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
    2026-09-24). The block that HOLDS the walked passage keeps full presence; its other children are
    dimmed on their own account by the rule above. */
 #editor.zoom-walking [data-z]:has(.zoom-change-here) { opacity: 1; }
+/* AND ITS CHILDREN. A walked passage can be a CONTAINER -- a list, whose items are blocks of their
+   own -- and the rule above dimmed every one of them, so the passage the walk was standing on was
+   the only thing on screen that could not be read (owner, on screen, 2026-09-24). Nothing inside
+   the subject is dimmed; everything outside it is. */
+#editor.zoom-walking .zoom-change-here [data-z] { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   #editor.zoom-walking [data-z] { transition: none; }
 }

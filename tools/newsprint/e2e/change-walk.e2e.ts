@@ -260,5 +260,39 @@ test("a change inside a list item is shown when the walk is on that item", async
   expect(presence.walked).toBeCloseTo(1, 2);
   expect(presence.neighbour).toBeLessThan(0.8);
 
+  // A WALKED PASSAGE CAN BE A CONTAINER, and then its own children were the only thing on screen
+  // that could not be read: the rule dimming every other block dimmed them too, inside the very
+  // passage the walk was showing (owner, on screen, 2026-09-24).
+  //
+  // THE OPACITY IS ANIMATED, so the value read straight after a class change is the one the
+  // transition STARTED from -- 0.4, every time, however the CSS is written. This waits for the
+  // animations to finish before believing a number, which cost two wrong conclusions about a rule
+  // that was correct all along.
+  const inside = await page.evaluate(async () => {
+    const product = (from: Element | null): number => {
+      let value = 1;
+      for (let el = from; el !== null && el !== document.body; el = el.parentElement) {
+        value *= Number.parseFloat(getComputedStyle(el).opacity || "1");
+      }
+      return value;
+    };
+    const list = document.querySelector("#editor ul[data-z], #editor ol[data-z]");
+    if (list === null) return null;
+    // An item that is NOT the walked passage: the walked one is already full for its own reasons,
+    // so measuring it would pass whether or not a container lifts its children.
+    const other = [...list.querySelectorAll("li[data-z]")]
+      .find((el) => !el.classList.contains("zoom-change-here"));
+    if (other === undefined) return null;
+    const was = document.querySelector("#editor .zoom-change-here");
+    was?.classList.remove("zoom-change-here");
+    list.classList.add("zoom-change-here");
+    await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined)));
+    const seen = product(other);
+    list.classList.remove("zoom-change-here");
+    was?.classList.add("zoom-change-here");
+    return seen;
+  });
+  expect(inside).toBeCloseTo(1, 2);
+
   await s.stop();
 });
