@@ -4,6 +4,8 @@
 // zero-dependency law (its own seat-grammar.test.ts gates) forbids a resolvable specifier.
 export * from "./client-core.ts";
 export * from "./doc-dir.ts";
+export * from "./txn-identity.ts";
+export * from "./same-document.ts";
 export * from "./txn-io.ts";
 export * from "./seat-grammar.ts";
 export * from "./liveness-guard.ts";

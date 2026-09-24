@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { serialize } from "@zettel/model";
-import { classifyRecord } from "@zettel/collaboration";
+import { classifyRecord, parseAnyTxn } from "@zettel/collaboration";
 import { readDir } from "../src/doc-io.ts";
 import { replayRecord, applyFrom } from "../src/read-record.ts";
 import { signedSealedRecord, signedClearRecord, unsignedRecord } from "./signed-fixtures.ts";
@@ -52,15 +52,43 @@ test("applyFrom applies ONLY what it is given, while classifying over the whole 
 test("a tail applied under a classification from the WHOLE log is not withheld", () => {
   // The exact failure that stopped the first implementation, as a regression test. Classify over
   // everything, apply only the later half: the chain is trusted, so nothing is withheld for want
-  // of a founding self-grant.
-  const fx = signedSealedRecord();
+  // of a founding self-grant. On a CLEAR record, because a sealed one cannot take a clear base --
+  // see the next test, which pins that refusal until Task 4 seals the snapshot's base.
+  const fx = signedClearRecord();
   const { baseJson, txns } = readDir(fx.dir);
-  if (txns.length < 2) return; // a birth alone has no tail to speak of
+  if (txns.length < 2) return;
   const opts = { keysRoot: fx.keysRoot };
   const cls = classifyRecord(txns);
-  const head = txns.slice(0, 1), tail = txns.slice(1);
+  // CAUSALLY ORDERED BEFORE SLICING. `readDir` hands back FILENAME order, and this fixture carries
+  // a deliberate causal inversion — so `txns.slice(0, 1)` is not a causally closed prefix, and the
+  // tail's ops would reference anchors the head never created. The fixture caught this exact
+  // mistake being made here, which is precisely why it was built to contain one.
+  const ordered = [...txns].sort((x, y) => {
+    const a = parseAnyTxn(x.json) as { seq: number; agent: string };
+    const b = parseAnyTxn(y.json) as { seq: number; agent: string };
+    return a.seq !== b.seq ? a.seq - b.seq : a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0;
+  });
+  const head = ordered.slice(0, 1), tail = ordered.slice(1);
   const viaHalves = applyFrom(
     serialize(applyFrom(baseJson, head, cls, txns, fx.dir, opts).doc), tail, cls, txns, fx.dir, opts,
   );
   assert.equal(serialize(viaHalves.doc), serialize(replayRecord(baseJson, txns, fx.dir, opts).doc));
+});
+
+test("a SEALED record refuses a clear base -- the Task 4 dependency, pinned", () => {
+  // Not a limitation of applyFrom: `loadDoc` correctly refuses to read a sealed record from a
+  // plaintext base. It is why the sealed case -- the shape every real record has -- is UNPROVEN
+  // until the snapshot store seals the base it hands back (Task 4, spec Pin 6).
+  //
+  // WHEN TASK 4 LANDS, THIS TEST STARTS FAILING. That is the intended signal: delete it and prove
+  // the sealed case for real, rather than discovering months later that nobody ever did.
+  const fx = signedSealedRecord();
+  const { baseJson, txns } = readDir(fx.dir);
+  const opts = { keysRoot: fx.keysRoot };
+  const cls = classifyRecord(txns);
+  const mid = applyFrom(baseJson, txns.slice(0, 1), cls, txns, fx.dir, opts).doc;
+  assert.throws(
+    () => applyFrom(serialize(mid), txns.slice(1), cls, txns, fx.dir, opts),
+    /sealed record has a clear base/,
+  );
 });
