@@ -239,6 +239,32 @@ export const writtenIds = (
  *
  * So the word follows the rendering: this walks the very tree the surface paints.
  */
+/**
+ * The blocks a reader can actually SEE a change in: some of their own words are struck or marked,
+ * or the whole passage is gone.
+ *
+ * A CONTAINER IS NOT A CHANGE. Appending a list writes the list itself as well as its items, and a
+ * list has no words of its own -- so it became a stop that marked nothing, anchored the bubble to
+ * an empty element, and inflated the count the reader was asked to walk ("1 of 11", pointing at
+ * nothing, owner on screen 2026-09-24). Its items carry the change and are stops in their own
+ * right; the container is the shelf they sit on.
+ */
+export const blocksShowingChange = (tree: ProjTree): Set<string> => {
+  const found = new Set<string>();
+  const visit = (child: ProjChild): void => {
+    if (child.kind === "block") {
+      const marked = child.inline.some((node) => node.kind === "text"
+        && (node.attrs["deleted"] === true || node.attrs["inserted"] === true));
+      if (marked || child.removed === true) found.add(`${child.id.agent}:${child.id.counter}`);
+      child.children.forEach(visit);
+      return;
+    }
+    child.children.forEach(visit);
+  };
+  tree.children.forEach(visit);
+  return found;
+};
+
 /** The blocks a diff reading marks as gone entirely — the passage, not just some of its words. */
 export const blocksRemoved = (tree: ProjTree): Set<string> => {
   const found = new Set<string>();

@@ -236,6 +236,13 @@ test("a change inside a list item is shown when the walk is on that item", async
       added: [...here.querySelectorAll("ins")].filter(marked).length,
     };
   });
+  // A STOP MUST HAVE SOMETHING TO SHOW. Appending a list writes the list CONTAINER as well as its
+  // items, and a container has no words of its own -- so it became a stop that marked nothing and
+  // anchored the bubble to an empty element (owner, on screen, 2026-09-24: a bubble pointing at
+  // nothing, "1 of 11").
+  const stops = await page.locator(".zoom-change-place").textContent();
+  expect(stops).toBe("1 of 1");
+
   expect(shown.tag).toBe("li");
   expect(shown.nested).toBe(true);
   expect(shown.struck).toBeGreaterThan(0);
@@ -293,6 +300,89 @@ test("a change inside a list item is shown when the walk is on that item", async
     return seen;
   });
   expect(inside).toBeCloseTo(1, 2);
+
+  await s.stop();
+});
+
+// THE WALK HAS TO GO TO THE PASSAGE (owner, on screen, 2026-09-24: a bubble at the top of the
+// window with nothing marked beside it -- its passage was above the fold).
+//
+// "Show changes" closes the shelf and starts the walk in the same breath, so the smooth scroll to
+// the first passage runs WHILE the frame's margin is animating. The scroll lands against a layout
+// that is still moving, and a reader who had scrolled away sees a bubble pointing at nothing.
+test("the walk brings its first passage into view, even from the bottom of a long record", async ({ page }) => {
+  const s = await startSession({ prefix: "change-walk-scroll-" });
+  const rec = s.rec;
+
+  expect(zettel(["append", rec, "# Ops notes"], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  expect(zettel(["append", rec, "The relay restarts itself."], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  // Enough paragraphs that the first one leaves the window.
+  for (let i = 0; i < 25; i += 1) {
+    expect(zettel(["append", rec, `Filler paragraph ${i} about the relay, the tunnel and the desktop app.`],
+      s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+  }
+
+  await page.goto(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("#editor")).toContainText("Filler paragraph 24");
+
+  const handle = handleFor(rec, s.home, "The relay restarts itself");
+  rewrite(rec, s.home, "alex", handle, "restarts itself", "restarts itself in under a minute");
+
+  await page.reload();
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  // THE READER IS SOMEWHERE ELSE when they ask: at the foot of the record, not the head.
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.locator("#zoom-nav-toggle").click();
+  const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+  await row.locator(".zoom-doc-row").hover();
+  await page.locator(".zoom-doc-show-changes").click();
+  await expect(page.locator(".zoom-change-navigation")).toBeVisible();
+
+  await expect(async () => {
+    const seen = await page.evaluate(() => {
+      const here = document.querySelector("#editor .zoom-change-here");
+      if (here === null) return null;
+      const rect = here.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, height: window.innerHeight };
+    });
+    expect(seen).not.toBeNull();
+    expect(seen!.bottom).toBeGreaterThan(0);
+    expect(seen!.top).toBeLessThan(seen!.height);
+  }).toPass({ timeout: 4_000 });
+
+  await s.stop();
+});
+
+// A STOP MUST HAVE SOMETHING TO SHOW (owner, on screen, 2026-09-24: a bubble pointing at nothing,
+// "1 of 11"). Appending a list writes the list CONTAINER as well as its items, and a container has
+// no words of its own -- so it became a stop of its own that marked nothing, anchored the bubble
+// to an empty element, and inflated the count the reader is asked to walk.
+test("a list arriving whole is one stop per item, never one for the list itself", async ({ page }) => {
+  const s = await startSession({ prefix: "change-walk-container-" });
+  const rec = s.rec;
+
+  expect(zettel(["append", rec, "# Ops notes"], s.home, { ZETTEL_AGENT: "alex" }).status).toBe(0);
+
+  await page.goto(`${s.origin}/r/zoom/?as=${encodeURIComponent(s.seat)}`);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("#editor")).toContainText("Ops notes");
+
+  expect(zettel(["append", rec, "- Check the tunnel\n- Check the relay log"], s.home,
+    { ZETTEL_AGENT: "alex" }).status).toBe(0);
+
+  await page.reload();
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await page.locator("#zoom-nav-toggle").click();
+  const row = page.locator(".zoom-doc-entry", { has: page.locator('.zoom-doc-row:has-text("Ops notes")') });
+  await row.locator(".zoom-doc-row").hover();
+  await page.locator(".zoom-doc-show-changes").click();
+  await expect(page.locator(".zoom-change-navigation")).toBeVisible();
+
+  // Two items arrived, so there are two stops -- not three.
+  await expect(page.locator(".zoom-change-place")).toHaveText("1 of 2");
+  // And the passage the walk is on has words in it.
+  await expect(page.locator("#editor .zoom-change-here")).not.toBeEmpty();
 
   await s.stop();
 });

@@ -32,7 +32,7 @@ import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
 import { project, wordAlignedTree } from "@zettel/projection";
 import { renderInert } from "@zettel/view-dom";
 import { openAttentionReadLedger } from "../../attention-persistence.ts";
-import { blocksRemoved, blocksWithRemovals, blocksWritten, changeStops, kindOf } from "./change-review.ts";
+import { blocksRemoved, blocksShowingChange, blocksWithRemovals, blocksWritten, changeStops, kindOf } from "./change-review.ts";
 import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
@@ -364,7 +364,12 @@ export const withZoomPage = (
     // the line said "rewrote this passage" over it (owner, on screen, 2026-09-23).
     const removals = blocksWithRemovals(aligned);
     const gone = blocksRemoved(aligned);
-    const shown = stops.map((stop) => ({
+    // A STOP MUST HAVE SOMETHING TO SHOW. A block whose only change is in its CHILDREN -- a list
+    // that arrived whole -- marks nothing of its own, so walking to it shows the reader an empty
+    // element and counts it against them. Its items are stops in their own right; the files it
+    // touched are acknowledged by `onWalked` like any other passage the walk cannot reach.
+    const visible = blocksShowingChange(aligned);
+    const shown = stops.filter((stop) => visible.has(stop.block)).map((stop) => ({
       ...stop,
       // "removed" is not a stronger "rewrote": a rewritten passage is still there to read.
       kind: gone.has(stop.block) ? "removed" as const
