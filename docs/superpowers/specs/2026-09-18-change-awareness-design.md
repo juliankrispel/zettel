@@ -251,6 +251,33 @@ raise the count but do not join the sequence (row 164's derivation is unchanged)
   `@media (hover: none) { … opacity: 1 }` (zoom.css, the reply control), and the likely fix is to
   make the mark column itself a target on coarse pointers.
 
+## Ruled: the walk shows what you have not read, never history
+
+Owner's ruling, 2026-09-24, on a question that had been opened more than once. Re-opened
+deliberately, because the ground had moved: the diff reading now exists as a general capability
+(`read --changes`, `zettel_read {changes}`), so "show me what alex changed last week" costs a UI
+rather than an engine.
+
+**It stays out of the walk anyway.** There are two questions, and they are not the same one:
+
+| | scope | what reading it does |
+|---|---|---|
+| "What is new for me?" | the attention ledger's unseen files | CONSUMES it — reaching a passage marks it read and it stops asking |
+| "What happened to this passage?" | a person, a time, a named write | consumes nothing — ask again tomorrow, same answer |
+
+Conflating them is what makes a version-history surface feel like an inbox and an inbox feel like
+an audit — the inbox this shell refused (row 164). The walk reads as well as it does *because* it
+shows only what this reader has not seen, and empties as they read.
+
+**History is already answered**, by the CLI and the MCP door, which take a named set of writes and
+render the same reading. That is the door for it; the browser does not need a second one.
+
+**If it is ever wanted in the browser**, the entry point is the PASSAGE ("what happened here"), not
+the shelf and not the walk, and three things must hold: it marks nothing read (borrowing the walk's
+"reached is read" would let browsing the past clear your unread marks); it lists writes, bounded by
+the scan cap, rather than growing into a timeline of the document; and it renders through
+`diffReading`, or the doors drift.
+
 ## What this design does not do
 
 - No cross-record list page, panel or inbox (§3, row 164).
