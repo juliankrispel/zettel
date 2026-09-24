@@ -21,6 +21,9 @@
 - A snapshot lives **under its record's regime**: clear → plaintext; sealed → sealed under the current epoch; **any epoch change invalidates it**.
 - A snapshot lives **outside the record directory** — never in `txns/`, never inside the record folder, never in an export, never in git. A record must still export as a plain folder that reads correctly with no server.
 - If snapshot and log disagree, **the log is right and the snapshot is deleted.**
+- **Equivalence is `sameDocument` (`packages/collaboration/src/same-document.ts`), never a byte
+  comparison.** It returns `null` or a sentence naming the first difference. Byte equality answers
+  a stricter question and once called a correct snapshot a defect.
 - Version and changelog: any user-visible change bumps `tools/zettel-cli/package.json` and gains a `CHANGELOG.md` entry in the same commit. When in doubt, patch.
 
 ### Facts established by measurement (do not re-derive)
@@ -32,6 +35,41 @@
 - **A namespaced seat NESTS its transactions**: `agent/probe` writes `txns/agent/probe.0.json`, not `txns/probe.0.json`. `listTxnFiles` and `readDir` recurse; a hand-rolled `readdirSync(dir + "/txns")` does not, and sees **zero files while reporting success**. Measured 2026-09-24 — Task 2's first identity probe globbed flat and its "identities equal files" check passed trivially on the files it could see.
 - **`zettel init` cannot create a signed record.** `init --help` says an agent-shaped `--agent` "signs the record"; the envelopes it writes are `tv: 0` with no `key` and no `sig` (row 172). Signed records are born through `custodyHandlers` (`tools/zettel-cli/src/custody.ts`), written through `txn-door.ts`, and read via `viewsOf(dir, keysRoot)` — a sealed record's `base.json` is ciphertext a plain `Client` cannot deserialize. `tools/zettel-cli/test/sync-tracer.test.ts` is the working precedent.
 - **There is no existing on-disk derived cache in this codebase.** `unsealTxnCached` / `unsealBaseCached` (`packages/collaboration/src/doc-dir.ts:160`) are an **in-memory** memo (`unsealMemo`), so they are not a precedent for `stateRoot`. The snapshot would be the first artifact of its kind, which is why its location is a contract line rather than a detail.
+
+### Measured facts, current as of 2026-09-24 (do not re-derive; correct only with a new measurement)
+
+- **Apply is 63.2% / 74.0% / 82.9%** of a cold open on Colophon Roadmap / Guru Board / meki, and
+  its share GROWS with record size. Read+parse is 1–5%. The prize is in apply time.
+- **81% of meki's state is tombstones** (49,995 of 61,552 characters). State is larger than a
+  reading for this reason, and no prefix is "safe": anchors outnumber live text four to one.
+- **`serialize` is a complete base for continued application.** It preserves identity, tombstones,
+  anchors and liveness. Under a causally closed prefix, snapshot-plus-tail is the SAME DOCUMENT as
+  a full replay — proven on `meki`, on `Testing things`, and at **every** causal cut of the signed
+  clear and unsigned fixtures. No new state format is required. `stateOf`/`fromState` is CANCELLED.
+- **Byte equality is the wrong gate** and cost a day: `meki` differed only in run grouping. Row 173
+  has since made `serialize` canonical, so bytes and `sameDocument` now agree — and
+  `same-document.test.ts` pins that agreement. Use `sameDocument` everywhere regardless.
+- **A prefix must be causally CLOSED, not merely sorted.** `readDir` and `listTxnFiles` return
+  FILENAME order. Any slice of that is a wrong prefix. This defeated the first three experiments.
+- **Name-order inversions are NOT late arrivals.** `meki` has 16 filename-order inversions and only
+  **2** by arrival (mtime vs causal key). Measured across records: Colophon Roadmap 0 of 2,143;
+  Guru Board 1 of 1,900; Rafyo board 0 of 310 — and **`Nik demo`, the one relayed record, 16 of 200
+  (8%)**, worst rewind 5 seq. Out-of-order arrival tracks remoteness. The high-key rule is
+  therefore cheap locally and real for shared records.
+- **`apply` drops an op whose anchor has not arrived and never recovers** (row 174). Not reachable
+  in production: the Store is a canonical-order replay engine that rewinds. The snapshot would be
+  the first thing to apply onto a derived state, which is why the high-key rule exists.
+- **At the crypto layer a sealed snapshot is interchangeable with a `base.json`** — `sealBase`
+  binds ciphertext to the filename, not the path. The reader's guard is the digest and the absorbed
+  set; `base.json`'s own integrity is whatever it is today. Noted, not a task.
+
+### Still owed (carried, not done)
+
+- **The txn-loop check.** The Store's header says txn-loop integrates peers in arrival order for
+  the DOM mount. Show by code trace that no peer transaction travels that path in production —
+  that after `client.integrate` the on-screen editor is set from the Store's replayed doc at the
+  flush-safe boundary and never patched incrementally. Write the trace down.
+- **Row 174's gate**: `apply` counting and reporting unresolved ops rather than swallowing them.
 
 ### Names that already exist — use them, do not re-create them
 
@@ -65,7 +103,18 @@
 
 ---
 
-### Task 0: A signed-record fixture helper
+### Task 0: A signed-record fixture helper — **DONE** (`16f881fe`, merged)
+
+`tools/zettel-cli/test/signed-fixtures.ts` exports `signedSealedRecord`, `signedClearRecord`,
+`unsignedRecord`. Each writes a REAL history — two seats interleaved, each deleting some of the
+other's text, a mark, an island, and a deliberate **causal inversion**; 12 transactions sealed and
+clear, 11 unsigned. No server: `acceptTxn` seals and signs a `tv:0` carrier as a plain function and
+`grantAtDoor` admits the second seat. The inversion earned itself immediately by failing a
+`readDir`-order slice in `apply-split.test.ts`.
+
+Original brief, kept for the reasoning:
+
+### Task 0 (original brief): A signed-record fixture helper
 
 **Every task after this one depends on it.** The first implementation passed nine unit tests
 against an unsigned fixture while being wrong on all six real records. That is not an acceptable
@@ -319,7 +368,26 @@ git commit -m "feat(collaboration): name a transaction by agent and range, and f
 
 ---
 
-### Task 3: Build and apply a snapshot — pure, no IO
+### Task 3: Build and apply a snapshot — pure, no IO — **REVIVE on `cc/snapshot-core`**
+
+The code exists at `dfc117a3`, committed BLOCKED when the design looked broken. It was not: the
+experiment that condemned it sliced a filename-ordered list. **Keep that commit in the branch's
+history as the record of why**, and revive on top of it with four changes:
+
+- [ ] `epochTips` (sorted tip set from `epochsOf`), not a single `epoch`. `EpochView` has no
+      `current`; a record can stand on several tips at once.
+- [ ] **Refuse an incomplete replay.** Non-empty `sealedAbsent` → `null`. Absorbing an identity
+      whose content was never applied is invisible to every later check, digest included.
+      Generalise it: refuse when the replay failed to resolve anything, for any reason.
+- [ ] **Digest over the absorbed transactions' BYTES**, never over a serialized document — a full
+      replay's encoding is order-dependent even when its document is not.
+- [ ] **The high-key rule.** Record the highest causal key absorbed. On open, any transaction not
+      in the absorbed set that sorts BELOW that key drops the snapshot and forces a full replay.
+      That is the Store's own rewind, persisted.
+- [ ] Equivalence asserted with **`sameDocument`**, at every causal cut, on the Task 0 fixtures.
+      Never `serialize(a) === serialize(b)` — that is row 173's gate, not this one.
+
+### Task 3 (original brief): Build and apply a snapshot — pure, no IO
 
 **Files:**
 - Create: `tools/zettel-cli/src/snapshot.ts`
@@ -490,6 +558,27 @@ ruling exists to prevent, one call site at a time.
 - [ ] **Step 6: Commit.** No version bump — nothing user-visible changes.
 
 ### Task 4: Where a snapshot lives, and its regime
+
+**RULED 2026-09-24 — `applyFrom` KEEPS ITS BYTES SIGNATURE. The store hands it UNSEALED BASE
+BYTES, not a `Doc`.** The earlier "takes a `Doc`" ruling was made while a new state form was
+expected and the store would own bytes-to-state for it. That premise is gone — `serialize` is the
+base — and a ruling whose reason has gone goes with it. Bytes-in keeps a merged interface merged,
+keeps the sealed-refusal test in `apply-split.test.ts` meaning what it says, and costs one
+deserialize per open: ~5% against a 63–83% prize. It also makes a snapshot's base literally the
+shape of `base.json`, which is what the sealing constraint below is saying anyway.
+
+**THE SEAL IS BOUND TO THE FILENAME, NOT THE PATH.** `sealBase` calls
+`sealContent({ …, fileName: BASE_FILE_NAME })`, so a snapshot's sealed state must be sealed AND
+unsealed under the literal name `base.json`, however it is stored. Seal it under its own path and
+it decrypts to nothing, silently.
+
+- [ ] Name it in the store as a constant with a comment saying why: *the ciphertext is bound to
+      the filename it will be read as, not the path it lives at.*
+- [ ] **Tripwire test:** seal under the snapshot's own path and prove it unseals to nothing. A
+      future refactor that "corrects" the name then breaks loudly instead of reading empty.
+- [ ] Do NOT touch the sealing primitive. One pin, not a second.
+
+### Task 4 (original brief): Where a snapshot lives, and its regime
 
 **Files:**
 - Create: `tools/zettel-cli/src/snapshot-store.ts`
