@@ -132,7 +132,11 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // claims it -- showing it struck through would report a keystroke, not a change. Tested on
       // the run's FIRST character, which is what identifies a wholly-deleted run here; a splice
       // addresses characters, so the store has already split any run that straddles the boundary.
-      const bornHere = r.kind === "text" && inSet(r.startId);
+      // BORN AND BURIED, for a whole passage as much as for its words: a block somebody added and
+      // somebody else removed, both inside this set, was never live for the reader. Emitted, it is
+      // an empty passage -- a bullet with nothing beside it, counted as a change and walked to
+      // (owner, on screen, 2026-09-24). A marker takes the same rule its text already takes.
+      const bornHere = inSet(r.kind === "text" ? r.startId : r.id);
       const named = opts?.changes !== undefined && r.livenessId !== undefined
         && inSet(r.livenessId) && !bornHere;
       if ((opts?.showDeleted === true || named) && r.kind === "text") {

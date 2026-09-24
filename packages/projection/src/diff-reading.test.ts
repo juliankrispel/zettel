@@ -215,3 +215,31 @@ test("a removed block is marked as removed; an edited one is not", () => {
   expect(blocks[0]!.removed).toBeUndefined();  // every word struck, but the passage is still there
   expect(blocks[1]!.removed).toBe(true);
 });
+
+// BORN AND BURIED IS A RULE ABOUT PASSAGES TOO (owner, on screen, 2026-09-24: a lone bullet with
+// no words in it, at full ink, being walked to).
+//
+// A block somebody added and somebody else removed, both inside the window this reader was away,
+// was emitted as a removed block -- and its words were rightly absent, because the reader never
+// saw them live. What is left is an empty passage: a bullet with nothing beside it, counted as a
+// change and walked to. The marker takes the same rule its text already takes.
+test("a block added and removed inside the same change set is not there at all", () => {
+  const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("A", 1), "kept"));
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [],
+    insert: { after: pid("A", 4), content: [marker(pid("sam", 10), "list-item"), text(pid("sam", 11), "gone")] },
+  });
+  const d2 = applyOp(d1, {
+    op: "splice",
+    deleteIds: [pid("sam", 10), pid("sam", 11), pid("sam", 12), pid("sam", 13), pid("sam", 14)],
+    livenessId: pid("alex", 60),
+  });
+
+  const blocks = rootBlocks(diffReading(d2, {
+    writes: [{ agent: "sam", from: 10, to: 19 }, { agent: "alex", from: 60, to: 69 }],
+  }));
+
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["kept"]);
+});
