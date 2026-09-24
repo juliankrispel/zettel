@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.174.0 — 2026-09-24
+
+- A document now always writes down the same way, so two copies of the same record no longer report
+  different identities. One-time effects when you upgrade: the `digest` a record prints changes
+  once, and a reading you took before upgrading is refused once — read it again and the new one
+  works.
+
 ## 0.173.3 — 2026-09-24
 
 - `read --changes` reads by the word rather than by the letter: an edit that turned "about thirty"

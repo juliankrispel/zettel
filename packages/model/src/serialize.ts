@@ -1,5 +1,5 @@
 import type { Doc } from "./doc.js";
-import type { Run, IslandRun } from "./runs.js";
+import type { Run, IslandRun, TextRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import { pidCompare } from "./ids.js";
 import { sumTree } from "./sumtree.js";
@@ -28,9 +28,53 @@ interface DocBody {
   readonly unplaced?: Record<string, unknown>;
 }
 
+/**
+ * ONE DOCUMENT, ONE SERIALIZATION (row 173).
+ *
+ * Adjacent text runs that describe a contiguous span of one seat's characters, agreeing on
+ * everything else, are the same span however the store came to hold them in pieces. Left
+ * unmerged, `serialize` is PATH-dependent: replaying a record whole and replaying a prefix then
+ * applying the rest produce identical documents in different bytes (measured on `meki`: 61,552
+ * characters identical by id, liveness and order; 10,783 runs versus 10,951).
+ *
+ * That matters because two things compare these bytes — the reading token in
+ * `structured-writes.ts`, whose refusal tells a person to "read again", and `zettel init`'s
+ * receipt digest, the replica identity agents are told to quote. A check whose remedy is "read
+ * again" must never be able to fail on a correct read.
+ *
+ * Merged only when: both are text, the same agent, the second starts exactly where the first ends,
+ * and EVERYTHING else about the run is equal. "Everything else" is compared by canonicalizing the
+ * run with `startId` and `text` removed, rather than by listing fields — so a field added to
+ * `TextRun` later is included automatically instead of being silently ignored here.
+ *
+ * `deserialize` is untouched: this changes how a document is written down, never what it means.
+ */
+const restOf = (r: Run): string => {
+  const { startId: _s, text: _t, ...rest } = r as TextRun;
+  return canonicalJson(rest);
+};
+const mergeable = (a: Run, b: Run): boolean =>
+  a.kind === "text" && b.kind === "text"
+  && a.startId.agent === b.startId.agent
+  && a.startId.counter + a.text.length === b.startId.counter
+  && restOf(a) === restOf(b);
+
+const coalesce = (runs: readonly Run[]): Run[] => {
+  const out: Run[] = [];
+  for (const r of runs) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && mergeable(prev, r)) {
+      out[out.length - 1] = { ...(prev as TextRun), text: (prev as TextRun).text + (r as TextRun).text };
+      continue;
+    }
+    out.push(r);
+  }
+  return out;
+};
+
 const docBody = (d: Doc): DocBody => {
   const base = {
-    runs: [...d.store.runs()].map(runToSer),
+    runs: coalesce([...d.store.runs()]).map(runToSer),
     markOps: [...d.markOps].sort((a, b) => pidCompare(a.id, b.id)), // canonical log order
   };
   if (d.unplaced.size === 0) return base; // no key at all — this IS the v1-emission proof

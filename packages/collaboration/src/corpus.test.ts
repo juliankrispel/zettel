@@ -42,9 +42,33 @@ test("the corpus is populated, and something in it carries mark ops", () => {
 });
 
 for (const name of names) {
-  test(`${name}: serialize(deserialize(fixture)) === fixture (real model round-trip)`, () => {
+  // WAS `serialize(deserialize(fixture)) === fixture`. Row 173 moved the model on purpose: the
+  // serializer now coalesces adjacent text runs with equal attributes and contiguous ids, because
+  // without it the SAME document serialized to different bytes depending on the path that derived
+  // it — and two things compare those bytes, one of them a refusal that tells a person to "read
+  // again". `first-principles` is the fixture that noticed: 217 runs become 112, with every
+  // character identical by id and liveness. That is coalescing working, on an artifact recorded
+  // by an importer that split greedily at LEAF_TARGET=64 and no longer exists to re-record it.
+  //
+  // So the fixture bytes stay frozen as the INPUT artifact, and the property becomes the one a
+  // canonical serializer can keep: canonicalization is IDEMPOTENT, and it changes no character.
+  // The header's law is intact — a red here still means the model moved. It moved once, by
+  // ruling, and this is what that looks like written down.
+  test(`${name}: canonicalization is idempotent and changes no character`, () => {
     const json = corpus(name);
-    expect(serialize(deserialize(json))).toBe(json);
+    const once = serialize(deserialize(json));
+    expect(serialize(deserialize(once)), "a second pass must change nothing").toBe(once);
+
+    const chars = (body: string): string => {
+      const out: string[] = [];
+      for (const r of (JSON.parse(body) as { runs: readonly Record<string, any>[] }).runs) {
+        const anchor = (r["startId"] ?? r["id"]) as { agent: string; counter: number };
+        const n = r["kind"] === "text" ? (r["text"] as string).length : 1;
+        for (let k = 0; k < n; k++) out.push(`${anchor.agent}:${anchor.counter + k}:${r["deleted"] === true ? "d" : "l"}`);
+      }
+      return out.join(",");
+    };
+    expect(chars(once), "coalescing may regroup runs, never alter characters").toBe(chars(json));
   });
 
   test(`${name}: is a canonical fixpoint of the model's stringifier (ADR 015)`, () => {
