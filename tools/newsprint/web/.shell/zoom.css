@@ -2692,7 +2692,7 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   font-size: 15px;
   line-height: 1;
 }
@@ -2736,6 +2736,16 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
 /* ONE PASSAGE IN HAND, THE REST OF THE RECORD A STEP BACK. The text is never re-coloured -- it is
    the record's own ink at its own weight; what changes is how much of it is present. The passage
    the walk is on keeps full presence, so the eye lands there without anything being drawn on it. */
+/* HOW FAR THE REST OF A RECORD STANDS BACK while one passage is walked. On paper, text at 0.4 is
+   still legible grey; on a dark ground the same number collapses light text into the background
+   and takes the page with it (owner, on screen, 2026-09-24), so the dark value is lighter -- the
+   distance it has to travel is shorter.
+
+   DECLARED HERE, NOT IN tokens.css: that file is the exact contract with Paper, and its own note
+   says adding an entry to it IS a spec change. This is one surface's depth of field, not a token
+   the design system hands down. */
+:root { --walk-dim: 0.4; }
+:root[data-color-scheme="dark"] { --walk-dim: 0.62; }
 #editor.zoom-walking [data-z] {
   opacity: var(--walk-dim);
   /* The shell's own travel duration: this file may not mint a time of its own (motion.test.ts). */

@@ -84,11 +84,6 @@
   --ink-strong: #0E0C09;
   --ink-soft: #4A4137;
   --ink-muted: #8D867A;
-  /* HOW FAR THE REST OF A RECORD STANDS BACK while one passage is walked. On paper, text at 0.4
-     is still legible grey; on a dark ground the same number collapses light text into the
-     background and the whole page goes unreadable (owner, on screen, 2026-09-24). The dark value
-     is lighter because the distance it has to travel is shorter. */
-  --walk-dim: 0.4;
   --paper: #EFEBE0;
   --paper-chrome: #F4F0E6;
   --paper-soft: #F7F3E9;
@@ -201,5 +196,4 @@
   --danger: #E18170;
   --danger-deep: #7B3028;
   --highlight: rgb(213 160 107 / 30%);
-  --walk-dim: 0.62;
 }
