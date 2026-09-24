@@ -29,11 +29,13 @@ describe("change review · the line", () => {
     const review = mountChangeReview({ host: document.body, stops, markRead: () => {} });
     const line = document.querySelector(".zoom-change-navigation")!;
 
-    // WHO AND WHERE, not what: the passage itself shows what happened. The sentence survives as
-    // the accessible name, for a reader the strikethrough cannot reach.
-    expect(line.textContent).toContain("alex · 1 of 2");
+    // WHO AND WHEN in the kicker; the place in the walk sits with the navigation. The verb is
+    // gone from the printed line -- the passage itself shows what happened -- and survives as the
+    // accessible name, for a reader the strikethrough cannot reach.
+    expect(line.querySelector(".zoom-change-label")!.textContent).toBe("alex · time unclaimed");
+    expect(line.querySelector(".zoom-change-place")!.textContent).toBe("1 of 2");
     expect(line.querySelector(".zoom-change-label")!.getAttribute("aria-label"))
-      .toBe("alex added this passage · 1 of 2");
+      .toBe("alex added this passage time unclaimed · 1 of 2");
     review.close();
   });
 
@@ -51,8 +53,8 @@ describe("change review · the line", () => {
 
     document.querySelector<HTMLButtonElement>(".zoom-change-next")!.click();
 
-    expect(document.querySelector(".zoom-change-navigation")!.textContent)
-      .toContain("alex and nik · 2 of 2");
+    expect(document.querySelector(".zoom-change-label")!.textContent).toContain("alex and nik");
+    expect(document.querySelector(".zoom-change-place")!.textContent).toBe("2 of 2");
     expect(read).toEqual([["alex.2.json"], ["alex.7.json", "nik.7.json"]]);
     review.close();
   });

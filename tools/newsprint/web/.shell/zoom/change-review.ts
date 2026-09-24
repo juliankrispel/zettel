@@ -19,6 +19,7 @@
 // primitive `changes.ts` itself is built on. One derivation, no fence broken.
 
 import type { ChildNode as ProjChild, ProjTree } from "@zettel/projection";
+import { formatClaimedTime } from "../../attribution.ts";
 
 /** One passage to stop at, with everything the line needs to speak and the walk needs to clear. */
 export interface ChangeStop {
@@ -30,6 +31,8 @@ export interface ChangeStop {
   readonly files: readonly string[];
   /** Whether the newest write here added text or rewrote what was already there. */
   readonly kind: ChangeKind;
+  /** When the newest write here claimed to have happened; absent when it claimed nothing. */
+  readonly when?: number;
 }
 
 /** One transaction, reduced to what a walk needs to know about it. */
@@ -40,6 +43,13 @@ export interface ChangeWrite {
   /** Block keys this transaction WROTE -- see `blocksWritten`, never `footprintOf`. */
   readonly blocks: readonly string[];
   readonly kind: ChangeKind;
+  /**
+   * The wall-time this write CLAIMED, epoch ms, or absent when it claimed none.
+   *
+   * A claim, never a measurement: nothing verifies a writer's clock, and `formatClaimedTime` says
+   * "time unclaimed" rather than filling the gap with an arrival time.
+   */
+  readonly time?: number;
 }
 
 export interface ChangeStopsInput {
@@ -63,7 +73,7 @@ export interface ChangeStopsInput {
  */
 export const changeStops = (input: ChangeStopsInput): readonly ChangeStop[] => {
   const position = new Map(input.order.map((block, at) => [block, at]));
-  const byBlock = new Map<string, { seats: string[]; files: string[]; kind: ChangeKind }>();
+  const byBlock = new Map<string, { seats: string[]; files: string[]; kind: ChangeKind; when?: number }>();
   for (const act of input.acts) {
     if (act.seat === input.reader || input.read.has(act.file)) continue;
     for (const key of act.blocks) {
@@ -72,6 +82,10 @@ export const changeStops = (input: ChangeStopsInput): readonly ChangeStop[] => {
       // which is what the reader needs to know before reading it again.
       const entry = byBlock.get(key) ?? { seats: [], files: [], kind: act.kind };
       entry.kind = act.kind;
+      // The newest write's claim, for the same reason it decides the word: it is what the reader
+      // is about to look at. A write that claimed no time leaves this absent rather than
+      // inheriting an older one -- the line would then date this change by somebody else's clock.
+      entry.when = act.time;
       if (!entry.seats.includes(act.seat)) entry.seats.push(act.seat);
       if (!entry.files.includes(act.file)) entry.files.push(act.file);
       byBlock.set(key, entry);
@@ -79,7 +93,7 @@ export const changeStops = (input: ChangeStopsInput): readonly ChangeStop[] => {
   }
   return [...byBlock.entries()]
     .sort(([a], [b]) => position.get(a)! - position.get(b)!)
-    .map(([block, { seats, files, kind }]) => ({ block, seats, files, kind }));
+    .map(([block, { seats, files, kind, when }]) => ({ block, seats, files, kind, ...(when === undefined ? {} : { when }) }));
 };
 
 const whoOf = (stop: ChangeStop): string => {
@@ -103,12 +117,15 @@ const whoOf = (stop: ChangeStop): string => {
  * seeing the strike at all. That split is the zoom shell's own rule for the state dot, one level
  * down (spec §2/§3).
  */
-export const stepperLabel = (stop: ChangeStop, at: number, total: number): string =>
-  `${whoOf(stop)} · ${at + 1} of ${total}`;
+export const stepperLabel = (stop: ChangeStop, at: number, total: number, now?: number): string =>
+  `${whoOf(stop)} · ${formatClaimedTime(stop.when, now).text}`;
+
+/** Where the walk is, for the navigation's own row: "2 of 9". */
+export const stepperPlace = (at: number, total: number): string => `${at + 1} of ${total}`;
 
 /** The same line in full words, for a reader the strikethrough cannot reach. */
-export const stepperSentence = (stop: ChangeStop, at: number, total: number): string =>
-  `${whoOf(stop)} ${stop.kind} this passage · ${at + 1} of ${total}`;
+export const stepperSentence = (stop: ChangeStop, at: number, total: number, now?: number): string =>
+  `${whoOf(stop)} ${stop.kind} this passage ${formatClaimedTime(stop.when, now).text} · ${at + 1} of ${total}`;
 
 /**
  * The three things that can have happened to a passage, in the one word a line can carry.

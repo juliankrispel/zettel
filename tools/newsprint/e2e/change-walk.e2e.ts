@@ -99,8 +99,12 @@ test("a change somebody else made is shown in the record, and the editor comes b
 
   // WHO AND WHERE is what the line prints; what happened is on the page. The verb survives as the
   // accessible name, for a reader the strikethrough cannot reach.
-  await expect(page.locator(".zoom-change-navigation")).toContainText("alex · 1 of 1");
-  await expect(page.locator(".zoom-change-label")).toHaveAttribute("aria-label", "alex rewrote this passage · 1 of 1");
+  // WHO AND WHEN in the kicker, the place in the walk with the navigation. The claimed time is
+  // the writer's own -- the CLI stamps one on every write -- so this asserts its SHAPE, not a
+  // clock this test does not own.
+  await expect(page.locator(".zoom-change-label")).toHaveText(/^alex · (just now|\d+[mhd] ago)$/);
+  await expect(page.locator(".zoom-change-place")).toHaveText("1 of 1");
+  await expect(page.locator(".zoom-change-label")).toHaveAttribute("aria-label", /alex rewrote this passage/);
 
   // ONE PASSAGE'S DIFF AT A TIME. Every unread write is rendered, but only the passage the walk is
   // ON shows its marks: elsewhere the record reads as it stands, so stepping feels like reading

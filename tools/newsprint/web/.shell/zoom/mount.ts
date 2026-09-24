@@ -296,6 +296,10 @@ export const withZoomPage = (
           seat: txn.agent,
           blocks: blocksWritten(txn, blockOf),
           kind: kindOf(txn),
+          // A CLAIM, NOT A MEASUREMENT: the envelope carries whatever clock its writer felt like
+          // carrying, and nothing verifies it. Absent stays absent -- `formatClaimedTime` says
+          // "time unclaimed" rather than filling the gap with an arrival time.
+          ...(typeof txn.meta.time === "number" ? { time: txn.meta.time } : {}),
         }];
       } catch {
         // A file this build cannot parse contributes no stop; the replay owns the visible warning.

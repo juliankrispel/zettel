@@ -11,7 +11,7 @@
 // AND ONLY WHAT WAS REACHED. `markRead` is called per passage on arrival rather than once for the
 // whole record at the start: a reader who opens the walk and closes it after one passage has read
 // one passage, and tomorrow's shelf should still say so.
-import { stepperLabel, stepperSentence, type ChangeStop } from "./change-review.ts";
+import { stepperLabel, stepperPlace, stepperSentence, type ChangeStop } from "./change-review.ts";
 
 export interface ChangeReviewOptions {
   readonly host: HTMLElement;
@@ -84,9 +84,14 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
   close.textContent = "✕";
   close.title = "Close changes";
   close.setAttribute("aria-label", "Close changes");
+  // WHERE THE WALK IS BELONGS WITH THE NAVIGATION, not with the attribution: "2 of 9" answers
+  // "how much further", which is the question the two controls beside it answer too. The kicker is
+  // then one statement -- who changed this, and when -- rather than a line with three clauses.
+  const progress = page.createElement("span");
+  progress.className = "zoom-change-place";
   const controls = page.createElement("div");
   controls.className = "zoom-change-controls";
-  controls.append(next, close);
+  controls.append(next, close, progress);
   const tail = page.createElement("span");
   tail.className = "zoom-change-tail";
   tail.setAttribute("aria-hidden", "true");
@@ -106,6 +111,7 @@ export const mountChangeReview = (opts: ChangeReviewOptions): ChangeReview => {
     if (stop === undefined) return;
     at = index;
     label.textContent = stepperLabel(stop, index, opts.stops.length);
+    progress.textContent = stepperPlace(index, opts.stops.length);
     // WHAT HAPPENED IS ON THE PAGE, NOT IN THE WORDS -- unless the page is not what you are
     // reading. The printed label says who and where; the accessible name says what, for a reader
     // who cannot see a struck passage.

@@ -2654,6 +2654,9 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
      (below), so a long previous wording is bounded without taking the tail with it. */
 }
 .zoom-change-controls { display: flex; align-items: center; gap: 4px; }
+/* The place in the walk sits at the far end of the navigation row, so the bubble reads as two
+   statements: who changed this and when, then how to move and how far there is to go. */
+.zoom-change-place { margin-left: auto; color: var(--ink-muted); font-size: 12px; }
 
 /* TWO GESTURES, NOT TWO SENTENCES (owner, 2026-09-24). A glyph needs a target to sit in, or it is
    a character the pointer has to hunt for: these are square, centred, and as tall as the row they

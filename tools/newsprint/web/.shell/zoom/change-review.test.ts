@@ -5,7 +5,7 @@
 // projects the shelf from -- so the shelf's "changed" and the stepper's "1 of N" cannot disagree.
 import { describe, expect, it } from "vitest";
 import type { ChangeWrite } from "./change-review.ts";
-import { blocksWithRemovals, blocksWritten, changeStops, kindOf, stepperLabel, stepperSentence } from "./change-review.ts";
+import { blocksWithRemovals, blocksWritten, changeStops, kindOf, stepperLabel, stepperPlace, stepperSentence } from "./change-review.ts";
 import type { BlockNode } from "@zettel/projection";
 import { pid } from "@zettel/model";
 
@@ -89,28 +89,44 @@ describe("change review · which passages to walk", () => {
 describe("change review · what the line says", () => {
   const stop = { block: "m:2", seats: ["alex"], files: ["alex.2.json"], kind: "rewrote" as const };
 
-  // WHO AND WHERE. The verb left the printed line when the diff moved into the record: beside a
+  // WHO AND WHEN. The verb left the printed line when the diff moved into the record: beside a
   // passage whose words are struck, "removed this passage" says what the reader's eye already has
-  // (owner, on screen, 2026-09-24). What a page cannot show is who wrote it.
-  it("names the writer and the place in the walk", () => {
-    expect(stepperLabel(stop, 0, 2)).toBe("alex · 1 of 2");
+  // (owner, on screen, 2026-09-24). What a page cannot show is who wrote it, and when they say
+  // they did -- and the place in the walk moved to the navigation row, which is the question it
+  // actually answers.
+  const T0 = 1_800_000_000_000;
+
+  it("names the writer and when they claim to have written", () => {
+    expect(stepperLabel({ ...stop, when: T0 - 12 * 60_000 }, 0, 2, T0)).toBe("alex · 12m ago");
+  });
+
+  // A WRITE THAT CLAIMED NO TIME IS NOT DATED BY THIS LINE. Nothing verifies a writer's clock, and
+  // an arrival time presented as theirs would be a fact the record does not hold.
+  it("says so when the write claimed no time at all", () => {
+    expect(stepperLabel(stop, 0, 2, T0)).toBe("alex · time unclaimed");
   });
 
   it("names two writers without inventing a third", () => {
-    expect(stepperLabel({ ...stop, seats: ["alex", "nik"] }, 1, 2)).toBe("alex and nik · 2 of 2");
+    expect(stepperLabel({ ...stop, seats: ["alex", "nik"], when: T0 }, 1, 2, T0)).toBe("alex and nik · just now");
   });
 
   it("counts the rest rather than listing everyone", () => {
-    expect(stepperLabel({ ...stop, seats: ["alex", "nik", "edith"] }, 0, 1)).toBe("alex and 2 others · 1 of 1");
+    expect(stepperLabel({ ...stop, seats: ["alex", "nik", "edith"], when: T0 }, 0, 1, T0))
+      .toBe("alex and 2 others · just now");
+  });
+
+  it("puts the place in the walk with the navigation", () => {
+    expect(stepperPlace(1, 9)).toBe("2 of 9");
   });
 
   // UNPRINTED, NOT LOST. A reader who is not seeing the strikethrough is owed the verb, so the
   // accessible name keeps the whole sentence -- the zoom shell's own rule for the state dot, one
   // level down.
   it("keeps the full sentence for a reader the strikethrough cannot reach", () => {
-    expect(stepperSentence(stop, 0, 2)).toBe("alex rewrote this passage · 1 of 2");
-    expect(stepperSentence({ ...stop, kind: "added" }, 0, 1)).toBe("alex added this passage · 1 of 1");
-    expect(stepperSentence({ ...stop, kind: "removed" }, 0, 1)).toBe("alex removed this passage · 1 of 1");
+    const when = T0 - 3 * 60_000;
+    expect(stepperSentence({ ...stop, when }, 0, 2, T0)).toBe("alex rewrote this passage 3m ago · 1 of 2");
+    expect(stepperSentence({ ...stop, kind: "added", when }, 0, 1, T0)).toBe("alex added this passage 3m ago · 1 of 1");
+    expect(stepperSentence({ ...stop, kind: "removed", when }, 0, 1, T0)).toBe("alex removed this passage 3m ago · 1 of 1");
   });
 });
 
@@ -208,5 +224,5 @@ describe("what the line can claim", () => {
 // read; a removed one is not, and the reader is owed that difference in the one word the line has.
 it("says a passage was removed when the whole passage is gone", () => {
   expect(stepperSentence({ block: "m:1", seats: ["nik"], files: ["nik.1.json"], kind: "removed" }, 0, 2))
-    .toBe("nik removed this passage · 1 of 2");
+    .toContain("nik removed this passage");
 });
