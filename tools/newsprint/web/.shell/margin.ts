@@ -218,16 +218,23 @@ const turnsFor = (thread: Thread): TurnRow[] => {
 };
 
 const renderOptionsFor = (thread: Thread, reply: Reply): BlockRenderOpts => {
-  if (reply.blocks[0]?.kind !== "ruling" || reply.inReplyTo?.state !== "resolved") {
-    return { decided: true };
+  if (reply.blocks[0]?.kind === "ruling" && reply.inReplyTo?.state === "resolved") {
+    const target = thread.replies.find((candidate) => candidate.handle === reply.inReplyTo!.value);
+    const card = target === undefined ? null : questionCardOf(thread, target);
+    return {
+      decided: true,
+      rulingQuoteMismatch: card?.decided?.rulingHandle === reply.handle
+        && card.decided.quoteMatchesSlate === false,
+    };
   }
-  const target = thread.replies.find((candidate) => candidate.handle === reply.inReplyTo!.value);
-  const card = target === undefined ? null : questionCardOf(thread, target);
-  return {
-    decided: true,
-    rulingQuoteMismatch: card?.decided?.rulingHandle === reply.handle
-      && card.decided.quoteMatchesSlate === false,
-  };
+  // `decided` is the flag that RETIRES the Choose tap (reply-render.ts: "a decided card no
+  // longer offers one"), so for a question turn it has to be that card's own state. This
+  // returned a constant `true` on every path, which is why the shell rendered options, the
+  // Recommended badge and no door at all -- "clicking choose on one of those doesnt work"
+  // (Julian, 2026-09-23) was a card with nothing to click.
+  const card = questionCardOf(thread, reply);
+  if (card !== null) return { decided: card.decided !== null };
+  return { decided: true };
 };
 
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
@@ -591,6 +598,52 @@ const mountMargin = (
   };
 
   const dispatch = (ops: readonly Op[]): void => editor.dispatchRoot(ops);
+
+  /**
+   * Choosing an option on a question card.
+   *
+   * The tap is RAW HTML inside a `dangerouslySetInnerHTML` body (margin/view.tsx's `RichBody`),
+   * so there is no vdom node to hang a handler on; a delegated listener on the stable host is
+   * the only way in, the same reasoning the legacy page's `#pane` listener records.
+   *
+   * EVERY FACT IS RE-READ FROM THE LIVE DOC HERE, never taken from the render the click happened
+   * to land on: two hosts may legally race an edit to a still-un-ruled question against a ruling
+   * on a different ordinal, so the only text this write can honour is the record's own, now.
+   * That is the discipline `writes.ts`'s `ruleMargin` and `zettel_rule`'s margin arm both keep.
+   */
+  const tapOptionToRule = (event: MouseEvent): void => {
+    const target = event.target instanceof Element ? event.target : null;
+    const tap = target?.closest<HTMLElement>("[data-margin-option-tap]") ?? null;
+    if (tap === null) return;
+    const questionHandle = tap.closest<HTMLElement>("[data-reply]")?.dataset["reply"];
+    const ordinal = Number(tap.dataset["marginOptionTap"]);
+    const threadHandle = state.openThread;
+    if (threadHandle === null || questionHandle === undefined || !Number.isInteger(ordinal)) return;
+    write(() => {
+      const thread = readThreads(editor.doc).find((row) => row.handle === threadHandle);
+      if (thread === undefined) throw new Error("rule: this thread was removed from this record. Nothing was written.");
+      const turn = thread.replies.find((row) => row.handle === questionHandle);
+      if (turn === undefined) throw new Error("rule: this question turn was removed from this record. Nothing was written.");
+      const slate = turn.blocks.filter((block) => block.kind === "option");
+      if (ordinal < 0 || ordinal >= slate.length) {
+        throw new Error(`rule: option ${ordinal} is out of range — this question has ${slate.length} option(s). Nothing was written.`);
+      }
+      const card = questionCardOf(thread, turn);
+      if (card?.decided) {
+        throw new Error(`rule: this question was decided by ${card.decided.rulingHandle}; further turns are dissent — reply instead. Nothing was written.`);
+      }
+      // The object at offset 0 carries the ASKER's seat: the ruling summons whoever asked
+      // (spec §4, "the summon is the branch"), which is how the decision reaches them at all.
+      const blocks: ReplyInputBlock[] = [
+        { kind: "ruling", ordinal, text: slate[ordinal]!.text, spans: [], objects: [{ offset: 0, seat: turn.author }] },
+      ];
+      dispatch(buildReplyRich(editor.doc, editor.agent, alloc, threadHandle, blocks, questionHandle).ops);
+    });
+    // No explicit repaint: this is a pure record write and rides the editor's own commit ->
+    // repaint path. The `paint()` calls elsewhere in this file exist for MARGIN-LOCAL state
+    // (which thread is open, which are fanned), which this does not touch.
+  };
+  marginHost.addEventListener("click", tapOptionToRule);
 
   const decideSuggestion = (thread: Thread, verb: "accept" | "reject", commit: () => void): void => {
     const block = thread.anchor === null ? null : editor.blockHandleAt(thread.anchor.from);
