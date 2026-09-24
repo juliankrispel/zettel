@@ -3868,15 +3868,15 @@ test("updates open full conversations, keep navigation unread, and acknowledge r
     await expect(page.locator(".zoom-review-boundary")).toHaveText("New since you last read");
     await expect(page.locator(".zoom-turn[data-review-past]")).toHaveCount(1);
     const nav = page.getByRole("navigation", { name: "Review updates" });
-    await expect(nav).toContainText("Update 1 of 3");
+    await expect(nav).toContainText("Reply 1 of 3");
     await settled(page);
     await expect(trigger).toContainText("3 updates");
     await page.screenshot({ path: info.outputPath("updates-reading.png") });
-    await nav.getByRole("button", { name: "Next →", exact: true }).click();
+    await nav.getByRole("button", { name: "Next reply →", exact: true }).click();
     const nestedReply = page.locator(`.zoom-turn[data-handle="${nested}"]`);
     await expect(nestedReply).toBeFocused();
-    await expect(nav).toContainText("Update 2 of 3");
-    await nav.getByRole("button", { name: "Next →", exact: true }).click();
+    await expect(nav).toContainText("Reply 2 of 3");
+    await nav.getByRole("button", { name: "Next reply →", exact: true }).click();
     await expect(page.locator(`.zoom-turn[data-handle="${last}"]`)).toBeFocused();
     await expect(nav).toBeHidden();
     await settled(page); await expect(trigger).toContainText("3 updates");
@@ -3896,7 +3896,7 @@ test("updates open full conversations, keep navigation unread, and acknowledge r
     await settled(page);
     await expect(trigger).toContainText("2 updates");
     expect(txnNames(session.rec)).toEqual(before);
-    await nav.getByRole("button", { name: "Next →", exact: true }).click();
+    await nav.getByRole("button", { name: "Next reply →", exact: true }).click();
     await expect(nestedReply).toBeFocused();
     const field = page.locator("#zoom-composer .zoom-composer-input");
     await field.click(); await page.keyboard.type("Yes, keep archived records out until requested.");
@@ -3912,7 +3912,7 @@ test("updates open full conversations, keep navigation unread, and acknowledge r
     replyToTurn(session, "nik", first, "Another question arrived after your reply.");
     await expect(trigger).toContainText("2 updates");
     await page.reload(); await expect(trigger).toContainText("2 updates");
-    await trigger.click(); await expect(nav).toContainText("Update 1 of 2");
+    await trigger.click(); await expect(nav).toContainText("Reply 1 of 2");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(async () => {
       const box = (await nav.boundingBox())!; return box.x >= 0 && box.x + box.width <= 390;

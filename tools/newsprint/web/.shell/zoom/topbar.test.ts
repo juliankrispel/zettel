@@ -188,6 +188,50 @@ test("activating the dot goes to the first thing it counts", () => {
   expect(opened).toEqual(["42.YWdlbnQ"]);
 });
 
+test("other records extend the dot's accessible sentence and tooltip, without adding a control", () => {
+  const { host, bar, opened } = setup();
+  bar.render(model({ owed: { count: 1, first: "42.YWdlbnQ" } }));
+  const controls = host.querySelectorAll("button").length;
+  bar.render(model({ owed: { count: 1, first: "42.YWdlbnQ" }, changedRecords: 2 }));
+  const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  const sentence = "1 waiting on you · Open the first waiting conversation · 2 records changed";
+  expect(dot.getAttribute("aria-label")).toBe(sentence);
+  expect(dot.title).toBe(sentence);
+  // The CLAUSE is never printed -- the button's own label is a separate decision, unchanged here.
+  expect(host.textContent).not.toContain("records changed");
+  expect(host.querySelectorAll(".zoom-state-dot")).toHaveLength(1);
+  expect(host.querySelectorAll("button")).toHaveLength(controls);
+  dot.click();
+  expect(opened).toEqual(["42.YWdlbnQ"]);
+});
+
+test("a zero or absent projection removes the cross-record clause instead of claiming zero", () => {
+  const { host, bar } = setup();
+  for (const changedRecords of [1, 0, 2, undefined]) {
+    bar.render(model({ unread: 1, changedRecords }));
+    const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+    const sentence = "1 unread responses · Review updates for you"
+      + (changedRecords ? ` · ${changedRecords} record${changedRecords === 1 ? "" : "s"} changed` : "");
+    expect(dot.getAttribute("aria-label")).toBe(sentence);
+    expect(dot.title).toBe(sentence);
+    // The printed label is untouched by this slice: the clause lives in the sentence alone.
+    expect(dot.textContent).toBe("1 update for you→");
+  }
+});
+
+// THE CLAUSE ENRICHES A SENTENCE; IT DOES NOT SUMMON A CONTROL. Activating the dot goes to the
+// first thing it COUNTS, and other records are not among them -- they are one keystroke away in
+// the shelf, which says which ones and who changed them, per row. So a record with no news of its
+// own shows no dot, exactly as before this slice: a control that would navigate nowhere.
+test("a cross-record fact alone never raises a control that leads nowhere", () => {
+  const { host, bar, opened } = setup();
+  bar.render(model({ changedRecords: 1 }));
+  const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  expect(dot.hidden).toBe(true);
+  dot.click();
+  expect(opened).toEqual([]);
+});
+
 // One hue; the difference is shape, never a palette (spec §5). The three dresses are decided by
 // seat SHAPE -- a namespaced seat is staff -- and by who you are.
 test("a person, a staff seat and you get three different discs", () => {
@@ -392,14 +436,69 @@ test("archived state stays beside the record across levels, and clears on restor
   expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
 });
 
-test("the update door opens unread replies and becomes inert when caught up", () => {
+test("other records do not redirect the update door or enable it when this record is caught up", () => {
   const host = document.body.appendChild(document.createElement("header"));
   let visits = 0;
   const bar = mountTopBar({ host, openOwed: () => {}, openDocument: () => {}, openTrail: () => {}, openUpdates: () => { visits++; } });
-  bars.push(bar); bar.render(model({ unread: 2 }));
+  bars.push(bar); bar.render(model({ unread: 2, changedRecords: 2 }));
   const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  expect(dot.getAttribute("aria-label")).toBe("2 unread responses · Review updates for you · 2 records changed");
+  expect(dot.textContent).toBe("2 updates for you→");
   dot.click(); expect(visits).toBe(1);
-  bar.render(model({ unread: 0 }));
-  expect(dot.textContent).toContain("Caught up"); expect(dot.disabled).toBe(true);
+  // NOTHING HERE, with other records changed: the dot GOES. It used to stay and print "Caught
+  // up" -- a claim scoped to this record, made by a disabled button, sitting beside a shelf that
+  // was showing two changed records (owner, on screen, 2026-09-23). The changed records are the
+  // shelf's to show; this control's only honest move is silence.
+  bar.render(model({ unread: 0, changedRecords: 2 }));
+  expect(dot.hidden).toBe(true);
   dot.click(); expect(visits).toBe(1);
+});
+
+// ---- what the dot claims (owner, on screen, 2026-09-23: "the attention mechanism in the top
+// right seems to be completely untethered from this") ------------------------------------------
+
+// THE DEFECT. `mount.ts` always passes `unread: review.count()`, a number -- so the owed branch
+// was DEAD in the running app, and a record with three conversations waiting on you printed
+// "Caught up" with the door disabled. Two states of one record contradicting each other in one
+// control, with the shelf's own WAITING ON YOU band saying the opposite two panes away.
+test("a record with conversations waiting on you never claims to be caught up", () => {
+  const { host, bar, opened } = setup();
+  bar.render(model({ unread: 0, owed: { count: 3, first: "42.YWdlbnQ" } }));
+  const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+
+  expect(dot.textContent).toBe("3 waiting on you→");
+  expect(dot.hidden).toBe(false);
+  expect(dot.disabled).toBe(false);
+  dot.click();
+  expect(opened).toEqual(["42.YWdlbnQ"]);
+});
+
+// AN OBLIGATION OUTRANKS NEWS, and it outranks it the same way the shelf ranks them: the WAITING
+// ON YOU band sits above changed records there, so the dot cannot invert that ordering here.
+test("waiting outranks unread, and the door goes where the words point", () => {
+  const host = document.body.appendChild(document.createElement("header"));
+  let reviews = 0;
+  const opened: string[] = [];
+  const bar = mountTopBar({ host, openOwed: (t) => opened.push(t), openDocument: () => {}, openTrail: () => {}, openUpdates: () => { reviews++; } });
+  bars.push(bar);
+
+  bar.render(model({ unread: 2, owed: { count: 1, first: "7.YWdlbnQ" } }));
+  const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  expect(dot.textContent).toBe("1 waiting on you→");
+  dot.click();
+  expect(opened).toEqual(["7.YWdlbnQ"]);
+  expect(reviews).toBe(0);
+});
+
+// SILENCE, NOT REASSURANCE. A quiet record says nothing at all: "Caught up" was a claim this
+// control is not scoped to make -- the shelf next to it may be showing five changed records -- and
+// it was a dead button making it. The spec's own rule is one state dot whose sentence is never
+// printed, so when there is no state there is no dot.
+test("a record with nothing owed and nothing unread shows no dot at all", () => {
+  const { host, bar } = setup();
+  bar.render(model({ unread: 0, owed: { count: 0, first: null }, changedRecords: 5 }));
+  const dot = host.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+
+  expect(dot.hidden).toBe(true);
+  expect(dot.textContent).not.toContain("Caught up");
 });

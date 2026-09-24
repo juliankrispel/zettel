@@ -142,3 +142,104 @@ test("text written earlier and removed by a named write is still shown", () => {
   expect(nodes.map((n) => n.text)).toEqual(["old", "kept"]);
   expect(nodes[0]!.attrs).toEqual({ deleted: true, deletedBy: "alex" });
 });
+
+// A WHOLE BLOCK SOMEBODY REMOVED (owner's ruling, 2026-09-24: "lets render a removed block yes").
+//
+// Deleting a paragraph deletes its MARKER too, and a marker is what separates one block from the
+// next. Skipped -- which is what every other reading rightly does with a dead marker -- its words
+// flow into the paragraph above and read as though they had always been part of it: on a real
+// record, a removed "Escalation ladder…" sentence turned up inside the previous paragraph's struck
+// version (2026-09-24).
+//
+// So a diff reading emits a NAMED deletion's marker as the boundary it was. The block it opens
+// holds only tombstones, which is exactly how it should read: a passage that is gone.
+test("a block a named write removed keeps its own boundary", () => {
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("A", 1), "kept"),
+    marker(pid("m", 1), "paragraph"), text(pid("A", 10), "gone"),
+  );
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("m", 1), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("nik", 50),
+  });
+
+  const blocks = rootBlocks(diffReading(d1, { writes: [{ agent: "nik", from: 50, to: 59 }] }));
+
+  expect(blocks).toHaveLength(2);
+  expect(blocks[0]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["kept"]);
+  expect(blocks[1]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["gone"]);
+  expect(blocks[1]!.inline[0]!.kind === "text" && blocks[1]!.inline[0]!.attrs).toEqual({ deleted: true, deletedBy: "nik" });
+});
+
+// UNNAMED, UNCHANGED. A block removed by a write this reader has already seen is not news: it stays
+// skipped, exactly as every other reading has it, and the live projection is untouched.
+test("a block removed by a write outside the set is not resurrected", () => {
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("A", 1), "kept"),
+    marker(pid("m", 1), "paragraph"), text(pid("A", 10), "gone"),
+  );
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("m", 1), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("alex", 90),
+  });
+
+  const blocks = rootBlocks(diffReading(d1, { writes: [{ agent: "nik", from: 50, to: 59 }] }));
+
+  expect(blocks).toHaveLength(1);
+  expect(JSON.stringify(diffReading(d1, { writes: [] }))).toBe(JSON.stringify(project(d1)));
+});
+
+// A REMOVED BLOCK SAYS SO ON THE NODE, so a surface can show it as gone rather than inferring it
+// from "every word in here happens to be struck" -- which is also true of a paragraph somebody
+// rewrote from scratch.
+test("a removed block is marked as removed; an edited one is not", () => {
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("A", 1), "edited"),
+    marker(pid("m", 1), "paragraph"), text(pid("A", 10), "gone"),
+  );
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [pid("m", 1), pid("A", 10), pid("A", 11), pid("A", 12), pid("A", 13)],
+    livenessId: pid("nik", 50),
+  });
+  const d2 = applyOp(d1, {
+    op: "splice",
+    deleteIds: [pid("A", 1), pid("A", 2), pid("A", 3), pid("A", 4), pid("A", 5), pid("A", 6)],
+    livenessId: pid("nik", 60),
+  });
+
+  const blocks = rootBlocks(diffReading(d2, { writes: [{ agent: "nik", from: 50, to: 69 }] }));
+
+  expect(blocks[0]!.removed).toBeUndefined();  // every word struck, but the passage is still there
+  expect(blocks[1]!.removed).toBe(true);
+});
+
+// BORN AND BURIED IS A RULE ABOUT PASSAGES TOO (owner, on screen, 2026-09-24: a lone bullet with
+// no words in it, at full ink, being walked to).
+//
+// A block somebody added and somebody else removed, both inside the window this reader was away,
+// was emitted as a removed block -- and its words were rightly absent, because the reader never
+// saw them live. What is left is an empty passage: a bullet with nothing beside it, counted as a
+// change and walked to. The marker takes the same rule its text already takes.
+test("a block added and removed inside the same change set is not there at all", () => {
+  const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("A", 1), "kept"));
+  const d1 = applyOp(d0, {
+    op: "splice",
+    deleteIds: [],
+    insert: { after: pid("A", 4), content: [marker(pid("sam", 10), "list-item"), text(pid("sam", 11), "gone")] },
+  });
+  const d2 = applyOp(d1, {
+    op: "splice",
+    deleteIds: [pid("sam", 10), pid("sam", 11), pid("sam", 12), pid("sam", 13), pid("sam", 14)],
+    livenessId: pid("alex", 60),
+  });
+
+  const blocks = rootBlocks(diffReading(d2, {
+    writes: [{ agent: "sam", from: 10, to: 19 }, { agent: "alex", from: 60, to: 69 }],
+  }));
+
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["kept"]);
+});

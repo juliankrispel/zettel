@@ -33,7 +33,8 @@
 import { defaultKeysRoot } from "./keystore.ts";
 import { readRecord } from "./read-record.ts";
 import { landedStateOf } from "./landed-state.ts";
-import { conversationOf, titleOf, type RecordConversation, type RecordTitle, type UnreadableRecord } from "./shelf-state.ts";
+import { conversationOf, titleOf, type RecordActivity, type RecordConversation, type RecordTitle, type UnreadableRecord } from "./shelf-state.ts";
+import { scanChanges } from "./change-scan.ts";
 
 /** One question: which records, for whom. Paths, because a name is a fact about a shelf. */
 interface ConversationRequest {
@@ -42,19 +43,33 @@ interface ConversationRequest {
   readonly viewer: string;
 }
 
+/** What moved in these records -- viewer-independent, so no seat is named. */
+interface ActivityRequest {
+  readonly id: number;
+  readonly paths: readonly string[];
+  readonly activity: true;
+}
+
 interface TitleRequest {
   readonly id: number;
   readonly paths: readonly string[];
   readonly titles: true;
 }
 
-export type StateRequest = ConversationRequest | TitleRequest;
+export type StateRequest = ConversationRequest | ActivityRequest | TitleRequest;
 
 export interface StateReply {
   readonly id: number;
   /** One entry per path asked about, in the same order. Never short, never reordered. */
   readonly states: readonly (RecordConversation | UnreadableRecord)[];
   /** How many records this call actually replayed, cache misses only. The cost gate reads it. */
+  readonly replays: number;
+}
+
+export interface ActivityReply {
+  readonly id: number;
+  /** One entry per path asked about, in the same order. `null` is "could not read it". */
+  readonly activity: readonly (RecordActivity | null)[];
   readonly replays: number;
 }
 
@@ -65,7 +80,7 @@ export interface TitleReply {
   readonly replays: number;
 }
 
-export type SweeperReply = StateReply | TitleReply;
+export type SweeperReply = StateReply | ActivityReply | TitleReply;
 
 // NOTHING BUT TYPES IS EXPORTED ABOVE THIS LINE, and nothing but types may be: everything below
 // runs at import, so a value exported from here would be a value nobody can import without
@@ -107,12 +122,48 @@ interface Cached {
   readonly count: number;
   readonly state: RecordConversation | UnreadableRecord;
 }
+
+/** What moved, keyed by dir alone: it says who wrote what, never who has read it. */
+interface CachedActivity {
+  readonly count: number;
+  readonly activity: RecordActivity | null;
+}
 // `\0` CANNOT APPEAR IN A FILESYSTEM PATH OR A SEAT NAME, so joining on it is a safe, unambiguous
 // composite key -- no viewer/dir pair can collide with a different pair's key.
 const cacheKeyOf = (viewer: string, dir: string): string => `${viewer}\0${dir}`;
 const cache = new Map<string, Cached>();
+const activityCache = new Map<string, CachedActivity>();
 
 let replays = 0;
+
+/** `scanChanges` mapped to the wire's shape: filenames and seats, no seqs. */
+const summarise = (baseJson: string, txns: Parameters<typeof scanChanges>[1], dir: string): RecordActivity => {
+  const scan = scanChanges(baseJson, txns, { keysRoot: KEYS_ROOT, dir });
+  return {
+    edits: scan.edits.map(({ file, seat }) => ({ file, seat })),
+    truncated: scan.truncated,
+    retitledBy: scan.retitledBy,
+    createdBy: scan.createdBy,
+  };
+};
+
+/** What moved in one record. A cache hit costs nothing; a miss is one replay, shared with `stateOf`. */
+const activityOf = (dir: string): RecordActivity | null => {
+  const count = landedStateOf(dir);
+  const hit = activityCache.get(dir);
+  if (hit !== undefined && hit.count === count) return hit.activity;
+  replays++;
+  let activity: RecordActivity | null;
+  try {
+    const read = readRecord(dir, { keysRoot: KEYS_ROOT });
+    activity = summarise(read.baseJson, read.txns, dir);
+  } catch {
+    // ABSENCE REFUSES: null is "this record could not be read", never "nothing has happened here".
+    activity = null;
+  }
+  activityCache.set(dir, { count, activity });
+  return activity;
+};
 
 const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRecord => {
   const count = landedStateOf(dir);
@@ -122,8 +173,14 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
   replays++;
   let state: RecordConversation | UnreadableRecord;
   try {
-    state = conversationOf(readRecord(dir, { keysRoot: KEYS_ROOT }).doc, viewer);
+    // ONE READ, TWO ANSWERS. The conversation and the activity summary are both derived from this
+    // record's transactions, and reading them twice would double the sweep's only real cost. The
+    // activity is cached by dir alone because it names no viewer.
+    const read = readRecord(dir, { keysRoot: KEYS_ROOT });
+    state = conversationOf(read.doc, viewer);
+    activityCache.set(dir, { count, activity: summarise(read.baseJson, read.txns, dir) });
   } catch (err) {
+    activityCache.set(dir, { count, activity: null });
     // ONE RECORD'S FAILURE, NOT THE SWEEP'S. Reported against its own path so the shelf can say
     // "unknown" about exactly this row and stay truthful about every other one.
     state = { unknown: err instanceof Error ? err.message : String(err) };
@@ -153,6 +210,9 @@ const evictOffShelf = (onShelf: ReadonlySet<string>): void => {
   for (const [key, entry] of cache) {
     if (!onShelf.has(entry.dir)) cache.delete(key);
   }
+  for (const dir of activityCache.keys()) {
+    if (!onShelf.has(dir)) activityCache.delete(dir);
+  }
 };
 
 process.on("message", (raw: unknown) => {
@@ -166,6 +226,15 @@ process.on("message", (raw: unknown) => {
         titles.push(titleOfPath(dir));
       }
       send({ id: request.id, titles, replays: replays - before } satisfies TitleReply);
+      return;
+    }
+    if ("activity" in request) {
+      const activity: (RecordActivity | null)[] = [];
+      for (const dir of request.paths) {
+        if (orphaned()) process.exit(0);
+        activity.push(activityOf(dir));
+      }
+      send({ id: request.id, activity, replays: replays - before } satisfies ActivityReply);
       return;
     }
     const states: (RecordConversation | UnreadableRecord)[] = [];

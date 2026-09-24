@@ -7,7 +7,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { stateSweeperEntry, spawnArgsFor } from "./paths.ts";
 import type { StateRequest, SweeperReply } from "./state-sweeper-child.ts";
-import type { RecordConversation, RecordTitle, UnreadableRecord } from "./shelf-state.ts";
+import type { RecordActivity, RecordConversation, RecordTitle, UnreadableRecord } from "./shelf-state.ts";
 import { landedStateOf } from "./landed-state.ts";
 
 export type RecordState = RecordConversation | UnreadableRecord;
@@ -21,6 +21,16 @@ export interface StateSweeper {
    * back as its own `unknown` entry: the shelf can still render every other row.
    */
   conversationsFor(paths: readonly string[], viewer: string): Promise<ReadonlyMap<string, RecordState>>;
+  /**
+   * What moved in each record -- who wrote body or title transactions, and which files they are.
+   *
+   * NO VIEWER, deliberately: this says who wrote what, never who has read it. The shelf's marks
+   * are the browser's projection of this against its own attention ledger (change-awareness spec,
+   * slice 1), so a second reader on the same host shares this answer and its cache.
+   *
+   * `null` for a record that could not be read -- never a zeroed summary.
+   */
+  activityFor(paths: readonly string[]): Promise<ReadonlyMap<string, RecordActivity | null>>;
   /** Document titles, re-derived in the child only when that record's landed state changes. */
   titlesFor(paths: readonly string[], onShelf?: readonly string[]): Promise<ReadonlyMap<string, RecordTitle>>;
   /**
@@ -63,6 +73,9 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
   } | {
     kind: "titles";
     resolve: (titles: ReadonlyMap<string, RecordTitle>) => void;
+  } | {
+    kind: "activity";
+    resolve: (activity: ReadonlyMap<string, RecordActivity | null>) => void;
   });
   const pending = new Map<number, Pending>();
 
@@ -100,7 +113,9 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
       forget(reply.id);
       const values = waiting.kind === "titles"
         ? ("titles" in reply ? reply.titles : [])
-        : ("states" in reply ? reply.states : []);
+        : waiting.kind === "activity"
+          ? ("activity" in reply ? reply.activity : [])
+          : ("states" in reply ? reply.states : []);
       // A REPLY WHOSE LENGTH DOESN'T MATCH THE QUESTION IS REFUSED, NOT PATCHED OVER. The
       // `StateReply` contract above promises "never short, never reordered" -- a promise nothing
       // enforced until this check existed. Looping with `reply.states[at] !== undefined` would
@@ -124,6 +139,10 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
         const out = new Map<string, RecordTitle>();
         waiting.paths.forEach((path, at) => out.set(path, values[at] as RecordTitle));
         waiting.resolve(out);
+      } else if (waiting.kind === "activity") {
+        const out = new Map<string, RecordActivity | null>();
+        waiting.paths.forEach((path, at) => out.set(path, (values[at] ?? null) as RecordActivity | null));
+        waiting.resolve(out);
       } else {
         const out = new Map<string, RecordState>();
         waiting.paths.forEach((path, at) => out.set(path, values[at] as RecordState));
@@ -142,6 +161,22 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
   };
 
   return {
+    activityFor: (paths) =>
+      new Promise((resolve, reject) => {
+        if (closed) return void reject(new Error("this state sweeper is closed"));
+        if (paths.length === 0) return void resolve(new Map());
+        const id = nextId++;
+        const request: StateRequest = { id, paths, activity: true };
+        pending.set(id, { kind: "activity", paths, resolve, reject });
+        const sweeper = living();
+        tune();
+        trips++;
+        sweeper.send(request, (err) => {
+          if (err === null || !pending.has(id)) return;
+          forget(id);
+          reject(new Error(`the state sweeper could not be reached: ${err.message}`));
+        });
+      }),
     conversationsFor: (paths, viewer) =>
       new Promise((resolve, reject) => {
         if (closed) return void reject(new Error("this state sweeper is closed"));

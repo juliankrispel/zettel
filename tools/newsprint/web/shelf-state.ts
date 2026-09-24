@@ -18,11 +18,21 @@ export type ShelfStateReason =
   | { readonly rule: "silent" }
   | { readonly rule: "unknown"; readonly detail: string };
 
+/** What moved in a record: who wrote what, never who has read it. See `shelf-state-kernel.ts`. */
+export interface RecordActivity {
+  readonly edits: readonly { readonly file: string; readonly seat: string }[];
+  readonly truncated: boolean;
+  readonly retitledBy: string | null;
+  readonly createdBy: string;
+}
+
 export interface ShelfState {
   readonly record: string;
   readonly waiting: boolean;
   readonly reason: ShelfStateReason;
   readonly owed?: { readonly count: number; readonly counterpart: string } | null;
+  /** Absent from an older server, null when the sweep could not read the record. */
+  readonly activity?: RecordActivity | null;
 }
 
 const UNKNOWN = "The shelf's state is unknown, not empty.";
@@ -55,6 +65,29 @@ const isReason = (value: unknown): value is ShelfStateReason => {
       return false;
   }
 };
+
+// THE TAG IS NOT THE PAYLOAD, as `isReason` above. A half-shaped summary would draw a mark whose
+// sentence names `undefined` as the person who changed somebody's record, so a summary that is not
+// whole is dropped and the row keeps its state without one.
+const isActivity = (value: unknown): value is RecordActivity => {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as { edits?: unknown; truncated?: unknown; retitledBy?: unknown; createdBy?: unknown };
+  if (!Array.isArray(v.edits)) return false;
+  const edits = v.edits.every((edit) =>
+    typeof edit === "object" && edit !== null
+    && typeof (edit as { file?: unknown }).file === "string"
+    && typeof (edit as { seat?: unknown }).seat === "string");
+  return edits
+    && typeof v.truncated === "boolean"
+    && (v.retitledBy === null || typeof v.retitledBy === "string")
+    && typeof v.createdBy === "string";
+};
+
+/** A whole summary is kept, anything else is dropped; the row itself is never rejected for it. */
+const activityOf = (value: unknown): RecordActivity | null =>
+  isActivity((value as { activity?: unknown } | null)?.activity) 
+    ? ((value as { activity: RecordActivity }).activity)
+    : null;
 
 const isState = (value: unknown): value is ShelfState =>
   typeof value === "object" && value !== null
@@ -107,7 +140,7 @@ export const fetchShelfState = async (
   // Filtering keeps every row that DID parse; only a body where NOTHING parsed (every entry
   // invalid, same as an empty response saying nothing) falls back to a full refusal, because
   // there is then nothing to show and no reason to claim otherwise.
-  const valid = envelope.states.filter(isState);
+  const valid = envelope.states.filter(isState).map((state) => ({ ...state, activity: activityOf(state) }));
   const dropped = envelope.states.length - valid.length;
   if (dropped === 0) return { states: valid };
   if (valid.length === 0) return refuse(`The state from ${url} was not a shelf state.`);

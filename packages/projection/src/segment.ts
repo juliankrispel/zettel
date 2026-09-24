@@ -132,13 +132,32 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // claims it -- showing it struck through would report a keystroke, not a change. Tested on
       // the run's FIRST character, which is what identifies a wholly-deleted run here; a splice
       // addresses characters, so the store has already split any run that straddles the boundary.
-      const bornHere = r.kind === "text" && inSet(r.startId);
+      // BORN AND BURIED, for a whole passage as much as for its words: a block somebody added and
+      // somebody else removed, both inside this set, was never live for the reader. Emitted, it is
+      // an empty passage -- a bullet with nothing beside it, counted as a change and walked to
+      // (owner, on screen, 2026-09-24). A marker takes the same rule its text already takes.
+      const bornHere = inSet(r.kind === "text" ? r.startId : r.id);
       const named = opts?.changes !== undefined && r.livenessId !== undefined
         && inSet(r.livenessId) && !bornHere;
       if ((opts?.showDeleted === true || named) && r.kind === "text") {
         for (const ch of r.text) {
           items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
         }
+      }
+      // A WHOLE BLOCK SOMEBODY REMOVED KEEPS ITS OWN BOUNDARY (owner's ruling, 2026-09-24).
+      // Deleting a paragraph deletes its marker, and the marker is what separates one block from
+      // the next; skipped, its words flow into the paragraph above and read as though they had
+      // always been part of it (seen on a real record the same day). A diff reading emits the dead
+      // marker as the boundary it was, opening a block that holds only tombstones -- which is
+      // exactly how a passage that is gone should read.
+      //
+      // ONLY FOR A NAMED DELETION, and never under `showDeleted`: that reading's contract is
+      // "text, and markers stay skipped" (v1), and every other reading treats a dead marker as
+      // absent. The block type and parent come from the RUN, not from a mark fold: a fold reads
+      // the live offset, which here is the NEXT block's, and would file this one under its
+      // neighbour's parent.
+      if (named && r.kind === "marker") {
+        items.push({ kind: "marker", block: { id: r.id, blockType: r.markerType, parent: r.parent, removed: true } });
       }
       continue; // a tombstone advances NO live offset (offset only counts live positions)
     }
@@ -226,6 +245,8 @@ export interface AssembledBlock {
   readonly blockType: string;
   readonly parent: PositionId | undefined;
   readonly checked?: boolean;
+  /** The passage a named write removed; carried to the node so a surface can show it as gone. */
+  readonly removed?: true;
   readonly inline: readonly InlineNode[];
 }
 
@@ -242,7 +263,8 @@ export const buildForestFromCorrectedParents = (
 ): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => {
-    const base = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const withRemoved = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const base = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
     const n = b.checked === undefined ? base : { ...base, checked: b.checked };
     nodeOf.set(key(b.id), n);
     return n;
@@ -259,7 +281,8 @@ export const buildForestFromCorrectedParents = (
   }
   // freeze _children into children
   const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
-    const base = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
+    const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
+    const base = n.removed === true ? { ...core, removed: true as const } : core;
     return n.checked === undefined ? base : { ...base, checked: n.checked };
   };
   return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf) };
@@ -350,7 +373,7 @@ export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
 // IMPLICIT paragraph when there's no leading marker), seam-merge each block's
 // inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeResolver): ProjTree => {
-  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; inline: InlineNode[] };
+  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; removed?: true; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
     if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
@@ -363,6 +386,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeR
         markerType: item.block.blockType,
         parent: item.block.parent,
         ...(item.block.checked === undefined ? {} : { checked: item.block.checked }),
+        ...(item.block.removed === true ? { removed: true as const } : {}),
         inline: [],
       });
       continue;
@@ -376,6 +400,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeR
     blockType: r.markerType,
     parent: r.parent,
     ...(r.checked === undefined ? {} : { checked: r.checked }),
+    ...(r.removed === true ? { removed: true as const } : {}),
     inline: mergeInline(r.inline),
   })), deadTypeOf);
 };

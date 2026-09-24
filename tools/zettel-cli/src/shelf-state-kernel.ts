@@ -58,6 +58,29 @@ export interface UnreadableRecord {
   readonly unknown: string;
 }
 
+/**
+ * WHAT MOVED IN A RECORD -- facts, never a conclusion about a reader.
+ *
+ * The shelf's "new" and "changed" marks are a projection of the browser's attention ledger against
+ * this, computed in the CLIENT (change-awareness spec, slice 1). Nothing here says "unread", and
+ * no variant may ever be added that does: the server cannot know what a reader has seen, which is
+ * the same reason rule 3 is absent from `shelfStateFor` (see shelf-state.ts's header, task-board
+ * row 94). What the server can say is who wrote what, and that is all this carries.
+ *
+ * FILENAMES, NOT COUNTERS, because the ledger this is compared against stores transaction
+ * filenames (`attention-persistence.ts`).
+ */
+export interface RecordActivity {
+  /** Body/title transactions, oldest first, capped by `CHANGE_SCAN_CAP`. */
+  readonly edits: readonly { readonly file: string; readonly seat: string }[];
+  /** Older body/title transactions exist beyond the cap: this list is not the whole history. */
+  readonly truncated: boolean;
+  /** Who wrote the title that is there now, when that was a rename rather than the birth. */
+  readonly retitledBy: string | null;
+  /** The seat that wrote the record's first transaction. */
+  readonly createdBy: string;
+}
+
 /** §4's table, as a value. The prose lives in the client -- the wire carries structure. */
 export type ShelfStateReason =
   | { readonly rule: "here"; readonly seats: readonly string[] }
@@ -76,6 +99,8 @@ export interface ShelfRecordState {
   /** Debt independent of presence; null also covers an unreadable conversation. */
   readonly owed: { readonly count: number; readonly counterpart: string } | null;
   readonly reason: ShelfStateReason;
+  /** What moved in this record, or null when the sweep could not read it. */
+  readonly activity?: RecordActivity | null;
 }
 
 export interface ShelfStateInput {

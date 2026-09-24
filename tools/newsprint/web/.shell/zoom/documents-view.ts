@@ -8,6 +8,11 @@ import { byActivity, type ShelfDocument } from "../../documents.ts";
 import type { ShelfState } from "../../shelf-state.ts";
 import type { ContentsEntry } from "../../table-of-contents.ts";
 import { renderOutline } from "./outline-view.ts";
+import { changerOf, markFor, type Mark, type SeenState } from "./record-marks.ts";
+import { rollUp, type Section } from "./sections.ts";
+import { formatObservedTime } from "../../attribution.ts";
+import { initialOf } from "../../mention-menu.ts";
+import { discKindFor } from "./topbar.ts";
 
 export interface DocumentRow {
   readonly copies?: readonly string[];
@@ -15,6 +20,21 @@ export interface DocumentRow {
   readonly title: string;
   readonly owed: boolean;
   readonly current: boolean;
+  /** Absent unless a projection was supplied, and never present for `quiet` or `unknown`. */
+  readonly mark?: "new" | "changed";
+  /** Who changed it and how many others are in that unread run -- a changed row only. */
+  readonly changer?: { readonly seat: string; readonly others: number };
+  /** The server's observation of when this record last moved, short form ("8m"). */
+  readonly when?: string;
+  /** What the row says in words, for the disc's sake and for a reader who cannot see it. */
+  readonly said?: string;
+}
+
+/** What `documentRows` needs to project marks: the ledger's answer, and who is asking. */
+export interface MarkProjection {
+  readonly seen: SeenState | null;
+  readonly reader: string;
+  readonly now?: number;
 }
 
 /**
@@ -27,15 +47,52 @@ export const documentRows = (
   docs: readonly ShelfDocument[],
   states: readonly ShelfState[],
   current: string | null,
+  marks?: MarkProjection,
 ): readonly DocumentRow[] => {
   const owed = new Set(states.filter((state) => state.waiting).map((state) => state.record));
+  const byRecord = new Map(states.map((state) => [state.record, state]));
   return byActivity(docs).map((doc) => ({
     name: doc.name,
     ...(doc.copies === undefined ? {} : { copies: doc.copies }),
     title: doc.title ?? doc.name,
     owed: owed.has(doc.name),
     current: doc.name === current,
+    // NO PROJECTION, NO MARKS -- and that is not the same as "nothing has changed". A caller
+    // without a ledger answer (the shelf's first paint, a test of the old surface) draws exactly
+    // what it drew before this feature existed.
+    ...(marks === undefined ? {} : markFields(byRecord.get(doc.name), doc, marks)),
   }));
+};
+
+/** The mark half of a row: what the projection says, dressed for one line. */
+const markFields = (
+  state: ShelfState | undefined,
+  doc: ShelfDocument,
+  marks: MarkProjection,
+): Partial<DocumentRow> => {
+  if (state === undefined) return {};
+  const mark = markFor(state, marks.seen, marks.reader);
+  if (mark === "quiet" || mark === "unknown") return {};
+  const age = formatObservedTime(doc.active, marks.now);
+  const changer = marks.seen === null ? null : changerOf(state, marks.seen, marks.reader);
+  const what = mark === "new" ? "created" : "changed";
+  const who = changer === null
+    ? (mark === "new" ? state.activity?.createdBy ?? null : null)
+    : changer.others === 0
+      ? changer.seat
+      : `${changer.seat} and ${changer.others} other${changer.others === 1 ? "" : "s"}`;
+  const said = [
+    who === null ? `This record was ${what}` : `${who} ${what} this`,
+    age?.long,
+  ].filter((part) => part !== undefined && part !== null).join(" · ");
+  return {
+    mark,
+    // A DISC SAYS WHO, SO IT REPLACES THE INK MARK RATHER THAN JOINING IT. Only a changed row can
+    // name a single writer; a new record is a ring, because "new" is about the reader, not a seat.
+    ...(mark === "changed" && changer !== null ? { changer } : {}),
+    ...(age === null ? {} : { when: age.short }),
+    said,
+  };
 };
 
 /** What the pane needs to draw the records somebody has put away, and the acts that move them. */
@@ -46,6 +103,29 @@ export interface ArchiveView {
   readonly onToggle: () => void;
 }
 
+/**
+ * The two acts a marked row offers.
+ *
+ * THEY LIVE IN A POPOVER, NOT IN THE ROW (owner, 2026-09-22, after seeing it on screen). Revealing
+ * them inline grew the row by a line and pushed every row below it down as the pointer travelled,
+ * which made a list of records move under the hand reading it. A float costs no layout at all --
+ * the same reasoning the discs popover carries (task-board row 159): a glance, not a place.
+ */
+export interface RowActs {
+  /** Open the record and walk the passages somebody else changed (slice 2). */
+  readonly onShowChanges: (name: string) => void;
+  /** Mark this record's current edits read WITHOUT opening it. Never touches replies or owed. */
+  readonly onDismiss: (name: string) => void;
+}
+
+/** How the shelf is arranged, when `shelf.zettel` says so. Absent means one flat list. */
+export interface SectionView {
+  readonly sections: readonly Section[];
+  readonly ungrouped: readonly string[];
+  readonly collapsed: ReadonlySet<string>;
+  readonly onCollapse: (name: string, collapsed: boolean) => void;
+}
+
 export const renderDocuments = (
   host: HTMLElement,
   rows: readonly DocumentRow[],
@@ -53,6 +133,8 @@ export const renderDocuments = (
   outline?: { readonly entries: readonly ContentsEntry[]; readonly onOpen: (key: string) => void },
   archive?: ArchiveView,
   onNew?: (name: string) => Promise<string | null>,
+  sections?: SectionView,
+  acts?: RowActs,
 ): void => {
   const page = host.ownerDocument;
   const seen = new Set<string>();
@@ -133,7 +215,7 @@ export const renderDocuments = (
     });
     return button;
   })()];
-  host.replaceChildren(...opener, ...rows.map((row) => {
+  const entryFor = (row: DocumentRow): HTMLElement => {
     const button = page.createElement("button");
     button.type = "button";
     button.className = "zoom-doc-row";
@@ -149,6 +231,47 @@ export const renderDocuments = (
     }
     seen.add(row.title);
     if (row.current) button.setAttribute("aria-current", "page");
+    button.dataset["record"] = row.name;
+    if (row.mark !== undefined) button.dataset["mark"] = row.mark;
+    // WHAT MOVED, IN TWO FIXED COLUMNS. The activity column carries the ring (new) or the
+    // changer's disc (changed); the waiting column below carries the obligation dot. Both keep
+    // their width whether or not they hold anything, so the marks line up down the pane instead
+    // of sliding left when a neighbour has nothing to say.
+    if (row.mark !== undefined) {
+      const activity = page.createElement("span");
+      activity.className = "zoom-doc-activity";
+      if (row.changer !== undefined) {
+        const disc = page.createElement("span");
+        disc.className = `zoom-doc-changer zoom-disc zoom-disc-${discKindFor(row.changer.seat, "")}`;
+        disc.textContent = initialOf(row.changer.seat);
+        // The disc is who, not what: the row's own sentence below says both, so this is decoration
+        // to a screen reader rather than a second, partial claim.
+        disc.setAttribute("aria-hidden", "true");
+        activity.append(disc);
+      } else {
+        const mark = page.createElement("span");
+        mark.className = `zoom-doc-mark zoom-doc-mark-${row.mark}`;
+        // A mark is a claim about somebody's work; it is never colour or shape alone.
+        mark.setAttribute("aria-label", row.mark === "new" ? "New" : "Changed");
+        activity.append(mark);
+      }
+      if (row.when !== undefined) {
+        const when = page.createElement("span");
+        when.className = "zoom-doc-when";
+        when.textContent = row.when;
+        when.setAttribute("aria-hidden", "true");
+        activity.append(when);
+      }
+      button.append(activity);
+    }
+    if (row.said !== undefined) {
+      const said = page.createElement("span");
+      said.className = "zoom-doc-said";
+      said.id = `zoom-doc-said-${row.name.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+      said.textContent = row.said;
+      button.setAttribute("aria-describedby", said.id);
+      button.append(said);
+    }
     if (row.owed) {
       const dot = page.createElement("span");
       dot.className = "zoom-doc-dot";
@@ -195,7 +318,82 @@ export const renderDocuments = (
       entry.append(nested);
     }
     return entry;
-  }));
+  };
+
+  // ONE FLAT LIST UNLESS `shelf.zettel` SAYS OTHERWISE. A shelf with no arrangement draws exactly
+  // what it drew before sections existed -- the absence of an arrangement is not an empty one.
+  if (sections === undefined) {
+    host.replaceChildren(...opener, ...rows.map(entryFor));
+  } else {
+    const byName = new Map(rows.map((row) => [row.name, row]));
+    const parts: HTMLElement[] = [];
+    for (const section of sections.sections) {
+      const members = section.records.flatMap((name) => {
+        const row = byName.get(name);
+        return row === undefined ? [] : [row];
+      });
+      if (members.length === 0) continue;
+      const shut = sections.collapsed.has(section.name);
+      const block = page.createElement("div");
+      block.className = "zoom-doc-section";
+
+      const head = page.createElement("div");
+      head.className = "zoom-doc-section-head";
+      const label = page.createElement("span");
+      label.className = "zoom-doc-section-label";
+      label.textContent = section.name;
+      // THE CARET IS NOT DRAWN AT REST -- CSS reveals it on hover and keyboard focus. It is a
+      // button at all times, so the keyboard reaches it and its state is announced.
+      const caret = page.createElement("button");
+      caret.type = "button";
+      caret.className = "zoom-doc-caret";
+      caret.setAttribute("aria-expanded", shut ? "false" : "true");
+      caret.setAttribute("aria-label", `${shut ? "Expand" : "Collapse"} ${section.name}`);
+      caret.addEventListener("click", () => sections.onCollapse(section.name, !shut));
+      head.append(label, caret);
+
+      if (shut) {
+        // A CLOSED SECTION STILL SAYS WHAT IS INSIDE IT. Hiding rows must not hide news, so the
+        // members' marks roll up onto the label -- the strongest one, and any obligation.
+        const count = page.createElement("span");
+        count.className = "zoom-doc-section-count";
+        count.textContent = String(members.length);
+        head.append(count);
+        const rolled = rollUp(
+          members.map((row): Mark => row.mark ?? "quiet"),
+          members.map((row) => row.owed),
+        );
+        if (rolled.mark === "new" || rolled.mark === "changed") {
+          const mark = page.createElement("span");
+          mark.className = `zoom-doc-mark zoom-doc-mark-${rolled.mark}`;
+          mark.setAttribute("aria-label", rolled.mark === "new" ? "New" : "Changed");
+          head.append(mark);
+        }
+        if (rolled.waiting) {
+          const dot = page.createElement("span");
+          dot.className = "zoom-doc-dot";
+          dot.setAttribute("aria-label", "waiting on you");
+          head.append(dot);
+        }
+      }
+
+      block.append(head);
+      if (!shut) for (const row of members) block.append(entryFor(row));
+      parts.push(block);
+    }
+
+    const loose = sections.ungrouped.flatMap((name) => {
+      const row = byName.get(name);
+      return row === undefined ? [] : [entryFor(row)];
+    });
+    if (loose.length > 0) {
+      const block = page.createElement("div");
+      block.className = "zoom-doc-ungrouped";
+      block.append(...loose);
+      parts.push(block);
+    }
+    host.replaceChildren(...opener, ...parts);
+  }
   focused?.focus();
   if (archive === undefined) return;
 

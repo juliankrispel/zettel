@@ -31,6 +31,9 @@ import { crumbLabelOf } from "./context.ts";
 import { createTimeLookup, dayLabelOf, shortTime } from "./times.ts";
 import { turnsOf } from "./turns.ts";
 import { displayFormOf, renderConversation, type BranchHead } from "./view.ts";
+import type { ShelfMount } from "../../shelf-contract.ts";
+import { shelfFromEntries } from "../../../record-links.ts";
+import type { Shelf } from "../../../../../zettel-cli/src/shelf-names.ts";
 
 /** Which node of the tree the page is rendered at (spec §2's levels 2 and 3). */
 type Node = { readonly kind: "thread" | "turn"; readonly handle: string };
@@ -83,6 +86,8 @@ export interface ConversationPage {
 }
 
 export interface ConversationPageOptions {
+  readonly records?: Pick<ShelfMount, "onIndex"> | null;
+  readonly openRecord?: (name: string) => void;
   readonly host: HTMLElement;
   /**
    * THE PASSAGE, WHICH IS NOT THIS PAGE'S TO OWN ANY MORE (passage-door design §4). One component
@@ -119,6 +124,7 @@ const threadOfTurn = (threads: readonly Thread[], handle: string): Thread | null
   threads.find((t) => !t.deleted && t.replies.some((r) => r.handle === handle)) ?? null;
 
 export const mountConversationPage = (opts: ConversationPageOptions): ConversationPage => {
+  let shelf: Shelf | null = null;
   const times = createTimeLookup();
   const departures = mountDepartures(opts.host);
   let node: Node | null = null;
@@ -233,6 +239,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     opts.header.render(context);
     departures.paint(tree.heads.map((turn) => turn.handle), () => {
       renderConversation(opts.host, {
+        shelf, ...(opts.openRecord ? { openRecord: opts.openRecord } : {}),
         ...staffFor(thread, doc, threads),
         turns: turnsOf(tree.heads, times.of),
         self: opts.self,
@@ -284,6 +291,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       rule: children.length === 0 ? "" : parts.join(" · "),
     };
     departures.paint([head.handle, ...children.map((turn) => turn.handle)], () => renderConversation(opts.host, {
+      shelf, ...(opts.openRecord ? { openRecord: opts.openRecord } : {}),
       ...staffFor(thread, doc, threads),
       turns,
       self: opts.self,
@@ -366,6 +374,13 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     turn.scrollIntoView({ block: "start", behavior: opts.host.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   });
 
+  // The editor and replies share one served index. An unread shelf makes no claim about names;
+  // a later reading must repaint an open conversation even when its record has not changed.
+  const stopRecords = opts.records?.onIndex(index => {
+    shelf = index.error === undefined ? shelfFromEntries(index.docs) : null;
+    paint();
+  });
+
   return {
     show: (next) => enter({ kind: "thread", handle: next }),
     showTurn: (next) => enter({ kind: "turn", handle: next }),
@@ -391,6 +406,8 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       paint();
     },
     destroy: () => {
+      stopRecords?.();
+      opts.host.onclick = null;
       departures.reset();
       node = null;
       answering = null;

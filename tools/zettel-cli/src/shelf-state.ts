@@ -37,6 +37,7 @@ export {
   shelfStateFor,
   isWaiting,
   type RecordConversation,
+  type RecordActivity,
   type UnreadableRecord,
   type ShelfStateReason,
   type ShelfRecordState,

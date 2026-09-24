@@ -13,9 +13,13 @@
 // the real thing, not a stand-in for it.
 
 import { afterEach, expect, test, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { openAttentionReadLedger, type AttentionReadLedger } from "../../attention-persistence.ts";
 import type { Editor } from "@zettel/editor";
 import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { owedSentence } from "./topbar.ts";
+import { readSeenState } from "./record-marks.ts";
 import { createAllocator, doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
@@ -271,9 +275,9 @@ const owedFixture = () => {
 };
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
-const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void }) => {
+const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean; readonly onCommit?: () => void; readonly openRecord?: (name: string) => void; readonly net?: typeof fetch }) => {
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><div id="zoom-find" hidden></div><header id="topbar"></header><div id="foot"></div><div id="composer"></div><div id="back"></div><div id="footrow"></div>`;
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", opts.net ?? vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (new URL(url).pathname === "/") return new Response(JSON.stringify([{ name: "r", path: "/r.zettel", root: "/" }]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
@@ -321,6 +325,71 @@ const composerPage = (opts: { readonly founder?: string; readonly alloc: boolean
   };
   return { page, client, thread, composerHost, mount, commit: () => commit };
 };
+
+test("the dot follows the shelf's delayed projection, excludes this record, and forgets unreadable storage", async () => {
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const names = ["r", "other", "second", "new", "read", "mine", "legacy"];
+  const ledgers = new Map<string, AttentionReadLedger>();
+  for (const record of names.filter(name => name !== "new")) {
+    const ledger = await openAttentionReadLedger({
+      indexedDB, record, reader: "julian", initialFiles: record === "read" ? ["nik.1.json"] : [],
+    });
+    await ledger.flushed();
+    ledgers.set(record, ledger);
+  }
+  let release!: () => void;
+  const shelfReady = new Promise<void>(resolve => { release = resolve; });
+  const net = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/") return new Response(JSON.stringify(names.map(name => ({ name, path: `/${name}.zettel`, root: "/" }))));
+    if (path === "/.shelf/state") {
+      await shelfReady;
+      return new Response(JSON.stringify({ states: names.map(record => ({
+        record, waiting: false, reason: { rule: "silent" },
+        activity: record === "legacy" ? null : {
+          edits: [{ file: "nik.1.json", seat: record === "mine" ? "julian" : "nik" }],
+          truncated: false, retitledBy: null, createdBy: "nik",
+        },
+      })) }));
+    }
+    return new Response(JSON.stringify({ groups: [], archived: [] }));
+  }) as typeof fetch;
+  const { page, client, thread, mount } = composerPage({ alloc: false, net });
+  mount();
+  // THIS RECORD MUST HAVE SOMETHING OF ITS OWN TO SAY, or there is no dot for the cross-record
+  // clause to ride on: since 2026-09-23 a record with nothing owed and nothing unread shows no
+  // dot at all, rather than a disabled one claiming "Caught up" beside a shelf full of marks.
+  // A mention is what makes a record wait on you (the shelf's own rule, row 94).
+  client.replyMarkdown(thread, "@julian what do you think?", "nik", T0 + 5);
+  page.opened("r", client);
+  const dot = document.querySelector<HTMLButtonElement>(".zoom-state-dot")!;
+  expect(dot.title).not.toContain("records changed");
+  // The state answer follows the usable list; no editor commit comes along to repaint the bar.
+  release();
+  await vi.waitFor(() => expect(dot.title).toBe(`${owedSentence(1)} · 2 records changed`));
+  expect(dot.getAttribute("aria-label")).toBe(dot.title);
+  // The printed label is this record's OWN state -- here, the one conversation nik left waiting on
+  // julian (owedFixture) -- and the cross-record clause rides in the sentence beside it, never in
+  // the words. Before 2026-09-23 this printed "Caught up" over that same waiting conversation,
+  // because the owed branch was unreachable whenever `unread` was a number, which it always is.
+  expect(dot.textContent).toBe("1 waiting on you→");
+
+  page.opened("read", client);
+  await vi.waitFor(() => expect(dot.title).toBe(`${owedSentence(1)} · 3 records changed`));
+  ledgers.get("other")!.markRead(["nik.1.json"]);
+  await ledgers.get("other")!.flushed();
+  page.opened("r", client);
+  await vi.waitFor(() => expect(dot.title).toBe(`${owedSentence(1)} · 1 record changed`));
+
+  vi.stubGlobal("indexedDB", undefined);
+  page.opened("r", client);
+  // NO LEDGER, NO CLAIM. With storage unreadable the clause is absent entirely -- the sentence
+  // falls back to this record's own state, which is still the waiting conversation. "0 records
+  // changed" is a statement about other people's work that nobody was able to check.
+  await vi.waitFor(() => expect(dot.title).toBe(owedSentence(1)));
+  expect(dot.getAttribute("aria-label")).toBe(owedSentence(1));
+});
 
 test("setComposerTarget before any editor mount is a no-op, not a throw", () => {
   const { page, composerHost } = setup();
@@ -561,4 +630,50 @@ test("archive notices dismiss after eight seconds, pause for interaction, and re
   await vi.advanceTimersByTimeAsync(30_000);
   expect(notice.textContent).toContain("Unavailable");
   expect(notice.hidden).toBe(false);
+});
+
+// OPENING A RECORD IS HAVING OPENED IT (owner, on screen, 2026-09-23: a record he had open, read,
+// and was looking at still wore a ring saying "nik created this", offering only Dismiss).
+//
+// The zoom shell is its own entry -- it does not go through `main.ts`, which opens the attention
+// ledger as part of opening a record -- and here the ledger was opened ONLY inside `startWalk`.
+// So `seen.opened` never gained the record, `markFor` answered "new" forever, and because a merely
+// new record offers no walk, the only way out was Dismiss. Worse: while it stayed "new", later
+// writes by other people could never read as "changed", so the whole walk was unreachable on
+// exactly the records someone else had just created and edited.
+test("opening a record records it as opened, so the shelf stops calling it new", async () => {
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const { page, client, mount } = composerPage({ alloc: false });
+  mount();
+
+  page.opened("ops-notes", client);
+
+  await vi.waitFor(async () => {
+    const seen = await readSeenState("julian", indexedDB);
+    expect(seen?.opened.has("ops-notes")).toBe(true);
+  });
+});
+
+// AND ONLY THE FIRST OPEN BASELINES. `openAttentionReadLedger` treats history already present as
+// read on its FIRST use for a record, which is what makes a first open honest -- you are looking
+// at it. A later open must not swallow what arrived since, or a glance would clear the very marks
+// the walk exists to show.
+test("a second open does not mark what arrived since as read", async () => {
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const { page, client, mount } = composerPage({ alloc: false });
+  mount();
+
+  page.opened("ops-notes", client);
+  await vi.waitFor(async () => expect((await readSeenState("julian", indexedDB))?.opened.has("ops-notes")).toBe(true));
+
+  const ledger = await openAttentionReadLedger({ indexedDB, record: "ops-notes", reader: "julian", initialFiles: ["late.1.json"] });
+  await ledger.flushed();
+  page.opened("ops-notes", client);
+
+  await vi.waitFor(async () => {
+    const seen = await readSeenState("julian", indexedDB);
+    expect(seen?.read.get("ops-notes")?.has("late.1.json") ?? false).toBe(false);
+  });
 });
