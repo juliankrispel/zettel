@@ -303,7 +303,12 @@ export const sigDigestOf = (txns: readonly TxnFile[]): string => {
 
 - [ ] **Step 4: Run and watch it pass.**
 
-- [ ] **Step 5: Prove it on a real record.** Count files vs identities on the largest record on the machine and **put both numbers in the commit message** — they are equal today (one txn per file) and will diverge when segments land, which is the point.
+- [ ] **Step 5: Prove it on a real record — RECURSING.** Count files vs identities on the largest
+  records and **put both numbers in the commit message** — equal today (one txn per file), diverging
+  when segments land, which is the point. **Use `listTxnFiles` or recurse explicitly.** A flat
+  `readdirSync(dir + "/txns")` misses every namespaced seat's nested directory and its
+  "identities equal files" check then passes trivially on the files it happens to see. The first
+  version of this probe did exactly that.
 
 - [ ] **Step 6: Commit**
 
@@ -439,10 +444,27 @@ material, because that would make it a second source of truth for who may write 
 record size. Shortening application alone delivers the win, so **no separate memo of the
 classification result is to be built.**
 
+**TWO FILES, NOT ONE — my first estimate was wrong and reading corrected it.** `loadDoc`
+(`packages/collaboration/src/doc-dir.ts`) calls `classifyRecord(txns)` on its **own first line**,
+so a split confined to `read-record.ts` changes nothing: the tail-only classification happens
+inside `loadDoc`. It is still small — **6 non-test call sites, exactly one production reader**
+(`read-record.ts:93`), the rest e2e and bench.
+
 **Files:**
+- Modify: `packages/collaboration/src/doc-dir.ts` (`loadDoc` gains an OPTIONAL pre-computed
+  classification, defaulting to `classifyRecord(txns)` so every existing caller is unchanged)
 - Modify: `tools/zettel-cli/src/read-record.ts:73` (`replayRecord`)
+- Modify: `tools/zettel-cli/test/read-record.test.ts` — **extend the structural fence**
 - Test: the existing `tools/zettel-cli/test/read-record.test.ts` is the regression suite — every
   current test of `replayRecord` gates this change for free.
+
+**The fence stays, and grows a second gate.** `read-record.test.ts` already forbids the token
+`loadDoc(` anywhere in `src/` but the one reader — which is why `links-verb.ts` names its injected
+member `docAt` rather than shadow a banned word. Copy that gate for the new parameter: the
+pre-computed classification may be passed from `read-record.ts` and nowhere else, so nobody later
+hands `loadDoc` a classification computed somewhere it cannot vouch for. A cached classification
+arriving from an unvouched caller is the "second source of truth for who may write" this whole
+ruling exists to prevent, one call site at a time.
 
 **Interfaces:**
 - Produces: `applyFrom(baseState, tail, cls, opts) => { doc, sealedAbsent }`, and `replayRecord`
@@ -460,7 +482,12 @@ classification result is to be built.**
 - [ ] **Step 4: Prove it on all six real records.** `classify ∘ apply` ≡ `replayRecord`, byte for
   byte, on Colophon Roadmap, Guru Board, meki, Rafyo board, Nik demo and Testing things. **This is
   the gate that `dfc117a3` failed.** If any record differs, stop.
-- [ ] **Step 5: Commit.** No version bump — nothing user-visible changes.
+- [ ] **Step 5: Re-measure the three phases** — parse / verify-and-classify / apply on Colophon
+  Roadmap — now that the split makes them separable through the real API rather than by a probe
+  calling `readDir`, `classifyRecord` and `loadDoc` by hand. The probe's numbers (63.2% / 74.0% /
+  82.9% apply) are in the spec; this step is the confirmation, and a material disagreement between
+  the two is itself a finding.
+- [ ] **Step 6: Commit.** No version bump — nothing user-visible changes.
 
 ### Task 4: Where a snapshot lives, and its regime
 
@@ -643,6 +670,12 @@ git commit -m "test(cli): prove every snapshot fallback, including disagreement"
 ```
 
 ---
+
+## Order
+
+Task 1 is independent and merges whenever Julian says. Then **Task 0 → Task 3½ → re-run Tasks 2
+and 3 against the signed fixtures** before anything downstream moves. Tasks 2 and 3 are already
+written and green against an unsigned fixture; that is exactly the evidence that does not count.
 
 ## Gated — do not start
 
