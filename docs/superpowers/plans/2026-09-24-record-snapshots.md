@@ -29,6 +29,8 @@
 - `seq` on a transaction is the **writer's Lamport clock**, not host arrival order. Not a safe cursor across agents.
 - **A host-assigned arrival-order sequence does exist**: `nextEventSeq` (`tools/butler/src/server.ts:724`, incremented at `:731`), consumed by `GET /events?since=<seq>&epoch=`, which already refuses with `409` and a `retainedFloor` when a cursor falls below what is retained. What does **not** exist is a *durable* one — the event log is in-memory, bounded by `eventRetentionLimit` (`:408`) and epoch-scoped. So it is a correct cursor for resuming a live stream and not a foundation for a snapshot boundary.
 - `listTxnFiles` (`tools/butler/src/server.ts:58`) sorts lexicographically, and `julian.10-12.json` sorts **before** `julian.5-7.json`.
+- **A namespaced seat NESTS its transactions**: `agent/probe` writes `txns/agent/probe.0.json`, not `txns/probe.0.json`. `listTxnFiles` and `readDir` recurse; a hand-rolled `readdirSync(dir + "/txns")` does not, and sees **zero files while reporting success**. Measured 2026-09-24 — Task 2's first identity probe globbed flat and its "identities equal files" check passed trivially on the files it could see.
+- **`zettel init` cannot create a signed record.** `init --help` says an agent-shaped `--agent` "signs the record"; the envelopes it writes are `tv: 0` with no `key` and no `sig` (row 172). Signed records are born through `custodyHandlers` (`tools/zettel-cli/src/custody.ts`), written through `txn-door.ts`, and read via `viewsOf(dir, keysRoot)` — a sealed record's `base.json` is ciphertext a plain `Client` cannot deserialize. `tools/zettel-cli/test/sync-tracer.test.ts` is the working precedent.
 - **There is no existing on-disk derived cache in this codebase.** `unsealTxnCached` / `unsealBaseCached` (`packages/collaboration/src/doc-dir.ts:160`) are an **in-memory** memo (`unsealMemo`), so they are not a precedent for `stateRoot`. The snapshot would be the first artifact of its kind, which is why its location is a contract line rather than a detail.
 
 ### Names that already exist — use them, do not re-create them
@@ -59,6 +61,40 @@
 | `tools/zettel-cli/src/snapshot.ts` (create) | Pure build/apply over bytes in hand. No IO. |
 | `tools/zettel-cli/src/snapshot-store.ts` (create) | Where a snapshot lives, and its regime. |
 | `tools/zettel-cli/src/open-record.ts` (create) | The reader: verify, choose snapshot-plus-tail or full replay, drop on failure. |
+| `tools/zettel-cli/test/signed-fixtures.ts` (create, **Task 0**) | The one place a test record is born. Exports `signedClearRecord(dir)`, `signedSealedRecord(dir)`, `unsignedRecord(dir)` — each returning `{ dir, keysRoot, seat }`. Later tasks import these; none rebuilds its own. |
+
+---
+
+### Task 0: A signed-record fixture helper
+
+**Every task after this one depends on it.** The first implementation passed nine unit tests
+against an unsigned fixture while being wrong on all six real records. That is not an acceptable
+weaker case — it is the failure mode itself. And the six real records are **proof, not tests**:
+they live on one machine, not in CI, and they change daily.
+
+**Files:** Create `tools/zettel-cli/test/signed-fixtures.ts`.
+
+**Interfaces — produces three builders, and later tasks import them rather than rolling their own:**
+- `signedClearRecord(dir): { dir, keysRoot, seat }` — signed, clear regime. Clear records carry a
+  founding salt since 143b, so this is a real regime and not a degenerate one.
+- `signedSealedRecord(dir): { dir, keysRoot, seat }` — signed, sealed. **The shape Colophon Roadmap
+  actually has**, and therefore the one that matters.
+- `unsignedRecord(dir): { dir, seat }` — what `zettel init` makes. **Kept, and labelled the
+  exception**, so a future reader cannot mistake it for the normal case again.
+
+**How, from the working precedent** (`tools/zettel-cli/test/sync-tracer.test.ts`):
+born through `custodyHandlers` (`custody.ts`), written through `txn-door.ts` — which seals and
+signs a `tv:0` body at the door — and read back with `viewsOf(dir, keysRoot)`, never a bare
+`readDir`, because a sealed record's `base.json` is ciphertext a plain `Client` cannot deserialize.
+
+- [ ] **Step 1:** Write a test asserting each builder produces what it claims — `classifyRecord`
+  reports `signed`/`clear`, `signed`/`sealed`, and not-signed respectively, and the sealed one's
+  envelopes are `tv: 2` carrying `epoch`.
+- [ ] **Step 2:** Run it; it fails (no module).
+- [ ] **Step 3:** Implement on the sync-tracer pattern.
+- [ ] **Step 4:** Run it green, then assert the negative that motivated this task: the unsigned
+  builder's envelopes have **no `sig`**, and the signed ones do.
+- [ ] **Step 5:** Commit. No version bump — test-only.
 
 ---
 
