@@ -251,13 +251,19 @@ test("legacy suggestion notes each render their own one-row group", () => {
 });
 
 
-test("an answer's suggestion group also renders on the branch page", () => {
+// A LINK TO AN ANSWER still lands on that answer -- it is a turn on the thread's one list now,
+// not the head of its own page (branches retired 2026-09-24). Its suggestion group comes with it,
+// and can still be decided from where it sits.
+test("an answer's suggestion group renders, and decides, where the answer sits", () => {
   const { host, page, conversation } = setup(false, true);
   page.showTurn(conversation!.attach!);
-  expect(host.querySelectorAll(".zoom-suggestions")).toHaveLength(1);
-  expect(host.querySelectorAll("[data-head] [data-proposal]")).toHaveLength(2);
+  const answer = host.querySelector<HTMLElement>(`.zoom-turn[data-handle="${conversation!.attach!}"]`);
+  expect(answer, "the linked answer must be on the page").not.toBeNull();
+  expect(answer!.querySelectorAll("[data-proposal]")).toHaveLength(2);
+  // No second level to land on: the retired branch page was the only thing that drew a head.
+  expect(host.querySelectorAll("[data-head]")).toHaveLength(0);
   host.querySelector<HTMLButtonElement>(".zoom-decision-accept")!.click();
-  expect(host.querySelector('[data-head] [data-status="accepted"]')).not.toBeNull();
+  expect(answer!.querySelector('[data-status="accepted"]')).not.toBeNull();
 });
 
 test("suggestion marks disappear in every aperture and return at Level 0", async () => {

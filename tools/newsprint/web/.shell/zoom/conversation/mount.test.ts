@@ -69,7 +69,7 @@ test("the served shelf updates reply mentions in the thread and branch without w
     new Response(JSON.stringify(paths.map(path => ({ name: path.slice(3, -7), path, root: "/", seat: null, active: null })))),
   ) });
   const openRecord = vi.fn();
-  const { page, host, client, a } = setup({ records: index, openRecord });
+  const { page, host, client, a } = setup({ records: index, openRecord, deepThreads: true });
   pages.push(page);
   client.replyMarkdown(a, "See [[other]].", "julian", T0 + 4);
   const root = readThreads(client.doc).find(thread => thread.handle === a)!.replies.at(-1)!.handle;
@@ -326,7 +326,7 @@ test("scrollToLast() with nothing rendered is a no-op, not a throw", () => {
  * would be empty, the head would have no children, and a page that ignored `showTurn` entirely
  * would still pass the "Level 2 hides the members" half.
  */
-const branchedSetup = () => {
+const branchedSetup = (deepThreads = true) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const client = new Client("julian", base);
   const thread = client.comment(1, 8, "julian", T0).handle;
@@ -347,6 +347,9 @@ const branchedSetup = () => {
     host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
     open: (turn) => opened.push(turn),
     answered: () => {},
+    // THE SECOND LEVEL, ASKED FOR EXPLICITLY. `DEEP_THREADS` is off (2026-09-24), so these tests
+    // opt in -- they are what keeps Level 3 a specified feature rather than a remembered one.
+    deepThreads,
   });
   pages.push(page);
   return { base, client, page, host, headerHost, thread, root, opened };
@@ -445,7 +448,8 @@ const replyButton = (host: HTMLElement, index = 0): HTMLButtonElement =>
  * two apart.
  */
 test("Reply points the composer at that turn, and a peer's commit does not take it back", () => {
-  const { page, host, a, client, answers } = setup();
+  // Branches are a LEVEL here: DEEP_THREADS is off by default (2026-09-24), so this asks for it.
+  const { page, host, a, client, answers } = setup({ deepThreads: true });
   pages.push(page);
   page.show(a);
   expect(page.composerTarget()).toEqual({ thread: a, replyTo: null, answering: null });
@@ -466,7 +470,8 @@ test("Reply points the composer at that turn, and a peer's commit does not take 
 // A SENT REPLY FINISHES THE ACT. `../main.ts` calls this from `onReplySent`; without it every later
 // message would be filed into a branch the reader chose once.
 test("clearAnswering puts the composer back on the level's own default", () => {
-  const { page, host, a } = setup();
+  // Branches are a LEVEL here: DEEP_THREADS is off by default (2026-09-24), so this asks for it.
+  const { page, host, a } = setup({ deepThreads: true });
   pages.push(page);
   page.show(a);
   replyButton(host).click();
@@ -479,7 +484,8 @@ test("clearAnswering puts the composer back on the level's own default", () => {
 // ...AND SO DOES LEAVING. A choice carried across a zoom would point the composer at a turn that
 // may not be on the page at all.
 test("opening another conversation does not carry the answered turn with it", () => {
-  const { page, host, a, b } = setup();
+  // Branches are a LEVEL here: DEEP_THREADS is off by default (2026-09-24), so this asks for it.
+  const { page, host, a, b } = setup({ deepThreads: true });
   pages.push(page);
   page.show(a);
   replyButton(host).click();
@@ -497,7 +503,8 @@ test("opening another conversation does not carry the answered turn with it", ()
  * on the next paint rather than at retraction time, because a retraction is a peer's commit.
  */
 test("a turn retracted underneath the reader drops the composer back to the thread", () => {
-  const { page, host, a, client } = setup();
+  // Branches are a LEVEL here: DEEP_THREADS is off by default (2026-09-24), so this asks for it.
+  const { page, host, a, client } = setup({ deepThreads: true });
   pages.push(page);
   page.show(a);
   const turn = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!;
@@ -562,7 +569,8 @@ test.each(["thread", "head", "child"])("retracting an open %s holds its original
 });
 
 test("restoring a retracted parent moves its surfaced child back behind the door, keeping the original for departure", async () => {
-  const { client, page, host, a } = setup();
+  // Branches are a LEVEL here: DEEP_THREADS is off by default (2026-09-24), so this asks for it.
+  const { client, page, host, a } = setup({ deepThreads: true });
   pages.push(page);
   document.body.append(host);
   const root = readThreads(client.doc).find((t) => t.handle === a)!.replies[0]!.handle;
@@ -635,7 +643,7 @@ test("working claims land at the main-list or branch end, name the closed branch
   const host = document.body.appendChild(document.createElement("div"));
   const { header } = mountHeader();
   const page = mountConversationPage({ host, header, doc: () => client.doc, files: () => client.files(),
-    self: "julian", open: () => {}, answered: () => {}, working: () => claims });
+    self: "julian", open: () => {}, answered: () => {}, working: () => claims, deepThreads: true });
   pages.push(page);
   page.show(a);
   const original = host.querySelector(".zoom-turn");
@@ -758,4 +766,37 @@ test("a connected agent is here now; replies and repeat mentions use one honest 
   page.refresh();
   expect(status()?.textContent).toContain("Last answered");
   expect(status()?.textContent).not.toContain("Hasn't answered");
+});
+
+// THE DEFAULT THE READER ACTUALLY GETS. Everything above that opens a branch asks for
+// `deepThreads: true`; these do not, so they read the page as shipped (DEEP_THREADS off).
+test("flat: every turn is on the thread's one list, with no door and no per-turn Reply", () => {
+  const { page, host, thread } = branchedSetup(false);
+  page.show(thread);
+  expect(host.textContent).toContain("the opening question");
+  expect(host.textContent).toContain("another top-level point");
+  // The branch member is HERE now, not one level down.
+  expect(host.textContent, "a branch member belongs on the one list").toContain("the branch answer");
+  expect(host.querySelectorAll(".zoom-turn-replies"), "no door: nothing is behind one").toHaveLength(0);
+  expect(host.querySelectorAll(".zoom-turn-reply"), "no per-turn Reply: one composer per thread").toHaveLength(0);
+});
+
+test("flat: a turn answering another says so in words", () => {
+  const { page, host, thread } = branchedSetup(false);
+  page.show(thread);
+  const labels = [...host.querySelectorAll(".zoom-turn-reference")].map((n) => n.textContent ?? "");
+  expect(labels.length, "the answering turn must carry a reference label").toBeGreaterThan(0);
+  expect(labels.some((l) => l.includes("the opening question")), labels.join(" | ")).toBe(true);
+});
+
+test("flat: an old link to a branch member opens the thread with that turn in view", () => {
+  const { page, host, root, client, thread } = branchedSetup(false);
+  const member = readThreads(client.doc).find((t) => t.handle === thread)!
+    .replies.find((r) => r.text.includes("the branch answer"))!.handle;
+  expect(member, "fixture must have a branch member to link to").not.toBe(root);
+  page.showTurn(member);
+  // The whole thread paints -- not a page whose head is the branch root.
+  expect(host.textContent).toContain("another top-level point");
+  expect(host.querySelectorAll("[data-head]"), "no branch head: that level is off").toHaveLength(0);
+  expect(host.querySelector(`.zoom-turn[data-handle="${member}"]`), "the linked turn is on the page").not.toBeNull();
 });

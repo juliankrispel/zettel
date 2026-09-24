@@ -23,17 +23,17 @@ const fixture = () => {
   const second = post("Second fix needs a decision.", first);
   return { me, peer, thread, first, second, post };
 };
-const mount = (f: ReturnType<typeof fixture>, record = "r") => {
+const mount = (f: ReturnType<typeof fixture>, record = "r", deep = false) => {
   document.body.innerHTML = '<main id="zoom-conversation"><div id="zoom-passage"></div><div id="zoom-convo-body"></div></main>';
   const trigger = document.body.appendChild(document.createElement("button"));
   const opened: ReviewReply[] = [];
   const paint = (rows: readonly ReviewReply[]) => {
     document.getElementById("zoom-convo-body")!.innerHTML = rows.map(r => `<article class="zoom-turn" data-handle="${r.handle}"><div class="zoom-turn-actions"></div></article>`).join("");
   };
-  const q = mountReviewQueue({ trigger, seat: "julian", open: r => {
+  const q = mountReviewQueue({ trigger, seat: "julian", deepThreads: deep, open: r => {
     opened.push(r);
     const target = { thread: r.thread, replyTo: r.level.kind === "turn" ? r.level.handle : null, answering: null };
-    paint(reviewReplies(f.me.doc, "julian").filter(i => i.level.kind === r.level.kind && i.level.kind !== "document" && "handle" in i.level && "handle" in r.level && i.level.handle === r.level.handle));
+    paint(reviewReplies(f.me.doc, "julian", deep).filter(i => i.level.kind === r.level.kind && i.level.kind !== "document" && "handle" in i.level && "handle" in r.level && i.level.handle === r.level.handle));
     q.setView(target);
   }, changed: vi.fn() });
   mounted.push(q); q.update(f.me.doc, record);
@@ -137,7 +137,7 @@ test("a focused turn takes Enter and Space for the same act, and is reachable by
   expect(q.count()).toBe(before - 2);
 });
 test("successful reply acknowledges only its level from the pre-send snapshot; other branches and later arrivals stay unread", () => {
-  const f = fixture(); const { q, update } = mount(f);
+  const f = fixture(); const { q, update } = mount(f, "r", true);
   const before = f.me.doc;
   f.me.replyMarkdown(f.thread, "Thanks", "test"); update();
   f.post("Arriving after the send"); update();
@@ -183,7 +183,9 @@ test("unavailable storage keeps markers for the session; cross-tab reads remain 
   expect(q.count()).toBe(1);
 });
 test("derives the parent level of a branch response", () => {
-  const f = fixture(); const rows = reviewReplies(f.me.doc, "julian");
+  // BRANCH LEVELS, ASKED FOR. DEEP_THREADS is off (2026-09-24), so a reply's level is its
+  // conversation unless the second level is requested -- this test is about that derivation.
+  const f = fixture(); const rows = reviewReplies(f.me.doc, "julian", true);
   expect(rows.map(r => r.handle)).toEqual([f.first, f.second]);
   expect(rows[1]!.level).toEqual({ kind: "turn", handle: f.first });
   expect(reviewReplies(f.me.doc, "stranger")).toEqual([]);
@@ -209,14 +211,14 @@ test("four replies across three conversations retain record order and leave no r
   expect(document.querySelector(".zoom-review-read")).toBeNull();
 });
 
-const arrivalScene = () => {
+const arrivalScene = (deep = false) => {
   const positions = new Map<string, number>(), heights = new Map<string, number>();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
     return new DOMRect(0, this.matches(".zoom-turn") ? positions.get(this.dataset["handle"]!) ?? 1200 : 0, 600, this.matches(".zoom-turn") ? heights.get(this.dataset["handle"]!) ?? 100 : 0);
   });
-  const f = fixture(), scene = mount(f);
+  const f = fixture(), scene = mount(f, "r", deep);
   scene.q.setView({ thread: f.thread, replyTo: null, answering: null });
-  const render = async () => { scene.paint(reviewReplies(f.me.doc, "julian")); await Promise.resolve(); };
+  const render = async () => { scene.paint(reviewReplies(f.me.doc, "julian", deep)); await Promise.resolve(); };
   return { f, ...scene, positions, heights, render };
 };
 test("below-fold arrivals get one local door; visiting or reaching them does not mark them read", async () => {
@@ -237,7 +239,8 @@ test("below-fold arrivals get one local door; visiting or reaching them does not
   expect(nav().hidden).toBe(true); expect(q.count()).toBe(4);
 });
 test("in-view replies, own replies and another branch do not advertise below-fold news", async () => {
-  const { f, q, update, render, positions } = arrivalScene();
+  // "another branch" is only a thing when branches are a level: DEEP_THREADS is off by default.
+  const { f, q, update, render, positions } = arrivalScene(true);
   const visible = f.post("Already in sight"); positions.set(visible, 200); update(); await render();
   f.me.replyMarkdown(f.thread, "My answer", "test"); update(); await render();
   f.post("Elsewhere", f.first); update(); await render();
