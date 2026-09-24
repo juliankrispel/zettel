@@ -186,7 +186,60 @@ test("keypress repaint attribution cache rebuilds only when the ledger grows", (
   files.push({ json: txnToJson(envelopeOf(tx({ origin: "noop", agent: "carol" }), "0", "test", { seq: 3, time: 3_000 })) });
 
   cache(files);
-  expect(builds).toBe(2);
+  // ONE cold build, then an APPEND -- not a second whole-history rebuild. This assertion used to
+  // read `toBe(2)`, encoding the rebuild-per-keystroke behaviour as correct; it was the thing that
+  // made typing cost O(entire history) per character. See createAttributionIndexCache.
+  expect(builds).toBe(1);
+});
+
+test("an appended transaction parses ONLY the new file, not the whole log", () => {
+  const base = doc(marker(pid("base", 0), "paragraph"));
+  const mk = (agent: string, seq: number) =>
+    txnToJson(envelopeOf(tx({ origin: "insert", agent }, spliceAt(base, 1, 0, [text(pid(agent, 0), "a")])), "0", "test", { seq, time: seq * 1_000 }));
+  // `json` is a GETTER, so every parse of a file is counted -- the cost is measured, not inferred.
+  let reads = 0;
+  const file = (agent: string, seq: number) => { const j = mk(agent, seq); return { get json() { reads++; return j; } }; };
+  const files = [file("alice", 1), file("bob", 2), file("carol", 3)];
+  const cache = createAttributionIndexCache();
+
+  cache(files);
+  const afterCold = reads;
+  // Cold: every file parsed once, plus one read to remember the prefix boundary.
+  expect(afterCold).toBe(4);
+
+  files.push(file("dave", 4));
+  cache(files);
+  // THE HEADLINE: an appended transaction costs TWO reads -- ONE of them a parse of the new file,
+  // the other re-reading the new boundary. Four files in, the whole-log rebuild would read four
+  // and parse four; on the real board it parsed two thousand, every keystroke.
+  expect(reads - afterCold).toBe(2);
+});
+
+test("the incremental index is identical to a whole-history rebuild", () => {
+  const base = doc(marker(pid("base", 0), "paragraph"));
+  const mk = (agent: string, seq: number, range = "0") =>
+    ({ json: txnToJson(envelopeOf(tx({ origin: "insert", agent }, spliceAt(base, 1, 0, [text(pid(agent, 0), "a")])), range, "test", { seq, time: seq * 1_000 })) });
+  const files = [mk("alice", 1), mk("bob", 2), mk("alice", 3, "1-4"), mk("carol", 4)];
+  const cache = createAttributionIndexCache();
+  // grown one file at a time, the way a keystroke grows it
+  let incremental = cache(files.slice(0, 1));
+  for (let n = 2; n <= files.length; n++) incremental = cache(files.slice(0, n));
+  const whole = buildAttributionIndex(claimsFromFiles(files));
+  expect([...incremental.byId.entries()].sort()).toEqual([...whole.byId.entries()].sort());
+  expect(incremental.newestRecordTime).toBe(whole.newestRecordTime);
+});
+
+test("a changed prefix (a different record) rebuilds rather than folding onto the wrong index", () => {
+  const base = doc(marker(pid("base", 0), "paragraph"));
+  const mk = (agent: string, seq: number) =>
+    ({ json: txnToJson(envelopeOf(tx({ origin: "insert", agent }, spliceAt(base, 1, 0, [text(pid(agent, 0), "a")])), "0", "test", { seq, time: seq * 1_000 })) });
+  const cache = createAttributionIndexCache();
+  const first = cache([mk("alice", 1), mk("bob", 2)]);
+  expect(first.byId.has("alice:0")).toBe(true);
+  // a DIFFERENT record that happens to be longer: nothing of the old one may survive
+  const other = cache([mk("dave", 5), mk("erin", 6), mk("frank", 7)]);
+  expect(other.byId.has("alice:0")).toBe(false);
+  expect(other.byId.has("dave:0")).toBe(true);
 });
 
 test("keypress repaint attribution paint is deferred and coalesced", () => {

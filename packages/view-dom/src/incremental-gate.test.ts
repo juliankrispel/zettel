@@ -133,6 +133,63 @@ test("Gate 1b -- checked task reconcile consumes projected checked state, not re
   }
 });
 
+// A NESTED list-item is the case Gate 1b cannot see. decorateQuestion's cheap exit is
+// `b.children.length === 0`, so a corpus of LEAF list-items (Gate 1b's) can never reach the
+// expensive branch -- the gate passed while every PARENT list-item in a real document paid a
+// record-wide offsetOf + attributesAt on every repaint, question or not. Found 2026-09-24 from
+// "typing has got slow, especially in deeply nested list items": 400 nested parents cost 400
+// attributesAt calls and ~16ms PER KEYSTROKE, all of it for blocks that are not questions.
+//
+// The corpus here is deliberately NESTED and question-FREE: the invariant is that a document
+// with no question anywhere costs nothing to check, however deep its lists go.
+const NESTED_GROUPS = 20;
+const nestedListDoc = (): Doc => {
+  const listId = pid("nest", 0);
+  const runs: Run[] = [marker(listId, "list")];
+  let at = 1;
+  for (let i = 0; i < NESTED_GROUPS; i++) {
+    const itemId = pid("nest", at);
+    runs.push(marker(itemId, "list-item", {}, listId)); at++;
+    runs.push(text(pid("nest", at), TASK_TEXT)); at += TASK_TEXT.length;
+    const subId = pid("nest", at);
+    runs.push(marker(subId, "list", {}, itemId)); at++;                 // sub-list under the item
+    runs.push(marker(pid("nest", at), "list-item", {}, subId)); at++;   // the nested option-shaped child
+    runs.push(text(pid("nest", at), TASK_TEXT)); at += TASK_TEXT.length;
+  }
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  for (let i = 0; i < NESTED_GROUPS; i++) {
+    d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", i), i % 2 === 0));
+  }
+  return d;
+};
+
+test("Gate 1c -- a NESTED, question-free list costs zero attributesAt on reconcile", () => {
+  const attrsAt = vi.spyOn(model, "attributesAt");
+  try {
+    const doc1 = nestedListDoc();
+    const p = projector();
+    const tree1 = p.project(doc1);
+    const root = document.createElement("div");
+    const gen1 = reconcile(root, tree1, undefined, doc1);
+
+    const doc2 = applyOp(doc1, spliceAt(doc1, 3, 1, undefined, undefined, undefined, pid("del-nested", 0)));
+    const tree2 = p.project(doc2);
+    attrsAt.mockClear();
+
+    reconcile(root, tree2, gen1.nodeMap, doc2);
+
+    // NON-VACUITY: the corpus really does contain parent list-items, which is the only shape
+    // that can reach the expensive branch. Without this, a fixture that accidentally projected
+    // no children would make the gate pass by having nothing to test.
+    const parents = rootBlocks(tree2)[0]!.children.filter((c) => c.children.length > 0);
+    expect(parents.length).toBe(NESTED_GROUPS);
+
+    expect(attrsAt).not.toHaveBeenCalled();
+  } finally {
+    attrsAt.mockRestore();
+  }
+});
+
 test("Gate 2 -- arrayStore non-vacuity twin: the SAME edit touches ALL 40 blocks, and both backends project identical text", () => {
   const EDIT_BLOCK = 20;
   const editOffset = EDIT_BLOCK * LEAF + 30;

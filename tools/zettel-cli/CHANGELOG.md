@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.174.1 — 2026-09-24
+
+- Typing in a large record is no longer slower the longer that record has been going. Each
+  keystroke re-read the whole transaction log to work out who wrote what; it now reads only what
+  was just written. On a board with two thousand transactions a keystroke spent 459ms, 77% of it
+  here.
+
 ## 0.174.0 — 2026-09-24
 
 - A document now always writes down the same way, so two copies of the same record no longer report
