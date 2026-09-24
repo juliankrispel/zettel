@@ -145,6 +145,36 @@ export const rangeToken = (from: number, to: number): string => (from === to ? `
 export const rangeStart = (range: string): number => Number(range.split("-")[0]);
 export const rangeEnd = (range: string): number => { const p = range.split("-"); return Number(p[p.length - 1]); };
 
+/** One write, as a range of counters its seat spent: the shape a diff reading is scoped by. */
+export interface WriteRangeName {
+  readonly agent: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * Read a transaction FILENAME as the write it names — `julian.695-705.json`, with or without the
+ * suffix. `null` when the name is not a write's.
+ *
+ * More than one surface needs this: `read --changes`, the MCP door beside it, and the browser's
+ * change walk, which turns the files it has not read into the change set it asks the reading for.
+ * They must agree, or "what did these writes do" means something different in each.
+ *
+ * The seat/range split is the LAST dot: a seat is namespaced (`cc/perf`), and only the range token
+ * is guaranteed dot-free. A backwards range is NOT a write — `rangeEnd` would answer for it, and a
+ * membership test built on the answer would contain nothing at all, silently.
+ */
+export const writeRangeOfName = (name: string): WriteRangeName | null => {
+  const bare = name.endsWith(".json") ? name.slice(0, -".json".length) : name;
+  const dot = bare.lastIndexOf(".");
+  if (dot <= 0 || dot === bare.length - 1) return null;
+  const agent = bare.slice(0, dot), range = bare.slice(dot + 1);
+  if (!/^\d+(-\d+)?$/.test(range)) return null;
+  const from = rangeStart(range), to = rangeEnd(range);
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to < from) return null;
+  return { agent, from, to };
+};
+
 export const txnToJson = (env: Omit<TxnEnvelope, "tv">): string =>
   canonicalJson({ tv: FORMAT_TV, agent: env.agent, range: env.range, seq: env.seq, meta: env.meta, ops: env.ops.map(opToPlain) });
 

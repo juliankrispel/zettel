@@ -138,6 +138,107 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   flex-shrink: 0;
 }
 
+/* ---- what moved, in two fixed columns (change awareness, slice 1) --------------------------
+   The columns keep their width whether or not they hold anything, so a mark never slides left
+   when its neighbour is quiet. The activity column carries the ring or the changer's disc; the
+   owed dot above keeps its own. */
+.zoom-doc-activity {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  min-width: 16px;
+  justify-content: flex-end;
+}
+/* A ring is "you have never opened this"; a filled ink dot is "somebody changed it and this row
+   cannot name them" (a collapsed section, or a writer the shelf has no seat for). Neither is
+   --obligation: that hue means one thing only, and this is not it. */
+.zoom-doc-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+.zoom-doc-mark-new { border: 1.5px solid var(--ink); }
+.zoom-doc-mark-changed { background: var(--ink); }
+.zoom-doc-changer {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+  line-height: 16px;
+  flex-shrink: 0;
+}
+.zoom-doc-when {
+  color: var(--ink-muted);
+  font: 11px/1 var(--font-talk);
+  font-variant-numeric: oldstyle-nums;
+  flex-shrink: 0;
+}
+/* THE SENTENCE IS ALWAYS THERE FOR A SCREEN READER, and shows to the eye on hover or keyboard
+   focus -- ON ITS OWN LINE, never beside the title. Sharing the line squeezed the title to zero
+   (it ellipsises at min-width: 0), so a hovered row read "Show changes → Dismiss alex changed
+   this · just no…" with no way to tell WHICH record was being offered. Seen on screen, 2026-09-22. */
+
+.zoom-doc-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* IT NEVER BECOMES VISIBLE IN THE ROW. The eye's version is the float below; this is the
+   description a screen reader reads with the row, always present, costing no layout. */
+
+/* ---- sections (change awareness, slice 1) --------------------------------------------------
+   A section is a quiet label, not a row: small caps in muted ink, with the caret hidden until
+   the pointer or the keyboard arrives. A closed one carries its members' count and marks. */
+.zoom-doc-section + .zoom-doc-section { margin-top: 10px; }
+.zoom-doc-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 0 2px;
+}
+.zoom-doc-section-label {
+  font: 500 10.5px/16px var(--font-talk);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.zoom-doc-section-count {
+  font: 11px/16px var(--font-talk);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ink-muted);
+  margin-right: auto;
+}
+.zoom-doc-section-head .zoom-doc-mark,
+.zoom-doc-section-head .zoom-doc-dot { margin-left: auto; }
+.zoom-doc-section-head .zoom-doc-mark + .zoom-doc-dot { margin-left: 5px; }
+.zoom-doc-caret {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: 10px/1 var(--font-talk);
+  cursor: pointer;
+  opacity: 0;
+}
+.zoom-doc-caret::before { content: "\2304"; }
+.zoom-doc-section-head:hover .zoom-doc-caret,
+.zoom-doc-caret:focus-visible { opacity: 1; }
+.zoom-doc-caret[aria-expanded="false"]::before { content: "\203A"; }
+/* The ungrouped records sit below one hairline: they belong to no section, and saying so with a
+   rule costs less than inventing a heading for them ("Unfiled" is a name nobody chose). */
+.zoom-doc-ungrouped {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
 .zoom-sidebar-foot {
   display: flex;
   align-items: center;
@@ -162,15 +263,6 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.zoom-staff {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--ink-soft);
-  text-decoration: none;
-}
-
-.zoom-staff:hover { text-decoration: underline; }
 
 /* ---- Sidebar slide and nested outline — owner ruling 2026-09-10 ---- */
 /* Keep the fixed panel painted during departure; hidden still drives mount's frame offset.
@@ -1959,6 +2051,11 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 
 /* ---- Reading polish: library rows (owner, 2026-09-11) ---- */
 .zoom-doc-title {
+  /* THE TITLE TAKES THE ROW AND THE MARKS TAKE THE EDGE. Without `flex: 1` the marks hugged the
+     end of each title, so a ring, a disc and a dot landed at three different x-positions down the
+     list and read as debris rather than a column. Found on screen, 2026-09-22: the unit tests
+     asserted the marks EXIST, which they did, in the wrong place. */
+  flex: 1 1 auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -2495,6 +2592,303 @@ html[data-host="desktop"] .zoom-sidebar-search { margin-right: 14px; }
   background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
 }
 .zoom-review-navigation[hidden] { display: none; }
+
+/* ---- the change stepper (change awareness, slice 2) ------------------------------------------
+   THE SAME SLOT, THE SAME DRESS as the reply review's line: one floating line is all the shell
+   permits, and only one review owns it at a time (`yieldSlot`). Anything that looked different
+   here would read as a second kind of thing. */
+.zoom-change-navigation {
+  --change-gutter: 16px;
+  position: fixed; top: 65px; left: 50%; transform: translateX(-50%); z-index: 24;
+  display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 32px);
+  padding: 4px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-pill);
+  background: var(--paper-raised); color: var(--ink-soft); font: 13px/20px var(--font-talk);
+}
+.zoom-change-navigation button {
+  border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0;
+}
+/* ANCHORED TO THE PASSAGE while walking (owner, 2026-09-22). It keeps the same dress; only its
+   place changes, and only for as long as the walk lasts. */
+/* In the margin the card reads as a note beside the text, so it keeps the stroke on its LEFT and
+   lets the sentence run to the reading column. */
+/* THE BUBBLE'S PARTS. Who: context, small and muted. What it said: the content, in the document's
+   own face. The acts: controls, under a hairline that belongs to the quote. */
+.zoom-change-navigation.is-anchored .zoom-change-label {
+  font: var(--size-meta)/16px var(--font-talk);
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+}
+.zoom-change-navigation.is-anchored .zoom-change-controls { gap: 16px; padding: 0 0 10px; }
+.zoom-change-navigation.is-anchored .zoom-change-controls.has-quote {
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.zoom-change-navigation.is-anchored .zoom-change-next { color: var(--action); }
+.zoom-change-navigation.is-anchored .zoom-change-close { color: var(--ink-muted); }
+.zoom-change-navigation.is-anchored .zoom-change-diff {
+  font: 15px/150% var(--font-document);
+  color: var(--ink);
+  margin: 9px 0 0;
+  max-height: min(34vh, 300px);
+  overflow-y: auto;
+}
+.zoom-change-navigation.is-anchored .zoom-change-diff del {
+  color: var(--ink-muted);
+  text-decoration-color: var(--ink-muted);
+}
+/* The tail, level with the passage's tick. GEOMETRY READ OFF THE COMPONENT (Colophon quiet,
+   "Change bubble"), where the owner set it by hand: anchored at the bubble's right EDGE, 14px
+   down, turned about its top-left corner so the point juts ~8.5px past the edge. Taking these by
+   eye is how a drawing and a build quietly diverge. */
+.zoom-change-tail { display: none; }
+.zoom-change-navigation.is-margin .zoom-change-tail {
+  display: block;
+  position: absolute;
+  left: 100%;
+  top: 14px;
+  width: 12px;
+  height: 12px;
+  background: var(--paper-raised);
+  transform: rotate(45deg);
+  transform-origin: 0 0;
+}
+.zoom-change-navigation.is-anchored {
+  left: auto;
+  transform: none;
+  box-sizing: border-box;
+  max-width: 340px;
+  /* A BUBBLE: paper raised off paper, one square corner where the tail leaves, and no outline --
+     this app distinguishes surfaces by paper and rule, never by a box. */
+  border: 0;
+  border-radius: 12px 12px 4px 12px;
+  background: var(--paper-raised);
+  box-shadow: 0 1px 2px rgb(26 23 18 / 10%);
+  padding: 12px 16px 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  border-radius: var(--radius-sheet);
+  max-width: min(640px, calc(100vw - 48px));
+  /* THE BUBBLE MUST NOT SCROLL: a scroll box clips what sticks out of it, and what sticks out is
+     the tail -- which is why the triangle was missing entirely. The QUOTE carries the cap instead
+     (below), so a long previous wording is bounded without taking the tail with it. */
+}
+.zoom-change-controls { display: flex; align-items: center; gap: 4px; }
+/* The place in the walk sits at the far end of the navigation row, so the bubble reads as two
+   statements: who changed this and when, then how to move and how far there is to go. */
+.zoom-change-place { margin-left: auto; color: var(--ink-muted); font-size: 12px; }
+
+/* TWO GESTURES, NOT TWO SENTENCES (owner, 2026-09-24). A glyph needs a target to sit in, or it is
+   a character the pointer has to hunt for: these are square, centred, and as tall as the row they
+   share with the label. The words are the accessible name and the hover title, so nothing is lost
+   to a reader who cannot see a glyph or is unsure what one means. */
+.zoom-change-back,
+.zoom-change-next,
+.zoom-change-accept,
+.zoom-change-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  font-size: 15px;
+  line-height: 1;
+}
+.zoom-change-back:hover,
+.zoom-change-next:hover,
+.zoom-change-accept:hover,
+.zoom-change-close:hover { background: var(--hairline); }
+/* A CONTROL THAT GOES NOWHERE SAYS SO, and stops taking the pointer: at the ends of the walk the
+   arrow that has nothing to reach stands back rather than disappearing, so the row does not
+   reflow under the reader's hand as they step. */
+.zoom-change-back:disabled,
+.zoom-change-next:disabled { opacity: 0.3; cursor: default; }
+/* ACCEPTING IS THE CONSEQUENTIAL ONE -- it writes -- so it carries the action colour the walk's
+   own Next used to, and leaving does not. */
+.zoom-change-accept { color: var(--action); }
+/* The previous wording, in the review's own surface -- never woven into the document, which stays
+   the record's own text (the 2026-09-11 ruling on suggestions). `del` and `ins` are the suggestion
+   decisions' marks, so a reader meets one vocabulary for "these words changed". */
+/* ONE STROKE, NOT TWO. The card's left edge is already a rule; a second one inside it was two
+   marks for one passage. */
+.zoom-change-diff {
+  margin: 0;
+  padding: 0;
+  color: var(--ink-soft);
+  font: var(--size-ui)/1.5 var(--font-talk);
+}
+.zoom-change-diff del { text-decoration-color: var(--ink-muted); }
+.zoom-change-was {
+  margin-right: 6px;
+  color: var(--ink-muted);
+  font: var(--size-meta)/1 var(--font-talk);
+  font-style: italic;
+}
+.zoom-change-navigation button:hover { color: var(--ink); }
+/* NO MARK ON THE PASSAGE (owner, 2026-09-23). It went from a full-height rule, to a tick beside
+   the first line, to nothing: the bubble's triangle already points at the passage, and a second
+   mark in the text was two marks saying one thing. The class stays on the element -- the walk
+   uses it to find and scroll to the passage, and the tests assert it -- it simply paints nothing. */
+.zoom-change-here { position: relative; }
+
+/* ONE PASSAGE IN HAND, THE REST OF THE RECORD A STEP BACK. The text is never re-coloured -- it is
+   the record's own ink at its own weight; what changes is how much of it is present. The passage
+   the walk is on keeps full presence, so the eye lands there without anything being drawn on it. */
+/* HOW FAR THE REST OF A RECORD STANDS BACK while one passage is walked. On paper, text at 0.4 is
+   still legible grey; on a dark ground the same number collapses light text into the background
+   and takes the page with it (owner, on screen, 2026-09-24), so the dark value is lighter -- the
+   distance it has to travel is shorter.
+
+   DECLARED HERE, NOT IN tokens.css: that file is the exact contract with Paper, and its own note
+   says adding an entry to it IS a spec change. This is one surface's depth of field, not a token
+   the design system hands down. */
+:root { --walk-dim: 0.4; }
+:root[data-color-scheme="dark"] { --walk-dim: 0.62; }
+#editor.zoom-walking [data-z] {
+  opacity: var(--walk-dim);
+  /* The shell's own travel duration: this file may not mint a time of its own (motion.test.ts). */
+  transition: opacity var(--travel) ease;
+}
+#editor.zoom-walking [data-z].zoom-change-here { opacity: 1; }
+/* AND ITS CONTAINER, because OPACITY IS NOT INHERITED -- it composites. A list item the walk is
+   standing on is set to 1 and still cannot be brighter than the list around it, so a passage in
+   the foreground read at exactly the weight of the dimmed page behind it (owner, on screen,
+   2026-09-24). The block that HOLDS the walked passage keeps full presence; its other children are
+   dimmed on their own account by the rule above. */
+#editor.zoom-walking [data-z]:has(.zoom-change-here) { opacity: 1; }
+/* AND ITS CHILDREN. A walked passage can be a CONTAINER -- a list, whose items are blocks of their
+   own -- and the rule above dimmed every one of them, so the passage the walk was standing on was
+   the only thing on screen that could not be read (owner, on screen, 2026-09-24). Nothing inside
+   the subject is dimmed; everything outside it is. */
+#editor.zoom-walking .zoom-change-here [data-z] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  #editor.zoom-walking [data-z] { transition: none; }
+}
+
+/* WHAT CHANGED, IN THE RECORD ITSELF (owner's ruling, 2026-09-23: "we wanted to show the diff in
+   the record rather than in the bubble"). While a walk is up, `#editor` is a read-only rendering
+   of the diff reading, so these two tags exist only there -- the live editor's DOM has neither.
+
+   The removed words are struck and stand back; the added words are underlined and stand at the
+   record's own weight, because they are what the passage says NOW. Neither is re-coloured: the
+   author discs and the bubble's kicker carry who, and colouring the prose as well would say one
+   thing twice while making the sentence harder to read than either version of it.
+
+   SCOPED TO THE WALK, AND NOT TO SUGGESTIONS. `.zsuggest` above paints a PROPOSED edit in this
+   same pair of tags, and a bare `#editor del` would restyle those too -- CriticMarkup is proposed,
+   wdiff is happened, and the two must not come to look alike. */
+#editor.zoom-walking del:not(.zsuggest) {
+  text-decoration-line: line-through;
+  text-decoration-color: var(--ink-muted);
+  color: var(--ink-muted);
+}
+#editor.zoom-walking ins:not(.zsuggest) {
+  text-decoration-line: underline;
+  text-decoration-color: var(--ink-muted);
+  text-underline-offset: 3px;
+}
+/* AIR BETWEEN THE TWO VERSIONS. A replacement renders as the old words then the new ones, and
+   with nothing between them they read as one run: "Ops notesnotes — relay" (owner, on screen,
+   2026-09-23). The gap is MARGIN, never a space in the text: the words are what the record holds,
+   and a rendering may not add to them -- reading the passage without its <del> has to give back
+   the sentence exactly as it stands. */
+#editor.zoom-walking del:not(.zsuggest) + ins:not(.zsuggest) { margin-inline-start: 0.28em; }
+
+/* A PASSAGE THAT IS GONE (owner's ruling, 2026-09-24). A block somebody removed keeps its own
+   boundary in the diff reading and says so on the element, so it does not have to be guessed at
+   from "every word in here is struck" -- which is also true of a paragraph rewritten from scratch.
+
+   ON THE PASSAGE THE WALK IS ON it is the subject, so it reads at the record's own ink, struck:
+   at the muted colour the rest of the diff uses it sat at the same weight as the dimmed paragraphs
+   around it and did not look like the thing being shown (owner, on screen, 2026-09-24).
+
+   ANYWHERE ELSE IT IS SIMPLY NOT THERE. The record as it stands has no such paragraph, and with
+   removals hidden outside the walked passage the block would otherwise render as an empty gap --
+   a paragraph-shaped lie. */
+#editor.zoom-walking [data-z-removed].zoom-change-here del:not(.zsuggest) { color: var(--ink); }
+#editor.zoom-walking [data-z-removed]:not(.zoom-change-here) { display: none; }
+
+/* ONE PASSAGE'S DIFF AT A TIME (owner, on screen, 2026-09-23: "lets only show the diff for the
+   change we're looking at"). The surface renders every unread write, because the walk steps
+   between them and re-rendering per stop would throw the page's scroll away -- but a passage the
+   reader is not on reads as the record STANDS: its removals are taken out of the flow and its
+   additions stop announcing themselves. The marks come back when the walk arrives, which is what
+   makes stepping feel like reading one change rather than auditing a document. */
+   HIDDEN BY DEFAULT AND SHOWN ON THE WALKED PASSAGE, never the other way round. Written as
+   `[data-z]:not(.zoom-change-here) del` it is a DESCENDANT selector, so a list ITEM the walk was
+   standing on still sat inside a list its parent block did not match -- and the item's own marks
+   were hidden by its container. A list of alex's additions read as ordinary text with the bubble
+   pointing at it (owner, on screen, 2026-09-24). Shown by the more specific rule, the current
+   passage wins wherever it is nested. */
+#editor.zoom-walking del:not(.zsuggest) { display: none; }
+#editor.zoom-walking ins:not(.zsuggest) {
+  text-decoration-line: none;
+  margin-inline-start: 0;
+}
+#editor.zoom-walking .zoom-change-here del:not(.zsuggest) { display: inline; }
+#editor.zoom-walking .zoom-change-here ins:not(.zsuggest) { text-decoration-line: underline; }
+/* THE GAP BELONGS BETWEEN THE TWO VERSIONS, and nowhere else. Carried by every insertion instead,
+   it indents a wholly-added passage away from the text above it -- a paragraph that starts a few
+   pixels to the right of its neighbours for no reason a reader can see (owner, on screen,
+   2026-09-24). Only an addition that FOLLOWS a removal needs air. */
+#editor.zoom-walking .zoom-change-here del:not(.zsuggest) + ins:not(.zsuggest) {
+  margin-inline-start: 0.28em;
+}
+
+/* ---- the float a marked row speaks through -------------------------------------------------
+   Beside the shelf, not inside it: the rows never move (owner, 2026-09-22). Same dress as the
+   other floats this shell permits -- raised paper, hairline, pill -- so it reads as one family. */
+.zoom-row-detail {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 340px;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  font: 12px/18px var(--font-talk);
+}
+.zoom-row-detail[hidden] { display: none; }
+.zoom-row-detail-said { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zoom-row-detail button {
+  flex-shrink: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--action);
+  font: inherit;
+}
+.zoom-row-detail button[hidden] { display: none; }
+.zoom-row-detail button:hover { text-decoration: underline; }
+.zoom-doc-acts button {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--action); font: 11px/16px var(--font-talk);
+}
+.zoom-doc-acts button:hover { text-decoration: underline; }
+/* ---- a record named inside a reply (change awareness, slice 5) --------------------------------
+   IN THE DOCUMENT A RECORD LINK IS IDENTITY-BROWN (document.css); IN SPEECH IT IS INK. A reply is
+   somebody talking, and a coloured word inside a sentence reads as emphasis they did not write.
+   The underline carries the affordance instead, which is also why `--identity` stays out of it:
+   that hue answers WHO, and a record is not a who. */
+#zoom-convo-body button.record-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-decoration-color: var(--ink-muted);
+  text-decoration-thickness: 1px;
+}
+#zoom-convo-body button.record-link:hover { text-decoration-color: var(--ink); }
 /* Reserve the update slot for the whole conversation: live replies never shift its passage. */
 #zoom-conversation[data-update-space] #zoom-passage { padding-top: 64px; }
 .zoom-review-navigation button { border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; padding: 6px 0; }

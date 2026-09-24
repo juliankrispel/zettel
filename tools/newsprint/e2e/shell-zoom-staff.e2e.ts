@@ -40,9 +40,11 @@ test("Staff stays inside the reader, keeps ⌘P, and stops its poll when the rea
     let staffReads = 0;
     page.on("request", request => { if (new URL(request.url()).pathname === "/.well-known/zettel/staff") staffReads++; });
     await page.clock.install();
-    const staffLink = page.locator(".zoom-staff");
-    await expect(staffLink).toHaveAttribute("href", "#staff");
-    await staffLink.click();
+    // THROUGH ⌘P, NOT THE SIDEBAR'S FOOT. The foot's Staff link left the shelf with change
+    // awareness (slice 1): the shelf lists records, and a door to a different room was the one
+    // thing on it that was not one. The quick find's "place" row is the door that stayed.
+    await page.keyboard.press("Meta+p");
+    await page.getByRole("option", { name: /^Staff/ }).first().click();
     await expect(page.locator("#zoom-page .staff-row")).toHaveCount(1);
     expect(new URL(page.url()).hash).toBe("#staff");
     await expect(page.locator("#editor")).toBeHidden();

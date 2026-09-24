@@ -42,11 +42,15 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   navigation.className = "zoom-review-navigation";
   navigation.setAttribute("aria-label", "Review updates"); navigation.hidden = true;
   const label = page.createElement("span");
-  const next = page.createElement("button"); next.type = "button"; next.textContent = "Next →";
+  const next = page.createElement("button"); next.type = "button"; next.textContent = "Next reply →";
+  // A WAY OUT OF THE SEQUENCE, NOT OUT OF THE READING. Closing keeps the reader where they are and
+  // marks nothing: the count stays on the state dot, so the same review can be picked up again.
+  const close = page.createElement("button"); close.type = "button";
+  close.className = "zoom-review-close"; close.textContent = "Close review";
   const arriving = page.createElement("button"); arriving.type = "button"; arriving.hidden = true;
   arriving.className = "zoom-review-arrivals"; arriving.setAttribute("aria-live", "polite");
   arriving.setAttribute("aria-atomic", "true");
-  navigation.append(label, next, arriving); page.body.append(navigation);
+  navigation.append(label, next, close, arriving); page.body.append(navigation);
   const boundary = page.createElement("div");
   boundary.className = "zoom-review-boundary"; boundary.textContent = "New since you last read";
   let scope = "", recordDoc: Doc | null = null;
@@ -56,6 +60,8 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   const seenStarts = new Set<string>();
   const arrivals = new Set<string>();
   let readingUntil = 0, lastY = win.scrollY;
+  /** Set by "Close review"; cleared when a review is started again. */
+  let closed = false;
   const key = (handle: string) => `colophon:review:${scope}:${handle}`;
   const storageFailed = () => opts.trigger.setAttribute("aria-description", "Read markers last for this session.");
   const stored = (handle: string) => {
@@ -73,9 +79,10 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   const visit = (handle: string) => {
     const item = items.find(i => i.handle === handle);
     if (!item) return;
-    readingUntil = 0; seenStarts.clear();
+    readingUntil = 0; seenStarts.clear(); closed = false;
     current = handle; renderNavigation(); opts.open(item); decorate();
   };
+  close.addEventListener("click", () => { closed = true; renderNavigation(); });
   next.addEventListener("click", () => {
     const handle = order[order.indexOf(current ?? "") + 1];
     if (handle) visit(handle);
@@ -100,11 +107,13 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
   });
   const renderNavigation = () => {
     const item = items.find(i => i.handle === current), at = order.indexOf(current ?? "");
-    const reviewing = !!item && !!inView(item) && at >= 0 && at < order.length - 1;
+    const reviewing = !closed && !!item && !!inView(item) && at >= 0 && at < order.length - 1;
     const pending = belowFold();
-    label.hidden = next.hidden = !reviewing;
+    label.hidden = next.hidden = close.hidden = !reviewing;
     arriving.hidden = reviewing || pending.length === 0;
-    label.textContent = reviewing ? `Update ${at + 1} of ${order.length}` : "";
+    // "Reply", not "Update": the sequence is somebody's replies, and the reader is about to answer
+    // one. `reviewReplies` has always been the derivation (row 164); this names it.
+    label.textContent = reviewing ? `Reply ${at + 1} of ${order.length}` : "";
     const announcement = pending.length ? `↓ ${pending.length} new ${pending.length === 1 ? "reply" : "replies"}` : "";
     if (arriving.textContent !== announcement) arriving.textContent = announcement;
     navigation.hidden = !reviewing && pending.length === 0;

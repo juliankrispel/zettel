@@ -18,11 +18,15 @@ import { documentRows, renderDocuments, type DocumentRow } from "./documents-vie
 import { renderOutline } from "./outline-view.ts";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-state.ts";
 import { discKindFor } from "./topbar.ts";
-import { fetchArrangement, fetchDocuments, type ArchivedRecord } from "../../documents.ts";
+import { fetchArrangement, fetchDocuments, type ArchivedRecord, type ShelfDocument } from "../../documents.ts";
 import type { Doc } from "@zettel/model";
 import { titleOf } from "../../../../zettel-cli/src/shelf-state.ts";
 import { birthRecord, untitledName } from "./new-record.ts";
-import { fetchShelfState } from "../../shelf-state.ts";
+import { fetchShelfState, type ShelfState } from "../../shelf-state.ts";
+import type { ArrangedGroup } from "../../documents.ts";
+import { acknowledgeRecord, baselineFresh, readSeenState, type SeenState } from "./record-marks.ts";
+import { collapsed, sectionsFrom, setCollapsed } from "./sections.ts";
+import { mountRowDetail } from "./row-detail.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
 import { initialOf } from "../../mention-menu.ts";
 import { keysFor, matchShortcut, shortcutFor, shortcutTooltip } from "../../shortcuts.ts";
@@ -56,6 +60,8 @@ export interface Sidebar {
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
   isOpen(): boolean;
+  /** Re-project the shelf's marks from the attention ledger, without asking the server again. */
+  refreshMarks(): void;
   toggle(): void;
   destroy(): void;
 }
@@ -67,6 +73,13 @@ export interface MountSidebarOptions {
   readonly origin: string;
   readonly win: Window;
   readonly openRecord: (name: string) => void;
+  /**
+   * Open a record and walk the passages somebody else changed (change awareness, slice 2).
+   *
+   * Separate from `openRecord` because the two are different acts: opening reads, and this one
+   * reads THROUGH a sequence. The host wires it; the shelf only says which record was asked for.
+   */
+  readonly showChanges?: (name: string) => void;
   readonly openFind?: () => void;
   readonly onRecordsChanged?: () => void;
   readonly fetch?: typeof fetch;
@@ -81,6 +94,12 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   let open = readSidebarOpen(win.localStorage);
   let rows: readonly DocumentRow[] = [];
   let archived: readonly ArchivedRecord[] = [];
+  /** The arrangement's headings, when a root carries a `shelf.zettel`; empty means one flat list. */
+  let groups: readonly ArrangedGroup[] = [];
+  /** The last shelf-state answer, kept so a row act knows which files it is acknowledging. */
+  let lastStates: readonly ShelfState[] = [];
+  /** The last document list, so a marks-only repaint does not re-ask the server for it. */
+  let lastDocs: readonly ShelfDocument[] = [];
   // Archive browsing is an explicit act in this page, never inherited startup work.
   let archivedOpen = false;
   let archivesRequested = false;
@@ -132,11 +151,11 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   seatName.textContent = seat;
   seatEl.append(disc, seatName);
 
-  const staff = el("a", "zoom-staff");
-  staff.href = "#staff";
-  staff.textContent = "Staff";
-
-  foot.append(themeHost, seatEl, staff);
+  // NO STAFF LINK HERE (change awareness, slice 1, decision 12). The shelf lists records; a door
+  // to a different room was the one thing on it that was not one. Staff is reached by ⌘P's
+  // "place" row and by `#staff` directly -- and row 159 retires the page itself in favour of the
+  // discs popover, which is why nothing replaces the link rather than something quieter.
+  foot.append(themeHost, seatEl);
 
   const search = el("button", "zoom-sidebar-search");
   search.type = "button";
@@ -261,14 +280,48 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     // AN ARCHIVED RECORD LEAVES THE LIST AND JOINS THE GROUP -- one place at a time, derived from
     // the arrangement rather than from a second flag the pane keeps for itself.
     const away = new Set(archived.map((row) => row.name));
+    const visible = rows
+      .filter((row) => !away.has(row.name))
+      .map((row) => ({ ...row, current: row.name === record }));
+    // NO ARRANGEMENT, NO SECTIONS. A shelf whose roots carry no `shelf.zettel` (or whose groups
+    // named nothing on it) is one flat list, which is what it was before this existed.
+    const arranged = groups.length === 0
+      ? undefined
+      : sectionsFrom(groups, visible.map((row) => row.name));
     renderDocuments(
       body,
-      rows.filter((row) => !away.has(row.name)).map((row) => ({ ...row, current: row.name === record })),
+      visible,
       openRecord,
       outline(),
       archiveView(),
       createRecord,
+      arranged === undefined || arranged.sections.length === 0 ? undefined : {
+        ...arranged,
+        collapsed: collapsed(),
+        onCollapse: (name, shut) => { setCollapsed(name, shut); paintRows(); },
+      },
     );
+  };
+
+  // The float that speaks for a marked row, mounted once over the whole list rather than per row.
+  const rowDetail = mountRowDetail(body, {
+    onShowChanges: (name) => (opts.showChanges ?? openRecord)(name),
+    // DISMISS READS NOTHING AND OPENS NOTHING. It acknowledges this record's current edits in the
+    // attention ledger -- the same door reading uses -- so the row goes quiet without pretending
+    // anybody looked. It never touches replies, and never clears what is owed.
+    onDismiss: (name) => {
+      const state = lastStates.find((row) => row.record === name);
+      const files = (state?.activity?.edits ?? []).map((edit: { readonly file: string }) => edit.file);
+      void acknowledgeRecord(name, seat, files).then(() => { if (!destroyed) void refreshMarks(); });
+    },
+  });
+
+  /** Re-project the marks from the ledger and repaint, without asking the server again. */
+  const refreshMarks = async (): Promise<void> => {
+    const seen: SeenState | null = await readSeenState(seat);
+    if (destroyed) return;
+    rows = documentRows(lastDocs, lastStates, record, { seen, reader: seat });
+    paintRows();
   };
 
   let paintGeneration = 0;
@@ -294,12 +347,25 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
     loadStatus.hidden = error === undefined;
     // A failed refresh leaves the last good list usable, with the failure shown beside it.
     if (docsAnswer.error === undefined) rows = documentRows(docsAnswer.docs, [], record);
-    if (arrangement.error === undefined) archived = arrangement.archived;
+    if (arrangement.error === undefined) {
+      archived = arrangement.archived;
+      groups = arrangement.groups;
+    }
     paintRows();
     opts.onRecordsChanged?.();
-    void stateReading.then((answer) => {
+    // THE MARKS ARE THE LEDGER'S ANSWER, READ ONCE PER PAINT -- not once per row. `readSeenState`
+    // makes one pass over the attention store; a per-row query would open the same database for
+    // every record on the shelf.
+    void stateReading.then(async (answer) => {
       if (destroyed || generation !== paintGeneration || docsAnswer.error !== undefined) return;
-      rows = documentRows(docsAnswer.docs, answer.states, record);
+      lastStates = answer.states;
+      lastDocs = docsAnswer.docs;
+      // A device that has opened nothing yet starts quiet rather than ringing every row; this
+      // writes through the ledger's own door and only when it is empty (see `baselineFresh`).
+      await baselineFresh(answer.states, seat);
+      const seen: SeenState | null = await readSeenState(seat);
+      if (destroyed || generation !== paintGeneration) return;
+      rows = documentRows(docsAnswer.docs, answer.states, record, { seen, reader: seat });
       paintRows();
     });
     return error;
@@ -314,6 +380,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   void paintDocuments();
 
   return {
+    refreshMarks: () => { void refreshMarks(); },
     loadArchives,
     rows: () => rows,
     archived: () => new Set(archived.flatMap((row) => (row.name === null ? [] : [row.name]))),
@@ -344,6 +411,8 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       destroyed = true;
       win.document.removeEventListener("keydown", onNavKey, true);
       toggleButton.removeEventListener("click", onToggle);
+      // The float lives on `body`, outside this host: clearing children would leave it on screen.
+      rowDetail.destroy();
       // NO theme?.destroy() HERE. This module never installs a controller of its own (see the
       // ADOPTED comment above) -- boot's is the only one, and boot owns its lifecycle, not a
       // sidebar that merely borrowed its node for layout.

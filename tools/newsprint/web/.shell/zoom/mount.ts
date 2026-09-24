@@ -27,6 +27,13 @@ import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
 import { mountSuggestionMarks, suggestionDecorations } from "./suggestion-marks.ts";
 import { mountSidebar } from "./sidebar.ts";
+import { offsetOf, readingOf } from "@zettel/model";
+import { txnFromJson, writeRangeOfName } from "@zettel/collaboration";
+import { project, wordAlignedTree } from "@zettel/projection";
+import { renderInert } from "@zettel/view-dom";
+import { openAttentionReadLedger } from "../../attention-persistence.ts";
+import { blocksRemoved, blocksShowingChange, blocksWithRemovals, blocksWritten, changeStops, kindOf } from "./change-review.ts";
+import { mountChangeReview, type ChangeReview } from "./change-review-mount.ts";
 import { mountQuickFind } from "./find.ts";
 import { findCandidates } from "./find-sources.ts";
 import { mountTopBar } from "./topbar.ts";
@@ -210,11 +217,202 @@ export const withZoomPage = (
     origin: win.location.origin,
     win,
     openRecord,
+    // SHOW CHANGES OPENS, THEN WALKS. The record has to be on screen before its passages can be
+    // stepped through, and the walk is built from the record's OWN acts -- so the request is held
+    // here until `opened` hands back the client that can answer it.
+    // THE RECORD MAY ALREADY BE THE ONE ON SCREEN, and then nothing opens: `opened` fires on a
+    // record SWAP, so waiting for it meant "Show changes" on the record you are already reading
+    // did nothing at all (seen on screen, 2026-09-22). Walk what is here; otherwise open it and
+    // walk when its client arrives.
+    showChanges: (record) => {
+      // THE SHELF HAS SAID ITS PIECE. A walk is about the text, and the margin the bubble hangs in
+      // is the space the open shelf was taking (owner, 2026-09-23).
+      if (sidebar.isOpen()) sidebar.toggle();
+      if (record === name && currentClient !== null) return void startWalk(record, currentClient);
+      walkWhenOpen = record;
+      openRecord(record);
+    },
     openFind: () => quickFind.open(),
     onRecordsChanged: () => repaint(),
     // Read the editor, whose synchronous subscription precedes the client's commit fold.
     document: () => editor?.doc ?? null,
   });
+
+  /** A shelf row asked to walk this record's changes; honoured once its client arrives. */
+  let walkWhenOpen: string | null = null;
+  let walk: ChangeReview | null = null;
+
+  const startWalk = async (record: string, client: Client): Promise<void> => {
+    walk?.close();
+    walk = null;
+    const files = client.files();
+    const ledger = await openAttentionReadLedger({
+      record, reader: opts.seat, initialFiles: files.map((file) => file.name),
+    });
+    // WHICH BLOCKS EACH TRANSACTION WROTE -- not every block it named. `footprintOf` answers the
+    // second question (it exists for fading, where an append's ANCHOR block is rightly included),
+    // and using it here stopped the reader at paragraphs nobody had touched. `blocksWritten` walks
+    // inserted content and deleted ids only; the id-to-block lookup below is `footprintOf`'s own,
+    // including its documented hazard: `blockInfo` FIRST, because `blockAt` is a caret lookup and
+    // returns the block BEFORE a marker when handed that marker's own offset.
+    const reading = readingOf(client.doc);
+    // A WORD FROM A BLOCK SOMEBODY REMOVED still belongs to that block. The live reading cannot
+    // say so -- a dead marker has no live offset, and `blockInfo` answers with the block BEFORE it
+    // -- so a removed passage's stop landed on the paragraph above, which is where its words
+    // looked like they belonged too (owner, on screen, 2026-09-24). One pass over the store,
+    // tracking the last marker seen alive OR dead, is the answer the tombstones themselves give.
+    const buried = new Map<string, string>();
+    {
+      let block: string | null = null;
+      for (const run of client.doc.store.runs()) {
+        if (run.kind === "marker") {
+          block = `${run.id.agent}:${run.id.counter}`;
+          // A DEAD MARKER NAMES ITS OWN BLOCK. `remove` deletes the marker along with the words,
+          // so the marker's id is one of the ids the walk looks up -- and the live reading answers
+          // with the block BEFORE it, which is how a removed passage's stop landed on its
+          // neighbour while its own struck block sat right below, unvisited.
+          if (run.deleted === true) buried.set(block, block);
+          continue;
+        }
+        if (run.deleted !== true || run.kind !== "text" || block === null) continue;
+        for (let i = 0; i < run.text.length; i += 1) {
+          buried.set(`${run.startId.agent}:${run.startId.counter + i}`, block);
+        }
+      }
+    }
+    const blockOf = (id: { readonly agent: string; readonly counter: number }): string | null => {
+      const gone = buried.get(`${id.agent}:${id.counter}`);
+      if (gone !== undefined) return gone;
+      if (offsetOf(client.doc, id) === null) return null;
+      const info = reading.blockInfo(id);
+      const marker = info !== null ? info.markerId : reading.blockAt(offsetOf(client.doc, id)!);
+      return marker === null || marker === undefined ? null : `${marker.agent}:${marker.counter}`;
+    };
+    const acts = files.flatMap((file) => {
+      try {
+        const txn = txnFromJson(file.json);
+        return [{
+          file: file.name,
+          seat: txn.agent,
+          blocks: blocksWritten(txn, blockOf),
+          kind: kindOf(txn),
+          // A CLAIM, NOT A MEASUREMENT: the envelope carries whatever clock its writer felt like
+          // carrying, and nothing verifies it. Absent stays absent -- `formatClaimedTime` says
+          // "time unclaimed" rather than filling the gap with an arrival time.
+          ...(typeof txn.meta.time === "number" ? { time: txn.meta.time } : {}),
+        }];
+      } catch {
+        // A file this build cannot parse contributes no stop; the replay owns the visible warning.
+        return [];
+      }
+    });
+    // EVERY WRITE THIS READER HAS NOT SEEN, read straight off the ledger rather than off the
+    // stops: the surface is built from this, and the stops are then ordered by the surface, so
+    // taking it from them would be a cycle. A reader's own writes are not news to them.
+    const unreadChanges = {
+      writes: files.flatMap((file) => {
+        if (ledger.readFiles.has(file.name)) return [];
+        const write = writeRangeOfName(file.name);
+        return write === null || write.agent === opts.seat ? [] : [write];
+      }),
+    };
+
+    // THE DIFF GOES IN THE RECORD, NOT BESIDE IT (owner's ruling, 2026-09-23). While the walk is
+    // up, the record is a READ-ONLY rendering of the diff reading: removed words struck where they
+    // stood, added words marked, every unread write at once.
+    //
+    // A `render()`, never a `mount()`. A tombstone occupies no live offset, so a DOM carrying one
+    // cannot back an editing surface -- `blockTextOf` and `blockModelTextOf` would disagree over
+    // it by construction (packages/view-dom/src/block-text.ts:98-121, which states this as binding
+    // on exactly this work). `renderInert` is view-dom's own answer: everything `render()` does
+    // minus the line that makes a subtree editable.
+    //
+    // IT TAKES THE EDITOR'S ID rather than sitting beside it, because 135 selectors across
+    // document.css and zoom.css hang off `#editor` and a sibling would inherit none of the
+    // record's typography. The live host is parked -- hidden, renamed, otherwise untouched -- and
+    // handed back whole when the walk ends; there is exactly one `#editor` at any moment.
+    const live = pageDoc.getElementById("editor");
+    // GROUPED INTO WORDS before it is painted. `revise` splices at the character, so the reading
+    // is character-exact and a surface that renders it node by node shows the letters two versions
+    // share -- <del>oe</del>, <del>ot</del> -- struck one at a time (measured in a browser,
+    // 2026-09-23). Same rule as the CLI's own rendering, from the same place.
+    const aligned = wordAlignedTree(project(client.doc, undefined, { changes: unreadChanges }));
+    const surface = renderInert(client.doc, aligned);
+    if (live !== null) {
+      surface.id = "editor";
+      surface.className = live.className;
+      live.id = "editor-parked";
+      live.hidden = true;
+      live.after(surface);
+    }
+    // DOCUMENT ORDER COMES FROM THE SURFACE, which is what the reader will actually scroll
+    // through -- and it is the only rendering that holds a block somebody removed, so a stop there
+    // has somewhere to go.
+    const order = [...surface.querySelectorAll<HTMLElement>("[data-z]")].map((node) => node.dataset["z"]!);
+    const stops = changeStops({ acts, read: ledger.readFiles, reader: client.agent, order });
+
+    const restore = (): void => {
+      surface.remove();
+      if (live === null) return;
+      live.id = "editor";
+      live.hidden = false;
+    };
+
+    // THE WORD FOLLOWS THE RENDERING. `kindOf` reads the transaction, which is right about the
+    // WRITE and can be wrong about the screen: a passage added and then partly deleted, both while
+    // this reader was away, shows nothing struck -- the removed text was never live for them -- yet
+    // the line said "rewrote this passage" over it (owner, on screen, 2026-09-23).
+    const removals = blocksWithRemovals(aligned);
+    const gone = blocksRemoved(aligned);
+    // A STOP MUST HAVE SOMETHING TO SHOW. A block whose only change is in its CHILDREN -- a list
+    // that arrived whole -- marks nothing of its own, so walking to it shows the reader an empty
+    // element and counts it against them. Its items are stops in their own right; the files it
+    // touched are acknowledged on acceptance, like any other passage the walk cannot reach.
+    const visible = blocksShowingChange(aligned);
+    const shown = stops.filter((stop) => visible.has(stop.block)).map((stop) => ({
+      ...stop,
+      // "removed" is not a stronger "rewrote": a rewritten passage is still there to read.
+      kind: gone.has(stop.block) ? "removed" as const
+        : removals.has(stop.block) ? "rewrote" as const : "added" as const,
+    }));
+
+    walk = mountChangeReview({
+      host: pageDoc.body,
+      // THE RECORD STEPS BACK WHILE ONE PASSAGE IS IN HAND (owner, 2026-09-23): the dimming is CSS
+      // over the blocks the review surface renders, and it leaves with the walk.
+      dim: surface,
+      // Passages are looked up HERE, not in the page: the parked editor still holds a block for
+      // every `data-z` this walk names, earlier in document order, and a page-wide query would
+      // find those -- scrolling a hidden element and lighting a passage nobody can see.
+      root: surface,
+      onEnd: restore,
+      stops: shown,
+      // THE SAME LEDGER THE SHELF PROJECTS FROM: reaching a passage clears its files here, which is
+      // what makes the row go quiet. Nothing is written to the record.
+      // THE SHELF IS TOLD, NOT LEFT TO NOTICE. Marking files read changes what the projection
+      // would say, and the shelf only re-projects when it paints -- so a reader who walked every
+      // change still saw the row wearing its disc (owner, 2026-09-23).
+      markRead: (marked) => {
+        ledger.markRead([...marked]);
+        void ledger.flushed().then(() => sidebar.refreshMarks());
+      },
+      // ACCEPTING THE WALK CLEARS THE RECORD, not only the passages it could show. Some unread
+      // writes never become stops -- a write whose blocks the document no longer holds, one that
+      // touched only an anchor, one whose passage arrived and left while this reader was away --
+      // and leaving those unacknowledged left the row marked for changes no walk could ever
+      // reach, with no way out but Dismiss.
+      onAccepted: () => {
+        const walked = new Set(stops.flatMap((stop) => stop.files));
+        const unreachable = files
+          .map((file) => file.name)
+          .filter((name) => walked.has(name) === false && ledger.readFiles.has(name) === false);
+        const mine = new Set(acts.filter((act) => act.seat === client.agent).map((act) => act.file));
+        const leftover = unreachable.filter((name) => !mine.has(name));
+        if (leftover.length > 0) { ledger.markRead(leftover); }
+        void ledger.flushed().then(() => sidebar.refreshMarks());
+      },
+    });
+  };
 
   const archiveNotice = pageDoc.createElement("div");
   archiveNotice.className = "zoom-archive-notice";
@@ -327,8 +525,14 @@ export const withZoomPage = (
     pageDoc.body.dataset["nav"] = sidebarHost.hidden ? "closed" : "open";
   };
   syncNav();
-  const navObserver = new MutationObserver(syncNav);
+  const navObserver = new MutationObserver((changes) => {
+    syncNav();
+    if (changes.some(change => change.type === "childList")) repaint();
+  });
   navObserver.observe(sidebarHost, { attributes: true, attributeFilter: ["hidden"] });
+  // THE SHELF'S MARKS ARRIVE AFTER ITS LIST. Read that same projection when the rows land,
+  // so the sentence never needs a second ledger read or waits for an unrelated editor commit.
+  navObserver.observe(sidebarHost.querySelector(".zoom-sidebar-body")!, { childList: true });
   // THE SIDEBAR SLIDES WHEN THE READER TOGGLES IT, NOT WHEN THE PAGE LOADS. The slide's transitions
   // live under `body[data-nav-motion]`, set only after the initial state has painted: without it
   // every load animated the frame's margin from 0 to 260px -- the whole page slid in from the left,
@@ -389,6 +593,7 @@ export const withZoomPage = (
     topbar.render({
       title,
       unread: review.count(),
+      changedRecords: sidebar.rows().filter(row => row.name !== name && row.mark === "changed").length,
       present,
       self: opts.seat,
       owed: owedState(doc, opts.seat),
@@ -569,7 +774,34 @@ export const withZoomPage = (
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
     setGranted: (seats) => { granted = seats; repaint(); },
-    opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
+    opened: (record, client) => {
+      name = record; currentClient = client; sidebar.setRecord(record); repaint();
+      // OPENING A RECORD IS HAVING OPENED IT. `markFor` reads "new" from the ABSENCE of this
+      // record's ledger scope, and the zoom shell is its own entry -- it does not go through
+      // `main.ts`, which opens the ledger as part of opening a record -- so until this line the
+      // scope was created only by `startWalk`. A record you had open and were reading kept its
+      // ring, offered only Dismiss (a merely-new record has no walk), and, while it stayed new,
+      // could never report what anyone changed in it afterwards (owner, on screen, 2026-09-23).
+      //
+      // Only the FIRST open baselines: `openAttentionReadLedger` treats history already present as
+      // read on its first use for a record, which is honest -- you are looking at it -- and on
+      // every later open `initialFiles` is ignored, so what arrived since stays unread and the
+      // walk still has something to show.
+      //
+      // THE READER IS THIS PAGE'S SEAT, not the client's agent. The shelf reads and writes this
+      // ledger under `opts.seat` (`baselineFresh`, `acknowledgeRecord`), so keying a write by
+      // anything else files it where the shelf will never look. The two are the same string in
+      // the running app, which is exactly why the divergence could sit here unnoticed.
+      void openAttentionReadLedger({
+        record, reader: opts.seat, initialFiles: client.files().map((file) => file.name),
+      }).then((opening) => opening.flushed()).then(() => sidebar.refreshMarks(), () => {
+        // A tab-local ledger that will not open is already reported by the shelf's own read path;
+        // an open must not fail because attention state is unavailable.
+      });
+      if (walkWhenOpen !== record) return;
+      walkWhenOpen = null;
+      void startWalk(record, client);
+    },
     closed: () => { review.reset(); decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
     setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; review.setView(next); repaint(); },

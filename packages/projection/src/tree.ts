@@ -10,6 +10,13 @@ export interface BlockNode {
   readonly inline: readonly InlineNode[];
   readonly children: readonly BlockNode[];
   readonly checked?: boolean;
+  /**
+   * The passage a named write REMOVED, shown by a diff reading at the boundary it used to hold.
+   *
+   * Absent everywhere else: the live reading has no such block, and neither does `showDeleted`,
+   * whose contract is text with markers skipped.
+   */
+  readonly removed?: true;
 }
 // A container the READING synthesizes so the projected tree satisfies CONTAINMENT even
 // when the record does not (e.g. a `list-item` whose `list` parent was tombstoned would

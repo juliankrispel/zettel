@@ -49,10 +49,10 @@ test("updates open in context, count individual replies and end on the last repl
   const { q, opened } = mount(f); const before = f.me.files(); q.start();
   expect(opened.at(-1)?.handle).toBe(f.first);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(nav().textContent).toContain("Update 1 of 3");
-  click("Next →"); expect(opened.at(-1)?.handle).toBe(f.second);
-  expect(nav().textContent).toContain("Update 2 of 3");
-  click("Next →"); expect(opened.at(-1)?.handle).toBe(third);
+  expect(nav().textContent).toContain("Reply 1 of 3");
+  click("Next reply →"); expect(opened.at(-1)?.handle).toBe(f.second);
+  expect(nav().textContent).toContain("Reply 2 of 3");
+  click("Next reply →"); expect(opened.at(-1)?.handle).toBe(third);
   expect(nav().hidden).toBe(true); expect(q.count()).toBe(3);
   expect(f.me.files()).toEqual(before);
   expect(document.querySelector(".zoom-review-boundary")?.textContent).toBe("New since you last read");
@@ -68,7 +68,7 @@ test("clicking a turn marks it read, writes nothing to the record, and leaves no
   turnEl(f.first).click();
   expect(q.count()).toBe(1); expect(opened).toHaveLength(1);
   expect(unansweredFor(f.me.doc, "julian")).toHaveLength(1); expect(f.me.files()).toEqual(before);
-  click("Next →"); turnEl(f.second).click(); expect(q.count()).toBe(0);
+  click("Next reply →"); turnEl(f.second).click(); expect(q.count()).toBe(0);
   q.start(); expect(opened).toHaveLength(2); expect(nav().hidden).toBe(true);
 });
 
@@ -157,8 +157,8 @@ test("read markers persist, records are independent, and first-use history keeps
 test("new arrivals do not move or extend the current review; resolved responses leave no stale navigation", () => {
   const f = fixture(); const { q, opened, update } = mount(f); q.start();
   f.post("Third"); update(); expect(opened.at(-1)?.handle).toBe(f.first);
-  expect(nav().textContent).toContain("Update 1 of 2");
-  click("Next →"); expect(opened.at(-1)?.handle).toBe(f.second); expect(nav().hidden).toBe(true);
+  expect(nav().textContent).toContain("Reply 1 of 2");
+  click("Next reply →"); expect(opened.at(-1)?.handle).toBe(f.second); expect(nav().hidden).toBe(true);
   expect(q.count()).toBe(3);
   f.me.resolve(f.thread, "test"); update(); expect(q.count()).toBe(0);
   expect(nav().hidden).toBe(true);
@@ -201,7 +201,7 @@ test("four replies across three conversations retain record order and leave no r
   const expected = reviewReplies(f.me.doc, "julian").map(r => r.handle);
   expect(q.count()).toBe(4);
   for (let i = 1; i < 4; i++) {
-    expect(nav().textContent).toContain(`Update ${i} of 4`); click("Next →");
+    expect(nav().textContent).toContain(`Reply ${i} of 4`); click("Next reply →");
   }
   expect(opened.map(r => r.handle)).toEqual(expected);
   expect(nav().hidden).toBe(true); expect(q.count()).toBe(4);
@@ -247,11 +247,37 @@ test("in-view replies, own replies and another branch do not advertise below-fol
 test("arrivals yield to a frozen review sequence and disappear when leaving or resolving", async () => {
   const { f, q, update, render } = arrivalScene(); q.start();
   f.post("Below while reviewing"); update(); await render();
-  expect(nav().textContent).toContain("Update 1 of 2");
+  expect(nav().textContent).toContain("Reply 1 of 2");
   expect(document.querySelector<HTMLButtonElement>(".zoom-review-arrivals")!.hidden).toBe(true);
   q.setView(null); expect(nav().hidden).toBe(true);
   q.setView({ thread: f.thread, replyTo: null, answering: null });
   // The global sequence may return, but the old live-arrival notification does not.
   expect(document.querySelector<HTMLButtonElement>(".zoom-review-arrivals")!.hidden).toBe(true);
   f.me.resolve(f.thread, "test"); update(); expect(nav().hidden).toBe(true);
+});
+
+// ---- slice 4: the line says what it walks, and offers a way out -------------------------------
+
+test("the line names replies rather than 'updates', and its Next names them too", () => {
+  const f = fixture();
+  const { q } = mount(f); q.start();
+  expect(nav().textContent).toContain("Reply 1 of 2");
+  expect(nav().textContent).toContain("Next reply →");
+  // The old vocabulary is gone, not merely joined: "update" said nothing about what was being
+  // walked, and the derivation was always replies (row 164).
+  expect(nav().textContent).not.toContain("Update");
+});
+
+// CLOSING KEEPS YOUR PLACE. It ends the sequence, not the reading: the reader stays on the turn
+// they were looking at, nothing is marked read by the act of leaving, and the count on the state
+// dot is untouched -- so the same review can be started again from where it was.
+test("Close review takes the line away without marking anything read", () => {
+  const f = fixture();
+  const { q } = mount(f); q.start();
+  const before = q.count();
+
+  click("Close review");
+
+  expect(nav().hidden).toBe(true);
+  expect(q.count()).toBe(before);
 });
