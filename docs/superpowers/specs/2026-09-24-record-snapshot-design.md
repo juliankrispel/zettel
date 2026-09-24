@@ -57,6 +57,10 @@ context window for one call.
 
 - **The format already separates state from history.** A record is `base.json` plus an
   append-only `txns/`. The seam a snapshot needs is the seam the format is built on.
+- **Validation is already separable.** `classifyRecord(txns)` is called standalone in
+  `epoch-keys.ts` (`heldEpochsFor`, `unsealerFor`), and `unsealerFrom` takes a pre-computed `cls`
+  precisely so `read-record` "must not pay for a second fold". What is missing is an *apply* entry
+  point that takes a pre-computed `cls` and a base that is document state.
 - **`GET /doc` already returns a compound envelope** — `{base, txns, regime?, granted?,
   founder?}` (`tools/butler/src/server.ts`, `handleGetDoc`). Adding a snapshot to that envelope
   does not invent a shape.
@@ -97,6 +101,50 @@ defect is **a loaded gun on a public route rather than an active data loss**: th
 high-water-mark semantics that are wrong, and the first caller to trust them loses transactions
 silently. It is filed as its own row on that basis, not as an outage.
 
+## A snapshot shortens application, never validation
+
+**Ruled 2026-09-24, after the first implementation failed on every real record.**
+
+The plan first assumed a snapshot's base was "the same shape as `base.json`, so `replayRecord`
+consumes it unchanged". **That is false for a signed record**, which is every record that matters
+here. `replayRecord` validates the signature chain from the founding self-grant, and the founding
+self-grant lives in the *transactions*. A snapshot's base is `serialize(doc)` and carries no chain
+material, so a tail-only replay has no birth to trust: measured on six real records, all six
+replayed to a document differing from the log, reporting *"signed transactions with no valid
+founding self-grant … 827 transactions withheld"*.
+
+So: **a snapshot's base is document state. The chain is validated from the log on every open. A
+snapshot shortens application only, never validation.**
+
+The alternative — a snapshot carrying chain material — is rejected on a stronger ground than
+effort. It would be **a second source of truth for who may write**, and that is the one thing the
+"log wins on disagreement" rule cannot check without redoing the work it exists to skip. Document
+state is safe to cache because a wrong cache yields a wrong document, which the digest catches.
+Membership state is *not* safe to cache, because a wrong cache yields a valid-looking document
+with a forged author, which nothing catches.
+
+Validating over the log on every open is also the strongest form of the disagreement check Pin 4
+asked for. The digest then only has to cover what validation does not: that the bytes applied into
+the snapshot are the bytes on disk.
+
+### The gate this ruling was conditional on — measured, and it holds
+
+One cold open, median of three, phases timed separately:
+
+| record | txns | total | read+parse | verify+classify | apply |
+|---|---|---|---|---|---|
+| Colophon Roadmap | 2,108 | 614ms | 31ms (5.1%) | 194ms (31.7%) | **388ms (63.2%)** |
+| Guru Board | 1,893 | 1,000ms | 32ms (3.2%) | 228ms (22.8%) | **740ms (74.0%)** |
+| meki | 1,654 | 1,807ms | 25ms (1.4%) | 283ms (15.7%) | **1,499ms (82.9%)** |
+
+Apply is the majority in every case, so shortening application alone delivers the win and the
+question is closed — no separate memo of the classification result is to be built.
+
+The second number matters more than the first: **apply's share grows as the record grows** —
+63% → 74% → 83% — while verify+classify stays roughly flat in absolute terms (194–283ms), because
+verification scales with the *number of envelopes* and application scales with *content*. The
+records this feature exists for are precisely the ones where apply dominates hardest.
+
 ## Shape of the design
 
 Deliberately not a plan. Enough to argue about.
@@ -128,6 +176,11 @@ Deliberately not a plan. Enough to argue about.
 One property, tested on real records rather than fixtures: replay-from-log and
 snapshot-plus-tail produce byte-identical documents.
 
+**Fixtures are signed.** Every test builds its record with `zettel init` **plus at least one
+grant**. An unsigned record is the exception here, and the first implementation passed nine tests
+against an unsigned fixture while being wrong on all six real records — the fixture that passed
+was the exception, and it hid the defect the whole design turns on.
+
 Plus the fallbacks, which are the entire safety story and must be **exercised**, not assumed:
 
 - **Absent** snapshot → replays, correct.
@@ -151,8 +204,15 @@ Plus the fallbacks, which are the entire safety story and must be **exercised**,
 
 ## Open questions for the owner
 
-1. **Does the snapshot ship to the browser, or only shorten the server's own work?** Shipping it
-   is the bigger win and the bigger surface.
+1. **Does the snapshot ship to the browser, or only shorten the server's own work?** Now shaped,
+   though not answered. A snapshot **never crosses a trust boundary as a trust object**: the
+   receiver validates the chain from the log regardless, so wire delivery saves apply time and
+   nothing else, and the transaction bytes still travel.
+   **Measured 2026-09-24:** the browser does **no** chain verification today — `classifyRecord` is
+   not called, not even bundled (0 definitions, 0 calls in `tools/newsprint/web/dist/bundle.js`);
+   it takes `regime` and `granted` as the host reports them in `/doc`. So a host-built snapshot
+   over loopback adds **no new trust**, and is a free win rather than a new exposure. What remains
+   is only whether the apply saving is worth the surface.
 2. **What is the rebuild trigger** — tail length, wall-clock age, or explicit only?
 3. **Does this need an ADR as well as a spec?** It changes what a host may write beside a record,
    which reads like a decision rather than an implementation.
