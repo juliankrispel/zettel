@@ -3590,9 +3590,13 @@ test("zettel_read names writes and returns what they did", async () => {
     { record: "diffdoc", format: "json", changes: [named] }, ctx));
   const changed = diffed.blocks.find((b: { text: string }) => b.text.includes("badger"))!;
 
+  // WHOLE WORDS, NEVER THE LETTERS TWO VERSIONS SHARE. Most of this short sentence changed, so it
+  // reads as its two versions rather than as word pairs -- past half a passage there is no
+  // sentence left to anchor a comparison to. Either way the letters "b" and "r", which "brown" and
+  // "badger" happen to have in common, are not a finding.
   assert.deepEqual(changed.changes.map((c: { old: string; now: string }) => [c.old, c.now]),
-    [["quick", "slow grey"], ["brown fox", "badger"]],
-    "grouped into words, not shredded into the letters the two versions share");
+    [["the quick brown fox", "the slow grey badger"]],
+    "shown whole, not shredded into the letters the two versions share");
 
   // A name the record does not carry REFUSES: in the output, a write that does not exist is
   // indistinguishable from one that changed nothing.
