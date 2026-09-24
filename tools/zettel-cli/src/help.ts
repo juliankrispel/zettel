@@ -369,9 +369,9 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Replies to a thread. The handle may be thread=... or any reply=... inside it;\n" +
       "reply canonicalizes to the owning thread before writing. A reply= target now also\n" +
-      "records the reference: your turn joins that reply's flat branch.\n" +
-      "Replying to a branch member stays in the same branch, with a reference to\n" +
-      "the message answered. It never creates another nested branch.\n" +
+      "records the reference: your turn names the message it answers.\n" +
+      "A thread is one list of turns in the order they were written; the reference\n" +
+      "is shown beside your turn rather than nesting it under another.\n" +
       "\n" +
       "Keep an answer in one reply. For explicitly separate turns, a line of exactly\n" +
       "--- files one reply per beat, each with its own handle. Without a separator,\n" +

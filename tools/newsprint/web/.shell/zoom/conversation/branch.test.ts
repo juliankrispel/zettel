@@ -3,7 +3,7 @@ import { Client } from "@zettel/collaboration";
 import { readThreads, type Thread } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
-import { conversationTree, replyCountLabel } from "./branch.ts";
+import { conversationTree, replyCountLabel, DEEP_THREADS } from "./branch.ts";
 
 // WITHOUT THIS EVERY ASSERTION BELOW PASSES WHILE MEASURING NOTHING. `readThreads` decodes
 // comment-thread islands through a registry that is empty until this runs, and an unregistered
@@ -60,18 +60,29 @@ const branched = () => {
   return { client, thread, read, root };
 };
 
-test("a thread node shows the turns nobody is answering; the branch members move one level down", () => {
+// FLAT (2026-09-24, owner's call: "disable deep threads for now, regular threads will do").
+// A branch used to be a separate PAGE reached through a reply-count door. The marks that made one
+// are untouched in the record -- only the FOLD changed -- so `referenceOf` still says which message
+// a turn answers and `rootOf` still resolves an old deep link. What is gone is the second level.
+test("every turn sits on the one list, in the order it was written", () => {
   const { read, root } = branched();
   const tree = conversationTree(read);
 
   expect(tree.heads.map((r) => r.text)).toEqual([
     "the opening question",
+    "an answer to that",
+    "a second answer",
     "a separate top-level point",
   ]);
-  expect(tree.countOf(root)).toBe(2);
-  expect(tree.childrenOf(root).map((r) => r.text)).toEqual(["an answer to that", "a second answer"]);
-  // A top-level turn nobody answered opens onto nothing, so it gets no door.
-  expect(tree.countOf(tree.heads[1]!.handle)).toBe(0);
+  // No door anywhere: nothing is one level down any more, so nothing has a count.
+  for (const reply of read.replies) {
+    expect(tree.countOf(reply.handle), `${reply.text} must open onto nothing`).toBe(0);
+    expect(tree.childrenOf(reply.handle)).toEqual([]);
+  }
+  // THE REFERENCE SURVIVES THE FLATTENING -- it is now the only carrier of "this answers that",
+  // which the branch shape used to say positionally.
+  const answer = handleOf(read, "an answer to that");
+  expect(tree.referenceOf(answer)?.handle).toBe(root);
 });
 
 // CARDINALITY IS THE GATE. Every reply must land in exactly one bucket -- a reply that appears both
@@ -91,7 +102,7 @@ test("every reply appears exactly once across the tree", () => {
   everyReplyOnce(branched().read);
 });
 
-test("a reply to a reply stays in the flat branch and retains its reference", () => {
+test("a reply to a reply joins the one list and keeps naming what it answered", () => {
   const { client, thread } = opened();
   client.replyMarkdown(thread, "the opening question", "test", T0 + 1);
   const root = handleOf(threadOf(client, thread), "the opening question");
@@ -102,13 +113,18 @@ test("a reply to a reply stays in the flat branch and retains its reference", ()
   expect(read.replies).toHaveLength(3);
 
   const tree = conversationTree(read);
-  expect(tree.heads.map((r) => r.text)).toEqual(["the opening question"]);
-  expect(tree.countOf(root)).toBe(2);
-  expect(tree.childrenOf(root).map(r => r.text)).toEqual(["a first answer", "answering the answer"]);
-  expect(tree.countOf(middle)).toBe(0);
-  expect(tree.childrenOf(middle)).toEqual([]);
+  expect(tree.heads.map((r) => r.text)).toEqual([
+    "the opening question",
+    "a first answer",
+    "answering the answer",
+  ]);
+  expect(tree.countOf(root)).toBe(0);
+  expect(tree.childrenOf(root)).toEqual([]);
   const last = handleOf(read, "answering the answer");
+  // AN OLD DEEP LINK STILL LANDS. `rootOf` is what turns a link to a nested turn into its thread,
+  // and it must keep working or every link written while branches existed breaks.
   expect(tree.rootOf(last)?.handle).toBe(root);
+  // Answering an answer named the MIDDLE turn, and still does -- the depth is gone, not the fact.
   expect(tree.referenceOf(last)?.handle).toBe(middle);
   everyReplyOnce(read);
 });
@@ -146,4 +162,40 @@ test("turnOf finds a live turn by handle and nothing else", () => {
   const tree = conversationTree(read);
   expect(tree.turnOf(root)!.text).toContain("the opening question");
   expect(tree.turnOf("9.bm9ib2R5")).toBeNull();
+});
+
+// THE SECOND LEVEL IS OFF, NOT GONE (2026-09-24). `conversationTree(thread, true)` is the fold
+// Level 3 was built on, kept exercised so turning DEEP_THREADS back on restores a specified
+// feature rather than a remembered one. These are the assertions the flat tests above replaced.
+test("DEEP_THREADS is off, so the default fold is the flat one", () => {
+  expect(DEEP_THREADS).toBe(false);
+  const { read } = branched();
+  expect(conversationTree(read).heads).toHaveLength(4);
+});
+
+test("deep fold: a thread node shows the turns nobody is answering; members move one level down", () => {
+  const { read, root } = branched();
+  const tree = conversationTree(read, true);
+
+  expect(tree.heads.map((r) => r.text)).toEqual([
+    "the opening question",
+    "a separate top-level point",
+  ]);
+  expect(tree.countOf(root)).toBe(2);
+  expect(tree.childrenOf(root).map((r) => r.text)).toEqual(["an answer to that", "a second answer"]);
+  // A top-level turn nobody answered opens onto nothing, so it gets no door.
+  expect(tree.countOf(tree.heads[1]!.handle)).toBe(0);
+  // Deep, a direct answer needs no label: the head above it already says what it answers.
+  expect(tree.referenceOf(handleOf(read, "an answer to that"))).toBeNull();
+});
+
+test("deep fold: every reply still appears exactly once across the tree", () => {
+  const read = branched().read;
+  const tree = conversationTree(read, true);
+  const seen = [
+    ...tree.heads.map((r) => r.handle),
+    ...read.replies.flatMap((r) => tree.childrenOf(r.handle).map((c) => c.handle)),
+  ];
+  expect(new Set(seen).size, "no reply may appear twice").toBe(seen.length);
+  expect([...seen].sort()).toEqual([...read.replies.map((r) => r.handle)].sort());
 });

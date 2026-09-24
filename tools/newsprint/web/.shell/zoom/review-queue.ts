@@ -1,6 +1,6 @@
 import type { Doc } from "@zettel/model";
 import { mentionsIn, readThreads } from "@zettel/marginalia";
-import { conversationTree } from "./conversation/branch.ts";
+import { conversationTree, DEEP_THREADS } from "./conversation/branch.ts";
 import type { ComposerTarget } from "./conversation/composer.ts";
 import { type Level } from "./levels.ts";
 
@@ -11,13 +11,20 @@ export interface ReviewReply {
   readonly historical: boolean;
 }
 
-/** All replies in conversations the reader joined or was named in. Never infer read from viewing. */
-export const reviewReplies = (doc: Doc, seat: string): ReviewReply[] => {
+/**
+ * All replies in conversations the reader joined or was named in. Never infer read from viewing.
+ *
+ * `level` says WHERE a reply is answered from. With `DEEP_THREADS` off (2026-09-24) there is no
+ * second level, so every reply is at its conversation -- which is not a degraded answer but the
+ * true one: a branch page is not somewhere a reader can be sent any more. `deep` keeps the
+ * branch-level derivation exercised for the day the constant flips back.
+ */
+export const reviewReplies = (doc: Doc, seat: string, deep: boolean = DEEP_THREADS): ReviewReply[] => {
   return readThreads(doc).filter(t => !t.deleted && !t.resolved).flatMap(thread => {
     const replies = thread.replies.filter(r => !r.deleted);
     if (!replies.some(r => r.author === seat || mentionsIn(r, seat))) return [];
     const lastOwn = replies.findLastIndex(r => r.author === seat);
-    const tree = conversationTree(thread);
+    const tree = conversationTree(thread, deep);
     const parent = new Map<string, string>();
     for (const r of replies) for (const child of tree.childrenOf(r.handle)) parent.set(child.handle, r.handle);
     return replies.flatMap((r, i): ReviewReply[] => r.author === seat ? [] : [{
@@ -31,6 +38,8 @@ export const reviewReplies = (doc: Doc, seat: string): ReviewReply[] => {
 export interface ReviewQueueOptions {
   readonly trigger: HTMLButtonElement;
   readonly seat: string;
+  /** Whether a branch is a level when deriving a reply's `level`. Defaults to `DEEP_THREADS`. */
+  readonly deepThreads?: boolean;
   readonly open: (reply: ReviewReply) => void;
   readonly changed: () => void;
 }
@@ -240,7 +249,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
     },
     // The pre-send snapshot excludes later arrivals and other branches.
     replied: (target: ComposerTarget, before: Doc) => {
-      acknowledge(reviewReplies(before, opts.seat).filter(item => item.thread === target.thread &&
+      acknowledge(reviewReplies(before, opts.seat, opts.deepThreads ?? DEEP_THREADS).filter(item => item.thread === target.thread &&
         (item.handle === target.replyTo || (target.replyTo === null ? item.level.kind === "conversation"
           : item.level.kind === "turn" && item.level.handle === target.replyTo))).map(item => item.handle));
     },
@@ -252,7 +261,7 @@ export const mountReviewQueue = (opts: ReviewQueueOptions) => {
         view = null; firstNew = null; seenStarts.clear(); arrivals.clear(); readingUntil = 0;
       }
       const previous = new Set(items.map(item => item.handle));
-      recordDoc = doc; items = reviewReplies(doc, opts.seat);
+      recordDoc = doc; items = reviewReplies(doc, opts.seat, opts.deepThreads ?? DEEP_THREADS);
       if (initialized && view) for (const item of items) {
         if (!previous.has(item.handle) && inView(item)) arrivals.add(item.handle);
       }

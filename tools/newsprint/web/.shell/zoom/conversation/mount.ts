@@ -25,7 +25,7 @@ import { mountDepartures } from "./departures.ts";
 import { renderDecision, type AttachedSuggestion } from "./decision.ts";
 import { contextOf } from "../passage.ts";
 import type { PassageHeader } from "../passage-header.ts";
-import { conversationTree, replyCountLabel, type ConversationTree } from "./branch.ts";
+import { conversationTree, replyCountLabel, DEEP_THREADS, type ConversationTree } from "./branch.ts";
 import type { ComposerTarget } from "./composer.ts";
 import { crumbLabelOf } from "./context.ts";
 import { createTimeLookup, dayLabelOf, shortTime } from "./times.ts";
@@ -114,6 +114,12 @@ export interface ConversationPageOptions {
   readonly staffSeat?: (seat: string) => void;
   readonly working?: () => readonly AgentWorkClaim[];
   readonly decide?: (handle: string, verb: "accept" | "reject") => void;
+  /**
+   * Whether a branch is a LEVEL. Defaults to `DEEP_THREADS` (off since 2026-09-24), so the page
+   * shows one flat list and no reply-count doors. Level 3 and everything that feeds it is still
+   * here and still tested -- its tests pass `true`, which is the only caller that does.
+   */
+  readonly deepThreads?: boolean;
 }
 
 const GONE = "This conversation is gone.";
@@ -124,6 +130,7 @@ const threadOfTurn = (threads: readonly Thread[], handle: string): Thread | null
   threads.find((t) => !t.deleted && t.replies.some((r) => r.handle === handle)) ?? null;
 
 export const mountConversationPage = (opts: ConversationPageOptions): ConversationPage => {
+  const deep = opts.deepThreads ?? DEEP_THREADS;
   let shelf: Shelf | null = null;
   const times = createTimeLookup();
   const departures = mountDepartures(opts.host);
@@ -222,7 +229,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
 
   /** Level 2: the passage is the head, and the turns are the ones nobody is answering. */
   const paintThread = (thread: Thread, doc: Doc, threads: readonly Thread[]): void => {
-    const tree = conversationTree(thread);
+    const tree = conversationTree(thread, deep);
     // Spec §4 / board 1PH-0: the passage with the rest of its sentence dimmed around it.
     // `contextOf` is this derivation MOVED to ../passage.ts, unchanged, so Level 1 and Level 2
     // cannot drift on what "the passage" means.
@@ -244,8 +251,14 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
         turns: turnsOf(tree.heads, times.of),
         self: opts.self,
         replies: tree.countOf,
+        // FLAT, A TURN'S PLACE SAYS NOTHING about what it answers, so the label carries it -- the
+        // one thing the second level knew that this one did not. Deep, every turn at this level is
+        // a branch root or a top-level point, so none of them has a reference and this is inert.
+        reference: tree.referenceOf,
         open: opts.open,
-        answer: answerTurn,
+        // `Reply` on a turn STARTS A BRANCH, so it is offered only where branches are a level.
+        // `renderConversation` already draws no button for a null answer.
+        answer: deep ? answerTurn : null,
         head: null,
       });
       if (thread.proposal !== undefined) {
@@ -258,7 +271,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
 
   /** Level 3: the turn is the head, and the turns are the ones answering it. */
   const paintTurn = (thread: Thread, doc: Doc, head: Reply, threads: readonly Thread[]): void => {
-    const tree = conversationTree(thread);
+    const tree = conversationTree(thread, deep);
     const children = tree.childrenOf(head.handle);
     const turns = turnsOf(children, times.of);
     const headTime = times.of(head.handle);
@@ -334,8 +347,19 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     const threads = readThreads(doc);
     times.refresh(opts.files());
     if (at.kind === "turn") {
+      // FLAT, A LINK TO A REPLY IS A LINK TO ITS THREAD: there is no page of "the turns answering
+      // this one" to open, so the thread paints and the named turn is brought into view. Every link
+      // written while branches were a level still lands, on the turn it named.
+      if (!deep) {
+        const flatThread = threadOfTurn(threads, at.handle);
+        const turn = flatThread == null ? null : conversationTree(flatThread, deep).turnOf(at.handle);
+        if (flatThread === null || turn == null || turn.deleted) { clear(TURN_GONE); return; }
+        paintThread(flatThread, doc, threads);
+        focusReply(at.handle);
+        return;
+      }
       const thread = threadOfTurn(threads, at.handle);
-      const head = thread == null ? null : conversationTree(thread).rootOf(at.handle);
+      const head = thread == null ? null : conversationTree(thread, deep).rootOf(at.handle);
       if (thread === null || head == null || head.deleted) { clear(TURN_GONE); return; }
       paintTurn(thread, doc, head, threads);
       return;
@@ -371,7 +395,7 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     }
     turn.tabIndex = -1;
     turn.focus({ preventScroll: true });
-    turn.scrollIntoView({ block: "start", behavior: opts.host.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    turn.scrollIntoView?.({ block: "start", behavior: opts.host.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   });
 
   // The editor and replies share one served index. An unread shelf makes no claim about names;
