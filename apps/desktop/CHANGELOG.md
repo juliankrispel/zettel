@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0 — 2026-09-24
+
+- A conversation is now one list of replies in the order they were written, instead of tucking some of them onto a page of their own. Replies that answered a particular message say so, with a line naming it that takes you there.
+- Reply from the box at the foot of the conversation. The Reply button on each individual message is gone, along with the "3 replies ›" row that opened a separate page.
+- Links to a reply still work, including ones made before this change: they open its conversation with that reply in view.
+
 ## 0.15.1 — 2026-09-24
 
 - Typing in a record you have been keeping for a while is quick again. Every keystroke was re-reading the record's whole history to work out who wrote what, so the longer a record had been going, the slower it got to type in — on a busy board, about half a second per character.
