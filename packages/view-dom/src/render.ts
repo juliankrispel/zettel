@@ -781,7 +781,26 @@ export const captureInline = (
 // Fully renders a fresh element for `b` (and its children) with no reuse. Exported so
 // reconcile.ts can build brand-new subtrees (inserted blocks) the same way render.ts does,
 // keeping the two code paths identical.
-export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElement => {
+/**
+ * Build a block and its whole subtree.
+ *
+ * `nodeMap`, when given, is filled in as the subtree is built -- one entry per block, descendants
+ * included. Without it, a freshly rendered subtree contributed exactly ONE entry (its root), so
+ * every block inside a container was invisible to reconcile's reference-skip on the next pass and
+ * the first keystroke after mount rebuilt the lot: 201 of 201 in a list, against 1 of 200
+ * root-level paragraphs. The old comment at reconcile's call site reasoned that descendants
+ * "become reference-skip candidates once the projector's cache has had a chance to hand back
+ * stable BlockNode objects on some later call" -- but the projector is ready immediately (198 of
+ * 200 children are reference-identical at generation 2, measured), so the only thing missing was
+ * the record. Recording here costs one Map.set per block on a path that is already building that
+ * block. Gate 1d.
+ */
+export const renderBlock = (
+  b: BlockNode,
+  map: OffsetMap,
+  doc?: Doc,
+  nodeMap?: Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>,
+): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
   setBlockIdentity(el, b.id);
   // A PASSAGE A NAMED WRITE REMOVED, named on the element so a surface can show it as gone rather
@@ -791,9 +810,12 @@ export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElemen
   if (b.removed === true) el.setAttribute("data-z-removed", "true");
   syncOrderedListStart(el, b, doc);
   const inlines = captureInline(inlineHostForBlock(el, b), b, doc);
-  for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
+  for (const child of b.children) el.appendChild(renderBlock(child, map, doc, nodeMap));
   if (doc !== undefined) decorateQuestion(el, b, doc);
-  map.blocks.set(el, { markerId: b.id, inlines });
+  const entry = { markerId: b.id, inlines };
+  map.blocks.set(el, entry);
+  // AFTER the recursion, so the map fills in post-order exactly as reconcileChildren records it.
+  nodeMap?.set(b, { el, entry });
   return el;
 };
 

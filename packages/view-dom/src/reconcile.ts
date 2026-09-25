@@ -377,11 +377,14 @@ const reconcileChildren = (
         existing.remove();
         reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, doc);
       } else {
-        // No existing element for this id at all: nothing to reuse. Its descendants (if any)
-        // aren't individually recorded into nodeMap here — a freshly-inserted subtree's
-        // children only become reference-skip candidates once the projector's cache has had a
-        // chance to hand back stable BlockNode objects for them on some later call.
-        el = renderBlock(b, map, doc);
+        // No existing element for this id at all: nothing to reuse. `renderBlock` records the
+        // whole fresh subtree into `nodeMap` as it builds it, descendants included, so every block
+        // inside it is a reference-skip candidate on the very next pass. It used to record only
+        // this block, on the reasoning that descendants would become candidates "once the
+        // projector's cache has had a chance to hand back stable BlockNode objects on some later
+        // call" -- the projector needs no such chance, and the missing entries cost a whole-
+        // container rebuild on the first keystroke after mount. Gate 1d.
+        el = renderBlock(b, map, doc, nodeMap);
       }
       // CHANGED / NEW: record the freshly-built entry and count the touch. map.blocks.get(el)
       // is guaranteed set by this point — every branch above sets it (reconcileBlockInto sets it

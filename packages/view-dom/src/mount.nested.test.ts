@@ -210,6 +210,9 @@ test("backspace within an item stays within the item: only that item's text shor
 // `doc()` (arrayStore-backed), whose `changedChunks` HINT always reports its
 // single root chunk changed -- so touched()===4 there proves NOTHING about
 // nested-store locality, only arrayStore's known non-vacuity (Gate 2). This
+// SINCE GATE 1d (2026-09-25) THE TWO HALVES AGREE: recording a fresh subtree's descendants in
+// nodeMap made the first edit after mount as cheap as the second. The cold/warm contrast this
+// was built to expose is now an equality, and that equality is what it guards.
 // test swaps in a sumTree-backed fixture, built leaf-by-leaf exactly like
 // incremental-gate.test.ts's flatRuns recipe, to measure the REAL number for a
 // CONTAINER-CHILD edit on a locality-aware store.
@@ -307,11 +310,16 @@ test("MEASUREMENT -- nested sumTree locality: touched()/removed() for two sequen
   expect(ulAfter1.children).toHaveLength(3);
   expect(ulAfter1.children[1]!.textContent).toBe("BBBb" + "b".repeat(58)); // one char deleted
 
-  expect(handle.touched()).toBe(4); // cold cache: container + all 3 items, see header comment
+  // COLD CACHE NOW COSTS WHAT WARM DOES. This read 4 -- container plus all 3 items -- until Gate 1d
+  // (2026-09-25): a freshly rendered subtree recorded only its ROOT in nodeMap, so on the first
+  // edit after mount every item missed the reference-skip and was revisited. `renderBlock` now
+  // records descendants as it builds them, so item 0 and item 2 are skipped on this edit exactly as
+  // they are on the next one. The cold/warm gap this test was written to measure has closed; both
+  // halves are kept because the EQUALITY is now the thing worth guarding.
+  expect(handle.touched()).toBe(2); // container wrapper + item 1 -- the O(dirty) number, cold
   expect(handle.removed()).toBe(0);
-  // Even though item 0/item 2 were COUNTED as touched (revisited/patched),
-  // reconcile's key-based reuse means their DOM ELEMENTS never needed to
-  // change -- "touched" means "revisited", not "recreated".
+  // Their DOM elements survive by reference, as they always did -- but now they are not even
+  // revisited, which is the stronger claim the warm half below has always made.
   expect(ulAfter1.children[0]).toBe(item0AtMount);
   expect(ulAfter1.children[2]).toBe(item2AtMount);
 
@@ -328,11 +336,10 @@ test("MEASUREMENT -- nested sumTree locality: touched()/removed() for two sequen
   expect(ulAfter2.children[1]!.textContent).toBe("BBBb" + "b".repeat(57)); // a second char deleted
   expect(materialize(handle.getDoc())).toContain("BBBb" + "b".repeat(57));
 
-  expect(handle.touched()).toBe(2); // warm cache: container wrapper + item 1 only -- the O(dirty) number
+  expect(handle.touched()).toBe(2); // warm cache: the SAME number as cold, above
   expect(handle.removed()).toBe(0);
-  // The real proof reconcile genuinely SKIPPED item 0/item 2 this time (not
-  // merely reused their element after revisiting them, as in edit 1): same
-  // reference-stability check, now meaningful at the "not even touched" level.
+  // Reconcile genuinely skipped item 0/item 2 -- as it also did on edit 1 since Gate 1d. Kept as a
+  // pair: if the cold number ever drifts above this one again, the nodeMap recording regressed.
   expect(ulAfter2.children[0]).toBe(item0AfterEdit1);
   expect(ulAfter2.children[2]).toBe(item2AfterEdit1);
 

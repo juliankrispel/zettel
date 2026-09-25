@@ -111,6 +111,59 @@ test("Gate 1 -- O(dirty) on sumTree: a one-char edit in one middle block touches
   expect(root.children[EDIT_BLOCK]!.textContent!.length).toBe(LEAF - 2); // 63 minus the deleted char
 });
 
+// A BLOCK INSIDE A CONTAINER, which is where real documents keep their blocks. Gate 1's corpus is
+// root-level paragraphs, so it cannot see this: on a FRESH render the only nodeMap entry recorded
+// is the top-level one, because a fresh subtree is built by `renderBlock`, which never recorded its
+// descendants. The projector hands back reference-identical children immediately (measured: 198 of
+// 200 at generation 2), so the cache is ready and the map is empty -- and the first keystroke after
+// mount rebuilds EVERY block in the container (201 of 201, against 1 of 200 root-level paragraphs).
+// It self-heals at generation 3, because by then reconcileChildren has recorded them, which is why
+// it never showed up as slow typing -- only as a mount cost.
+//
+// The invariant is stated as an equality rather than a number: the FIRST keystroke after mount must
+// cost what the SECOND does. A hard-coded count would drift with unrelated container bookkeeping.
+const CONTAINED = 200;
+const containerDoc = (): Doc => {
+  const listId = pid("cont", 0);
+  const runs: Run[] = [marker(listId, "list")];
+  for (let i = 0; i < CONTAINED; i++) {
+    runs.push(marker(pid("cont", 1 + i * LEAF), "list-item", {}, listId));
+    runs.push(text(pid("cont", 2 + i * LEAF), "x".repeat(LEAF - 2)));
+  }
+  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
+};
+
+test("Gate 1d -- inside a container, the FIRST keystroke after mount costs what the second does", () => {
+  const doc1 = containerDoc();
+  const p = projector();
+  const root = document.createElement("div");
+  // PROJECT ONCE. A second `project` of the same doc perturbs the projector's incremental caches,
+  // so the tree reconciled and the tree asserted over must be the same object -- otherwise this
+  // gate measures cache churn it created itself, which is how its first draft "failed" against a
+  // working fix.
+  const tree1 = p.project(doc1);
+  let gen = reconcile(root, tree1, undefined, doc1);
+
+  // NON-VACUITY: the corpus really is one container holding CONTAINED blocks, which is the only
+  // shape that can lose the reference-skip. A flat corpus would make the equality trivial.
+  expect(rootBlocks(tree1)[0]!.children.length).toBe(CONTAINED);
+
+  const editAt = 1 + 20 * LEAF + 5;
+  let d: Doc = doc1;
+  const touches: number[] = [];
+  for (let k = 1; k <= 2; k++) {
+    d = applyOp(d, spliceAt(d, editAt, 1, undefined, undefined, undefined, pid("del", k)));
+    gen = reconcile(root, p.project(d), gen.nodeMap, d);
+    touches.push(gen.touched);
+  }
+  const [first, second] = touches as [number, number];
+  // Before the fix: 201 then 3.
+  expect(first, `first keystroke rebuilt ${first} blocks, second rebuilt ${second}`).toBe(second);
+  // And it is O(dirty), not O(document) -- an equality alone would also be satisfied by both
+  // being 201, which is the failure wearing a disguise.
+  expect(first).toBeLessThan(CONTAINED);
+});
+
 test("Gate 1b -- checked task reconcile consumes projected checked state, not record-wide marker attrs", () => {
   const attrsAt = vi.spyOn(model, "attributesAt");
   try {
