@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { tmpDirMaker } from "../../../scripts/test-tmp-dir.ts";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -6,6 +7,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+
+/** Every temp dir this file makes, removed when the file finishes. */
+const tmpHere = tmpDirMaker(after);
 import {
   createAgentSupervisor, type AgentWake, type SpawnFn, type SupervisorRunner,
 } from "../src/agent-supervisor.ts";
@@ -51,7 +55,7 @@ const ledger = (stateDir: string): readonly Record<string, unknown>[] => {
 };
 
 test("cold spawn uses argv only, logs locally, then same-thread work resumes", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-"));
+  const stateDir = tmpHere("agent-supervisor-");
   const sp = recorder();
   let now = Date.parse("2026-09-03T12:00:00.000Z");
   let ids = 0;
@@ -97,7 +101,7 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
 });
 
 test("a Codex-shaped declaration extracts thread_id and resumes through its subcommand", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-codex-"));
+  const stateDir = tmpHere("agent-supervisor-codex-");
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
@@ -125,7 +129,7 @@ test("a Codex-shaped declaration extracts thread_id and resumes through its subc
 });
 
 test("a runner without resumeArgv caches its declared id but every start stays cold", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-declared-cold-"));
+  const stateDir = tmpHere("agent-supervisor-declared-cold-");
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
@@ -145,7 +149,7 @@ test("a runner without resumeArgv caches its declared id but every start stays c
 });
 
 test("other-thread, expired, and missing session ids stay cold", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-cold-"));
+  const stateDir = tmpHere("agent-supervisor-cold-");
   const sp = recorder();
   let now = 1_000;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => now, id: () => `run-${sp.calls.length + 1}` });
@@ -166,7 +170,7 @@ test("other-thread, expired, and missing session ids stay cold", () => {
 });
 
 test("absent, malformed, empty, non-string, and unterminated session ids stay cold", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-bad-session-"));
+  const stateDir = tmpHere("agent-supervisor-bad-session-");
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
@@ -185,7 +189,7 @@ test("absent, malformed, empty, non-string, and unterminated session ids stay co
 });
 
 test("one process per seat queues latest work per thread and drains threads in order", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-queue-"));
+  const stateDir = tmpHere("agent-supervisor-queue-");
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
@@ -214,7 +218,7 @@ test("one process per seat queues latest work per thread and drains threads in o
 });
 
 test("timeout sends one SIGTERM and writes no ledger row until the child really closes", async () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-timeout-"));
+  const stateDir = tmpHere("agent-supervisor-timeout-");
   const sp = recorder();
   const timedOut: AgentWake[] = [];
   const now = Date.parse("2026-09-03T13:00:00.000Z");
@@ -237,7 +241,7 @@ test("timeout sends one SIGTERM and writes no ledger row until the child really 
 });
 
 test("spawn error releases the seat honestly; stop signals children and drops pending work", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-error-"));
+  const stateDir = tmpHere("agent-supervisor-error-");
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
@@ -256,7 +260,7 @@ test("spawn error releases the seat honestly; stop signals children and drops pe
 });
 
 test("a resumed-template spawn error keeps the resume temperature", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-resume-error-"));
+  const stateDir = tmpHere("agent-supervisor-resume-error-");
   const sp = recorder();
   let ids = 0;
   const spawn: SpawnFn = (cmd, args, opts) => {
@@ -292,7 +296,7 @@ test("a resumed-template spawn error keeps the resume temperature", () => {
 // So: name the thread, name the reply verb, name the door the runner actually mounted, and never
 // say `post`. A guest under a timer must not spend it discovering what it was given.
 test("the briefing names the thread, the reply verb, and the open door — never `post`", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-briefing-"));
+  const stateDir = tmpHere("agent-supervisor-briefing-");
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
@@ -326,7 +330,7 @@ test("working claims follow actual runs, branches, timeout and shutdown, never q
   const sp = recorder();
   let ids = 0;
   const supervisor = createAgentSupervisor({
-    stateDir: mkdtempSync(join(tmpdir(), "supervisor-working-")),
+    stateDir: tmpHere("supervisor-working-"),
     spawn: sp.spawn, id: () => `run-${++ids}`, now: () => 42,
   });
   const dir = wake().dir;
@@ -361,7 +365,7 @@ for (const [label, reply, branch, placement] of [
 ] as const) {
   test(`staff briefing: ${label} answers once at its placement, then attaches edits`, () => {
     const sp = recorder();
-    const supervisor = createAgentSupervisor({ stateDir: mkdtempSync(join(tmpdir(), "staff-brief-")), spawn: sp.spawn });
+    const supervisor = createAgentSupervisor({ stateDir: tmpHere("staff-brief-"), spawn: sp.spawn });
     supervisor.summon(runner(), wake({ reply, ...(branch === undefined ? {} : { branch }) }));
     const brief = sp.calls[0]!.args.at(-1)!;
     assert.match(brief, /answer in ONE reply with zettel_reply/);
@@ -385,7 +389,7 @@ for (const [label, reply, branch, placement] of [
 // gates are the whole of that fix: the sentence appears only when a notebook was actually made,
 // and it names it.
 test("the briefing names the seat's notebook and tells the staff to read it first", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-notebook-"));
+  const stateDir = tmpHere("agent-supervisor-notebook-");
   const sp = recorder();
   const asked: string[] = [];
   const supervisor = createAgentSupervisor({
@@ -403,7 +407,7 @@ test("the briefing names the seat's notebook and tells the staff to read it firs
 });
 
 test("no notebook, no sentence about one — and the summons still goes out", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-no-notebook-"));
+  const stateDir = tmpHere("agent-supervisor-no-notebook-");
   const sp = recorder();
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, notebook: () => null });
 
@@ -416,7 +420,7 @@ test("no notebook, no sentence about one — and the summons still goes out", ()
 });
 
 test("a notebook that throws is logged and costs the summons nothing", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-notebook-throws-"));
+  const stateDir = tmpHere("agent-supervisor-notebook-throws-");
   const sp = recorder();
   const logged: string[] = [];
   const supervisor = createAgentSupervisor({
@@ -432,7 +436,7 @@ test("a notebook that throws is logged and costs the summons nothing", () => {
 });
 
 test("a host that supplies no notebook function at all is the old behaviour, minus the empty promise", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-notebook-absent-"));
+  const stateDir = tmpHere("agent-supervisor-notebook-absent-");
   const sp = recorder();
   createAgentSupervisor({ stateDir, spawn: sp.spawn }).summon(runner(), wake());
   assert.doesNotMatch(sp.calls[0]!.args.at(-1)!, /notebook/i);
@@ -441,7 +445,7 @@ test("a host that supplies no notebook function at all is the old behaviour, min
 // ---- the runner's own env: the account it answers from (2026-09-14) --------------------------
 
 test("a runner's env block reaches the child, and the host's wake facts still win over it", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-"));
+  const stateDir = tmpHere("agent-supervisor-");
   const sp = recorder();
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => 0, id: () => "run-env" });
   supervisor.summon(runner({ env: { CLAUDE_CONFIG_DIR: "/Users/someone/.claude-work", ZETTEL_SEAT: "impostor" } }), wake());
@@ -453,7 +457,7 @@ test("a runner's env block reaches the child, and the host's wake facts still wi
 });
 
 test("a runner without an env block spawns exactly as before", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-"));
+  const stateDir = tmpHere("agent-supervisor-");
   const sp = recorder();
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => 0, id: () => "run-noenv" });
   supervisor.summon(runner(), wake());
@@ -462,7 +466,7 @@ test("a runner without an env block spawns exactly as before", () => {
 
 
 test("a chosen command receives cold and resume arguments as data in its shell", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "agent-command-"));
+  const stateDir = tmpHere("agent-command-");
   const sp = recorder();
   const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `command-${sp.calls.length}` });
   const selected = runner({ command: { name: "claude-work", shell: "/bin/zsh" } });
@@ -482,7 +486,7 @@ test("a chosen command receives cold and resume arguments as data in its shell",
 
 
 test("stopping a shell command also terminates its child process", { skip: !existsSync("/bin/zsh") }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agent-command-stop-"));
+  const dir = tmpHere("agent-command-stop-");
   const pidFile = join(dir, "child-pid");
   writeFileSync(join(dir, ".zshrc"), 'claude-work() { sleep 60 & echo $! > "$CHILD_PID_FILE"; wait; }\n');
   const supervisor = createAgentSupervisor({ stateDir: dir });

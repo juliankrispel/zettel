@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { tmpDirFactory } from "../../../scripts/test-tmp-dir.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import {
   DEFAULT_RESUME_WITHIN_MS, matchRunner, readRunnersChecked, runnersPath, type RunnerEntry,
 } from "../src/runners-config.ts";
 
-const tmpCfg = (): string => mkdtempSync(join(tmpdir(), "runners-cfg-"));
+const tmpCfg = tmpDirFactory(after, "runners-cfg-");
 const entry = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   seat: "cc/foo",
   argv: ["/usr/local/bin/claude", "-p", "{prompt}"],
