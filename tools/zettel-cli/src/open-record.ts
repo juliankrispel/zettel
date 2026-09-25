@@ -116,7 +116,8 @@ export const openRecord = (recordDir: string, stateRoot: string, opts: ReadOpts 
     // document under `usedSnapshot: true`. That is the one failure this design must not have, and
     // it is why `applyFrom` takes the classification separately (`read-record.ts:100-126`).
     const cls = classifyRecord(txns);
-    const doc = applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, recordDir, opts).doc;
+    // `true`: a snapshot's base is plaintext by construction, on a sealed record too.
+    const doc = applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, recordDir, opts, true).doc;
     return { doc, usedSnapshot: true, reason: null };
   } catch (err) {
     return drop(reasonFor(err, "applying the tail"));

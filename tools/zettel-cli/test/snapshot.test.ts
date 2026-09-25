@@ -160,3 +160,32 @@ test("an UNSIGNED record is refused, not thrown at", () => {
   const { baseJson, txns } = readDir(fx.dir);
   assert.equal(buildSnapshot(baseJson, txns, fx.dir, { keysRoot: fx.keysRoot }), null);
 });
+
+/**
+ * THE SHAPE EVERY REAL RECORD HAS.
+ *
+ * Every other test that applies a tail onto a snapshot base uses a CLEAR fixture, and all three
+ * sealed tests exercise paths where the snapshot is DISCARDED (no key, failed authentication,
+ * retired epoch). So the happy path was never run on a sealed record — and it did not work: a
+ * snapshot's base is plaintext by construction (`serialize(doc)`), while `loadDoc` requires a
+ * sealed record's base to be a sealed envelope, so `applyFrom` threw
+ * `doc-dir: sealed record has a clear base.json`.
+ *
+ * Found by measuring, not by reading: the probe for N refused every one of the 36 signed records
+ * in `~/.local/share/zettel/held`. A feature inert on every record that matters, under a suite
+ * that was green.
+ */
+test("a SEALED record's snapshot plus tail equals its full replay", () => {
+  const fx = signedSealedRecord();
+  const { baseJson, txns } = readDir(fx.dir);
+  const opts = { keysRoot: fx.keysRoot };
+  const full = replayRecord(baseJson, txns, fx.dir, opts).doc;
+
+  const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts);
+  assert.notEqual(snap, null, "a sealed record must be snapshottable");
+
+  const cls = classifyRecord(txns);
+  const viaSnapshot = applyFrom(snap!.baseJson, tailOf(snap!, txns), cls, txns, fx.dir, opts, true).doc;
+
+  assert.equal(sameDocument(viaSnapshot, full), null);
+});

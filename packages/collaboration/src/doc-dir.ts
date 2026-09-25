@@ -299,6 +299,26 @@ export const loadDoc = (
    * who may write -- the one thing a cache must never become.
    */
   precomputed?: RecordClass,
+  /**
+   * The base handed in is ALREADY PLAINTEXT, even though this record is sealed.
+   *
+   * True for exactly one caller: a reader applying a tail onto a SNAPSHOT's base. A snapshot's
+   * base is `serialize(doc)` by construction -- derived plaintext, never a sealed envelope -- so
+   * without this the sealed branch below demands an envelope and throws
+   * `sealed record has a clear base.json`. The record is still sealed and its TRANSACTIONS are
+   * still `tv:2`, so the unsealer is still built and still consulted per file; only the base skips
+   * unsealing.
+   *
+   * The plaintext lives in the state root under the record's own regime, sealed at rest by
+   * `snapshot-store.ts` and handed here already opened -- passing this does not put plaintext
+   * anywhere new.
+   *
+   * PASSED FROM `read-record.ts` AND NOWHERE ELSE, like `precomputed` above. Found 2026-09-25 by
+   * measurement, not review: every sealed test in the snapshot suite exercised a path where the
+   * snapshot was DISCARDED, so the happy path was green and the feature was inert on all 36
+   * signed records on this machine.
+   */
+  basePlaintext = false,
 ): Doc => {
   const classified = precomputed ?? classifyRecord(txns);
 
@@ -323,7 +343,12 @@ export const loadDoc = (
   // never touches `seal.unseal.unsealTxn` at all. See the `plaintext === null` branch below for
   // why (task-6 review, Important 3).
   let unsealOf: ((env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null) | undefined;
-  if (sealedRegime && seal !== undefined) {
+  if (sealedRegime && seal !== undefined && basePlaintext) {
+    // A SNAPSHOT'S BASE: already plaintext. The transactions are untouched by this -- they are
+    // still tv:2 and still go through the memoized unsealer below, exactly as they would have.
+    base = deserialize(baseJson);
+    unsealOf = (env, name, json) => unsealTxnCached(seal.unseal.reader, name, json, () => seal.unseal.unsealTxn(env, name));
+  } else if (sealedRegime && seal !== undefined) {
     const sb = parseSealedBase(baseJson);
     if (sb === null) throw new Error("doc-dir: sealed record has a clear base.json");
     const plaintext = unsealBaseCached(seal.unseal.reader, BASE_FILE_NAME, baseJson, () => seal.unseal.unsealBase(baseJson));

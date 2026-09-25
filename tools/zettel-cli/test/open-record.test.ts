@@ -311,3 +311,27 @@ test("disagreement: same identity, different bytes, the log wins and keeps every
   assert.deepEqual(readdirSync(join(fx.dir, "txns")).sort(), before, "the record lost a transaction");
   assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
 });
+
+/**
+ * THE READER, ON THE SHAPE EVERY REAL RECORD HAS.
+ *
+ * `a good snapshot is used` above uses a CLEAR fixture, and every sealed test in this file
+ * exercises a path where the snapshot is DISCARDED. So nothing proved that `openRecord` can
+ * actually USE a snapshot on a sealed record — and until `basePlaintext` it could not: the base a
+ * snapshot carries is `serialize(doc)`, and `loadDoc` demanded a sealed envelope.
+ *
+ * This is the assertion that would have failed. `usedSnapshot` is what makes it an assertion
+ * rather than a coincidence: without it the test passes on the fallback path, which is exactly how
+ * the gap survived.
+ */
+test("a SEALED record opens through its snapshot, not merely to the right document", (t) => {
+  const fx = signedSealedRecord();
+  const stateRoot = tmpDirFor(t, "open-record-sealed-happy");
+  writeGood(fx, stateRoot, 3);
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+
+  assert.equal(out.usedSnapshot, true, out.reason ?? "no reason given");
+  assert.equal(out.reason, null);
+  assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
+});

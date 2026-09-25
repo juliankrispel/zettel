@@ -125,6 +125,9 @@ export const applyFrom = (
   chain: readonly TxnFile[],
   subject: string,
   opts: ReadOpts = {},
+  /** `baseJson` is a SNAPSHOT's base -- already plaintext, even on a sealed record. See
+   *  `loadDoc`'s own parameter note; this is the only place it is ever set. */
+  basePlaintext = false,
 ): { readonly doc: Doc; readonly sealedAbsent: readonly SealedAbsence[] } => {
   const sealedAbsent: SealedAbsence[] = [];
   // Read `cls.salt` off the narrowed value rather than re-reading it inside the branch: it is
@@ -144,7 +147,7 @@ export const applyFrom = (
   }
   // `cls` is handed through so `loadDoc` does not re-classify what it was given. This is the ONLY
   // call site allowed to pass it; see the parameter's own note in doc-dir.ts.
-  const doc = loadDoc(baseJson, apply, opts.onQuarantine, opts.onSkips, seal, cls);
+  const doc = loadDoc(baseJson, apply, opts.onQuarantine, opts.onSkips, seal, cls, basePlaintext);
   return { doc, sealedAbsent };
 };
 
