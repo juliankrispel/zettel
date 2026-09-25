@@ -707,6 +707,26 @@ git commit -m "feat(cli): store a snapshot outside the record, under the record'
 
 ### Task 5: The reader (Pin 5)
 
+**THE CACHE MAY NEVER MAKE A RECORD LESS OPENABLE THAN IT WAS WITHOUT ONE.** Any throw anywhere on
+the snapshot path — reading it, digesting it, `lateArrival`, applying the tail — is caught by the
+reader and answered the same way: **drop the snapshot, replay the full log, and say why in words.**
+A snapshot is a derived cache; the one thing it must never do is turn a readable record into an
+error.
+
+**Two kinds of throw, and the reason must tell them apart.** Most name a defect in the CACHE
+(stale, corrupt, unreadable) and the right response is silent repair — drop and rebuild. But
+`lateArrival`'s equality throw names a defect in the **LOG**: two transactions from one agent at
+one `seq` and one start counter is a double-sold counter, the shape the reload fix closed, and the
+full replay meets it too wherever `insertSorted` puts equal keys. Dropping the snapshot does not
+fix that and rebuilding will meet it again, so the reason must say plainly *"two transactions share
+a causal key; the record's log has a counter collision"* — a sentence that gets the record FILED
+rather than the read RETRIED.
+
+- [ ] **Step 5.x: the collision test.** A colliding pair on disk; `openRecord` returns **the log's
+      document** (not an error), the snapshot file is **gone**, and the reported reason **names the
+      collision**. Sits beside Task 3's ten: Task 3 proves the primitive refuses, this proves the
+      reader survives the refusal.
+
 The previous revision called `openRecord` in every fallback test and claimed to add no production behaviour. Something has to consult the store, verify, choose, and drop on failure. This is it.
 
 **Files:**
