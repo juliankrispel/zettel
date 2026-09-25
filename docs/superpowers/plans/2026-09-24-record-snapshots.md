@@ -638,13 +638,25 @@ shape of `base.json`, which is what the sealing constraint below is saying anywa
 
 **THE SEAL IS BOUND TO THE FILENAME, NOT THE PATH.** `sealBase` calls
 `sealContent({ …, fileName: BASE_FILE_NAME })`, so a snapshot's sealed state must be sealed AND
-unsealed under the literal name `base.json`, however it is stored. Seal it under its own path and
-it decrypts to nothing, silently.
+unsealed under the literal name `base.json`, however it is stored.
+
+**Corrected 2026-09-25, measured rather than reasoned.** This first said a mis-named seal "decrypts
+to nothing, silently". It does not. `fileName` goes into BOTH the HKDF key derivation
+(`contentSubkey`) and the GCM additional data (`contentAad`), so the wrong name fails
+authentication and `unsealContent` **THROWS** — probed directly: `Unsupported state or unable to
+authenticate data`. `unsealBaseCached` then propagates it on purpose ("a base that fails to unseal
+in a way its own type can't express is a defect worth a hard stop, not a quarantine").
+
+The constraint stands; its reason changes, and so does the test. The danger is not a base that
+reads empty — it is a THROW on every open of a sealed record, survivable only because the reader
+(Task 5) catches anything on the snapshot path and falls back to the log. Getting the name right in
+the store is what stops the cache from making a readable record look broken.
 
 - [ ] Name it in the store as a constant with a comment saying why: *the ciphertext is bound to
       the filename it will be read as, not the path it lives at.*
-- [ ] **Tripwire test:** seal under the snapshot's own path and prove it unseals to nothing. A
-      future refactor that "corrects" the name then breaks loudly instead of reading empty.
+- [ ] **Tripwire test:** seal under the snapshot's own path and prove the unseal THROWS an
+      authentication failure — not that it returns empty. A future refactor that "corrects" the
+      name to match the path then fails this test instead of breaking every sealed record's open.
 - [ ] Do NOT touch the sealing primitive. One pin, not a second.
 
 ### Task 4 (original brief): Where a snapshot lives, and its regime
