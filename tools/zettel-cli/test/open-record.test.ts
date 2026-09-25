@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   classifyRecord, sameDocument, sealContent, orderKeyOf, parseAnyTxn, type TxnFile,
@@ -214,4 +214,100 @@ test("a counter collision is reported as a LOG defect, and the record still open
   assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false);
   // NOT AN ERROR. The record opens; the collision is reported in words.
   assert.ok(out.doc !== null && out.doc !== undefined);
+});
+
+/**
+ * THE FALLBACK SUITE — every way a snapshot can be untrustworthy, proved at the READER.
+ *
+ * The store's own tests prove `readSnapshot` answers null for these. That is not the same claim:
+ * null is only useful if the reader above turns it into the log's document rather than an error.
+ * Each case below therefore asserts three things — which path ran, what the reader SAID, and that
+ * the document equals a full replay taken after the sabotage.
+ *
+ * Asserting the reason is what the plan asked for as "read every failure and confirm it fails
+ * because of the sabotage, not a broken fixture". Written as an assertion, it keeps holding after
+ * the day someone reads it once.
+ */
+
+test("a corrupt snapshot file falls back to the log", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "open-record-corrupt");
+  writeGood(fx, stateRoot, 3);
+  writeFileSync(snapshotPathFor(fx.dir, stateRoot), "{not json", "utf8");
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+
+  assert.equal(out.usedSnapshot, false, "must NOT have trusted the snapshot");
+  assert.match(out.reason ?? "", /no usable snapshot/i);
+  assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
+});
+
+test("a snapshot from a store version this build does not know falls back", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "open-record-version");
+  writeGood(fx, stateRoot, 3);
+  const path = snapshotPathFor(fx.dir, stateRoot);
+  const stored = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...stored, store: 99 }), "utf8");
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+
+  assert.equal(out.usedSnapshot, false);
+  assert.match(out.reason ?? "", /no usable snapshot/i);
+  assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
+});
+
+test("a snapshot built under a retired epoch falls back", (t) => {
+  const fx = signedSealedRecord();
+  const stateRoot = tmpDirFor(t, "open-record-epoch");
+  writeGood(fx, stateRoot, 3);
+
+  // `epochTips`, a sorted tip SET — not `epoch`. The plan's snippet set a field that does not
+  // exist, which leaves the real one valid and passes while proving nothing (audit row 4). So
+  // assert the field is there before moving it.
+  const path = snapshotPathFor(fx.dir, stateRoot);
+  const before = (JSON.parse(readFileSync(path, "utf8")) as { snapshot: { epochTips: string[] } }).snapshot.epochTips;
+  assert.ok(Array.isArray(before) && before.length > 0, "fixture has no epoch tips to retire");
+  tamper(path, (s) => ({ ...s, epochTips: ["epoch-that-never-was"] }));
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+
+  assert.equal(out.usedSnapshot, false);
+  assert.match(out.reason ?? "", /no usable snapshot/i);
+  assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
+});
+
+/**
+ * DISAGREEMENT — the failure identity can never see, forged on DISK rather than in the snapshot.
+ *
+ * The digest test above tampers the snapshot's stored digest, which proves the comparison runs.
+ * This proves the thing the comparison is FOR: a transaction whose bytes changed while its
+ * `{agent, range}` did not. The snapshot still names it, it is still on disk, the high key is
+ * unchanged — and only the signature fingerprint disagrees. The log wins (Pin 4), and nothing in
+ * `txns/` is touched on the way: a cache may delete itself, never a record.
+ */
+test("disagreement: same identity, different bytes, the log wins and keeps every transaction", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "open-record-disagree");
+  const { txns } = reading(fx);
+  writeGood(fx, stateRoot, 3);
+
+  // NOT the causally first transaction: that is the FOUNDING SELF-GRANT, and breaking its
+  // signature destroys the record's whole classification, so the epoch fold moves and
+  // `readSnapshot` retires the snapshot before the digest is ever compared — the reason read
+  // "no usable snapshot". The victim must be an ordinary absorbed edit.
+  const victim = causalPrefix(txns, 3)[2]!;
+  const before = readdirSync(join(fx.dir, "txns")).sort();
+  const env = JSON.parse(victim.json) as { sig: string };
+  assert.equal(typeof env.sig, "string", "the digest is over `sig`; a fixture without one proves nothing");
+  const flipped = env.sig[0] === "A" ? `B${env.sig.slice(1)}` : `A${env.sig.slice(1)}`;
+  writeFileSync(join(fx.dir, "txns", victim.name), JSON.stringify({ ...env, sig: flipped }), "utf8");
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+
+  assert.equal(out.usedSnapshot, false);
+  assert.match(out.reason ?? "", /fingerprint/i, "the reason must name the digest, not staleness");
+  assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false, "the cache must drop itself");
+  assert.deepEqual(readdirSync(join(fx.dir, "txns")).sort(), before, "the record lost a transaction");
+  assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
 });
