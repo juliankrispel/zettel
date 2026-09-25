@@ -106,11 +106,25 @@ export const buildSnapshot = (
     onSkips: (s) => { skips.push(...s); opts.onSkips?.(s); },
   });
   if (snapshotRefusal({ sealedAbsent, quarantined, skips }) !== null) return null;
+  // A RECORD THIS CANNOT FINGERPRINT IS REFUSED, NOT THROWN AT. `sigDigestOf` reads each
+  // envelope's `sig`, which an UNSIGNED record does not have, so it throws there — and an unsigned
+  // record is a legitimate record, not an error. The contract is `Snapshot | null`; refusing is
+  // what null is for. Found 2026-09-25 by auditing the plan's claims: `buildSnapshot` threw
+  // "transaction cc/fixture-peer:0-33 has no sig; cannot fingerprint it" on the unsigned fixture.
+  //
+  // Refusing rather than inventing a second digest shape is deliberate: a byte-sensitive
+  // fingerprint over CLEAR fields is what lets a reader detect a file whose content changed while
+  // its identity did not, and `sig` is the only such field. An unsigned record has no equivalent,
+  // so it has no snapshot until someone rules on what its fingerprint should be.
+  const digest = ((): string | null => {
+    try { return sigDigestOf(txns); } catch { return null; }
+  })();
+  if (digest === null) return null;
   return {
     version: 1,
     baseJson: serialize(doc),
     absorbed: [...identitySetOf(txns)].sort(),
-    digest: sigDigestOf(txns),
+    digest,
     epochTips: epochTipsOf(txns),
     highKey: highKeyOf(txns),
   };

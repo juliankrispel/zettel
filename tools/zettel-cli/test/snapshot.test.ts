@@ -5,7 +5,7 @@ import { compareOrder } from "@zettel/editor-core";
 import { readDir } from "../src/doc-io.ts";
 import { replayRecord, applyFrom } from "../src/read-record.ts";
 import { buildSnapshot, tailOf, absorbedOnDisk, highKeyOf, lateArrival, epochTipsOf } from "../src/snapshot.ts";
-import { signedSealedRecord, signedClearRecord } from "./signed-fixtures.ts";
+import { signedSealedRecord, signedClearRecord, unsignedRecord } from "./signed-fixtures.ts";
 
 /**
  * A CAUSAL prefix, never a slice of `readDir`.
@@ -163,4 +163,14 @@ test("two transactions claiming one place in the order are refused, not ranked",
 
   assert.throws(() => lateArrival(snap, [...txns, twin]),
     /one place in the causal order|refusing rather than choosing/);
+});
+
+test("an UNSIGNED record is refused, not thrown at", () => {
+  // The digest is over each envelope's `sig`, and an unsigned record has none. That is a refusal
+  // -- the contract is `Snapshot | null` -- not an exception: an unsigned record is a legitimate
+  // record. Before this, buildSnapshot threw "has no sig; cannot fingerprint it" from inside
+  // sigDigestOf, which no caller of a `| null` API would think to catch.
+  const fx = unsignedRecord();
+  const { baseJson, txns } = readDir(fx.dir);
+  assert.equal(buildSnapshot(baseJson, txns, fx.dir, { keysRoot: fx.keysRoot }), null);
 });

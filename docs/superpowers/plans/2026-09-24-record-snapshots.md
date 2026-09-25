@@ -24,6 +24,14 @@
 - **Equivalence is `sameDocument` (`packages/collaboration/src/same-document.ts`), never a byte
   comparison.** It returns `null` or a sentence naming the first difference. Byte equality answers
   a stricter question and once called a correct snapshot a defect.
+- **Every claim in this plan about how a named mechanism behaves carries the file and line it was
+  read from, or is marked *unverified* in the text.** A reader can then tell the two apart at a
+  glance, and an unverified claim is a step's FIRST JOB, not its premise. This exists because three
+  claims were written from reasoning, sat under prose that had been corrected, and were then
+  trusted: `replayRecord` on a tail (it withholds everything), byte equality as the equivalence
+  gate (the constraint above forbids it), and a mis-named seal "decrypting to nothing, silently"
+  (it throws — `seal.ts:69-95`, probed). One in three of the claims audited on 2026-09-25 was
+  stale. See the audit table in `receipts/2026-09-25-snapshot-audit.md`.
 - **Every code snippet in this plan is executable against the interfaces named in the file table.
   A snippet that calls something the plan has since superseded is a defect in the plan, fixed
   before the step runs — not worked around while running it.** This is a rule because it was a
@@ -830,7 +838,10 @@ const mustFallBack = {
   corrupt:     () => writeFileSync(snapshotPathFor(recordDir, stateRoot), "{not json"),
   wrongVersion:() => writeFileSync(snapshotPathFor(recordDir, stateRoot), JSON.stringify({ ...goodSnap, version: 2 })),
   staleSet:    () => writeSnapshot(recordDir, stateRoot, { ...goodSnap, absorbed: ["nobody:0-0"] }, cls, opts),
-  epochMoved:  () => writeSnapshot(recordDir, stateRoot, { ...goodSnap, epoch: retiredEpoch }, cls, opts),
+  // `epochTips`, NOT `epoch`: Task 3 made it a sorted tip SET, because a record can stand on
+  // several at once. `{ ...goodSnap, epoch: … }` sets a field that does not exist, leaves
+  // epochTips valid, and the case passes while proving nothing.
+  epochMoved:  () => writeSnapshot(recordDir, stateRoot, { ...goodSnap, epochTips: [retiredEpoch] }, cls, opts),
 };
 
 for (const [name, sabotage] of Object.entries(mustFallBack)) {
