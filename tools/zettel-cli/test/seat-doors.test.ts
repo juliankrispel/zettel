@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { tmpDirFactory } from "../../../scripts/test-tmp-dir.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -20,7 +21,7 @@ const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 // Fixtures live in /tmp, which has no `.git` above it, so `deriveAgent` genuinely returns null
 // and the chain under test is the one asserted. XDG_CONFIG_HOME points INSIDE the fixture, so
 // no test can read or write the developer's real ~/.config/zettel.
-const fixture = (): string => mkdtempSync(join(tmpdir(), "zettel-doors-"));
+const fixture = tmpDirFactory(after, "zettel-doors-");
 
 interface Run { status: number | null; stdout: string; stderr: string; both: string }
 

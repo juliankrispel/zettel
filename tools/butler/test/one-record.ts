@@ -1,9 +1,14 @@
-import type { Server } from "node:http";
+import { after } from "node:test";
+
+import { tmpDirMaker } from "../../../scripts/test-tmp-dir.ts";import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { serveRoots } from "../src/serve.ts";
+
+/** Every temp dir this file makes, removed when the file finishes. */
+const tmpHere = tmpDirMaker(after);
 
 // createButler's test seat, re-hosted: one record, served by the SAME serveRoots that owns
 // production. The shelf finds a record when it is named `*.zettel` and holds a base.json
@@ -12,7 +17,7 @@ import { serveRoots } from "../src/serve.ts";
 
 /** A `<root>/<name>.zettel` directory with `txns/`. The caller writes base.json as the test needs. */
 export const recordDir = (name = "rec"): string => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "one-record-")));
+  const root = realpathSync(tmpHere("one-record-"));
   const dir = join(root, `${name}.zettel`);
   mkdirSync(join(dir, "txns"), { recursive: true });
   return dir;
