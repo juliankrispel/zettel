@@ -24,6 +24,16 @@
 - **Equivalence is `sameDocument` (`packages/collaboration/src/same-document.ts`), never a byte
   comparison.** It returns `null` or a sentence naming the first difference. Byte equality answers
   a stricter question and once called a correct snapshot a defect.
+- **Every code snippet in this plan is executable against the interfaces named in the file table.
+  A snippet that calls something the plan has since superseded is a defect in the plan, fixed
+  before the step runs — not worked around while running it.** This is a rule because it was a
+  rescue: the ruling above changed the apply path, the prose was updated, and the snippets under
+  it were not. Task 3's proof called `replayRecord` on a tail (the 827-withheld failure, written
+  into its own test), took its prefix by slicing a filename-ordered list (the flaw that condemned
+  `dfc117a3`), and asserted byte equality the constraint above forbids — and Task 5's READER did
+  the same `replayRecord` call in production, inside a `catch` that cannot fire, because a
+  withheld replay returns a wrong document rather than throwing. Audited and corrected 2026-09-25:
+  one reader, four equivalence assertions, one prefix, one proof.
 - Version and changelog: any user-visible change bumps `tools/zettel-cli/package.json` and gains a `CHANGELOG.md` entry in the same commit. When in doubt, patch.
 
 ### Facts established by measurement (do not re-derive)
@@ -415,9 +425,29 @@ history as the record of why**, and revive on top of it with four changes:
 test("snapshot plus tail equals full replay", () => {
   const { baseJson, txns } = readDir(rec);
   const full = replayRecord(baseJson, txns, rec).doc;
-  const snap = buildSnapshot(baseJson, txns.slice(0, 3), rec)!;
-  const viaSnapshot = replayRecord(snap.baseJson, tailOf(snap, txns), rec).doc;
-  assert.equal(serialize(viaSnapshot), serialize(full));
+  // A CAUSAL prefix, never a slice of readDir. `readDir` is filename-ordered, and a filename
+  // prefix is not a causal one -- slicing it is the flaw that condemned dfc117a3's experiment.
+  const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), rec)!;
+  // VALIDATE OVER THE LOG, APPLY THE TAIL. `replayRecord(snap.baseJson, tail, ...)` would
+  // classify the TAIL, find no founding self-grant, and withhold everything -- the 827-withheld
+  // failure, written into its own proof. `applyFrom` is what Task 3.5 landed for this.
+  const cls = classifyRecord(txns);
+  const viaSnapshot = applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, rec).doc;
+  // `sameDocument`, never serialized bytes: a full replay's encoding is order-dependent even
+  // when its document is not. Bytes are row 173's gate, not this one.
+  assert.equal(sameDocument(viaSnapshot, full), null);
+});
+
+test("a name-order prefix that is not a causal prefix is refused, not snapshotted", () => {
+  // The negative twin of the test above. Filename order and causal order diverge the moment a
+  // second seat writes, so a set that LOOKS like a prefix by name may absorb an effect whose
+  // cause it does not carry. buildSnapshot must refuse it rather than produce a base that is
+  // missing a cause -- which no later digest or identity check can see.
+  const { baseJson, txns } = readDir(twoSeatRec);
+  const byName = [...txns].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 3);
+  assert.notDeepEqual(byName.map(t => t.name), causalPrefix(txns, 3).map(t => t.name),
+    "fixture must really have name order diverging from causal order, or this proves nothing");
+  assert.equal(buildSnapshot(baseJson, byName, twoSeatRec), null);
 });
 
 test("the tail is chosen by identity, not filename order", () => {
@@ -657,7 +687,7 @@ test("a good snapshot is used, and the document matches a full replay", () => {
   writeSnapshot(recordDir, stateRoot, goodSnap, cls, opts);
   const out = openRecord(recordDir, stateRoot, opts);
   assert.equal(out.usedSnapshot, true);
-  assert.equal(serialize(out.doc), serialize(replayRecord(baseJson, txns, recordDir, opts).doc));
+  assert.equal(sameDocument(out.doc, replayRecord(baseJson, txns, recordDir, opts).doc), null);
 });
 
 test("a digest mismatch drops the snapshot and falls back", () => {
@@ -665,7 +695,7 @@ test("a digest mismatch drops the snapshot and falls back", () => {
   const out = openRecord(recordDir, stateRoot, opts);
   assert.equal(out.usedSnapshot, false);
   assert.equal(existsSync(snapshotPathFor(recordDir, stateRoot)), false);
-  assert.equal(serialize(out.doc), serialize(replayRecord(baseJson, txns, recordDir, opts).doc));
+  assert.equal(sameDocument(out.doc, replayRecord(baseJson, txns, recordDir, opts).doc), null);
 });
 ```
 
@@ -691,7 +721,12 @@ export const openRecord = (
   if (sigDigestOf(claimed) !== snap.digest) { dropSnapshot(recordDir, stateRoot); return full(); }
 
   try {
-    return { doc: replayRecord(snap.baseJson, tailOf(snap, txns), recordDir, opts).doc, usedSnapshot: true };
+    // VALIDATE OVER THE LOG, APPLY THE TAIL. `replayRecord(snap.baseJson, tail, ...)` classifies
+    // the TAIL, finds no founding self-grant and withholds every transaction -- and it does so
+    // WITHOUT THROWING, so the catch below never fires and this returns a WRONG DOCUMENT under
+    // `usedSnapshot: true`. The one failure this whole design must not have.
+    const cls = classifyRecord(txns);
+    return { doc: applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, recordDir, opts).doc, usedSnapshot: true };
   } catch {
     // A snapshot that cannot be replayed from is a broken cache, never a broken record.
     dropSnapshot(recordDir, stateRoot);
@@ -732,7 +767,7 @@ for (const [name, sabotage] of Object.entries(mustFallBack)) {
     sabotage();
     const out = openRecord(recordDir, stateRoot, opts);
     assert.equal(out.usedSnapshot, false, "must NOT have trusted the snapshot");
-    assert.equal(serialize(out.doc), serialize(replayRecord(baseJson, txns, recordDir, opts).doc));
+    assert.equal(sameDocument(out.doc, replayRecord(baseJson, txns, recordDir, opts).doc), null);
   });
 }
 
@@ -745,7 +780,7 @@ test("disagreement: identity is in the absorbed set, bytes differ, digest mismat
   assert.equal(out.usedSnapshot, false);
   assert.equal(existsSync(snapshotPathFor(recordDir, stateRoot)), false);
   assert.equal(listAll(join(recordDir, "txns")).length, txnCountBefore); // nothing removed
-  assert.equal(serialize(out.doc), serialize(replayRecord(...readDirTuple(recordDir), recordDir, opts).doc));
+  assert.equal(sameDocument(out.doc, replayRecord(...readDirTuple(recordDir), recordDir, opts).doc), null);
 });
 ```
 
