@@ -63,6 +63,27 @@ export const readRecord = (dir: string, opts: ReadOpts = {}): ReadRecord => {
 };
 
 /**
+ * THE RECORD'S UNSEALER, FOR THE ONE CALLER OUTSIDE A REPLAY THAT NEEDS ONE.
+ *
+ * `read-record.test.ts` gates this module as the only place an unsealer is BUILT, and the gate is
+ * right: two construction sites are two answers to "which seats can this process read as", and the
+ * memo `loadDoc` keeps is keyed on the READING IDENTITY (`epoch-keys.ts:129-137`), so a second ring
+ * over the same bytes is a second cache identity for the same reader.
+ *
+ * The snapshot cache needs one, because it seals its base under the record's own regime. It asks
+ * here rather than building its own — which is exactly what the gate caught it doing.
+ *
+ * Returns null when the record is not sealed (nothing to unseal) or when no held seat can open it.
+ */
+export const unsealerOver = (
+  txns: readonly TxnFile[], keysRoot: string, warn: Warn = () => {},
+): Unsealer | null => {
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return null;
+  return unsealerFrom(cls, cls.salt, txns, keysRoot, warn);
+};
+
+/**
  * `readRecord`'s body, over bytes already in hand — for the two readers that replay a SUBSET of a
  * record's transactions rather than the directory as it stands (`since.ts`'s before-image,
  * `structured-writes.ts`'s frozen reading). They cannot call `readRecord`, because the subset is

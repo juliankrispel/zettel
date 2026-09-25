@@ -20,6 +20,7 @@ export {
 } from "./txn-loop.js";
 export {
   createStore,
+  compareOrder,
   type Store,
   type StoreCommit,
   type ExternalEntry,

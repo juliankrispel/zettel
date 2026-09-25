@@ -20,7 +20,8 @@ import { explainDecisionRefusal } from "./decision-refusal.ts";
 import { Client } from "@zettel/collaboration";
 import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
 import { nextCounterFor } from "@zettel/collaboration";
-import { clearEnvelopeOf, parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
+import { clearEnvelopeOf, parseAnyTxn, txnOf, orderKeyOf } from "@zettel/collaboration";
+import { compareOrder } from "@zettel/editor-core";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
@@ -326,12 +327,13 @@ const asFiles = (txns: readonly { name: string; content: unknown }[]) =>
 // The SAME causal order the Store/doc-dir.ts replay by (seq, then agent, then the batch's
 // first counter) -- a batch of remote files must be applied to the live editor IN THIS ORDER,
 // or its doc could diverge from a re-derivation of the full doc.
-const compareOrder = (a: { json: string }, b: { json: string }): number => {
-  const ea = parseAnyTxn(a.json), eb = parseAnyTxn(b.json);
-  return ea.seq !== eb.seq ? ea.seq - eb.seq
-    : ea.agent < eb.agent ? -1 : ea.agent > eb.agent ? 1
-      : rangeStart(ea.range) - rangeStart(eb.range);
-};
+// Since 2026-09-25 this file does not define the order, it calls it. `compareOrder`
+// (@zettel/editor-core) is the one comparator and `orderKeyOf` the one adapter from an envelope
+// to its triple. The copy that stood here said it was "the SAME causal order the Store/doc-dir.ts
+// replay by" -- true when written, and the only thing that kept it true was that nobody edited
+// any of the three.
+const byCausalOrder = (a: { json: string }, b: { json: string }): number =>
+  compareOrder(orderKeyOf(parseAnyTxn(a.json)), orderKeyOf(parseAnyTxn(b.json)));
 
 let client: Client | null = null;
 let editor: Editor | null = null;
@@ -761,7 +763,7 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
   // The rule is `markOwnArrivalRead`'s own -- minting seat equals reader -- applied to the loaded
   // history instead of only to the live stream.
   const own: string[] = [];
-  for (const f of [...files].sort(compareOrder)) {
+  for (const f of [...files].sort(byCausalOrder)) {
     const env = clearEnvelopeOf(parseAnyTxn(f.json));
     if (env.agent === AGENT) own.push(f.name);
     const activity = classifyTxnActivity(env.ops);
@@ -2275,13 +2277,13 @@ const refresh = async (): Promise<void> => {
   if (fresh.length === 0) return;
   // CAUSAL ORDER FIRST (final whole-branch review, I3). The butler serves `/txns` in
   // FILENAME-LEXICOGRAPHIC order (`readdirSync(...).sort()`, tools/butler/src/server.ts), where
-  // `julian.10-12.json` precedes `julian.5-7.json`. The `fresh.sort(compareOrder)` that used to
+  // `julian.10-12.json` precedes `julian.5-7.json`. The `fresh.sort(byCausalOrder)` that used to
   // stand here was deleted along with the `applyExternal` loop it was written for, but the batch
   // is still consumed in array order downstream -- `seedAttentionFromRecord`'s sibling, the
   // arrival feed, and (before C1's fix) `observeIds`' progressive probe. Sorting costs one
   // envelope decode per arriving file and removes a whole class of order-sensitivity from
   // everything below, rather than requiring each consumer to prove it does not care.
-  fresh.sort(compareOrder);
+  fresh.sort(byCausalOrder);
   // ADR 023 amendment: ARRIVAL is unconditional -- the Store folds the peer's work and the
   // editor's allocator observes its ids right now, whatever the editor is doing. Only the
   // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store

@@ -1,0 +1,124 @@
+import { classifyRecord, sigDigestOf, type TxnFile } from "@zettel/collaboration";
+import type { Doc } from "@zettel/model";
+import { readDir } from "./doc-io.ts";
+import { applyFrom, replayRecord, type ReadOpts } from "./read-record.ts";
+import { tailOf, absorbedOnDisk, lateArrival, type Snapshot } from "./snapshot.ts";
+import { readSnapshot, dropSnapshot } from "./snapshot-store.ts";
+
+/**
+ * Open a record, through a snapshot when one can be trusted and from the log when it cannot.
+ *
+ * THE CACHE MAY NEVER MAKE A RECORD LESS OPENABLE THAN IT WAS WITHOUT ONE. Every throw anywhere on
+ * the snapshot path — unsealing it, digesting it, `lateArrival`, applying the tail — is caught here
+ * and answered the same way: drop the snapshot, replay the whole log, and say why in words. A
+ * snapshot is a derived cache; the one thing it must never do is turn a readable record into an
+ * error.
+ */
+
+export interface Opened {
+  readonly doc: Doc;
+  /** Which PATH ran, not merely whether the answer was right. A fallback test that cannot tell the
+   *  two apart passes when the snapshot is silently never used — which would hide the whole feature
+   *  failing closed. */
+  readonly usedSnapshot: boolean;
+  /** Why the snapshot was not used, in a sentence. `null` when it was. */
+  readonly reason: string | null;
+}
+
+/**
+ * TWO KINDS OF THROW, AND THE REASON MUST TELL THEM APART.
+ *
+ * Most name a defect in the CACHE — stale, corrupt, unreadable — and the right response is silent
+ * repair: drop it and rebuild on the next write. Two do not:
+ *
+ *   - **Authentication.** A snapshot whose ciphertext fails its GCM tag is not stale, it is wrong:
+ *     sealed under a different name, or tampered with. `unsealContent` throws there rather than
+ *     returning nothing (the plan said "decrypts to nothing, silently"; it does not — audit row 3),
+ *     and this is the reader that catches it. Dropping is still right, but the reason says
+ *     authentication so a repeat is read as an attack or a bug, not as ordinary churn.
+ *   - **A counter collision.** `lateArrival`'s equality throw names a defect in the LOG, not the
+ *     cache: two transactions from one agent at one seq and one start counter, the shape the reload
+ *     fix closed (`store.ts:75-79`). Dropping the snapshot does not fix it and rebuilding meets it
+ *     again — worse, the full replay does NOT complain, because `insertSorted` replaces only an
+ *     empty sealed placeholder at an equal key and otherwise splices both in, ordered by arrival
+ *     (`store.ts:291-303`). So this reason is the only place a reader will ever hear about it, and
+ *     it must be a sentence that gets the record FILED rather than the read RETRIED.
+ */
+const reasonFor = (err: unknown, where: string): string => {
+  const text = err instanceof Error ? err.message : String(err);
+  if (/authenticate|auth tag|unsupported state/i.test(text)) {
+    return `the snapshot failed AUTHENTICATION while ${where}: its ciphertext does not verify under `
+      + `this record's key and name, so it was sealed differently or altered. Dropped; the log was `
+      + `read in full. A repeat is a defect, not staleness (${text})`;
+  }
+  if (/one place in the causal order|carries the absorbed high key/i.test(text)) {
+    return `two transactions share a causal key; the record's LOG has a counter collision. This is `
+      + `not a cache fault — dropping and rebuilding will meet it again, and a full replay accepts `
+      + `both silently. File the record (${text})`;
+  }
+  return `the snapshot could not be used while ${where}, so the log was read in full (${text})`;
+};
+
+/** Every claim the snapshot makes, checked against disk. `null` when all of them hold.
+ *
+ *  CHEAPEST FIRST, AND ALL THREE MUST PASS. High key, then absorbed-set membership, then digest —
+ *  each one alone is enough to drop, and `open-record.test.ts` proves that separately for each, so
+ *  no later check can be silently carrying an earlier one. */
+const disagreement = (snap: Snapshot, txns: readonly TxnFile[]): string | null => {
+  // 1. HIGH KEY. A transaction that arrived causally below what the snapshot absorbed rewinds it:
+  //    applying the tail forward onto a base that already absorbed later work orders the two
+  //    wrongly. Throws on equality, which `reasonFor` turns into the collision sentence above.
+  const late = lateArrival(snap, txns);
+  if (late !== null) {
+    return `a transaction arrived below the snapshot's high-water mark (${late.name}), so the `
+      + `snapshot's base already absorbed work that must be re-applied after it`;
+  }
+  // 2. MEMBERSHIP. The snapshot names identities that are no longer on disk.
+  const claimed = absorbedOnDisk(snap, txns);
+  if (claimed.length !== snap.absorbed.length) {
+    return `the snapshot claims ${snap.absorbed.length} absorbed transaction(s) but only `
+      + `${claimed.length} are on disk`;
+  }
+  // 3. DIGEST. The identities match and the bytes do not — the log wins. Identity alone can never
+  //    see this: a file whose content changed while its `{agent, range}` did not looks absorbed.
+  if (sigDigestOf(claimed) !== snap.digest) {
+    return "the absorbed transactions' signatures no longer fingerprint to the snapshot's digest; "
+      + "a file's bytes changed while its identity did not";
+  }
+  return null;
+};
+
+export const openRecord = (recordDir: string, stateRoot: string, opts: ReadOpts = {}): Opened => {
+  const { baseJson, txns } = readDir(recordDir);
+  const full = (reason: string | null): Opened =>
+    ({ doc: replayRecord(baseJson, txns, recordDir, opts).doc, usedSnapshot: false, reason });
+  const drop = (reason: string): Opened => { dropSnapshot(recordDir, stateRoot); return full(reason); };
+
+  let snap: Snapshot | null;
+  try {
+    snap = readSnapshot(recordDir, stateRoot, txns, opts);
+  } catch (err) {
+    return drop(reasonFor(err, "reading the snapshot"));
+  }
+  if (snap === null) return full("no usable snapshot for this record");
+
+  try {
+    const no = disagreement(snap, txns);
+    if (no !== null) return drop(no);
+  } catch (err) {
+    return drop(reasonFor(err, "checking the snapshot against the log"));
+  }
+
+  try {
+    // VALIDATE OVER THE LOG, APPLY THE TAIL. `replayRecord(snap.baseJson, tail, ...)` would
+    // classify the TAIL, find no founding self-grant and withhold every transaction — and it does
+    // so WITHOUT THROWING, so the catch below would never fire and this would return a WRONG
+    // document under `usedSnapshot: true`. That is the one failure this design must not have, and
+    // it is why `applyFrom` takes the classification separately (`read-record.ts:100-126`).
+    const cls = classifyRecord(txns);
+    const doc = applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, recordDir, opts).doc;
+    return { doc, usedSnapshot: true, reason: null };
+  } catch (err) {
+    return drop(reasonFor(err, "applying the tail"));
+  }
+};
