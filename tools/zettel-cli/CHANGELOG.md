@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.175.1 — 2026-09-25
+
+- The first thing you type after opening a record no longer stalls. Every block inside a list was
+  being rebuilt on that one keystroke — 501 of them in a 500-item list — where only the block you
+  are typing in needed to change. Subsequent keystrokes were already cheap; now the first one is too.
+
 ## 0.175.0 — 2026-09-24
 
 - A conversation is one list of turns in the order they were written. Replying to a particular
