@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { classifyRecord, epochsOf, sealBase, type TxnFile } from "@zettel/collaboration";
-import { heldEpochsFor, seatsWithKeys, unsealerFrom } from "./epoch-keys.ts";
+import { heldEpochsFor, seatsWithKeys } from "./epoch-keys.ts";
 import type { Snapshot } from "./snapshot.ts";
-import type { ReadOpts } from "./read-record.ts";
+import { unsealerOver, type ReadOpts } from "./read-record.ts";
 
 /**
  * Where a snapshot lives, and under whose regime.
@@ -143,15 +143,13 @@ export const readSnapshot = (
 
   let baseJson = stored.base;
   if (stored.sealed) {
-    const tips = then ?? [];
-    const epoch = tips[tips.length - 1];
-    const cls = classifyRecord(txns);
-    const salt = cls.kind === "signed" ? cls.salt : null;
-    if (cls.kind !== "signed" || salt === null || opts.keysRoot === undefined) return null;
-    // THE PACKAGE'S OWN UNSEALER, whose two outcomes are already the two this wants: `null` when
-    // the ring holds no key for that epoch (not ours to read — ordinary, fall back), and a THROW
-    // on an authentication failure (a defect — let the reader above drop the file and say so).
-    const unsealer = unsealerFrom(cls, salt, txns, opts.keysRoot, opts.warn ?? (() => {}));
+    if (opts.keysRoot === undefined) return null;
+    // THE RECORD'S OWN UNSEALER, BUILT WHERE EVERY UNSEALER IS BUILT. `read-record.ts` is the one
+    // construction site and `read-record.test.ts` enforces it; this file was a second one until
+    // that gate caught it. Its two outcomes are already the two this wants: `null` when the ring
+    // holds no key for that epoch (not ours to read — ordinary, fall back), and a THROW on an
+    // authentication failure (a defect — let the reader above drop the file and say so).
+    const unsealer = unsealerOver(txns, opts.keysRoot, opts.warn);
     const plain = unsealer === null ? null : unsealer.unsealBase(stored.base);
     if (plain === null) return null;
     baseJson = plain;
