@@ -697,8 +697,10 @@ test("a sealed record's snapshot is not readable as plaintext on disk", () => {
 });
 
 test("an epoch change invalidates the snapshot", () => {
-  writeSnapshot(recordDir, stateRoot, { ...sealedSnap, epoch: oldEpoch }, sealedCls, { keysRoot });
-  assert.equal(readSnapshot(recordDir, stateRoot, { epoch: newEpoch, keysRoot }), null);
+  // `epochTips`, a sorted tip SET -- not `epoch`. Same stale field as Task 6's sabotage; see the
+  // audit table. Setting `epoch` leaves epochTips valid and the test proves nothing.
+  writeSnapshot(recordDir, stateRoot, { ...sealedSnap, epochTips: [oldEpoch] }, sealedCls, { keysRoot });
+  assert.equal(readSnapshot(recordDir, stateRoot, { epochTips: [newEpoch], keysRoot }), null);
 });
 
 test("readSnapshot returns null rather than throwing on rubbish", () => {

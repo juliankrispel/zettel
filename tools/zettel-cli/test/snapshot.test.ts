@@ -6,21 +6,7 @@ import { readDir } from "../src/doc-io.ts";
 import { replayRecord, applyFrom } from "../src/read-record.ts";
 import { buildSnapshot, tailOf, absorbedOnDisk, highKeyOf, lateArrival, epochTipsOf } from "../src/snapshot.ts";
 import { signedSealedRecord, signedClearRecord, unsignedRecord } from "./signed-fixtures.ts";
-
-/**
- * A CAUSAL prefix, never a slice of `readDir`.
- *
- * `readDir` returns filename order, and a filename prefix is not a causal one — slicing it is the
- * flaw that condemned `dfc117a3`'s experiment and made a correct design look broken. The fixtures
- * land at least one transaction out of causal order on purpose, so the two orders really differ.
- */
-const causalPrefix = (txns: readonly TxnFile[], n: number): TxnFile[] =>
-  [...txns]
-    .sort((a, b) => compareOrder(orderKeyOf(parseAnyTxn(a.json)), orderKeyOf(parseAnyTxn(b.json))))
-    .slice(0, n);
-
-const nameOrderPrefix = (txns: readonly TxnFile[], n: number): TxnFile[] =>
-  [...txns].sort((a, b) => a.name.localeCompare(b.name)).slice(0, n);
+import { causalPrefix, nameOrderPrefix } from "./helpers/record-reading.ts";
 
 test("snapshot plus tail equals full replay", () => {
   const fx = signedClearRecord();
