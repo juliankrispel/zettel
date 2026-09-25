@@ -885,11 +885,59 @@ Task 1 is independent and merges whenever Julian says. Then **Task 0 → Task 3�
 and 3 against the signed fixtures** before anything downstream moves. Tasks 2 and 3 are already
 written and green against an unsigned fixture; that is exactly the evidence that does not count.
 
-## Gated — do not start
+## Status — tasks 1–6 MERGED 2026-09-25 (`5862e03d`), and NOT WIRED
 
-**Wire and browser delivery** is blocked on the spec's **open question 1**: does the snapshot ship to the browser, or only shorten the server's own work? The answer decides whether a sealed snapshot crosses a process boundary. Deliberately absent rather than sketched.
+`openRecord` has no production consumer. Nothing user-visible changed and there is no version
+bump. Verify that with `grep -rln open-record tools packages apps`, never with this document's
+checkboxes.
 
-**The rebuild trigger** (open question 2) gates the "who builds it, and when" half. Tasks 1–6 hold under explicit-only triggering, which is why they proceed.
+## Question 2 — RULED 2026-09-25: the rebuild trigger
+
+**After any successful open whose tail exceeded N transactions — including a full replay with no
+snapshot, where the tail is the whole log — the reader writes a fresh snapshot.**
+
+Not wall-clock age: a record nobody writes to never needs rebuilding. Not explicit-only either,
+because nobody runs maintenance verbs and the prize would sit unclaimed.
+
+- **It can run synchronously.** The cost is one `serialize` of the document the reader already
+  holds, plus the identity set and the digest — no second replay — so it does not lengthen the open
+  it just finished.
+- **N is MEASURED, not chosen.** Time tail-apply per transaction across the six real records and
+  set N where rebuilding costs less than the apply it saves. The provisional guess is **64 and is
+  meant to be replaced**; a number nobody measured is the thing this plan has been wrong about
+  before.
+- **Concurrency is a non-issue.** Write atomically (temp file + rename); two readers building at
+  once both build something correct, and the digest guards either.
+- `zettel maintain` keeps the explicit build for anyone who wants one.
+- **"Reading writes nothing" is untouched.** That rule is about the record and the attention
+  ledger. A deletable cache in the state root is neither.
+
+## Question 1 — still open, and it needs two FACTS, not more reasoning
+
+Both are cheap, and one has been owed for a while:
+
+1. **Does the browser verify signatures itself, or does it already trust its host's `/doc`
+   entirely?**
+2. **Who unseals sealed content for the browser** — the host, over loopback, or a webview holding
+   keys?
+
+They decide the shape, and neither can be reasoned around:
+
+- *Host unseals, browser does not verify* → the browser already trusts the host completely, so
+  `/doc` may carry an optional snapshot base plus absorbed set that the browser applies through the
+  same pure core. Every byte at rest stays host-side under the record's regime; nothing crosses
+  that was not already crossing.
+- *Browser verifies or unseals for itself* → a snapshot cannot ship without shipping trust, and a
+  browser-local snapshot is ruled out for sealed records by Task 4's property: no plaintext of
+  sealed content at rest, and the webview holds no key to seal with.
+
+## Next slice — Phase A, host-side, blocked by NEITHER question
+
+`openRecord` becomes the path `read-record.ts` takes. The host-side readers — `zettel read`,
+`zettel_read` over MCP, every agent's every turn — are where the 63–83% was measured and where most
+of the traffic is, and `openRecord` slots underneath without touching the wire. With it: the
+rebuild trigger above, N measured, and a receipt giving cold-open times before and after on all six
+records. The browser waits on its two facts.
 
 ## Self-review
 
