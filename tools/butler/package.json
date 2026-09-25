@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The file butler: a dumb, append-only relay for a Zettel doc directory. Moves opaque JSON; never reads an edit.",
   "scripts": {
-    "test": "node --test test/*.test.ts"
+    "test": "node ../../scripts/with-fresh-tmpdir.mjs node --test test/*.test.ts"
   },
   "engines": {
     "node": ">=22.18"

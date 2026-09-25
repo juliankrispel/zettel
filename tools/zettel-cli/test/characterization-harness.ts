@@ -1,10 +1,15 @@
-import { spawnSync, execFileSync } from "node:child_process";
+import { after } from "node:test";
+
+import { tmpDirMaker } from "../../../scripts/test-tmp-dir.ts";import { spawnSync, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, cpSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import type { CliStep, ForkMergeStep, Scenario, SeedStep } from "./characterization-scenarios.ts";
+
+/** Every temp dir this file makes, removed when the file finishes. */
+const tmpHere = tmpDirMaker(after);
 
 // Task 2 (slice two): run + normalize + compare, for the twelve-verb characterization corpus.
 // Idioms cribbed from test/builder-is-the-only-refuser.test.ts and test/doors-converge.test.ts
@@ -332,13 +337,13 @@ const runForkMerge = (
   // which is exactly the "never sees the other's write" property this whole mechanism exists to
   // produce. Forking every branch from one untouched copy, rather than from `dirFull` itself
   // sequentially, is what keeps the branches genuinely independent.
-  const pristineRoot = mkdtempSync(join(tmpdir(), "zettel-char-fork-pristine-"));
+  const pristineRoot = tmpHere("zettel-char-fork-pristine-");
   const pristineDirFull = join(pristineRoot, step.dir);
   mkdirSync(dirname(pristineDirFull), { recursive: true });
   cpSync(dirFull, pristineDirFull, { recursive: true });
 
   step.branches.forEach((branch, bi) => {
-    const scratchRoot = mkdtempSync(join(tmpdir(), `zettel-char-fork${bi}-`));
+    const scratchRoot = tmpHere(`zettel-char-fork${bi}-`);
     const forkDirFull = join(scratchRoot, step.dir);
     mkdirSync(dirname(forkDirFull), { recursive: true });
     cpSync(pristineDirFull, forkDirFull, { recursive: true }); // the fork: from the PRISTINE snapshot
@@ -384,7 +389,7 @@ const runForkMerge = (
 // ---- runScenario --------------------------------------------------------------------------
 
 export const runScenario = (s: Scenario): Capture => {
-  const root = mkdtempSync(join(tmpdir(), "zettel-char-"));
+  const root = tmpHere("zettel-char-");
 
   const seedFiles: string[][] = [];
   const seedMinted: string[][] = [];
