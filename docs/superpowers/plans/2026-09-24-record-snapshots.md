@@ -106,6 +106,11 @@
 | `tools/butler/README.md` (modify, ~28, ~32, ~55) | The door's documented contract must stop advertising `since`. |
 | `tools/butler/test/butler.test.ts` (modify, ~371) | Replace the test pinning the lexicographic contract. |
 | `packages/collaboration/src/txn-identity.ts` (create) | `txnIdentity` / `identitySetOf` / `sigDigestOf` — the one definition of a transaction's name and of the absorbed set's fingerprint. |
+| `packages/editor-core/src/store.ts` (modify, ~246) | `compareOrder` becomes exported: the ONE canonical replay comparator. |
+| `packages/editor-core/src/index.ts` (modify, ~21) | Export `compareOrder` beside `OrderKey`. |
+| `packages/collaboration/src/txn-identity.ts` (modify) | `orderKeyOf(envelope)` — the ONE adapter from a transaction to its `OrderKey`. |
+| `packages/collaboration/src/doc-dir.ts` (modify, ~31) | Private `orderKey`/`fromCounter` DELETED; calls the pair. |
+| `tools/newsprint/web/main.ts` (modify, ~329) | Private `compareOrder` DELETED; calls the pair. |
 | `tools/zettel-cli/src/snapshot.ts` (create) | Pure build/apply over bytes in hand. No IO. |
 | `tools/zettel-cli/src/snapshot-store.ts` (create) | Where a snapshot lives, and its regime. |
 | `tools/zettel-cli/src/open-record.ts` (create) | The reader: verify, choose snapshot-plus-tail or full replay, drop on failure. |
@@ -396,6 +401,40 @@ history as the record of why**, and revive on top of it with four changes:
       That is the Store's own rewind, persisted.
 - [ ] Equivalence asserted with **`sameDocument`**, at every causal cut, on the Task 0 fixtures.
       Never `serialize(a) === serialize(b)` — that is row 173's gate, not this one.
+
+### Task 3, step 0: One causal comparator
+
+**Contract line 7 is the reason in one sentence: whatever builds a snapshot and whatever replays a
+log must produce the same document, and they cannot if each owns its own idea of order.**
+
+The high-key rule is the Store's own rewind, persisted, so it needs the canonical replay order —
+`(seq, agent, first counter)`. Audited 2026-09-25: that order was written **four** times, every
+copy private, three of them carrying a comment asserting they matched the others.
+
+| where | state |
+|---|---|
+| `editor-core/src/store.ts:246` `compareOrder(OrderKey, OrderKey)` | becomes the one definition, exported |
+| `collaboration/src/doc-dir.ts:31` `orderKey(Loaded, Loaded)` + its private `fromCounter` | deleted |
+| `newsprint/web/main.ts:329` `compareOrder({json}, {json})` | deleted |
+| a fifth, about to be written inside `snapshot.ts` | never written |
+
+**Where it lives is decided by dependency direction, not by who needed it first.** The Store never
+invents a clock — it files what the caller stamps — so the comparator over `OrderKey` is the
+lowest layer that can own it. `collaboration` gets the one adapter, `orderKeyOf(envelope) →
+OrderKey`, through its barrel; `doc-dir`, `snapshot` and `main` all call the pair.
+
+**The copies are deleted, not tested against each other.** A test that N copies agree is a test
+that gets skipped the day the N+1th is written.
+
+- [ ] **Step 0.1:** Export `compareOrder` from `editor-core` (store.ts and the barrel).
+- [ ] **Step 0.2:** Add `orderKeyOf` to `collaboration/src/txn-identity.ts`, using the `rangeStart`
+      that `txn-io.ts` already exports — never a fourth private `fromCounter`.
+- [ ] **Step 0.3:** Delete the copies in `doc-dir.ts` and `main.ts`; both call the pair.
+- [ ] **Step 0.4:** Typecheck, then full suites compared to `main` BY NAME. This step changes the
+      replay order's definition for every reader in the repo; equal failure counts with different
+      names is the regression it could cause.
+
+---
 
 ### Task 3 (original brief): Build and apply a snapshot — pure, no IO
 

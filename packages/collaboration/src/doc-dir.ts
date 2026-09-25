@@ -3,6 +3,8 @@ import { deserialize, serialize, apply, doc as emptyDocOf, type Doc, type AgentI
 import { txnFromJson, type TxnMeta } from "./txn-io.ts";
 import { classifyRecord, clearEnvelopeOf, parseAnyTxn, type AnyEnvelope, type RecordClass, type TxnEnvelopeV2 } from "./identity.ts";
 import { parseSealedBase, BASE_FILE_NAME } from "./seal.ts";
+import { compareOrder } from "@zettel/editor-core";
+import { orderKeyOf } from "./txn-identity.js";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
 // REPLAY: the txn set is sorted by a deterministic total order — (agent, from-counter) —
@@ -27,11 +29,11 @@ interface Loaded {
 // comment that created its thread — causal consistency), then agent, then the batch's first
 // counter (numeric — filename STRING order would misorder "10-" before "5-"). A pure
 // function of the txn set, so every replica converges regardless of arrival order.
-const fromCounter = (range: string): number => Number(range.split("-")[0]);
+// Since 2026-09-25 this is not defined here. `compareOrder` (@zettel/editor-core) is the one
+// comparator and `orderKeyOf` the one adapter; the copy that used to sit here agreed with the
+// Store's by comment, which is the weakest form of agreement there is.
 const orderKey = (a: Loaded, b: Loaded): number =>
-  a.env.seq !== b.env.seq ? a.env.seq - b.env.seq
-    : a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1
-      : fromCounter(a.env.range) - fromCounter(b.env.range);
+  compareOrder(orderKeyOf(a.env), orderKeyOf(b.env));
 
 // A txn file the loader refused to apply, and why. A record must not be hostage to its worst letter:
 // one hand-forged file (the live incident: a delete-splice missing its `livenessId`, which makes

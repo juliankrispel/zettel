@@ -243,7 +243,27 @@ const highestCounter = (doc: Doc, agent: AgentId): number => {
 // comment that created its thread -- causal consistency), then agent, then the batch's first
 // counter. A pure function of the keys, so every replica converges regardless of arrival order.
 // IDENTICAL to doc-dir.ts's `orderKey`, by contract (the oracle differential proves it).
-const compareOrder = (a: OrderKey, b: OrderKey): number =>
+/**
+ * THE CANONICAL REPLAY ORDER, and the only definition of it.
+ *
+ * Lamport `seq` first, so a reply always replays after the comment that created its thread; then
+ * agent; then the batch's FIRST counter, numerically — a string compare would put "10-" before
+ * "5-", which is row 171's bug in a different costume. A pure function of the transaction set, so
+ * every replica converges regardless of arrival order.
+ *
+ * It lives here because the Store is the lowest layer that can own it: the Store never invents a
+ * clock, it files what the caller stamps, so the comparator over `OrderKey` is the contract rather
+ * than a policy of any caller. `collaboration`'s `orderKeyOf` is the one adapter from an envelope
+ * to this triple; everything that needs the order calls the pair.
+ *
+ * It was private here until 2026-09-25, and by then there were FOUR copies: this one,
+ * `doc-dir.ts`'s `orderKey`, `newsprint/web/main.ts`'s `compareOrder`, and a fifth about to be
+ * written inside the snapshot cache. Three of them carried a comment saying they matched the
+ * others, which is what agreement by comment looks like just before it stops being true. The
+ * copies were deleted rather than tested against each other: a test that N copies agree is a test
+ * that gets skipped the day the N+1th is written.
+ */
+export const compareOrder = (a: OrderKey, b: OrderKey): number =>
   a.seq !== b.seq ? a.seq - b.seq
     : a.agent < b.agent ? -1 : a.agent > b.agent ? 1
       : a.counter - b.counter;
