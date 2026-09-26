@@ -145,11 +145,30 @@ case. A number nobody measured is the thing this line of work has been wrong abo
 
 ## Risks, and what is done about them
 
-**A 1:1 content swap at equal count.** `landedStateOf` counts files; a `git checkout` across
-branches could in principle change contents while the count holds. The codebase already accepts
-this for `zettel_wait` and `metadataOf`. Accepted here too, and named rather than hidden. If it
-ever needs closing, the fix is the snapshot's own digest, at a measured ~47ms floor instead of
-1.5ms — a decision to take on evidence, not pre-emptively.
+**A 1:1 content swap at equal count.** `landedStateOf` counts files, so contents that changed
+without the count changing would go unnoticed.
+
+An earlier draft named `git checkout` as the way that happens. **That is out of date: records have
+moved out of git, and the app shell owns them.** Verified rather than assumed —
+`~/.config/zettel/roots.json` holds exactly one root, `~/.local/share/zettel/held`, and serving is
+strictly root-scoped (`serve-verb.ts:368-372` scans `[...current.roots, heldRootReal]`, and
+`edit.ts` resolves a name *through* those roots rather than serving an arbitrary path). The
+repository's own `docs/*.zettel` are never served by the host. A git-backed record could only come
+into reach if someone explicitly ran `zettel roots add` on a repository, which is their choice and
+visible to them.
+
+What remains is a local writer mutating `held/` behind the app shell's back — a restore over a live
+directory, or tampering. **Tampering is outside the threat model**: anyone who can write there can
+also modify the host binary, and no cache design survives that.
+
+**And the exposure is bounded rather than permanent.** This cache delays re-verification; it does
+not weaken verification. The moment anything appends, the count moves, the reading is rebuilt, and
+the chain is folded and verified in full. There is no state in which a wrong answer persists across
+a write.
+
+The codebase already accepts this trade for `zettel_wait` and `metadataOf`. If it ever needs
+closing, the fix is the snapshot's own content digest, at a measured ~47ms floor instead of 1.5ms —
+a decision to take on evidence, not pre-emptively.
 
 **The cascade.** Addressed by staging: stage one never applies an update incrementally.
 
