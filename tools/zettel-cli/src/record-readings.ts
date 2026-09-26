@@ -1,4 +1,4 @@
-import type { RecordClass, TxnFile } from "@zettel/collaboration";
+import type { RecordClass, SealedAbsence, TxnFile } from "@zettel/collaboration";
 import type { Doc } from "@zettel/model";
 import { landedStateOf } from "./landed-state.ts";
 import { openRecord } from "./open-record.ts";
@@ -6,6 +6,11 @@ import type { Warn } from "./epoch-keys.ts";
 
 /**
  * One record's held reading: the document a full fold produces, plus what it was folded from.
+ *
+ * `sealedAbsent`: which files are sealed to a caller who cannot open them (mcp-tools.ts's
+ * `zettel_read` reads this off `openRecord`'s own return today; a `Reading` that dropped it would
+ * silently stop reporting which files are "sealed to others" on the regime every real signed
+ * record uses). `openRecord` already computes it on every open, so holding it here is free.
  */
 export interface Reading {
   readonly landed: number;
@@ -13,6 +18,7 @@ export interface Reading {
   readonly baseJson: string;
   readonly cls: RecordClass;
   readonly doc: Doc;
+  readonly sealedAbsent: readonly SealedAbsence[];
 }
 
 export interface ReadingStats {
@@ -35,8 +41,12 @@ const DEFAULT_BUDGET = 200_000;
 /**
  * ONE READING PER RECORD, HELD.
  *
- * `metadataOf` (serve-verb.ts:911) already does this for four scalars and discards the fold it
- * computed to get them. This holds the fold and the document too.
+ * `metadataOf` (serve-verb.ts) already does this for a handful of chain-only scalars and discards
+ * the fold it computed to get them -- deliberately: those scalars (signed/regime/recordId/
+ * birthSalt) come from `classifyRecord` alone and must never need a full document to answer
+ * (Task 4 found out why the hard way -- see that function's own comment). This holds the fold AND
+ * the document too, for the callers that actually need the document: `dispatchLanded` and the MCP
+ * `zettel_read` tool (`mcp-tools.ts`), wired in Task 4.
  *
  * Invalidation is `landedStateOf`'s count, and the claim that makes it complete is that file's
  * own: "File contents are immutable; a count change is therefore the complete invalidation
@@ -85,7 +95,10 @@ export const createRecordReadings = (opts: {
   const rebuild = (dir: string, landed: number): Reading => {
     rebuilds++;
     const open = openRecord(dir, { keysRoot: opts.keysRoot, stateRoot: opts.stateRoot, warn: opts.warn });
-    const r: Reading = { landed, txns: open.txns, baseJson: open.baseJson, cls: open.cls, doc: open.doc };
+    const r: Reading = {
+      landed, txns: open.txns, baseJson: open.baseJson, cls: open.cls, doc: open.doc,
+      sealedAbsent: open.sealedAbsent,
+    };
     held.delete(dir);
     held.set(dir, r);
     evict();

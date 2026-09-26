@@ -44,6 +44,7 @@ import {
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 import { openRecord } from "./open-record.ts";
+import type { RecordReadings } from "./record-readings.ts";
 
 // THE FIRST CALLER (spec §6). Every tool is a thin wrapper over the same Client verbs the CLI
 // uses — cmdComment's mint-both-then-write-both shape included — so no second write model is
@@ -502,7 +503,16 @@ export const zettelTools = (
     readonly onLanded?: OnLanded;
   },
   waits?: Waiters,
+  /** The held-reading cache (Task 3, `record-readings.ts`). Optional so every fixture that omits
+   *  it keeps the uncached behaviour: a plain `openRecord` per call, same as before this parameter
+   *  existed. `zettel serve` (serve-verb.ts) always passes its one host-wide `readings`. */
+  readings?: RecordReadings,
 ): readonly McpTool[] => {
+  // THE ONE OPEN, whether or not a host handed this a held-reading cache. A caller with no
+  // `readings` gets exactly the uncached `openRecord` every pre-existing fixture already relies
+  // on; a caller with one gets the SAME shape back, served from the held fold when the record has
+  // not moved since it was last read.
+  const readOf = (dir: string) => readings?.of(dir) ?? openRecord(dir, { keysRoot: identity?.keysRoot });
   const linkable = (c: Client, granted: readonly string[], dir: string, ctx: McpCtx): readonly string[] =>
     mentionableSeats(seatsInDoc(c.doc), granted, ctx.seatsHere?.(dir), waits?.read(dir).map((row) => row.agent));
   const refuseUnlinkedBody = (markdown: string, seats: readonly string[], door: string): void => {
@@ -770,7 +780,7 @@ export const zettelTools = (
       if (view !== "body" && view !== "comments" && view !== "handles") {
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
-      const { doc, cls, txns, baseJson, sealedAbsent } = openRecord(dir, { keysRoot: identity?.keysRoot });
+      const { doc, cls, txns, baseJson, sealedAbsent } = readOf(dir);
       // `changes` NAMES WRITES; it is not a cursor. `zettel_wait`'s `since` is the cursor in this
       // family, and row 170's `since` on this tool is another -- keeping the two words apart is
       // what stops "what moved after this point" and "what did these writes do" sharing a name.

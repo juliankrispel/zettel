@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
 import { PassThrough } from "node:stream";
-import { Client, loadDoc, recordIdOf, signTxnFile, type TxnFile } from "@zettel/collaboration";
+import { Client, classifyCountForTests, loadDoc, recordIdOf, signTxnFile, type TxnFile } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { serveRoots, type RelayHandlers } from "../../butler/src/serve.ts";
@@ -513,6 +513,65 @@ test("dispatch: a granted exact-seat mention spawns argv-only after the door wri
     assert.doesNotMatch(brief, /unsigned/, "does not describe a signed record as unsigned");
   } finally {
     processes.closeAll();
+    await host.stop();
+  }
+});
+
+// 2026-09-26 CENSUS FIX: before this task, `dispatchLanded` computed its OWN `classifyRecord`
+// (serve-verb.ts:640, deleted) on top of the fold `openRecord` already did internally, on top of
+// `viewsOf`'s own -- three folds over the identical `txns` from one `readDir`. It now reads the
+// document through the host's one held `readings` (record-readings.ts) instead of calling
+// `openRecord` itself, which drops its own contribution from three folds to two. `readView`
+// (wired into every door landing's `refreshEventView`) carried the SAME defect for a different
+// reason: its `granted` field re-classified a SECOND time over the exact `txns` `metadataOf` (the
+// display-metadata cache, above) had just classified for it, one call earlier. Both are fixed the
+// same way -- read what was already folded, rather than folding again -- so this ONE landing now
+// costs six classifications, not eight.
+//
+// `readings.of` is NOT wired into `metadataOf`/`readView`'s `cls` lookup, on purpose: those ask
+// only what the CHAIN is (signed/regime/recordId/granted), never the document body, and
+// `readings.of` always folds the full document (`openRecord`'s `applyFrom`) to get there. A shelf
+// listing walks every document's metadata on every request, including bare test fixtures whose
+// `base.json` was never meant to be opened as a real document -- routing metadata through
+// `readings.of` turned every such listing into an uncaught "unsupported doc format version
+// undefined", a 503 for the WHOLE shelf over one unrelated record. `serve-verb.test.ts`'s own
+// "record lists reuse unchanged transaction reads..." scene caught this before it shipped.
+//
+// The mention below names a GRANTED seat with NO configured runner (mirroring the
+// "ccleaner/bot" scene above), on purpose: a mention that actually spawns also mints that guest's
+// notebook record (`ensureNotebook`/`grantAtDoor`), which folds an UNRELATED record's chain and
+// would pollute this count with work this task never touches. A refused-for-no-runner mention
+// still drives `dispatchLanded`'s own fold in full, with none of that side traffic.
+test("a door landing folds the chain fewer times now that dispatch shares the held reading", { timeout: 30_000 }, async () => {
+  const logs: string[] = [];
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-", [runner()], {
+    log: (line) => { logs.push(line); },
+  });
+  try {
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "ccleaner/bot"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
+    const file = mentionFile(dir, "nik/x", thread, "ccleaner/bot");
+
+    const before = classifyCountForTests();
+    const posted = await postDoorTxn(host.origin, file);
+    assert.equal(posted.status, 201, await posted.text());
+    await waitFor(
+      () => logs.some((line) => line.startsWith(`dispatch: ${file.name} `)),
+      2_000,
+      "dispatch never logged its decision for this landing",
+    );
+
+    // The write door itself (txn-door.ts's `acceptTxn`) folds exactly twice for every accepted
+    // signed write, before dispatch is ever reached -- once to classify the record as posted, once
+    // "augmented" with the bytes about to land -- and that cost is untouched by this task. Past
+    // that, this ONE landing triggers the butler's own `refreshEventView` (`readView`: `viewsOf`
+    // then `metadataOf`'s own classify, no more redundant re-classify) synchronously, then
+    // `dispatchLanded` (`readings.of` then `viewsOf`) on its deferred microtask -- two folds each,
+    // six total (measured; traced call-by-call via a temporary instrument on `classifyRecord` while
+    // writing this test), not the eight this cost before this task's two fixes.
+    const folded = classifyCountForTests() - before;
+    assert.equal(folded, 6, `one door landing folded the chain ${folded} times, expected 6`);
+  } finally {
     await host.stop();
   }
 });

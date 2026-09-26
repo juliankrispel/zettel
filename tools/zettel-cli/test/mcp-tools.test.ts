@@ -6,7 +6,7 @@ import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import {
-  Client, classifyRecord, loadDoc, manifestOf, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
+  Client, classifyCountForTests, classifyRecord, loadDoc, manifestOf, mintKeypair, parseAnyTxn, rangeEnd, rangeStart, recordIdOf, signTxnFile,
   PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
 import { foldBranches, mentionedSeats, mentionableSeats, parseMentions, questionCardOf, readThreads, seatsInDoc, unansweredFor } from "@zettel/marginalia";
@@ -34,6 +34,9 @@ import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 import { loadBinding, listBindings, saveBinding } from "../src/sync-state.ts";
 import { syncOnce, type SyncReport } from "../src/sync-engine.ts";
+import { createRecordReadings } from "../src/record-readings.ts";
+import { signedSealedRecord } from "./signed-fixtures.ts";
+import { tmpDirFor } from "../../../scripts/test-tmp-dir.ts";
 
 // The harness normally registers this at CLI dispatch time (index.ts's own module-scope
 // `registerCommentIsland()`); this test file never imports index.ts (its own module-scope CLI
@@ -175,6 +178,25 @@ test("tools refuse the unknown and the unheld with sentences", async () => {
   await assert.rejects(toolNamed(tools, "zettel_create_record").call({ name: "x" }, ctx), /seat/);
   const bare = zettelTools(null);
   await assert.rejects(bare.find((t) => t.name === "zettel_create_record")!.call({ name: "x", seat: "s" }, ctx), /custody/);
+});
+
+// TASK 4 (2026-09-26): `zettel_read` now takes its opened record from the host's held
+// `RecordReadings` when one is passed, instead of a fresh `openRecord` per call — a caller that
+// omits `readings` (every other test in this file) still gets the plain uncached `openRecord`.
+test("two MCP reads of an unchanged record fold the chain once in total", async (t) => {
+  const fx = signedSealedRecord();
+  const readings = createRecordReadings({ keysRoot: fx.keysRoot, stateRoot: tmpDirFor(t, "mcp-wire") });
+  const tools = zettelTools(null, { keysRoot: fx.keysRoot }, undefined, undefined, readings);
+  const read = toolNamed(tools, "zettel_read");
+  const ctx: McpCtx = {
+    list: () => [{ name: "r", dir: fx.dir, custody: "file" }],
+    resolveDir: (name) => (name === "r" ? { name: "r", dir: fx.dir, custody: "file" } : null),
+  };
+
+  const before = classifyCountForTests();
+  await read.call({ record: "r" }, ctx);
+  await read.call({ record: "r" }, ctx);
+  assert.equal(classifyCountForTests() - before, 1, "two reads folded the chain more than once");
 });
 
 // ── Chunk B: the nine write tools ──────────────────────────────────────────────────────────

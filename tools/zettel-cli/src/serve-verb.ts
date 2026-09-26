@@ -50,7 +50,7 @@ import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
 import { branchRootFor } from "./branch-root.ts";
 import { wakeContextFromFile } from "./wake-context.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
-import { openRecord } from "./open-record.ts";
+import { createRecordReadings } from "./record-readings.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE -- by a hand at a terminal, or by
 // the login item that a hand installed (`zettel serve install`). There is no
@@ -371,6 +371,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     return scan([...current.roots, heldRootReal]).docs;
   };
   const agentStateDir = opts.stateDir ?? defaultStateDir(env);
+  // ONE READING PER RECORD, HELD (2026-09-26). Declared this early because `zettelTools` (below)
+  // takes it as a constructor argument -- everything else that reads through it (`dispatchLanded`,
+  // `metadataOf`, `readView`) only closes over it, so for them the declaration's position in the
+  // file would not matter, but this one call site runs synchronously during setup and needs the
+  // value, not a promise of one later.
+  const readings = createRecordReadings({ keysRoot, stateRoot: agentStateDir, warn: log });
 
   // THE COUNTERSIGN LOOP (spec §6): "the inviter's host, on seeing the join-request (SSE while
   // online, catch-up poll otherwise), verifies the posted proof against its own stored secret,
@@ -634,21 +640,24 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const dispatchLanded = (dir: string, files: readonly string[]): void => {
     const runners = runnersNow();
     const binding = bindingForDir(dir);
-    const { baseJson, txns } = readDir(dir);
-    const recordId = binding?.recordId ?? recordIdOf(txns); // null on an unsigned record
     const record = recordNameFor(dir);
-    const cls = classifyRecord(txns);
     // A join lands before its grant. Dispatch has no readable content until the host is admitted.
+    // ONE FOLD, THROUGH THE HELD READING: `readings.of` is the same reading `metadataOf` (below)
+    // and `readView` serve from, so a landing that dispatches costs one fold, not the three the
+    // 2026-09-26 census measured here (`classifyRecord` + `openRecord`'s own classify + `viewsOf`
+    // over the SAME `txns` from one `readDir`).
     let reading;
     let views;
     try {
-      reading = openRecord(dir, { keysRoot });
+      reading = readings.of(dir);
       views = viewsOf(dir, keysRoot);
       if (views === null) throw new Error(noKeyToReadSentence(dir));
     } catch (err) {
       log(`dispatch: ${dir}: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
+    const recordId = binding?.recordId ?? recordIdOf(reading.txns); // null on an unsigned record
+    const cls = reading.cls;
     const doc = reading.doc;
     const report = (
       name: string,
@@ -856,7 +865,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
 
   // `meet`: the stranger gate is ON for the served door (mcp-tools.ts `withMetSeat`); the same
   // configDir whose runners.json `runnersNow` reads names the hired seats the gate lets through.
-  const tools = zettelTools(custody, { keysRoot, meet: { configDir: opts.configDir } }, { syncRoot, onShared: subscribeSse, onLanded }, waits);
+  const tools = zettelTools(custody, { keysRoot, meet: { configDir: opts.configDir } }, { syncRoot, onShared: subscribeSse, onLanded }, waits, readings);
   // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
   // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
   // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its
@@ -908,8 +917,22 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
 
   // Display metadata only: write authorization continues to read and verify at its own door.
   // Reuse the staff/title cache's recursive landed count; namespaced writes invalidate it too.
+  //
+  // DELIBERATELY NOT `readings.of` (2026-09-26). `signedOf`/`regimeOf`/`recordIdOf`/`birthSaltOf`
+  // are properties of the CHAIN alone -- `classifyRecord` never looks at a base.json's document
+  // body -- and the shelf listing route calls all four for every document on the shelf, live
+  // fixtures included whose `base.json` is a bare `{"blocks": []}` never meant to be opened as a
+  // real document. Routing this through `readings.of` (which folds the FULL document via
+  // `openRecord`/`applyFrom`) turned every such listing into an uncaught
+  // "unsupported doc format version undefined" 503 -- this project's own
+  // `serve-verb.test.ts` scene "record lists reuse unchanged transaction reads..." caught it,
+  // outside any try/catch dispatch or an MCP tool call already has. `cls` is still kept on the
+  // cached object (not discarded, as the old `Map` alone used to) so `readView`'s `granted` below
+  // reads it back rather than re-classifying -- decision 4's fold-sharing without decision 4's
+  // doc-opening cost.
   const metadata = new Map<string, {
-    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; birthSalt: string | null; recordId: string | null; regime: "sealed" | "clear" | null;
+    landed: number; txns: ReturnType<typeof readDir>["txns"]; cls: ReturnType<typeof classifyRecord>;
+    signed: boolean; birthSalt: string | null; recordId: string | null; regime: "sealed" | "clear" | null;
   }>();
   const metadataOf = (dir: string) => {
     const landed = landedStateOf(dir);
@@ -917,7 +940,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     if (hit?.landed === landed) return hit;
     const { txns } = readDir(dir);
     const cls = classifyRecord(txns);
-    const reading = { landed, txns, birthSalt: cls.kind === "signed" ? cls.salt : null, signed: cls.kind !== "unsigned", recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null };
+    const reading = {
+      landed, txns, cls,
+      birthSalt: cls.kind === "signed" ? cls.salt : null, signed: cls.kind !== "unsigned",
+      recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null,
+    };
     metadata.set(dir, reading);
     return reading;
   };
@@ -1006,9 +1033,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       // already keeps, so the page's `@` menu can offer a granted seat before it has written --
       // the door-side union (`mentionableSeats`, row 141) reaching the browser at last. Unsigned
       // records have no grants and carry no field.
-      const meta = metadataOf(dir);
-      if (!meta.signed) return view;
-      const cls = classifyRecord(meta.txns);
+      const { cls } = metadataOf(dir);
+      if (cls.kind === "unsigned") return view;
       return { ...view, granted: cls.kind === "signed" ? membersOf(cls) : [],
         ...(cls.kind === "signed" ? { founder: cls.founder } : {}) };
     },
