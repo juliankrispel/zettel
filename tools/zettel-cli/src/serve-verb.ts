@@ -130,6 +130,19 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   readonly agentSpawn?: SpawnFn;
   readonly agentNow?: () => number;
   readonly agentRunId?: () => string;
+  /**
+   * Forward the butler's own `eventWatch` (server.ts:1004). Production leaves it on; a test that
+   * COUNTS work sets it false.
+   *
+   * A landing is answered twice on purpose: `handlePostTxn` refreshes the event view and defers
+   * dispatch, and an `fs.watch` over the same `txns/` directory notices the file and refreshes
+   * again unless `offerTxn` has already recorded the name. Which of the two wins is the OS's
+   * choice, so the second refresh — one extra `classifyRecord` — happens on roughly a third of
+   * runs. That is invisible to every functional test and fatal to a fold-count one, which is how
+   * `serve-dispatch.test.ts`'s two fold tests came to fail about a third of the time on `main`.
+   * Turning the watcher off leaves the door path, which is what those tests measure, untouched.
+   */
+  readonly eventWatch?: boolean;
 }
 
 export const AGENT_TIMEOUT_RECEIPT = "this run reached its configured timeout and was sent SIGTERM";
@@ -956,6 +969,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
 
   const server = serveRoots(() => readRootsChecked(opts), {
+    // Off only where a caller asks (see `ServeVerbOpts.eventWatch`); absent means the butler's
+    // own default, which is on.
+    ...(opts.eventWatch === undefined ? {} : { eventWatch: opts.eventWatch }),
     // Asked fresh per request: the ledger is live, and a snapshot would report a healed outage.
     syncTrouble: () => syncHealth.troubled().map(t => ({
       recordId: t.recordId, dormant: t.dormant,

@@ -412,6 +412,34 @@ const waitFor = async (check: () => boolean, timeoutMs: number, label: string): 
   }
 };
 
+/**
+ * Wait until this PROCESS stops folding chains, and answer with the count it settled at.
+ *
+ * WHY A FOLD-COUNT TEST NEEDS THIS (2026-09-26 fix round 1). `classifyCountForTests` is
+ * process-global, and `handlePostTxn` answers a landing on TWO clocks: it refreshes the event view
+ * synchronously, and it defers `dispatchLanded` to a microtask. So the writes a scene does while
+ * SETTING UP -- `openThread`'s two -- can still have dispatches in flight when the measured window
+ * opens, which lands their folds inside somebody else's count.
+ *
+ * This pins the window's START: two consecutive quiet samples 20ms apart means nothing is still
+ * folding. The 2s event sweep does not fold when it finds no fresh files, so it cannot keep this
+ * spinning.
+ *
+ * It is NOT what makes these tests deterministic on its own -- the fs watcher is, and that one is
+ * turned off at the boot of each scene below, for the reason written there. Both are needed: one
+ * race is about WHEN work lands, the other about WHETHER it happens at all.
+ */
+const foldsSettled = async (): Promise<number> => {
+  let last = -1;
+  for (let n = 0; n < 250; n++) {
+    const now = classifyCountForTests();
+    if (now === last) return now;
+    last = now;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("the host never stopped folding the chain");
+};
+
 const bootDispatchHost = async (
   label: string,
   runners: readonly RunnerEntry[],
@@ -554,15 +582,24 @@ test("dispatch: a granted exact-seat mention spawns argv-only after the door wri
 // still drives `dispatchLanded`'s own fold in full, with none of that side traffic.
 test("a door landing folds the chain fewer times now that two redundant re-classifications are gone", { timeout: 30_000 }, async () => {
   const logs: string[] = [];
+  // THE WATCHER IS OFF, AND THAT IS THE FIX (2026-09-26 fix round 1). Root-caused by putting a
+  // stack trace inside `classifyRecord`: the 7th fold that made this test fail about a third of
+  // the time, on `main` as well as on any branch, was `viewsOf <- readView <- refreshEventView <-
+  // FSWatcher` — an `fs.watch` over `txns/` (server.ts:1005) refreshing the event view a SECOND
+  // time for the file `handlePostTxn` had just handled. Whether it is deduped depends on whether
+  // the OS delivers its event before or after `offerTxn` records the name, so the landing costs 6
+  // folds or 7 with nothing in the test able to decide which. Settling first does not help: what
+  // varies is whether that refresh happens at all, not when. The door path is what this test
+  // measures, so the watcher is turned off rather than the constant re-baselined.
   const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-", [runner()], {
-    log: (line) => { logs.push(line); },
+    log: (line) => { logs.push(line); }, eventWatch: false,
   });
   try {
     const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "ccleaner/bot"]);
     const thread = await openThread(host.origin, dir, keysRoot);
     const file = mentionFile(dir, "nik/x", thread, "ccleaner/bot");
 
-    const before = classifyCountForTests();
+    const before = await foldsSettled();
     const posted = await postDoorTxn(host.origin, file);
     assert.equal(posted.status, 201, await posted.text());
     await waitFor(
@@ -570,6 +607,7 @@ test("a door landing folds the chain fewer times now that two redundant re-class
       2_000,
       "dispatch never logged its decision for this landing",
     );
+    const settled = await foldsSettled();
 
     // The write door itself (txn-door.ts's `acceptTxn`) folds exactly twice for every accepted
     // signed write, before dispatch is ever reached -- once to classify the record as posted, once
@@ -579,7 +617,7 @@ test("a door landing folds the chain fewer times now that two redundant re-class
     // `dispatchLanded` (`readings.of` then `viewsOf`) on its deferred microtask -- two folds each,
     // six total (measured; traced call-by-call via a temporary instrument on `classifyRecord` while
     // writing this test), not the eight this cost before this task's two fixes.
-    const folded = classifyCountForTests() - before;
+    const folded = settled - before;
     assert.equal(folded, 6, `one door landing folded the chain ${folded} times, expected 6`);
   } finally {
     await host.stop();
@@ -602,8 +640,9 @@ test("a door landing folds the chain fewer times now that two redundant re-class
 // test because this repo has none of those and one bespoke instrumentation harness is enough.
 test("dispatch's own fold is available to the very next MCP read of the same record", { timeout: 30_000 }, async () => {
   const logs: string[] = [];
+  // Watcher off for the same reason as the test above: its refresh folds, and this window counts.
   const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-hit-", [runner()], {
-    log: (line) => { logs.push(line); },
+    log: (line) => { logs.push(line); }, eventWatch: false,
   });
   try {
     const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "ccleaner/bot"]);
@@ -621,7 +660,7 @@ test("dispatch's own fold is available to the very next MCP read of the same rec
     // Nothing else has read or written `dir` since dispatch's own fold above -- the record's
     // landed count is unchanged, so a shared reading is still valid, and a fresh one would have to
     // fold from scratch.
-    const before = classifyCountForTests();
+    const before = await foldsSettled();
     const read = await mcpTool(host.origin, "zettel_read", { record: "dispatch" });
     assert.match(read, /hello/, "the read must actually see the record dispatch just wrote to");
     const folded = classifyCountForTests() - before;

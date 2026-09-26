@@ -1,4 +1,4 @@
-import { orderKeyOf, parseAnyTxn, txnIdentity, type RecordClass, type SealedAbsence, type TxnFile } from "@zettel/collaboration";
+import { classifyRecord, orderKeyOf, parseAnyTxn, txnIdentity, type RecordClass, type SealedAbsence, type TxnFile } from "@zettel/collaboration";
 import { compareOrder } from "@zettel/editor-core";
 import type { Doc } from "@zettel/model";
 import { readDir } from "./doc-io.ts";
@@ -73,19 +73,24 @@ const DEFAULT_BUDGET = 200_000;
  *     causal key than one already present — `signed-fixtures.ts` does it deliberately at birth —
  *     and applying it forward onto a document that already absorbed later work orders the two
  *     wrongly. Same rule, same reason, as `lateArrival`'s in `snapshot.ts`.
- *  3. **Does any new transaction carry a `grant` or a `revoke`?** Because the classification below
- *     is CARRIED rather than recomputed, and those are the two fields that can change it.
- *     `classifyRecord` binds a seat to the canonically-earliest grant, and a rebinding "can
- *     invalidate grants the losing key had itself issued — a cascade" (`identity.ts`, case 1).
+ *  3. **Does any new transaction carry a `grant` or a `revoke`?** Not because of the tail — `grow`
+ *     re-folds, so the tail is classified — but because of the DOCUMENT ALREADY HELD. A grant can
+ *     rebind a seat to a canonically-earlier key, and a rebinding "can invalidate grants the
+ *     losing key had itself issued — a cascade" (`identity.ts`, case 1). The cascade reaches
+ *     BACKWARDS: transactions already folded into `hit.doc` can become chain-invalid, and a
+ *     forward-only apply has no way to un-apply them. A revoke does the same with a frontier.
+ *     Only a replay from the base can withdraw work, so these rebuild.
  *
- * WHAT THIS DOES NOT CHECK, stated so the limit is a decision and not an oversight: a carried
- * classification cannot say whether a NEW file is chain-valid. `loadOnto` excludes only the names
- * `cls.quarantined` already lists, so a tail file that a fresh `classifyRecord` would reject —
- * a bad signature, a seat holding no grant — is applied here where a full replay would withhold
- * it. Every file that reaches this cache through a `zettel` door has been verified by `acceptTxn`
- * before it was written, so the divergence needs a file placed in `txns/` by something other than
- * a door; the next append that carries a grant or lands below the high key rebuilds and the
- * divergence disappears. It is named here because it is the one property guards 1-3 do not cover.
+ * WHAT THIS NO LONGER HAS TO CHECK (2026-09-26 fix round 1). An earlier version of this function
+ * carried the classification instead of recomputing it, and that left a verification bypass:
+ * `loadOnto` builds its exclusion set from the fold's `quarantined` names (`doc-dir.ts:482-486`)
+ * and treats every other file as eligible, so a file that did not exist when that fold ran was
+ * applied with neither its signature nor its key's authorization ever checked — where a full
+ * replay would have withheld it. `grow` now folds the fresh log before applying the tail, so the
+ * quarantine list always covers the files being applied and correctness is exact by construction.
+ * The alternative — verifying the tail here — was rejected deliberately: it means re-implementing
+ * signature checking, key authorization, revocation frontiers, the filename/envelope rule and the
+ * tv dialect rule beside the fold that already does all five.
  */
 const appendOnly = (held: Reading, txns: readonly TxnFile[]): readonly TxnFile[] | null => {
   if (txns.length <= held.txns.length) return null;
@@ -126,9 +131,14 @@ const appendOnly = (held: Reading, txns: readonly TxnFile[]): readonly TxnFile[]
  * A MISS IS NOT ALWAYS A REBUILD. When the change is a pure APPEND — the count went up, every
  * held identity is still on disk, every new transaction sorts strictly above the held high key,
  * and none of them carries a grant or a revoke — the tail is applied onto the document already
- * held and the classification is carried, not recomputed. See `appendOnly` and `grow` below; that
- * is what `tails` counts, against `rebuilds`. Everything else rebuilds, because the cost of a
- * wrong rebuild is one fold and the cost of a wrong append is a document no replica agrees with.
+ * held rather than replayed from the base. The chain is still folded in full every time; what is
+ * saved is the base deserialization and the re-application of everything already absorbed. See
+ * `appendOnly` and `grow` below; that is what `tails` counts, against `rebuilds`. Everything else
+ * rebuilds, because the cost of a wrong rebuild is one fold and the cost of a wrong append is a
+ * document no replica agrees with.
+ *
+ * SO THE FOLD COUNT NO LONGER DISTINGUISHES THE TWO PATHS — both cost one `classifyRecord`. A
+ * test that wants to know which path ran must read `stats().tails` against `stats().rebuilds`.
  *
  * A DIRECTORY WITH NO `txns/` AT ALL reads as `landedStateOf === -1` for every such directory,
  * indistinguishable from one another by that count alone. This cache does not special-case it:
@@ -179,28 +189,38 @@ export const createRecordReadings = (opts: {
   /**
    * The held reading, moved forward over a pure append — or `null`, meaning rebuild.
    *
-   * THE CLASSIFICATION IS CARRIED, NOT RECOMPUTED, and that is the whole saving: folding the
-   * chain is the most expensive thing an open does (316ms of Guru Board's 1176ms). It is sound
-   * only because of `appendOnly`'s guards 2 and 3, whose note says why.
+   * THE CHAIN IS RE-FOLDED, AND THE DOCUMENT IS NOT. That division is the whole of this function,
+   * and the pairing is deliberate:
    *
-   * What this still costs, so nobody is surprised: one `readDir` (43ms on Guru Board, measured),
-   * because the new transaction has to be read from somewhere, then one apply. A keystroke is
-   * therefore on the order of 45ms against 609ms — ~13x. The ~400x figure belongs to an UNCHANGED
-   * read, which never reaches here at all; the two are not interchangeable.
+   *   - **Fold, every time.** Validation is a property of the log as it now stands, and only the
+   *     fold knows §3a. Carrying the previous fold is what left the verification bypass this
+   *     round closed — see `appendOnly`'s note. So `grow` costs exactly the same ONE
+   *     `classifyRecord` a rebuild costs; `tails` and `rebuilds` are what tell the two apart now,
+   *     not the fold count.
+   *   - **Never re-apply.** What `grow` actually saves is deserializing the base (186ms on a
+   *     2955-transaction record, measured) and re-applying every transaction already absorbed.
+   *     A keystroke costs `readDir` + fold + apply-one instead of `readDir` + fold + apply-all,
+   *     and it composes with the snapshot rather than competing with it.
+   *
+   * Recovering the zero-fold property would mean verifying the tail here instead of folding, which
+   * is a security-sensitive re-implementation of §3a and is Julian's call, not this function's.
    */
   const grow = (dir: string, landed: number, hit: Reading): Reading | null => {
     const { txns } = readDir(dir);
     const fresh = appendOnly(hit, txns);
     if (fresh === null) return null;
+    // THE FRESH FOLD, over the log as it now stands — so its `quarantined` list covers the very
+    // files about to be applied. `openRecord` computes exactly this one for a rebuild.
+    const cls = classifyRecord(txns);
     // THE CHAIN IS THE WHOLE LOG, the apply-set is the tail alone. `applyOnto`'s own note owns
     // that rule; naming it here too because the two arguments read alike at the call site.
-    const applied = applyOnto(hit.doc, fresh, hit.cls, txns, dir, { keysRoot: opts.keysRoot, warn: opts.warn });
+    const applied = applyOnto(hit.doc, fresh, cls, txns, dir, { keysRoot: opts.keysRoot, warn: opts.warn });
     tails++;
     const grown: Reading = {
       landed,
       txns,
       baseJson: hit.baseJson,
-      cls: hit.cls,
+      cls,
       doc: applied.doc,
       // MERGED, NEVER REPLACED. `applyOnto` reports absences for the TAIL only, so a grown
       // reading's absences are the held reading's plus the tail's. Assigning `applied.sealedAbsent`
