@@ -409,8 +409,40 @@ export const loadDoc = (
   // re-derived from `seal`: it is a function of which branch above ran, not of the regime, and
   // the `plaintext === null` branch's synthetic `() => null` is exactly the case a re-derivation
   // would silently get wrong.
-  return loadOnto(base, txns, onQuarantine, onSkips, seal, classified, unsealOf, absences);
+  //
+  // The two collapse into ONE argument here, which is the only reason `seal` may be dropped when
+  // `unsealOf` is absent: `unsealOf` is set by every branch that a sealed regime can reach, so
+  // `unsealOf === undefined` means this record is not sealed, and on a record that is not sealed
+  // `seal` is unreachable — `replay` produces no absence without an unsealer, so `onSealed` could
+  // never have fired.
+  const replaySeal: SealedReplay | undefined = seal === undefined || unsealOf === undefined
+    ? undefined
+    : { unseal: seal.unseal, onSealed: seal.onSealed, unsealOf, baseAbsences: absences };
+  return loadOnto(base, txns, onQuarantine, onSkips, replaySeal, classified);
 };
+
+/**
+ * EVERYTHING A SEALED REPLAY NEEDS, AS ONE VALUE — so the invalid combinations cannot be written.
+ *
+ * `unsealOf` is REQUIRED beside `unseal`, and that is the whole point of the type. They are not
+ * independent: on a sealed record whose own base this reader cannot open, the base is an empty
+ * stand-in AND every `tv:2` file must be reported sealed-to-others *without being attempted*
+ * (`loadDoc`'s `plaintext === null` branch installs a synthetic `() => null` for exactly that).
+ * Derive one from the other and that case silently gets the real unsealer instead.
+ *
+ * Before this was one parameter, `loadOnto(…, seal, cls, /* unsealOf *\/ undefined)` type-checked
+ * on a sealed record and degraded to per-file quarantine inside `replay` rather than refusing
+ * whole-write. House law: absence refuses, it never substitutes — so the fix is to make the
+ * absence unconstructible, not to catch it at the call site.
+ */
+export interface SealedReplay {
+  readonly unseal: Unsealer;
+  readonly onSealed?: (absent: readonly SealedAbsence[]) => void;
+  /** What `replay` calls per `tv:2` file. Required: see this interface's note. */
+  readonly unsealOf: (env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null;
+  /** Absences the BASE itself already carries, merged with `replay`'s so `onSealed` fires once. */
+  readonly baseAbsences?: readonly SealedAbsence[];
+}
 
 /**
  * `loadDoc`, entered one step later: the caller already holds the base document.
@@ -419,26 +451,18 @@ export const loadDoc = (
  * is the expensive half — 186ms on a 2955-transaction record, measured 2026-09-25 — and a reader
  * holding a maintained reading has already paid it.
  *
- * It decides NOTHING about the base. `base` and `unsealOf` are both handed in, because on a
- * sealed record whose own base this reader cannot open they are one decision, not two: the base
- * is an empty stand-in AND every `tv:2` file must be reported sealed-to-others without being
- * attempted (`loadDoc`'s `plaintext === null` branch). A `loadOnto` that rebuilt `unsealOf` from
- * `seal` would quietly use the real unsealer there.
- *
- * `baseAbsences` is whatever the base itself was already known to be missing; it is merged with
- * `replay`'s own absences so `seal.onSealed` fires exactly once, with both.
+ * It decides NOTHING about the base. The base is handed in, and so is everything the replay needs
+ * to read a `tv:2` file — as one `SealedReplay`, whose own note explains why those cannot be two
+ * arguments.
  */
 export const loadOnto = (
   base: Doc,
   txns: readonly TxnFile[],
   onQuarantine: (bad: readonly QuarantinedTxn[]) => void = warnQuarantine,
   onSkips: (skips: readonly LoadSkip[]) => void = warnSkips,
-  seal?: { readonly unseal: Unsealer; readonly onSealed?: (absent: readonly SealedAbsence[]) => void },
+  seal?: SealedReplay,
   /** See `loadDoc`'s note: a classification computed over the WHOLE log when `txns` is a tail. */
   precomputed?: RecordClass,
-  /** What `replay` calls per `tv:2` file. See this function's own note on why it is not derived. */
-  unsealOf?: (env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
-  baseAbsences: readonly SealedAbsence[] = [],
 ): Doc => {
   const classified = precomputed ?? classifyRecord(txns);
 
@@ -446,9 +470,14 @@ export const loadOnto = (
     reportMalformed(classified, onQuarantine);
     return base;
   }
+  // With `unsealOf` carried BY `seal`, this one check now covers what used to be two failure
+  // shapes: a sealed record with no unsealer can no longer arrive as a `seal` that merely forgot
+  // one, so `replay`'s own "reached replay without an unsealer" throw is unreachable from here.
   if (classified.kind === "signed" && classified.regime === "sealed" && seal === undefined) {
     throw new Error(NEEDS_UNSEALER);
   }
+  const unsealOf = seal?.unsealOf;
+  const baseAbsences = seal?.baseAbsences ?? [];
 
   const preQuarantined: QuarantinedTxn[] = (
     classified.kind === "signed" ? classified.quarantined : classified.skipped

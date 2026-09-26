@@ -20,8 +20,8 @@ import type { Doc } from "@zettel/model";
 import {
   classifyRecord, loadDoc, loadOnto, noKeyToReadSentence, parseAnyTxn, seatAvatarsOfEnvelopes,
   txnUnsealerOf,
-  type AvatarClaimSource, type LoadSkip, type TxnEnvelopeV2, type QuarantinedTxn, type RecordClass, type SealedAbsence, type TxnFile,
-  type Unsealer,
+  type AvatarClaimSource, type LoadSkip, type TxnEnvelopeV2, type QuarantinedTxn, type RecordClass, type SealedAbsence,
+  type SealedReplay, type TxnFile, type Unsealer,
 } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
 import { unsealerFrom, type Warn } from "./epoch-keys.ts";
@@ -173,20 +173,23 @@ export const applyOnto = (
 ): { readonly doc: Doc; readonly sealedAbsent: readonly SealedAbsence[] } => {
   const sealedAbsent: SealedAbsence[] = [];
   const salt = cls.kind === "signed" && cls.regime === "sealed" ? cls.salt : null;
-  let seal: { readonly unseal: Unsealer; readonly onSealed: (a: readonly SealedAbsence[]) => void } | undefined;
-  let unsealOf: ReturnType<typeof txnUnsealerOf> | undefined;
+  let seal: SealedReplay | undefined;
   if (cls.kind === "signed" && cls.regime === "sealed" && salt !== null) {
     const unseal = opts.keysRoot === undefined
       ? null
       : unsealerFrom(cls, salt, chain, opts.keysRoot, opts.warn);
     if (unseal === null) throw new Error(noKeyToReadSentence(subject));
-    seal = { unseal, onSealed: (absent) => { sealedAbsent.push(...absent); } };
-    // The REAL unsealer, always. `loadDoc`'s synthetic `() => null` exists for one case — a base
-    // this reader could not open — and that case cannot reach here: the caller is holding the
-    // opened document.
-    unsealOf = txnUnsealerOf(unseal);
+    seal = {
+      unseal,
+      onSealed: (absent) => { sealedAbsent.push(...absent); },
+      // The REAL unsealer, always, and `SealedReplay` is why it cannot be forgotten. `loadDoc`'s
+      // synthetic `() => null` exists for one case — a base this reader could not open — and that
+      // case cannot reach here: the caller is holding the opened document. There are no
+      // `baseAbsences` for the same reason.
+      unsealOf: txnUnsealerOf(unseal),
+    };
   }
-  const next = loadOnto(doc, apply, opts.onQuarantine, opts.onSkips, seal, cls, unsealOf);
+  const next = loadOnto(doc, apply, opts.onQuarantine, opts.onSkips, seal, cls);
   return { doc: next, sealedAbsent };
 };
 

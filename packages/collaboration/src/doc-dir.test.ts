@@ -1,7 +1,10 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { deserialize, serialize, doc, marker, text, pid, materialize } from "@zettel/model";
-import { loadDoc, loadOnto, docDigest, type TxnFile, type QuarantinedTxn, type LoadSkip } from "./doc-dir.ts";
+import {
+  loadDoc, loadOnto, docDigest,
+  type TxnFile, type QuarantinedTxn, type LoadSkip, type SealedReplay, type Unsealer,
+} from "./doc-dir.ts";
 import { Client } from "./client-core.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
 
@@ -81,4 +84,31 @@ test("loadOnto reports skips through the same callback loadDoc does", () => {
   loadDoc(base, corpus, noop, (s) => viaDoc.push(...s));
   loadOnto(deserialize(base), corpus, noop, (s) => viaOnto.push(...s));
   assert.deepStrictEqual(viaOnto, viaDoc);
+});
+
+// THE PAIRING, PINNED BY THE COMPILER (fix round 1).
+//
+// `unseal` and `unsealOf` are not independent: on a sealed record whose base this reader cannot
+// open, the base is an empty stand-in AND every tv:2 file must be reported sealed-to-others
+// WITHOUT being attempted. When they were two optional parameters, supplying the first and
+// forgetting the second type-checked, and `loadOnto` degraded to per-file quarantine inside
+// `replay` instead of refusing whole-write. `SealedReplay` makes that state UNCONSTRUCTIBLE, so
+// the pin is a type-level one and `scripts/typecheck-all.mjs` is what enforces it: if either
+// error below ever stops happening, tsc fails the build with
+// "Unused '@ts-expect-error' directive". There is no red-first runtime test to write here,
+// because the invalid call is not a call that runs — it is a call that does not compile.
+test("a seal cannot be constructed, or passed, without its unsealer", () => {
+  const unseal = {} as Unsealer;
+
+  // ARM 1 — the type itself.
+  // @ts-expect-error -- `unsealOf` is required by `SealedReplay`; a seal cannot exist without it.
+  const incomplete: SealedReplay = { unseal };
+  assert.equal(incomplete.unsealOf, undefined, "the binding must stay live for the directive to be checked");
+
+  // ARM 2 — the call site the finding actually named, which is the one a future caller writes.
+  // The record here is unsigned, so `seal` is never consulted and this runs harmlessly; the
+  // assertion is that it COMPILED only because of the directive.
+  // @ts-expect-error -- same missing `unsealOf`, at `loadOnto`'s own parameter.
+  const unchanged = loadOnto(deserialize(seed()), [], noop, noop, { unseal }, undefined);
+  assert.equal(docDigest(unchanged), docDigest(deserialize(seed())));
 });
