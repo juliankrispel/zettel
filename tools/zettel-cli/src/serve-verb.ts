@@ -1,5 +1,5 @@
 import { syncAssets } from "./sync-assets.ts";
-import { readRecord } from "./read-record.ts";
+
 import { createWaiters } from "./mcp-wait.ts";
 import { invitationDoor } from "./invitations.ts";
 import { membersOf, viewsOf } from "./epoch-keys.ts";
@@ -50,6 +50,7 @@ import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
 import { branchRootFor } from "./branch-root.ts";
 import { wakeContextFromFile } from "./wake-context.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
+import { openRecord } from "./open-record.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE -- by a hand at a terminal, or by
 // the login item that a hand installed (`zettel serve install`). There is no
@@ -641,7 +642,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     let reading;
     let views;
     try {
-      reading = readRecord(dir, { keysRoot });
+      reading = openRecord(dir, { keysRoot });
       views = viewsOf(dir, keysRoot);
       if (views === null) throw new Error(noKeyToReadSentence(dir));
     } catch (err) {

@@ -51,7 +51,7 @@ test("a good snapshot is used, and its document matches a full replay", (t) => {
   const stateRoot = tmpDirFor(t, "open-record-good");
   writeGood(fx, stateRoot, 3);
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, true, out.reason ?? "no reason given");
   assert.equal(out.reason, null);
@@ -63,7 +63,7 @@ test("with no snapshot at all, the log is read and the reader says so", (t) => {
   const fx = signedClearRecord();
   const stateRoot = tmpDirFor(t, "open-record-none");
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /no usable snapshot/i);
@@ -93,7 +93,7 @@ test("the high key alone drops the snapshot: a transaction sits below it", (t) =
     ...s, highKey: { ...(s.highKey as Record<string, unknown>), seq: 9999 },
   }));
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /high-water mark/i);
@@ -110,7 +110,7 @@ test("membership alone drops the snapshot: it claims a transaction that is not o
     ...s, absorbed: [...(s.absorbed as string[]), "ghost/seat:0-0"].sort(),
   }));
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /on disk/i);
@@ -127,7 +127,7 @@ test("the digest alone drops the snapshot: identities agree and bytes do not", (
   // `{agent, range}`, and the high key is unchanged — only the fingerprint disagrees.
   tamper(snapshotPathFor(fx.dir, stateRoot), (s) => ({ ...s, digest: "0".repeat(64) }));
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /fingerprint|digest/i);
@@ -172,7 +172,7 @@ test("a snapshot sealed under the wrong name is dropped, and the reason names au
     base: JSON.stringify({ ...envelope, enc: resealed }),
   }), "utf8");
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /authentication/i);
@@ -207,7 +207,7 @@ test("a counter collision is reported as a LOG defect, and the record still open
   assert.equal(compareOrder(orderKeyOf(parseAnyTxn(twin.json)), hi), 0, "the twin must really tie");
   writeFileSync(join(fx.dir, "txns", twin.name), twin.json, "utf8");
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /counter collision/i);
@@ -236,7 +236,7 @@ test("a corrupt snapshot file falls back to the log", (t) => {
   writeGood(fx, stateRoot, 3);
   writeFileSync(snapshotPathFor(fx.dir, stateRoot), "{not json", "utf8");
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false, "must NOT have trusted the snapshot");
   assert.match(out.reason ?? "", /no usable snapshot/i);
@@ -251,7 +251,7 @@ test("a snapshot from a store version this build does not know falls back", (t) 
   const stored = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   writeFileSync(path, JSON.stringify({ ...stored, store: 99 }), "utf8");
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /no usable snapshot/i);
@@ -271,7 +271,7 @@ test("a snapshot built under a retired epoch falls back", (t) => {
   assert.ok(Array.isArray(before) && before.length > 0, "fixture has no epoch tips to retire");
   tamper(path, (s) => ({ ...s, epochTips: ["epoch-that-never-was"] }));
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /no usable snapshot/i);
@@ -304,7 +304,7 @@ test("disagreement: same identity, different bytes, the log wins and keeps every
   const flipped = env.sig[0] === "A" ? `B${env.sig.slice(1)}` : `A${env.sig.slice(1)}`;
   writeFileSync(join(fx.dir, "txns", victim.name), JSON.stringify({ ...env, sig: flipped }), "utf8");
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.match(out.reason ?? "", /fingerprint/i, "the reason must name the digest, not staleness");
@@ -330,7 +330,7 @@ test("a SEALED record opens through its snapshot, not merely to the right docume
   const stateRoot = tmpDirFor(t, "open-record-sealed-happy");
   writeGood(fx, stateRoot, 3);
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, true, out.reason ?? "no reason given");
   assert.equal(out.reason, null);
@@ -384,7 +384,7 @@ test("a cold open of a short record writes NO snapshot", (t) => {
   assert.ok(txns.length <= REBUILD_AFTER,
     `fixture has ${txns.length} txns, which is above the threshold — this test proves nothing`);
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
 
   assert.equal(out.usedSnapshot, false);
   assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false,
@@ -406,7 +406,7 @@ test("a rebuilt snapshot produces the same document the log does", (t) => {
   assert.notEqual(fresh, null, "a fully-resolved sealed reading must be snapshottable");
   writeSnapshot(fx.dir, stateRoot, fresh!, txns, opts);
 
-  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
   assert.equal(out.usedSnapshot, true, out.reason ?? "");
   assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
 });
@@ -457,12 +457,12 @@ test("a cold open whose tail exceeds the threshold WRITES a snapshot, and the ne
   // constant is 128 and every fixture here is shorter — see `rebuildAfter`'s note.
   const rebuildAfter = Math.max(1, txns.length - 2);
 
-  const first = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter });
+  const first = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot, rebuildAfter });
   assert.equal(first.usedSnapshot, false, "the first open has no cache to use");
   assert.ok(existsSync(snapshotPathFor(fx.dir, stateRoot)),
     "a cold open of a long log left no snapshot behind, so the next one pays in full again");
 
-  const second = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter });
+  const second = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot, rebuildAfter });
   assert.equal(second.usedSnapshot, true, second.reason ?? "no reason given");
   assert.equal(sameDocument(second.doc, first.doc), null, "the cached open disagrees with the log");
   assert.equal(sameDocument(second.doc, fromTheLog(fx)), null);
@@ -473,10 +473,10 @@ test("the threshold is a floor, not a suggestion: a tail exactly at it does not 
   const stateRoot = tmpDirFor(t, "open-record-threshold");
   const { txns } = reading(fx);
 
-  openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter: txns.length });
+  openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot, rebuildAfter: txns.length });
   assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false, "exactly at the threshold must not rebuild");
 
-  openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter: txns.length - 1 });
+  openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot, rebuildAfter: txns.length - 1 });
   assert.ok(existsSync(snapshotPathFor(fx.dir, stateRoot)), "one above the threshold must rebuild");
 });
 
@@ -502,7 +502,8 @@ test("a cold open that quarantined a transaction leaves NO snapshot behind", (t)
   writeFileSync(join(fx.dir, "txns", victim.name), JSON.stringify({ ...env, sig: flipped }), "utf8");
 
   const seen: unknown[] = [];
-  const out = openRecord(fx.dir, stateRoot, {
+  const out = openRecord(fx.dir, {
+    stateRoot,
     keysRoot: fx.keysRoot, rebuildAfter: 1, onQuarantine: (bad) => seen.push(...bad),
   });
 

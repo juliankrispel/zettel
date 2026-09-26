@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { classifyRecord, epochsOf, sealBase, type RecordClass, type TxnFile } from "@zettel/collaboration";
 import { heldEpochsFor, seatsWithKeys } from "./epoch-keys.ts";
@@ -108,7 +108,20 @@ export const writeSnapshot = (
   const path = snapshotPathFor(recordDir, stateRoot);
   mkdirSync(dirname(path), { recursive: true });
   const stored: StoredSnapshot = { store: STORE_VERSION, snapshot: rest, base, sealed };
-  writeFileSync(path, JSON.stringify(stored), "utf8");
+  // ATOMIC: temp file, then rename. Reads trigger writes now (the rebuild trigger), so two opens
+  // of the same record can land here at once. `rename` within a directory is atomic on every
+  // platform this runs on, so a concurrent reader sees either the old file or the new one and
+  // never a half-written one — which would parse as rubbish, and be answered by a full replay,
+  // but only after the reader had already decided to trust it. The unique suffix keeps the two
+  // writers from sharing a temp path; both snapshots are correct, so whichever lands last wins.
+  const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify(stored), { encoding: "utf8", mode: 0o600 });
+    renameSync(temp, path);
+  } catch (err) {
+    try { rmSync(temp, { force: true }); } catch { /* nothing to clean up */ }
+    throw err;
+  }
 };
 
 /**

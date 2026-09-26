@@ -2,7 +2,8 @@ import { classifyRecord, sigDigestOf, type TxnFile } from "@zettel/collaboration
 import type { Doc } from "@zettel/model";
 import type { QuarantinedTxn, LoadSkip } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
-import { applyFrom, replayRecord, type ReadOpts } from "./read-record.ts";
+import { applyFrom, replayRecord, type ReadOpts, type ReadRecord } from "./read-record.ts";
+import { defaultStateDir } from "./discovery.ts";
 import { tailOf, absorbedOnDisk, lateArrival, snapshotFrom, type Snapshot, type Unresolved } from "./snapshot.ts";
 import { readSnapshot, dropSnapshot, writeSnapshot } from "./snapshot-store.ts";
 
@@ -16,8 +17,7 @@ import { readSnapshot, dropSnapshot, writeSnapshot } from "./snapshot-store.ts";
  * error.
  */
 
-export interface Opened {
-  readonly doc: Doc;
+export interface Opened extends ReadRecord {
   /** Which PATH ran, not merely whether the answer was right. A fallback test that cannot tell the
    *  two apart passes when the snapshot is silently never used — which would hide the whole feature
    *  failing closed. */
@@ -117,6 +117,12 @@ export const REBUILD_AFTER = 128;
 
 export interface OpenOpts extends ReadOpts {
   /**
+   * Where the snapshot cache lives. Defaults to `defaultStateDir()` — machine-local process
+   * state, the directory whose own note says such facts "never belong in a document's append-only
+   * transaction history", which is exactly what a derived, deletable cache is.
+   */
+  readonly stateRoot?: string;
+  /**
    * Override `REBUILD_AFTER` for this open.
    *
    * Exists so the trigger can be PROVEN to fire. Every fixture in this repo is shorter than 128
@@ -126,7 +132,12 @@ export interface OpenOpts extends ReadOpts {
   readonly rebuildAfter?: number;
 }
 
-export const openRecord = (recordDir: string, stateRoot: string, opts: OpenOpts = {}): Opened => {
+/**
+ * A DROP-IN FOR `readRecord`, which is why it returns the same shape plus two fields. Migrating a
+ * caller is one word; anything more and the sites that matter would not have been migrated.
+ */
+export const openRecord = (recordDir: string, opts: OpenOpts = {}): Opened => {
+  const stateRoot = opts.stateRoot ?? defaultStateDir();
   const { baseJson, txns } = readDir(recordDir);
 
   // Everything this reading could not resolve, gathered so the rebuild below can refuse to record
@@ -161,7 +172,7 @@ export const openRecord = (recordDir: string, stateRoot: string, opts: OpenOpts 
     const { doc, sealedAbsent } = replayRecord(baseJson, txns, recordDir, watched);
     // THE COLD START, and the case that pays for the feature: the tail is the whole log.
     rebuildIfWorthIt(doc, txns.length, { sealedAbsent, quarantined, skips });
-    return { doc, usedSnapshot: false, reason };
+    return { doc, txns, baseJson, cls, sealedAbsent, usedSnapshot: false, reason };
   };
   const drop = (reason: string): Opened => { dropSnapshot(recordDir, stateRoot); return full(reason); };
 
@@ -197,7 +208,10 @@ export const openRecord = (recordDir: string, stateRoot: string, opts: OpenOpts 
     // A SNAPSHOT THAT KEEPS BEING USED STILL GOES STALE. Without this the tail grows without
     // bound, because a usable snapshot means the full-replay path never runs again.
     rebuildIfWorthIt(doc, tail.length, { sealedAbsent, quarantined, skips });
-    return { doc, usedSnapshot: true, reason: null };
+    // `sealedAbsent` covers the TAIL only, and that is complete rather than partial: a snapshot is
+    // built only from a reading with no absences at all (`snapshotRefusal`), so the absorbed
+    // portion had none by construction.
+    return { doc, txns, baseJson, cls, sealedAbsent, usedSnapshot: true, reason: null };
   } catch (err) {
     return drop(reasonFor(err, "applying the tail"));
   }

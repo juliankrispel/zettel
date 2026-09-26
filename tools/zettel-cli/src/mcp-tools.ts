@@ -29,7 +29,7 @@ import {
 import { membersOf, viewsOf } from "./epoch-keys.ts";
 import { hasKeyFor, introduceSeat, keyFor } from "./keystore.ts";
 import { matchRunner, readRunnersChecked } from "./runners-config.ts";
-import { readRecord } from "./read-record.ts";
+
 import { unansweredFor } from "./unanswered.ts";
 import { landedStateOf } from "./landed-state.ts";
 import type { Waiters, WaitEvent } from "./mcp-wait.ts";
@@ -43,6 +43,7 @@ import {
 } from "./invite.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
+import { openRecord } from "./open-record.ts";
 
 // THE FIRST CALLER (spec §6). Every tool is a thin wrapper over the same Client verbs the CLI
 // uses — cmdComment's mint-both-then-write-both shape included — so no second write model is
@@ -475,7 +476,7 @@ const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
       // failed check says so, in one fixed line, rather than passing `text` through as though the
       // check had cleanly found nothing owed.
       try {
-        const notice = owedNotice(readRecord(entry.dir, { keysRoot }).doc, seat, record);
+        const notice = owedNotice(openRecord(entry.dir, { keysRoot }).doc, seat, record);
         return notice === null ? text : `${text}\n${notice}`;
       } catch {
         return `${text}\n⚠ owed-work notice unavailable`;
@@ -588,7 +589,7 @@ export const zettelTools = (
       const read = () => {
         const current = landedStateOf(dir);
         if (landed === current) return owed;
-        const { doc, cls } = readRecord(dir, { keysRoot: identity.keysRoot });
+        const { doc, cls } = openRecord(dir, { keysRoot: identity.keysRoot });
         // `authorized` retains revoked keys to verify history; only current members may listen.
         if (cls.kind !== "unsigned" && (cls.kind !== "signed" || !membersOf(cls).includes(seat))) {
           throw new Error(`zettel_wait: ${seat} has no grant in this record; ask a member to grant this seat before listening`);
@@ -605,7 +606,7 @@ export const zettelTools = (
       if (args["since"] === undefined) {
         const name = notebookName(seat), entry = ctx.resolveDir(name);
         if (entry) {
-          const reading = readRecord(entry.dir, { keysRoot: identity.keysRoot });
+          const reading = openRecord(entry.dir, { keysRoot: identity.keysRoot });
           if (reading.cls.kind === "signed" && membersOf(reading.cls).includes(seat)) {
             notebook = { record: name, text: renderBody(bodyReadings(reading.doc), { handles: true, authors: true }) };
           }
@@ -769,7 +770,7 @@ export const zettelTools = (
       if (view !== "body" && view !== "comments" && view !== "handles") {
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
-      const { doc, cls, txns, baseJson, sealedAbsent } = readRecord(dir, { keysRoot: identity?.keysRoot });
+      const { doc, cls, txns, baseJson, sealedAbsent } = openRecord(dir, { keysRoot: identity?.keysRoot });
       // `changes` NAMES WRITES; it is not a cursor. `zettel_wait`'s `since` is the cursor in this
       // family, and row 170's `since` on this tool is another -- keeping the two words apart is
       // what stops "what moved after this point" and "what did these writes do" sharing a name.
@@ -885,7 +886,7 @@ export const zettelTools = (
       // wording (find.ts), so that refusal has exactly one source of truth. Only a missing or
       // non-string query is caught here.
       if (typeof query !== "string") throw new Error("query is required: {\"query\": …}");
-      const doc = readRecord(dir, { keysRoot: identity?.keysRoot }).doc;
+      const doc = openRecord(dir, { keysRoot: identity?.keysRoot }).doc;
       return renderFindText(findReadings(doc, query));
     },
   },

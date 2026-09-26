@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { classifyRecord, sealContent, unsealContent } from "@zettel/collaboration";
 import { buildSnapshot } from "../src/snapshot.ts";
 import { snapshotPathFor, writeSnapshot, readSnapshot, dropSnapshot } from "../src/snapshot-store.ts";
@@ -228,4 +228,22 @@ test("the sealed snapshot on disk opens under base.json, the name the store seal
   const envelope = JSON.parse(stored.base) as { tv: number; epoch: string; enc: string };
   assert.equal(envelope.tv, 2, "not a sealed-base envelope; the store changed its seal door");
   assert.ok(typeof envelope.enc === "string" && envelope.enc.length > 0);
+});
+
+test("the write is atomic, and leaves no temp files behind", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "snapshot-store-atomic");
+  const { baseJson, txns, opts } = reading(fx);
+  const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!;
+
+  // Reads trigger writes now, so two opens of one record can write at once. Whichever lands last
+  // wins; what must never happen is a reader meeting a half-written file.
+  writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
+  writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
+
+  const dir = dirname(snapshotPathFor(fx.dir, stateRoot));
+  const strays = readdirSync(dir).filter((f) => f.endsWith(".tmp"));
+  assert.deepEqual(strays, [], "a temp file survived the write");
+  assert.equal(readdirSync(dir).length, 1, "one record, one snapshot file");
+  assert.notEqual(readSnapshot(fx.dir, stateRoot, txns, classifyRecord(txns), opts), null);
 });
