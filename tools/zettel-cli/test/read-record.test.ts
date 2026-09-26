@@ -261,7 +261,14 @@ const countOf = (code: string, needle: RegExp): number => code.match(needle)?.le
 // `applyOnto` is the SAME door one step later — it takes the same `cls` on the same trust, and
 // differs only in already holding the document — so it is gated by the same list. A gate that
 // named only `applyFrom` would be a gate the cheaper sibling walks straight past.
-const APPLY_FROM_CALLERS = new Set(["read-record.ts", "open-record.ts"]);
+//
+// `record-readings.ts` joined the list in Task 5, and the vouching is worth stating because its
+// `cls` is the one case the list was written for: it does NOT compute the classification for the
+// tail it applies, it CARRIES the one a full `openRecord` computed over a shorter log. That is
+// sound only because `appendOnly` refuses to grow a reading over any transaction that carries a
+// grant or a revoke, or that sorts at or below the held high key — the two ways a later log can
+// classify differently from an earlier one. Read that function's note before widening it.
+const APPLY_FROM_CALLERS = new Set(["read-record.ts", "open-record.ts", "record-readings.ts"]);
 
 test("applyFrom/applyOnto are called only where the caller can vouch for the classification", () => {
   const files = sources();

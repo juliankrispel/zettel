@@ -1,7 +1,11 @@
-import type { RecordClass, SealedAbsence, TxnFile } from "@zettel/collaboration";
+import { orderKeyOf, parseAnyTxn, txnIdentity, type RecordClass, type SealedAbsence, type TxnFile } from "@zettel/collaboration";
+import { compareOrder } from "@zettel/editor-core";
 import type { Doc } from "@zettel/model";
+import { readDir } from "./doc-io.ts";
 import { landedStateOf } from "./landed-state.ts";
 import { openRecord } from "./open-record.ts";
+import { applyOnto } from "./read-record.ts";
+import { highKeyOf } from "./snapshot.ts";
 import type { Warn } from "./epoch-keys.ts";
 
 /**
@@ -48,6 +52,62 @@ export interface RecordReadings {
 const DEFAULT_BUDGET = 200_000;
 
 /**
+ * The new files, when this change is a pure append this reading may absorb. `null` means rebuild.
+ *
+ * STRICT BY DESIGN: every "not sure" answers `null`, because the cost of a wrong rebuild is one
+ * fold and the cost of a wrong append is a document no replica agrees with. That includes every
+ * way this function could fail to form an opinion — a file whose envelope will not parse answers
+ * `null` too, rather than throwing a read that would otherwise have succeeded.
+ *
+ * The three questions, in the order they are cheapest to answer:
+ *
+ *  1. **Did the count go UP, and is every held identity still on disk?** A shrinking or swapped
+ *     set is not an append. Identity is `{agent, range}` (`txnIdentity`), never a filename.
+ *     The length test is a SHORT-CIRCUIT, not a second guard: removing it reddens nothing,
+ *     because the membership test beside it already refuses every shrink (measured 2026-09-26 —
+ *     a record that went from 12 files to 11 is caught there, not by the length). It is kept
+ *     because it answers the common case without building a set, and because a guard whose
+ *     intent is only implied in an inequality of two counts is a guard the next reader deletes.
+ *  2. **Does every new transaction sort STRICTLY ABOVE the held reading's high key?** This is the
+ *     cascade guard, and it is the one that matters. A transaction genuinely can land with a lower
+ *     causal key than one already present — `signed-fixtures.ts` does it deliberately at birth —
+ *     and applying it forward onto a document that already absorbed later work orders the two
+ *     wrongly. Same rule, same reason, as `lateArrival`'s in `snapshot.ts`.
+ *  3. **Does any new transaction carry a `grant` or a `revoke`?** Because the classification below
+ *     is CARRIED rather than recomputed, and those are the two fields that can change it.
+ *     `classifyRecord` binds a seat to the canonically-earliest grant, and a rebinding "can
+ *     invalidate grants the losing key had itself issued — a cascade" (`identity.ts`, case 1).
+ *
+ * WHAT THIS DOES NOT CHECK, stated so the limit is a decision and not an oversight: a carried
+ * classification cannot say whether a NEW file is chain-valid. `loadOnto` excludes only the names
+ * `cls.quarantined` already lists, so a tail file that a fresh `classifyRecord` would reject —
+ * a bad signature, a seat holding no grant — is applied here where a full replay would withhold
+ * it. Every file that reaches this cache through a `zettel` door has been verified by `acceptTxn`
+ * before it was written, so the divergence needs a file placed in `txns/` by something other than
+ * a door; the next append that carries a grant or lands below the high key rebuilds and the
+ * divergence disappears. It is named here because it is the one property guards 1-3 do not cover.
+ */
+const appendOnly = (held: Reading, txns: readonly TxnFile[]): readonly TxnFile[] | null => {
+  if (txns.length <= held.txns.length) return null;
+  try {
+    const known = new Set(held.txns.map((t) => txnIdentity(t.json)));
+    if (held.txns.length !== txns.filter((t) => known.has(txnIdentity(t.json))).length) return null;
+    const hi = highKeyOf(held.txns);
+    if (hi === null) return null;
+    const fresh = txns.filter((t) => !known.has(txnIdentity(t.json)));
+    for (const t of fresh) {
+      const env = parseAnyTxn(t.json);
+      const bearing = env as { readonly grant?: unknown; readonly revoke?: unknown };
+      if (bearing.grant !== undefined || bearing.revoke !== undefined) return null;
+      if (compareOrder(orderKeyOf(env), hi) <= 0) return null;
+    }
+    return fresh;
+  } catch {
+    return null; // an unreadable envelope is not an append this reading may absorb
+  }
+};
+
+/**
  * ONE READING PER RECORD, HELD.
  *
  * `metadataOf` (serve-verb.ts) already does this for a handful of chain-only scalars and discards
@@ -63,10 +123,12 @@ const DEFAULT_BUDGET = 200_000;
  * the fact that this delays RE-verification and never weakens it: the next append moves the
  * count and the chain is folded in full.
  *
- * STAGE ONE (this file): every miss is a full rebuild from `openRecord`. There is no incremental
- * fold here yet — that is Task 5's `tails` counter to grow into. `tails` is declared and returned
- * now, always zero, so `ReadingStats`'s shape does not change out from under Task 4's host wiring
- * when stage two lands.
+ * A MISS IS NOT ALWAYS A REBUILD. When the change is a pure APPEND — the count went up, every
+ * held identity is still on disk, every new transaction sorts strictly above the held high key,
+ * and none of them carries a grant or a revoke — the tail is applied onto the document already
+ * held and the classification is carried, not recomputed. See `appendOnly` and `grow` below; that
+ * is what `tails` counts, against `rebuilds`. Everything else rebuilds, because the cost of a
+ * wrong rebuild is one fold and the cost of a wrong append is a document no replica agrees with.
  *
  * A DIRECTORY WITH NO `txns/` AT ALL reads as `landedStateOf === -1` for every such directory,
  * indistinguishable from one another by that count alone. This cache does not special-case it:
@@ -87,7 +149,7 @@ export const createRecordReadings = (opts: {
 }): RecordReadings => {
   const held = new Map<string, Reading>(); // insertion order === least-recently-read
   let rebuilds = 0;
-  const tails = 0;
+  let tails = 0;
   let hits = 0;
   const budget = opts.budget ?? DEFAULT_BUDGET;
 
@@ -114,6 +176,45 @@ export const createRecordReadings = (opts: {
     return r;
   };
 
+  /**
+   * The held reading, moved forward over a pure append — or `null`, meaning rebuild.
+   *
+   * THE CLASSIFICATION IS CARRIED, NOT RECOMPUTED, and that is the whole saving: folding the
+   * chain is the most expensive thing an open does (316ms of Guru Board's 1176ms). It is sound
+   * only because of `appendOnly`'s guards 2 and 3, whose note says why.
+   *
+   * What this still costs, so nobody is surprised: one `readDir` (43ms on Guru Board, measured),
+   * because the new transaction has to be read from somewhere, then one apply. A keystroke is
+   * therefore on the order of 45ms against 609ms — ~13x. The ~400x figure belongs to an UNCHANGED
+   * read, which never reaches here at all; the two are not interchangeable.
+   */
+  const grow = (dir: string, landed: number, hit: Reading): Reading | null => {
+    const { txns } = readDir(dir);
+    const fresh = appendOnly(hit, txns);
+    if (fresh === null) return null;
+    // THE CHAIN IS THE WHOLE LOG, the apply-set is the tail alone. `applyOnto`'s own note owns
+    // that rule; naming it here too because the two arguments read alike at the call site.
+    const applied = applyOnto(hit.doc, fresh, hit.cls, txns, dir, { keysRoot: opts.keysRoot, warn: opts.warn });
+    tails++;
+    const grown: Reading = {
+      landed,
+      txns,
+      baseJson: hit.baseJson,
+      cls: hit.cls,
+      doc: applied.doc,
+      // MERGED, NEVER REPLACED. `applyOnto` reports absences for the TAIL only, so a grown
+      // reading's absences are the held reading's plus the tail's. Assigning `applied.sealedAbsent`
+      // alone would silently drop every absence already absorbed — and `mcp-tools.ts` reports this
+      // list to callers as "sealed to others", so the loss would show up as a record quietly
+      // claiming to be fully readable.
+      sealedAbsent: [...hit.sealedAbsent, ...applied.sealedAbsent],
+    };
+    held.delete(dir);
+    held.set(dir, grown);
+    evict();
+    return grown;
+  };
+
   const of = (dir: string): Reading => {
     const landed = landedStateOf(dir);
     const hit = held.get(dir);
@@ -122,6 +223,10 @@ export const createRecordReadings = (opts: {
       held.delete(dir);
       held.set(dir, hit); // touch for recency
       return hit;
+    }
+    if (hit !== undefined) {
+      const grown = grow(dir, landed, hit);
+      if (grown !== null) return grown;
     }
     return rebuild(dir, landed);
   };
