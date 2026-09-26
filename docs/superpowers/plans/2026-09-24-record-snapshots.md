@@ -58,6 +58,16 @@
 
 - **Apply is 63.2% / 74.0% / 82.9%** of a cold open on Colophon Roadmap / Guru Board / meki, and
   its share GROWS with record size. Read+parse is 1–5%. The prize is in apply time.
+  - **AMENDED 2026-09-26 — apply's SHARE is not the saving.** A snapshot does not remove apply, it
+    substitutes `deserialize(snapshotBase)` for it, and that is not free: 186ms of Guru Board's
+    609ms. The realized figures, `readRecord` → `openRecord` end to end, are **1.9x / 1.7x / 3.3x**
+    on those same three records — 48% off Guru Board, not 74%. Every one of the eight signed
+    records measured is faster, 1.1x–3.3x, none slower.
+  - **The remaining floor is validation, and it is structural.** `classifyRecord` verifies the
+    whole chain: 316ms, now **52%** of what an open costs. A snapshot shortens application and
+    never validation, so Guru Board's ceiling is ~3.1x however good the cache gets. Quote these
+    numbers, not the share above, when arguing for further work.
+  - Full table and method: `receipts/2026-09-26-snapshot-wireup.md`.
 - **81% of meki's state is tombstones** (49,995 of 61,552 characters). State is larger than a
   reading for this reason, and no prefix is "safe": anchors outnumber live text four to one.
 - **`serialize` is a complete base for continued application.** It preserves identity, tombstones,
@@ -934,7 +944,7 @@ They decide the shape, and neither can be reasoned around:
 ## Next slice — Phase A, host-side, blocked by NEITHER question
 
 `openRecord` becomes the path `read-record.ts` takes. The host-side readers — `zettel read`,
-`zettel_read` over MCP, every agent's every turn — are where the 63–83% was measured and where most
+`zettel_read` over MCP, every agent's every turn — are where apply's 63–83% share was measured and where most
 of the traffic is, and `openRecord` slots underneath without touching the wire. With it: the
 rebuild trigger above, N measured, and a receipt giving cold-open times before and after on all six
 records. The browser waits on its two facts.

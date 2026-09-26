@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.176.0 — 2026-09-26
+
+- Large records open roughly twice as fast. A 2955-transaction board that took 1.2 seconds now
+  takes 0.6. Reading, `zettel read`, and the MCP read tools all benefit.
+- To do it, Zettel keeps a cache of each record's current state outside the record, under
+  `$XDG_STATE_HOME/zettel/snapshots` (`~/.local/state/zettel/snapshots` by default). It is written
+  after opening a record with more than 128 unabsorbed transactions, it is sealed at rest for a
+  sealed record, and deleting it is always safe — the next read rebuilds it.
+- Nothing inside a `.zettel` directory changes. If the cache and the record ever disagree, the
+  record wins and the cache is discarded.
+
 ## 0.175.1 — 2026-09-25
 
 - The first thing you type after opening a record no longer stalls. Every block inside a list was

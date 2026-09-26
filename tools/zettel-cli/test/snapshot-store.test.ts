@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { classifyRecord, sealContent, unsealContent } from "@zettel/collaboration";
 import { buildSnapshot } from "../src/snapshot.ts";
 import { snapshotPathFor, writeSnapshot, readSnapshot, dropSnapshot } from "../src/snapshot-store.ts";
@@ -33,7 +33,7 @@ const everyFileUnder = (dir: string): string[] => {
 test("a snapshot never lands inside the record directory", (t) => {
   const fx = signedClearRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-outside");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const before = everyFileUnder(fx.dir);
 
   const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts);
@@ -63,11 +63,11 @@ test("two records with the same basename in different roots do not collide", (t)
 test("round trip on a clear record returns the snapshot it was given", (t) => {
   const fx = signedClearRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-clear");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!;
 
   writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
-  const back = readSnapshot(fx.dir, stateRoot, txns, opts);
+  const back = readSnapshot(fx.dir, stateRoot, txns, cls, opts);
 
   assert.notEqual(back, null, "a snapshot written a moment ago did not come back");
   assert.deepEqual(back, snap);
@@ -76,7 +76,7 @@ test("round trip on a clear record returns the snapshot it was given", (t) => {
 test("round trip on a sealed record returns the snapshot, and the file holds no plaintext", (t) => {
   const fx = signedSealedRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-sealed");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!;
 
   writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
@@ -88,14 +88,14 @@ test("round trip on a sealed record returns the snapshot, and the file holds no 
   assert.ok(snap.baseJson.includes(probe), "fixture changed: the probe is not in the plaintext");
   assert.ok(!bytes.includes(probe), "a sealed record's snapshot was written in the clear");
 
-  assert.deepEqual(readSnapshot(fx.dir, stateRoot, txns, opts), snap);
+  assert.deepEqual(readSnapshot(fx.dir, stateRoot, txns, cls, opts), snap);
 });
 
 test("no key, no file: a sealed record whose key this reader lacks is never written in the clear", (t) => {
   const fx = signedSealedRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-nokey");
   const empty = tmpDirFor(t, "snapshot-store-nokey-keys");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, { keysRoot: fx.keysRoot })!;
 
   // The same snapshot, offered by a reader holding no keys at all. A plaintext file here would be
@@ -108,41 +108,41 @@ test("a reader without the key gets null, not a throw", (t) => {
   const fx = signedSealedRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-stranger");
   const empty = tmpDirFor(t, "snapshot-store-stranger-keys");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   writeSnapshot(fx.dir, stateRoot, buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!, txns, opts);
 
   // Ordinary, not a defect: this reader simply cannot open that epoch. Full replay is the answer,
   // and it must not lose the file on the way — a stranger's read is not evidence of corruption.
-  assert.equal(readSnapshot(fx.dir, stateRoot, txns, { keysRoot: empty }), null);
+  assert.equal(readSnapshot(fx.dir, stateRoot, txns, cls, { keysRoot: empty }), null);
   assert.ok(existsSync(snapshotPathFor(fx.dir, stateRoot)), "a stranger's read dropped the cache");
 });
 
 test("an absent, unparseable, or foreign-version file is null", (t) => {
   const fx = signedClearRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-junk");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const path = snapshotPathFor(fx.dir, stateRoot);
 
-  assert.equal(readSnapshot(fx.dir, stateRoot, txns, opts), null, "absent");
+  assert.equal(readSnapshot(fx.dir, stateRoot, txns, cls, opts), null, "absent");
 
   const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!;
   writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
-  assert.notEqual(readSnapshot(fx.dir, stateRoot, txns, opts), null, "the good file must read back");
+  assert.notEqual(readSnapshot(fx.dir, stateRoot, txns, cls, opts), null, "the good file must read back");
 
   const good = readFileSync(path, "utf8");
 
   writeFileSync(path, "{not json", "utf8");
-  assert.equal(readSnapshot(fx.dir, stateRoot, txns, opts), null, "unparseable");
+  assert.equal(readSnapshot(fx.dir, stateRoot, txns, cls, opts), null, "unparseable");
 
   const parsed = JSON.parse(good) as Record<string, unknown>;
   writeFileSync(path, JSON.stringify({ ...parsed, store: 99 }), "utf8");
-  assert.equal(readSnapshot(fx.dir, stateRoot, txns, opts), null, "a version this build does not know");
+  assert.equal(readSnapshot(fx.dir, stateRoot, txns, cls, opts), null, "a version this build does not know");
 });
 
 test("a moved epoch retires the snapshot", (t) => {
   const fx = signedSealedRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-epoch");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const path = snapshotPathFor(fx.dir, stateRoot);
   writeSnapshot(fx.dir, stateRoot, buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!, txns, opts);
 
@@ -155,21 +155,21 @@ test("a moved epoch retires the snapshot", (t) => {
   const moved = { ...good, snapshot: { ...good.snapshot, epochTips: ["epoch-that-never-was"] } };
   writeFileSync(path, JSON.stringify(moved), "utf8");
 
-  assert.equal(readSnapshot(fx.dir, stateRoot, txns, opts), null,
+  assert.equal(readSnapshot(fx.dir, stateRoot, txns, cls, opts), null,
     "a snapshot built under a retired epoch was accepted");
 });
 
 test("dropSnapshot removes it, and dropping one that is gone is the same outcome", (t) => {
   const fx = signedClearRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-drop");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   writeSnapshot(fx.dir, stateRoot, buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!, txns, opts);
   assert.ok(existsSync(snapshotPathFor(fx.dir, stateRoot)));
 
   dropSnapshot(fx.dir, stateRoot);
   assert.ok(!existsSync(snapshotPathFor(fx.dir, stateRoot)));
   dropSnapshot(fx.dir, stateRoot); // again, on nothing
-  assert.equal(readSnapshot(fx.dir, stateRoot, txns, opts), null);
+  assert.equal(readSnapshot(fx.dir, stateRoot, txns, cls, opts), null);
 });
 
 /**
@@ -217,7 +217,7 @@ test("a content seal opened under a different name throws, rather than returning
 test("the sealed snapshot on disk opens under base.json, the name the store seals with", (t) => {
   const fx = signedSealedRecord();
   const stateRoot = tmpDirFor(t, "snapshot-store-name");
-  const { baseJson, txns, opts } = reading(fx);
+  const { baseJson, txns, cls, opts } = reading(fx);
   const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!;
   writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
 
@@ -228,4 +228,22 @@ test("the sealed snapshot on disk opens under base.json, the name the store seal
   const envelope = JSON.parse(stored.base) as { tv: number; epoch: string; enc: string };
   assert.equal(envelope.tv, 2, "not a sealed-base envelope; the store changed its seal door");
   assert.ok(typeof envelope.enc === "string" && envelope.enc.length > 0);
+});
+
+test("the write is atomic, and leaves no temp files behind", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "snapshot-store-atomic");
+  const { baseJson, txns, opts } = reading(fx);
+  const snap = buildSnapshot(baseJson, causalPrefix(txns, 3), fx.dir, opts)!;
+
+  // Reads trigger writes now, so two opens of one record can write at once. Whichever lands last
+  // wins; what must never happen is a reader meeting a half-written file.
+  writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
+  writeSnapshot(fx.dir, stateRoot, snap, txns, opts);
+
+  const dir = dirname(snapshotPathFor(fx.dir, stateRoot));
+  const strays = readdirSync(dir).filter((f) => f.endsWith(".tmp"));
+  assert.deepEqual(strays, [], "a temp file survived the write");
+  assert.equal(readdirSync(dir).length, 1, "one record, one snapshot file");
+  assert.notEqual(readSnapshot(fx.dir, stateRoot, txns, classifyRecord(txns), opts), null);
 });

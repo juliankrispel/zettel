@@ -76,9 +76,8 @@ export const readRecord = (dir: string, opts: ReadOpts = {}): ReadRecord => {
  * Returns null when the record is not sealed (nothing to unseal) or when no held seat can open it.
  */
 export const unsealerOver = (
-  txns: readonly TxnFile[], keysRoot: string, warn: Warn = () => {},
+  cls: RecordClass, txns: readonly TxnFile[], keysRoot: string, warn: Warn = () => {},
 ): Unsealer | null => {
-  const cls = classifyRecord(txns);
   if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return null;
   return unsealerFrom(cls, cls.salt, txns, keysRoot, warn);
 };
@@ -125,6 +124,9 @@ export const applyFrom = (
   chain: readonly TxnFile[],
   subject: string,
   opts: ReadOpts = {},
+  /** `baseJson` is a SNAPSHOT's base -- already plaintext, even on a sealed record. See
+   *  `loadDoc`'s own parameter note; this is the only place it is ever set. */
+  basePlaintext = false,
 ): { readonly doc: Doc; readonly sealedAbsent: readonly SealedAbsence[] } => {
   const sealedAbsent: SealedAbsence[] = [];
   // Read `cls.salt` off the narrowed value rather than re-reading it inside the branch: it is
@@ -144,7 +146,7 @@ export const applyFrom = (
   }
   // `cls` is handed through so `loadDoc` does not re-classify what it was given. This is the ONLY
   // call site allowed to pass it; see the parameter's own note in doc-dir.ts.
-  const doc = loadDoc(baseJson, apply, opts.onQuarantine, opts.onSkips, seal, cls);
+  const doc = loadDoc(baseJson, apply, opts.onQuarantine, opts.onSkips, seal, cls, basePlaintext);
   return { doc, sealedAbsent };
 };
 

@@ -1,7 +1,7 @@
-import { serialize } from "@zettel/model";
+import { serialize, type Doc } from "@zettel/model";
 import {
   classifyRecord, epochsOf, txnIdentity, identitySetOf, sigDigestOf, orderKeyOf, parseAnyTxn,
-  type OrderKey, type SealedAbsence, type TxnFile, type QuarantinedTxn, type LoadSkip,
+  type OrderKey, type RecordClass, type SealedAbsence, type TxnFile, type QuarantinedTxn, type LoadSkip,
 } from "@zettel/collaboration";
 import { compareOrder } from "@zettel/editor-core";
 import { replayRecord, type ReadOpts } from "./read-record.ts";
@@ -55,8 +55,9 @@ export interface Snapshot {
  * after it leaves every existing transaction still naming the OLD epoch, so a snapshot keyed on
  * that would happily validate under a retired one.
  */
-export const epochTipsOf = (txns: readonly TxnFile[]): readonly string[] | null => {
-  const cls = classifyRecord(txns);
+export const epochTipsOf = (
+  txns: readonly TxnFile[], cls: RecordClass = classifyRecord(txns),
+): readonly string[] | null => {
   if (cls.kind !== "signed") return null;
   return [...epochsOf(cls, txns).tips].sort();
 };
@@ -95,6 +96,37 @@ export const snapshotRefusal = (u: Unresolved): string | null => {
     : `a snapshot would record as absorbed what this replay did not resolve: ${parts.join(", ")}`;
 };
 
+/**
+ * A snapshot of a document ALREADY IN HAND — no replay.
+ *
+ * This is what makes the rebuild trigger affordable enough to run synchronously on a read: the
+ * reader has just produced `doc`, so the only costs are one `serialize`, one identity set and one
+ * signature digest. `buildSnapshot` below is this function plus the replay that produces `doc`.
+ *
+ * `unresolved` must describe the SAME reading that produced `doc`. Recording as absorbed what a
+ * replay did not resolve is the one failure the "log wins" fallback cannot catch, because identity
+ * and digest both match while the effect is missing.
+ */
+export const snapshotFrom = (
+  doc: Doc, txns: readonly TxnFile[], unresolved: Unresolved, cls: RecordClass = classifyRecord(txns),
+): Snapshot | null => {
+  if (snapshotRefusal(unresolved) !== null) return null;
+  // A RECORD THIS CANNOT FINGERPRINT IS REFUSED, NOT THROWN AT — an unsigned record has no `sig`,
+  // and an unsigned record is a legitimate record. The contract is `Snapshot | null`.
+  const digest = ((): string | null => {
+    try { return sigDigestOf(txns); } catch { return null; }
+  })();
+  if (digest === null) return null;
+  return {
+    version: 1,
+    baseJson: serialize(doc),
+    absorbed: [...identitySetOf(txns)].sort(),
+    digest,
+    epochTips: epochTipsOf(txns, cls),
+    highKey: highKeyOf(txns),
+  };
+};
+
 export const buildSnapshot = (
   baseJson: string, txns: readonly TxnFile[], subject: string, opts: ReadOpts = {},
 ): Snapshot | null => {
@@ -105,29 +137,7 @@ export const buildSnapshot = (
     onQuarantine: (bad) => { quarantined.push(...bad); opts.onQuarantine?.(bad); },
     onSkips: (s) => { skips.push(...s); opts.onSkips?.(s); },
   });
-  if (snapshotRefusal({ sealedAbsent, quarantined, skips }) !== null) return null;
-  // A RECORD THIS CANNOT FINGERPRINT IS REFUSED, NOT THROWN AT. `sigDigestOf` reads each
-  // envelope's `sig`, which an UNSIGNED record does not have, so it throws there — and an unsigned
-  // record is a legitimate record, not an error. The contract is `Snapshot | null`; refusing is
-  // what null is for. Found 2026-09-25 by auditing the plan's claims: `buildSnapshot` threw
-  // "transaction cc/fixture-peer:0-33 has no sig; cannot fingerprint it" on the unsigned fixture.
-  //
-  // Refusing rather than inventing a second digest shape is deliberate: a byte-sensitive
-  // fingerprint over CLEAR fields is what lets a reader detect a file whose content changed while
-  // its identity did not, and `sig` is the only such field. An unsigned record has no equivalent,
-  // so it has no snapshot until someone rules on what its fingerprint should be.
-  const digest = ((): string | null => {
-    try { return sigDigestOf(txns); } catch { return null; }
-  })();
-  if (digest === null) return null;
-  return {
-    version: 1,
-    baseJson: serialize(doc),
-    absorbed: [...identitySetOf(txns)].sort(),
-    digest,
-    epochTips: epochTipsOf(txns),
-    highKey: highKeyOf(txns),
-  };
+  return snapshotFrom(doc, txns, { sealedAbsent, quarantined, skips });
 };
 
 /** Every transaction the snapshot did NOT absorb, in the order given. Set membership, never a

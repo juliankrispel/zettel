@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { classifyRecord, epochsOf, sealBase, type TxnFile } from "@zettel/collaboration";
+import { classifyRecord, epochsOf, sealBase, type RecordClass, type TxnFile } from "@zettel/collaboration";
 import { heldEpochsFor, seatsWithKeys } from "./epoch-keys.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { unsealerOver, type ReadOpts } from "./read-record.ts";
@@ -32,8 +32,7 @@ export const snapshotPathFor = (recordDir: string, stateRoot: string): string =>
 };
 
 /** The record's epoch tips, sorted, or null when it has no fold (unsigned). */
-const tipsOf = (txns: readonly TxnFile[]): readonly string[] | null => {
-  const cls = classifyRecord(txns);
+const tipsOf = (cls: RecordClass, txns: readonly TxnFile[]): readonly string[] | null => {
   if (cls.kind !== "signed") return null;
   return [...epochsOf(cls, txns).tips].sort();
 };
@@ -109,7 +108,20 @@ export const writeSnapshot = (
   const path = snapshotPathFor(recordDir, stateRoot);
   mkdirSync(dirname(path), { recursive: true });
   const stored: StoredSnapshot = { store: STORE_VERSION, snapshot: rest, base, sealed };
-  writeFileSync(path, JSON.stringify(stored), "utf8");
+  // ATOMIC: temp file, then rename. Reads trigger writes now (the rebuild trigger), so two opens
+  // of the same record can land here at once. `rename` within a directory is atomic on every
+  // platform this runs on, so a concurrent reader sees either the old file or the new one and
+  // never a half-written one — which would parse as rubbish, and be answered by a full replay,
+  // but only after the reader had already decided to trust it. The unique suffix keeps the two
+  // writers from sharing a temp path; both snapshots are correct, so whichever lands last wins.
+  const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify(stored), { encoding: "utf8", mode: 0o600 });
+    renameSync(temp, path);
+  } catch (err) {
+    try { rmSync(temp, { force: true }); } catch { /* nothing to clean up */ }
+    throw err;
+  }
 };
 
 /**
@@ -125,6 +137,17 @@ export const readSnapshot = (
   recordDir: string,
   stateRoot: string,
   txns: readonly TxnFile[],
+  /**
+   * The classification, computed ONCE by the caller.
+   *
+   * `classifyRecord` verifies the whole signature chain: 335ms on a 2955-transaction record,
+   * measured 2026-09-25. This function used to compute two of its own -- one in `tipsOf`, one
+   * inside `unsealerOver` -- and `openRecord` a third, so opening through a snapshot cost THREE
+   * full chain verifications and came out SLOWER than the full replay it was meant to shorten
+   * (0.9x on Guru Board, 0.5-0.7x on four others). Validation is the floor a snapshot cannot
+   * lower; paying it three times is the part that was never necessary.
+   */
+  cls: RecordClass,
   opts: ReadOpts = {},
 ): Snapshot | null => {
   let stored: StoredSnapshot;
@@ -137,7 +160,7 @@ export const readSnapshot = (
 
   // AN EPOCH CHANGE RETIRES THE SNAPSHOT. A revoke mints a new epoch, so this is what stops a
   // snapshot built before a revocation from outliving it.
-  const now = tipsOf(txns);
+  const now = tipsOf(cls, txns);
   const then = stored.snapshot.epochTips ?? null;
   if (JSON.stringify(now) !== JSON.stringify(then)) return null;
 
@@ -149,7 +172,7 @@ export const readSnapshot = (
     // that gate caught it. Its two outcomes are already the two this wants: `null` when the ring
     // holds no key for that epoch (not ours to read — ordinary, fall back), and a THROW on an
     // authentication failure (a defect — let the reader above drop the file and say so).
-    const unsealer = unsealerOver(txns, opts.keysRoot, opts.warn);
+    const unsealer = unsealerOver(cls, txns, opts.keysRoot, opts.warn);
     const plain = unsealer === null ? null : unsealer.unsealBase(stored.base);
     if (plain === null) return null;
     baseJson = plain;

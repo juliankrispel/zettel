@@ -23,7 +23,7 @@ import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { defaultKeysRoot } from "./keystore.ts";
-import { readRecord } from "./read-record.ts";
+
 import { viewsOf } from "./epoch-keys.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
@@ -75,6 +75,7 @@ import {
 import { readStructuredInput } from "./structured-input.ts";
 import { parseBatch, type BatchEntry } from "./batch-input.ts";
 import { wakeContextFromFile } from "./wake-context.ts";
+import { openRecord } from "./open-record.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -1396,7 +1397,7 @@ const cmdStat = (dir: string): void => {
   // It was the replay alone before; the number is therefore slightly larger for the same record,
   // and slightly more honest about what "loading this record" costs.
   const t0 = performance.now();
-  const { doc, txns } = readRecord(dir, { keysRoot: defaultKeysRoot() });
+  const { doc, txns } = openRecord(dir, { keysRoot: defaultKeysRoot() });
   const loadMs = +(performance.now() - t0).toFixed(2);
   const bytes = serialize(doc).length;
   const runs = [...allRuns(doc)];
