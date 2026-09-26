@@ -140,6 +140,19 @@ export const openRecord = (recordDir: string, opts: OpenOpts = {}): Opened => {
   const stateRoot = opts.stateRoot ?? defaultStateDir();
   const { baseJson, txns } = readDir(recordDir);
 
+  // ONE CLASSIFICATION, THREADED, and declared before every closure that captures it.
+  //
+  // It verifies the whole signature chain and is the single most expensive thing an open does —
+  // 316ms of Guru Board's 1176ms. A snapshot shortens application and never validation, so this is
+  // paid either way; what must not happen is paying it more than once, which is what made the
+  // snapshot path SLOWER than the replay it replaced.
+  //
+  // It sits above `rebuildIfWorthIt` and `full` rather than between them because both capture it:
+  // below them it is still correct, since neither runs before this line, but only by accident of
+  // call order — move one call earlier and it throws `Cannot access 'cls' before initialization`
+  // at runtime, with nothing at compile time to say so.
+  const cls = classifyRecord(txns);
+
   // Everything this reading could not resolve, gathered so the rebuild below can refuse to record
   // as absorbed what was never applied. The caller's own handlers still fire: this observes, it
   // does not intercept.
@@ -163,11 +176,6 @@ export const openRecord = (recordDir: string, opts: OpenOpts = {}): Opened => {
       if (fresh !== null) writeSnapshot(recordDir, stateRoot, fresh, txns, opts);
     } catch { /* the cache is optional; the reading already succeeded */ }
   };
-  // ONE CLASSIFICATION, THREADED. It verifies the whole signature chain and is the single most
-  // expensive thing an open does -- 335ms of Guru Board's 1180ms. A snapshot shortens application
-  // and never validation, so this is paid either way; what must not happen is paying it more than
-  // once, which is what made the snapshot path slower than the replay it replaced.
-  const cls = classifyRecord(txns);
   const full = (reason: string | null): Opened => {
     const { doc, sealedAbsent } = replayRecord(baseJson, txns, recordDir, watched);
     // THE COLD START, and the case that pays for the feature: the tail is the whole log.
