@@ -76,9 +76,8 @@ export const readRecord = (dir: string, opts: ReadOpts = {}): ReadRecord => {
  * Returns null when the record is not sealed (nothing to unseal) or when no held seat can open it.
  */
 export const unsealerOver = (
-  txns: readonly TxnFile[], keysRoot: string, warn: Warn = () => {},
+  cls: RecordClass, txns: readonly TxnFile[], keysRoot: string, warn: Warn = () => {},
 ): Unsealer | null => {
-  const cls = classifyRecord(txns);
   if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return null;
   return unsealerFrom(cls, cls.salt, txns, keysRoot, warn);
 };

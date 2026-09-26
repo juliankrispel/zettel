@@ -90,13 +90,18 @@ const disagreement = (snap: Snapshot, txns: readonly TxnFile[]): string | null =
 
 export const openRecord = (recordDir: string, stateRoot: string, opts: ReadOpts = {}): Opened => {
   const { baseJson, txns } = readDir(recordDir);
+  // ONE CLASSIFICATION, THREADED. It verifies the whole signature chain and is the single most
+  // expensive thing an open does -- 335ms of Guru Board's 1180ms. A snapshot shortens application
+  // and never validation, so this is paid either way; what must not happen is paying it more than
+  // once, which is what made the snapshot path slower than the replay it replaced.
+  const cls = classifyRecord(txns);
   const full = (reason: string | null): Opened =>
     ({ doc: replayRecord(baseJson, txns, recordDir, opts).doc, usedSnapshot: false, reason });
   const drop = (reason: string): Opened => { dropSnapshot(recordDir, stateRoot); return full(reason); };
 
   let snap: Snapshot | null;
   try {
-    snap = readSnapshot(recordDir, stateRoot, txns, opts);
+    snap = readSnapshot(recordDir, stateRoot, txns, cls, opts);
   } catch (err) {
     return drop(reasonFor(err, "reading the snapshot"));
   }
@@ -115,7 +120,11 @@ export const openRecord = (recordDir: string, stateRoot: string, opts: ReadOpts 
     // so WITHOUT THROWING, so the catch below would never fire and this would return a WRONG
     // document under `usedSnapshot: true`. That is the one failure this design must not have, and
     // it is why `applyFrom` takes the classification separately (`read-record.ts:100-126`).
-    const cls = classifyRecord(txns);
+    //
+    // `cls` is the ONE computed at the top of this function. A `const cls = classifyRecord(txns)`
+    // here shadows it perfectly legally, type-checks, passes every test, and costs a second full
+    // chain verification — 317ms of Guru Board's 910ms. It was there until a phase measurement
+    // refused to add up: the steps summed to 586ms and the function took 910ms.
     // `true`: a snapshot's base is plaintext by construction, on a sealed record too.
     const doc = applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, recordDir, opts, true).doc;
     return { doc, usedSnapshot: true, reason: null };

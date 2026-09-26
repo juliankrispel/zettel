@@ -1,7 +1,7 @@
 import { serialize } from "@zettel/model";
 import {
   classifyRecord, epochsOf, txnIdentity, identitySetOf, sigDigestOf, orderKeyOf, parseAnyTxn,
-  type OrderKey, type SealedAbsence, type TxnFile, type QuarantinedTxn, type LoadSkip,
+  type OrderKey, type RecordClass, type SealedAbsence, type TxnFile, type QuarantinedTxn, type LoadSkip,
 } from "@zettel/collaboration";
 import { compareOrder } from "@zettel/editor-core";
 import { replayRecord, type ReadOpts } from "./read-record.ts";
@@ -55,8 +55,9 @@ export interface Snapshot {
  * after it leaves every existing transaction still naming the OLD epoch, so a snapshot keyed on
  * that would happily validate under a retired one.
  */
-export const epochTipsOf = (txns: readonly TxnFile[]): readonly string[] | null => {
-  const cls = classifyRecord(txns);
+export const epochTipsOf = (
+  txns: readonly TxnFile[], cls: RecordClass = classifyRecord(txns),
+): readonly string[] | null => {
   if (cls.kind !== "signed") return null;
   return [...epochsOf(cls, txns).tips].sort();
 };

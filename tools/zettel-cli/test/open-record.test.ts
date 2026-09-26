@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { stripComments } from "../../../scripts/whole-record-scan.ts";
 import { join } from "node:path";
 import {
   classifyRecord, sameDocument, sealContent, orderKeyOf, parseAnyTxn, type TxnFile,
@@ -334,4 +335,30 @@ test("a SEALED record opens through its snapshot, not merely to the right docume
   assert.equal(out.usedSnapshot, true, out.reason ?? "no reason given");
   assert.equal(out.reason, null);
   assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
+});
+
+/**
+ * ONE CLASSIFICATION PER OPEN.
+ *
+ * `classifyRecord` verifies the whole signature chain — 316ms of Guru Board's 1176ms, measured
+ * 2026-09-25. A snapshot shortens application and never validation, so one is unavoidable; a
+ * second is pure loss, and a second is very easy to write, because `const cls = classifyRecord(…)`
+ * inside the try block SHADOWS the outer one perfectly legally. It type-checks, every test passes,
+ * and the open costs twice the floor. That is exactly what happened: it survived until a phase
+ * measurement refused to add up (steps 586ms, function 910ms).
+ *
+ * A source gate, not a behavioural one, because ESM gives no seam to count calls through. It
+ * strips comments first — the prose above says `classifyRecord` several times, and a naive grep
+ * would count those and pass while the code had five.
+ */
+test("openRecord classifies the record exactly once", () => {
+  const src = stripComments(readFileSync(new URL("../src/open-record.ts", import.meta.url), "utf8"));
+  const calls = src.match(/\bclassifyRecord\s*\(/g) ?? [];
+  assert.equal(calls.length, 1,
+    `open-record.ts calls classifyRecord ${calls.length} time(s); exactly one is correct. A second `
+    + `is usually a shadowing 'const cls' inside the snapshot branch — pass the outer one down.`);
+
+  // NON-VACUITY: the stripper must not simply be deleting everything.
+  assert.ok(src.includes("openRecord"), "stripComments removed the code, so the count means nothing");
+  assert.ok(!src.includes("shadows it perfectly legally"), "comments were not stripped");
 });

@@ -1,4 +1,4 @@
-import { orderKeyOf, parseAnyTxn, type TxnFile } from "@zettel/collaboration";
+import { classifyRecord, orderKeyOf, parseAnyTxn, type RecordClass, type TxnFile } from "@zettel/collaboration";
 import { compareOrder } from "@zettel/editor-core";
 import { readDir } from "../../src/doc-io.ts";
 import type { ReadOpts } from "../../src/read-record.ts";
@@ -25,10 +25,20 @@ import type { ReadOpts } from "../../src/read-record.ts";
  *     `unsupported doc format version undefined`.
  */
 
-/** A fixture's on-disk bytes and the options that open it. Sealed or clear, the same two lines. */
+/**
+ * A fixture's on-disk bytes, its classification, and the options that open it.
+ *
+ * `cls` is here because the read path takes it as an argument now: `classifyRecord` verifies the
+ * whole signature chain and is the most expensive thing an open does, so it is computed once and
+ * threaded. A test that computes its own second one is measuring a program the product does not
+ * run.
+ */
 export const reading = (fx: { dir: string; keysRoot: string }): {
-  baseJson: string; txns: readonly TxnFile[]; opts: ReadOpts;
-} => ({ ...readDir(fx.dir), opts: { keysRoot: fx.keysRoot } });
+  baseJson: string; txns: readonly TxnFile[]; cls: RecordClass; opts: ReadOpts;
+} => {
+  const { baseJson, txns } = readDir(fx.dir);
+  return { baseJson, txns, cls: classifyRecord(txns), opts: { keysRoot: fx.keysRoot } };
+};
 
 /** The first `n` transactions in CAUSAL order — a prefix a snapshot may legitimately absorb. */
 export const causalPrefix = (txns: readonly TxnFile[], n: number): TxnFile[] =>
