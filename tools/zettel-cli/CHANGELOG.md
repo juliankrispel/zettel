@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.176.1 — 2026-09-26
+
+- The shelf refreshes about twice as fast. The background process that works out what each record
+  owes you now uses the same cache the rest of the app does.
+- Fixed: opening a record verified its signature chain twice whenever the cache could not be used,
+  making a first read slower than it was before the cache existed.
+
 ## 0.176.0 — 2026-09-26
 
 - Large records open roughly twice as fast. A 2955-transaction board that took 1.2 seconds now

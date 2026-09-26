@@ -177,7 +177,11 @@ export const openRecord = (recordDir: string, opts: OpenOpts = {}): Opened => {
     } catch { /* the cache is optional; the reading already succeeded */ }
   };
   const full = (reason: string | null): Opened => {
-    const { doc, sealedAbsent } = replayRecord(baseJson, txns, recordDir, watched);
+    // `applyFrom` with the WHOLE log as both chain and apply-set -- which is precisely what
+    // `replayRecord` does, except that `replayRecord` computes its own classification. Calling it
+    // here folded the chain a SECOND time on every cache miss: 22% slower than plain `readRecord`
+    // across a 38-record sweep, measured, which is the opposite of the point.
+    const { doc, sealedAbsent } = applyFrom(baseJson, txns, cls, txns, recordDir, watched);
     // THE COLD START, and the case that pays for the feature: the tail is the whole log.
     rebuildIfWorthIt(doc, txns.length, { sealedAbsent, quarantined, skips });
     return { doc, txns, baseJson, cls, sealedAbsent, usedSnapshot: false, reason };
