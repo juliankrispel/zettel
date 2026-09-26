@@ -245,6 +245,35 @@ const replay = (
   return { doc, quarantined, skips, sealed };
 };
 
+// The two doors below (`loadDoc`, `loadOnto`) differ only in where their base came from, so the
+// verdicts they share are stated once here rather than twice in parallel.
+
+// ABSENCE REFUSES: a sealed record with no unsealer has no reading to fall back to — not a
+// ciphertext one, and not the bare base. Both doors say it, in one wording.
+const NEEDS_UNSEALER = "doc-dir: a sealed record needs an unsealer";
+
+// The malformed-signed verdict (spec §2, case 2): the founding self-grant is tampered or missing,
+// so nothing is chain-valid, nothing applies, and every withheld file is reported under the fold's
+// one storm reason. The base is the ONLY thing the two doors differ on, and it is the caller's.
+const reportMalformed = (
+  classified: Extract<RecordClass, { kind: "malformed-signed" }>,
+  onQuarantine: (bad: readonly QuarantinedTxn[]) => void,
+): void => {
+  const bad = classified.withheld.map((name) => ({ name, reason: classified.reason }));
+  if (bad.length > 0) onQuarantine(bad);
+};
+
+/**
+ * The REAL per-file unsealer `replay` consults for `tv:2` files — an `Unsealer` wrapped in the
+ * reading-identity memo. Not a second construction site: `unsealerFrom` builds the ring, this only
+ * dresses one for `replay`. Named so the two branches that want it and the one branch that
+ * deliberately wants a synthetic `() => null` instead are visibly different choices.
+ */
+export const txnUnsealerOf = (
+  unseal: Unsealer,
+): ((env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null) =>
+  (env, name, json) => unsealTxnCached(unseal.reader, name, json, () => unseal.unsealTxn(env, name));
+
 // Load base.json + txn files into a Doc by canonical-order replay. Before anything else, classify
 // the whole txn set by signedness (spec §2's trichotomy, `classifyRecord`) and route:
 //
@@ -323,13 +352,15 @@ export const loadDoc = (
   const classified = precomputed ?? classifyRecord(txns);
 
   if (classified.kind === "malformed-signed") {
-    const bad = classified.withheld.map((name) => ({ name, reason: classified.reason }));
-    if (bad.length > 0) onQuarantine(bad);
+    // Reported BEFORE the base is deserialized, and that order is load-bearing: a
+    // malformed-signed record may still carry a SEALED base.json, which `deserialize` throws on.
+    // The caller must hear about the withheld files even when the base is unreadable.
+    reportMalformed(classified, onQuarantine);
     return deserialize(baseJson);
   }
 
   const sealedRegime = classified.kind === "signed" && classified.regime === "sealed";
-  if (sealedRegime && seal === undefined) throw new Error("doc-dir: a sealed record needs an unsealer");
+  if (sealedRegime && seal === undefined) throw new Error(NEEDS_UNSEALER);
 
   // The base (spec §6): sealed at share time as `{ tv: 2, epoch, enc }`, the same shape as a
   // transaction's sealed half. `parseSealedBase` failing here is a DEFECT, not an absence — a
@@ -347,7 +378,7 @@ export const loadDoc = (
     // A SNAPSHOT'S BASE: already plaintext. The transactions are untouched by this -- they are
     // still tv:2 and still go through the memoized unsealer below, exactly as they would have.
     base = deserialize(baseJson);
-    unsealOf = (env, name, json) => unsealTxnCached(seal.unseal.reader, name, json, () => seal.unseal.unsealTxn(env, name));
+    unsealOf = txnUnsealerOf(seal.unseal);
   } else if (sealedRegime && seal !== undefined) {
     const sb = parseSealedBase(baseJson);
     if (sb === null) throw new Error("doc-dir: sealed record has a clear base.json");
@@ -366,10 +397,57 @@ export const loadDoc = (
       unsealOf = () => null;
     } else {
       base = deserialize(plaintext);
-      unsealOf = (env, name, json) => unsealTxnCached(seal.unseal.reader, name, json, () => seal.unseal.unsealTxn(env, name));
+      unsealOf = txnUnsealerOf(seal.unseal);
     }
   } else {
     base = deserialize(baseJson);
+  }
+
+  // Everything above answered ONE question — what document do we start from, and what does a
+  // `tv:2` file mean once we have it. Everything after it is the replay, which no longer needs
+  // to know how either answer was reached. `unsealOf` travels as a VALUE rather than being
+  // re-derived from `seal`: it is a function of which branch above ran, not of the regime, and
+  // the `plaintext === null` branch's synthetic `() => null` is exactly the case a re-derivation
+  // would silently get wrong.
+  return loadOnto(base, txns, onQuarantine, onSkips, seal, classified, unsealOf, absences);
+};
+
+/**
+ * `loadDoc`, entered one step later: the caller already holds the base document.
+ *
+ * Same decomposition `buildSnapshot`/`snapshotFrom` uses. It exists because deserializing a base
+ * is the expensive half — 186ms on a 2955-transaction record, measured 2026-09-25 — and a reader
+ * holding a maintained reading has already paid it.
+ *
+ * It decides NOTHING about the base. `base` and `unsealOf` are both handed in, because on a
+ * sealed record whose own base this reader cannot open they are one decision, not two: the base
+ * is an empty stand-in AND every `tv:2` file must be reported sealed-to-others without being
+ * attempted (`loadDoc`'s `plaintext === null` branch). A `loadOnto` that rebuilt `unsealOf` from
+ * `seal` would quietly use the real unsealer there.
+ *
+ * `baseAbsences` is whatever the base itself was already known to be missing; it is merged with
+ * `replay`'s own absences so `seal.onSealed` fires exactly once, with both.
+ */
+export const loadOnto = (
+  base: Doc,
+  txns: readonly TxnFile[],
+  onQuarantine: (bad: readonly QuarantinedTxn[]) => void = warnQuarantine,
+  onSkips: (skips: readonly LoadSkip[]) => void = warnSkips,
+  seal?: { readonly unseal: Unsealer; readonly onSealed?: (absent: readonly SealedAbsence[]) => void },
+  /** See `loadDoc`'s note: a classification computed over the WHOLE log when `txns` is a tail. */
+  precomputed?: RecordClass,
+  /** What `replay` calls per `tv:2` file. See this function's own note on why it is not derived. */
+  unsealOf?: (env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
+  baseAbsences: readonly SealedAbsence[] = [],
+): Doc => {
+  const classified = precomputed ?? classifyRecord(txns);
+
+  if (classified.kind === "malformed-signed") {
+    reportMalformed(classified, onQuarantine);
+    return base;
+  }
+  if (classified.kind === "signed" && classified.regime === "sealed" && seal === undefined) {
+    throw new Error(NEEDS_UNSEALER);
   }
 
   const preQuarantined: QuarantinedTxn[] = (
@@ -388,7 +466,7 @@ export const loadDoc = (
   const quarantined = [...preQuarantined, ...postQuarantined];
   if (quarantined.length > 0) onQuarantine(quarantined);
   if (skips.length > 0) onSkips(skips);
-  const allAbsences = [...absences, ...postAbsences];
+  const allAbsences = [...baseAbsences, ...postAbsences];
   if (allAbsences.length > 0) seal?.onSealed?.(allAbsences);
   return doc;
 };

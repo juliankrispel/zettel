@@ -19,12 +19,14 @@ import { join } from "node:path";
 import { doc as emptyDocOf, materialize, serialize } from "@zettel/model";
 import {
   Client, docDigest, loadDoc, mintEpochKey, mintRecordSalt, noKeyToReadSentence,
-  parseSealedBase, sealBase, sealContent, sealedHalfOf, signSealedTxnFile, signTxnFile,
+  parseSealedBase, sameDocument, sealBase, sealContent, sealedHalfOf, signSealedTxnFile, signTxnFile,
   txnFromJson, unsealBase as unsealBaseContent, unsealContent, parseSealedHalf, unwrapEpochKey,
   wrapEpochKey, type TxnFile, type Wrap,
 } from "@zettel/collaboration";
 import { keyFor } from "../src/keystore.ts";
-import { readRecord, replayRecord } from "../src/read-record.ts";
+import { applyFrom, applyOnto, readRecord, replayRecord } from "../src/read-record.ts";
+import { signedSealedRecord } from "./signed-fixtures.ts";
+import { causalPrefix, reading } from "./helpers/record-reading.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 const BASE = serialize(emptyDocOf());
@@ -206,6 +208,26 @@ test("replayRecord replays a subset and refuses a sealed one by the same sentenc
   );
 });
 
+test("a prefix through applyFrom plus a tail through applyOnto equals a full replay", () => {
+  // SEALED ON PURPOSE. A sealed record's on-disk `base.json` is CIPHERTEXT, so the tempting
+  // shorthand `applyOnto(deserialize(baseJson), txns, ...)` never reaches an assertion — it throws
+  // `unsupported doc format version undefined`. `applyFrom` is what unseals a base; `applyOnto` is
+  // handed a document and never decides how one was obtained. Testing this on a clear fixture
+  // would measure the one shape no real record has.
+  const fx = signedSealedRecord();
+  const { baseJson, txns, cls, opts } = reading(fx);
+  const full = replayRecord(baseJson, txns, fx.dir, opts).doc;
+
+  // Split the log, then enter the second half one step later — with a DOCUMENT, not a baseJson.
+  const prefix = causalPrefix(txns, 3);
+  const partial = applyFrom(baseJson, prefix, cls, txns, fx.dir, opts).doc;
+  const rest = txns.filter((t) => !prefix.includes(t));
+  assert.ok(rest.length > 0, "the split left nothing for applyOnto to do");
+
+  const viaOnto = applyOnto(partial, rest, cls, txns, fx.dir, opts).doc;
+  assert.equal(sameDocument(viaOnto, full), null);
+});
+
 // ---- THE STRUCTURAL GATE ------------------------------------------------------------------
 //
 // Comments stripped before matching (the same `codeOf` shape `tools/newsprint/web`'s wiring gates
@@ -235,9 +257,13 @@ const countOf = (code: string, needle: RegExp): number => code.match(needle)?.le
 //
 // So `applyFrom(` is allow-listed by file, not banned outright: the reader in Task 5 needs it.
 // Adding a name here is the deliberate act of saying "this caller can vouch for its cls".
+//
+// `applyOnto` is the SAME door one step later — it takes the same `cls` on the same trust, and
+// differs only in already holding the document — so it is gated by the same list. A gate that
+// named only `applyFrom` would be a gate the cheaper sibling walks straight past.
 const APPLY_FROM_CALLERS = new Set(["read-record.ts", "open-record.ts"]);
 
-test("applyFrom is called only where the caller can vouch for its classification", () => {
+test("applyFrom/applyOnto are called only where the caller can vouch for the classification", () => {
   const files = sources();
   assert.equal(files.length > 0, true, "the source tree must not be empty");
 
@@ -252,15 +278,15 @@ test("applyFrom is called only where the caller can vouch for its classification
 
   const strangers = files
     .filter((f) => !APPLY_FROM_CALLERS.has(f.file))
-    .map((f) => ({ file: f.file, n: countOf(f.code, /\bapplyFrom\b/g) }))
+    .map((f) => ({ file: f.file, n: countOf(f.code, /\bapplyFrom\b|\bapplyOnto\b/g) }))
     .filter((x) => x.n > 0);
   assert.deepEqual(
     strangers, [],
-    "applyFrom takes a classification on trust; add the file to APPLY_FROM_CALLERS deliberately, or use readRecord",
+    "applyFrom/applyOnto take a classification on trust; add the file to APPLY_FROM_CALLERS deliberately, or use readRecord",
   );
 });
 
-test("no read path in src/ calls or imports loadDoc except read-record.ts", () => {
+test("no read path in src/ calls or imports loadDoc or loadOnto except read-record.ts", () => {
   const files = sources();
   assert.equal(files.length > 0, true, "the source tree must not be empty");
 
@@ -276,10 +302,15 @@ test("no read path in src/ calls or imports loadDoc except read-record.ts", () =
   );
 
   // AND THE NEGATIVE, IN TWO ARMS. `read-record.ts` is the one place allowed to say it.
+  //
+  // `loadOnto` is banned by the same arms. It is the same reading with the deserialize already
+  // done, so a module that called it would be the second reader this gate exists to prevent —
+  // and, because it is handed an `unsealOf` rather than deriving one, a wronger reader than a
+  // stray `loadDoc` would have been.
   const stragglers = callers
-    .map((f) => ({ file: f.file, n: countOf(f.code, /\bloadDoc\(/g) }))
+    .map((f) => ({ file: f.file, n: countOf(f.code, /\bloadDoc\(|\bloadOnto\(/g) }))
     .filter((x) => x.n > 0);
-  assert.deepEqual(stragglers, [], `loadDoc( must appear only in read-record.ts`);
+  assert.deepEqual(stragglers, [], `loadDoc(/loadOnto( must appear only in read-record.ts`);
 
   // THE CALL-SITE ARM ALONE IS DEFEATED BY ONE WORD (fix 1, review Important 1). The pre-image of
   // `links-verb.ts` said `import { loadDoc as loadFromDir }` and called `loadFromDir(...)` -- a
@@ -288,9 +319,9 @@ test("no read path in src/ calls or imports loadDoc except read-record.ts", () =
   // matches the plain name and every alias of it, which is what makes this arm the one that
   // actually closes the class rather than one spelling of it.
   const importers = callers
-    .map((f) => ({ file: f.file, n: countOf(f.code, /import\s*\{[^}]*\bloadDoc\b/g) }))
+    .map((f) => ({ file: f.file, n: countOf(f.code, /import\s*\{[^}]*\b(?:loadDoc|loadOnto)\b/g) }))
     .filter((x) => x.n > 0);
-  assert.deepEqual(importers, [], `loadDoc must be imported only by read-record.ts (aliases included)`);
+  assert.deepEqual(importers, [], `loadDoc/loadOnto must be imported only by read-record.ts (aliases included)`);
 
   // And exactly one module builds an unsealer.
   const builders = files
