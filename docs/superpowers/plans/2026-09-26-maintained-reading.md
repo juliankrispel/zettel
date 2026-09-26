@@ -215,20 +215,29 @@ replay; `loadDoc` becomes `loadOnto` plus a deserialize.
 - [ ] **Step 1: Write the failing test — the two doors agree**
 
 ```ts
-test("loadOnto and loadDoc produce the same document", () => {
+test("a prefix through applyFrom plus a tail through applyOnto equals a full replay", () => {
   const fx = signedSealedRecord();
   const { baseJson, txns, cls, opts } = reading(fx);
-  const viaLoadDoc = replayRecord(baseJson, txns, fx.dir, opts).doc;
+  const full = replayRecord(baseJson, txns, fx.dir, opts).doc;
 
-  // The same reading, entered one step later: deserialize first, then apply onto it.
-  const viaOnto = applyOnto(emptyDocFor(baseJson), txns, cls, txns, fx.dir, opts).doc;
+  // Split the log, then enter the second half one step later — with a DOCUMENT, not a baseJson.
+  const prefix = causalPrefix(txns, 3);
+  const partial = applyFrom(baseJson, prefix, cls, txns, fx.dir, opts).doc;
+  const rest = txns.filter((t) => !prefix.includes(t));
+  assert.ok(rest.length > 0, "the split left nothing for applyOnto to do");
 
-  assert.equal(sameDocument(viaOnto, viaLoadDoc), null);
+  const viaOnto = applyOnto(partial, rest, cls, txns, fx.dir, opts).doc;
+  assert.equal(sameDocument(viaOnto, full), null);
 });
 ```
 
-Where `emptyDocFor(baseJson)` is `deserialize(baseJson)` from `@zettel/model` — named in the test
-so the snippet is executable.
+**Do not simplify this to `applyOnto(deserialize(baseJson), txns, …)`.** A sealed record's
+on-disk `base.json` is CIPHERTEXT, so `deserialize` throws
+`unsupported doc format version undefined` and the test never reaches its assertion. `applyFrom`
+is what unseals a base (`loadDoc`'s sealed branch); `applyOnto` is handed a document and never
+decides how one was obtained. **And do not "fix" it by switching to a clear fixture** — sealed is
+the shape every real record has, and testing only the clear path is exactly how an inert feature
+shipped on 2026-09-25.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -349,6 +358,10 @@ test("a changed record is rebuilt, not served stale", (t) => {
 });
 
 test("the budget evicts, and eviction never changes an answer", (t) => {
+  // BOTH FIXTURES ARE CLEAR ON PURPOSE. One `RecordReadings` holds one `keysRoot`, and each
+  // fixture is born with its own — but a clear record never consults the keystore (`applyFrom`
+  // builds an unsealer only when `cls.regime === "sealed"`, read-record.ts:133-140), so one
+  // keysRoot serves both. Do not "fix" this into a sealed pair; it cannot work.
   const a = signedClearRecord(); const b = signedClearRecord();
   const readings = createRecordReadings({
     keysRoot: a.keysRoot, stateRoot: tmpDirFor(t, "rr-evict"), budget: 1,
