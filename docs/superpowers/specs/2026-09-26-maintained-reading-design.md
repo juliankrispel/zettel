@@ -106,17 +106,30 @@ Two claims, both already load-bearing in shipped code:
 
 ### Two stages
 
-**Stage one — rebuild on any change.** The reading is held; any landed-count change discards it and
-rebuilds from scratch. No incremental logic at all. This captures every read of an *unchanged*
-record, which is most reads, and it is almost all of the prize with almost none of the risk.
+**Both stages are in scope. They are one slice, in separate commits with separate gates.**
 
-**Stage two — incremental tail.** On a change, diff the file set. Append-only tail with no grant
-and no revoke → apply the tail to the held doc and keep the fold. Anything else — a
+**Stage one — rebuild on any change.** The reading is held; any landed-count change discards it and
+rebuilds from scratch. No incremental logic at all. Every read of an *unchanged* record becomes
+~1.5ms.
+
+**Stage two — incremental tail.** On a change, diff the file set. An append-only tail with no grant
+and no revoke → apply the tail to the held document and keep the fold. Anything else — a
 canonically-early arrival, a grant, a revoke, a count that decreased → full rebuild. Conservative
 by default.
 
-Stage two is where a wrong answer becomes a wrong document served confidently, which is why it is
-separated and gated on its own.
+**Why stage one is not shippable alone, stated plainly.** An earlier draft called stage two
+optional — "almost all of the prize with almost none of the risk" — and that was wrong about which
+prize. The stall that motivated this work happens *while someone is typing*, and every keystroke
+changes the record, so under stage one every read in that window rebuilds and pays full price.
+Stage one helps records nobody is currently editing: agent reads, shelf sweeps, the ~35 idle
+records. That is most reads by count and it is worth having, but it is not the case that made
+anyone notice.
+
+**Stage two is the one that fixes typing** — a keystroke becomes "apply one transaction" instead of
+"replay 2,955". It is also where a wrong answer becomes a wrong document served confidently, which
+is why it keeps its own commit and its own gates rather than its own release.
+
+The relationship is: stage one builds the shelf, stage two puts the heavy thing on it.
 
 ### Where it lives
 
@@ -198,6 +211,6 @@ step is to measure, because some of the prize is deleting duplicate work rather 
 
 ## Open
 
-- The stage-one/stage-two boundary is a judgement that should be re-made after stage one is
-  measured. If stage one gets most of it, stage two may not be worth its risk.
+- Whether stage two's conservative trigger (no grant, no revoke, nothing canonically early) can be
+  widened once measured. Start strict; widen only on evidence.
 - Whether `metadataOf` is absorbed into the reading or kept as a facade over it.
