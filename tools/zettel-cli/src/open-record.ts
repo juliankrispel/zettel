@@ -1,9 +1,10 @@
 import { classifyRecord, sigDigestOf, type TxnFile } from "@zettel/collaboration";
 import type { Doc } from "@zettel/model";
+import type { QuarantinedTxn, LoadSkip } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
 import { applyFrom, replayRecord, type ReadOpts } from "./read-record.ts";
-import { tailOf, absorbedOnDisk, lateArrival, type Snapshot } from "./snapshot.ts";
-import { readSnapshot, dropSnapshot } from "./snapshot-store.ts";
+import { tailOf, absorbedOnDisk, lateArrival, snapshotFrom, type Snapshot, type Unresolved } from "./snapshot.ts";
+import { readSnapshot, dropSnapshot, writeSnapshot } from "./snapshot-store.ts";
 
 /**
  * Open a record, through a snapshot when one can be trusted and from the log when it cannot.
@@ -88,15 +89,80 @@ const disagreement = (snap: Snapshot, txns: readonly TxnFile[]): string | null =
   return null;
 };
 
-export const openRecord = (recordDir: string, stateRoot: string, opts: ReadOpts = {}): Opened => {
+/**
+ * Rebuild the snapshot after an open whose TAIL exceeded this many transactions.
+ *
+ * MEASURED, not chosen. N is `rebuildCost / perTransactionApplyCost`, and both were fitted by
+ * least squares over tail lengths {0,16,32,64,128,256} on the real records (2026-09-25, R² in
+ * brackets):
+ *
+ *     Guru Board        2955 txns   rebuild 63.5ms   0.291 ms/txn   N=219  [0.972]
+ *     Colophon Roadmap  2145 txns   rebuild 12.6ms   0.082 ms/txn   N=154  [0.982]
+ *     meki              1654 txns   rebuild 81.8ms   0.757 ms/txn   N=109  [0.986]
+ *     Nik demo           200 txns   rebuild  1.4ms   0.062 ms/txn   N=24   [0.997]
+ *     Rafyo board        316 txns   rebuild  2.5ms   0.132 ms/txn   N=19   [0.844]
+ *
+ * So the true N is per-record and spans 19..219. 128 sits inside the band the LARGE records set,
+ * which is where the choice matters: rebuilding early on a big record adds its full rebuild cost
+ * to an open (63.5ms on a 609ms open), while rebuilding late on a small one costs a few
+ * milliseconds of apply on an open already under 70ms. The error is asymmetric, so the constant
+ * leans late.
+ *
+ * Do not "tidy" this to a round guess. A first attempt estimated the slope from two points and
+ * produced a NEGATIVE marginal cost on Colophon Roadmap (64 transactions apparently cheaper than
+ * 8) and N=2122 on Guru Board: both points were dominated by the fixed cost of deserializing the
+ * snapshot base, so their difference was noise. Re-measure with a fit, or leave it alone.
+ */
+export const REBUILD_AFTER = 128;
+
+export interface OpenOpts extends ReadOpts {
+  /**
+   * Override `REBUILD_AFTER` for this open.
+   *
+   * Exists so the trigger can be PROVEN to fire. Every fixture in this repo is shorter than 128
+   * transactions, so without this the only tests possible are "it did not fire", which is the
+   * shape of a test that passes while the mechanism is broken. A host may also tune it.
+   */
+  readonly rebuildAfter?: number;
+}
+
+export const openRecord = (recordDir: string, stateRoot: string, opts: OpenOpts = {}): Opened => {
   const { baseJson, txns } = readDir(recordDir);
+
+  // Everything this reading could not resolve, gathered so the rebuild below can refuse to record
+  // as absorbed what was never applied. The caller's own handlers still fire: this observes, it
+  // does not intercept.
+  const quarantined: QuarantinedTxn[] = [];
+  const skips: LoadSkip[] = [];
+  const watched: ReadOpts = {
+    ...opts,
+    onQuarantine: (bad) => { quarantined.push(...bad); opts.onQuarantine?.(bad); },
+    onSkips: (s) => { skips.push(...s); opts.onSkips?.(s); },
+  };
+
+  /**
+   * Write a fresh snapshot when the tail this open had to apply was long enough to be worth not
+   * applying again. Never throws and never changes what this function returns: a cache that
+   * cannot be written is a slower next open, never a failed read.
+   */
+  const rebuildIfWorthIt = (doc: Doc, tailLength: number, unresolved: Unresolved): void => {
+    if (tailLength <= (opts.rebuildAfter ?? REBUILD_AFTER)) return;
+    try {
+      const fresh = snapshotFrom(doc, txns, unresolved, cls);
+      if (fresh !== null) writeSnapshot(recordDir, stateRoot, fresh, txns, opts);
+    } catch { /* the cache is optional; the reading already succeeded */ }
+  };
   // ONE CLASSIFICATION, THREADED. It verifies the whole signature chain and is the single most
   // expensive thing an open does -- 335ms of Guru Board's 1180ms. A snapshot shortens application
   // and never validation, so this is paid either way; what must not happen is paying it more than
   // once, which is what made the snapshot path slower than the replay it replaced.
   const cls = classifyRecord(txns);
-  const full = (reason: string | null): Opened =>
-    ({ doc: replayRecord(baseJson, txns, recordDir, opts).doc, usedSnapshot: false, reason });
+  const full = (reason: string | null): Opened => {
+    const { doc, sealedAbsent } = replayRecord(baseJson, txns, recordDir, watched);
+    // THE COLD START, and the case that pays for the feature: the tail is the whole log.
+    rebuildIfWorthIt(doc, txns.length, { sealedAbsent, quarantined, skips });
+    return { doc, usedSnapshot: false, reason };
+  };
   const drop = (reason: string): Opened => { dropSnapshot(recordDir, stateRoot); return full(reason); };
 
   let snap: Snapshot | null;
@@ -126,7 +192,11 @@ export const openRecord = (recordDir: string, stateRoot: string, opts: ReadOpts 
     // chain verification — 317ms of Guru Board's 910ms. It was there until a phase measurement
     // refused to add up: the steps summed to 586ms and the function took 910ms.
     // `true`: a snapshot's base is plaintext by construction, on a sealed record too.
-    const doc = applyFrom(snap.baseJson, tailOf(snap, txns), cls, txns, recordDir, opts, true).doc;
+    const tail = tailOf(snap, txns);
+    const { doc, sealedAbsent } = applyFrom(snap.baseJson, tail, cls, txns, recordDir, watched, true);
+    // A SNAPSHOT THAT KEEPS BEING USED STILL GOES STALE. Without this the tail grows without
+    // bound, because a usable snapshot means the full-replay path never runs again.
+    rebuildIfWorthIt(doc, tail.length, { sealedAbsent, quarantined, skips });
     return { doc, usedSnapshot: true, reason: null };
   } catch (err) {
     return drop(reasonFor(err, "applying the tail"));

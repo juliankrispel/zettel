@@ -8,9 +8,9 @@ import {
 } from "@zettel/collaboration";
 import { compareOrder } from "@zettel/editor-core";
 import { replayRecord } from "../src/read-record.ts";
-import { buildSnapshot } from "../src/snapshot.ts";
+import { buildSnapshot, snapshotFrom } from "../src/snapshot.ts";
 import { snapshotPathFor, writeSnapshot } from "../src/snapshot-store.ts";
-import { openRecord } from "../src/open-record.ts";
+import { openRecord, REBUILD_AFTER } from "../src/open-record.ts";
 import { heldEpochsFor, seatsWithKeys } from "../src/epoch-keys.ts";
 import { signedSealedRecord, signedClearRecord } from "./signed-fixtures.ts";
 import { reading, causalPrefix } from "./helpers/record-reading.ts";
@@ -361,4 +361,158 @@ test("openRecord classifies the record exactly once", () => {
   // NON-VACUITY: the stripper must not simply be deleting everything.
   assert.ok(src.includes("openRecord"), "stripComments removed the code, so the count means nothing");
   assert.ok(!src.includes("shadows it perfectly legally"), "comments were not stripped");
+});
+
+/**
+ * THE REBUILD TRIGGER.
+ *
+ * Not wall-clock age — a record nobody writes to never needs rebuilding. Not explicit-only —
+ * nobody runs maintenance verbs, so the prize would sit unclaimed. After any successful open
+ * whose TAIL exceeded `REBUILD_AFTER`, including a full replay with no snapshot, where the tail
+ * is the whole log.
+ *
+ * The fixtures here are small, so these tests drive the boundary by moving `REBUILD_AFTER`'s
+ * comparison rather than by minting hundreds of transactions: `openRecord` is called on a record
+ * whose log is longer and shorter than a threshold passed in. Since the constant is not injectable,
+ * the two cases are expressed with the fixture's real length against the real constant.
+ */
+
+test("a cold open of a short record writes NO snapshot", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "open-record-nobuild");
+  const { txns } = reading(fx);
+  assert.ok(txns.length <= REBUILD_AFTER,
+    `fixture has ${txns.length} txns, which is above the threshold — this test proves nothing`);
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+
+  assert.equal(out.usedSnapshot, false);
+  assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false,
+    "a short log was cached, so every trivial read now pays a write");
+});
+
+test("a rebuilt snapshot produces the same document the log does", (t) => {
+  // The property that matters about any rebuild, whatever triggers it. Driven through
+  // `snapshotFrom` directly — the same function the trigger calls — because the fixtures are
+  // deliberately small and a 129-transaction fixture would test the constant, not the mechanism.
+  const fx = signedSealedRecord();
+  const stateRoot = tmpDirFor(t, "open-record-rebuild");
+  const { baseJson, txns, cls, opts } = reading(fx);
+  const replayed = replayRecord(baseJson, txns, fx.dir, opts);
+
+  const fresh = snapshotFrom(replayed.doc, txns, {
+    sealedAbsent: replayed.sealedAbsent, quarantined: [], skips: [],
+  }, cls);
+  assert.notEqual(fresh, null, "a fully-resolved sealed reading must be snapshottable");
+  writeSnapshot(fx.dir, stateRoot, fresh!, txns, opts);
+
+  const out = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot });
+  assert.equal(out.usedSnapshot, true, out.reason ?? "");
+  assert.equal(sameDocument(out.doc, fromTheLog(fx)), null);
+});
+
+test("snapshotFrom and buildSnapshot agree — the replay is the only difference", () => {
+  // `buildSnapshot` is `snapshotFrom` plus the replay that produces the doc. If they ever
+  // disagreed, the trigger would be writing a different cache from the one the tests exercise.
+  const fx = signedSealedRecord();
+  const { baseJson, txns, cls, opts } = reading(fx);
+  const replayed = replayRecord(baseJson, txns, fx.dir, opts);
+
+  const viaBuild = buildSnapshot(baseJson, txns, fx.dir, opts);
+  const viaFrom = snapshotFrom(replayed.doc, txns, {
+    sealedAbsent: replayed.sealedAbsent, quarantined: [], skips: [],
+  }, cls);
+
+  assert.notEqual(viaBuild, null);
+  assert.deepEqual(viaFrom, viaBuild);
+});
+
+test("an unresolved reading is never cached, however long its tail", () => {
+  // The one failure "the log wins" cannot catch: absorbing a transaction whose content was never
+  // applied records its IDENTITY while dropping its EFFECT, and a later reader skips it as
+  // already absorbed because identity and digest both match.
+  const fx = signedClearRecord();
+  const { baseJson, txns, cls, opts } = reading(fx);
+  const replayed = replayRecord(baseJson, txns, fx.dir, opts);
+
+  assert.equal(snapshotFrom(replayed.doc, txns, {
+    sealedAbsent: [], quarantined: [], skips: [{ code: "unregistered-island-type", detail: "x", file: "f.json" }],
+  }, cls), null, "a reading with a skipped op was cached");
+
+  assert.equal(snapshotFrom(replayed.doc, txns, {
+    sealedAbsent: [], quarantined: [{ name: "f.json", reason: "bad" }], skips: [],
+  }, cls), null, "a reading with a quarantined file was cached");
+
+  // NON-VACUITY: with nothing unresolved, the same call DOES produce a snapshot.
+  assert.notEqual(snapshotFrom(replayed.doc, txns, {
+    sealedAbsent: replayed.sealedAbsent, quarantined: [], skips: [],
+  }, cls), null);
+});
+
+test("a cold open whose tail exceeds the threshold WRITES a snapshot, and the next open uses it", (t) => {
+  const fx = signedSealedRecord();
+  const stateRoot = tmpDirFor(t, "open-record-trigger");
+  const { txns } = reading(fx);
+  // Below the fixture's length, so the whole-log tail of a cold open clears it. The production
+  // constant is 128 and every fixture here is shorter — see `rebuildAfter`'s note.
+  const rebuildAfter = Math.max(1, txns.length - 2);
+
+  const first = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter });
+  assert.equal(first.usedSnapshot, false, "the first open has no cache to use");
+  assert.ok(existsSync(snapshotPathFor(fx.dir, stateRoot)),
+    "a cold open of a long log left no snapshot behind, so the next one pays in full again");
+
+  const second = openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter });
+  assert.equal(second.usedSnapshot, true, second.reason ?? "no reason given");
+  assert.equal(sameDocument(second.doc, first.doc), null, "the cached open disagrees with the log");
+  assert.equal(sameDocument(second.doc, fromTheLog(fx)), null);
+});
+
+test("the threshold is a floor, not a suggestion: a tail exactly at it does not rebuild", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "open-record-threshold");
+  const { txns } = reading(fx);
+
+  openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter: txns.length });
+  assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false, "exactly at the threshold must not rebuild");
+
+  openRecord(fx.dir, stateRoot, { keysRoot: fx.keysRoot, rebuildAfter: txns.length - 1 });
+  assert.ok(existsSync(snapshotPathFor(fx.dir, stateRoot)), "one above the threshold must rebuild");
+});
+
+/**
+ * THE WIRING, not just the rule.
+ *
+ * `an unresolved reading is never cached` above calls `snapshotFrom` directly, so it proves the
+ * RULE and says nothing about whether `openRecord` actually hands it the reading's real
+ * unresolved set. It does not: replacing that argument with an empty one passed all nineteen
+ * tests. This is the test that fails when the wire is cut.
+ *
+ * The unresolved element is a quarantined transaction — one byte of a non-founding signature —
+ * because that is the cheapest defect a real reading can carry while still producing a document.
+ */
+test("a cold open that quarantined a transaction leaves NO snapshot behind", (t) => {
+  const fx = signedClearRecord();
+  const stateRoot = tmpDirFor(t, "open-record-unresolved");
+  const { txns } = reading(fx);
+
+  const victim = causalPrefix(txns, 3)[2]!; // never the founding self-grant
+  const env = JSON.parse(victim.json) as { sig: string };
+  const flipped = env.sig[0] === "A" ? `B${env.sig.slice(1)}` : `A${env.sig.slice(1)}`;
+  writeFileSync(join(fx.dir, "txns", victim.name), JSON.stringify({ ...env, sig: flipped }), "utf8");
+
+  const seen: unknown[] = [];
+  const out = openRecord(fx.dir, stateRoot, {
+    keysRoot: fx.keysRoot, rebuildAfter: 1, onQuarantine: (bad) => seen.push(...bad),
+  });
+
+  // NON-VACUITY: the sabotage must actually have produced an unresolved reading, and the tail
+  // must actually have cleared the threshold. Without both, "no snapshot" proves nothing.
+  assert.ok(seen.length > 0, "the corrupted signature did not quarantine; this test is vacuous");
+  assert.ok(txns.length > 1, "the tail must exceed rebuildAfter");
+  assert.equal(out.usedSnapshot, false);
+
+  assert.equal(existsSync(snapshotPathFor(fx.dir, stateRoot)), false,
+    "a reading that quarantined a transaction was cached — its identity is recorded as absorbed "
+    + "while its effect is missing, and no later reader can ever see that");
 });
