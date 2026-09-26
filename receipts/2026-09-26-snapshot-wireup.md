@@ -165,11 +165,31 @@ non-vacuity on both halves (something really quarantined; the tail really cleare
 would pay the cache's write cost and never collect on it. Migrate them when someone measures a
 reason to.
 
+## Verified in the primary checkout, after the merge
+
+Re-measured from `/Users/juliankrispel/projects/zettel` on `main` at `120d7377`, against the live
+records (machine busier, so absolutes are higher; the ratios are the point):
+
+| record | txns | readRecord | openRecord | |
+|---|---|---|---|---|
+| Guru Board | 2955 | 2691ms | 916ms | 2.9x |
+| Colophon Roadmap | 2145 | 491ms | 304ms | 1.6x |
+| meki | 1654 | 1690ms | 516ms | 3.3x |
+| Rafyo board | 316 | 104ms | 73ms | 1.4x |
+
+Worth recording that the first attempt here printed nothing but headers and threw
+`is sealed and this terminal holds no key`. Not the product: the probe still called the old
+three-argument `openRecord(dir, stateRoot, opts)`, so `stateRoot` landed in the `opts` slot and
+`keysRoot` went missing. A stale caller of a changed signature fails exactly like a missing key —
+another reason the API change was worth making a one-word drop-in for the real call sites.
+
 ## Still owed
 
 - **The browser half** is still gated on its two facts (does the browser verify? who unseals for
   it?). Nothing here touches the wire.
-- **A cold-open measurement through the real CLI**, rather than through in-process calls. The
-  numbers above exclude process start and module load, which a `zettel read` pays too.
+- **A cold-open measurement through the INSTALLED `zettel` binary**, rather than through
+  in-process calls. Everything above excludes process start and module load, which a real
+  `zettel read` pays; and the globally installed binary is still an older build, so nothing here
+  has been seen through the door a user actually uses.
 - **A per-record N**, if anyone wants the last few percent: true N spans 19–219 and one constant
   cannot serve both ends. Not worth it until something measures the cost of getting it wrong.
