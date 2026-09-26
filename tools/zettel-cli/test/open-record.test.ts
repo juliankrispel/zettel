@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { stripComments } from "../../../scripts/whole-record-scan.ts";
 import { join } from "node:path";
 import {
-  classifyRecord, sameDocument, sealContent, orderKeyOf, parseAnyTxn, type TxnFile,
+  classifyRecord, classifyCountForTests, sameDocument, sealContent, orderKeyOf, parseAnyTxn,
+  type TxnFile,
 } from "@zettel/collaboration";
 import { compareOrder } from "@zettel/editor-core";
 import { replayRecord } from "../src/read-record.ts";
@@ -338,44 +338,51 @@ test("a SEALED record opens through its snapshot, not merely to the right docume
 });
 
 /**
- * ONE CLASSIFICATION PER OPEN.
+ * ONE CLASSIFICATION PER OPEN, COUNTED — not grepped.
  *
- * `classifyRecord` verifies the whole signature chain — 316ms of Guru Board's 1176ms, measured
- * 2026-09-25. A snapshot shortens application and never validation, so one is unavoidable; a
- * second is pure loss, and a second is very easy to write, because `const cls = classifyRecord(…)`
- * inside the try block SHADOWS the outer one perfectly legally. It type-checks, every test passes,
- * and the open costs twice the floor. That is exactly what happened: it survived until a phase
- * measurement refused to add up (steps 586ms, function 910ms).
+ * Folding the chain is the most expensive thing an open does: 316ms on a 2955-transaction record.
+ * A snapshot shortens application and never validation, so one fold is unavoidable; a second is
+ * pure loss and very easy to write.
  *
- * A source gate, not a behavioural one, because ESM gives no seam to count calls through. It
- * strips comments first — the prose above says `classifyRecord` several times, and a naive grep
- * would count those and pass while the code had five.
+ * This gate replaces a source-counting one that asserted `classifyRecord(` appeared exactly once
+ * in `open-record.ts`. That gate was DECORATIVE: it passed while the fallback path folded twice,
+ * because the second fold happened inside `replayRecord`, in another file. It cost 22% against
+ * plain `readRecord` across a 38-record sweep and nothing caught it — the gate said one, the
+ * profile said two. Count the work, not the syntax.
  */
-test("openRecord classifies the record exactly once", () => {
-  const src = stripComments(readFileSync(new URL("../src/open-record.ts", import.meta.url), "utf8"));
-  const calls = src.match(/\bclassifyRecord\s*\(/g) ?? [];
-  assert.equal(calls.length, 1,
-    `open-record.ts calls classifyRecord ${calls.length} time(s); exactly one is correct. A second `
-    + `is usually a shadowing 'const cls' inside the snapshot branch — pass the outer one down.`);
+test("a cold open folds the chain exactly once", (t) => {
+  const fx = signedSealedRecord();
+  const stateRoot = tmpDirFor(t, "open-record-folds-cold");
 
-  // NON-VACUITY: the stripper must not simply be deleting everything.
-  assert.ok(src.includes("openRecord"), "stripComments removed the code, so the count means nothing");
-  assert.ok(!src.includes("shadows it perfectly legally"), "comments were not stripped");
+  const before = classifyCountForTests();
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
+  const folds = classifyCountForTests() - before;
+
+  assert.equal(out.usedSnapshot, false, "this test is about the FALLBACK path");
+  assert.equal(folds, 1, `a cold open folded the chain ${folds} times; exactly one is correct`);
 });
 
-/**
- * THE REBUILD TRIGGER.
- *
- * Not wall-clock age — a record nobody writes to never needs rebuilding. Not explicit-only —
- * nobody runs maintenance verbs, so the prize would sit unclaimed. After any successful open
- * whose TAIL exceeded `REBUILD_AFTER`, including a full replay with no snapshot, where the tail
- * is the whole log.
- *
- * The fixtures here are small, so these tests drive the boundary by moving `REBUILD_AFTER`'s
- * comparison rather than by minting hundreds of transactions: `openRecord` is called on a record
- * whose log is longer and shorter than a threshold passed in. Since the constant is not injectable,
- * the two cases are expressed with the fixture's real length against the real constant.
- */
+test("an open through a snapshot folds the chain exactly once", (t) => {
+  const fx = signedSealedRecord();
+  const stateRoot = tmpDirFor(t, "open-record-folds-warm");
+  writeGood(fx, stateRoot, 3);
+
+  const before = classifyCountForTests();
+  const out = openRecord(fx.dir, { stateRoot, keysRoot: fx.keysRoot });
+  const folds = classifyCountForTests() - before;
+
+  assert.equal(out.usedSnapshot, true, out.reason ?? "");
+  assert.equal(folds, 1, `a snapshot open folded the chain ${folds} times; exactly one is correct`);
+});
+
+test("the fold counter is real — it advances when the chain is actually folded", () => {
+  // NON-VACUITY for both gates above. A counter stuck at zero would make them pass forever.
+  const fx = signedClearRecord();
+  const { txns } = reading(fx);
+  const before = classifyCountForTests();
+  classifyRecord(txns);
+  assert.equal(classifyCountForTests() - before, 1);
+});
 
 test("a cold open of a short record writes NO snapshot", (t) => {
   const fx = signedClearRecord();

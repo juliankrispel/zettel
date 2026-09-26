@@ -12,6 +12,13 @@
 // it is doing that -- which makes the argument for a child process STRONGER at 13.6s than it
 // would be at 3.31s alone, not weaker.
 //
+// 2026-09-26: that "rest" is what `openRecord` removes. Measured across this machine's 38 held
+// records: 3722ms of `readRecord` becomes 1623ms once snapshots exist (2.3x), and 3621ms with
+// none (1.03x -- no regression). The first sweep against an EMPTY cache costs 5823ms because it
+// stops to build; that is one-time per machine, not per host start, since the cache is on disk
+// and outlives the process. This child is the right place to pay it: a background process with
+// nothing else to do, warming a cache that every foreground read then uses.
+//
 // A PROCESS RATHER THAN A WORKER THREAD, for the boring reason its sibling gives: this package
 // runs from source through the tsx loader and from a tarball as bundled JS, and `spawnArgsFor`
 // already knows how to start each. A worker_thread does not inherit tsx's resolver.
@@ -31,10 +38,11 @@
 // repository routinely has a human seat and one or more agent seats live at once, and unlike the
 // link sweeper (a rare verb) this one is spawned by the front door and polled continuously.
 import { defaultKeysRoot } from "./keystore.ts";
-import { readRecord } from "./read-record.ts";
+import { defaultStateDir } from "./discovery.ts";
 import { landedStateOf } from "./landed-state.ts";
 import { conversationOf, titleOf, type RecordActivity, type RecordConversation, type RecordTitle, type UnreadableRecord } from "./shelf-state.ts";
 import { scanChanges } from "./change-scan.ts";
+import { openRecord } from "./open-record.ts";
 
 /** One question: which records, for whom. Paths, because a name is a fact about a shelf. */
 interface ConversationRequest {
@@ -107,6 +115,16 @@ const orphaned = (): boolean => process.ppid !== BORN_UNDER;
 // one case this does not follow; a sealed record then lands as `{ unknown: <the §8.2 refusal> }`
 // on that shelf row -- an honest "I could not read this", never a wrong reading.
 const KEYS_ROOT = defaultKeysRoot(process.env);
+/**
+ * The snapshot cache, named from the inherited environment exactly as `KEYS_ROOT` is.
+ *
+ * `spawn` passes no `env`, so this child inherits the host's, and both therefore resolve the same
+ * directory. Written out rather than left to `openRecord`'s default so that the sharing is a
+ * visible fact of this file: the host and this process read and write ONE cache, and two
+ * processes racing to write the same record's snapshot is safe because the write is atomic and
+ * both answers are correct.
+ */
+const STATE_ROOT = defaultStateDir(process.env);
 
 // RECURSIVE, MIRRORING `readDir`'s OWN WALK (doc-io.ts) -- load-bearing, not incidental, and NOT
 // TO BE "SIMPLIFIED" BACK TO A FLAT `readdirSync(...).length`. Every namespaced seat this repo
@@ -155,7 +173,7 @@ const activityOf = (dir: string): RecordActivity | null => {
   replays++;
   let activity: RecordActivity | null;
   try {
-    const read = readRecord(dir, { keysRoot: KEYS_ROOT });
+    const read = openRecord(dir, { keysRoot: KEYS_ROOT, stateRoot: STATE_ROOT });
     activity = summarise(read.baseJson, read.txns, dir);
   } catch {
     // ABSENCE REFUSES: null is "this record could not be read", never "nothing has happened here".
@@ -176,7 +194,7 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
     // ONE READ, TWO ANSWERS. The conversation and the activity summary are both derived from this
     // record's transactions, and reading them twice would double the sweep's only real cost. The
     // activity is cached by dir alone because it names no viewer.
-    const read = readRecord(dir, { keysRoot: KEYS_ROOT });
+    const read = openRecord(dir, { keysRoot: KEYS_ROOT, stateRoot: STATE_ROOT });
     state = conversationOf(read.doc, viewer);
     activityCache.set(dir, { count, activity: summarise(read.baseJson, read.txns, dir) });
   } catch (err) {
@@ -192,7 +210,7 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
 const titleOfPath = (dir: string): RecordTitle => {
   replays++;
   try {
-    return titleOf(readRecord(dir, { keysRoot: KEYS_ROOT }).doc);
+    return titleOf(openRecord(dir, { keysRoot: KEYS_ROOT, stateRoot: STATE_ROOT }).doc);
   } catch (err) {
     return { unknown: err instanceof Error ? err.message : String(err) };
   }

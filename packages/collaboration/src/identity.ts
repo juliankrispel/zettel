@@ -599,7 +599,20 @@ export const foundingTxnFile = (
   return isFoundingSelfGrant(first) ? { name: first.name, json: first.raw } : null;
 };
 
+let classifyCount = 0;
+/**
+ * Test-only instrument: how many times this process has actually folded a record's chain.
+ *
+ * Mirrors `unsealCountForTests` in `doc-dir.ts`, and exists for the same reason. Chain folding is
+ * the most expensive thing a read does, and a gate that COUNTS CALL SITES IN ONE FILE cannot see
+ * a second fold reached through a helper — which is exactly how `openRecord` came to classify
+ * twice on its fallback path while a source-counting gate reported one. Count the work, not the
+ * syntax.
+ */
+export const classifyCountForTests = (): number => classifyCount;
+
 export const classifyRecord = (txns: readonly { name: string; json: string }[]): RecordClass => {
+  classifyCount++;
   const parsed: Parsed[] = txns.map((t) => {
     try {
       return { name: t.name, raw: t.json, env: parseAnyTxn(t.json) };
