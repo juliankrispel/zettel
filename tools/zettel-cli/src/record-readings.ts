@@ -11,6 +11,15 @@ import type { Warn } from "./epoch-keys.ts";
  * `zettel_read` reads this off `openRecord`'s own return today; a `Reading` that dropped it would
  * silently stop reporting which files are "sealed to others" on the regime every real signed
  * record uses). `openRecord` already computes it on every open, so holding it here is free.
+ *
+ * CAVEAT (2026-09-26 fix round 1): `sealedAbsent` is READER-DEPENDENT — it names files sealed to
+ * whichever keys THIS keystore holds, not a property of the record's bytes alone — while `of`'s
+ * documented invalidant, below, is `landedStateOf`'s count alone. A keystore that gains a key for
+ * an already-absorbed epoch, at a CONSTANT landed count, would serve a stale `sealedAbsent` from
+ * the held `Reading` until the next append moves the count. This is a caveat, not a known defect:
+ * in practice a usable key arrives as a wrap TRANSACTION, which is itself a landed file and so
+ * moves the count and forces a rebuild. But Task 4 is what widened this cache's invalidant to
+ * cover `sealedAbsent`, and that widening was not written down anywhere until now.
  */
 export interface Reading {
   readonly landed: number;

@@ -642,14 +642,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const binding = bindingForDir(dir);
     const record = recordNameFor(dir);
     // A join lands before its grant. Dispatch has no readable content until the host is admitted.
-    // ONE FOLD, THROUGH THE HELD READING: `readings.of` is the same reading `metadataOf` (below)
-    // and `readView` serve from, so a landing that dispatches costs one fold, not the three the
-    // 2026-09-26 census measured here (`classifyRecord` + `openRecord`'s own classify + `viewsOf`
-    // over the SAME `txns` from one `readDir`).
+    // ONE FOLD FOR THE DOCUMENT, THROUGH THE HELD READING: `readings.of` reuses whatever this
+    // exact `dir` was last read as, at this exact landed count (by an earlier dispatch, or by an
+    // MCP `zettel_read` sharing the SAME host-wide `readings`) -- one fold, not the explicit
+    // `classifyRecord` + `openRecord`'s own classify the 2026-09-26 census measured landing here on
+    // top of `viewsOf`'s.
     let reading;
     let views;
     try {
       reading = readings.of(dir);
+      // STILL A SURVIVING DUPLICATE FOLD (named, not collapsed, 2026-09-26 fix round 1): `viewsOf`
+      // (epoch-keys.ts) does its own `readDir` + `classifyRecord` over the SAME `txns` the line
+      // above just classified via `readings.of`. Collapsing it needs a signature change to
+      // `viewsOf` itself -- it has callers beyond this one and `readView` below, and Task 5's
+      // incremental-fold work is still ahead -- so it is named here rather than fixed.
       views = viewsOf(dir, keysRoot);
       if (views === null) throw new Error(noKeyToReadSentence(dir));
     } catch (err) {
@@ -1027,6 +1033,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     signedOf: (dir: string) => metadataOf(dir).signed,
     regimeOf: (dir) => metadataOf(dir).regime,
     readView: (dir) => {
+      // STILL A SURVIVING DUPLICATE FOLD (named, not collapsed, 2026-09-26 fix round 1): `viewsOf`
+      // (epoch-keys.ts) does its own `readDir` + `classifyRecord`, and `metadataOf` a few lines
+      // below classifies the SAME `txns` again for `cls`. Collapsing it needs a signature change
+      // to `viewsOf` itself -- it has callers beyond this one and `dispatchLanded`, and Task 5's
+      // incremental-fold work is still ahead -- so it is named here rather than fixed.
       const view = viewsOf(dir, keysRoot);
       if (view === null) throw new Error(noKeyToReadSentence(dir));
       // `granted` (2026-09-14): the seats the chain authorizes, from the SAME fold `metadataOf`

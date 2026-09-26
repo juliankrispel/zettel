@@ -517,16 +517,26 @@ test("dispatch: a granted exact-seat mention spawns argv-only after the door wri
   }
 });
 
-// 2026-09-26 CENSUS FIX: before this task, `dispatchLanded` computed its OWN `classifyRecord`
-// (serve-verb.ts:640, deleted) on top of the fold `openRecord` already did internally, on top of
-// `viewsOf`'s own -- three folds over the identical `txns` from one `readDir`. It now reads the
-// document through the host's one held `readings` (record-readings.ts) instead of calling
-// `openRecord` itself, which drops its own contribution from three folds to two. `readView`
-// (wired into every door landing's `refreshEventView`) carried the SAME defect for a different
-// reason: its `granted` field re-classified a SECOND time over the exact `txns` `metadataOf` (the
-// display-metadata cache, above) had just classified for it, one call earlier. Both are fixed the
-// same way -- read what was already folded, rather than folding again -- so this ONE landing now
-// costs six classifications, not eight.
+// 2026-09-26 CENSUS FIX, ROUND 1 CORRECTION: this test used to be named "a door landing folds the
+// chain fewer times now that dispatch shares the held reading" -- but on a COLD `dir` (this
+// landing's own, the first and only time it is ever read), `readings.of` and a bare
+// `openRecord(dir, {keysRoot})` cost the IDENTICAL one fold: nothing distinguishes "came from the
+// shared cache" from "was freshly computed" on a first access, so that name overstated what this
+// asserts. Renamed to say only what it measures: the deletion of two REDUNDANT re-classifications
+// (`dispatchLanded`'s own explicit `classifyRecord` on top of `openRecord`'s internal one, and
+// `readView`'s re-classify of `metadataOf`'s already-classified `txns`). The test below this one
+// covers the cache-SHARING property this test cannot see.
+//
+// Before this task, `dispatchLanded` computed its OWN `classifyRecord` (serve-verb.ts:640,
+// deleted) on top of the fold `openRecord` already did internally, on top of `viewsOf`'s own --
+// three folds over the identical `txns` from one `readDir`. It now reads the document through the
+// host's one held `readings` (record-readings.ts) instead of calling `openRecord` itself, which
+// drops its own contribution from three folds to two. `readView` (wired into every door landing's
+// `refreshEventView`) carried the SAME defect for a different reason: its `granted` field
+// re-classified a SECOND time over the exact `txns` `metadataOf` (the display-metadata cache,
+// above) had just classified for it, one call earlier. Both are fixed the same way -- read what
+// was already folded, rather than folding again -- so this ONE landing now costs six
+// classifications, not eight.
 //
 // `readings.of` is NOT wired into `metadataOf`/`readView`'s `cls` lookup, on purpose: those ask
 // only what the CHAIN is (signed/regime/recordId/granted), never the document body, and
@@ -542,7 +552,7 @@ test("dispatch: a granted exact-seat mention spawns argv-only after the door wri
 // notebook record (`ensureNotebook`/`grantAtDoor`), which folds an UNRELATED record's chain and
 // would pollute this count with work this task never touches. A refused-for-no-runner mention
 // still drives `dispatchLanded`'s own fold in full, with none of that side traffic.
-test("a door landing folds the chain fewer times now that dispatch shares the held reading", { timeout: 30_000 }, async () => {
+test("a door landing folds the chain fewer times now that two redundant re-classifications are gone", { timeout: 30_000 }, async () => {
   const logs: string[] = [];
   const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-", [runner()], {
     log: (line) => { logs.push(line); },
@@ -571,6 +581,51 @@ test("a door landing folds the chain fewer times now that dispatch shares the he
     // writing this test), not the eight this cost before this task's two fixes.
     const folded = classifyCountForTests() - before;
     assert.equal(folded, 6, `one door landing folded the chain ${folded} times, expected 6`);
+  } finally {
+    await host.stop();
+  }
+});
+
+// 2026-09-26 FIX ROUND 1: the test above cannot tell a shared `readings.of` apart from a bare
+// `openRecord` per call -- a cold `dir` folds once either way, so the wiring itself (does
+// `dispatchLanded` actually read through the HOST'S `readings`, the same one MCP shares) was
+// untested. This proves it from the other side: `dispatchLanded`'s own `readings.of(dir)` call
+// fully folds this record at this landed count; a `zettel_read` for the SAME record, over MCP,
+// with NOTHING landed in between, must find that exact `Reading` still held and cost ZERO further
+// folds. It can only do that if dispatch reads through the SAME `RecordReadings` instance MCP
+// does -- a bare `openRecord` in `dispatchLanded` would leave nothing for this MCP read to find,
+// and it would fold once on its own.
+//
+// RED-FIRST: reverting `serve-verb.ts`'s `dispatchLanded` to `reading =
+// openRecord(dir, { keysRoot })` (its pre-Task-4 shape) turns the assertion below from 0 into 1 --
+// confirmed by hand while writing this test, then reverted; not re-asserted here as a mutation
+// test because this repo has none of those and one bespoke instrumentation harness is enough.
+test("dispatch's own fold is available to the very next MCP read of the same record", { timeout: 30_000 }, async () => {
+  const logs: string[] = [];
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-hit-", [runner()], {
+    log: (line) => { logs.push(line); },
+  });
+  try {
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "ccleaner/bot"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
+    const file = mentionFile(dir, "nik/x", thread, "ccleaner/bot");
+
+    const posted = await postDoorTxn(host.origin, file);
+    assert.equal(posted.status, 201, await posted.text());
+    await waitFor(
+      () => logs.some((line) => line.startsWith(`dispatch: ${file.name} `)),
+      2_000,
+      "dispatch never logged its decision for this landing",
+    );
+
+    // Nothing else has read or written `dir` since dispatch's own fold above -- the record's
+    // landed count is unchanged, so a shared reading is still valid, and a fresh one would have to
+    // fold from scratch.
+    const before = classifyCountForTests();
+    const read = await mcpTool(host.origin, "zettel_read", { record: "dispatch" });
+    assert.match(read, /hello/, "the read must actually see the record dispatch just wrote to");
+    const folded = classifyCountForTests() - before;
+    assert.equal(folded, 0, `an MCP read right after dispatch folded the chain ${folded} times, expected 0`);
   } finally {
     await host.stop();
   }
