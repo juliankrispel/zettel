@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.1 — 2026-09-27
+
+- The first thing you type after opening a record no longer stalls, including in long lists.
+- Large boards open about twice as fast — one that took 1.2 seconds now takes 0.6.
+- Reopening a record you have not changed is near-instant, and mentions get answered faster.
+- The shelf refreshes about twice as fast.
+
 ## 0.16.0 — 2026-09-24
 
 - A conversation is now one list of replies in the order they were written, instead of tucking some of them onto a page of their own. Replies that answered a particular message say so, with a line naming it that takes you there.
