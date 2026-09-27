@@ -9,7 +9,6 @@ import { readDir, writeTxn } from "./doc-io.ts";
 import { heldEpochsFor, membersOf } from "./epoch-keys.ts";
 import { seatAvatarReading } from "./read-record.ts";
 import { hasKeyFor, introductionOf, keyFor, type SeatKey } from "./keystore.ts";
-import { matchRunner, readRunnersChecked } from "./runners-config.ts";
 import { loadBinding } from "./sync-state.ts";
 
 // KASTEN SIGNS AT THE DOOR (spec §4, §5, §7). `writeAtDoor` is the one place mcp-tools.ts's
@@ -498,10 +497,12 @@ export const grantAtDoor = (
      * hand it a key, and a key is exactly what the stranger gate (`withMetSeat`, mcp-tools.ts) reads
      * as "met". The `@` menu's "grant and mention" row would then be a back door into the rule it
      * was built beside. With `meet` present -- `zettel serve` passes it to both doors, the grant
-     * route and `zettel_grant` -- a namespaced grantee with no key and no runners.json entry is
-     * refused before any key use. Absent (every pre-existing fixture, the birth admitting the host's
-     * human, the join countersign that carries the key it binds), nothing changes. A bare human
-     * grantee is never checked: a person's key is minted on their first act, as it always was.
+     * route and `zettel_grant` -- a namespaced grantee with no key is refused before any key use;
+     * the keystore is the whole answer, because in-app runners are retired (board row 180) and a
+     * brought agent introduces itself like any other. Absent (every pre-existing fixture, the birth
+     * admitting the host's human, the join countersign that carries the key it binds), nothing
+     * changes. A bare human grantee is never checked: a person's key is minted on their first act,
+     * as it always was.
      */
     readonly meet?: { readonly configDir?: string | null };
   },
@@ -553,9 +554,7 @@ export const grantAtDoor = (
   }
 
   if (sync?.meet !== undefined && args.key === undefined && grantee.includes("/") && !hasKeyFor(grantee, keysRoot)) {
-    const runners = readRunnersChecked({ configDir: sync.meet.configDir });
-    const hired = runners.kind === "ok" && matchRunner(grantee, runners.entries) !== null;
-    if (!hired) return { ok: false, refusal: unmetGranteeRefusal(grantee) };
+    return { ok: false, refusal: unmetGranteeRefusal(grantee) };
   }
 
   const key = args.key ?? keyFor(grantee, keysRoot).publicKey;

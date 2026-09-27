@@ -693,6 +693,10 @@ test("dispatch: record grant is separate from runner registration and spawn fail
       `dispatch: ${ungranted.name} mentioned=["cc/foo"] dispatches=[] refusals=[{"seat":"cc/foo","reason":"no grant"}]`,
     ]);
 
+    // ROW 180: being hired meets nobody, so this seat introduces itself before it can be granted —
+    // exactly what `birthAndGrant` does for the grantees it is handed. That the introduction does
+    // NOT grant it here is the separation this test is about.
+    introduceSeat("cc/foo", "a dispatch scene's own seat", keysRoot);
     await grantAsPerson(host.origin, "dispatch", "julian", "cc/foo");
     const granted = mentionFile(dir, "nik/x", thread, "cc/foo");
     assert.equal((await postDoorTxn(host.origin, granted)).status, 201);

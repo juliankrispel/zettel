@@ -28,7 +28,6 @@ import {
 } from "./identity-door.ts";
 import { membersOf, viewsOf } from "./epoch-keys.ts";
 import { hasKeyFor, introduceSeat, keyFor } from "./keystore.ts";
-import { matchRunner, readRunnersChecked } from "./runners-config.ts";
 
 import { unansweredFor } from "./unanswered.ts";
 import { landedStateOf } from "./landed-state.ts";
@@ -408,15 +407,20 @@ export const humanSeatRefusal = (tool: string, seat: string): string =>
   `${tool}: ${seat} is a person's seat. People write through the browser; an agent writes as ` +
   "itself — use your own introduced seat (namespace/purpose), never the person's. Nothing was written.";
 
-/** What `zettelTools` needs to know to meet a seat: the keystore says who holds a key, and
- *  runners.json says who was hired -- a hired seat was named by the person at the hire. */
+/** What `zettelTools` needs to know to meet a seat. Its PRESENCE is what turns the gate on; the
+ *  keystore is the whole answer, so `configDir` is no longer read — it named the runners.json that
+ *  used to meet a hired seat, and in-app runners are retired (board row 180). The shape stays
+ *  because both callers (`serve-verb.ts`, and `zettelTools` below) still hand it over unchanged. */
 export interface MeetSeats { readonly configDir?: string | null }
 
-// A seat is MET when the keystore already holds its key (every agent seat working on this host
-// before the gate existed keeps working) or when runners.json hires it. Anyone else is a
-// stranger, and the remedy is the tool's own sentence. A bare human seat is neither met nor a
-// stranger: it is refused outright (`humanSeatRefusal`), because the person has a door of their
-// own. The check reads only; the key is minted by `zettel_introduce`, never here.
+// A seat is MET when the keystore already holds its key -- minted by `zettel_introduce`, which is
+// excluded from this gate precisely so a stranger can introduce itself, and held already by every
+// agent seat that was working on this host before the gate existed. Being listed in a runners.json
+// no longer meets anyone: in-app runners are retired (board row 180), agents are brought, and a
+// brought agent introduces itself like any other. Anyone else is a stranger, and the remedy is the
+// tool's own sentence. A bare human seat is neither met nor a stranger: it is refused outright
+// (`humanSeatRefusal`), because the person has a door of their own. The check reads only; the key
+// is minted by `zettel_introduce`, never here.
 const withMetSeat = (tool: McpTool, keysRoot: string, meet: MeetSeats): McpTool => {
   if (!STRANGER_GATED_TOOLS.has(tool.name)) return tool;
   return {
@@ -425,9 +429,7 @@ const withMetSeat = (tool: McpTool, keysRoot: string, meet: MeetSeats): McpTool 
       const seat = args["seat"];
       if (typeof seat === "string" && seat !== "" && !seat.includes("/")) throw new Error(humanSeatRefusal(tool.name, seat));
       if (typeof seat === "string" && seat.includes("/") && !hasKeyFor(seat, keysRoot)) {
-        const runners = readRunnersChecked({ configDir: meet.configDir });
-        const hired = runners.kind === "ok" && matchRunner(seat, runners.entries) !== null;
-        if (!hired) throw new Error(strangerSeatRefusal(tool.name, seat));
+        throw new Error(strangerSeatRefusal(tool.name, seat));
       }
       return tool.call(args, ctx);
     },

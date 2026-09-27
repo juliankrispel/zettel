@@ -54,7 +54,7 @@ const host = (runners: readonly string[] = []) => {
   return { base, held, keysRoot, configDir, ctx: ctxOver(held) };
 };
 
-test("grantAtDoor: a never-met namespaced grantee is refused by name before its key is minted; hired, introduced and human grantees still grant", () => {
+test("grantAtDoor: a never-met namespaced grantee is refused by name before its key is minted, a hired one included; introduced and human grantees still grant", () => {
   const h = host(["archivist/claude"]);
   birthAsPerson(h.held, h.keysRoot, "notes", "julian", { clear: true });
   const dir = join(h.held, "notes.zettel");
@@ -69,9 +69,13 @@ test("grantAtDoor: a never-met namespaced grantee is refused by name before its 
   assert.equal(hasKeyFor("cc/stranger", h.keysRoot), false, "a refused grant mints no key for the stranger");
   assert.equal(readDir(dir).txns.length, before, "a refused grant lands nothing");
 
-  // A hired seat was named by the person at the hire: it may hold no key yet and still be granted.
+  // A hire is no longer a path to met (row 180): a hired seat holding no key is refused like any
+  // other stranger, with the same sentence, and the grant mints it nothing.
   const hired = grant({ record: "notes", seat: "julian", grantee: "archivist/claude" });
-  assert.equal(hired.ok, true, JSON.stringify(hired));
+  assert.equal(hired.ok, false, JSON.stringify(hired));
+  if (hired.ok) throw new Error("unreachable");
+  assert.equal(hired.refusal, unmetGranteeRefusal("archivist/claude"));
+  assert.equal(hasKeyFor("archivist/claude", h.keysRoot), false, "a refused grant mints no key for a hired seat either");
   // An introduced seat has met the host.
   introduceSeat("cc/met", "answers here", h.keysRoot);
   const met = grant({ record: "notes", seat: "julian", grantee: "cc/met" });
@@ -81,7 +85,7 @@ test("grantAtDoor: a never-met namespaced grantee is refused by name before its 
   assert.equal(person.ok, true, JSON.stringify(person));
   const cls = classifyRecord(readDir(dir).txns);
   if (cls.kind !== "signed") throw new Error("expected a signed record");
-  assert.deepEqual([...cls.authorized.keys()].sort(), ["archivist/claude", "cc/met", "julian", "nik"]);
+  assert.deepEqual([...cls.authorized.keys()].sort(), ["cc/met", "julian", "nik"]);
 });
 
 test("grantAtDoor without `meet` (every pre-existing fixture) is byte-identical to before: a keyless namespaced grantee still grants", () => {
