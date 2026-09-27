@@ -186,7 +186,41 @@ as the remedy."
 
 ---
 
-## Task 2: The `hire` action becomes introducing
+## Task 2: The `hire` action becomes introducing — ✅ DONE
+
+**Step 1's answer (2026-09-27): the browser calls `hire`, so the action name STAYS.** The grep found
+three real callers of the wire action and two false positives:
+
+- `tools/newsprint/web/.shell/zoom/conversation/hire.ts:96` — the `@` menu posts
+  `POST /.well-known/zettel/invitations/hire`, twice per hire (`check: true`, then `check: false`).
+  **This is the decider: `"hire"` is removed from neither the union nor the route.**
+- `tools/butler/src/serve.ts:164` (the `invitations` option's action union) and `:1020` (the route's
+  allow-list) — both must keep `"hire"`.
+- `tools/zettel-cli/src/invitations.ts:38`, `:102` — the union and the branch themselves.
+- Not the wire action: `tools/zettel-cli/src/staff-verb.ts:297` (`zettel staff hire`, a CLI
+  subcommand, Task 4) and `apps/desktop/src/main.rs:495` (`vec!["staff", "hire", "--runner", …]`,
+  the native shell-out, Task 4/6).
+
+**Two places where Task 2's own text was wrong about the code**, corrected here so the next reader is
+not misled:
+
+1. **Step 2's test snippet does not match the API.** `hire` takes `{ record, seat, name, holder,
+   briefing, check? }` and derives the seat as `` `${name}/${holder}` `` — there is no `grantee`
+   argument, and `freshSignedHome()` / `invitationsAction()` do not exist. The surviving test was
+   therefore written against the served route with the real argument shape, in
+   `invitations.test.ts`, as *"hire introduces a seat and grants it, and stores no command"*.
+2. **`runnerReady` is part of the response, not only an internal.** Dropping it (as instructed) is
+   visible at `hire.ts:106`, which reads `ready.runnerReady !== true` to decide whether to call the
+   native `request_mention_hire`. That branch now always fires for `holder: "claude"` — **a Task 6
+   item**, and one row 180 already implies, since the `claude` choice itself is gated at
+   `hire.ts:43` on `snapshot.hiring.runners`, which Task 3 removes. Nothing in `tools/zettel-cli`
+   or `tools/butler` reads `runnerReady`.
+
+Also landed: `prepareMentionHire`'s `opts` loses `configDir` (it was read for nothing but
+`runners.json`), the `introduceSeat` call moves **before** the grants so hiring introduces then
+grants rather than the reverse, and the "already exists" guard narrows to
+`hasKeyFor(seat) && !seeded` — the two escape hatches it carried (`nativeHire`, and an existing
+notebook whose seat held a key but no introduction) existed only for the native hire.
 
 **Files:**
 - Modify: `tools/zettel-cli/src/invitations.ts:1` (the `prepareMentionHire` import), `:38` (the action union), `:102` (the `hire` branch)
@@ -196,7 +230,7 @@ as the remedy."
 - Consumes: Task 1's narrowed gates — an agent is met by introducing, so `hire` has nothing left to do but mint the seat name and the grant.
 - Produces: the action union at `:38` drops `"hire"` **only if** Task 2's investigation shows no caller sends it; otherwise `hire` survives as an alias that introduces. Decide by grep (Step 1), and whichever way it goes, record the decision in the commit message — Task 6's UI work needs to know which name the browser calls.
 
-- [ ] **Step 1: Find out who calls the `hire` action, before changing it**
+- [x] **Step 1: Find out who calls the `hire` action, before changing it**
 
 ```bash
 grep -rn '"hire"' tools/newsprint tools/butler tools/zettel-cli/src apps/desktop --include='*.ts' --include='*.rs' --include='*.html' | grep -v node_modules
@@ -204,7 +238,7 @@ grep -rn '"hire"' tools/newsprint tools/butler tools/zettel-cli/src apps/desktop
 
 Write the answer into the plan file as a note under this task before continuing. If the browser calls `hire`, it must keep working (renaming a wire action is a separate, visible change and not this slice's business); if nothing calls it, remove it from the union.
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 ```ts
 test("hire introduces a seat and grants it, and stores no command", async () => {
@@ -216,21 +250,21 @@ test("hire introduces a seat and grants it, and stores no command", async () => 
 });
 ```
 
-- [ ] **Step 3: Run it and watch it fail**
+- [x] **Step 3: Run it and watch it fail**
 
 Run: `TMPDIR=$S TMP=$S TEMP=$S node ../../scripts/with-fresh-tmpdir.mjs node --import tsx --test test/invitations.test.ts`
 Expected: FAIL — today `prepareMentionHire` writes a runner entry, so the `runners.json` assertion is the one that goes red. If instead the *first* assertion fails, the fixture is not signed and `hire` refused for an unrelated reason; fix the fixture before reading the result as a finding.
 
-- [ ] **Step 4: Rewrite the `hire` branch to introduce and grant**
+- [x] **Step 4: Rewrite the `hire` branch to introduce and grant**
 
 Replace the `prepareMentionHire` call at `:102` with the introduce-then-grant pair the MCP door already exposes: mint the grantee's key through the same code path `zettel_introduce` uses, then call `grantAtDoor` with the granter the args name. Read `mention-hire.ts` first to see which of its steps were the *grant* (keep those) and which were the *runner* (drop those) — it is 71 lines and the split is legible. Store nothing in `runners.json`.
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `TMPDIR=$S TMP=$S TEMP=$S node ../../scripts/with-fresh-tmpdir.mjs node --import tsx --test test/invitations.test.ts test/invite.test.ts test/grant-and-mention.test.ts`
 Expected: PASS, with baseline's names and no others.
 
-- [ ] **Step 6: Typecheck and commit**
+- [x] **Step 6: Typecheck and commit**
 
 ```bash
 node scripts/typecheck-all.mjs

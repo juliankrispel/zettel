@@ -8,7 +8,7 @@ import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 import { birthAsPerson, clientAsPerson, postAsPerson, grantAsPerson } from "./person-doors.ts";
 import { readDir } from "../src/doc-io.ts";
-import { hasKeyFor } from "../src/keystore.ts";
+import { hasKeyFor, introductionOf } from "../src/keystore.ts";
 import { readRecord } from "../src/read-record.ts";
 import { bodyReadings } from "../src/reading.ts";
 import { notebookName } from "../src/notebooks.ts";
@@ -37,13 +37,14 @@ test("@ hire creates a granted session and one briefing; first wait returns it w
     await request({ ...args, name: "../climb" }, 400);
     await request({ ...args, holder: "arbitrary-command" }, 400);
     await request({ ...args, name: "julian" }, 400);
-    await request({ ...args, name: "runner", holder: "claude" }, 400);
-    assert.equal(hasKeyFor("runner/claude", keysRoot), false);
     await request({ ...args, check: true });
     assert.equal(hasKeyFor("edith/session", keysRoot), false, "checking must not create a seat");
     assert.equal(existsSync(join(heldRoot, `${notebookName("edith/session")}.zettel`)), false);
     const prepared = await request(args);
     assert.equal(prepared.seat, "edith/session");
+    // Hiring IS introducing: the key the stranger gate reads is minted here, by the hire itself.
+    assert.ok(hasKeyFor("edith/session", keysRoot), "a hired seat is met");
+    assert.equal(introductionOf("edith/session", keysRoot)?.purpose, "@edith/session keep it plain. Do not turn | tables into markdown.");
     const notebook = join(heldRoot, `${prepared.notebook}.zettel`);
     const count = readDir(notebook).txns.length;
     await request(args);
@@ -64,16 +65,18 @@ test("@ hire creates a granted session and one briefing; first wait returns it w
     await postAsPerson(host.origin, "notes", thread.file); await postAsPerson(host.origin, "notes", reply);
     const delivered = await wait("edith/session", first.cursor);
     assert.equal(delivered.event.thread, thread.handle); assert.match(delivered.event.lastText, /keep it plain/);
-    // The native side may already have created an empty notebook before the page seeds it.
+    // A claude-holder seat is hired the same way: no runner configured, no native step, no command.
     const nativeSeat = "runner/claude", nativeBook = notebookName(nativeSeat);
-    birthAsPerson(heldRoot, keysRoot, nativeBook, "julian", { clear: true });
-    const config = JSON.stringify([{ seat: nativeSeat, argv: ["/usr/bin/true", "{prompt}"], timeoutMs: 1000, machine: { repos: [heldRoot], egress: "none" } }]);
-    writeFileSync(join(configDir, "runners.json"), config);
-    await grantAsPerson(host.origin, nativeBook, "julian", nativeSeat);
     const nativeArgs = { ...args, name: "runner", holder: "claude", briefing: "Keep replies short." };
-    assert.equal((await request({ ...nativeArgs, check: true })).runnerReady, true);
+    const ready = await request({ ...nativeArgs, check: true });
+    assert.equal(ready.seat, nativeSeat);
+    assert.equal(ready.runnerReady, undefined, "a hire reports no runner, because it configures none");
+    assert.equal(hasKeyFor(nativeSeat, keysRoot), false, "checking must not create a seat");
     await request(nativeArgs); await request(nativeArgs);
+    assert.ok(hasKeyFor(nativeSeat, keysRoot), "hiring introduces the seat");
+    assert.equal(introductionOf(nativeSeat, keysRoot)?.purpose, nativeArgs.briefing);
     assert.equal(bodyReadings(readRecord(join(heldRoot, `${nativeBook}.zettel`), { keysRoot }).doc).filter(row => row.text).map(row => row.text).join("\n"), nativeArgs.briefing);
+    assert.equal(existsSync(join(configDir, "runners.json")), false, "hiring stores no command");
     await grantAsPerson(host.origin, "notes", "julian", "aaron");
     await request({ ...args, seat: "aaron", name: "zebra" }, 400);
     assert.equal(hasKeyFor("zebra/session", keysRoot), false, "rank refusal precedes key creation");
