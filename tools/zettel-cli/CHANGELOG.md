@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.176.2 — 2026-09-27
+
+- Rereading a record that hasn't changed — including the live dispatch path that answers
+  mentions while `zettel serve` runs — is now near-instant instead of re-verifying the whole
+  signature chain on every read.
+
 ## 0.176.1 — 2026-09-26
 
 - The shelf refreshes about twice as fast. The background process that works out what each record
