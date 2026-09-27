@@ -14,21 +14,10 @@
 
 - **`node scripts/typecheck-all.mjs` must print `typecheck-all: clean` before any merge.** The suites run through esbuild/tsx, which strip types without checking them, so a type-incorrect file passes every test and merges. `main` carried 88 type errors for four releases exactly this way. Running the tests is not running the typecheck.
 - **Compare suites against the merge base by failing test NAME, not by count.** Equal counts with different names is a regression in disguise.
-- **Measured baseline on this worktree, `cc/retire-runners` at `a2060ce6`.** 1,364 passing, **12 failing**, across chunks aa/ab/ac (150 of 200 files). Every one is a server spawn/bind/pack/asset-build test that the agent sandbox cannot satisfy — none is this slice's doing, and all 12 are **expected red**:
-  1. `zettel edit binds nothing: it exits, and the server it names is still serving this document`
-  2. `killing zettel edit in flight leaves the server serving — same process, same epoch`
-  3. `two concurrent ensureServer calls yield ONE server, and both connect to it`
-  4. `a real zettel serve process stops when asked over HTTP, releases its note, and exits 0`
-  5. `every command in the package README runs, too`
-  6. `example: zettel edit opens this document on the one server, and leaves it running`
-  7. `example: zettel edit thesis.zettel`
-  8. `example: zettel serve comes up on loopback serving the shelf, and SIGINT takes the note with it`
-  9. `gate: the exit-0 adoption path is real end to end — a spawned CLI process exits 0 in budget, printing the receipt and the --no-browser line`
-  10. `in a tree with NO prior build, every asset both served pages ask for answers 200`
-  11. `the build is said out loud, because it takes a moment and silence reads as a hang`
-  12. `the packed tarball installs into a bare directory and works end to end`
+- **THE BASELINE IS ZERO. 1,803 passing, 0 failing**, across all 199 files (every `test/*.test.ts` except `sync-tracer`), measured twice on `cc/retire-runners` — once by Task 3's implementer and once independently by the reviewer, four chunks, every chunk `rc=0`. **Any failing name at all is this slice's doing.**
 
-  Note that #5, #6, #7 and #8 are `help-examples` cases: Task 4 removes verbs and therefore removes examples, so expect this set to *shrink*; a shrinking baseline is fine, a changing one is not.
+  *Superseded, and worth knowing why:* this section previously listed **12 expected-red** failures and called them environmental — server spawn/bind/pack/asset-build tests the sandbox supposedly could not satisfy. They were real, but the cause was not the sandbox: it was the **72,785-entry / 2.2 GB machine temp**, cleared mid-slice (down to 737 entries; board row 182). All twelve now pass. A "known environmental failures" list is exactly the thing that ossifies into cover for real regressions — this one survived two rounds of correction inside this very document before the environment was fixed instead. **If a failure looks environmental, repair the environment and re-measure before writing it down as expected.**
+
 - **One test file wedges the whole CLI suite in the agent sandbox: `test/sync-tracer.test.ts`.** It hangs at **0.0% CPU, on its own**, past 200s — not slow, parked. It is a 771-line two-host relay/sync integration test (`serveRoots` at `:136`, cross-host `fetch` at `:309`/`:330`) and something it awaits never resolves here. Any run that includes it wedges: a 200-file glob sat **71 minutes** at 0% CPU, and a 50-file chunk sat 22 minutes after reporting 273 subtests.
 
   **Exclude exactly one file and the suite runs:** `node --import tsx --test $(ls test/*.test.ts | grep -v sync-tracer)`, still in chunks of ~50.
