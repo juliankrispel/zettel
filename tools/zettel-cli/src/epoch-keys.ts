@@ -298,7 +298,33 @@ export interface RecordViews {
  */
 export const viewsOf = (dir: string, keysRoot: string, warn: Warn = console.warn): RecordViews | null => {
   const { baseJson, txns } = readDir(dir);
-  const cls = classifyRecord(txns);
+  return viewsFrom(baseJson, txns, classifyRecord(txns), keysRoot, warn);
+};
+
+/**
+ * `viewsOf`, entered one step later: the caller already read the directory and folded the chain.
+ *
+ * `viewsOf`'s first two lines are a `readDir` and a `classifyRecord`, and `dir` is used for
+ * NOTHING ELSE — everything below works from the bytes and the classification. A caller holding a
+ * reading already has all three, and re-deriving them is the most expensive thing an open does:
+ * measured 2026-09-26 on a 2955-transaction record, 358ms for the fold and 43ms for the directory
+ * read, per call.
+ *
+ * It also removes a TORN READ, which is worth more than the milliseconds. A caller that holds a
+ * reading and then calls `viewsOf(dir, …)` reads the directory twice, and a file landing between
+ * the two makes the reading and the views disagree about what the record contains. Passing one
+ * set of bytes to both makes that impossible rather than unlikely.
+ *
+ * Same shape as `snapshotFrom`, `loadOnto` and `applyOnto`: the compute-it-yourself function is
+ * the already-have-it one plus the derivation.
+ */
+export const viewsFrom = (
+  baseJson: string,
+  txns: readonly TxnFile[],
+  cls: RecordClass,
+  keysRoot: string,
+  warn: Warn = console.warn,
+): RecordViews | null => {
   const sealed = cls.kind === "signed" && cls.regime === "sealed" ? cls : null;
   if (sealed === null || sealed.salt === null) {
     // Nothing sealed: the record's own files ARE the view. But a SEALED BASE sitting on disk with

@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.176.3 — 2026-09-27
+
+- Saving an edit does less work: a record's signature chain is now verified twice per landing
+  instead of four times. Most noticeable on large boards.
+
 ## 0.176.2 — 2026-09-27
 
 - Rereading a record that hasn't changed — including the live dispatch path that answers

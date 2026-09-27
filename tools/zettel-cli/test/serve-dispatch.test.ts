@@ -612,13 +612,18 @@ test("a door landing folds the chain fewer times now that two redundant re-class
     // The write door itself (txn-door.ts's `acceptTxn`) folds exactly twice for every accepted
     // signed write, before dispatch is ever reached -- once to classify the record as posted, once
     // "augmented" with the bytes about to land -- and that cost is untouched by this task. Past
-    // that, this ONE landing triggers the butler's own `refreshEventView` (`readView`: `viewsOf`
-    // then `metadataOf`'s own classify, no more redundant re-classify) synchronously, then
-    // `dispatchLanded` (`readings.of` then `viewsOf`) on its deferred microtask -- two folds each,
-    // six total (measured; traced call-by-call via a temporary instrument on `classifyRecord` while
-    // writing this test), not the eight this cost before this task's two fixes.
+    // that, this ONE landing triggers the butler's own `refreshEventView` (`readView`) synchronously,
+    // then `dispatchLanded` on its deferred microtask. Each of those folds ONCE now: `viewsFrom`
+    // takes the classification its caller already holds instead of re-deriving it, so `readView`
+    // is `metadataOf`'s fold alone and `dispatchLanded` is `readings.of`'s alone. Four total.
+    //
+    // The history is worth keeping, because each number was a real duplicate someone had to find:
+    // EIGHT before 2026-09-26 (an explicit `classifyRecord` beside two functions that each folded
+    // for themselves), SIX after that day's two deletions, FOUR once `viewsOf`'s own fold stopped
+    // being redundant. Measured each time, traced call-by-call on a temporary instrument inside
+    // `classifyRecord` -- never inferred from the diff.
     const folded = settled - before;
-    assert.equal(folded, 6, `one door landing folded the chain ${folded} times, expected 6`);
+    assert.equal(folded, 4, `one door landing folded the chain ${folded} times, expected 4`);
   } finally {
     await host.stop();
   }
