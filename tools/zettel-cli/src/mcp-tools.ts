@@ -445,7 +445,7 @@ const withMetSeat = (tool: McpTool, keysRoot: string, meet: MeetSeats): McpTool 
 // When nothing is owed, `text` passes through completely untouched -- byte-identical to before
 // this wrapper existed, which is the deliberate silence spec §2 draws apart from ADR 021's (that
 // one governs silence ABOUT ACTS; this is the absence of a debt, where a notice would be noise).
-const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
+const withOwedNotice = (tool: McpTool, readOf: (dir: string) => { readonly doc: Doc }): McpTool => {
   if (!SEAT_BEARING_TOOLS.has(tool.name)) return tool;
   return {
     ...tool,
@@ -477,7 +477,7 @@ const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
       // failed check says so, in one fixed line, rather than passing `text` through as though the
       // check had cleanly found nothing owed.
       try {
-        const notice = owedNotice(openRecord(entry.dir, { keysRoot }).doc, seat, record);
+        const notice = owedNotice(readOf(entry.dir).doc, seat, record);
         return notice === null ? text : `${text}\n${notice}`;
       } catch {
         return `${text}\n⚠ owed-work notice unavailable`;
@@ -599,7 +599,7 @@ export const zettelTools = (
       const read = () => {
         const current = landedStateOf(dir);
         if (landed === current) return owed;
-        const { doc, cls } = openRecord(dir, { keysRoot: identity.keysRoot });
+        const { doc, cls } = readOf(dir);
         // `authorized` retains revoked keys to verify history; only current members may listen.
         if (cls.kind !== "unsigned" && (cls.kind !== "signed" || !membersOf(cls).includes(seat))) {
           throw new Error(`zettel_wait: ${seat} has no grant in this record; ask a member to grant this seat before listening`);
@@ -616,7 +616,7 @@ export const zettelTools = (
       if (args["since"] === undefined) {
         const name = notebookName(seat), entry = ctx.resolveDir(name);
         if (entry) {
-          const reading = openRecord(entry.dir, { keysRoot: identity.keysRoot });
+          const reading = readOf(entry.dir);
           if (reading.cls.kind === "signed" && membersOf(reading.cls).includes(seat)) {
             notebook = { record: name, text: renderBody(bodyReadings(reading.doc), { handles: true, authors: true }) };
           }
@@ -896,7 +896,7 @@ export const zettelTools = (
       // wording (find.ts), so that refusal has exactly one source of truth. Only a missing or
       // non-string query is caught here.
       if (typeof query !== "string") throw new Error("query is required: {\"query\": …}");
-      const doc = openRecord(dir, { keysRoot: identity?.keysRoot }).doc;
+      const doc = readOf(dir).doc;
       return renderFindText(findReadings(doc, query));
     },
   },
@@ -2045,7 +2045,7 @@ export const zettelTools = (
   // The stranger gate wraps OUTSIDE the notice: a refused stranger never reaches the tool, so
   // there is no receipt for a notice to follow.
   return tools.map((tool) => {
-    const noticed = withOwedNotice(tool, identity?.keysRoot);
+    const noticed = withOwedNotice(tool, readOf);
     return identity?.meet === undefined ? noticed : withMetSeat(noticed, identity.keysRoot, identity.meet);
   });
 };

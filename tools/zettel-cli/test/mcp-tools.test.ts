@@ -199,6 +199,30 @@ test("two MCP reads of an unchanged record fold the chain once in total", async 
   assert.equal(classifyCountForTests() - before, 1, "two reads folded the chain more than once");
 });
 
+// TASK 5b (2026-09-27, post-Task-4 review gap): `zettel_wait`'s poll was the documented cost --
+// it polls about once a second and, whenever `landedStateOf` moves, opened the record itself
+// (a full replay) rather than through the host's held `RecordReadings`. On an unchanged record,
+// two separate `zettel_wait` calls (`maxSeconds: 0` resolves each immediately, one poll tick
+// apiece via `check(true)`) must fold the chain only once between them -- the same shape as
+// `zettel_read`'s own fold test just above, proving the poll now reads through the SAME held
+// reading rather than opening the record itself on every call.
+test("two zettel_wait calls on an unchanged record fold the chain once in total", async (t) => {
+  const fx = signedSealedRecord();
+  const readings = createRecordReadings({ keysRoot: fx.keysRoot, stateRoot: tmpDirFor(t, "mcp-wait-wire") });
+  const waits = createWaiters();
+  const tools = zettelTools(null, { keysRoot: fx.keysRoot }, undefined, waits, readings);
+  const wait = toolNamed(tools, "zettel_wait");
+  const ctx: McpCtx = {
+    list: () => [{ name: "r", dir: fx.dir, custody: "file" }],
+    resolveDir: (name) => (name === "r" ? { name: "r", dir: fx.dir, custody: "file" } : null),
+  };
+
+  const before = classifyCountForTests();
+  await wait.call({ record: "r", seat: fx.second, maxSeconds: 0 }, ctx);
+  await wait.call({ record: "r", seat: fx.second, maxSeconds: 0 }, ctx);
+  assert.equal(classifyCountForTests() - before, 1, "two waits folded the chain more than once");
+});
+
 // ── Chunk B: the nine write tools ──────────────────────────────────────────────────────────
 
 /** Fixture setup, not a door: grow a body block through the kernel directly, same style as the
