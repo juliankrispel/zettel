@@ -38,7 +38,10 @@
   2. **Do not infer the culprit from position in the file list.** `serve-stop`, `serve-verb` and `server-address` were blamed because a timing-out chunk began with them. Run individually they **pass** — 11, 15 and 10 tests green. The chunk that still timed out after excluding them is what proved it. Bisect; do not reason from ordering.
 
   All 197 other files run. `sync-tracer` is unrelated to this slice — no task touches it — so state in the receipt that it was **not run here** rather than implying a clean sweep, and let Julian decide whether it wants its own row.
-- **Running the CLI suite in this sandbox needs `TMPDIR` pointed somewhere writable.** `scripts/with-fresh-tmpdir.mjs` exits **rc=1 with zero output** — silently — when its one `mkdtempSync` hits the machine temp (currently 2.2 GB, 40+ hours of leaked fixtures). Run suites as `TMPDIR=<scratch> TMP=<scratch> TEMP=<scratch> node ../../scripts/with-fresh-tmpdir.mjs node --import tsx --test test/*.test.ts`, and in **chunks of ~50 files** — the full 200-file glob dies silently in this environment even with TMPDIR set.
+- **Point `TMPDIR` somewhere writable when running the suite**, because the machine temp holds 2.2 GB of leaked fixtures and `mkdtempSync` gropes it for a free name:
+  `cd tools/zettel-cli; TMPDIR=<scratch> TMP=<scratch> TEMP=<scratch> node ../../scripts/with-fresh-tmpdir.mjs node --import tsx --test <files>`
+  This is a speed measure, not a correctness one — `with-fresh-tmpdir.mjs` is not the thing that hangs (see the bullet above).
+- **A fresh worktree has no `tools/newsprint/node_modules`, and `typecheck-all` then reports ~1,111 errors that are not yours.** They are all `Cannot find module 'preact'` and its JSX fallout, entirely under `tools/newsprint/web/**`, **zero in `tools/zettel-cli`**. Fix it by symlinking, never by running a `pnpm` verb in the worktree (any pnpm verb there fires a destructive dep check that deletes the worktree's `node_modules`): link `preact` and `lucide-preact` to the primary's store copies, and link `@zettel/*` to **this worktree's** `packages/`. Then `realpath` a couple of them to confirm they resolve inside the worktree — green from the primary's packages is not green.
 - **Version and changelog in the same commit as the change.** Derive the bump: read the live `tools/zettel-cli/package.json`, assert it matches the newest `CHANGELOG.md` heading, increment from there — never type a number read earlier. This slice **removes verbs a reader of the help text must unlearn**, so it is a **minor**, not a patch.
 - **Changelog copy guard.** Entries go in the native update dialog. Say what the person can do now or which annoyance is fixed, in the names they see in the app; one change per bullet; no implementation detail, no "seamless"/"robust".
 - **Nothing is deleted from any record.** Notebook records stay as ordinary records. This slice deletes code, never anyone's writing.
@@ -50,7 +53,7 @@
 ## File Structure
 
 **Gates that change behaviour (survive):**
-- `tools/zettel-cli/src/mcp-tools.ts` — the stranger gate `withMetSeat` (line ~420) loses its `runners.json` branch; `MeetSeats` and the `notebookName` import go.
+- `tools/zettel-cli/src/mcp-tools.ts` — the stranger gate `withMetSeat` (line ~420) loses its `runners.json` branch. **`MeetSeats` stays** (its presence is what switches the gate on at `:2052`, so it is load-bearing even though `configDir` is no longer read), and **the `notebookName` import at `:4` stays** — it is still used at `:619`, and removing it breaks the build. That import goes with Task 5. *(Both clauses corrected 2026-09-27: the original line said they went, contradicting Task 1's own Interfaces block, and Task 1's implementer caught it.)*
 - `tools/zettel-cli/src/identity-door.ts` — the grant door's unmet-grantee gate (lines 556-559) loses its `runners.json` escape hatch.
 - `tools/zettel-cli/src/invitations.ts` — the `hire` action (line ~102) becomes introduce-only.
 
@@ -70,7 +73,13 @@
 
 ---
 
-## Task 1: The met-predicate loses its runners.json branch
+## Task 1: The met-predicate loses its runners.json branch — ✅ DONE (`e8e2ebab`)
+
+**Landed 2026-09-27.** `withMetSeat` and the grant door both lost the `runners.json` branch; `MeetSeats`, both call sites, and both refusal strings are unchanged. The red-first requirement was met and reported honestly: *"runners.json no longer meets a seat that never introduced itself"* failed with `Missing expected rejection` before the edit — the hired-but-uintroduced seat's birth succeeded — and passed after. Its twin passed already, which is the observation that makes the narrowing safe. Verified independently by the reviewer: 162/163 pass on the eight affected files, `typecheck-all: clean`, worktree clean.
+
+**One test is KNOWINGLY RED and must not be "fixed" here:** `mention-hire.test.ts`'s *"@ hire creates a granted session and one briefing; first wait returns it without a runner"*. The contradiction is structural and was verified at the reviewer's insistence rather than taken on trust. The test's own setup grants `runner/claude` through the **served** grant route — which does pass `meet` — so without an introduction it now gets a 403 naming `zettel_introduce`. Introduce it instead and `mention-hire.ts:45` throws *"runner/claude already exists"*, because the native-adoption arm is defined at `:44` as `runnerReady && introductionOf(seat) === null` — it requires the seat to hold **no** key, while the served grant door now requires one. Task 2 dissolves this by making hire *be* the introduction; Task 5 deletes the file. **Consequence for Task 6:** the `@` menu's native-hire path is broken on this branch until Task 2 lands.
+
+
 
 The crux of the slice, and the one place a wrong move silently locks agents out. **Read this before touching code:** a seat is "met" when the keystore holds its key **or** when `runners.json` hires it (`mcp-tools.ts:417-419`). The key is minted by `zettel_introduce`, which is **excluded** from the stranger gate (`EXCLUDED_SEAT_TOOLS`, `mcp-tools.ts:383`) — so a stranger can always introduce itself, and introduction is a complete path to "met" without `runners.json`. That is why removing this branch does not lock out brought agents. Verify that claim yourself with the Step 1 test before deleting anything.
 
@@ -106,7 +115,9 @@ test("runners.json no longer meets a seat that never introduced itself", async (
 });
 ```
 
-Use the file's existing fixture helpers rather than inventing `freshHome`/`writeRunners`/`introduceSeat`; read the top of `mcp-tools.test.ts` and reuse whatever it already calls its harness. If no `writeRunners` helper exists, write the file directly with `writeFileSync(join(configDir, "runners.json"), JSON.stringify({ runners: [...] }))` in the shape `runners-config.ts` parses — check that shape by reading `readRunnersChecked` before writing the test, not after it fails.
+**Put these in `test/introduce-seat.test.ts`, not `mcp-tools.test.ts`.** *(Corrected 2026-09-27.)* The gate only fires when a host passes `meet`, and `mcp-tools.test.ts` never does — every fixture there calls `zettelTools(custody, { keysRoot })` with the gate off, so both tests would have been vacuous. `introduce-seat.test.ts` is the stranger gate's own test file and its `host()` helper already builds a configDir, a `meet`, and a `runners.json`; reuse it.
+
+**`runners.json` is a top-level JSON ARRAY**, not `{ runners: [...] }` — `readRunnersChecked` refuses anything else with *"runners.json must be a JSON array"* (`runners-config.ts:118`). Entries also need `timeoutMs` and `machine: { repos, egress }`, and `argv[0]` must be an absolute non-shell path (`parseEntry`, `:65-95`). The fixtures in `introduce-seat.test.ts` and `grant-and-mention.test.ts` already have the right shape; copy one rather than composing a new one.
 
 - [ ] **Step 2: Run them and confirm the SECOND one fails for the right reason**
 
