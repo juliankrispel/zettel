@@ -266,6 +266,13 @@ above):
 | meki | 385 | 289 | 97 | 20.6% |
 | Rafyo board | 59 | 51 | 8 | 11.4% |
 
+(Every figure in this section is displayed to whole milliseconds or three significant digits, but
+computed from the unrounded measurements — so a displayed subtraction or ratio can be off by ~1 in
+the last digit from what the rounded, displayed inputs alone would give, e.g. meki's extra above
+reads as 385−289=96 at the displayed precision but is 97 from the underlying values; Rafyo board's
+0.761 fold share similarly does not fall exactly out of the displayed 51/68. Not a slip in either
+case — the displayed inputs are rounded, the outputs are not re-derived from them.)
+
 That extra is `grow`'s own bookkeeping the simple model never counted: `readDir` re-reading and
 re-parsing every transaction file on disk (not just the new one), plus `appendOnly`'s membership
 check, which builds a `Set` over every transaction the held reading already has
@@ -292,13 +299,18 @@ extra cost, correlated with but not proven caused by meki's differing regime, an
 after accounting for it is not run down further here.**
 
 **What this means for the motivating case.** The motivating case for `grow` is a person typing:
-each keystroke that lands as its own transaction takes the grow path. The record in this sample
-that is largest and has landed the most transactions (Guru Board, 2955) shows the *largest*
-relative improvement (32%); the smallest (Rafyo board, 316) shows the *smallest* (13%). So the
-answer is the opposite of "benefits least where a person types most": in this data, the busier and
-larger a record gets, the *more* `grow` helps relative to the rebuild it replaces — even though
-none of the four records reach the 41% figure quoted for Guru Board specifically, and the shortfall
-itself is only partly explained (fold share, plus `grow`'s own measured-but-not-fully-traced O(size)
+each keystroke that lands as its own transaction takes the grow path. **Record size is a loose
+proxy here and does not order all four records correctly**: Colophon Roadmap (2145 txns) gets 14%
+while meki (1655 txns — fewer) gets 18%, so "bigger record → bigger win" inverts in the middle two.
+The real driver, per the table above, is fold-cost *share* of an open, not transaction count on its
+own — under that framing the ranking is monotonic across all four (Guru Board > meki > Colophon
+Roadmap > Rafyo board, matching measured speedup exactly). What does hold, at the two extremes
+this sample brackets: the largest, busiest record here (Guru Board, 2955 txns) shows the *largest*
+relative improvement (32%), and the smallest (Rafyo board, 316) shows the *smallest* (13%) — the
+opposite of "benefits least where a person types most," and a genuine correction to that framing.
+It is a real finding at the extremes this sample happens to cover, not a monotonic law in record
+size — none of the four reach the 41% figure quoted for Guru Board specifically, and the shortfall
+is only partly explained (fold share, plus `grow`'s own measured-but-not-fully-traced O(size)
 overhead).
 
 ### Case 3 — a re-read after a grant, the rebuild path (n=5, median [min–max] ms)
