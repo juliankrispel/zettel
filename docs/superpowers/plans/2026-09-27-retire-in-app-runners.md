@@ -186,7 +186,18 @@ as the remedy."
 
 ---
 
-## Task 2: The `hire` action becomes introducing — ✅ DONE
+## Task 2: The `hire` action becomes introducing — ✅ DONE (`5dd98cc5`)
+
+**Landed 2026-09-27.** Hiring now introduces the seat (minting its key, which since Task 1 is the whole of being met) and grants it, storing no command: `runnerReady`, `nativeHire`, the `readRunnersChecked` call and the *"Hire this runner through the Colophon app first"* refusal are gone, `introduceSeat` moved ahead of the grants, and `opts` lost `configDir`. **Task 1's red test is green.** Verified independently by the reviewer: 203/203 across eleven affected files, `typecheck-all: clean`.
+
+**Step 1's answer — the wire action keeps its name.** The `@` menu posts `/.well-known/zettel/invitations/hire` twice per hire (`hire.ts:96`, `check:true` then `check:false`), so `"hire"` stays in `invitations.ts`'s union and in the butler's route allow-list (`serve.ts:164`, `:1020`). The other greps are not the wire action: `staff-verb.ts:297` (`zettel staff hire`) and `apps/desktop/src/main.rs:495` are Task 4's.
+
+**Two consequences this task deliberately left for later, both verified by the reviewer rather than taken on trust:**
+
+1. **`runnerReady` is gone from the HTTP response, and `hire.ts:106` reads it.** With it undefined, `ready.runnerReady !== true` always holds, so a `claude`-holder hire always invokes the native `request_mention_hire` even when the runner was already configured. **This is not a crash and cannot reach a browser:** the `claude` choice only exists when `invoke` is set (`hire.ts:37`, `dataset.host === "desktop"` plus a Tauri bridge) *and* the snapshot reports a hireable claude runner (`:43`). So the interim cost is one redundant native dialog, desktop only, on a path Task 3 deletes when it removes `detectRunners`. **Task 6 owns removing `hire.ts:106`'s branch.**
+2. **The "already exists" guard got WIDER, not just shorter.** It was `hasKeyFor && !seeded && !nativeHire && !(existing && introductionOf === null)`; it is now `hasKeyFor && !seeded`. The dropped second hatch admitted a seat that holds a key but has no introduction — which includes **legacy pre-gate seats**, not only native hires. Such a seat with an existing notebook used to be hireable and now refuses with *"already exists. Choose its full seat in the @ menu."* Judged correct on review: the seat does exist, and the refusal names the alternative. Recorded because it is a behaviour change the plan did not ask for.
+
+ — ✅ DONE
 
 **Step 1's answer (2026-09-27): the browser calls `hire`, so the action name STAYS.** The grep found
 three real callers of the wire action and two false positives:
@@ -271,6 +282,20 @@ node scripts/typecheck-all.mjs
 git add tools/zettel-cli/src/invitations.ts tools/zettel-cli/test/invitations.test.ts
 git commit -m "feat(cli): hiring is introducing -- the seat and the grant, and no command"
 ```
+
+---
+
+## A SECOND gap: the desktop app calls a verb Task 4 deletes — and the audit says do not touch the desktop
+
+Found reviewing Task 2. `apps/desktop/src/main.rs` carries three symbols tied to in-app hiring:
+
+- `:495` — `let mut args: Vec<&str> = vec!["staff", "hire", "--runner", runner];` — the native hire **shells out to `zettel staff hire`**, which Task 4 retires.
+- `:513` — `async fn request_mention_hire(...)`, the Tauri command the `@` menu invokes at `hire.ts:107`.
+- `:1039` — both registered in `invoke_handler` beside `request_hire`.
+
+**Row 180 does not mention `apps/desktop` at all, and the audit's "What not to touch" section names the desktop app explicitly.** Those cannot both hold: deleting the `staff` verb leaves the desktop shelling out to a verb that no longer exists, and it will fail at runtime rather than at build time, because it is a string in a `Vec<&str>` — nothing typechecks it. **This is Julian's call, not an operator's**, and it is a genuine gap rather than an oversight in the plan. Two shapes it could take: retire the three Rust symbols with Task 4 (which contradicts the audit), or leave them and accept a dead native path until a desktop row picks it up (which ships a button that errors). Recommend the first, in Task 4, with the audit amended — a retired verb behind a live button is the worse of the two.
+
+Until it is decided, **Task 4 must not be considered complete**: retiring `staff` without answering this leaves `main.rs:495` calling a deleted verb.
 
 ---
 
@@ -450,7 +475,7 @@ So deleting the staff reader outright would leave the `@` menu — row 180's *re
 - Modify: `tools/newsprint/web/.shell/zoom/main.ts` — the import at `:32`, `staffHost` at `:51`, `staff`/`hideStaff` at `:67-71`, the level branch at `:278-279` and `:410-426`, and `hideStaff()` at `:403`, `:429`, `:606`, `:629`, `:674`
 - Modify: `tools/newsprint/web/.shell/zoom/levels.ts` — `StaffLevel` at `:18-19`, the union at `:21`, `hashFor` at `:42`, `levelFromHash` at `:54` and `:63`
 - Modify: `tools/newsprint/web/.shell/zoom/mount.ts:487-491`, `:138`, `:144`, `:572`; `topbar.ts:36`, `:172`, `:199`, `:207`, `:276`, `:281`, `:289-290`, `:309`, `:348`; `find-sources.ts:48`; `find-rank.ts:19`, `:81`; `find.ts:38`, `:55`, `:77`; `sidebar.ts:154-156`, `:167`; `people.ts:115`, `:186`
-- Modify: `tools/newsprint/web/.shell/zoom/conversation/hire.ts` (reads the endpoint at `:38`)
+- Modify: `tools/newsprint/web/.shell/zoom/conversation/hire.ts` — reads the endpoint at `:38`; the `claude` choice at `:43` (gated on `snapshot.hiring.runners`, which Task 3 removes, so the choice disappears); and **`:106`'s `ready.runnerReady !== true` branch plus the `request_mention_hire` invoke at `:107`, which Task 2 left dangling** — see Task 2's consequence 1
 - Modify tests, do not delete: `.shell/margin.test.ts` (33 hits), `css-contract.test.ts:23-26,606,618,622,624`, `zoom/topbar.test.ts` (15 hits), `zoom/levels.test.ts:60,61,69,70,74,396`, `zoom/find.test.ts:9,146-158`, `zoom/find-rank.test.ts`, `zoom/people.test.ts:65,93`, `zoom/sidebar.test.ts:77,132,134,141`, `zoom/motion.test.ts:1003`, `.shell/shelf.test.ts:110`, `zoom/conversation/{view,mount}.test.ts`, `e2e/shell-mention-menu.e2e.ts`, `e2e/shell-zoom-page.e2e.ts:2358-2365`
 
 **Interfaces:**
