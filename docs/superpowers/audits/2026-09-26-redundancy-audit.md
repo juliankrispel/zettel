@@ -194,3 +194,33 @@ itself, on `playground.html`), `packages/collaboration`, `packages/model`, the r
 
 Against 128,000 source and 165,000 test lines in the tree, that is about a sixth of the code and a
 fifth of the tests, none of it on the path a person or an agent uses today.
+
+## Amendment, 2026-09-27 — two corrections to §G, and a stale ordering
+
+Verified against `f21b9ab7` while picking up the first slice. The findings above hold; the **order**
+and **§G's framing** do not.
+
+**The order is stale.** §C was filed at position 6 as "a decision, not a deletion" — and was decided
+the same day by board row 180 (BYO agents; no in-app runners, staff or notebooks), which names every
+file. §A's gate was never row 112 (landed 2026-09-11) but the flip *sentence*, ruled by Julian
+2026-09-27 as board row 181. Measured working order today: **C → A → G → D → E₁ → F → E₂/H.** C is
+first because it is the only item both decided and collision-free: of 28 unmerged branches, **zero**
+touch any of §C's paths, while §A collides with four (`cc/butler-legibility`,
+`cc/staff-record-aggregates`, `codex/ponytail-audit-cleanup`, `reply-block-types`).
+
+**§G is smaller than it reads.** Six of its thirteen targets cost nothing to remove and reduce the
+repository by nothing, because they are not in it: `_to_delete/` (30 files), `vitest.config.d.ts`,
+`vitest.config.js`, `packages/island-gloss`, `tools/homepage` (2 files) are **untracked**, and `runs/`
+is **empty**. That is an `rm`, not a commit. Tracked and genuinely a sweep: `prototypes/` (7),
+`evals/` (4), `e2e-triage-report.md`, `SUGGEST-REPORT.md`. `HANDOVER.md` is **not** a sweep item —
+`CLAUDE.md` opens by pointing at it for architecture, so moving or deleting it is Julian's edit.
+
+**`text-diff` and `test-islands` are not §G items at all.** §G calls itself "one sweep, one commit,
+nothing to judge," but folding these two into `projection` changes the dependency graph of three
+packages **this audit's own "What not to touch" section names**. Importers counted in-tree:
+`text-diff` is imported by `packages/collaboration` (`client-core.ts`), `packages/marginalia`
+(`rewrite.ts`, `proposals.ts`), `packages/view-dom` (`invert.ts`), `tools/newsprint`
+(`changes.ts`, `suggestion-diff.ts`) and `tools/zettel-cli` (`mcp-edits.ts`, `structured-writes.ts`);
+`test-islands` is imported across ~12 `view-dom` test files plus `packages/model`,
+`packages/island-figure` and `packages/markdown`. Either fold is a refactor with a review and its own
+row, not an afternoon's tidying. Filed here so the sweep does not smuggle one in.
