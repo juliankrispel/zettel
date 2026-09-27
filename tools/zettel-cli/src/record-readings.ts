@@ -16,14 +16,21 @@ import type { Warn } from "./epoch-keys.ts";
  * silently stop reporting which files are "sealed to others" on the regime every real signed
  * record uses). `openRecord` already computes it on every open, so holding it here is free.
  *
- * CAVEAT (2026-09-26 fix round 1): `sealedAbsent` is READER-DEPENDENT — it names files sealed to
- * whichever keys THIS keystore holds, not a property of the record's bytes alone — while `of`'s
- * documented invalidant, below, is `landedStateOf`'s count alone. A keystore that gains a key for
- * an already-absorbed epoch, at a CONSTANT landed count, would serve a stale `sealedAbsent` from
- * the held `Reading` until the next append moves the count. This is a caveat, not a known defect:
- * in practice a usable key arrives as a wrap TRANSACTION, which is itself a landed file and so
- * moves the count and forces a rebuild. But Task 4 is what widened this cache's invalidant to
- * cover `sealedAbsent`, and that widening was not written down anywhere until now.
+ * CAVEAT (2026-09-26, rewritten in fix round 2 — the round-1 text asserted a mitigation that had
+ * stopped being true): `sealedAbsent` is READER-DEPENDENT. It names files sealed to whichever keys
+ * THIS keystore holds, not a property of the record's bytes alone, while `of`'s documented
+ * invalidant below is `landedStateOf`'s count alone. A keystore that gains a key for an
+ * already-absorbed epoch **at a constant landed count** — a key copied in beside the process, say
+ * — serves a stale `sealedAbsent`, and a stale document with it, until something moves the count.
+ *
+ * What the round-1 text got wrong: it said a usable key "arrives as a wrap TRANSACTION, which is
+ * itself a landed file and so moves the count and forces a rebuild". The first half is still the
+ * ordinary case; the second half stopped holding the moment Task 5 made a moved count route to
+ * `grow` instead of `rebuild` — and `grow` applies only the tail, so it would never go back for
+ * the file the wrap just unlocked. `grow`'s own first guard is what makes the sentence true
+ * again: a reading holding ANY absence refuses to grow, so a wrap transaction does force a full
+ * rebuild. The caveat that remains is the constant-count one above, which no count-based
+ * invalidant can see.
  */
 export interface Reading {
   readonly landed: number;
@@ -87,7 +94,15 @@ const DEFAULT_BUDGET = 200_000;
  * and treats every other file as eligible, so a file that did not exist when that fold ran was
  * applied with neither its signature nor its key's authorization ever checked — where a full
  * replay would have withheld it. `grow` now folds the fresh log before applying the tail, so the
- * quarantine list always covers the files being applied and correctness is exact by construction.
+ * quarantine list always covers the files being applied.
+ *
+ * **That closes the QUARANTINE axis, and only that axis** (fix round 2, correcting round 1's
+ * "exact by construction", which claimed more than re-folding can deliver). The tail is
+ * validated; the HELD DOCUMENT is not re-derived. Whether a file was applied depends on two
+ * things, not one — whether the fold vouches for it, and whether this reader could OPEN it — and
+ * a later transaction can change the second verdict just as it can the first. That second axis is
+ * `grow`'s own first guard, not this function's.
+ *
  * The alternative — verifying the tail here — was rejected deliberately: it means re-implementing
  * signature checking, key authorization, revocation frontiers, the filename/envelope rule and the
  * tv dialect rule beside the fold that already does all five.
@@ -202,10 +217,35 @@ export const createRecordReadings = (opts: {
    *     A keystroke costs `readDir` + fold + apply-one instead of `readDir` + fold + apply-all,
    *     and it composes with the snapshot rather than competing with it.
    *
+   * AND THAT SECOND HALF IS THE WHOLE RISK. Not re-applying means the held document's verdict on
+   * every absorbed file is frozen at the moment it was read — so this function may only run when
+   * nothing about those verdicts can still change. The re-fold covers one way they change (the
+   * chain's), the first guard below covers the other (this reader's own reach), and anything else
+   * that turns out to move them belongs beside them, in that order: refuse first, optimise after.
+   *
    * Recovering the zero-fold property would mean verifying the tail here instead of folding, which
    * is a security-sensitive re-implementation of §3a and is Julian's call, not this function's.
    */
   const grow = (dir: string, landed: number, hit: Reading): Reading | null => {
+    // A READING WITH UNRESOLVED CONTENT MAY NOT BE GROWN — the same rule `snapshotRefusal`
+    // (`snapshot.ts`) already enforces on the on-disk cache, for the same reason, in its own
+    // words: "absorbing a transaction whose content was never applied records its IDENTITY while
+    // dropping its EFFECT". Until this line the in-memory reading did what the on-disk one
+    // forbids, and the two caches disagreed.
+    //
+    // The mechanism, because the guards above cannot see it. A chain-valid `tv:2` file this
+    // reader cannot open contributes NOTHING to the document (`doc-dir.ts`'s `replay` skips it and
+    // records an absence). §4.5's rewrap heal then makes that epoch openable — and a heal carries
+    // no `grant` and no `revoke` (`identity-door.ts` builds `wraps` beside a `mint`, and
+    // `epochsOf` ingests `env.wraps` from any chain-valid tv:2 file), so it sails past guard 3 and,
+    // arriving late, past guard 2. A full replay would apply the healed file; `grow` only ever
+    // applies the tail, so it would serve a document missing what the heal unlocked, keep
+    // reporting that file as sealed-to-others, and never self-heal — every later append growing
+    // again from the same deficient document.
+    //
+    // Cheap where it matters: a record this host can read in full has no absences, so this costs
+    // one length check and the grow path is unaffected.
+    if (hit.sealedAbsent.length > 0) return null;
     const { txns } = readDir(dir);
     const fresh = appendOnly(hit, txns);
     if (fresh === null) return null;
@@ -223,10 +263,15 @@ export const createRecordReadings = (opts: {
       cls,
       doc: applied.doc,
       // MERGED, NEVER REPLACED. `applyOnto` reports absences for the TAIL only, so a grown
-      // reading's absences are the held reading's plus the tail's. Assigning `applied.sealedAbsent`
-      // alone would silently drop every absence already absorbed — and `mcp-tools.ts` reports this
-      // list to callers as "sealed to others", so the loss would show up as a record quietly
-      // claiming to be fully readable.
+      // reading's absences are the held reading's plus the tail's; `mcp-tools.ts` reports this
+      // list to callers as "sealed to others", and dropping half of it would read as a record
+      // quietly claiming to be fully readable.
+      //
+      // BELT, NOT BRACES, since fix round 2: the guard at the top of this function means
+      // `hit.sealedAbsent` is empty whenever control reaches here, so the concatenation cannot
+      // currently contribute anything. It stays because the alternative is a line that is correct
+      // only as long as a guard fifteen lines away is — and if that guard is ever narrowed, this
+      // is the line that would have to change with it.
       sealedAbsent: [...hit.sealedAbsent, ...applied.sealedAbsent],
     };
     held.delete(dir);

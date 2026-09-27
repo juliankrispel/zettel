@@ -5,7 +5,7 @@ import { materialize } from "@zettel/model";
 import { dirname, join } from "node:path";
 import {
   Client, classifyCountForTests, classifyRecord, mintEpochKey, sameDocument, sealContent,
-  sealedHalfOf, signSealedTxnFile, txnFromJson, type SealedAbsence, type TxnFile,
+  sealedHalfOf, signSealedTxnFile, txnFromJson, wrapEpochKey, type SealedAbsence, type TxnFile,
 } from "@zettel/collaboration";
 import { keyFor } from "../src/keystore.ts";
 import { createRecordReadings } from "../src/record-readings.ts";
@@ -262,21 +262,23 @@ test("a chain-invalid file in the tail is withheld, not applied because an older
  * `read-record.test.ts`'s "a file sealed to others is a named absence".
  */
 const orphanSealed = (
-  fx: Fixture, spec: { readonly range: string; readonly seq: number; readonly text: string },
-): SealedAbsence => {
+  fx: Fixture,
+  spec: { readonly range: string; readonly seq: number; readonly text: string; readonly epochKey?: Buffer },
+): SealedAbsence & { readonly epochKey: Buffer; readonly salt: string } => {
   const cls = classifyRecord(readDir(fx.dir).txns);
   if (cls.kind !== "signed" || cls.salt === null) throw new Error("orphanSealed needs a salted signed record");
   const key = keyFor(fx.seat, fx.keysRoot);
   const env = txnFromJson(mintHeld(fx, spec.text, fx.seat).json);
   const name = `${fx.seat}.${spec.range}.json`;
   const epoch = `${fx.seat}.99999.json`; // named by no `mint`; no wrap exists for it, for anyone
+  const epochKey = spec.epochKey ?? mintEpochKey();
   const file = signSealedTxnFile(
     {
       name,
       sealed: {
         epoch,
         enc: sealContent({
-          epochKey: mintEpochKey(), recordSalt: cls.salt, epochName: epoch, fileName: name,
+          epochKey, recordSalt: cls.salt, epochName: epoch, fileName: name,
           plaintext: sealedHalfOf({ meta: env.meta, ops: env.ops }),
         }),
       },
@@ -285,29 +287,105 @@ const orphanSealed = (
     key.privateKeyPem,
   );
   writeFileSync(join(fx.dir, "txns", name), file.json, "utf8");
-  return { name, epoch };
+  return { name, epoch, epochKey, salt: cls.salt };
 };
 
-test("a grown reading's sealedAbsent is the held one's PLUS the tail's, never the tail's alone", (t) => {
-  // `applyOnto` reports absences for the TAIL only. Assigning them would drop every absence the
-  // held reading already carried, and `mcp-tools.ts` reports this list to callers as "sealed to
-  // others" -- so the loss reads as a record quietly claiming to be fully readable.
+/**
+ * §4.5's REWRAP HEAL, as a file: a chain-valid `tv:2` transaction carrying a `wraps` entry that
+ * hands `epochKey` to a seat this keystore holds. From the next read on, everything sealed under
+ * that epoch opens — including transactions absorbed LONG AGO as absences.
+ *
+ * It carries no `grant` and no `revoke`, because a heal does not need either
+ * (`identity-door.ts:146-162` builds `wraps` beside a `mint`, and `epochsOf` ingests `env.wraps`
+ * from ANY chain-valid tv:2 file, `epochs.ts:72-82`). That is exactly why `appendOnly`'s guards
+ * cannot see it coming, and why the guard this fixture exists to prove is about the HELD
+ * reading's absences rather than about the tail's contents.
+ */
+const rewrapHeal = (
+  fx: Fixture,
+  orphan: { readonly epoch: string; readonly epochKey: Buffer; readonly salt: string },
+  spec: { readonly range: string; readonly seq: number; readonly text: string },
+): string => {
+  const key = keyFor(fx.seat, fx.keysRoot);
+  const env = txnFromJson(mintHeld(fx, spec.text, fx.seat).json);
+  const name = `${fx.seat}.${spec.range}.json`;
+  const file = signSealedTxnFile(
+    {
+      name,
+      sealed: {
+        epoch: orphan.epoch,
+        enc: sealContent({
+          epochKey: orphan.epochKey, recordSalt: orphan.salt, epochName: orphan.epoch, fileName: name,
+          plaintext: sealedHalfOf({ meta: env.meta, ops: env.ops }),
+        }),
+      },
+    },
+    {
+      agent: fx.seat, range: spec.range, seq: spec.seq, key: key.publicKey,
+      wraps: [wrapEpochKey({
+        epochKey: orphan.epochKey, recordSalt: orphan.salt, epochName: orphan.epoch,
+        granterSeat: fx.seat, granteeSeat: fx.seat, granteeBox: key.box.publicKey,
+      })],
+    },
+    key.privateKeyPem,
+  );
+  writeFileSync(join(fx.dir, "txns", name), file.json, "utf8");
+  return name;
+};
+
+test("a tail's own unreadable transaction is reported on the grown reading", (t) => {
+  // `applyOnto` reports absences for the TAIL only, and the grow path concatenates them onto the
+  // held reading's. `mcp-tools.ts` reports this list to callers as "sealed to others", so a
+  // reading that lost it would quietly claim to be fully readable.
   const fx = signedSealedRecord();
   const readings = createRecordReadings({ keysRoot: fx.keysRoot, stateRoot: tmpDirFor(t, "absent") });
 
-  const before = orphanSealed(fx, { range: "500-500", seq: 500, text: "absent at the first read" });
   const held = readings.of(fx.dir);
-  assert.deepEqual(held.sealedAbsent, [before], "the fixture did not produce a held absence");
+  assert.deepEqual(held.sealedAbsent, [], "the held reading must start fully readable, or it cannot grow at all");
 
   const inTail = orphanSealed(fx, { range: "501-501", seq: 501, text: "absent in the tail" });
   const grown = readings.of(fx.dir);
 
-  assert.equal(readings.stats().tails, 1, "this went through a rebuild, so the merge is untested");
-  assert.deepEqual(grown.sealedAbsent, [before, inTail], "the tail's absences replaced the held one's");
-  // AND AGAINST THE ORACLE: a full replay of the same log reports the same list.
+  assert.equal(readings.stats().tails, 1, "this went through a rebuild, so the tail's absences are untested");
+  assert.deepEqual(grown.sealedAbsent, [{ name: inTail.name, epoch: inTail.epoch }]);
+  // AND AGAINST THE ORACLE: a full replay of the same log reports the same list and document.
   const fresh = reading(fx);
-  assert.deepEqual(
-    [...replayRecord(fresh.baseJson, fresh.txns, fx.dir, fresh.opts).sealedAbsent],
-    [...grown.sealedAbsent],
-  );
+  const oracle = replayRecord(fresh.baseJson, fresh.txns, fx.dir, fresh.opts);
+  assert.deepEqual([...oracle.sealedAbsent], [...grown.sealedAbsent]);
+  assert.equal(sameDocument(grown.doc, oracle.doc), null);
+});
+
+test("a reading that could not read part of the record refuses to grow, so a heal is never missed", (t) => {
+  // THE SECOND VERIFICATION BYPASS OF THE SAME CLASS (2026-09-26 fix round 2).
+  //
+  // Re-folding fixed the QUARANTINE axis: the tail is classified before it is applied. It cannot
+  // fix the other axis. A chain-valid `tv:2` file this reader could not open contributes NOTHING
+  // to the document (`doc-dir.ts`'s `replay` skips it and records an absence) — and a later
+  // rewrap heal makes it readable, at which point a full replay applies it and `grow`, which only
+  // ever applies the tail, does not. The reading then serves a document missing a paragraph the
+  // log contains, keeps reporting the file as "sealed to others", and NEVER self-heals: every
+  // later append grows again.
+  //
+  // This is the rule `snapshot.ts:79-97` already enforces on disk — "absorbing a transaction whose
+  // content was never applied records its IDENTITY while dropping its EFFECT… refused here". The
+  // in-memory reading was doing what the on-disk one forbids.
+  const fx = signedSealedRecord();
+  const readings = createRecordReadings({ keysRoot: fx.keysRoot, stateRoot: tmpDirFor(t, "heal") });
+
+  const orphan = orphanSealed(fx, { range: "500-500", seq: 500, text: "Sealed to others, until the heal." });
+  const held = readings.of(fx.dir);
+  assert.deepEqual(held.sealedAbsent, [{ name: orphan.name, epoch: orphan.epoch }], "the fixture produced no absence");
+  assert.equal(/Sealed to others, until the heal\./.test(materialize(held.doc)), false, "the orphan was readable all along");
+
+  rewrapHeal(fx, orphan, { range: "501-501", seq: 501, text: "The heal itself." });
+  const after = readings.of(fx.dir);
+
+  // THE DOCUMENT IS THE PROPERTY. `tails` merely says which path ran; this says the answer is
+  // right, and it is what fails when the guard is removed.
+  const fresh = reading(fx);
+  const oracle = replayRecord(fresh.baseJson, fresh.txns, fx.dir, fresh.opts);
+  assert.match(materialize(oracle.doc), /Sealed to others, until the heal\./, "the heal did not actually heal");
+  assert.equal(sameDocument(after.doc, oracle.doc), null, "the reading grew past a transaction it had never applied");
+  assert.deepEqual([...after.sealedAbsent], [...oracle.sealedAbsent], "the healed file is still reported sealed to others");
+  assert.equal(readings.stats().tails, 0, "a reading holding an absence must rebuild, never grow");
 });

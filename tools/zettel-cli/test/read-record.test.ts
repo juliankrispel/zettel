@@ -262,12 +262,21 @@ const countOf = (code: string, needle: RegExp): number => code.match(needle)?.le
 // differs only in already holding the document — so it is gated by the same list. A gate that
 // named only `applyFrom` would be a gate the cheaper sibling walks straight past.
 //
-// `record-readings.ts` joined the list in Task 5, and the vouching is worth stating because its
-// `cls` is the one case the list was written for: it does NOT compute the classification for the
-// tail it applies, it CARRIES the one a full `openRecord` computed over a shorter log. That is
-// sound only because `appendOnly` refuses to grow a reading over any transaction that carries a
-// grant or a revoke, or that sorts at or below the held high key — the two ways a later log can
-// classify differently from an earlier one. Read that function's note before widening it.
+// `record-readings.ts` joined the list in Task 5. What it vouches for changed in fix round 1, so
+// the argument is restated here rather than left as the retired one: it computes `classifyRecord`
+// over the log AS IT STANDS and passes that, so the classification does describe the set being
+// applied. An earlier version carried the previous fold instead, and that was a verification
+// bypass — `loadOnto` excludes only the names the fold quarantined, so a file the fold never saw
+// was applied unchecked.
+//
+// A CALLER OF `applyOnto` VOUCHES FOR TWO THINGS, NOT ONE, and the second is the one a widener
+// will miss. `applyOnto` applies a tail onto a document somebody else produced, so beyond "this
+// `cls` describes these transactions" the caller must also promise that **every file already in
+// that document is still applied under the new log** — the fold's verdict is one way that can
+// change, and whether this reader can OPEN a sealed file is the other (a §4.5 rewrap heal carries
+// no grant and no revoke, so nothing about the tail announces it). `record-readings.ts` answers
+// the first by re-folding and the second by refusing to grow a reading that holds any
+// `sealedAbsent`. Read `grow`'s own note before widening this list.
 const APPLY_FROM_CALLERS = new Set(["read-record.ts", "open-record.ts", "record-readings.ts"]);
 
 test("applyFrom/applyOnto are called only where the caller can vouch for the classification", () => {
