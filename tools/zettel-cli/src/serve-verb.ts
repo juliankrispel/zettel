@@ -2,7 +2,7 @@ import { syncAssets } from "./sync-assets.ts";
 
 import { createWaiters } from "./mcp-wait.ts";
 import { invitationDoor } from "./invitations.ts";
-import { membersOf, viewsOf } from "./epoch-keys.ts";
+import { membersOf, viewsFrom, viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -664,12 +664,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     let views;
     try {
       reading = readings.of(dir);
-      // STILL A SURVIVING DUPLICATE FOLD (named, not collapsed, 2026-09-26 fix round 1): `viewsOf`
-      // (epoch-keys.ts) does its own `readDir` + `classifyRecord` over the SAME `txns` the line
-      // above just classified via `readings.of`. Collapsing it needs a signature change to
-      // `viewsOf` itself -- it has callers beyond this one and `readView` below, and Task 5's
-      // incremental-fold work is still ahead -- so it is named here rather than fixed.
-      views = viewsOf(dir, keysRoot);
+      // ONE READING, BOTH ANSWERS. `viewsFrom` takes the bytes and the classification this line
+      // just produced, where `viewsOf(dir, …)` would read the directory and fold the chain a
+      // second time. That also closes a torn read: two separate `readDir`s can disagree if a file
+      // lands between them, and this pair cannot.
+      views = viewsFrom(reading.baseJson, reading.txns, reading.cls, keysRoot);
       if (views === null) throw new Error(noKeyToReadSentence(dir));
     } catch (err) {
       log(`dispatch: ${dir}: ${err instanceof Error ? err.message : String(err)}`);
@@ -950,17 +949,21 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // reads it back rather than re-classifying -- decision 4's fold-sharing without decision 4's
   // doc-opening cost.
   const metadata = new Map<string, {
-    landed: number; txns: ReturnType<typeof readDir>["txns"]; cls: ReturnType<typeof classifyRecord>;
+    landed: number; baseJson: string; txns: ReturnType<typeof readDir>["txns"];
+    cls: ReturnType<typeof classifyRecord>;
     signed: boolean; birthSalt: string | null; recordId: string | null; regime: "sealed" | "clear" | null;
   }>();
   const metadataOf = (dir: string) => {
     const landed = landedStateOf(dir);
     const hit = metadata.get(dir);
     if (hit?.landed === landed) return hit;
-    const { txns } = readDir(dir);
+    // `baseJson` is kept for the same reason `cls` is: this `readDir` already produced it, and
+    // `readView` needs it to build a view without asking the disk a second time. Keeping a string
+    // the read already returned is free; discarding it and re-reading is 43ms on a large record.
+    const { baseJson, txns } = readDir(dir);
     const cls = classifyRecord(txns);
     const reading = {
-      landed, txns, cls,
+      landed, baseJson, txns, cls,
       birthSalt: cls.kind === "signed" ? cls.salt : null, signed: cls.kind !== "unsigned",
       recordId: recordIdOf(txns), regime: cls.kind === "signed" ? cls.regime : null,
     };
@@ -1049,12 +1052,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     signedOf: (dir: string) => metadataOf(dir).signed,
     regimeOf: (dir) => metadataOf(dir).regime,
     readView: (dir) => {
-      // STILL A SURVIVING DUPLICATE FOLD (named, not collapsed, 2026-09-26 fix round 1): `viewsOf`
-      // (epoch-keys.ts) does its own `readDir` + `classifyRecord`, and `metadataOf` a few lines
-      // below classifies the SAME `txns` again for `cls`. Collapsing it needs a signature change
-      // to `viewsOf` itself -- it has callers beyond this one and `dispatchLanded`, and Task 5's
-      // incremental-fold work is still ahead -- so it is named here rather than fixed.
-      const view = viewsOf(dir, keysRoot);
+      // ONE FOLD FOR THE WHOLE VIEW. `metadataOf` already read this directory and folded this
+      // chain; `viewsFrom` is handed both rather than `viewsOf` deriving them again.
+      const meta = metadataOf(dir);
+      const view = viewsFrom(meta.baseJson, meta.txns, meta.cls, keysRoot);
       if (view === null) throw new Error(noKeyToReadSentence(dir));
       // `granted` (2026-09-14): the seats the chain authorizes, from the SAME fold `metadataOf`
       // already keeps, so the page's `@` menu can offer a granted seat before it has written --
