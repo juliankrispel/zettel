@@ -299,7 +299,75 @@ Until it is decided, **Task 4 must not be considered complete**: retiring `staff
 
 ---
 
-## Task 3: Unpick the hub
+## Task 3: Unpick the hub — ✅ DONE (`3c8b330c`)
+
+**Landed 2026-09-27.** The dispatch consumer is now a mention **reporter**: `mentioned`,
+`listening`, and the two surviving refusals (`no thread`, `author-skip`). `listeningPresence`
+answers from the waiters alone, the staff reading narrows, `ServeVerbOpts` loses `agentSpawn`, and
+`notebookFor`/`recordNameFor` go with the wake they fed. `typecheck-all: clean`.
+
+**THE GATE WENT RED FIRST, on three independent observables** — measured, not asserted. The scene
+configures a `runners.json` row matching the mentioned seat exactly, on a signed record where that
+seat IS granted, with no session holding it: the shape that used to summon a process. Before the
+edit, (1) the supervisor's run directory under `stateDir/agent-runs` held one entry — a REAL
+`/usr/bin/false` child, since there is no injected spawn any more; (2) the log line read
+`dispatches=["cc/away"]`; (3) the availability frame reported `cc/away` `available: true`. All three
+green after. Test: *"a mention of a seat with no live session spawns nothing and says the seat's own
+word"* in `test/serve-dispatch.test.ts`.
+
+**Six errors in Task 3's own text, corrected here so the next reader is not misled:**
+
+1. **`ServeOptions` loses `agentSpawn` — wrong interface.** `agentSpawn` was on **`ServeVerbOpts`**
+   (`serve-verb.ts:129`), the verb's own options. Butler's `ServeOptions` never carried it. The
+   distinction matters because the paired instruction — `ServeOptions.staff` must survive — IS about
+   butler's type (`serve.ts:256`), so the two sentences name two different interfaces.
+2. **The file list is incomplete by four imports and four call sites.** Removing what it names
+   forces: `:48` `accountLabelOf` (fed only the deleted `:1127`); `:29` `createStaffRecordReader`;
+   `:50` `branchRootFor` (fed only `supervisor.summon`), and with it `recordNameFor` (`:582-594`)
+   and the `basename` import; and **`:49` `readRunnersChecked`/`RunnerEntry` with its four call
+   sites** — `:257`/`:263` (the strict boot read and `runnersNow`), `:993`, `:1102`. Task 8 already
+   presupposes those are gone ("where `readRunnersChecked` used to be called from `serve-verb.ts`");
+   Task 3's list never mentions them.
+3. **`:993` is the row-161 site and is not in the list at all.** `listeningPresence.availability`
+   folded every configured runner into the rows as `available: true` — that is the exact mechanism
+   that made a seat nobody was holding read as present on the page, so it is the most on-subject
+   line in the file and the plan omits it.
+4. **`serve-dispatch.test.ts` is NOT on Task 5's deletion list**, yet it is the only file that
+   injected `agentSpawn` (ten sites) — so Produces' "Task 5 deletes those tests" is false for the
+   only tests it applies to, and Step 5's own `git add` line contradicts it by staging the file as
+   edited. Dealt with here: six spawn-subject scenes deleted, four narrowed to their surviving
+   subject, the staff scene rewritten around introduced seats, one author-skip scene added.
+5. **`no thread` keeps no served coverage.** It survives in code, as the plan asks. But a mention
+   only ever reaches a record as a reply `object`, and a reply is inside a thread by construction,
+   so no door in this suite can mint a mention outside one. Its only coverage is `dispatch.test.ts`'s
+   unit tests over `decideDispatch` — which **Task 5 deletes**. Flagged rather than faked; if that
+   fact is worth pinning, it needs a unit-level home that outlives `dispatch.ts`.
+6. **The `staff:` supplier could not simply drop the keys whose suppliers died.**
+   `staff-model.ts`'s `snapshotOf` (`:70`) throws *"the staff reading has the wrong shape"* unless
+   `runners`, `running`, `runs` AND `records` are all arrays, and `known-seats.ts`/`margin.ts` both
+   parse through it. Dropping `runners`/`records` would have blanked the `@` menu and the margin for
+   the whole of this branch. **The snapshot now contains** `runners: []`, `running:
+   supervisor.running()`, `runs` (the ledger, still read, still the one thing that can 503 this
+   route), `records: []`, `introduced: <every introduced seat, unfiltered>` — and **no `hiring`**,
+   which is optional in the validator and optional-chained at `hire.ts:43`, so the desktop `claude`
+   choice disappears exactly as Task 6 expects. Verified end to end: `snapshotOf` accepts the shape
+   and `fetchKnownSeats` returns the introduced seat with `source: "introduced"`.
+
+**A seventh finding, about the baseline rather than the task.** Global Constraints records 12
+expected-red tests. **None of them failed here.** All 199 non-`sync-tracer` files ran in four
+chunks: 1,803 passing, **0 failing**, and all twelve names — `zettel edit binds nothing`, `every
+command in the package README runs, too`, `the packed tarball installs…`, and the rest — ran and
+passed. So that baseline is environment-specific (very likely the 2.2 GB machine temp the plan
+itself names, via `with-fresh-tmpdir`), not a property of the branch. **Treat 0 as the baseline from
+here**: on this environment any failing name at all is the slice's doing.
+
+**Left standing on purpose:** `createAgentSupervisor` is still constructed. `supervisedWork`,
+`pauseRecordMove`'s "an agent is working in this record" guard and the snapshot's `running` all read
+through it, all three now answer "nothing", and `tools/butler/src/agent-supervisor.ts`'s own fate is
+the open question the plan already flags for Task 6 Step 1 — not Task 3's to settle. `postTimeout`
+and `AGENT_TIMEOUT_RECEIPT` stay wired to it and are now unreachable; they go with the supervisor.
+
+### Task 3 as written
 
 `serve-verb.ts` is where the runner was actually wired. Seven imports, nine call sites. Nothing here is subtle, but it is the task most likely to leave a dangling option that typechecks and does nothing — so the test is about the *served surface*, not about the internals.
 
