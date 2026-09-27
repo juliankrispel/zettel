@@ -1,26 +1,21 @@
 import { loadBinding } from "../src/sync-state.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
-import { PassThrough } from "node:stream";
 import { Client, classifyCountForTests, loadDoc, recordIdOf, signTxnFile, type TxnFile } from "@zettel/collaboration";
-import { readThreads } from "@zettel/marginalia";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { serveRoots, type RelayHandlers } from "../../butler/src/serve.ts";
 import { relayClient } from "../src/relay-client.ts";
-import { AGENT_TIMEOUT_RECEIPT, cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
+import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 import { readDir } from "../src/doc-io.ts";
 import { hasKeyFor, introduceSeat, keyFor } from "../src/keystore.ts";
-import { runnersPath, type RunnerEntry } from "../src/runners-config.ts";
 import { bodyReadings } from "../src/reading.ts";
 import { birthAsPerson, clientAsPerson, grantAsPerson, postAsPerson, writeAsPerson } from "./person-doors.ts";
-import type { SpawnFn } from "../../butler/src/agent-supervisor.ts";
 import type { Provenance } from "../src/identity-door.ts";
 
 // TASK 6: THE `onLanded` SEAM, PROVED. Two producers ring one bell -- a local door write
@@ -243,43 +238,21 @@ test(
   },
 );
 
-// TASK 7: the real process supervisor, with child creation replaced by an in-memory fake. These
-// gates exercise the actual door and sync producers without launching an agent or touching a live
-// record.
-class FakeChild extends EventEmitter {
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  readonly kills: NodeJS.Signals[] = [];
-  constructor(readonly pid: number) { super(); }
-  kill(signal: NodeJS.Signals): boolean { this.kills.push(signal); return true; }
-  close(code: number | null = 0, signal: NodeJS.Signals | null = null): void {
-    this.stdout.end(); this.stderr.end(); this.emit("close", code, signal);
-  }
-}
-
-const processRecorder = () => {
-  const calls: { cmd: string; args: readonly string[]; opts: Parameters<SpawnFn>[2]; child: FakeChild }[] = [];
-  const spawn: SpawnFn = (cmd, args, opts) => {
-    const child = new FakeChild(2000 + calls.length);
-    calls.push({ cmd, args, opts, child });
-    return child;
-  };
-  const closeAll = (): void => { for (const call of calls) call.child.close(); };
-  return { calls, spawn, closeAll };
-};
-
-const runner = (seat = "cc/foo", label = "configured", timeoutMs = 60_000): RunnerEntry => ({
-  seat,
-  argv: ["/usr/bin/false", label, "{prompt}"],
-  sessionIdField: "session_id",
-  timeoutMs,
-  resumeWithinMs: 1_800_000,
+// A RUNNER ENTRY THAT WOULD HAVE MATCHED, as raw JSON.
+//
+// Written by hand rather than through `runners-config.ts`, which this slice deletes -- and kept in
+// the suite on purpose, because it is what stops the tests below being vacuous. Nothing reads
+// `runners.json` any more; before this task, a row like this was the difference between "a mention
+// summoned a process" and "a mention was refused for having no runner", and a test with no row at
+// all would have been green before the change and proved nothing. `argv[0]` is absolute and
+// non-shell and `machine.repos` absolute, which is what the old strict reader demanded.
+const runnerRow = (seat: string) => ({
+  seat, argv: ["/usr/bin/false", "{prompt}"], timeoutMs: 60_000,
   machine: { repos: ["/tmp/scratch-only"], egress: "none" },
 });
 
-test("MCP wait: real HTTP presence, delivery, answer, cancellation and runner fallback", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("mcp-wait-", [runner()], { agentSpawn: processes.spawn });
+test("MCP wait: real HTTP presence, delivery, answer, cancellation and an unanswered turn that waits", { timeout: 30_000 }, async () => {
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("mcp-wait-", [runnerRow("cc/foo")]);
   const record = "listening";
   const seat = "cc/foo";
   const observer = new AbortController();
@@ -331,7 +304,6 @@ test("MCP wait: real HTTP presence, delivery, answer, cancellation and runner fa
     const result = JSON.parse(await waiting);
     assert.equal(result.event.thread, thread);
     assert.equal(result.event.lastText, "@cc/foo please answer");
-    assert.equal(processes.calls.length, 0, "the listener takes precedence over its hired runner");
     await waitForPresence(false);
     await waitFor(() => observed.lastIndexOf("event: presence\ndata: []") > observed.indexOf('"status":"listening"'),
       1000, "the browser's stream left stale listening presence");
@@ -353,7 +325,6 @@ test("MCP wait: real HTTP presence, delivery, answer, cancellation and runner fa
     await mcpTool(host.origin, "zettel_reply", {
       record, seat, handle: branched.event.thread, replyTo: branched.event.replyTo, markdown: "Answered in the branch.",
     });
-    assert.equal(processes.calls.length, 0);
 
     const watchAbort = new AbortController();
     const watched = await fetch(`${host.origin}/${record}/events?as=${encodeURIComponent(seat)}`, { signal: watchAbort.signal });
@@ -380,11 +351,12 @@ test("MCP wait: real HTTP presence, delivery, answer, cancellation and runner fa
     await waitForPresence(false);
     const fresh = clientAsPerson(dir, keysRoot, "julian");
     await postAsPerson(host.origin, record, fresh.replyMarkdown(thread, "@cc/foo another question", "test/wait", Date.now(), [seat]));
-    await waitFor(() => processes.calls.length === 1, 3000, "an absent listener must fall back to its runner");
-    const alreadyRunning = await mcpCall(host.origin, "tools/call", { name: "zettel_wait", arguments: { record, seat, maxSeconds: 0 } });
-    assert.equal(alreadyRunning["isError"], true, "reconnecting after dispatch cannot take the runner's same unanswered turn");
-    assert.match(JSON.stringify(alreadyRunning), /already claimed/);
-    processes.closeAll();
+    // ROW 180: THERE IS NOTHING TO FALL BACK TO. `runners.json` names this exact seat, and an
+    // absent listener used to make this mention spawn a process under that argv. The turn now
+    // simply stays owed, and the next session to hold the seat is handed it -- which is the whole
+    // of what "an agent is brought" means for an unanswered mention.
+    const owed = JSON.parse(await mcpTool(host.origin, "zettel_wait", { record, seat, maxSeconds: 0 }));
+    assert.equal(owed.event.lastText, "@cc/foo another question", "an unanswered turn waits for whoever holds the seat next");
     await mcpTool(host.origin, "zettel_reply", { record, seat, handle: thread, markdown: "Answered again." });
     const revokedWait = mcpCall(host.origin, "tools/call", { name: "zettel_wait", arguments: { record, seat, maxSeconds: 3 } });
     await waitForPresence(true);
@@ -396,12 +368,13 @@ test("MCP wait: real HTTP presence, delivery, answer, cancellation and runner fa
     assert.equal(lostGrant["isError"], true);
     assert.match(JSON.stringify(lostGrant), /no grant/);
     await waitForPresence(false);
-  } finally { observer.abort(); await drain; processes.closeAll(); await host.stop(); }
+  } finally { observer.abort(); await drain; await host.stop(); }
 });
 
-const writeRunners = (configDir: string, entries: readonly RunnerEntry[]): void => {
+const writeRunners = (configDir: string, entries: readonly unknown[]): void => {
   mkdirSync(configDir, { recursive: true });
-  writeFileSync(runnersPath({ configDir }), JSON.stringify(entries));
+  // Written by path, not through `runners-config.ts`: this slice deletes that module.
+  writeFileSync(join(configDir, "runners.json"), JSON.stringify(entries));
 };
 
 const waitFor = async (check: () => boolean, timeoutMs: number, label: string): Promise<void> => {
@@ -442,7 +415,7 @@ const foldsSettled = async (): Promise<number> => {
 
 const bootDispatchHost = async (
   label: string,
-  runners: readonly RunnerEntry[],
+  runners: readonly unknown[] = [],
   overrides: Partial<ServeVerbOpts> = {},
 ): Promise<{
   readonly base: string;
@@ -509,77 +482,102 @@ const mentionFile = (dir: string, author: string, thread: string, mentionedSeat:
 const postDoorTxn = (origin: string, file: TxnFile): Promise<Response> =>
   fetch(`${origin}/dispatch/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
 
-test("dispatch: a granted exact-seat mention spawns argv-only after the door write lands", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-scene-", [runner()], { agentSpawn: processes.spawn });
+// ROW 180: NOTHING IS SPAWNED, EVER, AND THE PAGE SAYS THE SEAT'S OWN WORD (row 161).
+//
+// WHY THIS TEST CONFIGURES A RUNNER. Without a `runners.json` that WOULD have matched, "nothing
+// was spawned" is vacuous: the pre-Task-3 code refused such a mention for "no runner" and never
+// reached a spawn either, so the assertion would have been green before the change and proved
+// nothing. The row below matches the mentioned seat exactly, the record is signed and the seat IS
+// granted, and no session holds the seat -- which is precisely the shape that used to summon a
+// process. Measured red-first on this file: before the change the run directory held one entry and
+// the availability frame reported `cc/away` available.
+//
+// AND WHY THERE IS NO FAKE SPAWN. `ServeVerbOpts` no longer carries an injection seam, so the
+// absence asserted here is the absence of a REAL child. The supervisor leaves a trace either way
+// -- it mkdirs a per-run directory under `stateDir/agent-runs` and appends `agent-runs.jsonl`
+// before and after the child, on the failure path too -- so an empty run directory is the honest
+// observable for "no process was ever started".
+test("a mention of a seat with no live session spawns nothing and says the seat's own word", { timeout: 30_000 }, async () => {
+  const logs: string[] = [];
+  const { host, stateDir, heldRoot, keysRoot } = await bootDispatchHost(
+    "no-spawn-", [runnerRow("cc/away")], { log: (line) => { logs.push(line); } },
+  );
+  const observer = new AbortController();
+  let observed = "";
+  let drain: Promise<void> | undefined;
+  const latest = (): { seat: string; available: boolean; lastListening?: number }[] | undefined => {
+    const frames = [...observed.matchAll(/event: availability\ndata: ([^\n]+)\n\n/g)];
+    return frames.length === 0 ? undefined : JSON.parse(frames.at(-1)![1]!);
+  };
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo", "ccleaner/bot"]);
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/away"]);
     const thread = await openThread(host.origin, dir, keysRoot);
-    const other = mentionFile(dir, "nik/x", thread, "ccleaner/bot");
-    assert.equal((await postDoorTxn(host.origin, other)).status, 201);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(processes.calls.length, 0, "exact cc/foo registration must not promise ccleaner/bot");
+    const events = await fetch(`${host.origin}/dispatch/events`, { signal: observer.signal });
+    drain = (async () => {
+      const reader = events.body!.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        observed += decoder.decode(value, { stream: true });
+      }
+    })().catch((err) => { if (!observer.signal.aborted) throw err; });
+    await waitFor(() => latest() !== undefined, 2_000, "missing initial availability");
 
-    const file = mentionFile(dir, "nik/x", thread, "cc/foo");
-    const posted = await postDoorTxn(host.origin, file);
-    assert.equal(posted.status, 201, await posted.text());
-    await waitFor(() => processes.calls.length === 1, 2_000, "mention did not spawn");
-    assert.ok(existsSync(join(dir, "txns", file.name)), "spawn is downstream of a durable write");
-    assert.equal(processes.calls[0]!.cmd, "/usr/bin/false");
-    assert.equal(processes.calls[0]!.opts.shell, false);
-    assert.equal(processes.calls[0]!.opts.env.ZETTEL_THREAD, thread);
-    // End-to-end, the briefing must carry the thread it was summoned to and the door that record
-    // actually has — this is the seam where a `signed` computed in `ctx` reaches the guest's text.
-    const brief = processes.calls[0]!.args.at(-1)!;
-    assert.match(brief, /zettel_reply/, "briefs the reply tool, not a CLI the guest may not have");
-    assert.match(brief, new RegExp(thread.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "names its thread");
-    assert.doesNotMatch(brief, /\bposts?\b/i, "never sends a summoned guest to open a new thread");
-    // This scene's record IS signed and cc/foo IS granted (that is what "granted exact-seat" means
-    // in the title), so the briefing must say so — on a signed record the CLI is not a door at all,
-    // and a guest told otherwise spends its budget walking into a refusal.
-    assert.match(brief, /This record is signed/, "names the door this record actually has");
-    assert.doesNotMatch(brief, /unsigned/, "does not describe a signed record as unsigned");
+    const file = mentionFile(dir, "nik/x", thread, "cc/away");
+    assert.equal((await postDoorTxn(host.origin, file)).status, 201);
+    await waitFor(() => logs.some((line) => line.startsWith(`dispatch: ${file.name} `)),
+      2_000, "the mention was never reported at all");
+
+    assert.deepEqual(readdirSync(join(stateDir, "agent-runs")), [], "nothing may be spawned");
+    assert.equal(existsSync(join(stateDir, "agent-runs.jsonl")), false, "no run may reach the ledger");
+
+    const line = logs.find((l) => l.startsWith(`dispatch: ${file.name} `))!;
+    assert.match(line, /mentioned=\["cc\/away"\]/, "the mention is still said out loud");
+    assert.match(line, /listening=\[\]/, "listening is the only positive path, and nobody was");
+    assert.doesNotMatch(line, /runner/, "a runner is not a thing any more");
+    assert.doesNotMatch(line, /dispatches=/, "nothing is dispatched");
+
+    // ROW 161: the page's own absence word comes from the availability rows. A configured runner
+    // used to be injected there as `available: true`, which made an absent seat read as present.
+    const rows = latest() ?? [];
+    assert.equal(rows.some((row) => row.seat === "cc/away"), false,
+      "a seat that never listened has no availability row, so the page says its absence word");
   } finally {
-    processes.closeAll();
+    observer.abort();
+    await drain;
     await host.stop();
   }
 });
 
-// 2026-09-26 CENSUS FIX, ROUND 1 CORRECTION: this test used to be named "a door landing folds the
-// chain fewer times now that dispatch shares the held reading" -- but on a COLD `dir` (this
-// landing's own, the first and only time it is ever read), `readings.of` and a bare
-// `openRecord(dir, {keysRoot})` cost the IDENTICAL one fold: nothing distinguishes "came from the
-// shared cache" from "was freshly computed" on a first access, so that name overstated what this
-// asserts. Renamed to say only what it measures: the deletion of two REDUNDANT re-classifications
-// (`dispatchLanded`'s own explicit `classifyRecord` on top of `openRecord`'s internal one, and
-// `readView`'s re-classify of `metadataOf`'s already-classified `txns`). The test below this one
-// covers the cache-SHARING property this test cannot see.
+// THE FACT ABOUT A MENTION THAT OUTLIVES THE RUNNER (board row 180): a seat does not mention
+// itself awake. It is not about a process, and a person watching a terminal wondering why an agent
+// stayed quiet needs it said out loud -- which is why the reporter survives the dispatch consumer
+// it used to be.
 //
-// Before this task, `dispatchLanded` computed its OWN `classifyRecord` (serve-verb.ts:640,
-// deleted) on top of the fold `openRecord` already did internally, on top of `viewsOf`'s own --
-// three folds over the identical `txns` from one `readDir`. It now reads the document through the
-// host's one held `readings` (record-readings.ts) instead of calling `openRecord` itself, which
-// drops its own contribution from three folds to two. `readView` (wired into every door landing's
-// `refreshEventView`) carried the SAME defect for a different reason: its `granted` field
-// re-classified a SECOND time over the exact `txns` `metadataOf` (the display-metadata cache,
-// above) had just classified for it, one call earlier. Both are fixed the same way -- read what
-// was already folded, rather than folding again -- so this ONE landing now costs six
-// classifications, not eight.
-//
-// `readings.of` is NOT wired into `metadataOf`/`readView`'s `cls` lookup, on purpose: those ask
-// only what the CHAIN is (signed/regime/recordId/granted), never the document body, and
-// `readings.of` always folds the full document (`openRecord`'s `applyFrom`) to get there. A shelf
-// listing walks every document's metadata on every request, including bare test fixtures whose
-// `base.json` was never meant to be opened as a real document -- routing metadata through
-// `readings.of` turned every such listing into an uncaught "unsupported doc format version
-// undefined", a 503 for the WHOLE shelf over one unrelated record. `serve-verb.test.ts`'s own
-// "record lists reuse unchanged transaction reads..." scene caught this before it shipped.
-//
-// The mention below names a GRANTED seat with NO configured runner (mirroring the
-// "ccleaner/bot" scene above), on purpose: a mention that actually spawns also mints that guest's
-// notebook record (`ensureNotebook`/`grantAtDoor`), which folds an UNRELATED record's chain and
-// would pollute this count with work this task never touches. A refused-for-no-runner mention
-// still drives `dispatchLanded`'s own fold in full, with none of that side traffic.
+// `no thread` is the other surviving fact and is NOT covered here: a mention only ever reaches the
+// record as a reply `object`, and a reply is by construction inside a thread, so no door in this
+// suite can mint the shape. Today it is covered by `dispatch.test.ts`'s unit tests over
+// `decideDispatch`, which this slice deletes; say so rather than pretend the served path pins it.
+test("a transaction does not mention its own author awake", { timeout: 30_000 }, async () => {
+  const logs: string[] = [];
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("mention-facts-", [], {
+    log: (line) => { logs.push(line); },
+  });
+  try {
+    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["cc/foo"]);
+    const thread = await openThread(host.origin, dir, keysRoot);
+    const own = mentionFile(dir, "cc/foo", thread, "cc/foo");
+    assert.equal((await postDoorTxn(host.origin, own)).status, 201);
+    await waitFor(
+      () => logs.includes(`dispatch: ${own.name} mentioned=["cc/foo"] listening=[] refusals=[{"seat":"cc/foo","reason":"author-skip"}]`),
+      2_000, "a transaction that mentions its own author said something else",
+    );
+  } finally {
+    await host.stop();
+  }
+});
+
 test("a door landing folds the chain fewer times now that two redundant re-classifications are gone", { timeout: 30_000 }, async () => {
   const logs: string[] = [];
   // THE WATCHER IS OFF, AND THAT IS THE FIX (2026-09-26 fix round 1). Root-caused by putting a
@@ -591,7 +589,7 @@ test("a door landing folds the chain fewer times now that two redundant re-class
   // folds or 7 with nothing in the test able to decide which. Settling first does not help: what
   // varies is whether that refresh happens at all, not when. The door path is what this test
   // measures, so the watcher is turned off rather than the constant re-baselined.
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-", [runner()], {
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-", [], {
     log: (line) => { logs.push(line); }, eventWatch: false,
   });
   try {
@@ -646,7 +644,7 @@ test("a door landing folds the chain fewer times now that two redundant re-class
 test("dispatch's own fold is available to the very next MCP read of the same record", { timeout: 30_000 }, async () => {
   const logs: string[] = [];
   // Watcher off for the same reason as the test above: its refresh folds, and this window counts.
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-hit-", [runner()], {
+  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-fold-hit-", [], {
     log: (line) => { logs.push(line); }, eventWatch: false,
   });
   try {
@@ -675,45 +673,11 @@ test("dispatch's own fold is available to the very next MCP read of the same rec
   }
 });
 
-test("dispatch: record grant is separate from runner registration and spawn failure cannot roll back", { timeout: 30_000 }, async () => {
-  let attempts = 0;
-  const logs: string[] = [];
-  const failing: SpawnFn = () => { attempts++; throw new Error("fake spawn failure"); };
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-grant-", [runner()], {
-    agentSpawn: failing, log: (line) => { logs.push(line); },
-  });
-  try {
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x"]);
-    const thread = await openThread(host.origin, dir, keysRoot);
-    const ungranted = mentionFile(dir, "nik/x", thread, "cc/foo");
-    assert.equal((await postDoorTxn(host.origin, ungranted)).status, 201);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(attempts, 0, "machine registration is not a record grant");
-    assert.deepEqual(logs.filter((line) => line.startsWith(`dispatch: ${ungranted.name} `)), [
-      `dispatch: ${ungranted.name} mentioned=["cc/foo"] dispatches=[] refusals=[{"seat":"cc/foo","reason":"no grant"}]`,
-    ]);
-
-    // ROW 180: being hired meets nobody, so this seat introduces itself before it can be granted —
-    // exactly what `birthAndGrant` does for the grantees it is handed. That the introduction does
-    // NOT grant it here is the separation this test is about.
-    introduceSeat("cc/foo", "a dispatch scene's own seat", keysRoot);
-    await grantAsPerson(host.origin, "dispatch", "julian", "cc/foo");
-    const granted = mentionFile(dir, "nik/x", thread, "cc/foo");
-    assert.equal((await postDoorTxn(host.origin, granted)).status, 201);
-    await waitFor(() => attempts === 1, 2_000, "granted mention did not reach spawn");
-    assert.ok(existsSync(join(dir, "txns", granted.name)), "spawn failure must not roll back the landed write");
-  } finally {
-    await host.stop();
-  }
-});
-
 test("dispatch: a malformed landed file still prints its one honest decision line", { timeout: 30_000 }, async () => {
   const relay = await startRelay("dispatch-malformed-relay-");
-  const processes = processRecorder();
   const logs: string[] = [];
   let corruptSyncedFile = false;
-  const { host, keysRoot, heldRoot } = await bootDispatchHost("dispatch-malformed-", [runner()], {
-    agentSpawn: processes.spawn,
+  const { host, keysRoot, heldRoot } = await bootDispatchHost("dispatch-malformed-", [], {
     log: (line) => { logs.push(line); },
     onLandedObserved: (dir, files, provenance) => {
       if (corruptSyncedFile && provenance === "sync") {
@@ -732,53 +696,26 @@ test("dispatch: a malformed landed file still prints its one honest decision lin
     corruptSyncedFile = true;
     assert.equal((await relayClient(relay.origin).postTxn(recordId, external)).status, 201);
     await waitFor(
-      () => logs.includes(`dispatch: ${external.name} mentioned=[] dispatches=[] refusals=[] error="malformed transaction"`),
+      () => logs.includes(`dispatch: ${external.name} mentioned=[] listening=[] refusals=[] error="malformed transaction"`),
       2_000, "malformed landed file stayed silent",
     );
-    assert.equal(processes.calls.length, 0);
   } finally {
-    processes.closeAll();
     await host.stop();
     await relay.stop();
   }
 });
 
-test("dispatch: one process per seat queues a record-scoped follow-up; authors do not summon themselves", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-queue-", [runner()], { agentSpawn: processes.spawn });
-  try {
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
-    const anchored = await openThread(host.origin, dir, keysRoot);
-    const poster = clientAsPerson(dir, keysRoot, "julian");
-    const recordThread = poster.recordThread("test/dispatch", 0);
-    await postAsPerson(host.origin, "dispatch", recordThread.file);
-    const posted = { thread: recordThread.handle };
-
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", anchored, "cc/foo"))).status, 201);
-    await waitFor(() => processes.calls.length === 1, 2_000, "first mention did not spawn");
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", posted.thread, "cc/foo"))).status, 201);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(processes.calls.length, 1, "a seat must own only one live process");
-    processes.calls[0]!.child.close();
-    await waitFor(() => processes.calls.length === 2, 2_000, "record-scoped follow-up did not drain");
-    assert.equal(processes.calls[1]!.opts.env.ZETTEL_THREAD, posted.thread);
-    processes.calls[1]!.child.close();
-
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "cc/foo", posted.thread, "cc/foo"))).status, 201);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(processes.calls.length, 2, "a transaction must not summon its own author");
-  } finally {
-    processes.closeAll();
-    await host.stop();
-  }
-});
-
-test("dispatch: a synced mention reaches the same supervisor while outbound sync stays door-only", { timeout: 60_000 }, async () => {
+// The SYNC arm still reaches the mention reporter -- a mention that arrived from another machine
+// is said out loud here exactly like one posted at this host's own door -- and the outbound push
+// still does NOT fire for it, which is the provenance gate this scene has always been about. What
+// is gone is the spawn at the end of it: a configured runner (`runnerRow` below) no longer turns
+// this landing into a process.
+test("dispatch: a synced mention is reported on the sync arm while outbound sync stays door-only", { timeout: 60_000 }, async () => {
   const relay = await startRelay("dispatch-sync-relay-");
-  const processes = processRecorder();
+  const logs: string[] = [];
   const landed: { readonly files: readonly string[]; readonly prov: Provenance }[] = [];
-  const { host, keysRoot, heldRoot } = await bootDispatchHost("dispatch-sync-", [runner()], {
-    agentSpawn: processes.spawn,
+  const { host, keysRoot, heldRoot } = await bootDispatchHost("dispatch-sync-", [runnerRow("cc/foo")], {
+    log: (line) => { logs.push(line); },
     onLandedObserved: (_dir, files, prov) => { landed.push({ files, prov }); },
   });
   try {
@@ -791,187 +728,51 @@ test("dispatch: a synced mention reaches the same supervisor while outbound sync
     const external = signTxnFile(unsigned, { key: kp.publicKey }, kp.privateKeyPem);
     assert.equal((await relayClient(relay.origin).postTxn(recordId, external)).status, 201);
     await waitFor(() => landed.some((x) => x.prov === "sync" && x.files.includes(external.name)), 30_000, "sync did not land");
-    await waitFor(() => processes.calls.length === 1, 2_000, "synced mention did not spawn");
-    assert.equal(processes.calls[0]!.opts.env.ZETTEL_FILE, external.name);
+    await waitFor(
+      () => logs.includes(`dispatch: ${external.name} mentioned=["cc/foo"] listening=[] refusals=[]`),
+      2_000, "the synced mention was never reported",
+    );
     assert.equal(relay.postedNames.filter((name) => name === external.name).length, 1, "sync landing was pushed back");
   } finally {
-    processes.closeAll();
     await host.stop();
     await relay.stop();
   }
 });
 
-test("dispatch: timeout writes the exact supervisor report into the summoning thread", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-timeout-", [runner("cc/foo", "timeout", 10)], {
-    agentSpawn: processes.spawn,
-  });
+// THE STAFF READING, NARROWED (board row 180). The endpoint survives because the `@` menu reads
+// its seat list from it and the margin polls it, so this asserts the two things that matter now:
+// it still answers 200 with the keys the browser's own validator requires, and what it offers is
+// the seats this host has been INTRODUCED to -- never a configured runner, even with a
+// `runners.json` sitting right there naming one.
+//
+// `runners` and `records` are asserted EMPTY rather than absent on purpose: `staff-model.ts`'s
+// `snapshotOf` throws "the staff reading has the wrong shape" unless both keys are arrays, and
+// narrowing that validator belongs with the retirement of the page it validates for.
+test("staff: the reading offers introduced seats, never a configured runner", { timeout: 30_000 }, async () => {
+  const { host, stateDir, keysRoot } = await bootDispatchHost("staff-snapshot-", [runnerRow("cc/hired")]);
   try {
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
-    const thread = await openThread(host.origin, dir, keysRoot);
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", thread, "cc/foo"))).status, 201);
-    await waitFor(() => processes.calls[0]?.child.kills.includes("SIGTERM") === true, 2_000, "timeout did not send SIGTERM");
-    await waitFor(() => {
-      const { baseJson, txns } = readDir(dir);
-      return readThreads(loadDoc(baseJson, txns)).find((x) => x.handle === thread)?.replies
-        .some((reply) => reply.author === "cc/foo" && reply.text === AGENT_TIMEOUT_RECEIPT) === true;
-    }, 2_000, "timeout report did not land");
-    assert.equal(AGENT_TIMEOUT_RECEIPT, "this run reached its configured timeout and was sent SIGTERM");
-  } finally {
-    processes.closeAll();
-    await host.stop();
-  }
-});
-
-test("dispatch: live runner edits take effect and malformed edits retain the last-good table", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const logs: string[] = [];
-  const { host, configDir, heldRoot, keysRoot } = await bootDispatchHost("dispatch-live-", [runner("cc/foo", "A")], {
-    agentSpawn: processes.spawn, log: (line) => { logs.push(line); },
-  });
-  try {
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["nik/x", "cc/foo"]);
-    const thread = await openThread(host.origin, dir, keysRoot);
-    writeRunners(configDir, [runner("cc/foo", "B")]);
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", thread, "cc/foo"))).status, 201);
-    await waitFor(() => processes.calls.length === 1, 2_000, "live runner edit did not take effect");
-    assert.equal(processes.calls[0]!.args[0], "B");
-    processes.calls[0]!.child.close();
-
-    writeFileSync(runnersPath({ configDir }), "{not json");
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "nik/x", thread, "cc/foo"))).status, 201);
-    await waitFor(() => processes.calls.length === 2, 2_000, "last-good runner was not retained");
-    assert.equal(processes.calls[1]!.args[0], "B");
-    assert.ok(logs.some((line) => line.includes("runners.json")));
-  } finally {
-    processes.closeAll();
-    await host.stop();
-  }
-});
-
-test("staff: fresh config, live process, ledger rows, and record grants share one read-only snapshot", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const resumable: RunnerEntry = {
-    ...runner("cc/foo", "private argv"),
-    resumeArgv: ["/usr/bin/false", "{session}", "{prompt}"],
-  };
-  const { host, configDir, stateDir, root, heldRoot, keysRoot } = await bootDispatchHost("staff-snapshot-", [resumable], {
-    agentSpawn: processes.spawn,
-    agentNow: () => Date.parse("2026-09-03T12:00:00.000Z"),
-    agentRunId: () => "staff-run",
-  });
-  try {
-    const unsigned = join(root, "scratch.zettel");
-    mkdirSync(join(unsigned, "txns"), { recursive: true });
-    writeFileSync(join(unsigned, "base.json"), '{"markOps":[],"runs":[],"v":1}');
-
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["cc/foo"]);
-    const thread = await openThread(host.origin, dir, keysRoot);
-    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "julian", thread, "cc/foo"))).status, 201);
-    await waitFor(() => processes.calls.length === 1, 2_000, "mention did not spawn");
-
+    introduceSeat("cc/brought", "Answer mentions in this record", keysRoot);
     const active = await fetch(`${host.origin}/.well-known/zettel/staff`);
     assert.equal(active.status, 200);
     const snapshot = await active.json() as Record<string, unknown>;
-    const documentView = await (await fetch(`${host.origin}/dispatch/doc`)).json() as { founder: string };
-    assert.equal(documentView.founder, "julian");
-    assert.deepEqual(snapshot.runners, [{
-      seat: "cc/foo",
-      machine: { repos: ["/tmp/scratch-only"], egress: "none" },
-      hasResumeArgv: true,
-    }]);
-    assert.deepEqual(snapshot.running, [{
-      seat: "cc/foo", pid: 2000, record: "dispatch", started: "2026-09-03T12:00:00.000Z",
-    }]);
-    assert.equal(JSON.stringify(snapshot).includes("private argv"), false, "argv never crosses the wire");
-    assert.deepEqual((snapshot.records as { name: string; signed: boolean; founder?: string; granted?: string[]; revoked?: string[] }[])
-      .find((record) => record.name === "scratch"), { name: "scratch", signed: false });
-    assert.deepEqual((snapshot.records as { name: string; signed: boolean; founder?: string; granted?: string[]; revoked?: string[] }[])
-      .find((record) => record.name === "dispatch"), {
-        name: "dispatch", signed: true, founder: "julian", granted: ["cc/foo", "julian"], revoked: [],
-      });
+    assert.deepEqual(snapshot.runners, [], "a configured runner is not staff any more");
+    assert.deepEqual(snapshot.records, []);
+    assert.deepEqual(snapshot.running, []);
+    assert.deepEqual(snapshot.runs, []);
+    assert.deepEqual(snapshot.introduced, [{ seat: "cc/brought", purpose: "Answer mentions in this record" }]);
+    assert.equal("hiring" in snapshot, false, "there is no hire door on the machine to advertise");
+    assert.equal(JSON.stringify(snapshot).includes("cc/hired"), false, "runners.json never reaches the wire");
 
-    processes.calls[0]!.child.close(7, "SIGTERM");
-    const completed = await fetch(`${host.origin}/.well-known/zettel/staff`);
-    const after = await completed.json() as { running: unknown[]; runs: Record<string, unknown>[] };
-    assert.deepEqual(after.running, []);
-    assert.deepEqual(after.runs.map(({ temperature, durationMs, code, signal, timedOut, logDir }) =>
-      ({ temperature, durationMs, code, signal, timedOut, logDir })), [{
-      temperature: "cold", durationMs: 0, code: 7, signal: "SIGTERM", timedOut: false,
-      logDir: join(stateDir, "agent-runs", "staff-run"),
-    }]);
-
-    writeFileSync(join(stateDir, "agent-runs.jsonl"), Array.from({ length: 101 }, (_, id) => JSON.stringify({
-      id, seat: "cc/foo", temperature: "cold", durationMs: id, code: 0, signal: null,
-      timedOut: false, logDir: join(stateDir, "agent-runs", String(id)),
-    })).join("\n") + "\n");
-    const windowed = await (await fetch(`${host.origin}/.well-known/zettel/staff`)).json() as { runs: { id: number }[] };
-    assert.equal(windowed.runs.length, 100);
-    assert.deepEqual([windowed.runs[0]!.id, windowed.runs.at(-1)!.id], [1, 100]);
-
-    writeFileSync(runnersPath({ configDir }), "{not json");
-    assert.equal((await fetch(`${host.origin}/.well-known/zettel/staff`)).status, 503, "bad config must not become empty staff");
-    writeRunners(configDir, [resumable]);
+    // The ledger is still read, so it is still the one thing that can make this route refuse --
+    // a broken history must not read as an empty one.
     writeFileSync(join(stateDir, "agent-runs.jsonl"), "{not json\n");
     assert.equal((await fetch(`${host.origin}/.well-known/zettel/staff`)).status, 503, "bad ledger must not become empty history");
   } finally {
-    processes.closeAll();
     await host.stop();
   }
 });
 
-test("dispatch publishes branch working snapshots to existing and reconnecting event streams", { timeout: 30_000 }, async () => {
-  const processes = processRecorder();
-  const { host, heldRoot, keysRoot } = await bootDispatchHost("dispatch-working-", [runner()], { agentSpawn: processes.spawn });
-  const abort = new AbortController();
-  const readers: Promise<void>[] = [];
-  const listen = async (): Promise<Record<string, unknown>[][]> => {
-    const response = await fetch(`${host.origin}/dispatch/events`, { signal: abort.signal });
-    const frames: Record<string, unknown>[][] = [];
-    readers.push((async () => {
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buffer += decoder.decode(value, { stream: true });
-        let end: number;
-        while ((end = buffer.indexOf("\n\n")) !== -1) {
-          const frame = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          if (!frame.startsWith("event: working\n")) continue;
-          frames.push(JSON.parse(frame.split("\ndata: ")[1]!));
-        }
-      }
-    })().catch((error) => { if (!abort.signal.aborted) throw error; }));
-    return frames;
-  };
-  try {
-    const dir = await birthAndGrant(host.origin, heldRoot, keysRoot, ["cc/foo"]);
-    const thread = await openThread(host.origin, dir, keysRoot);
-    const frames = await listen();
-    const file = mentionFile(dir, "julian", thread, "cc/foo");
-    assert.equal((await postDoorTxn(host.origin, file)).status, 201);
-    await waitFor(() => frames.at(-1)?.length === 1, 2_000, "no live working snapshot");
-    const loaded = readDir(dir);
-    const root = readThreads(loadDoc(loaded.baseJson, loaded.txns)).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
-    assert.deepEqual(frames.at(-1)!.map(({ seat, thread, file, branch, reply }) => ({ seat, thread, file, branch, reply })),
-      [{ seat: "cc/foo", thread, file: file.name, branch: root, reply: root }]);
-    const reconnected = await listen();
-    await waitFor(() => reconnected.at(-1)?.length === 1, 2_000, "reconnect lost working state");
-    processes.calls[0]!.child.close();
-    await waitFor(() => frames.at(-1)?.length === 0 && reconnected.at(-1)?.length === 0, 2_000, "exit left stale activity");
-  } finally {
-    abort.abort();
-    await Promise.all(readers);
-    processes.closeAll();
-    await host.stop();
-  }
-});
-
-
-test("availability stream remembers an unstaffed listener and notices staffing without a restart", { timeout: 15_000 }, async () => {
+test("availability stream remembers an unstaffed listener, and a configured runner never claims presence", { timeout: 15_000 }, async () => {
   const { host, heldRoot, keysRoot, configDir } = await bootDispatchHost("seat-availability-", []);
   const record = "availability";
   const seat = "cc/advisor";
@@ -1008,9 +809,13 @@ test("availability stream remembers an unstaffed listener and notices staffing w
     await waitFor(() => latest()?.some(row => row.seat === seat && row.available) ?? false, 1000, "renewal left stale absence");
     await renewed;
     await waitFor(() => latest()?.some(row => !row.available) ?? false, 1000, "renewed wait never expired");
-    writeRunners(configDir, [runner(seat)]);
-    await waitFor(() => latest()?.some(row => row.seat === seat && row.available) ?? false,
-      3000, "hired runner still shown away");
+    // ROW 180: a `runners.json` entry for this exact seat used to be folded into these rows as
+    // `available: true`, which made an absent seat read as present. Configuring one now changes
+    // nothing at all -- the rows say listening, or they say away.
+    writeRunners(configDir, [runnerRow(seat)]);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(latest()?.some(row => row.seat === seat && row.available), false,
+      "a configured runner must not claim presence it does not have");
     assert.equal(readDir(join(heldRoot, `${record}.zettel`)).txns.length, before, "availability writes no record history");
   } finally {
     observer.abort();
