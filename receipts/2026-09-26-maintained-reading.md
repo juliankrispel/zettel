@@ -228,6 +228,79 @@ and re-applying every transaction already absorbed; `grow` applies only the one 
 onto the document already held in memory. That is a real, measured win (13–32% here), but it is
 "one fold + apply one transaction," never "zero folds."
 
+### Reconciling Case 2 against the Task 5 prediction (fix round 1)
+
+Task 5's ruling (`.superpowers/sdd/2026-09-26-maintained-reading/progress.md:235`) estimated the
+corrected, re-folding grow path at "~360ms on Guru Board instead of ~609ms rebuild" — a ~41%
+reduction. **Guru Board's measured 32% (403ms vs. 591ms) lands closest to that estimate; Colophon
+Roadmap (14%), meki (18%), and Rafyo board (13%) fall well short of it.** That gap is checked here
+against data already in hand, not asserted.
+
+The reviewer's hypothesis: the fold's cost does not shrink with the win, so on a smaller document
+the fold is a proportionally larger share of the total and the saved reapply is proportionally
+smaller — i.e. `speedup ≈ 1 − fold_cost / openRecord_time`. A bare `classifyRecord(txns)` baseline
+(same method as Task 0's "classifyRecord-alone" row, which only ever covered two of these four
+records) was measured for all four, read-only, no keys needed (`classifyRecord` takes only
+`{name, json}[]`):
+
+| record | fold-alone (ms) | `openRecord` (Case 2, ms) | fold share | **predicted** speedup (1 − share) | **measured** speedup |
+|---|---|---|---|---|---|
+| Guru Board | 327 | 591 | 0.554 | 44.6% | 32% |
+| Colophon Roadmap | 191 | 266 | 0.720 | 28.0% | 14% |
+| meki | 289 | 468 | 0.616 | 38.4% | 18% |
+| Rafyo board | 51 | 68 | 0.761 | 23.9% | 13% |
+
+**The hypothesis is partly right and partly not, and the data says which part.** Ranked by
+predicted speedup: Guru Board > meki > Colophon Roadmap > Rafyo board. Ranked by *measured*
+speedup: the identical order. Fold share correctly predicts which records benefit more and which
+benefit less — it is a real, load-bearing part of the explanation, not a coincidence of two data
+points. But it overestimates the *magnitude* for all four, not just three: the simple
+`fold + apply-one` model treats `grow`'s own extra work as free, and it is not. Computing what
+`grow` actually spends beyond the bare fold (`readOf`'s Case 2 time minus the fold-alone figure
+above):
+
+| record | readOf grow (ms) | fold-alone (ms) | grow's own extra (ms) | extra as % of `openRecord` total |
+|---|---|---|---|---|
+| Guru Board | 403 | 327 | 76 | 12.8% |
+| Colophon Roadmap | 230 | 191 | 39 | 14.5% |
+| meki | 385 | 289 | 97 | 20.6% |
+| Rafyo board | 59 | 51 | 8 | 11.4% |
+
+That extra is `grow`'s own bookkeeping the simple model never counted: `readDir` re-reading and
+re-parsing every transaction file on disk (not just the new one), plus `appendOnly`'s membership
+check, which builds a `Set` over every transaction the held reading already has
+(`record-readings.ts`, `appendOnly`: `new Set(held.txns.map((t) => txnIdentity(t.json)))`) — real,
+O(held-size) work that scales with the record, same as the fold itself, and was not in the estimate
+`progress.md:235` gave. It costs 11–15% of total time on three of the four records, consistent with
+each other, but **20.6% on meki — roughly double**, on a record with fewer transactions (1655) than
+both Guru Board and Colophon Roadmap. meki is also the one record of the four whose
+`classifyRecord(txns).regime` measured `"clear"` rather than `"sealed"` (Step 1's table, and
+Task 0's own measured-not-assumed convention) — a real, structural difference in this record, not
+one of the other three share. Whether that regime difference is *what* makes meki's `grow` overhead
+disproportionate is a plausible read of this data, consistent with it, but **not verified here**: I
+did not trace `appendOnly`/`applyOnto`'s code paths for a regime-specific cost difference, and
+saying more than "consistent with" would be exactly the kind of unchecked mechanism this fix round
+asked not to assert.
+
+**So: the fold-share hypothesis explains the *ranking* of all four records exactly, and explains
+part of the *shortfall* against the 41% Guru Board estimate — a share of total time that the
+estimate did not budget for, `grow`'s own O(record-size) bookkeeping, consistently eating 11–15% of
+total time on three records and 20.6% on the fourth (meki, the one record here with a different
+regime). It does not fully explain why meki and Rafyo board fall so much further short than Guru
+Board and Colophon Roadmap — for that, this receipt says plainly: the data shows a real, measured
+extra cost, correlated with but not proven caused by meki's differing regime, and the residual
+after accounting for it is not run down further here.**
+
+**What this means for the motivating case.** The motivating case for `grow` is a person typing:
+each keystroke that lands as its own transaction takes the grow path. The record in this sample
+that is largest and has landed the most transactions (Guru Board, 2955) shows the *largest*
+relative improvement (32%); the smallest (Rafyo board, 316) shows the *smallest* (13%). So the
+answer is the opposite of "benefits least where a person types most": in this data, the busier and
+larger a record gets, the *more* `grow` helps relative to the rebuild it replaces — even though
+none of the four records reach the 41% figure quoted for Guru Board specifically, and the shortfall
+itself is only partly explained (fold share, plus `grow`'s own measured-but-not-fully-traced O(size)
+overhead).
+
 ### Case 3 — a re-read after a grant, the rebuild path (n=5, median [min–max] ms)
 
 Each sample lands one more real grant (`julian` granting a fresh seat `cc/perf-probe-<i>`, through
