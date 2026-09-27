@@ -148,3 +148,11 @@ export const signedClearRecord = (): Fixture => born("clear", "clear fixture", "
 /** UNSIGNED — what `zettel init` makes, and the EXCEPTION. A fixture like this hid the defect
  *  that changed the snapshot design; it is kept so that case is tested, never as the default. */
 export const unsignedRecord = (): Fixture => born("unsigned", "unsigned fixture", "unsigned");
+
+/** One more transaction on an existing fixture, through the same signing door birth used.
+ *  Returns the file that landed so a test can name it. */
+export const appendToFixture = (fx: Fixture, text: string, seat: string = FOUNDER): TxnFile => {
+  const file = clientFor(fx.dir, fx.keysRoot, seat).append(text, "fixture");
+  land(fx.dir, fx.keysRoot, file);
+  return file;
+};

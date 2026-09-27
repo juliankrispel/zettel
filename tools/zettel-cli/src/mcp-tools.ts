@@ -44,6 +44,7 @@ import {
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 import { openRecord } from "./open-record.ts";
+import type { RecordReadings } from "./record-readings.ts";
 
 // THE FIRST CALLER (spec §6). Every tool is a thin wrapper over the same Client verbs the CLI
 // uses — cmdComment's mint-both-then-write-both shape included — so no second write model is
@@ -444,7 +445,7 @@ const withMetSeat = (tool: McpTool, keysRoot: string, meet: MeetSeats): McpTool 
 // When nothing is owed, `text` passes through completely untouched -- byte-identical to before
 // this wrapper existed, which is the deliberate silence spec §2 draws apart from ADR 021's (that
 // one governs silence ABOUT ACTS; this is the absence of a debt, where a notice would be noise).
-const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
+const withOwedNotice = (tool: McpTool, readOf: (dir: string) => { readonly doc: Doc }): McpTool => {
   if (!SEAT_BEARING_TOOLS.has(tool.name)) return tool;
   return {
     ...tool,
@@ -476,7 +477,7 @@ const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
       // failed check says so, in one fixed line, rather than passing `text` through as though the
       // check had cleanly found nothing owed.
       try {
-        const notice = owedNotice(openRecord(entry.dir, { keysRoot }).doc, seat, record);
+        const notice = owedNotice(readOf(entry.dir).doc, seat, record);
         return notice === null ? text : `${text}\n${notice}`;
       } catch {
         return `${text}\n⚠ owed-work notice unavailable`;
@@ -502,7 +503,16 @@ export const zettelTools = (
     readonly onLanded?: OnLanded;
   },
   waits?: Waiters,
+  /** The held-reading cache (Task 3, `record-readings.ts`). Optional so every fixture that omits
+   *  it keeps the uncached behaviour: a plain `openRecord` per call, same as before this parameter
+   *  existed. `zettel serve` (serve-verb.ts) always passes its one host-wide `readings`. */
+  readings?: RecordReadings,
 ): readonly McpTool[] => {
+  // THE ONE OPEN, whether or not a host handed this a held-reading cache. A caller with no
+  // `readings` gets exactly the uncached `openRecord` every pre-existing fixture already relies
+  // on; a caller with one gets the SAME shape back, served from the held fold when the record has
+  // not moved since it was last read.
+  const readOf = (dir: string) => readings?.of(dir) ?? openRecord(dir, { keysRoot: identity?.keysRoot });
   const linkable = (c: Client, granted: readonly string[], dir: string, ctx: McpCtx): readonly string[] =>
     mentionableSeats(seatsInDoc(c.doc), granted, ctx.seatsHere?.(dir), waits?.read(dir).map((row) => row.agent));
   const refuseUnlinkedBody = (markdown: string, seats: readonly string[], door: string): void => {
@@ -589,7 +599,7 @@ export const zettelTools = (
       const read = () => {
         const current = landedStateOf(dir);
         if (landed === current) return owed;
-        const { doc, cls } = openRecord(dir, { keysRoot: identity.keysRoot });
+        const { doc, cls } = readOf(dir);
         // `authorized` retains revoked keys to verify history; only current members may listen.
         if (cls.kind !== "unsigned" && (cls.kind !== "signed" || !membersOf(cls).includes(seat))) {
           throw new Error(`zettel_wait: ${seat} has no grant in this record; ask a member to grant this seat before listening`);
@@ -606,7 +616,7 @@ export const zettelTools = (
       if (args["since"] === undefined) {
         const name = notebookName(seat), entry = ctx.resolveDir(name);
         if (entry) {
-          const reading = openRecord(entry.dir, { keysRoot: identity.keysRoot });
+          const reading = readOf(entry.dir);
           if (reading.cls.kind === "signed" && membersOf(reading.cls).includes(seat)) {
             notebook = { record: name, text: renderBody(bodyReadings(reading.doc), { handles: true, authors: true }) };
           }
@@ -770,7 +780,7 @@ export const zettelTools = (
       if (view !== "body" && view !== "comments" && view !== "handles") {
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
-      const { doc, cls, txns, baseJson, sealedAbsent } = openRecord(dir, { keysRoot: identity?.keysRoot });
+      const { doc, cls, txns, baseJson, sealedAbsent } = readOf(dir);
       // `changes` NAMES WRITES; it is not a cursor. `zettel_wait`'s `since` is the cursor in this
       // family, and row 170's `since` on this tool is another -- keeping the two words apart is
       // what stops "what moved after this point" and "what did these writes do" sharing a name.
@@ -886,7 +896,7 @@ export const zettelTools = (
       // wording (find.ts), so that refusal has exactly one source of truth. Only a missing or
       // non-string query is caught here.
       if (typeof query !== "string") throw new Error("query is required: {\"query\": …}");
-      const doc = openRecord(dir, { keysRoot: identity?.keysRoot }).doc;
+      const doc = readOf(dir).doc;
       return renderFindText(findReadings(doc, query));
     },
   },
@@ -2035,7 +2045,7 @@ export const zettelTools = (
   // The stranger gate wraps OUTSIDE the notice: a refused stranger never reaches the tool, so
   // there is no receipt for a notice to follow.
   return tools.map((tool) => {
-    const noticed = withOwedNotice(tool, identity?.keysRoot);
+    const noticed = withOwedNotice(tool, readOf);
     return identity?.meet === undefined ? noticed : withMetSeat(noticed, identity.keysRoot, identity.meet);
   });
 };

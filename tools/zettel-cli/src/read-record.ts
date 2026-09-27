@@ -18,9 +18,10 @@
 // The refusal is spec §8.2's sentence, verbatim from `sentences.ts` — never paraphrased here.
 import type { Doc } from "@zettel/model";
 import {
-  classifyRecord, loadDoc, noKeyToReadSentence, parseAnyTxn, seatAvatarsOfEnvelopes,
-  type AvatarClaimSource, type LoadSkip, type TxnEnvelopeV2, type QuarantinedTxn, type RecordClass, type SealedAbsence, type TxnFile,
-  type Unsealer,
+  classifyRecord, loadDoc, loadOnto, noKeyToReadSentence, parseAnyTxn, seatAvatarsOfEnvelopes,
+  txnUnsealerOf,
+  type AvatarClaimSource, type LoadSkip, type TxnEnvelopeV2, type QuarantinedTxn, type RecordClass, type SealedAbsence,
+  type SealedReplay, type TxnFile, type Unsealer,
 } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
 import { unsealerFrom, type Warn } from "./epoch-keys.ts";
@@ -148,6 +149,48 @@ export const applyFrom = (
   // call site allowed to pass it; see the parameter's own note in doc-dir.ts.
   const doc = loadDoc(baseJson, apply, opts.onQuarantine, opts.onSkips, seal, cls, basePlaintext);
   return { doc, sealedAbsent };
+};
+
+/**
+ * `applyFrom`, entered one step later: the caller already holds the document.
+ *
+ * The reason this exists is cost, and it is measured: `applyFrom` deserializes its `baseJson`, and
+ * on a 2955-transaction record that is 186ms — most of what applying a one-transaction tail is
+ * trying to save.
+ *
+ * There is no `basePlaintext` here, because the question it answers cannot arise: that flag tells
+ * `loadDoc` whether the BYTES it was handed are a sealed envelope or already-plaintext, and a
+ * caller handing over a `Doc` has answered it by construction. Everything else is `applyFrom`'s —
+ * including the rule that THE KEY RING IS BUILT FROM THE WHOLE CHAIN, never from `apply`.
+ */
+export const applyOnto = (
+  doc: Doc,
+  apply: readonly TxnFile[],
+  cls: RecordClass,
+  chain: readonly TxnFile[],
+  subject: string,
+  opts: ReadOpts = {},
+): { readonly doc: Doc; readonly sealedAbsent: readonly SealedAbsence[] } => {
+  const sealedAbsent: SealedAbsence[] = [];
+  const salt = cls.kind === "signed" && cls.regime === "sealed" ? cls.salt : null;
+  let seal: SealedReplay | undefined;
+  if (cls.kind === "signed" && cls.regime === "sealed" && salt !== null) {
+    const unseal = opts.keysRoot === undefined
+      ? null
+      : unsealerFrom(cls, salt, chain, opts.keysRoot, opts.warn);
+    if (unseal === null) throw new Error(noKeyToReadSentence(subject));
+    seal = {
+      unseal,
+      onSealed: (absent) => { sealedAbsent.push(...absent); },
+      // The REAL unsealer, always, and `SealedReplay` is why it cannot be forgotten. `loadDoc`'s
+      // synthetic `() => null` exists for one case — a base this reader could not open — and that
+      // case cannot reach here: the caller is holding the opened document. There are no
+      // `baseAbsences` for the same reason.
+      unsealOf: txnUnsealerOf(unseal),
+    };
+  }
+  const next = loadOnto(doc, apply, opts.onQuarantine, opts.onSkips, seal, cls);
+  return { doc: next, sealedAbsent };
 };
 
 /**

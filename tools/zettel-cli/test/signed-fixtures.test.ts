@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyRecord, parseAnyTxn } from "@zettel/collaboration";
+import { classifyRecord, parseAnyTxn, orderKeyOf } from "@zettel/collaboration";
+import { compareOrder } from "@zettel/editor-core";
 import { readDir } from "../src/doc-io.ts";
-import { signedSealedRecord, signedClearRecord, unsignedRecord } from "./signed-fixtures.ts";
+import { highKeyOf } from "../src/snapshot.ts";
+import { signedSealedRecord, signedClearRecord, unsignedRecord, appendToFixture } from "./signed-fixtures.ts";
 
 // Each builder must produce what it CLAIMS. The snapshot work's whole detour came from a fixture
 // whose regime nobody had checked, so this file checks the regime and nothing else.
@@ -61,4 +63,19 @@ test("the three builders do not collide — each gets its own directory and keys
   const dirs = [a.dir, b.dir, c.dir];
   assert.equal(new Set(dirs).size, 3, "each fixture is its own record");
   assert.equal(new Set([a.keysRoot, b.keysRoot, c.keysRoot]).size, 3, "each fixture is its own keystore");
+});
+
+test("a fixture can grow, and the new transaction sorts last", () => {
+  const fx = signedSealedRecord();
+  const before = readDir(fx.dir).txns;
+  const landed = appendToFixture(fx, "One more paragraph.");
+  const after = readDir(fx.dir).txns;
+
+  assert.equal(after.length, before.length + 1);
+  assert.ok(after.some((t) => t.name === landed.name));
+  // The point of the helper: it appends. A transaction that sorted early would silently make
+  // every stage-two test exercise the rebuild path instead of the incremental one.
+  const hi = highKeyOf(before)!;
+  assert.equal(compareOrder(orderKeyOf(parseAnyTxn(landed.json)), hi) > 0, true,
+    "appendToFixture produced a transaction that does not sort after the record");
 });
