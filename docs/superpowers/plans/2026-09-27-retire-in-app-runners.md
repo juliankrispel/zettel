@@ -14,7 +14,21 @@
 
 - **`node scripts/typecheck-all.mjs` must print `typecheck-all: clean` before any merge.** The suites run through esbuild/tsx, which strip types without checking them, so a type-incorrect file passes every test and merges. `main` carried 88 type errors for four releases exactly this way. Running the tests is not running the typecheck.
 - **Compare suites against the merge base by failing test NAME, not by count.** Equal counts with different names is a regression in disguise.
-- **Measured baseline on this worktree, `cc/retire-runners` at `a2060ce6` (chunk aa of 4, 50 files):** three pre-existing failures, all server-spawn lifecycle tests, all environmental (agent sandbox cannot spawn/bind as the test expects) — `zettel edit binds nothing: it exits, and the server it names is still serving this document`; `killing zettel edit in flight leaves the server serving — same process, same epoch`; `two concurrent ensureServer calls yield ONE server, and both connect to it`. These three are **expected red** and are not this slice's doing. Chunks ab/ac/ad were still running when this plan was written: **re-establish the full baseline before Task 1 and record every failing name**, because a name not on the list is yours.
+- **Measured baseline on this worktree, `cc/retire-runners` at `a2060ce6`.** 1,364 passing, **12 failing**, across chunks aa/ab/ac (150 of 200 files). Every one is a server spawn/bind/pack/asset-build test that the agent sandbox cannot satisfy — none is this slice's doing, and all 12 are **expected red**:
+  1. `zettel edit binds nothing: it exits, and the server it names is still serving this document`
+  2. `killing zettel edit in flight leaves the server serving — same process, same epoch`
+  3. `two concurrent ensureServer calls yield ONE server, and both connect to it`
+  4. `a real zettel serve process stops when asked over HTTP, releases its note, and exits 0`
+  5. `every command in the package README runs, too`
+  6. `example: zettel edit opens this document on the one server, and leaves it running`
+  7. `example: zettel edit thesis.zettel`
+  8. `example: zettel serve comes up on loopback serving the shelf, and SIGINT takes the note with it`
+  9. `gate: the exit-0 adoption path is real end to end — a spawned CLI process exits 0 in budget, printing the receipt and the --no-browser line`
+  10. `in a tree with NO prior build, every asset both served pages ask for answers 200`
+  11. `the build is said out loud, because it takes a moment and silence reads as a hang`
+  12. `the packed tarball installs into a bare directory and works end to end`
+
+  **Chunk ad (the last 50 files) had not finished when this plan was written** — it was still running with 0 failures at 1,645 lines of output. Finish it and add any name it produces to this list **before** starting Task 1. A failing name not on this list is yours. Note that #5, #6, #7 and #8 are `help-examples` cases: Task 4 removes verbs and therefore removes examples, so expect this set to *shrink*; a shrinking baseline is fine, a changing one is not.
 - **Running the CLI suite in this sandbox needs `TMPDIR` pointed somewhere writable.** `scripts/with-fresh-tmpdir.mjs` exits **rc=1 with zero output** — silently — when its one `mkdtempSync` hits the machine temp (currently 2.2 GB, 40+ hours of leaked fixtures). Run suites as `TMPDIR=<scratch> TMP=<scratch> TEMP=<scratch> node ../../scripts/with-fresh-tmpdir.mjs node --import tsx --test test/*.test.ts`, and in **chunks of ~50 files** — the full 200-file glob dies silently in this environment even with TMPDIR set.
 - **Version and changelog in the same commit as the change.** Derive the bump: read the live `tools/zettel-cli/package.json`, assert it matches the newest `CHANGELOG.md` heading, increment from there — never type a number read earlier. This slice **removes verbs a reader of the help text must unlearn**, so it is a **minor**, not a patch.
 - **Changelog copy guard.** Entries go in the native update dialog. Say what the person can do now or which annoyance is fixed, in the names they see in the app; one change per bullet; no implementation detail, no "seamless"/"robust".
@@ -43,7 +57,7 @@
 
 **Deleted tests (~4,100 lines):** `watch-*.test.ts` (9), `attend-loop`, `staff-hire`, `staff-records`, `staff-verb`, `runners-config`, `wake-context`, `mention-hire`, `notebooks`, `notebook-birth`, `codex-app-server`, `dispatch`, `sessions-state`, `sessions-verb`.
 
-**UI surface:** filled in by Tasks 6-7 from the inventory in `docs/superpowers/plans/2026-09-27-retire-in-app-runners-ui-inventory.md`.
+**UI surface (Tasks 6-7), measured:** deleted — `.shell/staff.html` (37), `staff.ts` (610), `staff.css` (92), `staff.test.ts` (645), `zoom/staff-level.test.ts` (141), `butler/test/staff-route.test.ts` (107), `e2e/shell-staff.e2e.ts` (179), `e2e/shell-zoom-staff.e2e.ts` (154), `e2e/mention-hire.e2e.ts` (58) = **2,023 lines**. Kept and narrowed — `.shell/staff-model.ts` (155) + its test (78), because the `@` menu and the margin read through it. Edited — 20 zoom/shell modules and 14 test files the inventory enumerates in Task 6.
 
 ---
 
@@ -356,9 +370,146 @@ never anyone's writing."
 
 ---
 
-## Tasks 6-7: the staff UI surface and the staff→agent rename
+## A gap in row 180, found while inventorying the UI — read before Task 6
 
-**Blocked on inventory.** These two tasks cover the zoom shell's `#staff` level, `.shell/staff.{html,ts,css}` + `staff-model.ts`, the `/.staff/` route in `tools/butler/src/serve.ts`, the newsprint build entries, and the complete `zoom-disc-staff` → `zoom-disc-agent` class rename with its CSS selectors. Writing them without the exact file:line inventory would put placeholders in a plan whose whole job is to have none, so they are deliberately unwritten here and are filled from the survey now running. **Do not start Task 6 until they are written.** Tasks 1-5 are independent of them and can proceed.
+Row 180 keeps the `@` menu as the surviving hiring door and deletes the staff surface. **Those two instructions conflict**, and the conflict is not visible from row 180's file list.
+
+The `@` menu's seat list comes from `fetchKnownSeats` (`tools/newsprint/web/.shell/zoom/conversation/known-seats.ts:16-24`), which fetches **`/.well-known/zettel/staff`** and parses it with `snapshotOf` from `.shell/staff-model.ts`. That endpoint is served by `tools/butler/src/serve.ts:1039-1058` from a reader injected as `ServeOptions.staff` (`:254-256`), and the only thing that fills it is `tools/zettel-cli/src/serve-verb.ts:1101` — built from `detectRunners`, `staffRecords` and `discoverAccounts`, all of which Tasks 3 and 5 delete. `.shell/margin.ts` reads the same endpoint on a timer (`primeMarginStaff`, `:312`).
+
+So deleting the staff reader outright would leave the `@` menu — row 180's *replacement* hiring door — with no seats to offer, and the margin polling a 503. The endpoint and `staff-model.ts` therefore **survive in narrowed form**: `fetchKnownSeats` already reads a `snapshot.introduced` array beside `snapshot.runners`, so the change is to keep `introduced` and drop `runners`. This contradicts the audit's §B "retire with A" for the staff *reader*; the staff *page* still goes. Flagged for Julian as an amendment row 180 needs; the plan below assumes the narrowed reader, because the alternative is a hiring door that cannot name anyone.
+
+**Also not in row 180:** `tools/butler/src/agent-supervisor.ts` is in-app agent supervision (its `:139` tells an agent "Being available as staff does not change your role…"). Row 180's list does not mention it. Task 6 Step 1 decides its fate by grep and reports it rather than assuming.
+
+---
+
+## Task 6: Retire the staff page; narrow the staff reader to introduced seats
+
+**Files:**
+- Delete: `tools/newsprint/web/.shell/staff.html` (37), `staff.ts` (610), `staff.css` (92), `staff.test.ts` (645)
+- Delete: `tools/newsprint/e2e/shell-staff.e2e.ts` (179), `shell-zoom-staff.e2e.ts` (154), `mention-hire.e2e.ts` (58)
+- Delete: `tools/newsprint/web/.shell/zoom/staff-level.test.ts` (141), `tools/butler/test/staff-route.test.ts` (107)
+- **Keep, narrowed:** `tools/newsprint/web/.shell/staff-model.ts` (155) and `staff-model.test.ts` (78) — `snapshotOf` survives for `known-seats.ts` and `margin.ts`
+- Modify: `tools/newsprint/web/build.mjs:23` (remove the `.shell/staff.ts` entry); `tools/zettel-cli/build.mjs:154-155` (entry) and `:171` (drop `staff.html`, `staff.css` from the copy list)
+- Modify: `tools/butler/src/serve.ts:1405-1412` (delete the `/.staff/` static route), keep `:1039-1058` (the JSON reader)
+- Modify: `tools/newsprint/web/.shell/shelf.ts:73` (remove the `Staff` link)
+- Modify: `tools/newsprint/web/.shell/zoom/index.html:39` (drop `../staff.css`), `:79-81` (drop `#zoom-staff`, `#staff-refusal`, `#staff-list`)
+- Modify: `tools/newsprint/web/.shell/zoom/main.ts` — the import at `:32`, `staffHost` at `:51`, `staff`/`hideStaff` at `:67-71`, the level branch at `:278-279` and `:410-426`, and `hideStaff()` at `:403`, `:429`, `:606`, `:629`, `:674`
+- Modify: `tools/newsprint/web/.shell/zoom/levels.ts` — `StaffLevel` at `:18-19`, the union at `:21`, `hashFor` at `:42`, `levelFromHash` at `:54` and `:63`
+- Modify: `tools/newsprint/web/.shell/zoom/mount.ts:487-491`, `:138`, `:144`, `:572`; `topbar.ts:36`, `:172`, `:199`, `:207`, `:276`, `:281`, `:289-290`, `:309`, `:348`; `find-sources.ts:48`; `find-rank.ts:19`, `:81`; `find.ts:38`, `:55`, `:77`; `sidebar.ts:154-156`, `:167`; `people.ts:115`, `:186`
+- Modify: `tools/newsprint/web/.shell/zoom/conversation/hire.ts` (reads the endpoint at `:38`)
+- Modify tests, do not delete: `.shell/margin.test.ts` (33 hits), `css-contract.test.ts:23-26,606,618,622,624`, `zoom/topbar.test.ts` (15 hits), `zoom/levels.test.ts:60,61,69,70,74,396`, `zoom/find.test.ts:9,146-158`, `zoom/find-rank.test.ts`, `zoom/people.test.ts:65,93`, `zoom/sidebar.test.ts:77,132,134,141`, `zoom/motion.test.ts:1003`, `.shell/shelf.test.ts:110`, `zoom/conversation/{view,mount}.test.ts`, `e2e/shell-mention-menu.e2e.ts`, `e2e/shell-zoom-page.e2e.ts:2358-2365`
+
+**Interfaces:**
+- Consumes: Tasks 3 and 5, which removed the runner half of the reader.
+- Produces: `/.well-known/zettel/staff` keeps its path and its `{ introduced: [...] }` shape and **loses `runners`**. `fetchKnownSeats` keeps its signature `(fetcher?: typeof fetch) => Promise<readonly KnownSeat[]>` and returns only `source: "introduced"` seats. `snapshotOf` keeps its name and its export site (`.shell/staff-model.ts`). Do not rename the endpoint in this task — a path rename is a visible change deserving its own row, and `margin.ts`, `hire.ts` and `known-seats.ts` all hardcode it.
+
+- [ ] **Step 1: Settle the two open questions by grep, and write the answers here**
+
+```bash
+grep -rn "agent-supervisor" tools/ apps/ --include='*.ts' --include='*.rs' | grep -v node_modules
+grep -rn "snapshot.runners\|\.runners\b" tools/newsprint/web/.shell --include='*.ts' | grep -v test
+```
+
+First tells you whether `agent-supervisor.ts` is reachable from anything that survives; second tells you every place that reads `runners` off the snapshot and so must stop. Write both answers into this task as a note before editing. Do not assume `agent-supervisor.ts` goes — row 180 does not list it, so its removal needs evidence or Julian.
+
+- [ ] **Step 2: Write the failing test — the `@` menu still names an introduced seat with no runners anywhere**
+
+```ts
+test("the @ menu offers introduced seats when the host has no runners at all", async () => {
+  const seats = await fetchKnownSeats(stubFetch({ introduced: [{ seat: "cc/brought", purpose: "review" }] }));
+  assert.deepEqual(seats.map(s => s.seat), ["cc/brought"]);
+  assert.equal(seats.every(s => s.source === "introduced"), true);
+});
+
+test("a snapshot that still carries runners does not offer them", async () => {
+  const seats = await fetchKnownSeats(stubFetch({ runners: [{ seat: "cc/old" }], introduced: [] }));
+  assert.deepEqual(seats, [], "a leftover runner entry must not appear in the menu");
+});
+```
+
+Put these in `tools/newsprint/web/.shell/zoom/conversation/known-seats.test.ts` (create it if absent — the inventory found no test file for it, which is itself worth fixing here).
+
+- [ ] **Step 3: Run them**
+
+Run: `node scripts/with-fresh-tmpdir.mjs npx vitest run tools/newsprint/web/.shell/zoom/conversation/known-seats.test.ts`
+Expected: the second test FAILS — today `fetchKnownSeats` maps `snapshot.runners` into the list with `source: "hired"`. If both pass immediately, your stub is not shaped like the real snapshot; check it against `snapshotOf` before believing it.
+
+- [ ] **Step 4: Narrow `fetchKnownSeats` and the reader**
+
+Drop the `snapshot.runners.map(...)` clause from `known-seats.ts:21`, leaving the `introduced` clause. In `serve-verb.ts:1101`, rebuild the reader to report introduced seats only. Rewrite the doc comment at `known-seats.ts:11-15`, which currently says "introduced … **and hired (a runner, named by the person at the hire)**" — that clause becomes false here, and a stale comment describing a retired mechanism is exactly what this repository's prose rule forbids.
+
+- [ ] **Step 5: Delete the page and its routes, then fix every referrer**
+
+Delete the files listed above; remove the build entries; delete `serve.ts:1405-1412`; remove the `shelf.ts:73` link; strip the staff markup and stylesheet link from `zoom/index.html`; remove `StaffLevel` and its hash grammar from `levels.ts`; remove the level branch and mount from `zoom/main.ts`; remove the `place`/`staff` rows from `find-sources.ts:48` and the `staff` member of `FindKind` (`find-rank.ts:19`, its rank at `:81`, the label at `find.ts:38`); reword the three find/sidebar strings that enumerate "records, passages, conversations and staff" (`find.ts:55`, `:77`, `sidebar.ts:167`) and the two `people.ts` sentences (`:115`, `:186`).
+
+- [ ] **Step 6: Run every suite the inventory named**
+
+Run: `node scripts/with-fresh-tmpdir.mjs npx vitest run tools/newsprint tools/butler`
+Expected: the two new tests pass; the "modify, do not delete" tests pass after their staff assertions are updated. `css-contract.test.ts` is the informative one — it asserts `staff.css` resolves the shared dark tokens, and that assertion must be *removed*, not made vacuous. Then `npx playwright test` for the e2e set, remembering that three scenes are deleted and `shell-zoom-page.e2e.ts:2358-2365` is edited.
+
+- [ ] **Step 7: Typecheck and commit**
+
+```bash
+node scripts/typecheck-all.mjs
+git commit -m "feat(newsprint): retire the staff page; the @ menu reads introduced seats
+
+The staff page, its route, its stylesheet and its three e2e scenes go. The
+staff READER does not: the @ menu row 180 keeps as the hiring door reads its
+seat list from /.well-known/zettel/staff, and the margin polls the same
+endpoint, so deleting it would leave the replacement door unable to name
+anyone. The endpoint keeps its path and loses its runners, offering introduced
+seats only."
+```
+
+---
+
+## Task 7: `staff` becomes `agent` in the words and the classes
+
+Row 158 ruled the UI word is *agents*; row 180 names `zoom-disc-staff` → `zoom-disc-agent`. This task is the rename, and it comes last because it is the one task that is pure search-and-replace risk: **do not run a bulk `sed` over these files.** Fresh assertions written in Tasks 1-6 contain the word "staff" in test names and comments deliberately, and a sweep inverts them. Targeted edits only.
+
+**Files:**
+- Modify: `tools/newsprint/web/.shell/zoom/topbar.ts:45-47` — `discKindFor`'s return type `"you" | "staff" | "person"` becomes `"you" | "agent" | "person"`, and the returned literal changes
+- Modify: `tools/newsprint/web/.shell/zoom/people.ts:139` — the **only inline literal**: `person.seat === seat ? "you" : agent ? "staff" : "person"`
+- Modify: `tools/newsprint/web/.shell/zoom.css:498` — `.zoom-disc-staff` → `.zoom-disc-agent` (and the comment at `:495-497`)
+- Modify tests that assert the class by name: `zoom/topbar.test.ts:42`, `:257`; `zoom/conversation/view.test.ts:193`
+- Untouched by design: the six sites that build the class as `zoom-disc-${kind}` (`topbar.ts:332`, `sidebar.ts:146`, `door.ts:214`, `passage-page.ts:76`, `documents-view.ts:245`, `conversation/view.ts:70`) need no edit — they follow `discKindFor`
+- Modify: `tools/butler/src/agent-supervisor.ts:139` **only if** Task 6 Step 1 found it survives; otherwise it went with Task 6
+
+**Interfaces:**
+- Consumes: Task 6's deletions (so no deleted file is renamed).
+- Produces: `discKindFor` returns `"you" | "agent" | "person"`. Every consumer interpolates it, so the type is the whole contract.
+
+- [ ] **Step 1: Write the failing test**
+
+```ts
+test("an agent seat's disc is classed agent, not staff", () => {
+  const bar = mountTopbar({ seats: ["cc/brought"], self: "julian" });
+  assert.ok(bar.querySelector(".zoom-disc-agent"), "the agent disc must carry the agent class");
+  assert.equal(bar.querySelector(".zoom-disc-staff"), null, "and must not carry the retired one");
+});
+```
+
+- [ ] **Step 2: Run it** — expect FAIL on the first assertion (the class is still `zoom-disc-staff`).
+
+- [ ] **Step 3: Rename, in the four places that decide it**
+
+`discKindFor`'s type and literal; `people.ts:139`'s inline literal; the CSS selector; the three test assertions. Nothing else — `grep -rn 'zoom-disc-staff' tools/` must come back empty afterwards, and `grep -rn 'zoom-disc-agent' tools/` must show the CSS rule plus the tests, with the six interpolation sites unchanged.
+
+- [ ] **Step 4: Prove the accessible name did not change**
+
+The inventory established that the `"staff"` kind never reaches an `aria-label` or `title` — `topbar.ts:338`, `door.ts:219` and `passage-page.ts:81` branch only on `"you"`. Confirm that still holds: `grep -n 'aria-label\|\.title' tools/newsprint/web/.shell/zoom/{topbar,door,passage-page}.ts` and check no line interpolates `kind`. If one does, this rename changes what a screen reader says and needs a copy decision, not a find-and-replace.
+
+- [ ] **Step 5: Run the zoom suites**
+
+Run: `node scripts/with-fresh-tmpdir.mjs npx vitest run tools/newsprint/web/.shell/zoom`
+Expected: PASS. Then the zoom e2e scenes.
+
+- [ ] **Step 6: Typecheck and commit**
+
+```bash
+node scripts/typecheck-all.mjs
+git commit -m "refactor(newsprint): the disc of an agent is classed agent (row 158)"
+```
 
 ---
 
