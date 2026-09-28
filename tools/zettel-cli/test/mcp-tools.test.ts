@@ -24,8 +24,6 @@ import { readDir, writeTxn } from "../src/doc-io.ts";
 import { blockReading, bodyReadings } from "../src/reading.ts";
 import { readRecord } from "../src/read-record.ts";
 import { createWaiters } from "../src/mcp-wait.ts";
-import { decideDispatch } from "../src/dispatch.ts";
-import type { RunnerEntry } from "../src/runners-config.ts";
 import { keyFor } from "../src/keystore.ts";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { relayClient } from "../src/relay-client.ts";
@@ -757,13 +755,17 @@ test("zettel_grant: the founder grants a HIGHER-sorting seat, and the grantee's 
 
 // ── Row 141: a granted seat is mentionable, and an unlinked mention refuses ───────────────────
 
-// THE GATE THE ROW SPECIFIES, and the exact shape that failed on 2026-09-13: a staff seat granted
+// THE GATE THE ROW SPECIFIES, and the exact shape that failed on 2026-09-13: an agent seat granted
 // in a record it has never written in. Before this, `@archivist/claude` here stayed plain
-// characters, `mentionedSeats` returned nothing, the dispatcher reported `mentioned=[]`, no runner
-// spawned, and every layer answered ok. The wake is asserted through the DISPATCHER'S own
-// question asked of the landed transaction — not through the tool's receipt, which was the thing
+// characters, `mentionedSeats` returned nothing, and every layer answered ok. The mention is
+// asserted against the LANDED TRANSACTION — not against the tool's receipt, which was the thing
 // that lied.
-test("a granted seat that has never written is mentionable through the door, and really wakes", async () => {
+//
+// Narrowed 2026-09-28 (board row 180): the second half asked `decideDispatch` whether the mention
+// would summon a process. There is no in-app runner to summon any more, so the arm went with
+// `dispatch.ts`. What is left is the half that was always the point — that the mention really lands
+// in the record, and that the composer mints the same object the door does.
+test("a granted seat that has never written is mentionable through the door, and the mention really lands", async () => {
   const held = tmp("tools-mention-granted-");
   const keysRoot = tmp("tools-mention-granted-keys-");
   const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust", "julian");
@@ -785,16 +787,6 @@ test("a granted seat that has never written is mentionable through the door, and
   assert.ok(woken.includes("archivist/claude"),
     `the mention must summon the granted seat; landed transactions mention ${JSON.stringify(woken)}`);
   assert.deepEqual(woken.filter((seat) => seat === "archivist/claude"), ["archivist/claude"]);
-  const runner: RunnerEntry = {
-    seat: "archivist/claude", argv: ["/usr/bin/true", "{prompt}"], sessionIdField: "session_id",
-    timeoutMs: 1000, resumeWithinMs: 1000, machine: { repos: [held], egress: "none" },
-  };
-  const dispatch = decideDispatch(parseAnyTxn(landed.at(-1)!.json), {
-    recordId: null, record: "trust", file: landed.at(-1)!.name, thread: commentReceipt.thread,
-    signed: true, granted: (seat) => seat === "archivist/claude", runners: [runner],
-  });
-  assert.deepEqual(dispatch.mentioned, ["archivist/claude"]);
-  assert.deepEqual(dispatch.dispatches.map((row) => row.wake.seat), ["archivist/claude"]);
 
   // The menu set and shared parser mint the same object as the MCP door.
   const seats = mentionableFrom([], [], seatsInDoc(beforeDoc), "julian", ["archivist/claude"]).map((row) => row.seat);

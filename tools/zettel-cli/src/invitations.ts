@@ -1,4 +1,4 @@
-import { prepareMentionHire } from "./mention-hire.ts";
+import { prepareMentionHire } from "./hire.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { OnLanded } from "./identity-door.ts";
 import { readFileSync } from "node:fs";
