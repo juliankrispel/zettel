@@ -1,7 +1,6 @@
 import { editBlocks, wrapBlocks } from "./mcp-edits.ts";
 import { bodyBlocksSchema, replyBlocksSchema, bodyBlocks, replyBlocks, movedSince, structuredBody, structuredThreads, spanSchema } from "./mcp-blocks.ts";
 import { changeSetFromNames } from "./change-set-args.ts";
-import { notebookName } from "./notebooks.ts";
 import { requireReplyAssets } from "./image.ts";
 import { recordCopies } from "./shelf-names.ts";
 import { appendPlacement, currentReading, resolveReading } from "./structured-writes.ts";
@@ -372,7 +371,7 @@ export const SEAT_BEARING_TOOLS = new Set([
 ]);
 
 export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
-  zettel_wait: "a bounded reading of owed mentions with its own cursor and optional notebook",
+  zettel_wait: "a bounded reading of owed mentions with its own cursor",
   zettel_invite:
     "seat names the invitee, not the acting caller -- a notice here would leak the invitee's " +
     "owed work to the inviter",
@@ -573,12 +572,12 @@ export const zettelTools = (
     description:
       "Wait up to 45 seconds for an unanswered mention of your introduced, granted agent seat. " +
       "Use the record name from zettel_list_records, including app-held records; no local path or export is needed. " +
-      "Returns {event, cursor}, plus your granted notebook on the first call (without since); read it before working. Event names the thread, passage and exact last turn, or null at the bound. " +
+      "Returns {event, cursor}. Event names the thread, passage and exact last turn, or null at the bound. " +
       "Pass the returned cursor as since on the next call. AN ANSWER THAT ARRIVES EMPTY IS A "
       + "DROPPED CALL, NOT AN IDLE ONE: an idle bound always answers {event: null, cursor}, so an "
       + "empty body means the connection went, and the SAME cursor should be retried. " +
       "Omit since to recover all still-outstanding mentions, including after a restart. " +
-      "Listening is presence and takes precedence over a hired runner. Delivery acknowledges nothing: " +
+      "Delivery acknowledges nothing: " +
       "read the thread, answer with zettel_reply (handle=event.thread, plus replyTo when supplied), " +
       "do assigned work, then wait again.",
     inputSchema: {
@@ -595,7 +594,7 @@ export const zettelTools = (
       if (!seat.includes("/")) throw new Error(humanSeatRefusal("zettel_wait", seat));
       if (identity === undefined || !hasKeyFor(seat, identity.keysRoot)) throw new Error(strangerSeatRefusal("zettel_wait", seat));
       if (waits === undefined) throw new Error("zettel_wait: this host has no listening surface");
-      if (ctx.seatsHere?.(dir).includes(seat)) throw new Error(`zettel_wait: ${seat} is already claimed by a live connection or running staff`);
+      if (ctx.seatsHere?.(dir).includes(seat)) throw new Error(`zettel_wait: ${seat} is already claimed by a live connection`);
       let landed = -Infinity;
       let owed: readonly WaitEvent[] = [];
       const read = () => {
@@ -613,21 +612,15 @@ export const zettelTools = (
         landed = current;
         return owed;
       };
-      read(); // A refused reading must never claim presence or suppress a runner.
-      let notebook: { record: string; text: string } | undefined;
-      if (args["since"] === undefined) {
-        const name = notebookName(seat), entry = ctx.resolveDir(name);
-        if (entry) {
-          const reading = readOf(entry.dir);
-          if (reading.cls.kind === "signed" && membersOf(reading.cls).includes(seat)) {
-            notebook = { record: name, text: renderBody(bodyReadings(reading.doc), { handles: true, authors: true }) };
-          }
-        }
-      }
-      return JSON.stringify({ ...await waits.wait({
+      read(); // A refused reading must never claim presence.
+      // A wait answers {event, cursor} and nothing else. It used to hand back the seat's notebook
+      // on the first call -- the memory abstraction, retired by board row 180: whoever brings an
+      // agent supplies its context. Existing notebook records are untouched and readable like any
+      // other record; nothing is delivered unasked.
+      return JSON.stringify(await waits.wait({
         dir, seat, read, since: args["since"], maxSeconds: args["maxSeconds"],
         ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
-      }), ...(notebook === undefined ? {} : { notebook }) });
+      }));
     },
   },
   {

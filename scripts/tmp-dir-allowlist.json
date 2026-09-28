@@ -76,7 +76,6 @@
   "tools/zettel-cli/test/mcp-scoped-read.test.ts",
   "tools/zettel-cli/test/mcp-structured.test.ts",
   "tools/zettel-cli/test/mcp-tools.test.ts",
-  "tools/zettel-cli/test/notebook-birth.test.ts",
   "tools/zettel-cli/test/open-threads.test.ts",
   "tools/zettel-cli/test/option-boundary.test.ts",
   "tools/zettel-cli/test/owed-notice.test.ts",

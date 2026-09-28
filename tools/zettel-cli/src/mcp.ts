@@ -9,7 +9,8 @@ export interface McpRecordEntry { readonly name: string; readonly dir: string; r
 export interface McpCtx {
   /** The HTTP response closed before the tool finished. Long reads must release presence. */
   readonly signal?: AbortSignal;
-  /** Live listeners and running staff; a wait must not duplicate work already handed out. */
+  /** Seats a live connection or a listening session already holds here; a wait must not duplicate
+   *  work already handed out. */
   readonly seatsHere?: (dir: string) => readonly string[];
   readonly list: () => readonly McpRecordEntry[];
   readonly resolveDir: (name: string) => McpRecordEntry | null;

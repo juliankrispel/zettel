@@ -20,6 +20,7 @@ import {
   SEAT_BEARING_TOOLS, EXCLUDED_SEAT_TOOLS,
 } from "../src/mcp-tools.ts";
 import { handleMcp, type McpCtx, type McpRecordEntry, type McpTool } from "../src/mcp.ts";
+import { grantAtDoor, writeAtDoor } from "../src/identity-door.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { blockReading, bodyReadings } from "../src/reading.ts";
 import { readRecord } from "../src/read-record.ts";
@@ -219,6 +220,51 @@ test("two zettel_wait calls on an unchanged record fold the chain once in total"
   await wait.call({ record: "r", seat: fx.second, maxSeconds: 0 }, ctx);
   await wait.call({ record: "r", seat: fx.second, maxSeconds: 0 }, ctx);
   assert.equal(classifyCountForTests() - before, 1, "two waits folded the chain more than once");
+});
+
+// TASK 5c (2026-09-28, board row 180): the memory abstraction is retired. `zettel_wait` used to
+// look up a record named after the seat and hand its whole body back on the first call, and the
+// tool description told the agent to read it before working. Whoever brings an agent supplies its
+// context; that is what BYO means. The record itself is untouched -- this fixture BUILDS the
+// notebook the retired lookup would have found (signed, the seat a member, a non-empty body) and
+// then asserts the wait does not carry it. The name is spelled out rather than imported, because
+// `notebooks.ts` is deleted by this same task and the gate has to outlive it.
+test("a first wait carries no notebook -- the memory abstraction is retired", async () => {
+  const held = tmp("wait-no-notebook-held-");
+  const keysRoot = tmp("wait-no-notebook-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const ctx = ctxOver(held);
+  const seat = "cc/brought";
+  const grant = grantAtDoor(ctx, keysRoot);
+
+  // The record the seat listens in: signed, founded by the person, the seat granted.
+  custody.birth("notes", "julian", { clear: true });
+  assert.equal(grant({ record: "notes", seat: "julian", grantee: seat }).ok, true);
+
+  // The notebook that WOULD have been delivered: `notebookName(seat)` as notebooks.ts spelled it.
+  const notebook = `${seat.replace(/\//gu, "-")}'s notebook`;
+  custody.birth(notebook, "julian", { clear: true });
+  assert.equal(grant({ record: notebook, seat: "julian", grantee: seat }).ok, true);
+  const notebookDir = join(held, `${notebook}.zettel`);
+  const grown = readDir(notebookDir);
+  const author = new Client("julian", grown.baseJson, grown.txns);
+  writeAtDoor(
+    notebookDir,
+    author.appendBlocks([{ kind: "paragraph", text: "Standing instruction: keep it plain.", spans: [] }], undefined, undefined, "test/fixture", Date.now()),
+    "julian", grown.txns, { keysRoot },
+  );
+  const notebookCls = classifyRecord(readDir(notebookDir).txns);
+  assert.ok(notebookCls.kind === "signed" && notebookCls.authorized.has(seat),
+    "the fixture notebook must be signed with the seat as a member, or the gate proves nothing");
+  assert.ok(bodyReadings(readRecord(notebookDir, { keysRoot }).doc).some((row) => row.text.includes("keep it plain")),
+    "the fixture notebook must have a body, or the gate proves nothing");
+
+  const tools = zettelTools(custody, { keysRoot }, undefined, createWaiters());
+  const answered = JSON.parse(await toolNamed(tools, "zettel_wait").call(
+    { record: "notes", seat, maxSeconds: 0 }, ctx));
+  assert.deepEqual(Object.keys(answered).sort(), ["cursor", "event"],
+    "a wait answers {event, cursor} and nothing else -- no notebook is carried");
+  assert.ok(existsSync(notebookDir), "and the record itself is untouched: 5c deletes code, not writing");
 });
 
 // ── Chunk B: the nine write tools ──────────────────────────────────────────────────────────
