@@ -583,20 +583,21 @@ git commit -m "refactor(cli): move the presence ack, the roster read and the wak
 
 A separate commit matters here: if 5b turns out to delete something it should not have, the relocation is worth keeping and should not have to be disentangled from a 3,000-line deletion.
 
-### Task 5b: Delete
+### Task 5b: Delete — SEVEN passengers, not four
 
-- [ ] **Step 1: Prove nothing imports the doomed modules any more**
+**5a landed as `b2882da1`** (relocation byte-identical, verified by `diff`; 42/42 gate counts unchanged, then 49/49 including the two files below). It found two passengers the rewritten table missed, and the reviewer running 5b's Step 1 grep *early* found a seventh. **The plan has now under-counted this list twice, so treat the grep as the authority and the list below as a hint.**
 
-```bash
-cd tools/zettel-cli/src
-for m in attend dispatch runners-config staff-hire staff-records staff-verb notebooks mention-hire wake-context codex-app-server sessions-state; do
-  echo "--- $m"; grep -rn "from \"\(\./\)\?$m\.ts\"" . --include='*.ts' | grep -v "^\./$m\.ts:"
-done
-grep -rn 'watch/' . --include='*.ts' | grep -v '^\./watch/'
-cd ../test && grep -rln 'src/\(watch\|attend\|dispatch\|runners-config\|staff-\|notebooks\|mention-hire\|wake-context\|codex-app-server\|sessions-state\)' . | sort
-```
+The four 5a settled: `acknowledgeSeat` → `src/presence-ack.ts`, `fetchRoster`/`RosterRead`/`RosterFailure` → `src/roster.ts`, `wakeContextFromFile`/`WakeContext` → `src/wake-file.ts`, and `introduce-seat.test.ts` re-asserted against the introduction store instead of `staffListing`. Plus `test/roster-absence.test.ts:10`, re-pointed to `../src/roster.ts`.
 
-Expected: the first two commands print **nothing**. The third prints only files on the deletion list below — **any other file is a passenger you have not found yet, and it is the whole reason this task was rewritten.** Do not proceed past a surprise here; report it.
+**Three things 5b must handle that are NOT simple deletions:**
+
+1. **`test/suffix-hint.test.ts` (4 tests) imports `runWatch`** from `watch/index.ts` at `:8` and is on no deletion list. `runWatch` genuinely dies — this is not relocatable. Two of its four tests are `runWatch` arms (`:40` and one arm of `:60`); the other two exercise `readDir` and `cmdEdit`, and `suffixHint` itself lives in `src/shelf.ts` and survives. **Drop the two `runWatch` arms; keep the file.**
+
+2. **`test/mcp-tools.test.ts` imports `decideDispatch` (`:27`) and `type RunnerEntry` (`:28`)**, used at `:788`/`:792` inside the test *"a granted seat that has never written is mentionable through the door, and really wakes"* (`:766`). This is the MCP door's own test file and is emphatically not deletable. **Narrow the test to its surviving half:** "is mentionable through the door" is `mintableSeats`/`fetchRoster`, which 5a just relocated and which still works; "and really wakes" was the runner. Rename it to say what it now proves, the way Task 3 renamed its scenes — do not leave a name promising a wake that no longer happens.
+
+3. **`test/wake-context.test.ts` is on the deletion list, but `wakeContextFromFile` SURVIVES** in `src/wake-file.ts`. Its 3 tests are the only unit coverage of a function that is a documented argument of a surviving verb (`answer`'s wake file). **Re-point it to `../src/wake-file.ts` and rename it `wake-file.test.ts`; do not delete it.** Deleting coverage of surviving behaviour is how a retirement quietly becomes a regression.
+
+**Also flagged by 5a, for whoever owns it rather than for 5b:** `positionLike` is now a verbatim third copy of the same predicate, in `serve-verb.ts:139` and `wake-file.ts:24`. `threadTouched` and `wakeContextFromFile` share the whole thread walk and differ only in input (decrypted view vs. opening `txns/<file>` itself), output (the latter also finds the reply marker) and loop shape (first-match vs. exhaustive). A shared `positionLike` export would remove the drift risk without touching either walk. **Not 5b's** — 5b forbids refactors as much as 5a did.
 
 - [ ] **Step 2: Delete**
 
