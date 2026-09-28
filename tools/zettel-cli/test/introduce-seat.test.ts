@@ -9,7 +9,6 @@ import { zettelTools, strangerSeatRefusal, humanSeatRefusal, EXCLUDED_SEAT_TOOLS
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir } from "../src/doc-io.ts";
 import { hasKeyFor, introduceSeat, introductionOf, keyFor, listIntroductions } from "../src/keystore.ts";
-import { staffListing } from "../src/staff-verb.ts";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 
@@ -222,12 +221,16 @@ test("zettel_introduce is a documented seat-tool exclusion: its seat is the call
   assert.match(description, /namespace\/purpose/);
 });
 
-test("zettel staff lists the seats this host has met, with their purpose", () => {
+// THE SEATS THIS HOST HAS MET are the introductions, and nothing else. This used to be read
+// through `zettel staff`'s listing, which composed the introductions with the runners.json
+// entries and subtracted the hired from the met. The verb is retired (board row 180) and the
+// listing goes with it, so the assertion is made where the fact now lives: the introduction
+// store. `archivist/claude` is hired in this fixture and appears nowhere — being listed in a
+// runners.json has met nobody since the stranger gate lost that branch.
+test("the seats this host has met are its introductions, with their purpose — a runners.json entry is not one", () => {
   const h = host(["archivist/claude"]);
   introduceSeat("cc/perf", "webapp performance", h.keysRoot);
-  const listing = staffListing({ configDir: h.configDir, keysRoot: h.keysRoot, dirs: [] });
-  assert.ok(!("kind" in listing));
-  assert.deepEqual(listing.introduced.map((i) => `${i.seat} — ${i.purpose}`), ["cc/perf — webapp performance"]);
+  assert.deepEqual(listIntroductions(h.keysRoot).map((i) => `${i.seat} — ${i.purpose}`), ["cc/perf — webapp performance"]);
 });
 
 // THE LIVE WIRING. `zettelTools` gates only when the host hands it `meet`; a gate the serve verb

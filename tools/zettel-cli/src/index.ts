@@ -16,8 +16,8 @@ import { Client, classifyRecord, noKeyToReadSentence, emptyMarkdownRefusal } fro
 import { type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats, refuseBlockTextMarker } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
-import { acknowledgeSeat } from "./watch/index.ts";
-import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
+import { acknowledgeSeat } from "./presence-ack.ts";
+import { fetchRoster, type RosterFailure } from "./roster.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { defaultKeysRoot } from "./keystore.ts";
 
@@ -67,7 +67,7 @@ import {
 } from "./structured-writes.ts";
 import { readStructuredInput } from "./structured-input.ts";
 import { parseBatch, type BatchEntry } from "./batch-input.ts";
-import { wakeContextFromFile } from "./wake-context.ts";
+import { wakeContextFromFile } from "./wake-file.ts";
 import { openRecord } from "./open-record.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero

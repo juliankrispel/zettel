@@ -7,7 +7,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import * as net from "node:net";
-import { fetchRoster } from "../src/watch/dispatch.ts";
+import { fetchRoster } from "../src/roster.ts";
 import { routeOf, docName } from "./stub-routes.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
