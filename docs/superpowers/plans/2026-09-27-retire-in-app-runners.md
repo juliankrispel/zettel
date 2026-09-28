@@ -583,32 +583,64 @@ git commit -m "refactor(cli): move the presence ack, the roster read and the wak
 
 A separate commit matters here: if 5b turns out to delete something it should not have, the relocation is worth keeping and should not have to be disentangled from a 3,000-line deletion.
 
-### Task 5b: Delete — SEVEN passengers, not four
+### Task 5b: Delete the nine dead modules — NINE passengers, and a Step 1 the reviewer had deleted
 
-**5a landed as `b2882da1`** (relocation byte-identical, verified by `diff`; 42/42 gate counts unchanged, then 49/49 including the two files below). It found two passengers the rewritten table missed, and the reviewer running 5b's Step 1 grep *early* found a seventh. **The plan has now under-counted this list twice, so treat the grep as the authority and the list below as a hint.**
+**5b was dispatched once and correctly STOPPED without deleting anything** (worktree left pristine at `a047ec69`). Two failures made that necessary, one of them the reviewer's:
 
-The four 5a settled: `acknowledgeSeat` → `src/presence-ack.ts`, `fetchRoster`/`RosterRead`/`RosterFailure` → `src/roster.ts`, `wakeContextFromFile`/`WakeContext` → `src/wake-file.ts`, and `introduce-seat.test.ts` re-asserted against the introduction store instead of `staffListing`. Plus `test/roster-absence.test.ts:10`, re-pointed to `../src/roster.ts`.
+1. **This task had no Step 1.** The Task 5 rewrite dropped the grep — the gate whose expected output is *nothing* — while leaving two references to "5b's Step 1 grep" elsewhere in the plan. The implementer recovered it from `35487ebb^`, extended it to cover `test/` as well as `src/` (the original matched only `src/`-relative imports, which is how a test-file passenger could hide), and **that recovered grep is what found the two live modules below.** Following this document literally would have gone straight to `git rm`. Step 1 is restored below and must not be removed again.
+2. **Two of row 180's eleven modules are LIVE**, and not as passengers — the modules themselves are load-bearing for surviving doors:
+   - **`notebooks.ts`** — `notebookName` is called at `mcp-tools.ts:619`, inside `zettel_wait`, which is the door row 180 *keeps*. `ensureNotebook` is called from the hire path.
+   - **`mention-hire.ts`** — `invitations.ts:104` **calls** `prepareMentionHire`; Task 2 implemented "hiring is introducing" *inside* it, so it is now the surviving hire door, not runner machinery.
 
-**Three things 5b must handle that are NOT simple deletions:**
+   Proved red-first by moving only those two files aside: 11 `TS2307` errors in `zettel-cli`, plus **one new error inside the ratcheted e2e baseline** (`mcp-tools.ts`), a gate whose total may only shrink.
 
-1. **`test/suffix-hint.test.ts` (4 tests) imports `runWatch`** from `watch/index.ts` at `:8` and is on no deletion list. `runWatch` genuinely dies — this is not relocatable. Two of its four tests are `runWatch` arms (`:40` and one arm of `:60`); the other two exercise `readDir` and `cmdEdit`, and `suffixHint` itself lives in `src/shelf.ts` and survives. **Drop the two `runWatch` arms; keep the file.**
+**Julian's rulings, 2026-09-28**, on being shown this:
+- **The memory abstraction is retired in full** — `zettel_wait` stops delivering a notebook. That is a behaviour change with user-facing MCP copy, so it is **Task 5c**, not 5b. `notebooks.ts` therefore does die, but only after 5c removes its callers.
+- **`mention-hire.ts` keeps its body and gets an honest name: rename to `hire.ts`.** Its current name reads as runner machinery and it is the hire door.
 
-2. **`test/mcp-tools.test.ts` imports `decideDispatch` (`:27`) and `type RunnerEntry` (`:28`)**, used at `:788`/`:792` inside the test *"a granted seat that has never written is mentionable through the door, and really wakes"* (`:766`). This is the MCP door's own test file and is emphatically not deletable. **Narrow the test to its surviving half:** "is mentionable through the door" is `mintableSeats`/`fetchRoster`, which 5a just relocated and which still works; "and really wakes" was the runner. Rename it to say what it now proves, the way Task 3 renamed its scenes — do not leave a name promising a wake that no longer happens.
+So **5b deletes nine modules, not eleven.** `notebooks.ts` goes in 5c; `mention-hire.ts` never goes.
 
-3. **`test/wake-context.test.ts` is on the deletion list, but `wakeContextFromFile` SURVIVES** in `src/wake-file.ts`. Its 3 tests are the only unit coverage of a function that is a documented argument of a surviving verb (`answer`'s wake file). **Re-point it to `../src/wake-file.ts` and rename it `wake-file.test.ts`; do not delete it.** Deleting coverage of surviving behaviour is how a retirement quietly becomes a regression.
+- [ ] **Step 1: Run the grep, and compare it against this list before deleting anything**
 
-**Also flagged by 5a, for whoever owns it rather than for 5b:** `positionLike` is now a verbatim third copy of the same predicate, in `serve-verb.ts:139` and `wake-file.ts:24`. `threadTouched` and `wakeContextFromFile` share the whole thread walk and differ only in input (decrypted view vs. opening `txns/<file>` itself), output (the latter also finds the reply marker) and loop shape (first-match vs. exhaustive). A shared `positionLike` export would remove the drift risk without touching either walk. **Not 5b's** — 5b forbids refactors as much as 5a did.
+```bash
+cd tools/zettel-cli/src
+for m in attend dispatch runners-config staff-hire staff-records staff-verb codex-app-server sessions-state wake-context; do
+  echo "--- $m"; grep -rn "from \"\(\./\)\?$m\.ts\"" . --include='*.ts' | grep -v "^\./$m\.ts:"
+done
+grep -rn 'watch/' . --include='*.ts' | grep -v '^\./watch/'
+cd ../test && grep -rln 'src/watch\|src/attend\|src/dispatch\|src/runners-config\|src/staff-\|src/codex-app-server\|src/sessions-state\|src/wake-context' . | sort
+```
 
-- [ ] **Step 2: Delete**
+**Expected:** the `src` greps name only other doomed modules (e.g. `staff-verb.ts` importing `runners-config.ts` — both dying) and never a survivor. The `test` grep names the deletion list below **plus `suffix-hint.test.ts`, `mcp-tools.test.ts` and `wake-context.test.ts`**, all three handled in Step 3. **Anything else is a tenth passenger.** This list has been wrong three times. Stop and report rather than improvising.
+
+- [ ] **Step 2: Rename the hire door before deleting anything around it**
+
+```bash
+git mv tools/zettel-cli/src/mention-hire.ts tools/zettel-cli/src/hire.ts
+git mv tools/zettel-cli/test/mention-hire.test.ts tools/zettel-cli/test/hire.test.ts
+```
+
+Then fix `invitations.ts:1`'s import, and the entry for `mention-hire` in `scripts/tmp-dir-allowlist.json` (it names test files **by path**). Leave the module's *contents* alone — Task 2's body is correct and 5c will touch its `ensureNotebook` call, not 5b.
+
+- [ ] **Step 3: Delete the nine, and handle the three non-deletions**
 
 ```bash
 git rm -r tools/zettel-cli/src/watch
-git rm tools/zettel-cli/src/{attend,dispatch,runners-config,staff-hire,staff-records,staff-verb,notebooks,mention-hire,wake-context,codex-app-server,sessions-state}.ts
+git rm tools/zettel-cli/src/{attend,dispatch,runners-config,staff-hire,staff-records,staff-verb,codex-app-server,sessions-state,wake-context}.ts
 git rm tools/zettel-cli/test/{watch-butler-restart,watch-decide,watch-dispatch,watch-leave,watch-queue,watch-resume,watch-seen,watch-verb,watch-writability}.test.ts
-git rm tools/zettel-cli/test/{attend-loop,staff-hire,staff-records,staff-verb,runners-config,wake-context,mention-hire,notebooks,notebook-birth,codex-app-server,dispatch,sessions-state}.test.ts
+git rm tools/zettel-cli/test/{attend-loop,staff-hire,staff-records,staff-verb,runners-config,codex-app-server,sessions-state,dispatch}.test.ts
 ```
 
-Note `sessions-verb.test.ts` and `branch-root-working-claim.test.ts` are **already gone** — Task 4 deleted them.
+**NOT deleted here:** `notebooks.ts` + `notebooks.test.ts` + `notebook-birth.test.ts` (Task 5c), `mention-hire.ts`/`hire.ts` (never).
+
+The three non-deletions, all three verified accurate by the stopped run:
+1. **`test/suffix-hint.test.ts`** — `runWatch` at `:8`, which genuinely dies. Drop the two `runWatch` arms: `:40` (in the test at `:37`) and the arm at `:60` (in the test at `:48`). **Keep the file** — its other two tests exercise `readDir` (`:19`) and `cmdEdit` (`:28`), and `suffixHint` is `src/shelf.ts:221` and survives. Keep its allowlist entry.
+2. **`test/mcp-tools.test.ts`** — `decideDispatch` (`:27`), `type RunnerEntry` (`:28`), used at `:788`/`:792` in the test at `:766`, *"a granted seat that has never written is mentionable through the door, and really wakes"*. **Narrow it to its surviving half and RENAME it.** "Mentionable through the door" is `mintableSeats`/`fetchRoster`, alive in `src/roster.ts` since 5a; "really wakes" was the runner. A name still promising a wake would be a lie.
+3. **`test/wake-context.test.ts`** — imports `wakeContextFromFile` from the dying `src/wake-context.ts` at `:9`, but that function **survives** at `src/wake-file.ts:29` (5a moved it) and is a documented argument of the surviving `answer` verb. **Re-point to `../src/wake-file.ts`, `git mv` to `wake-file.test.ts`, update its allowlist entry. Do not delete it.**
+
+- [ ] **Step 4: The tmp-dir allowlist, in this same commit**
+
+`scripts/tmp-dir-allowlist.json` names test files **by path** and is gated by `test/tmp-dir-gate.test.ts`, so a deleted file whose entry survives turns the suite red for a reason that is not a regression. **The original 5b never mentioned this file.** Entries stranded by Step 3: `sessions-state`, `staff-hire`, `staff-records`, `staff-verb`, `wake-context` (renamed, not deleted), `watch-leave`, `watch-resume`, `watch-seen`, `watch-verb`, `watch-writability`. `suffix-hint` and `mention-hire`→`hire` are renames or survivors, not removals. **Derive the real list from the file rather than trusting this one.**
 
 - [ ] **Step 3: Typecheck, then the whole suite**
 
@@ -624,12 +656,48 @@ Task 4 found three things that became unreachable and left them alone, correctly
 - [ ] **Step 5: Commit**
 
 ```bash
-git commit -m "refactor(cli): delete the in-app runner -- 11 modules, ~3,150 lines
+git commit -m "refactor(cli): delete the in-app runner -- nine modules and watch/
 
-Nothing imported them after 5a moved out the presence ack, the roster read and
-the wake file; the typecheck is the proof. Notebook records are untouched: this
-deletes the code that minted them, never anyone's writing."
+5a moved out the presence ack, the roster read and the wake file; the typecheck
+is the proof nothing else imported these. Two of row 180's eleven are NOT here:
+notebooks.ts is load-bearing for zettel_wait and goes in 5c with the memory
+abstraction, and mention-hire.ts is the surviving hire door, renamed hire.ts.
+Notebook records are untouched: this deletes code, never anyone's writing."
 ```
+
+---
+
+## Task 5c: Retire the memory abstraction — `zettel_wait` stops carrying a notebook
+
+**Julian's ruling, 2026-09-28.** Row 180 quotes him asking to retire *"the memory abstraction and the notion of staff inside the app"*, and the memory abstraction is the notebook. Asked directly whether a brought agent still receives its notebook on first `zettel_wait`, he chose **no — retire it in full**. Whoever brings an agent supplies its context; that is what BYO means. **Existing notebook records are untouched and stay as ordinary records**, exactly as row 180 says — this removes the code that minted and delivered them, never anyone's writing.
+
+This is separated from 5b because it is a **behaviour change with user-facing copy**, not a deletion, and it deserves its own review.
+
+**Files:**
+- Modify: `tools/zettel-cli/src/mcp-tools.ts` — the delivery at `:617-630` (`let notebook`, the `since`-guard, the `resolveDir`/`readOf`/`membersOf` block, and the `...(notebook === undefined ? {} : { notebook })` spread at `:630`); the `:4` `notebookName` import; **and two pieces of user-facing text**: the summary at `:375` (*"a bounded reading of owed mentions with its own cursor and optional notebook"*) and the tool description at `:576` (*"Returns {event, cursor}, plus your granted notebook on the first call (without since); read it before working."*)
+- Modify: `tools/zettel-cli/src/hire.ts` (5b's rename of `mention-hire.ts`) — the `ensureNotebook` call and the notebook it creates
+- Delete: `tools/zettel-cli/src/notebooks.ts`, `test/notebooks.test.ts`, `test/notebook-birth.test.ts`, and their `tmp-dir-allowlist.json` entries
+- Triage: **15 test files mention "notebook"** — `custody`, `host-tracer`, `identity-tracer`, `mcp-tools`, `hire`, `notebook-birth`, `notebooks`, `reading-margin-question`, `sealed-doors`, `serve-verb`, `signed-write-choke`, `staff-verb` (deleted by 5b), `sync-engine`, `txn-door`, `watch-writability` (deleted by 5b). **Most of these almost certainly use notebook-shaped records as incidental fixtures rather than asserting delivery.** Separate the two by reading, not by grepping a count: a fixture keeps working and needs no edit; an assertion about delivery must go or change.
+
+- [ ] **Step 1: Write the failing test — a first wait carries no notebook**
+
+```ts
+test("a first wait carries no notebook -- the memory abstraction is retired", async () => {
+  const h = await waitFixture();                 // a seat with a notebook record that exists
+  const res = await callTool("zettel_wait", { seat: h.seat, record: h.record }, h.ctx);
+  assert.equal("notebook" in JSON.parse(res.text), false, "the wait must not carry a notebook");
+});
+```
+
+**The fixture must have a notebook record that WOULD have been delivered** — a signed record named `notebookName(seat)` with the seat as a member and a non-empty body. Otherwise the assertion passes for the wrong reason and proves nothing. Build it before you change any source, watch the test go red, and say plainly if you cannot make it red.
+
+- [ ] **Step 2: Run it** — expect FAIL: today the response carries `notebook`.
+- [ ] **Step 3: Remove the delivery and the two copy strings.** Reword `:375` and `:576` so neither promises a notebook. `:576` currently tells an agent to *"read it before working"* — that instruction must go, not merely lose the noun, or the sentence will tell agents to read something that is never sent.
+- [ ] **Step 4: Remove `ensureNotebook` from the hire path**, then delete `notebooks.ts` and its two test files, and their allowlist entries. `notebookName` has no other caller once `:619` is gone — verify by grep rather than assuming.
+- [ ] **Step 5: Triage the 15**, then run the whole suite in chunks (never `sync-tracer`). Baseline is **1,795 pass / 0 fail**; report the arithmetic test-by-test.
+- [ ] **Step 6: `node scripts/typecheck-all.mjs` → `typecheck-all: clean`**, and check the **ratcheted e2e baseline did not grow** — `mcp-tools.ts` sits inside it, and the stopped 5b run showed this file can add errors there.
+- [ ] **Step 7: Commit.** This one has user-visible MCP copy, so note in the message that Task 10's bump is a **minor** on its account as well as the verbs'.
+
 
 ## A gap in row 180, found while inventorying the UI — read before Task 6
 
