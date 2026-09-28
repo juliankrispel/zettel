@@ -538,17 +538,54 @@ git commit -m "feat(cli)!: retire attend, staff, watch and sessions -- agents ar
 
 ---
 
-## Task 5: Delete the modules and their tests
+## Task 5: Delete the modules — REWRITTEN 2026-09-28, because it could not run as written
 
-Last, not first — by now nothing imports them, and this task proves it.
+**The original Task 5 opened with `git rm -r tools/zettel-cli/src/watch` and would have broken the build.** Task 4's implementer found why, and the reviewer confirmed each one by grep. Three of the doomed modules still have live importers in code that *survives*, and one has a test importer that is not on any deletion list:
 
-**Files:** the 11 modules and `watch/`, listed under File Structure, plus their tests.
+| still imported | by | what it does for a surviving verb |
+|---|---|---|
+| `watch/index.ts` → `acknowledgeSeat` | `index.ts:19` | `cmdAnswer`'s presence-lease acknowledgement |
+| `watch/dispatch.ts` → `fetchRoster`, `RosterFailure` | `index.ts:20` | `mintableSeats`' roster read — what lets a connected-but-never-written seat be mentioned |
+| `wake-context.ts` → `wakeContextFromFile` | `index.ts:70` | how `answer` accepts a wake **file**, a documented argument of a surviving verb |
+| `staff-verb.ts` → `staffListing` | `test/introduce-seat.test.ts:12`, `:228` | a test that is **not** on the deletion list |
 
-**Interfaces:**
-- Consumes: Tasks 1-4, which removed all 22 import sites.
-- Produces: nothing. If anything still imports a deleted module, the typecheck says so — which is the point of running it here.
+So Task 5 splits. **5a moves the survivors out; 5b deletes.** Deleting first is what the original got wrong, and the mistake is instructive: the plan derived its deletion list from row 180's *intent* rather than from the import graph, and three of eleven modules turned out to be carrying a passenger.
 
-- [ ] **Step 1: Prove nothing imports them any more**
+**Settled by grep, so later steps need not re-ask:** `sessions-state.ts` **is** now runner-only (only its own test reads it) — row 180's "if runner-only" resolves to yes, delete it.
+
+### Task 5a: Move the four survivors to homes that outlive the deletion
+
+**Files:**
+- Create: `tools/zettel-cli/src/presence-ack.ts` — `acknowledgeSeat`, lifted from `watch/index.ts:237`
+- Create: `tools/zettel-cli/src/roster.ts` — `fetchRoster`, `RosterRead`, `RosterFailure`, lifted from `watch/dispatch.ts:56-60`
+- Create: `tools/zettel-cli/src/wake-file.ts` — `wakeContextFromFile` and the `WakeContext` type, lifted from `wake-context.ts:18`. *(Note: Task 3 already inlined the **thread** half of `wake-context.ts` into `serve-verb.ts:141` as `threadTouched`; this is the other half, and the two must not drift — if `threadTouched` and this share logic, say so rather than duplicating it silently.)*
+- Modify: `tools/zettel-cli/src/index.ts:19`, `:20`, `:70` — re-point the three imports
+- Modify: `tools/zettel-cli/test/introduce-seat.test.ts:12` — either re-point `staffListing` or stop using it; **decide by reading `:228`'s assertion.** If that assertion is about *introduced seats* (which its file name suggests), the listing is incidental and the test should assert against the introduction store directly; if it is genuinely about the staff listing, that listing has no home after Task 5b and the test must say what it now means. Report which, with the assertion quoted.
+
+- [ ] **Step 1: Prove the move changes no behaviour, before moving anything**
+
+Run the surviving verbs' tests and record the numbers: `test/presence-lease-answer.test.ts`, `test/unanswered.test.ts`, `test/roster-absence.test.ts`, `test/seat-doors.test.ts`, `test/introduce-seat.test.ts`. These are the tests that exercise `acknowledgeSeat`, `fetchRoster` and the wake file through their real callers. **This is a pure relocation — a function that moves file must keep its name, its signature and its behaviour, so these counts must be identical afterwards.** A changed count means you refactored while moving, which is the one thing this step forbids.
+
+- [ ] **Step 2: Move the code, imports and all**
+
+Copy each function verbatim — do not "tidy" it in transit. Carry its doc comment with it; those comments explain a presence lease and a roster read, and they are the only explanation those mechanisms have. Keep `watch/`'s copies in place for now so the tree compiles at every point.
+
+- [ ] **Step 3: Re-point the three imports in `index.ts` and run the Step 1 tests**
+
+Expected: byte-identical counts to Step 1. Then `node scripts/typecheck-all.mjs` → `typecheck-all: clean`.
+
+- [ ] **Step 4: Commit 5a on its own**
+
+```bash
+git add tools/zettel-cli/src/presence-ack.ts tools/zettel-cli/src/roster.ts tools/zettel-cli/src/wake-file.ts tools/zettel-cli/src/index.ts tools/zettel-cli/test/introduce-seat.test.ts
+git commit -m "refactor(cli): move the presence ack, the roster read and the wake file out of watch/"
+```
+
+A separate commit matters here: if 5b turns out to delete something it should not have, the relocation is worth keeping and should not have to be disentangled from a 3,000-line deletion.
+
+### Task 5b: Delete
+
+- [ ] **Step 1: Prove nothing imports the doomed modules any more**
 
 ```bash
 cd tools/zettel-cli/src
@@ -556,40 +593,42 @@ for m in attend dispatch runners-config staff-hire staff-records staff-verb note
   echo "--- $m"; grep -rn "from \"\(\./\)\?$m\.ts\"" . --include='*.ts' | grep -v "^\./$m\.ts:"
 done
 grep -rn 'watch/' . --include='*.ts' | grep -v '^\./watch/'
+cd ../test && grep -rln 'src/\(watch\|attend\|dispatch\|runners-config\|staff-\|notebooks\|mention-hire\|wake-context\|codex-app-server\|sessions-state\)' . | sort
 ```
 
-Expected: no output at all. Any line printed is a site Tasks 1-4 missed — fix it there, in a commit of its own, before deleting.
+Expected: the first two commands print **nothing**. The third prints only files on the deletion list below — **any other file is a passenger you have not found yet, and it is the whole reason this task was rewritten.** Do not proceed past a surprise here; report it.
 
-- [ ] **Step 2: Decide `sessions-state.ts` by evidence**
-
-Row 180 says "`sessions-state.ts` **if runner-only**". Grep it: `grep -rn "sessions-state" tools/ packages/ apps/ --include='*.ts' --include='*.rs' | grep -v node_modules`. If the only survivors are the deleted verbs, delete it. If the butler, the desktop app or a surviving verb reads session state, **keep it** and say so in the commit message. Do not resolve this by assumption; the audit flagged it as a question precisely because it looked like both.
-
-- [ ] **Step 3: Delete**
+- [ ] **Step 2: Delete**
 
 ```bash
 git rm -r tools/zettel-cli/src/watch
-git rm tools/zettel-cli/src/{attend,dispatch,runners-config,staff-hire,staff-records,staff-verb,notebooks,mention-hire,wake-context,codex-app-server}.ts
+git rm tools/zettel-cli/src/{attend,dispatch,runners-config,staff-hire,staff-records,staff-verb,notebooks,mention-hire,wake-context,codex-app-server,sessions-state}.ts
 git rm tools/zettel-cli/test/{watch-butler-restart,watch-decide,watch-dispatch,watch-leave,watch-queue,watch-resume,watch-seen,watch-verb,watch-writability}.test.ts
-git rm tools/zettel-cli/test/{attend-loop,staff-hire,staff-records,staff-verb,runners-config,wake-context,mention-hire,notebooks,notebook-birth,codex-app-server,dispatch,sessions-verb}.test.ts
+git rm tools/zettel-cli/test/{attend-loop,staff-hire,staff-records,staff-verb,runners-config,wake-context,mention-hire,notebooks,notebook-birth,codex-app-server,dispatch,sessions-state}.test.ts
 ```
 
-`sessions-state.ts` and `sessions-state.test.ts` only if Step 2 said so.
+Note `sessions-verb.test.ts` and `branch-root-working-claim.test.ts` are **already gone** — Task 4 deleted them.
 
-- [ ] **Step 4: Typecheck, then run the suite in chunks**
+- [ ] **Step 3: Typecheck, then the whole suite**
 
-Run: `node scripts/typecheck-all.mjs` — expect `typecheck-all: clean`. Then the CLI suite in chunks of 50, comparing **failing names** against the Global Constraints baseline. The three environmental server-spawn names are expected; anything else is yours.
+`node scripts/typecheck-all.mjs` → `typecheck-all: clean`. Then all 197 remaining files except `sync-tracer`, in chunks of ~50. **The baseline is ZERO** — 1,795 passing after Task 4 — so any failing name is yours. Expect the count to drop by the deleted files' tests and report the arithmetic: Task 4 reconciled its own −8 exactly, and that is the standard.
+
+- [ ] **Step 4: Report the newly dead, do not delete it**
+
+Task 4 found three things that became unreachable and left them alone, correctly. Check whether 5b makes them deletable and **report** rather than acting:
+- `lifecycle-log.ts` in full — `recordLifecycleInvocation`'s only two callers were retired verbs; nothing writes `lifecycle.jsonl` now, and only its own test imports it.
+- `markWorking` in `interaction-state.ts` — no caller at all (`clearWorking` and `settlementStatus` beside it stay live).
+- `postTimeout` / `AGENT_TIMEOUT_RECEIPT` — still wired to `createAgentSupervisor`'s `onTimeout` (`serve-verb.ts:629`), still unreachable. Task 3 said these go **with the supervisor**, whose fate is Task 6 Step 1's question.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git commit -m "refactor(cli): delete the in-app runner -- 11 modules, ~3,150 lines
 
-Nothing imported them after the four preceding commits; the typecheck is the
-proof. Notebook records are untouched: this deletes the code that minted them,
-never anyone's writing."
+Nothing imported them after 5a moved out the presence ack, the roster read and
+the wake file; the typecheck is the proof. Notebook records are untouched: this
+deletes the code that minted them, never anyone's writing."
 ```
-
----
 
 ## A gap in row 180, found while inventorying the UI — read before Task 6
 
