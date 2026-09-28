@@ -54,7 +54,7 @@
 - `tools/zettel-cli/src/help.ts` — the `attend` (626), `watch` (650) and `sessions` (676) entries, and the cross-references at 394 and 417.
 
 **Deleted outright (11 modules, 1 config, ~3,150 lines):**
-- `tools/zettel-cli/src/watch/` (9 files, 1,113 lines) · `attend.ts` (345) · `dispatch.ts` (63) · `runners-config.ts` (128) · `staff-hire.ts` (370) · `staff-records.ts` (58) · `staff-verb.ts` (331) · `notebooks.ts` (98) · `mention-hire.ts` (71) · `wake-context.ts` (46) · `codex-app-server.ts` (386) · `sessions-state.ts` (143, only if the audit's "if runner-only" proves true — Task 5 decides it by grep, not by assumption)
+- `tools/zettel-cli/src/watch/` (**6** files, 1,113 lines — *this said 9 until 2026-09-28; the 9 was the nine `watch-*.test.ts` files bleeding into the src line, and 9 is exactly the number a reader sanity-checks `git rm -r` against*) · `attend.ts` (345) · `dispatch.ts` (63) · `runners-config.ts` (128) · `staff-hire.ts` (370) · `staff-records.ts` (58) · `staff-verb.ts` (331) · `notebooks.ts` (98) · `mention-hire.ts` (71) · `wake-context.ts` (46) · `codex-app-server.ts` (386) · `sessions-state.ts` (143, only if the audit's "if runner-only" proves true — Task 5 decides it by grep, not by assumption)
 
 **Deleted tests (~4,100 lines):** `watch-*.test.ts` (9), `attend-loop`, `staff-hire`, `staff-records`, `staff-verb`, `runners-config`, `wake-context`, `mention-hire`, `notebooks`, `notebook-birth`, `codex-app-server`, `dispatch`, `sessions-state`, `sessions-verb`.
 
@@ -583,22 +583,18 @@ git commit -m "refactor(cli): move the presence ack, the roster read and the wak
 
 A separate commit matters here: if 5b turns out to delete something it should not have, the relocation is worth keeping and should not have to be disentangled from a 3,000-line deletion.
 
-### Task 5b: Delete the nine dead modules — NINE passengers, and a Step 1 the reviewer had deleted
+### Task 5b: Delete the nine dead modules — ✅ DONE (`1aeda03c`)
 
-**5b was dispatched once and correctly STOPPED without deleting anything** (worktree left pristine at `a047ec69`). Two failures made that necessary, one of them the reviewer's:
+**Landed 2026-09-28** on the second dispatch. 39 files, 13 insertions, **6,786 deletions**; 2,983 source lines of runner. Verified independently by the reviewer: all nine modules and `src/watch/` gone, `notebooks.ts` and `hire.ts` correctly kept, **1,595 pass / 0 fail** across 180 files with the arithmetic closing exactly (1,795 − 85 `watch-*` − 114 others − 1 `suffix-hint`), `typecheck-all: clean`, and the e2e ratchet baseline **byte-unchanged**.
 
-1. **This task had no Step 1.** The Task 5 rewrite dropped the grep — the gate whose expected output is *nothing* — while leaving two references to "5b's Step 1 grep" elsewhere in the plan. The implementer recovered it from `35487ebb^`, extended it to cover `test/` as well as `src/` (the original matched only `src/`-relative imports, which is how a test-file passenger could hide), and **that recovered grep is what found the two live modules below.** Following this document literally would have gone straight to `git rm`. Step 1 is restored below and must not be removed again.
-2. **Two of row 180's eleven modules are LIVE**, and not as passengers — the modules themselves are load-bearing for surviving doors:
-   - **`notebooks.ts`** — `notebookName` is called at `mcp-tools.ts:619`, inside `zettel_wait`, which is the door row 180 *keeps*. `ensureNotebook` is called from the hire path.
-   - **`mention-hire.ts`** — `invitations.ts:104` **calls** `prepareMentionHire`; Task 2 implemented "hiring is introducing" *inside* it, so it is now the surviving hire door, not runner machinery.
+The implementer widened Step 1's gate beyond what was asked — repo-wide across `*.ts,*.mjs,*.js,*.json,*.rs`, plus dynamic `import()` and `export … from` forms — on the grounds that the list had been wrong three times. **No tenth passenger.** It also named the false positives so nobody re-chases them: `butler/src/agent-supervisor.ts:16` mentions `runners-config.ts` in a *comment*, `newsprint/e2e/mention-hire.e2e.ts` shares a name but imports nothing, `apps/desktop/src/tests.rs:192` is a comment.
 
-   Proved red-first by moving only those two files aside: 11 `TS2307` errors in `zettel-cli`, plus **one new error inside the ratcheted e2e baseline** (`mcp-tools.ts`), a gate whose total may only shrink.
+The three non-deletions, all handled: `suffix-hint.test.ts` 4→3 tests (kept); `mcp-tools.test.ts` narrowed and renamed to *"a granted seat that has never written is mentionable through the door, **and the mention really lands**"*, 114→114; `wake-context.test.ts` → `wake-file.test.ts`, re-pointed, 3→3. The allowlist was **derived by re-running `tmp-dir-gate.test.ts`'s own `callersNow()` logic** rather than trusting the plan's list — 9 removed, 2 renamed, 159→150 entries, re-derived clean afterwards.
 
-**Julian's rulings, 2026-09-28**, on being shown this:
-- **The memory abstraction is retired in full** — `zettel_wait` stops delivering a notebook. That is a behaviour change with user-facing MCP copy, so it is **Task 5c**, not 5b. `notebooks.ts` therefore does die, but only after 5c removes its callers.
-- **`mention-hire.ts` keeps its body and gets an honest name: rename to `hire.ts`.** Its current name reads as runner machinery and it is the hire door.
-
-So **5b deletes nine modules, not eleven.** `notebooks.ts` goes in 5c; `mention-hire.ts` never goes.
+**Three errors in this task's text, all bookkeeping rather than substance** — and the contrast is worth noting, because 5b's *substance* held everywhere it mattered (the nine-module list, the two live exclusions, all three non-deletion diagnoses with line numbers, and the allowlist list were each correct against the tree):
+1. File Structure said `src/watch/` was **9 files**; it was **6**. Fixed above.
+2. This task had **duplicate step numbers** — two "Step 3", two "Step 4" — so the dispatch brief had to renumber them to be sayable. Same class of defect as the Step 1 that was deleted outright: the scaffolding, not the content.
+3. Step 4 listed `wake-context` under "entries stranded by Step 3" while parenthetically admitting it was "(renamed, not deleted)", and its closing sentence then named only two renames. A rename is not a stranding. **It cost nothing only because the same step also said to derive the list from the file** — which is the general lesson: an instruction to re-derive survives a wrong list, and a list alone does not.
 
 - [ ] **Step 1: Run the grep, and compare it against this list before deleting anything**
 
