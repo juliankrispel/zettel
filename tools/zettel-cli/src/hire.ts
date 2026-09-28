@@ -28,7 +28,11 @@ export const prepareMentionHire = (args: Record<string, unknown>, ctx: McpCtx, o
   // retired (board row 180) -- whoever brings an agent supplies its context. Existing notebook
   // records are untouched, and the briefing still reaches the record as the mention the person is
   // composing when they hire.
-  const purpose = briefing.replace(/\s+/gu, " ").slice(0, 200);
+  // TRIMMED LAST, AND NOT OPTIONAL: `introduceSeat` trims before it stores, so a purpose computed
+  // without trimming can never equal the one read back -- which would make `seeded` below always
+  // false and refuse the second of the `@` menu's two posts. Trim AFTER the slice, because a cut
+  // at 200 can land mid-space and put the whitespace back.
+  const purpose = briefing.replace(/\s+/gu, " ").slice(0, 200).trim();
   // A RETRY MUST COST NOTHING: the `@` menu posts this twice per hire, and a dropped response
   // makes a person press send again. The notebook used to carry a marker saying "this exact hire
   // already landed"; the introduction is now the only artifact a hire leaves, so its purpose is

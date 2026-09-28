@@ -58,6 +58,18 @@ test("@ hire introduces a granted session and founds no notebook; a mention of i
     const cls = classifyRecord(readDir(join(heldRoot, "notes.zettel")).txns);
     assert.ok(cls.kind === "signed" && cls.authorized.has("edith/session"));
     assert.equal(existsSync(join(configDir, "runners.json")), false);
+    // A RETRY IS IDEMPOTENT EVEN WHEN THE BRIEFING CARRIES SURROUNDING WHITESPACE -- which is what
+    // a textarea hands you. The retry marker compares the purpose a hire COMPUTES against the one
+    // the keystore STORED, and `introduceSeat` trims before storing; an untrimmed purpose never
+    // equals it, so the second of the `@` menu's two posts would refuse a hire that had just
+    // succeeded. The briefings above all happen to have no surrounding whitespace, so they cannot
+    // tell the two spellings apart -- this one can.
+    const spaced = { ...args, name: "mabel", briefing: "  keep it plain\n" };
+    await request({ ...spaced, check: true });
+    assert.equal((await request(spaced)).seat, "mabel/session");
+    await request({ ...spaced, check: true });
+    await request(spaced);
+    assert.equal(introductionOf("mabel/session", keysRoot)?.purpose, "keep it plain");
     // A DIFFERENT briefing against a seat that already exists is not a retry: it refuses rather
     // than quietly rewriting what the agent was hired for.
     await request({ ...args, briefing: "replace the existing instructions" }, 400);
