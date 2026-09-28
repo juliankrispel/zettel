@@ -404,7 +404,92 @@ git commit -m "feat(cli): the served door stops spawning -- listening, or the se
 
 ---
 
-## Task 4: Retire the four verbs
+## Task 4: Retire the four verbs — ✅ DONE (`4da2ec47`)
+
+**Landed 2026-09-28**, with Julian's desktop ruling folded in. The four verbs refuse by name:
+`zettel <verb> is retired -- <because>: an agent introduces its seat through the MCP door ('zettel
+serve' prints the url) and holds it with zettel_wait, which is where a mention of that seat is
+delivered.` Red-first was proved by stashing only `src/index.ts` and `src/help.ts`: all four
+retired-verb tests failed, all four verbs dispatched. Suite: **1,795 pass / 0 fail across 197
+files** (`sync-tracer` excluded and NOT run). `typecheck-all: clean`. `cargo test` in
+`apps/desktop`: **40 pass, 0 fail, 2 ignored**.
+
+**Three errors in Task 4's own text, and one thing it could not have known:**
+
+1. **`--help` is intercepted BEFORE dispatch, so a retired-verb branch in `main()` is not enough.**
+   Step 1's own test (`runCli([verb, "--help"])`, expecting a non-zero exit) could not have passed
+   as the task describes it: `index.ts`'s `if (flags.has("help") || !verb)` gate answers on stdout
+   with exit 0 for anything `VERBS` does not carry, so removing the four entries would have turned
+   `zettel watch --help` into the front-page shrug — the exact failure the task forbids. The
+   refusal is therefore installed at **both** sites (`index.ts:1557` and `:1737`), and
+   `RETIRED_VERBS` is declared above the gate rather than beside `usage()`.
+2. **The import list is wrong by two lines.** `:19` (`cmdStaff`) and `:21` (`readSessions`) are not
+   in it; `:20` and `:23` only PARTLY go — `acknowledgeSeat` (from `watch/index.ts`) and
+   `fetchRoster` (from `watch/dispatch.ts`) are still used by `cmdAnswer` and `mintableSeats`. See
+   the Task 5 warning below.
+3. **A `Map`, not an object literal.** `RETIRED["toString"]` is truthy on a plain object, so a
+   mistyped verb would have got a retirement notice instead of the front page — the class
+   `help.test.ts`'s own prototype-key gate records. Two control tests pin it.
+
+**Seven files the task's list does not mention, each a real consequence:**
+
+- `settle` printed a pasteable `resume watch:` recipe (`index.ts`'s `resumeWatchCommand`). A
+  retired verb in a receipt is a button that errors, so the line now reads `listening again:
+  zettel_wait through this host's MCP door (<origin>)` (`index.ts:1090`), with
+  `presence-lease-answer.test.ts` re-pointed at it and the two `doesNotMatch` assertions in
+  `reply-mentions.test.ts` / `settle.test.ts` kept meaningful.
+- `RESUME-TOKEN` and `SERVER-ORIGIN` left `EXAMPLE_PLACEHOLDERS` (`help.ts:66`): the only examples
+  that carried them were `watch`'s and `attend`'s, and `help.test.ts` fails a placeholder no example
+  uses. `--server <origin>` is still a real option; what it no longer has is an executed example.
+- `test/help.test.ts`'s *"human lifecycle help keeps the turnkey and generic adapter doors
+  unambiguous"* went with the doors. `help-examples.test.ts` lost the two long-running example
+  tests and both names from `LONG_RUNNING`.
+- **`tools/zettel-cli/README.md` is gated by `help-examples.test.ts`** (*"every command in the
+  package README runs, too"*), which refuses a verb `VERBS` does not carry — so the README's
+  `watch`/`attend` lines and the paragraph describing them had to go in this commit.
+- `seat-doors.test.ts` lost `["watch", rec]` from its every-write-verb list (the seat refusal is no
+  longer what `watch` answers) and its *"watch requires a server origin"* test.
+- `test/fixtures/characterization/answer.json` pinned the old wake-file refusal string verbatim;
+  one string re-pinned by hand rather than re-recording every verb's golden.
+- `scripts/tmp-dir-allowlist.json` names test files by path, so deleting one goes red until the
+  entry goes too.
+
+**Three test files whose subject was a retired verb, deleted here rather than left red** (the
+baseline is zero, so a red name is a regression): `sessions-verb.test.ts` (7 tests, already on Task
+5's list), `branch-root-working-claim.test.ts` (203 lines, **not** on Task 5's list — it drove
+`markWorking`'s branch POST through `watch --next --json`, the only door that reached it), and two
+CLI-spawning tests inside `watch-verb.test.ts`. That file's **40 `runWatch` tests stay**: they are
+facts about the module, not the verb, and they go with the module in Task 5.
+
+### ⚠️ TASK 5 CANNOT RUN ITS `git rm` AS WRITTEN
+
+Two of its deletions have live importers in `index.ts` **after** this commit, and its Step 1 grep
+will print them:
+
+- **`src/watch/` is still imported twice**: `acknowledgeSeat` (`index.ts:19`) is `cmdAnswer`'s
+  presence-lease acknowledgement, and `fetchRoster`/`RosterFailure` (`:20`) is `mintableSeats`'s
+  roster read — the thing that lets a connected-but-never-written seat be mentioned. `git rm -r
+  src/watch` breaks the build until those two move somewhere that survives.
+- **`src/wake-context.ts` is still imported** (`index.ts:70`): `wakeContextFromFile` is how `answer`
+  accepts a wake FILE, which is a documented argument of a surviving verb. That door still works
+  (the butler's `mention` event names the file); what no longer exists is a CLI verb that prints
+  one, and every prose reference was reworded to say so.
+
+Two answers Task 5 will want, settled by grep here: **`sessions-state.ts` is now runner-only** —
+after this commit its only reader is its own `test/sessions-state.test.ts` — and **`staff-verb.ts`'s
+`staffListing` is imported by `introduce-seat.test.ts:12`**, which is *not* on the deletion list, so
+that test needs a home for its assertion before the module goes.
+
+**Newly dead, reported rather than deleted (out of Task 4's scope):** `lifecycle-log.ts` in full
+(`recordLifecycleInvocation` had exactly two callers, both retired; only its own test imports it
+now, and nothing writes `lifecycle.jsonl` any more), and `markWorking` in `interaction-state.ts`
+(no caller at all; `clearWorking` and `settlementStatus` beside it are still live). `postTimeout`
+and `AGENT_TIMEOUT_RECEIPT` are **unchanged** by this task — still wired to
+`createAgentSupervisor`'s `onTimeout` at `serve-verb.ts:629`, still unreachable, still going with
+the supervisor as Task 3 said. The retired verbs' flags stay declared in `args.ts` per this repo's
+own convention for retired options (`index.ts`'s `--port` note).
+
+### Task 4 as written
 
 **Files:**
 - Modify: `tools/zettel-cli/src/index.ts` — imports at `:20`, `:22`, `:23`, `:68`; the counter at `:1137`; `sessions` at `:1925`; `staff` at `:1984`; `attend` at `:2014`; `watch` at `:2166` and its counter at `:2192`
