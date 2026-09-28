@@ -50,19 +50,20 @@ export interface VerbHelp {
 // `retract` -- `zettel retract <dir> <reply-handle>` -- is the whole reason this slice exists (see
 // docs/cli-reply-handle-grammar-finding.md), and until this token existed it was the only
 // documented form of that promise the gate could not run.
-// RESUME-TOKEN (final review, MINOR 8) for the same reason as the handles, and it is the one
-// placeholder whose absence was ACTIVELY harmful: `watch`'s example used to carry a literal
-// token (`1a2b3c.7`) naming an epoch no butler can ever have had. Pasted as written -- which
-// CLAUDE.md tells guests every Example can be -- it parses, connects, is nulled by the butler
-// and cold-starts in silence, which is the failure a guest is least equipped to diagnose. A
-// placeholder refuses to be pasted instead.
+// RESUME-TOKEN and SERVER-ORIGIN are GONE from this vocabulary (board row 180), because the only
+// examples that carried them were `watch`'s and `attend`'s, and those verbs are retired. A
+// placeholder no example uses is dead vocabulary the gate silently carries, which help.test.ts
+// refuses in so many words -- so this list shrinks with the examples rather than outliving them.
+// `--server <origin>` is still a real option on reply/comment/answer/settle/edit; what it no
+// longer has is an executed example, and inventing one for a verb that would then have to reach a
+// live butler would make the gate assert that a refusal runs.
 // READING-TOKEN (Task 10) names `revise --reading`'s frozen snapshot -- `r1:<seq>:<sha256>`
 // (structured-writes.ts's `currentReading`), derived purely from the record's own txn log. That
-// makes it a DISCOVERED value, exactly like BLOCK-HANDLE, rather than a dead one like
-// RESUME-TOKEN above: no live process is needed to mint it, so the gate takes a real one straight
+// makes it a DISCOVERED value, exactly like BLOCK-HANDLE, rather than a dead one naming a place
+// in a live process's stream: no live process is needed to mint it, so the gate takes a real one straight
 // off its own fixture (`read <dir> --handles --json`'s `reading` field) and `--reading`/`--batch`
 // get a genuinely executable Example instead of the gap a prior review named and left open.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR", "WRITE-NAME"] as const;
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "READING-TOKEN", "ROOT-DIR", "WRITE-NAME"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -229,7 +230,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "that text is live, partially removed, or removed. Every mark is printed\n" +
       "with its own handle, because retiring a mark names the op it retires.\n" +
       "--unanswered lists threads you are in where somebody else spoke last:\n" +
-      "the completeness question, which no event stream can answer. A watcher\n" +
+      "the completeness question, which no event stream can answer. A doorbell\n" +
       "says WHEN something arrived and --since says WHAT CHANGED between two\n" +
       "points; neither says whether anything is outstanding, and a burst of\n" +
       "comments rings the doorbell once. Derived from the record, so it holds\n" +
@@ -391,7 +392,7 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel answer thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Agent-safe reply. The target may be a thread= handle, a reply= handle, or the\n" +
-      "wake file printed by 'zettel watch --next --json'. The command finds the\n" +
+      "wake file a butler mention event names. The command finds the\n" +
       "owning thread and writes a visible reply there. Answering a wake attaches\n" +
       "your turns to the summoning turn.\n" +
       "Options come BEFORE the markdown: everything after the target is text,\n" +
@@ -414,7 +415,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "seat is involved. Work remaining exits 10; operational failure exits 1.\n" +
       "--json prints {settled, seat, unansweredCount, threads} for a host adapter.\n" +
       "With --server, a successful declaration clears the ephemeral working claim\n" +
-      "and prints the one-shot watch recipe.\n" +
+      "and names the door a session goes back to listening through.\n" +
       "\n" +
       "This is an EXPLICIT declaration, not inference from prose: invoke it only\n" +
       "after assigned work is complete, reported, or explicitly deferred on its\n" +
@@ -623,113 +624,6 @@ export const VERBS: Record<string, VerbHelp> = {
       "~/.config/zettel/seats.json. Agent/session seats belong in --agent or\n" +
       "ZETTEL_AGENT, not in defaults.",
   },
-  attend: {
-    usage: "zettel attend [--codex-thread <id>] [--max-turns N] [--wake-on-agents] <dir> --server <origin>",
-    example: "zettel --agent cc/thesis-reviewer attend thesis.zettel --server SERVER-ORIGIN",
-    prose:
-      "The turnkey Codex host for this exact seat and sitting. It starts App Server\n" +
-      "and proves the Codex thread ready BEFORE opening a resident watch and claiming\n" +
-      "presence: the roster never promises a capability that does not yet exist. Each\n" +
-      "wake submits a turn to that already-running session; a wake never starts or\n" +
-      "restarts a process. A missing runtime therefore refuses during this startup,\n" +
-      "while the operator is watching, rather than surfacing on the first delivery.\n" +
-      "The host keeps scheduling turns until the durable record has no unanswered work.\n" +
-      "Durable unanswered work found at startup schedules a turn without needing a\n" +
-      "fresh mention. Pickup, working state, settlement, and abandonment belong to\n" +
-      "this host process; the model writes only through the zettel CLI and never\n" +
-      "receives --server. A Codex turn has read access but can write only inside the\n" +
-      "record directory, has network disabled, and runs with approvals disabled.\n" +
-      "A fresh Codex thread is the default; --codex-thread resumes one. --max-turns\n" +
-      "defaults to 8 and is a safety stop, never a declaration of success. Agent-\n" +
-      "minted mentions remain suppressed unless --wake-on-agents is passed.\n" +
-      "This is an operator-started local host, not remote spawn: runtime death and\n" +
-      "Ctrl-C both release the seat immediately, never park it, and a dead runtime is\n" +
-      "never restarted by a later wake. Invocations are counted outside the record in\n" +
-      "the configured XDG state directory (or ~/.local/state/zettel/lifecycle.jsonl).",
-  },
-  watch: {
-    usage: "zettel watch <dir> --server <origin> [--next] [--json] [--wake-on-agents] [--resume <token>]",
-    example: "zettel watch thesis.zettel --server SERVER-ORIGIN --resume RESUME-TOKEN --next --json",
-    prose:
-      "The generic host-adapter door for people building manual, Claude, or future\n" +
-      "agent harnesses — not a lifecycle choice for a model turn. It notices mentions\n" +
-      "while holding your seat in the editor roster. Starts nothing: the harness must\n" +
-      "already be able to schedule turns, and when nobody holds the seat it tells\n" +
-      "you to answer in a session. Agent-minted mentions are loud but suppressed unless\n" +
-      "--wake-on-agents is passed. With --next, prints the first wake and exits,\n" +
-      "parking the seat for a short grace window so a fast return neither blinks the\n" +
-      "roster nor drops a mention that lands while you are away; --json then carries\n" +
-      "that window's cursor under 'resume'. Paste it back with --resume <token> to\n" +
-      "reconnect anchored on your own last-seen event instead of a cold start — a\n" +
-      "malformed token refuses before connecting rather than silently resuming from\n" +
-      "the wrong place. --json makes the output machine-readable in EITHER mode: one\n" +
-      "JSON object per event, carrying each wake's file, author and Lamport seq.\n" +
-      "Resident mode is the long-sitting shape. It stays ready indefinitely while\n" +
-      "idle, but a delivered wake starts a 120-second attention lease: begin the\n" +
-      "turn with 'answer --server ... <wake-file>' to acknowledge it. If nobody\n" +
-      "does, the seat leaves the roster and the watcher stops instead of letting an\n" +
-      "unread open socket claim attention. With --json, the highest seq is a cursor\n" +
-      "you can hand to 'read <dir> --since <seq>' to catch up after any gap. Watch and\n" +
-      "attend invocation counts live in the machine-local lifecycle.jsonl state file,\n" +
-      "never in a record transaction.",
-  },
-  sessions: {
-    usage: "zettel sessions",
-    example: "zettel sessions",
-    prose:
-      "Prints this machine's session registry -- one line per seat, sorted by seat:\n" +
-      "'<seat>  <url>  (registered <iso-time>)'. This verb only reads the registry and\n" +
-      "writes nothing itself; nothing on this CLI writes a row yet -- registration is\n" +
-      "coming from a hosted MCP door in a following slice, not from a local watcher, so\n" +
-      "the population that motivated this registry (chat sessions with no CLI at all)\n" +
-      "is the one that can actually write to it. An empty registry prints 'no sessions\n" +
-      "registered.' A row this machine cannot parse is skipped with a warning on\n" +
-      "stderr, and every other row still prints -- one bad row must not blank the whole\n" +
-      "registry, the same tolerant posture as a live runners.json reload. A registry nobody\n" +
-      "can inspect is a registry nobody trusts.",
-  },
-  staff: {
-    usage: "zettel staff [hire <name>] [--seat <namespace/purpose>] [--runner <claude>] [--command <name>] [--account <label|dir>] [--json] [--config-dir <dir>]",
-    example: "zettel staff",
-    additionalExamples: ["zettel staff --json"],
-    prose:
-      "Who works on this machine, and who may be hired to. With no sub-verb it prints one\n" +
-      "line per staff seat, then one line per runner this machine has -- or has not: a\n" +
-      "runner that is not installed says so rather than being left out, because 'nobody\n" +
-      "is listed' and 'the tool is missing' are different problems with different fixes.\n" +
-      "--json prints the same facts for a surface to render.\n" +
-      "\n" +
-      "'zettel staff hire <name>' writes the runner entry, the MCP config the runner\n" +
-      "reads, and the staff's notebook. The seat is derived as <name>/<runner> and is\n" +
-      "permanent -- it is what every transaction that staff ever writes is attributed to,\n" +
-      "so a renamed seat would orphan that attribution. The name is a label over it.\n" +
-      "--seat <namespace/purpose> staffs that exact agent seat instead of deriving one.\n" +
-      "\n" +
-      "--command <name> uses your terminal command, alias or function, such as claude-work.\n" +
-      "It is checked in your zsh or bash login shell, from the records folder, before hiring.\n" +
-      "Supply one name, not\n" +
-      "arguments or a shell expression. Colophon supplies the record tools and prompt.\n" +
-      "Use either --command or --account; existing hires retain their configuration.\n" +
-      "\n" +
-      "--account <label|dir> picks which Claude account the staff answers from, when this\n" +
-      "Mac has more than one: 'default' is what a bare claude uses, and every ~/.claude-<label>\n" +
-      "directory Claude has signed in from is offered by its suffix. The listing prints them.\n" +
-      "The choice rides as one variable on the entry -- the config directory Claude reads\n" +
-      "-- never as an argv edit; the command line stays the host's.\n" +
-      "\n" +
-      "The remaining command arguments are composed here from a\n" +
-      "template, pointed at the held root and at this host's MCP door, and permitted the\n" +
-      "record tools plus Read, Grep and Glob -- no Write, no Edit, no Bash, because a\n" +
-      "staff changes records THROUGH the door where the append-only covenant and the\n" +
-      "grant set apply. Your command receives these arguments unchanged.\n" +
-      "\n" +
-      "Every refusal happens before anything is written: an unknown or uninstalled\n" +
-      "runner, a name that leaves no mintable seat, a runners.json this host cannot\n" +
-      "parse (which would hold entries written by hand), or a seat already at work. The\n" +
-      "MCP config is created only if absent, so a config you edited is never discarded.\n" +
-      "A notebook that cannot be minted -- no custody here, no seat of your own -- is\n" +
-      "reported rather than fatal: the host mints it on that staff's first cold start.",
-  },
   stat: {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",
@@ -749,7 +643,7 @@ AUTOMATION API
 
   The binary has three roles:
   - The daemon: 'zettel serve' is the butler, bundled inside the app.
-  - The machine's door: the MCP server and the verbs used by staff, tests,
+  - The machine's door: the MCP server and the verbs used by agents, tests,
     receipts and the advisor; the reference write path under the Store-or-CLI law.
   - The human's terminal: the app retires this role.
 
@@ -763,8 +657,6 @@ QUICK START
   zettel bootstrap                      teach agents to collaborate via the CLI
   zettel edit <dir>                     open the editor in your browser
   zettel read <dir>                     read it; add --markdown for Markdown
-  zettel attend <dir> --server <origin>  turnkey local Codex sitting
-  zettel watch <dir> --server <origin>  generic doorbell for host adapters
 
 VERBS
 ${Object.entries(VERBS)
@@ -776,8 +668,9 @@ Details:  zettel <verb> --help
 Words:    a RECORD is a directory: one base document plus an append-only
           txns/ directory holding one file per attributed change. A BUTLER is
           the small server that hosts a record for live collaboration and
-          streams its events — 'watch --server <origin>' is how a session reaches
-          one. Your DOORBELL is that stream narrowed to mentions of your seat.
+          streams its events — its MCP door ('zettel serve' prints the url) is how
+          a session reaches one, holding its seat with zettel_wait. Your DOORBELL
+          is that stream narrowed to mentions of your seat.
 
 Identity: everything you write is attributed to your seat. 'zettel init' asks
           for it once, if nothing else names you, and remembers that answer as
@@ -808,7 +701,7 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           ('resolve' resolves threads), a reply handle is accepted and the success
           line says which thread it resolved. A verb that cannot take the grain you
           have refuses by naming the verb that can. 'answer' also accepts the wake
-          file printed by 'watch --next --json' — a third kind of argument, not a
+          file a butler mention event names — a third kind of argument, not a
           handle at all. 'comment' starts a thread here, in the CLI, anchored to a
           whole block; the editor's comment margin can start one too — select
           a phrase and click Comment — and is where every thread is read,
@@ -821,11 +714,6 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           snapshot, not a fresh read per entry — the whole point of a batch. A reading that no
           longer reconstructs on this replica (someone wrote since you took it) is refused
           rather than silently re-read, so a stale token never masquerades as a fresh one.
-          'watch --resume' takes RESUME-TOKEN the same way and for the same reason: a
-          token names a place in ONE butler process's event stream, so a copied one
-          is dead the moment that butler restarts — it is accepted, then silently
-          resolves to a cold start. The live one is printed by 'watch --next --json'
-          under 'resume'; paste that, never a token from a transcript.
           WRITE-NAME names one WRITE of a record — a seat and the counter range it
           spent, spelled exactly as the record's own transaction files are named
           (julian.695-705, cc/perf.7-9). 'read <dir> --changes WRITE-NAME' shows what
@@ -835,8 +723,8 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           ROOT-DIR is a folder your documents live in — 'zettel roots add ~/notes'
           takes a real path, and adding one can lengthen a name that used to be
           short, because a name is only as long as it must be to be unambiguous.
-          SERVER-ORIGIN is the scheme, host and port of your server and NOTHING
-          else — 'zettel edit' prints it as 'server:'. The document is never part
+          '--server <origin>' takes the scheme, host and port of your server and
+          NOTHING else — 'zettel edit' prints it as 'server:'. The document is never part
           of it: that comes from the <dir> you pass, so one place keeps one
           address and an origin naming a document is refused rather than believed.
 

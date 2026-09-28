@@ -164,7 +164,6 @@ async fn run(app: &tauri::AppHandle, manual: bool) -> Result<(), String> {
     }
     let state = app_state(app);
     if state.renaming.load(Ordering::SeqCst)
-        || state.hiring.load(Ordering::SeqCst)
         || state.setting_up.load(Ordering::SeqCst)
         || state.quitting.swap(true, Ordering::SeqCst)
     {

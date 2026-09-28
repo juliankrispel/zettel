@@ -202,3 +202,48 @@ test("an accepted `comment` still files the thread AND its first reply", () => {
   assert.match(listing, /- a/);
   assert.match(listing, /- b/);
 });
+
+// ---- THE RETIRED VERBS (board row 180) --------------------------------------
+//
+// `attend`, `staff`, `watch` and `sessions` were the in-app runner. They are gone, and what
+// matters here is HOW they are gone: a retired verb refuses BY NAME, in one sentence naming the
+// door that replaced it. Falling through to the unknown-verb front page would be the substitution
+// this repository's house law forbids -- somebody who typed `zettel watch` would be handed a
+// usage dump that never mentions watching, and would reasonably conclude they mistyped.
+for (const verb of ["attend", "staff", "watch", "sessions"]) {
+  test(`${verb} is retired and refuses by name`, () => {
+    // With --help, because that is the gentlest thing a reader types when a verb surprises them:
+    // even that must not dispatch, and must not print the front page as if the verb existed.
+    const r = spawnSync("node", ["--import", "tsx", "src/index.ts", verb, "--help"], { cwd: CLI_DIR, encoding: "utf8" });
+    assert.notEqual(r.status, 0, `${verb} must not dispatch:\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`zettel ${verb} is retired`), `${verb} must refuse by name, not with an unknown-verb usage dump:\n${r.stderr}`);
+    assert.match(r.stderr, /zettel_wait/, `${verb}'s refusal must name the door that replaced it:\n${r.stderr}`);
+    assert.match(r.stderr, /MCP door/, `${verb}'s refusal must say where zettel_wait lives:\n${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /QUICK START/, `${verb} must not answer with the front page:\n${r.stderr}`);
+  });
+}
+
+// The retired table must not swallow a MISTYPED verb: those still get the front page, which is
+// the right answer for somebody who does not know what exists. (`toString` is the prototype-key
+// case help.test.ts records -- a plain object literal would make it a "retired verb".)
+for (const mistyped of ["wach", "toString"]) {
+  test(`${mistyped} is not a retired verb -- a stranger still gets the front page`, () => {
+    // Bare, not --help: `--help` is honoured before dispatch and answers on STDOUT with exit 0
+    // for anything it does not recognise, so the discriminating form is the one a typo takes.
+    const r = spawnSync("node", ["--import", "tsx", "src/index.ts", mistyped], { cwd: CLI_DIR, encoding: "utf8" });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /QUICK START/, `${mistyped} must fall back to the front page:\n${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /is retired/, `${mistyped} is a typo, not a retirement:\n${r.stderr}`);
+  });
+}
+
+// The same refusal with no --help and with a record named, because a retired verb is refused for
+// being retired -- not for its arity, and not only when the reader asks for help.
+for (const argv of [["watch", "some.zettel"], ["staff", "hire", "edith"], ["sessions"], ["attend", "some.zettel", "--server", "http://127.0.0.1:1"]]) {
+  test(`zettel ${argv.join(" ")} is refused by name`, () => {
+    const r = spawnSync("node", ["--import", "tsx", "src/index.ts", ...argv], { cwd: CLI_DIR, encoding: "utf8" });
+    assert.notEqual(r.status, 0, `must not dispatch:\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`zettel ${argv[0]} is retired`), r.stderr);
+    assert.match(r.stderr, /zettel_wait/, r.stderr);
+  });
+}

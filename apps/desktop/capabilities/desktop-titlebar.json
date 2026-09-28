@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-titlebar",
-  "description": "Let the loopback reading page drag and double-click the library title bar, ask the app to rename the current record, and ask it to hire a staff.",
+  "description": "Let the loopback reading page drag and double-click the library title bar, and ask the app to rename or trash the current record.",
   "local": false,
   "windows": [
     "library"
@@ -14,8 +14,6 @@
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "allow-request-rename",
-    "allow-request-trash",
-    "allow-request-hire",
-    "allow-request-mention-hire"
+    "allow-request-trash"
   ]
 }

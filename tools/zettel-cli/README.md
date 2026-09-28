@@ -9,22 +9,17 @@ npx zettel read thesis.zettel --handles
 npx zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"
 npx zettel read thesis.zettel --markdown
 npx zettel edit thesis.zettel
-npx zettel watch thesis.zettel --server SERVER-ORIGIN --next --json
-npx zettel attend --agent cc/thesis-reviewer thesis.zettel --server SERVER-ORIGIN
+npx zettel serve
 ```
 
 `init` creates a record and asks your name once. `append` writes into it.
 `read --handles` prints the block handle `comment` needs — a block with no text
 is shown as `(empty)` instead, because `comment` refuses one. `comment` opens a
-thread. `read --markdown` exports the document body. `edit` opens the editor in your browser. The editor's Invite agent
-button copies the live-session watch command; agents answer with `zettel answer`
-using the wake file printed by `watch --next --json`. For a Codex seat that should
-keep collaborating, an operator starts `attend`: it proves App Server and the Codex
-thread ready before claiming the seat, then submits every wake to that already-running
-session until the durable record has no unanswered work. A wake never starts or restarts
-the runtime; runtime death releases the seat immediately. `watch` remains the open,
-lower-level doorbell for people building manual, Claude, future, or other non-Codex
-host adapters. Models are not asked to choose between those lifecycle doors.
+thread. `read --markdown` exports the document body. `edit` opens the editor in your browser.
+`serve` is the host: it serves every record in your configured roots and prints the
+url of its MCP door. An agent is brought rather than run — it introduces its seat at
+that door, holds it with `zettel_wait`, and is told there when it is mentioned. This
+CLI starts no agent process of its own.
 
 The record is append-only: every write is one new file under `txns/`. Nothing
 is ever edited or deleted — corrections are new writes. That is what lets a

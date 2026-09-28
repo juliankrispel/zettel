@@ -16,10 +16,7 @@ import { Client, classifyRecord, noKeyToReadSentence, emptyMarkdownRefusal } fro
 import { type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats, refuseBlockTextMarker } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
-import { cmdStaff } from "./staff-verb.ts";
-import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
-import { readSessions } from "./sessions-state.ts";
-import type { Wake } from "./watch/decide.ts";
+import { acknowledgeSeat } from "./watch/index.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { defaultKeysRoot } from "./keystore.ts";
@@ -63,11 +60,7 @@ import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdServeInstall, cmdServeUninstall } from "./serve-install.ts";
 import { cmdRelay } from "./relay-verb.ts";
 import { cmdLinks } from "./links-verb.ts";
-import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
-import { branchRootFor } from "./branch-root.ts";
-import { startAttendLoop } from "./attend.ts";
-import { createCodexAppServerHost } from "./codex-app-server.ts";
-import { recordLifecycleInvocation, type LifecycleDoor } from "./lifecycle-log.ts";
+import { clearWorking, settlementStatus } from "./interaction-state.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, overlappingEntries, quotedTarget, resolveReading, targetFullyDeleted,
   tokenTarget, touchingAgents, validateMessage, validTxns, type EditTarget,
@@ -391,7 +384,7 @@ const cmdFind = (dir: string, query: string, json: boolean): void => {
 
 // Writing a comment/reply must not sit indefinitely behind a degraded presence service. A roster
 // is an enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned.
-// Give the snapshot the same bounded network budget as `watch`: long enough for the documented
+// Give the snapshot a bounded network budget: long enough for the documented
 // tunneled guest path, then publish from the record's known seats. Named so
 // `rosterAbsenceLines`'s timeout message below can quote the SAME number rather than a copy of it.
 const MINT_ROSTER_TIMEOUT_MS = 1500;
@@ -451,7 +444,8 @@ const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly 
   return [...new Set([...inDoc, ...roster.seats])].sort();
 };
 
-// Read back what the txn ACTUALLY summons, through the same function `zettel watch` routes on,
+// Read back what the txn ACTUALLY summons, through the same function the butler's mention
+// routing reads (`mentionedSeats`, server.ts:946),
 // rather than reporting what we hoped to mint. An `@token` that did not become a mention object
 // is otherwise indistinguishable on screen from one that did — the silence row 19 was found in.
 const summoned = (...files: readonly { json: string }[]): string => {
@@ -498,13 +492,6 @@ const buildBeats = (
 };
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
-
-// The pasteable line names the SERVER; the value we hold names the DOCUMENT. Those are different
-// strings now, so the origin is derived here rather than printed as-is: pasting a base that ends
-// in a document name would be refused by `--server`, which is the refusal working as intended and
-// a terrible thing to hand someone as a "resume" command.
-const resumeWatchCommand = (opts: { dir: string; seat: string; base: string }): string =>
-  `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --server ${shellQuote(new URL(opts.base).origin)} --next --json`;
 
 const settleCommand = (opts: { dir: string; seat: string; base: string | null }): string =>
   `${cliInvocation()} --agent ${shellQuote(opts.seat)} settle` +
@@ -1009,10 +996,10 @@ const cmdAnswer = async (
   const self = requireAgent(dir);
   const c = clientFor(dir, self);
   // THE NAMED EXCEPTION (Julian, 2026-08-11): `answer` is the one slot in this grammar that is
-  // NOT purely a handle. It takes a thread handle, a reply handle, OR the wake FILE printed by
-  // `zettel watch --next --json` — and a wake file is a txn FILENAME under <dir>/txns/, not a
-  // handle at all. `requireHandle` refuses anything it cannot resolve, so routing this argument
-  // through it would refuse a wake file outright and break watch → answer. Resolve nullable
+  // NOT purely a handle. It takes a thread handle, a reply handle, OR the wake FILE a butler
+  // mention event names — and a wake file is a txn FILENAME under <dir>/txns/, not a handle at
+  // all. `requireHandle` refuses anything it cannot resolve, so routing this argument through it
+  // would refuse a wake file outright and break wake → answer. Resolve nullable
   // first (`resolveHandle` never throws), fall back to the file-based wake lookup, and refuse
   // only when BOTH come back empty. A future uniformity sweep that reaches this line should find
   // the reason it is exempt, not just the fact of it.
@@ -1032,7 +1019,7 @@ const cmdAnswer = async (
     if (byHandle !== null) requireHandle(c.doc, dir, targetArg, { accept: ["thread", "reply"], door: "answer" });
     throw new Error(
       `cannot find a comment thread for ${targetArg}. ` +
-      `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
+      `Pass a thread= handle, a reply= handle, or the wake file a butler mention event names.`,
     );
   }
   // An explicit reply= target names its own reference; otherwise default to the summoning
@@ -1041,9 +1028,9 @@ const cmdAnswer = async (
   // 6). A thread= target or a wake with no recoverable reply marker records nothing, same as
   // `reply`'s own thread= case.
   const replyTo = byHandle !== null && byHandle.kind === "reply" ? byHandle.handle : wakeContext.reply;
-  // This is the reader's acknowledgement, not the watcher process acknowledging itself. A
-  // resident watch can parse SSE while nobody consumes its output; reaching `answer` with the
-  // wake file proves a session actually picked the work up. Best-effort so presence can never
+  // This is the reader's acknowledgement, not a listening process acknowledging itself. A
+  // connection can parse SSE while nobody consumes its output; reaching `answer` with the wake
+  // file proves a session actually picked the work up. Best-effort so presence can never
   // prevent the durable reply it is only meant to route.
   if (butler !== null && wakeContext.thread !== null) {
     try {
@@ -1096,117 +1083,11 @@ const cmdSettle = async (dir: string, butler: string | null, json: boolean): Pro
   }
   console.log(`conversation settled for ${seat} — no unanswered turns remain`);
   console.log("explicit declaration: assigned work is complete, reported, or deferred on its thread");
-  if (butler !== null) console.log(`resume watch: ${resumeWatchCommand({ dir, seat, base: butler })}`);
-};
-
-const positiveInteger = (name: string, raw: string | null, fallback: number): number => {
-  if (raw === null) return fallback;
-  if (!/^\d+$/.test(raw) || Number(raw) < 1 || !Number.isSafeInteger(Number(raw))) {
-    throw new Error(`zettel attend: --${name} must be a positive integer, not ${JSON.stringify(raw)}`);
-  }
-  return Number(raw);
-};
-
-const countLifecycleInvocation = (door: LifecycleDoor, mode: "next" | "resident"): void => {
-  try {
-    recordLifecycleInvocation(door, { mode });
-  } catch (error) {
-    // Measurement must never become a prerequisite for collaboration, but a missing count cannot
-    // be silent or later analysis would mistake absence for zero.
-    console.error(`zettel: lifecycle count unavailable: ${(error as Error).message}`);
-  }
-};
-
-const cmdAttend = async (
-  dir: string,
-  server: string | null,
-  codexThread: string | null,
-  maxTurnsArg: string | null,
-  wakeOnAgents: boolean,
-): Promise<void> => {
-  const seat = requireAgent(dir);
-  if (server === null) {
-    throw new Error(
-      "zettel attend requires --server <origin>: this host must own the seat acknowledgement, " +
-      "working claim, and resident connection it reports. Start the editor and use the origin it prints.",
-    );
-  }
-  const maxTurns = positiveInteger("max-turns", maxTurnsArg, 8);
-  const recordDir = resolve(dir);
-  const log = (line: string): void => console.log(`zettel attend: ${line}`);
-  countLifecycleInvocation("attend", "resident");
-  const host = createCodexAppServerHost({
-    cwd: recordDir,
-    ...(codexThread === null ? {} : { threadId: codexThread }),
-    log: (line) => console.error(`zettel attend: ${line}`),
-    onThread: (threadId) => log(`Codex thread ${threadId}`),
-  });
-
-  // This line precedes startAttendLoop on purpose: runtime absence is a startup refusal the
-  // operator should see while invoking the host, never a surprise deferred to the first wake.
-  log(`starting Codex runtime for ${recordDir} as ${seat} before claiming the seat`);
-  const loop = await startAttendLoop({
-    dir: recordDir,
-    seat,
-    cli: cliInvocation(),
-    maxTurns,
-    reconcileOnStart: true,
-    startWatch: (onWakes, onReady, onTerminal) => runWatch(recordDir, seat, {
-      butler: server,
-      wakeOnAgents,
-      onWakes,
-      onReady: () => {
-        log(`attending ${recordDir} as ${seat}; Ctrl-C stops the host`);
-        onReady();
-      },
-      onTerminal,
-      log: (line) => log(line),
-    }),
-    host,
-    pickup: async (wakes) => {
-      // The Butler holds one attention lease per seat, for the newest wake in a burst. Ack that
-      // exact file once; acknowledging older batch members first is correctly refused as behind.
-      const newest = wakes.at(-1);
-      if (newest !== undefined) await acknowledgeSeat(server, seat, newest.file);
-      for (const wake of wakes) {
-        const wakeDoc = clientFor(recordDir, seat).doc;
-        const context = wakeContextFromFile(recordDir, wake.file, wakeDoc);
-        if (context.thread === null) {
-          throw new Error(`wake ${wake.file} does not identify a comment thread; no working claim was made`);
-        }
-        const branch = branchRootFor(wakeDoc, context.thread, context.reply);
-        await markWorking(server, {
-          seat, thread: context.thread, file: wake.file,
-          ...(branch === null ? {} : { branch }), ...(context.reply === null ? {} : { reply: context.reply }),
-        }, true);
-      }
-    },
-    settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
-    clearLiveState: async () => { await clearWorking(server, seat); },
-    abandon: async (reason) => {
-      await clearWorking(server, seat);
-      if (reason !== "Codex host stopped by operator") console.error(`zettel attend: ${reason}`);
-    },
-    log,
-    onFatal: (error) => {
-      console.error(`zettel attend: stopped: ${error.message}`);
-      process.exitCode = 1;
-    },
-  });
-
-  let stopping = false;
-  const stopOnSignal = (exitCode: number): void => {
-    if (stopping) return;
-    stopping = true;
-    void loop.stop()
-      .catch((error) => {
-        console.error(`zettel attend: stop cleanup failed: ${(error as Error).message}`);
-        process.exitCode = 1;
-      })
-      .finally(() => { if (process.exitCode !== 1) process.exitCode = exitCode; });
-  };
-  process.on("SIGINT", () => stopOnSignal(130));
-  process.on("SIGTERM", () => stopOnSignal(143));
+  // THE AFFORDANCE AFTER SETTLEMENT, not after one reply. It used to be a pasteable
+  // `watch --next --json` line; that verb is retired (board row 180), and the doorbell a session
+  // returns to is `zettel_wait` through this host's MCP door. Still printed only with --server,
+  // for the same reason as before: without a live host there is nothing to go back to.
+  if (butler !== null) console.log(`listening again: zettel_wait through this host's MCP door (${butler})`);
 };
 
 const cmdResolve = (dir: string, handle: string, message: string | null): void => {
@@ -1439,33 +1320,6 @@ const cmdStat = (dir: string): void => {
   console.log(JSON.stringify(stat));
 };
 
-const printWake = async (
-  dir: string, self: string, wake: Wake, json: boolean, butler: string | null, resume: string | null,
-): Promise<void> => {
-  const doc = clientFor(dir, self).doc;
-  const ctx = wakeContextFromFile(dir, wake.file, doc);
-  if (ctx.thread !== null) {
-    const branch = branchRootFor(doc, ctx.thread, ctx.reply);
-    await markWorking(butler, {
-      seat: self, thread: ctx.thread, file: wake.file,
-      ...(branch === null ? {} : { branch }), ...(ctx.reply === null ? {} : { reply: ctx.reply }),
-    });
-  }
-  if (json) {
-    console.log(JSON.stringify({
-      event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply,
-      // Absent rather than null before any hello has landed on this connection — the same rule
-      // `dispatch`'s own cursor follows a few lines up in watch/index.ts: a caller must never be
-      // handed a token that silently means "start over".
-      ...(resume === null ? {} : { resume }),
-    }));
-    return;
-  }
-  const thread = ctx.thread === null ? "" : ` thread=${ctx.thread}`;
-  const reply = ctx.reply === null ? "" : ` reply=${ctx.reply}`;
-  console.log(`wake for ${self}: ${wake.file} from ${wake.from}${thread}${reply}`);
-};
-
 // ---- main ------------------------------------------------------------------
 
 // The FLAG half resolves once, at the top. The STORED-SEAT half CANNOT: a stored seat is keyed
@@ -1496,8 +1350,8 @@ const PARSED = parseArgv(process.argv.slice(2), CLI_OPTIONS, TEXT_AFTER);
 // one string, which loses WHICH source won — and the source is exactly what `zettel seat` has to
 // print. resolveSeat performs env + derivation itself, and reports the source with the seat.
 const ARGV_AGENT = PARSED.options["agent"] ?? null;
-// `--server <origin>`, read by `reply`/`comment` (the minting set) and `watch` (the dispatch
-// roster); `--port`/`--butler-port` are `edit`'s. All of them come out of the one parse, so a
+// `--server <origin>`, read by `reply`/`comment` (the minting set) and `settle` (the working
+// claim); `--port`/`--butler-port` are `edit`'s. All of them come out of the one parse, so a
 // second option cannot invent a second convention.
 // The flag names an ORIGIN. Each verb turns it into that verb's document base through
 // `serverBaseFor(dir)`, so the document is derived from the dir the caller already gave rather
@@ -1526,9 +1380,6 @@ const REVISE_AT = PARSED.options["at"] ?? null;
 const REVISE_EXPECT = PARSED.options["expect"] ?? null;
 const REVISE_BATCH = PARSED.options["batch"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
-const RESUME_ARG = PARSED.options["resume"] ?? null;
-const CODEX_THREAD_ARG = PARSED.options["codex-thread"] ?? null;
-const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
 // `zettel relay`'s own two options — declared here rather than reusing `--port`'s old, dead
 // declaration silently: `port` sits in CLI_OPTIONS.value already (retired from `edit`, per
 // CLAUDE.md's rule that a retired option's declaration stays so the parser keeps recognising it),
@@ -1671,6 +1522,25 @@ const persistSeat = (dir: string, read: SeatRead): void => {
 const [verb, dir, ...rest] = argv;
 const flags = PARSED.flags;
 
+// RETIRED VERBS REFUSE BY NAME (board row 180). `attend`, `staff`, `watch` and `sessions` were the
+// in-app runner: the CLI noticed a mention and started a process. Agents are brought now, so those
+// four are gone -- but falling through to `usage()` would answer somebody who typed `zettel watch`
+// with the whole front page and no mention of watching, which is the substitution this repository's
+// house law forbids. A Map rather than an object literal because `RETIRED["toString"]` is truthy on
+// a plain object, and a mistyped verb reaching a retired-verb refusal would be a worse answer than
+// the front page (help.test.ts's own prototype-key gate records that class).
+const RETIRED_VERBS = new Map<string, string>([
+  ["attend", "nothing on this CLI hosts a seat's turns any more"],
+  ["staff", "nobody is hired on this machine any more"],
+  ["watch", "nothing on this CLI notices mentions any more"],
+  ["sessions", "this machine keeps no session registry any more"],
+]);
+
+const retiredVerbRefusal = (v: string, because: string): string =>
+  `zettel ${v} is retired -- ${because}: an agent introduces its seat through the MCP door ` +
+  `('zettel serve' prints the url) and holds it with zettel_wait, which is where a mention of ` +
+  `that seat is delivered.`;
+
 // Explicit help goes to STDOUT (so it can be piped); usage-on-error goes to stderr, so
 // $(zettel ...) never sees it. Either way the verb never runs.
 //
@@ -1680,6 +1550,14 @@ const flags = PARSED.flags;
 // and the caller would be told it did. A write that silently did not happen while reporting
 // success is the worst failure this format can produce, because the only repair is noticing it.
 if (flags.has("help") || !verb) {
+  // A RETIRED VERB IS REFUSED EVEN HERE, and this is the form a surprised reader actually types.
+  // `--help` is honoured before dispatch, so without this line `zettel watch --help` would print
+  // the front page on stdout and exit 0 -- the unknown-verb shrug, at the one moment a sentence
+  // is owed.
+  if (verb !== undefined && RETIRED_VERBS.has(verb)) {
+    console.error(`zettel: ${retiredVerbRefusal(verb, RETIRED_VERBS.get(verb)!)}`);
+    process.exit(1);
+  }
   const known = verb !== undefined && Object.prototype.hasOwnProperty.call(VERBS, verb);
   console.log(renderHelp(known ? verb : undefined));
   process.exit(0);
@@ -1854,6 +1732,9 @@ const main = async (): Promise<void> => {
     throw new Error(`zettel: --reading/--old/--new/--at/--expect/--require-fresh belong to revise`);
   }
   if (!verb) usage();
+  // Before every other branch and before the `!dir` gate below: a retired verb is refused by name
+  // whether or not the caller named a record, because what is wrong is the verb.
+  else if (RETIRED_VERBS.has(verb)) throw new Error(retiredVerbRefusal(verb, RETIRED_VERBS.get(verb)!));
   else if (verb === "bootstrap") {
     if (dir !== undefined || rest.length > 0) usage();
     if (flags.has("check")) {
@@ -1915,25 +1796,6 @@ const main = async (): Promise<void> => {
       ...(RELAY_STATE_DIR_ARG === null ? {} : { stateDir: RELAY_STATE_DIR_ARG }),
     });
   }
-  // `zettel sessions` also takes no positional -- there is no document to name:
-  // the registry is one machine-local file, not a per-record thing. Sits before the `!dir`
-  // catch-all below (line ~1953) for exactly the reason `relay`/`roots`/`serve` do: that
-  // gate assumes every remaining verb needs a <dir>, and this one does not. A trivial reader over
-  // sessions-state.ts's `readSessions` (renudge design §3) -- "a registry nobody can inspect is a
-  // registry nobody trusts". Warnings for unparseable rows go to stderr via readSessions' own
-  // warn callback; every parseable row still prints on stdout.
-  else if (verb === "sessions") {
-    if (dir !== undefined || rest.length > 0) usage();
-    const rows = readSessions(process.env, (line) => console.error(line));
-    if (rows.length === 0) {
-      console.log("no sessions registered.");
-    } else {
-      const sorted = [...rows].sort((a, b) => a.seat.localeCompare(b.seat));
-      for (const row of sorted) {
-        console.log(`${row.seat}  ${row.url}  (registered ${new Date(row.at).toISOString()})`);
-      }
-    }
-  }
   else if (verb === "seat") {
     if (flags.has("global")) {
       if (rest.length > 0) {
@@ -1981,12 +1843,6 @@ const main = async (): Promise<void> => {
     }
     cmdSeat(recordDir, rest[0], ARGV_AGENT);
   }
-  else if (verb === "staff") {
-    // The sub-verb rides in the SECOND positional, which this file calls `dir` — the same shape
-    // `serve install` and `roots add` already use. There is no sub-verb dispatcher on this CLI,
-    // and inventing one here would make `staff` the only verb with its own grammar.
-    cmdStaff(dir, rest, flags, PARSED.options, usage);
-  }
   else if (!dir) usage();
   else if (verb === "archive" || verb === "unarchive") {
     if (rest.length !== 0) usage();
@@ -2010,17 +1866,6 @@ const main = async (): Promise<void> => {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length !== 0) usage();
     else await cmdSettle(dir, serverBaseFor(SERVER_FLAG, dir), flags.has("json"));
-  }
-  else if (verb === "attend") {
-    warnIfUnbootstrapped(verb, dir);
-    if (rest.length !== 0) usage();
-    else await cmdAttend(
-      dir,
-      serverBaseFor(SERVER_FLAG, dir),
-      CODEX_THREAD_ARG,
-      MAX_TURNS_ARG,
-      flags.has("wake-on-agents"),
-    );
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "post") { warnIfUnbootstrapped(verb, dir); if (rest[0] === undefined) usage(); else await cmdPost(dir, text(0), serverBaseFor(SERVER_FLAG, dir), message); }
@@ -2162,72 +2007,6 @@ const main = async (): Promise<void> => {
       server: SERVER_FLAG,
       noBrowser: flags.has("no-browser"),
     });
-  }
-  else if (verb === "watch") {
-    warnIfUnbootstrapped(verb, dir);
-    // `watch` no longer writes anything (2026-07-28 descope: it starts no session), but it still
-    // demands an identity, for a different and equally hard reason — the seat IS the filter. A
-    // watcher that does not know who it is cannot decide whether a mention is for it, and the
-    // failure would be silent in the worst direction: it would answer to nobody's name and report
-    // nothing wrong. Row 14's refusal, inherited for free.
-    const self = requireAgent(dir);
-    if (SERVER_FLAG === null) {
-      throw new Error(
-        "zettel watch requires --server <origin>, because without presence the editor cannot offer " +
-        `@${self} as a mention target. Start the editor with 'zettel edit ${dir}' and use the ` +
-        "server origin it prints — the origin only; the document comes from the directory you pass.",
-      );
-    }
-    const next = flags.has("next");
-    // Parsed and refused HERE, before anything connects: a malformed `--resume` silently
-    // ignored would reconnect from the record's live head instead of the caller's own cursor,
-    // which is a silent gap wearing the resume feature's own name.
-    const resume = RESUME_ARG === null ? null : parseResume(RESUME_ARG);
-    if (RESUME_ARG !== null && resume === null) {
-      throw new Error(
-        `zettel watch: --resume must be <epoch>.<seq>, not ${JSON.stringify(RESUME_ARG)} — ` +
-        "paste the 'resume' token a prior 'watch --next --json' printed, verbatim.",
-      );
-    }
-    countLifecycleInvocation("watch", next ? "next" : "resident");
-    // Captured from the stream's own onAnchor callback rather than computed here, because only
-    // the connection knows its own cursor — see resumeTokenOf in watch/index.ts.
-    let resumeToken: string | null = null;
-    const watcher = runWatch(dir, self, {
-      butler: serverBaseFor(SERVER_FLAG, dir),
-      wakeOnAgents: flags.has("wake-on-agents"),
-      // `--json` now means the same thing in both modes: machine-readable output. It used to be
-      // consumed only by the one-shot branch below, so the resident mode an agent should use for
-      // a long sitting emitted prose with no cursor in it.
-      json: !next && flags.has("json"),
-      resume: resume ?? undefined,
-      onAnchor: (token) => { resumeToken = token; },
-      onNext: next ? (wake) => {
-        void printWake(dir, self, wake, flags.has("json"), serverBaseFor(SERVER_FLAG, dir), resumeToken).finally(() => process.exit(0));
-      } : undefined,
-    });
-    // AN INTERRUPTED WATCH USED TO LEAVE A PHANTOM SEAT. `runWatch`'s `Watcher` was discarded
-    // here and nothing else in this process ever calls `.stop()`, so a Ctrl-C or a harness's
-    // SIGTERM fell straight through to Node's default disposition — immediate death, no handler
-    // runs, no goodbye said. The severed connection then sat PARKED for the grace window it had
-    // declared (two minutes for `--next`) rather than released, `/roster` reported a seat held by
-    // a process that no longer existed, and the dispatch rule that routes on that roster stood
-    // down instead of spawning anyone — exactly the "black hole that reports success" this whole
-    // slice exists to abolish, this time on the goodbye path itself.
-    //
-    // `process.exitCode`, not `process.exit()`: setting the code lets the event loop drain
-    // naturally instead of tearing it down on the spot, which is what gives `stop()`'s
-    // fire-and-forget release POST (never awaited — see `releaseSeat` in watch/index.ts) a chance
-    // to actually leave the process before it exits, rather than being cut off mid-flight.
-    const stopOnSignal = (exitCode: number): void => {
-      watcher.stop();
-      process.exitCode = exitCode;
-    };
-    process.on("SIGINT", () => stopOnSignal(130)); // 128 + SIGINT(2), the conventional shell code
-    process.on("SIGTERM", () => stopOnSignal(143)); // 128 + SIGTERM(15)
-    // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
-    // only long-running verb, and the reason its errors are guarded inside runWatch rather than
-    // here — this catch cannot see anything a watcher callback throws.
   }
   else usage();
 };

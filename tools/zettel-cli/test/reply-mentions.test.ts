@@ -314,5 +314,5 @@ test("answering a wake file with --server prints the settlement gate before watc
   assert.match(r.stdout, /conversation ready to settle/);
   assert.match(r.stdout, /--agent 'cc\/cursor' settle /);
   assert.match(r.stdout, / --server /);
-  assert.doesNotMatch(r.stdout, /resume watch:/, "pickup is not the point that returns to watch");
+  assert.doesNotMatch(r.stdout, /listening again:/, "pickup is not the point that returns to listening");
 });

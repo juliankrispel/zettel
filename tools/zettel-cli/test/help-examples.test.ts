@@ -118,8 +118,8 @@ const blocksOf = (dir: string): Block[] => {
 };
 
 // A reading token (`r1:<seq>:<sha256>` — structured-writes.ts's `currentReading`) is derived
-// purely from the record's own txn log, with no live process behind it — unlike RESUME-TOKEN,
-// which names a place in a butler's in-memory event stream this gate never starts. So a real one
+// purely from the record's own txn log, with no live process behind it — unlike a token naming a
+// place in a butler's in-memory event stream this gate never starts. So a real one
 // is mintable the same way BLOCK-HANDLE is: ask the shipped CLI for its own current reading,
 // right before the example that needs it runs, and read the `reading` field `read --handles
 // --json` already carries on every row (index.ts's `cmdRead`, `--json` branch).
@@ -257,26 +257,12 @@ const substitute = (
     if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
     if (tok === "REPLY-HANDLE") return (reply ??= ctx.reply());
     if (tok === "READING-TOKEN") return (reading ??= ctx.reading());
-    // SHAPE-VALID, and deliberately not a live token: `watch --resume` refuses a malformed one
-    // before it connects, so the example could not even start with the placeholder left literal.
-    // Nothing here can mint a real token (that needs a butler this gate never starts), and the
-    // example's own butler URL contacts nothing — what is under test is that the example RUNS.
     // A REAL WRITE OF THIS RECORD: `--changes` refuses a name the record does not carry (a typo
     // must not read as "nothing changed"), so a placeholder resolving to an imaginary write would
     // make this gate assert that a refusal runs rather than that the verb does. Read from the
     // record's own txns directory -- namespaced seats live in subdirectories, so the walk is
     // recursive and the name keeps its namespace.
     if (tok === "WRITE-NAME") return (write ??= firstWriteIn(ctx.dir));
-    // SHAPE-VALID, and deliberately not a live token: `watch --resume` refuses a malformed one
-    // before it connects, so the example could not even start with the placeholder left literal.
-    // Nothing here can mint a real token (that needs a butler this gate never starts), and the
-    // example's own butler URL contacts nothing — what is under test is that the example RUNS.
-    if (tok === "RESUME-TOKEN") return "an-epoch-from-a-prior-run.0";
-    // SHAPE-VALID and deliberately dead, exactly like RESUME-TOKEN above: `--server` parses the
-    // origin before it connects, so a literal placeholder is refused and the example never runs.
-    // Port 1 on loopback contacts nothing, which is what this gate wants -- what is under test is
-    // that the example RUNS, not that a server answers.
-    if (tok === "SERVER-ORIGIN") return "http://127.0.0.1:1";
     // A REAL, EXISTING folder: `roots add` refuses a path it cannot read, so a placeholder that
     // resolved to something imaginary would make the example refuse and the gate would be
     // asserting that a refusal runs, not that the verb does.
@@ -407,53 +393,6 @@ test("example: zettel edit opens this document on the one server, and leaves it 
   }
 });
 
-// `zettel watch` never exits on its own — it holds the process open on the feed, by design (the
-// doorbell). "Exit 0" is therefore the wrong question, and skipping it is the wrong answer: the
-// question it CAN be asked is the one its example implies — does this command start watching this
-// record. So the gate runs the example verbatim (including its `--butler http://127.0.0.1:4321`,
-// which contacts nothing: the roster is fetched only when a mention arrives, and this gate
-// delivers none), waits for the line watch prints when the feed is live, and interrupts it.
-test("example: zettel watch starts watching the record, then stops on SIGINT", async () => {
-  const argv = substitute(shellWords(VERBS["watch"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
-  const { child, out, exited } = spawnVerb(argv);
-  try {
-    const up = await waitFor(() => (/watching .*txns/.test(out()) ? true : null), 60_000);
-    assert.ok(up, `watch never reported that it was watching. Output:\n${out()}`);
-    assert.equal(child.exitCode, null, `watch exited on its own: ${out()}`);
-  } finally {
-    child.kill("SIGINT");
-    await Promise.race([exited, delay(10_000)]);
-    // `watch` spawns nothing of its own here, so the group is just this pid — but reaping the
-    // group is what every long-running verb in this file does, and a rule with one exception in
-    // it is a rule someone has to remember.
-    reap(child);
-  }
-  assert.notEqual(child.signalCode ?? child.exitCode, null, "watch did not stop on SIGINT");
-});
-
-// `attend` is explicitly the host `watch` does not try to be. With no unanswered work and no
-// fresh wake it starts App Server and proves the thread ready eagerly, but makes no model call.
-// That order is the subject: runtime readiness must precede any attempt to claim the seat.
-test("example: zettel attend starts the explicit host, then stops on SIGINT", async () => {
-  const argv = substitute(shellWords(VERBS["attend"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
-  const { child, out, exited } = spawnVerb(argv);
-  try {
-    const up = await waitFor(() => (
-      /starting Codex runtime .* before claiming the seat/.test(out()) &&
-      /Codex thread \S+/.test(out())
-        ? true
-        : null
-    ), 60_000);
-    assert.ok(up, `attend never proved its eager runtime and thread ready. Output:\n${out()}`);
-    assert.equal(child.exitCode, null, `attend exited on its own: ${out()}`);
-  } finally {
-    child.kill("SIGINT");
-    await Promise.race([exited, delay(10_000)]);
-    reap(child);
-  }
-  assert.notEqual(child.signalCode ?? child.exitCode, null, "attend did not stop on SIGINT");
-});
-
 // ---- every other example, executed --------------------------------------------
 
 // `zettel serve` is the third verb that never exits on its own -- it IS the server. Its example
@@ -519,9 +458,9 @@ test("example: zettel serve comes up on loopback serving the shelf, and SIGINT t
   );
 });
 
-// The four above own their verbs; everything else is run to completion and must exit 0. `relay`
+// The two above own their verbs; everything else is run to completion and must exit 0. `relay`
 // never exits on its own (same shape as `serve`) and its own coverage lives in relay.test.ts.
-const LONG_RUNNING = new Set(["attend", "watch", "serve", "relay"]);
+const LONG_RUNNING = new Set(["serve", "relay"]);
 
 for (const [verb, v] of Object.entries(VERBS)) {
   if (LONG_RUNNING.has(verb)) continue;

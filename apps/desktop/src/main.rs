@@ -32,7 +32,6 @@ struct State {
     ownership: AsyncMutex<Ownership>,
     config: Mutex<Option<Config>>,
     renaming: AtomicBool,
-    hiring: AtomicBool,
     host: Mutex<Option<Host>>,
     reading: Mutex<tray::Reading>,
     refresh: Arc<Notify>,
@@ -94,8 +93,9 @@ fn install_native_quit(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error:
 /// `.manage(state.clone())` stores an `Arc<State>`, so `app.state::<State>()` — the spelling a
 /// reader reaches for first — finds NOTHING and Tauri panics, which aborts the process. It is not
 /// a type error: `Manager::state::<T>()` is generic over any `T`, so it compiles cleanly and dies
-/// on the first line of the command at runtime. That is exactly what shipped in `request_hire` on
-/// 2026-09-14 and crashed the app the first time anyone pressed Hire.
+/// on the first line of the command at runtime. That is exactly what shipped on 2026-09-14 in the
+/// Hire command (since retired with the hiring door) and crashed the app the first time anyone
+/// pressed Hire.
 ///
 /// Naming the managed type once makes the wrong spelling unspellable rather than merely corrected
 /// in the two places it happened to appear.
@@ -461,125 +461,12 @@ async fn request_rename(app: tauri::AppHandle, name: String, confirmed: rename::
     result
 }
 
-/// Hire a staff, on behalf of the reading page's own panel.
-///
-/// THE PAGE ASKS; THIS SIDE ACTS. Row 115 drew the whole sheet native, name field included. Row
-/// 147 then ruled the other way for rename, after Julian asked for controls "entirely in app" that
-/// "don't feel disjointed", and the same reasoning applies here more strongly: what a hired staff
-/// EXECUTES is composed by the CLI from a fixed template and is never passed in from anywhere.
-/// Naming a colleague is not naming an executable, so row 130's law — the desktop process is the
-/// trusted door — is untouched by letting the page collect the name.
-///
-/// WHY THE DESKTOP SIDE AT ALL, THEN: this writes `runners.json` and the MCP config, and the
-/// browser must never be able to. The capability in `capabilities/desktop-titlebar.json` admits
-/// only the loopback library window; any other origin is refused by Tauri before this runs.
-///
-/// ONE CLI CALL, DELIBERATELY. `zettel staff hire` writes the runner entry, the MCP config and the
-/// notebook itself, and refuses before writing anything when it cannot do all of it. That is what
-/// spares this function the rollback `first_run::save` has to perform by hand — "Two CLI verbs
-/// aren't a transaction."
-#[tauri::command]
-fn request_hire(app: tauri::AppHandle, name: String, runner: String, command: Option<String>, seat: Option<String>) {
-    open_hire(&app, name, runner, command, seat);
-}
-
-fn run_hire(state: &State, name: &str, runner: &str, command: Option<&str>, seat: Option<&str>) -> std::result::Result<(), String> {
-    let cfg = state
-        .config
-        .lock()
-        .expect("config lock")
-        .clone()
-        .ok_or_else(|| "Colophon is still starting up.".to_string())?;
-    // The CLI's refusals are written for a person to act on; keep them verbatim rather
-    // than wrapping them in a sentence of our own.
-    let mut args: Vec<&str> = vec!["staff", "hire", "--runner", runner];
-    if let Some(command_name) = command.filter(|command_name| !command_name.is_empty()) {
-        args.push("--command");
-        args.push(command_name);
-    }
-    if let Some(target) = seat {
-        args.push("--seat");
-        args.push(target);
-    }
-    args.push("--");
-    args.push(name);
-    cfg.sidecar
-        .run(&cfg.baseline, &args)
-        .map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-async fn request_mention_hire(app: tauri::AppHandle, name: String) -> std::result::Result<bool, String> {
-    let state = app_state(&app);
-    if state.quitting.load(Ordering::SeqCst) || state.hiring.swap(true, Ordering::SeqCst) {
-        return Err("Another hire is still in progress.".into());
-    }
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let shown = name.clone();
-        app.run_on_main_thread(move || {
-            use objc2::MainThreadMarker;
-            use objc2_app_kit::NSAlert;
-            use objc2_foundation::NSString;
-            let alert = NSAlert::new(MainThreadMarker::new().expect("native hire on main thread"));
-            alert.setMessageText(&NSString::from_str(&format!("Hire {shown}, running on Claude Code on this Mac?")));
-            alert.setInformativeText(&NSString::from_str("Claude Code will start when you mention this agent."));
-            alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-            alert.addButtonWithTitle(&NSString::from_str("Hire"));
-            let _ = tx.send(alert.runModal() == 1001);
-        }).map_err(|error| error.to_string())?;
-        if !rx.recv().map_err(|error| error.to_string())? { return Ok(false); }
-        run_hire(&app_state(&app), &name, "claude", None, None)?;
-        Ok(true)
-    }).await.map_err(|error| error.to_string());
-    state.hiring.store(false, Ordering::SeqCst);
-    outcome?
-}
-
-/// The CLI validates the command name and resolves it in the person's login shell.
-fn open_hire(app: &tauri::AppHandle, name: String, runner: String, command: Option<String>, seat: Option<String>) {
-    let state = app_state(app);
-    // One hire at a time: two concurrent writes to runners.json would race, and the second would
-    // read the file before the first appended to it and drop that entry.
-    if state.quitting.load(Ordering::SeqCst) || state.hiring.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let state = app_state(&app);
-        let outcome = (|| -> std::result::Result<String, String> {
-            run_hire(&state, &name, &runner, command.as_deref(), seat.as_deref())?;
-            Ok(name.clone())
-        })();
-
-        match outcome {
-            Ok(hired) => {
-                // The staff page re-reads its roster every five seconds, so nothing here has to
-                // repaint it. The event exists so the panel can close and stop saying "Hiring…".
-                if let Some(win) = app.get_webview_window("library") {
-                    let detail = serde_json::json!({ "name": hired });
-                    let _ = win.eval(&format!(
-                        "dispatchEvent(new CustomEvent('colophon:hired', {{detail: {detail}}}))"
-                    ));
-                }
-            }
-            Err(message) => {
-                let shown = message.clone();
-                let _ = app.run_on_main_thread(move || {
-                    alert(&shown, false);
-                });
-                if let Some(win) = app.get_webview_window("library") {
-                    let detail = serde_json::json!({ "reason": message });
-                    let _ = win.eval(&format!(
-                        "dispatchEvent(new CustomEvent('colophon:hire-refused', {{detail: {detail}}}))"
-                    ));
-                }
-            }
-        }
-        state.hiring.store(false, Ordering::SeqCst);
-    });
-}
+// THE HIRING DOOR IS GONE (board row 180, ruled 2026-09-27). `request_hire`, `run_hire`,
+// `request_mention_hire` and `open_hire` lived here: the native side shelled out to
+// `zettel staff hire`, which wrote a runners.json entry, an MCP config and a notebook. That verb
+// is retired, and NOTHING WOULD HAVE TOLD US -- the sub-command was a string in a `Vec<&str>`, so
+// the app would have compiled, shipped, and failed at the moment somebody pressed Hire. An agent
+// is brought now: it introduces its seat at this host's MCP door and waits there.
 
 fn open_rename(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("library") {
@@ -1021,7 +908,6 @@ fn main() {
     let state = Arc::new(State {
         config: Mutex::new(None),
         renaming: AtomicBool::new(false),
-        hiring: AtomicBool::new(false),
         ownership: AsyncMutex::new(Ownership::None("starting".into())),
         host: Mutex::new(None),
         reading: Mutex::new(tray::Reading::failed(None)),
@@ -1036,7 +922,7 @@ fn main() {
     tauri::Builder::default()
         .manage(state.clone())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![request_trash, request_rename, request_hire, request_mention_hire])
+        .invoke_handler(tauri::generate_handler![request_trash, request_rename])
         .on_menu_event(|app, event| {
             if matches!(event.id.as_ref(), "find-page" | "find-next" | "find-previous") {
                 if let Some(win) = app.get_webview_window("library") {

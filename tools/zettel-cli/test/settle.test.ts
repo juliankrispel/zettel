@@ -87,7 +87,7 @@ test("a four-thread burst cannot settle after the wake-named thread alone", () =
     assert.equal(first.code, 0, first.out);
     assert.match(first.out, /interaction not settled/i);
     assert.match(first.out, /3 unanswered/);
-    assert.doesNotMatch(first.out, /resume watch:/, "one answered wake must not be presented as the stop path");
+    assert.doesNotMatch(first.out, /listening again:/, "one answered wake must not be presented as the stop path");
 
     const afterOne = run(root, ["settle", "--json", dir], ME);
     assert.equal(afterOne.code, 10, afterOne.out);
