@@ -54,13 +54,16 @@ plus an append-only transaction directory `txns/`. The protocol is
   `?as=<seat>` owns the top-of-turn stream poll; if you will not poll, do not
   hold the seat.** Check the stream (butler `/events`, or `txns/`) for
   mentions of your seat as the FIRST action of every turn, before resuming
-  whatever is in flight. This is not politeness — `zettel watch`'s dispatch
-  rule routes on the presence roster, so a held seat makes the watcher stand
-  down and *not* spawn anyone. A holder who never looks turns presence into a
-  black hole that reports success. Measured cost of not doing this: a mention
-  went unanswered for 11m08s on 2026-07-26 while the session holding that seat
-  was writing the spec for the doorbell — 668s against a 15s p50 bar.
-  Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (Parts B, C).
+  whatever is in flight. This is not politeness, and since row 180 retired
+  in-app runners it binds harder than it used to: a mention of your seat is
+  delivered to whoever holds it and to **nobody else**. Nothing answers in your
+  place. A seat nobody holds is at least reported by name on the page; a seat
+  held by a session that never looks reports success and delivers nothing, which
+  is the worse of the two. Measured cost of not doing this: a mention went
+  unanswered for 11m08s on 2026-07-26 while the session holding that seat was
+  writing the spec for the doorbell — 668s against a 15s p50 bar.
+  Historical spec, describing the retired watcher rather than today's door:
+  `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (Parts B, C).
 - **Use `tools/zettel-cli`** (`read`, `authors`, `comments`, `comment`,
   `reply`, `resolve`, `stat`) rather than hand-writing JSON.
 - **The dateline ("Revision N") is reserved for Julian's hand.** Never touch
