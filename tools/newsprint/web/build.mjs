@@ -20,7 +20,6 @@ export const buildWeb = (opts = {}) => Promise.all(
     ["main.ts", "dist/bundle.js"],
     [".shell/main.ts", ".shell/dist/bundle.js"],
     [".shell/zoom/main.ts", ".shell/zoom/dist/bundle.js"],
-    [".shell/staff.ts", ".shell/dist/staff.js"],
   ].map(([entry, output]) => esbuild.build({
     entryPoints: [`web/${entry}`],
     bundle: true,

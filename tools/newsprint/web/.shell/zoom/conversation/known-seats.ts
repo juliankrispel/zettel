@@ -8,19 +8,19 @@ import { snapshotOf } from "../../staff-model.ts";
 import type { KnownSeat } from "./compose.ts";
 
 /**
- * Seats this host has met: introduced (with the line each gave) and hired (a runner, named by the
- * person at the hire). Read from `/.well-known/zettel/staff`, the same reading the staff page
- * uses -- on demand when an `@` menu opens, never on a timer. A host that predates `introduced`
- * offers only its runners.
+ * Seats this host has met: every one that introduced itself through the MCP door, with the line it
+ * gave. Read from `/.well-known/zettel/staff` on demand when an `@` menu opens, never on a timer.
+ *
+ * INTRODUCED IS THE WHOLE LIST (board row 180, 2026-09-28). There is no second kind of colleague
+ * any more: nothing in the app spawns an agent, so a seat is known exactly when it has said who it
+ * is. A reading that still carries `runners` is read past rather than refused -- offering one would
+ * name a seat this machine has no way to summon.
  */
 export const fetchKnownSeats = async (fetcher: typeof fetch = fetch): Promise<readonly KnownSeat[]> => {
   const response = await fetcher("/.well-known/zettel/staff");
   if (!response.ok) throw new Error(`the staff reading answered ${response.status}`);
   const snapshot = snapshotOf(await response.json());
-  return [
-    ...snapshot.runners.map((runner) => ({ seat: runner.seat, purpose: "staff", source: "hired" as const })),
-    ...(snapshot.introduced ?? []).map((agent) => ({ ...agent, source: "introduced" as const })),
-  ];
+  return (snapshot.introduced ?? []).map((agent) => ({ ...agent, source: "introduced" as const }));
 };
 
 /**

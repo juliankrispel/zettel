@@ -136,7 +136,7 @@ const promptFor = (wake: AgentWake, notebook: string | null): string =>
   `Use short paragraphs, lists, and restrained emphasis when they improve readability; format code identifiers as code and link commits or PRs when available. ` +
   `Separate decisions or questions for the person from the implementation report, and state your recommendation. ` +
   `Keep simple answers brief; give coding reviews and implementation reports enough structure and technical detail to be useful. ` +
-  `Being available as staff does not change your role, expertise, or personality. ` +
+  `Answering in this record does not change your role, expertise, or personality. ` +
   `If you need a person to act, mention them — a reply that does not name them is an answer, not an ask. ` +
   (wake.signed
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +

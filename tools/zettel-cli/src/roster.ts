@@ -1,11 +1,6 @@
-import type { Wake } from "./decide.ts";
-import { cliInvocation } from "../paths.ts";
-
-// One answer to "how is this CLI invoked", from paths.ts — which knows whether we are running
-// from a tarball (where `zettel` is a real binary) or from source (where it is not). Evaluated
-// at module scope: `cliInvocation()` does not touch the tsx loader in bundle mode, so this is
-// safe to compute eagerly rather than lazily.
-export const CLI = cliInvocation();
+// THE ROSTER READ, lifted verbatim from `watch/dispatch.ts` (board row 180) so that it outlives
+// the `watch/` directory. Its surviving caller is `mintableSeats` in `index.ts` — the thing that
+// lets a connected-but-never-written seat be mentioned — not a dispatch table any more.
 
 // The presence roster IS the dispatch table (spec Part B). A ONE-SHOT read: `watch` stays
 // connectionless, because holding an SSE stream open purely to learn who is connected would
@@ -92,57 +87,4 @@ export const fetchRoster = async (butler: string | null, timeoutMs = 1500): Prom
     if (code === "ECONNRESET" || code === "UND_ERR_SOCKET") return failed("vanished");
     return failed("unusable");
   }
-};
-
-export type Route =
-  | { readonly kind: "await"; readonly seat: string; readonly line: string }
-  | { readonly kind: "unheld"; readonly line: string };
-
-// Dispatch rule: roster-present → leave it for the holder; roster-absent → say so and stop.
-//
-// The second branch used to spawn. It does not any more (2026-07-28 descope — see watch/index.ts
-// and `docs/agent-presence.md` § 8), so the kind is `unheld`: it names the state observed rather
-// than an action taken, and there is now no action to name. Renamed rather than left as "spawn" on
-// purpose — a route called `spawn` that spawns nothing is precisely the kind of stale vocabulary a
-// later reader implements back into existence.
-//
-// The present branch still dissolves two-writers-on-one-seat STRUCTURALLY rather than by
-// discipline. It is the same move as row 14's identity work: make the bad state unrepresentable
-// instead of guarding against it.
-//
-// The wording of `line` is a gate, not a detail (spec gate 13). `watch` knows the seat is HELD;
-// it cannot observe whether the holder ever looks. Saying "delivered" would assert a fact not in
-// evidence, and would be strictly worse than the 668 s incident — there, at least nothing claimed
-// the mention had been picked up. The residual risk is real and named in the spec: v0's present
-// branch is only as good as the holder's manners (CLAUDE.md carries the covenant), which is
-// exactly why the v1 `event: mention` frame exists.
-//
-// The unheld branch's wording is a gate for the mirror-image reason: it must say what a human has
-// to DO. "answer in a session" is the whole instruction, and the file list is what they need.
-//
-// THE PARENTHETICAL IS LOAD-BEARING. Three states route here and they are not the same fact: the
-// butler said nobody is connected, or the butler could not be asked at all, or other seats are
-// connected but not this one. Row 4's end-to-end run caught exactly this conflation — the code
-// printed "roster empty or unreachable" against a butler that was demonstrably reachable and
-// genuinely empty — and the first draft of the descope dropped the distinction again by leaving no
-// slot for it. It costs nothing to carry and it is the only thing an operator has to work with at
-// 2am when the doorbell seems mute: "nobody is there" and "I could not find out" want opposite
-// next moves. It lives in the LINE, not just in `RosterRead`, because the line is where someone
-// debugging this will actually look.
-const whyUnheld = (roster: RosterRead): string =>
-  !roster.reachable
-    ? "roster unreachable — could not ask"
-    : roster.seats.size === 0
-      ? "roster reachable and empty"
-      : "other seats connected, not this one";
-
-export const routeWake = (self: string, roster: RosterRead, wakes: readonly Wake[]): Route => {
-  const files = wakes.map((w) => `${w.file} from ${w.from}`).join(", ");
-  if (roster.seats.has(self)) {
-    return { kind: "await", seat: self, line: `awaiting ${self} (holder owns the poll) [${files}]` };
-  }
-  return {
-    kind: "unheld",
-    line: `no holder for ${self} - answer in a session (${whyUnheld(roster)}) [${files}]`,
-  };
 };

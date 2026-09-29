@@ -1000,7 +1000,7 @@ test("sidebar loading never moves the list or footer, in web and desktop layouts
           <button class="zoom-sidebar-search">Search…<span>⌘P</span></button>
           <p class="zoom-sidebar-status" hidden><span class="zoom-loading" role="status" aria-label="Loading records"></span></p>
           <div class="zoom-sidebar-body"><button class="zoom-doc-new">+ New record</button><button class="zoom-doc-row">A record</button></div>
-          <footer class="zoom-sidebar-foot">Staff</footer>
+          <footer class="zoom-sidebar-foot">julian</footer>
         </aside>`);
       const positions = await page.evaluate((desktop) => {
         document.documentElement.dataset.host = desktop ? 'desktop' : '';

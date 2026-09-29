@@ -59,11 +59,17 @@ export const linkableSeats = (
   authors: readonly string[], granted: readonly string[], roster: readonly string[] = [], working: readonly string[] = [],
 ): readonly string[] => mentionableSeats(authors, granted, roster, working);
 
-/** A seat this host has MET: introduced through `zettel_introduce`, or hired. With its one line. */
+/**
+ * A seat this host has MET -- introduced through `zettel_introduce`, with the one line it gave.
+ *
+ * `source` HAS ONE MEMBER SINCE BOARD ROW 180 (2026-09-28). It carried `"hired"` too, for a seat
+ * the person had configured a runner for; there are no runners, so nothing can produce that value
+ * and the pages that printed a different sentence for it printed one nobody could reach.
+ */
 export interface KnownSeat {
   readonly seat: string;
   readonly purpose: string;
-  readonly source?: "introduced" | "hired";
+  readonly source?: "introduced";
 }
 
 /**

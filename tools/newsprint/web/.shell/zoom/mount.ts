@@ -135,13 +135,12 @@ export interface ZoomPage {
    * THE CRUMB'S SEGMENTS AFTER THE RECORD, one per level below the document (spec §2). `main.ts`'s
    * level router calls this from its own `paint(level)`: empty at Level 0, `[passage]` at Level 2,
    * `[passage, "archivist, 3h ago"]` at Level 3. Empty returns to the record's crumb.
-   * Staff supplies its own root, independent of the open record.
    *
    * WAS `setConversation(label: string | null)` (FIX 4b), which could carry exactly one segment.
    * Level 3 needs two, and dropping the passage to make room would have said a branch is a child
    * of the record.
    */
-  setTrail(trail: readonly string[], root?: "record" | "staff"): void;
+  setTrail(trail: readonly string[]): void;
   /**
    * WHAT THE COMPOSER ANSWERS -- the thread at Level 2, a named turn inside it at Level 3. `null`
    * hides it: every other level, and before a client exists. Mirrors `setTrail`'s own convention,
@@ -479,16 +478,10 @@ export const withZoomPage = (
       title: sidebar.rows().find((row) => row.current)?.title ?? name,
       doc: currentClient?.doc ?? null,
       editor: pageDoc.getElementById("editor"),
-      self: opts.seat,
     }),
     go: (row) => {
       if (row.kind === "record") { openRecord(row.key); return; }
       if (row.kind === "conversation") { opts.go({ kind: "conversation", handle: row.key }); return; }
-      if (row.kind === "staff") {
-        opts.go({ kind: "staff", seat: row.key });
-        return;
-      }
-      if (row.kind === "place") { opts.go({ kind: "staff" }); return; }
       // A VERB, not a destination: the finder asks the pane to do the thing it already does, so
       // there is one implementation of making a record and ⌘P is a second way to reach it.
       if (row.kind === "act") { sidebar.makeRecord(); return; }
@@ -569,7 +562,6 @@ export const withZoomPage = (
   // FIX 4b: set by `setTrail` (below), read here on every repaint so it survives the editor's own
   // commit-driven repaints rather than being wiped by the next one.
   let trail: readonly string[] = [];
-  let trailRoot: "record" | "staff" = "record";
   // Set by `setComposerTarget`, read on every repaint -- same shape as `trail` above, and for the
   // same reason: the editor's own commit-driven repaints must not wipe it.
   let composer: Composer | null = null;
@@ -602,7 +594,6 @@ export const withZoomPage = (
       degraded: opts.topbarHost.ownerDocument
         .getElementById("connection")?.dataset["state"] === "degraded",
       trail,
-      root: trailRoot,
       // Read from the pane's own list rather than kept as a second copy here: the sidebar is what
       // the shelf answers to, and two records of what is put away would disagree the moment one
       // of them missed a repaint.
@@ -803,7 +794,7 @@ export const withZoomPage = (
       void startWalk(record, client);
     },
     closed: () => { review.reset(); decide = null; editor = null; host = null; composer = null; convoFoot = null; sidebar.setRecord(null); },
-    setTrail: (next, root = "record") => { trail = next; trailRoot = root; repaint(); },
+    setTrail: (next) => { trail = next; repaint(); },
     setComposerTarget: (next) => { composerTarget = next; review.setView(next); repaint(); },
     focusComposer: () => composer?.focus(),
     askHere: (seat?: string) => composer?.insertText(seat === undefined ? "@" : `@${seat} `),

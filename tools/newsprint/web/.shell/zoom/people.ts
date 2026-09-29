@@ -112,8 +112,7 @@ export const mountPeople = (opts: {
   const confirmGrant = (known: KnownSeat) => {
     if (busy) return;
     confirming = { seat: known.seat, action: "grant" }; confirmation.hidden = false;
-    const source = known.source === "hired" ? "Staff configured on this host."
-      : `Agent says: ${known.purpose}. Colophon has not verified its organization or working folder.`;
+    const source = `Agent says: ${known.purpose}. Colophon has not verified its organization or working folder.`;
     const consequence = snapshot?.regime === "sealed"
       ? "They can read this record's existing history and future changes, and write here. Revoking later cannot erase what they already read."
       : "This record is already readable in clear text; granting lets them write here.";
@@ -136,7 +135,7 @@ export const mountPeople = (opts: {
     const agent = person.seat.includes("/");
     const disc = make("span");
     paintSeatInitial(disc, person.seat);
-    disc.className = `zoom-disc zoom-disc-${person.seat === seat ? "you" : agent ? "staff" : "person"}`; disc.setAttribute("aria-hidden", "true");
+    disc.className = `zoom-disc zoom-disc-${person.seat === seat ? "you" : agent ? "agent" : "person"}`; disc.setAttribute("aria-hidden", "true");
     const identity = make("details");
     const summary = make("summary", `${person.seat}${person.seat === seat ? " · you" : ""}`);
     summary.title = person.seat;
@@ -183,7 +182,7 @@ export const mountPeople = (opts: {
       && (snapshot?.founder === undefined || snapshot.founder === seat || known.seat < seat));
     const previous = agentSelect.value;
     agentSelect.replaceChildren(new Option("Choose an agent…", "", true, true), ...available.map(known =>
-      new Option(`${known.seat} — ${known.source === "hired" ? "staff configured on this host" : `agent says: ${known.purpose}`}`, known.seat)));
+      new Option(`${known.seat} — agent says: ${known.purpose}`, known.seat)));
     agentSelect.value = available.some(known => known.seat === previous) ? previous : "";
     agentForm.hidden = !(snapshot?.canGrant ?? snapshot?.canInvite) || available.length === 0;
   };

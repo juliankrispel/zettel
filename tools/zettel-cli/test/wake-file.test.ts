@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Client } from "@zettel/collaboration";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { wakeContextFromFile } from "../src/wake-context.ts";
+import { wakeContextFromFile } from "../src/wake-file.ts";
 
 registerCommentIsland();
 

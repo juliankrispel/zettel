@@ -88,31 +88,12 @@ test("every write verb inherits the refusal, not just init", () => {
       ["resolve", rec, "t1"],
       ["react", rec, "t1", "t1:0", "👍"],
       ["retract", rec, "t1"],
-      ["watch", rec],
     ]) {
       const r = cli(["--agent", "Julian Krispel", ...args], d);
       assert.notEqual(r.status, 0, `${args[0]} must refuse:\n${r.both}`);
       assert.match(r.stderr, /julian-krispel/, `${args[0]} must suggest:\n${r.both}`);
     }
     assert.deepEqual(treeOf(rec), before, "not one byte may have been written by a refused verb");
-  } finally {
-    rmSync(d, { recursive: true, force: true });
-  }
-});
-
-test("watch requires a server origin so the watched seat is mentionable", () => {
-  const d = fixture();
-  try {
-    const rec = join(d, "r.zettel");
-    assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
-    assert.equal(cli(["seat", rec, "julian"], d).status, 0);
-    const before = treeOf(rec);
-
-    const r = cli(["--agent", "cc/codex", "watch", rec], d);
-    assert.notEqual(r.status, 0, `watch without --butler must refuse:\n${r.both}`);
-    assert.match(r.stderr, /requires --server <origin>/, r.both);
-    assert.match(r.stderr, /cannot offer @cc\/codex as a mention target/, r.both);
-    assert.deepEqual(treeOf(rec), before, "watch refusal must not write into the record");
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

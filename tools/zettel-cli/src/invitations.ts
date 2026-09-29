@@ -1,5 +1,4 @@
-import { prepareMentionHire } from "./mention-hire.ts";
-import type { CustodyHandlers } from "./custody.ts";
+import { prepareMentionHire } from "./hire.ts";
 import type { OnLanded } from "./identity-door.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +25,7 @@ export const relayOrigin = (value: string): string => {
 };
 
 /** The person's HTTP door reuses the existing share/invite/join protocol. */
-export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; configDir: string; tools: readonly McpTool[]; custody?: CustodyHandlers | null; onLanded?: OnLanded }) => {
+export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; configDir: string; tools: readonly McpTool[]; onLanded?: OnLanded }) => {
   const call = async (name: string, args: Record<string, unknown>, ctx: McpCtx) =>
     JSON.parse(await opts.tools.find(t => t.name === name)!.call(args, ctx));
   // Joins reserve directories after network reads. Serialize this host's invitation accepts.
@@ -101,7 +100,7 @@ export const invitationDoor = (opts: { keysRoot: string; syncRoot: string; confi
     };
     if (action === "hire") {
       if (cls.revoked.has(actor) || !hasKeyFor(actor, opts.keysRoot) || !(cls.authorized.get(actor) ?? []).includes(keyFor(actor, opts.keysRoot).publicKey)) throw new Error("Your seat needs a grant in this record before hiring an agent.");
-      return prepareMentionHire(args, ctx, { ...opts, custody: opts.custody ?? null });
+      return prepareMentionHire(args, ctx, { keysRoot: opts.keysRoot, ...(opts.onLanded ? { onLanded: opts.onLanded } : {}) });
     }
     if (!canInvite) throw new Error("Only this record's founder can send invitations from this Mac.");
     const invitee = person(args.invitee);

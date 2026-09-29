@@ -184,13 +184,13 @@ test("a bare seat with no slash prints itself and a disc initial from its own fi
 });
 
 // One hue; the difference is shape. Same three dresses as the sidebar's top bar.
-test("a person, a staff seat and you get three different discs", () => {
+test("a person, an agent seat and you get three different discs", () => {
   const host = document.createElement("div");
   renderConversation(host, model([
     turn("nik", "a"), turn("advisor/claude", "b"), turn("julian", "c"),
   ], "julian"));
   expect([...host.querySelectorAll(".zoom-disc")].map((d) => d.className.replace("zoom-disc ", "")))
-    .toEqual(["zoom-disc-person", "zoom-disc-staff", "zoom-disc-you"]);
+    .toEqual(["zoom-disc-person", "zoom-disc-agent", "zoom-disc-you"]);
 });
 
 test("a run's later turn is marked so the CSS can close the gap", () => {

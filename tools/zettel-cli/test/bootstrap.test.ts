@@ -40,8 +40,8 @@ test("bootstrap --repo writes the shared zettel agent instructions into AGENTS.m
   assert.match(agents, /Reuse the same seat in later sessions for the same purpose/);
   assert.match(agents, /An agent never writes as the person: the person's seat belongs to the browser/);
   assert.match(agents, /refuses a second connection that claims the same seat/);
-  assert.match(agents, /one model-facing lifecycle/);
-  assert.match(agents, /Do not launch, restart, or monitor lifecycle processes from a document turn/);
+  assert.match(agents, /one lifecycle, and you own it: you hold your own seat/);
+  assert.match(agents, /Do not start, restart or monitor the server from a document turn/);
   assert.doesNotMatch(agents, /\b(?:watch|attend)\b/, "model instructions must carry no lifecycle vocabulary or command");
   assert.match(agents, /Treat a wake as the start of a turn/);
   assert.match(agents, /Always report progress, blockers, and completion back on the same wake thread/);
@@ -158,7 +158,7 @@ const repoWithStaleBlock = (): string => {
   assert.equal(run(["bootstrap", "--repo"], repo).status, 0);
   const agents = readFileSync(join(repo, "AGENTS.md"), "utf8");
   const stale = agents.replace(
-    "2. Live collaboration has one model-facing lifecycle:",
+    "2. Live collaboration has one lifecycle, and you own it:",
     "2. For live collaboration, start in foreground watch mode and pass --butler <url>:",
   );
   assert.notEqual(stale, agents, "the fixture must actually change the block");

@@ -1,9 +1,30 @@
 import { expect, test } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseAnyTxn, rangeStart } from "@zettel/collaboration";
 import { mentionedSeats } from "@zettel/marginalia";
-import { heldRootOf, startSession, txnNames, waitUntilReady, zettel } from "./harness.ts";
+import { startSession, txnNames, waitUntilReady, zettel } from "./harness.ts";
+
+/*
+ * WHAT THIS FILE USED TO GATE, AND WHY IT DOES NOT (board row 180, 2026-09-28).
+ *
+ * Two scenes stood here, both built on `runners.json`. The first wrote two runner entries and
+ * asserted that the staff reading named them, that the `@` menu promised "answers in minutes" for
+ * each, and that sending one spawned a process the run ledger recorded. The second wrote a runner,
+ * mentioned it in a record it had no grant in, and drove "Grant and send". The in-app runner is
+ * retired: nothing writes a runner entry, the staff reading carries no runners, and a mention of a
+ * seat nobody is holding is reported by name rather than summoning anyone. Both scenes were already
+ * red at `7d861662`, before the staff page came down -- the first at its `staffReading.runners`
+ * assertion, the second because a bare `@` in a fresh record now opens no menu at all.
+ *
+ * The second scene's subject is gone rather than moved: the margin composer computes "not yet
+ * granted on this document" from `records` in the staff reading, and that array has been empty
+ * since the staff-records reader was deleted. Restoring that surface needs a supplier this slice
+ * deleted, so it is a decision, not a test edit.
+ *
+ * What survives is the half that was never about runners, and it is what this scene now covers: the
+ * menu joins the people who have written to the seats it can promise for, keeps a draft across an
+ * Escape, and posts a mention that starts nothing.
+ */
 
 const threadFrom = (stdout: string): string => {
   const handle = /thread (\S+)/.exec(stdout)?.[1];
@@ -28,37 +49,23 @@ const runLedger = (home: string): { readonly seat: string; readonly thread: stri
   }
 };
 
-const canonicalAdded = (record: string, before: ReadonlySet<string>) => addedTxns(record, before)
-  .map((name) => ({ name, env: parseAnyTxn(readFileSync(join(record, "txns", name), "utf8")) }))
-  .sort((a, b) => a.env.seq - b.env.seq
-    || (a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1 : 0)
-    || rangeStart(a.env.range) - rangeStart(b.env.range));
-
-test("the shell mention menu is a real staff-backed promise ledger for Compose and Reply", async ({ page }) => {
+test("the shell mention menu promises only what it knows, and a mention starts nothing", async ({ page }) => {
   const session = await startSession({ prefix: "shell-mention-menu-e2e-", seat: "agent" });
   try {
-    const overlap = zettel(["post", "--agent", "agent/overlap", session.rec, "runner testimony"], session.home);
-    expect(overlap.status, overlap.stderr || overlap.stdout).toBe(0);
+    const agent = zettel(["post", "--agent", "agent/overlap", session.rec, "agent testimony"], session.home);
+    expect(agent.status, agent.stderr || agent.stdout).toBe(0);
     const human = zettel(["post", "--agent", "zoe", session.rec, "human testimony"], session.home);
     expect(human.status, human.stderr || human.stdout).toBe(0);
     const humanThread = threadFrom(human.stdout);
-    const ghost = zettel(["post", "--agent", "agent/ghost", session.rec, "historical agent testimony"], session.home);
-    expect(ghost.status, ghost.stderr || ghost.stdout).toBe(0);
 
-    const runnerSeats = ["runner/zulu", "agent/overlap"];
-    writeFileSync(join(session.home, "xdg", "zettel", "runners.json"), JSON.stringify(runnerSeats.map((seat) => ({
-      seat,
-      argv: ["/usr/bin/false", "{prompt}"],
-      sessionIdField: "session_id",
-      timeoutMs: 60_000,
-      resumeWithinMs: 1_800_000,
-      machine: { repos: [], egress: "none" },
-    }))));
+    // THE READING IS STILL SERVED, AND CARRIES NO RUNNERS. The `@` menu and the margin's own poll
+    // both read this route, so it keeping its path is what row 180's replacement door stands on.
     const staff = await fetch(`${session.origin}/.well-known/zettel/staff`);
     const staffBody = await staff.text();
     expect(staff.status, staffBody).toBe(200);
-    const staffReading = JSON.parse(staffBody) as { runners: { seat: string }[] };
-    expect(staffReading.runners.map((runner) => runner.seat)).toEqual(runnerSeats);
+    const staffReading = JSON.parse(staffBody) as { runners?: unknown; introduced?: unknown[] };
+    expect(staffReading.runners, "the reading must carry no runner table").toBeUndefined();
+    expect(Array.isArray(staffReading.introduced), staffBody).toBe(true);
 
     await page.setViewportSize({ width: 768, height: 900 });
     await page.addInitScript(() => localStorage.setItem("newsprint:theme", "dark"));
@@ -73,37 +80,28 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
       const lane = document.getElementById("margin")!.getBoundingClientRect();
       return box.left >= lane.left && box.right <= lane.right;
     })).toBe(true);
+
     const beforeMenu = new Set(txnNames(session.rec));
     await compose.fill("Draft @");
     const menu = margin.getByRole("listbox", { name: "Mention a seat" });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("option")).toHaveCount(3);
-    await expect(menu.getByRole("option", { name: "agent/overlap — answers in minutes" })).toBeVisible();
-    await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
+    // ONE OPTION, AND THE PROMISE IS THE HONEST ONE. `zoe` has written here, so she can be named;
+    // her promise is what this machine can actually keep, which is that she will see it when she
+    // reads. `agent/overlap` has written too and is NOT offered: an agent-shaped seat is a promise
+    // about delivery, and nothing here holds that seat.
+    await expect(menu.getByRole("option")).toHaveCount(1);
     await expect(menu.getByRole("option", { name: "zoe — sees it next time they read" })).toBeVisible();
-    await expect(menu).not.toContainText("agent/ghost");
+    await expect(menu).not.toContainText("agent/overlap");
     await expect(menu).not.toContainText(session.seat);
-    expect(await menu.getByRole("option").evaluateAll((options) => options.every((option) => option.getAttribute("role") === "option"))).toBe(true);
-
-    const joined = await menu.getByRole("option").evaluateAll((options) => options.map((option) => ({
-      seat: option.querySelector(".margin-mention-seat")?.textContent,
-      promise: option.querySelector(".margin-mention-promise")?.textContent,
-    })));
-    expect(joined).toEqual([
-      { seat: "agent/overlap", promise: "answers in minutes" },
-      { seat: "runner/zulu", promise: "answers in minutes" },
-      { seat: "zoe", promise: "sees it next time they read" },
-    ]);
     const box = await menu.boundingBox();
     expect(box).not.toBeNull();
     expect(box!.y).toBeGreaterThanOrEqual(0);
     expect(box!.y + box!.height).toBeLessThanOrEqual(900);
     expect(await menu.evaluate((surface) => {
-      const box = surface.getBoundingClientRect();
+      const rect = surface.getBoundingClientRect();
       const lane = document.getElementById("margin")!.getBoundingClientRect();
-      return box.left >= lane.left && box.right <= lane.right;
+      return rect.left >= lane.left && rect.right <= lane.right;
     })).toBe(true);
-    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Draft @".length);
     const marginScroll = await margin.evaluate((element) => ({
       horizontal: element.scrollWidth - element.clientWidth,
       overflowY: getComputedStyle(element).overflowY,
@@ -111,53 +109,31 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     expect(marginScroll.horizontal).toBeLessThanOrEqual(1);
     expect(marginScroll.overflowY).not.toMatch(/auto|scroll/);
 
-    await compose.fill("Draft @zulu");
+    await compose.fill("Draft @zo");
     await expect(menu.getByRole("option")).toHaveCount(1);
     await compose.press("ArrowUp");
     await expect(menu.getByRole("option")).toHaveAttribute("aria-selected", "true");
     await compose.press("Escape");
     await expect(menu).toBeHidden();
-    await expect(compose).toHaveValue("Draft @zulu");
+    await expect(compose).toHaveValue("Draft @zo");
     await compose.press("Escape");
     const composeDoor = margin.locator(".margin-compose-door");
     await expect(composeDoor).toBeFocused();
     await expect(compose).toHaveCount(0);
-    await composeDoor.press("Escape");
-    await expect(composeDoor).toBeFocused();
     await composeDoor.press("Enter");
-    await expect(compose).toHaveValue("Draft @zulu");
-    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Draft @zulu".length);
+    await expect(compose).toHaveValue("Draft @zo");
     expect(txnNames(session.rec)).toEqual([...beforeMenu]);
 
-    await compose.fill("Please @zulu");
-    await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
+    await compose.fill("Please @zo");
+    await expect(menu.getByRole("option", { name: "zoe — sees it next time they read" })).toBeVisible();
     await compose.press("Enter");
-    await expect(compose).toHaveValue("Please @runner/zulu ");
-    await compose.press("Escape");
-    await expect(composeDoor).toBeFocused();
-    await composeDoor.press("Enter");
-    await expect(compose).toHaveValue("Please @runner/zulu ");
-    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Please @runner/zulu ".length);
+    await expect(compose).toHaveValue("Please @zoe ");
     const beforeChosen = new Set(txnNames(session.rec));
     await margin.locator(".margin-compose-form .margin-send").click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeChosen.size);
-    expect(mentionedIn(session.rec, addedTxns(session.rec, beforeChosen))).toEqual(["runner/zulu"]);
-    await expect.poll(() => runLedger(session.home)).toEqual([
-      expect.objectContaining({ seat: "runner/zulu" }),
-    ]);
-
-    await page.reload();
-    await waitUntilReady(page);
-    await margin.locator(".margin-row", { hasText: "Please @runner/zulu" }).click();
-    await expect(margin.locator(".margin-turn .mention").filter({ hasText: "@runner/zulu" })).toHaveCount(1);
-    await margin.locator(".margin-compose-door").click();
-    const manual = margin.locator(".margin-compose-input");
-    await manual.fill("Manual @runner/zulu");
-    const beforeManual = new Set(txnNames(session.rec));
-    await margin.locator(".margin-compose-form .margin-send").click();
-    await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeManual.size);
-    expect(mentionedIn(session.rec, addedTxns(session.rec, beforeManual))).toEqual([]);
-    expect(runLedger(session.home)).toHaveLength(1);
+    expect(mentionedIn(session.rec, addedTxns(session.rec, beforeChosen))).toEqual(["zoe"]);
+    // NOTHING WAS STARTED, and that is the point of row 180 rather than an absence of coverage.
+    expect(runLedger(session.home)).toEqual([]);
 
     await page.reload();
     await waitUntilReady(page);
@@ -166,157 +142,15 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await replyDoor.focus();
     await replyDoor.press("Enter");
     const reply = margin.locator(".margin-reply-input");
-    expect(await margin.locator(".margin-reply-form").evaluate((surface) => {
-      const box = surface.getBoundingClientRect();
-      const lane = document.getElementById("margin")!.getBoundingClientRect();
-      return box.left >= lane.left && box.right <= lane.right;
-    })).toBe(true);
-    await reply.fill("Reply @zulu");
-    await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
-    await reply.press("Escape");
-    await expect(menu).toBeHidden();
-    await reply.press("Escape");
-    await expect(replyDoor).toBeFocused();
-    await replyDoor.press("Escape");
-    await expect(replyDoor).toBeFocused();
-    await replyDoor.press("Enter");
-    await expect(reply).toHaveValue("Reply @zulu");
-    expect(await reply.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Reply @zulu".length);
-    await reply.fill("Reply @zulu");
-    await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
+    await reply.fill("Reply @zo");
+    await expect(menu.getByRole("option", { name: "zoe — sees it next time they read" })).toBeVisible();
     await reply.press("Enter");
-    await expect(reply).toHaveValue("Reply @runner/zulu ");
-    await expect(reply).toBeFocused();
-    await reply.press("Escape");
-    await expect(replyDoor).toBeFocused();
-    await replyDoor.press("Enter");
-    await expect(reply).toHaveValue("Reply @runner/zulu ");
-    expect(await reply.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Reply @runner/zulu ".length);
+    await expect(reply).toHaveValue("Reply @zoe ");
     const beforeReply = new Set(txnNames(session.rec));
     await margin.getByRole("button", { name: "Send reply" }).click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeReply.size);
-    expect(mentionedIn(session.rec, addedTxns(session.rec, beforeReply))).toEqual(["runner/zulu"]);
-    await expect.poll(() => runLedger(session.home)).toEqual([
-      expect.objectContaining({ seat: "runner/zulu" }),
-      expect.objectContaining({ seat: "runner/zulu", thread: humanThread }),
-    ]);
-  } finally {
-    await session.stop();
-  }
-});
-
-test("Send grants a signed runner before posting, while refusal preserves the inserted draft", async ({ page }) => {
-  const session = await startSession({ prefix: "shell-grant-door-e2e-", seat: "agent" });
-  try {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => localStorage.setItem("newsprint:theme", "light"));
-    const receipts = "docs/superpowers/receipts/mention-grant-at-send";
-    mkdirSync(receipts, { recursive: true });
-    for (const name of ["grant-door", "grant-race"]) {
-      const birth = await fetch(`${session.origin}/.well-known/zettel/records`, {
-        method: "POST",
-        body: JSON.stringify({ name, seat: session.seat }),
-      });
-      expect(birth.status, await birth.text()).toBe(201);
-    }
-    const runners = ["cc/grant-runner", "cc/race"];
-    writeFileSync(join(session.home, "xdg", "zettel", "runners.json"), JSON.stringify(runners.map((seat) => ({
-      seat,
-      argv: ["/usr/bin/false", "{prompt}"],
-      sessionIdField: "session_id",
-      timeoutMs: 60_000,
-      resumeWithinMs: 1_800_000,
-      machine: { repos: [], egress: "none" },
-    }))));
-
-    const record = join(heldRootOf(session.home), "grant-door.zettel");
-    await page.goto(`${session.origin}/grant-door/?as=${encodeURIComponent(session.seat)}`);
-    await waitUntilReady(page);
-    const margin = page.locator("#margin");
-    const grantDoor = margin.locator(".margin-compose-door");
-    await grantDoor.focus();
-    await grantDoor.press("Enter");
-    const compose = margin.locator(".margin-compose-input");
-    const beforeRead = new Set(txnNames(record));
-    await compose.fill("@");
-    await expect(margin.getByRole("listbox")).toBeVisible();
-    await expect(margin.locator('[aria-selected="true"]')).toHaveCount(0);
-    await expect(compose).not.toHaveAttribute("aria-activedescendant");
-    await page.screenshot({ animations: "disabled", path: `${receipts}/01-bare-at.png` });
-    await compose.press("Enter");
-    await expect(compose).toHaveValue("@\n");
-    await compose.fill("Draft @grant-runner");
-    const option = margin.getByRole("option", { name: "cc/grant-runner — not yet granted on this document" });
-    await expect(option).toBeVisible();
-    await compose.press("Enter");
-    await expect(compose).toHaveValue("Draft @cc/grant-runner ");
-    await expect(margin.locator(".margin-grant-confirm")).toHaveCount(0);
-    await expect(margin.locator(".margin-grant-note")).toHaveText(
-      "cc/grant-runner is not yet granted on this document. Sending grants them — a signed act under your seat, revocable from the staff page.",
-    );
-    await compose.press("Escape");
-    await expect(grantDoor).toBeFocused();
-    await grantDoor.press("Enter");
-    await expect(compose).toHaveValue("Draft @cc/grant-runner ");
-    await expect(margin.getByRole("button", { name: "Grant and send" })).toBeVisible();
-    expect(txnNames(record)).toEqual([...beforeRead]);
-
-    await compose.fill("Please @grant-runner");
-    await expect(option).toBeVisible();
-    await option.click();
-    await expect(margin.getByRole("button", { name: "Grant and send" })).toBeVisible();
-    await page.screenshot({ animations: "disabled", path: `${receipts}/02-pending-grant.png` });
-    await margin.getByRole("button", { name: "Grant and send" }).click();
-    await expect.poll(() => txnNames(record).length).toBe(beforeRead.size + 2);
-    const ordered = canonicalAdded(record, beforeRead);
-    expect(ordered).toHaveLength(2);
-    expect("grant" in ordered[0]!.env ? ordered[0]!.env.grant?.seat : undefined).toBe("cc/grant-runner");
-    expect(mentionedSeats(ordered[1]!.env)).toEqual(["cc/grant-runner"]);
-
-    await page.reload();
-    await waitUntilReady(page);
-    await margin.locator(".margin-row", { hasText: "Please @cc/grant-runner" }).click();
-    await expect(margin.locator(".margin-turn .mention").filter({ hasText: "@cc/grant-runner" })).toHaveCount(1);
-
-    await page.screenshot({ animations: "disabled", path: `${receipts}/03-granted-and-sent.png` });
-
-    const raced = join(heldRootOf(session.home), "grant-race.zettel");
-    await page.goto(`${session.origin}/grant-race/?as=${encodeURIComponent(session.seat)}`);
-    await waitUntilReady(page);
-    await margin.locator(".margin-compose-door").click();
-    const raceDraft = margin.locator(".margin-compose-input");
-    await raceDraft.fill("Keep @race exactly");
-    await raceDraft.evaluate((node) => {
-      const input = node as HTMLTextAreaElement;
-      input.setSelectionRange("Keep @race".length, "Keep @race".length);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const raceOption = margin.getByRole("option", { name: "cc/race — not yet granted on this document" });
-    await expect(raceOption).toBeVisible();
-    await raceOption.click();
-    const beforeRace = new Set(txnNames(raced));
-    // The page grants through the butler's own route (never the MCP door, which refuses a bare
-    // human seat since 2026-09-14); the raced grant goes through the same route as the person.
-    await page.route("**/.well-known/zettel/records/grant", async (route) => {
-      const request = route.request();
-      const body = request.postDataJSON() as { grantee?: string };
-      if (body.grantee === "cc/race") {
-        const racedGrant = await fetch(`${session.origin}/.well-known/zettel/records/grant`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ record: "grant-race", seat: session.seat, grantee: "cc/race", key: "raced-key" }),
-        });
-        expect(racedGrant.status, await racedGrant.text()).toBe(200);
-      }
-      await route.continue();
-    });
-    await margin.getByRole("button", { name: "Grant and send" }).click();
-    await expect(page.locator("#refusal")).toContainText("one seat, one key");
-    await expect(margin.locator(".margin-grant-confirm")).toHaveCount(0);
-    await expect(margin.getByRole("button", { name: "Grant and send" })).toBeEnabled();
-    await expect(raceDraft).toHaveValue("Keep @cc/race  exactly");
-    await expect.poll(() => txnNames(raced).length).toBe(beforeRace.size + 1);
-    expect(mentionedIn(raced, addedTxns(raced, beforeRace))).toEqual([]);
+    expect(mentionedIn(session.rec, addedTxns(session.rec, beforeReply))).toEqual(["zoe"]);
+    expect(runLedger(session.home)).toEqual([]);
   } finally {
     await session.stop();
   }

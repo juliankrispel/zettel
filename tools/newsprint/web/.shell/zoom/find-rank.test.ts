@@ -9,8 +9,13 @@ const passage = (text: string, here = true): FindCandidate =>
   ({ kind: "passage", key: `b-${text.slice(0, 4)}`, text, where: "Insulin", here });
 const conversation = (text: string, owed: boolean, here = true): FindCandidate =>
   ({ kind: "conversation", key: `t-${text.slice(0, 4)}`, text, where: "Insulin", here, owed });
-const staff = (seat: string): FindCandidate =>
-  ({ kind: "staff", key: seat, text: seat, where: "answering now", here: true });
+// `staff` AND `place` CANDIDATE HELPERS STOOD HERE UNTIL 2026-09-28. Both kinds retired with the
+// staff page (board row 180): a `staff` row addressed an agent seat and a `place` row was that page
+// itself, and neither had anywhere left to go. The claims they carried -- every kind is findable,
+// and a kind that belongs to no record is found by name but never offered unasked -- are asserted
+// below against `act`, which is the surviving kind with exactly those properties.
+const act = (text: string): FindCandidate =>
+  ({ kind: "act", key: "new-record", text, where: "make one and open it", here: false });
 
 test("nothing typed is the record list, in activity order — the sidebar, under ⌘P", () => {
   const rows = findRows("", [passage("A half-life of minutes"), record("Insulin", 0), record("Glycogen notes", 1)]);
@@ -43,8 +48,8 @@ test("a conversation waiting on you rises within its record, and never drags ano
 });
 
 test("every kind can be found, and a row carries where its match is", () => {
-  const rows = findRows("arch", [staff("archivist"), passage("the archivist rewrote this")]);
-  expect(rows.map((row) => row.kind)).toContain("staff");
+  const rows = findRows("arch", [act("Archive this record"), passage("the archivist rewrote this")]);
+  expect(rows.map((row) => row.kind)).toContain("act");
   expect(rows.map((row) => row.kind)).toContain("passage");
   expect(rows.every((row) => row.length === 4)).toBe(true);
 });
@@ -63,18 +68,16 @@ test("the count line names records, not rows", () => {
   expect(recordsReached(rows)).toBe(2);
 });
 
-test("a place is findable by name, and never outranks the passage in front of you", () => {
-  const staff: FindCandidate = { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false };
-  expect(findRows("staff", [staff]).map((row) => row.kind)).toEqual(["place"]);
-  // `here` is what a place can never have, so a passage in the open record wins on locality
+test("a verb is findable by name, and never outranks the passage in front of you", () => {
+  expect(findRows("new", [act("New record")]).map((row) => row.kind)).toEqual(["act"]);
+  // `here` is what a verb can never have, so a passage in the open record wins on locality
   // alone — the ordering claim holds without the kind weights doing any of the work.
-  const passageHere: FindCandidate = { kind: "passage", key: "b", text: "the staff wrote this", where: "Insulin", here: true };
-  expect(findRows("staff", [staff, passageHere])[0]?.kind).toBe("passage");
+  const passageHere: FindCandidate = { kind: "passage", key: "b", text: "a new dose", where: "Insulin", here: true };
+  expect(findRows("new", [act("New record"), passageHere])[0]?.kind).toBe("passage");
 });
 
-test("nothing typed is still only the records — a place is found by name, never offered unasked", () => {
-  const staff: FindCandidate = { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false };
-  expect(findRows("", [staff, record("Insulin", 0)]).map((row) => row.kind)).toEqual(["record"]);
+test("nothing typed is still only the records — a verb is found by name, never offered unasked", () => {
+  expect(findRows("", [act("New record"), record("Insulin", 0)]).map((row) => row.kind)).toEqual(["record"]);
 });
 
 test("an archived record is found by name and never offered unasked", () => {

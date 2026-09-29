@@ -58,7 +58,7 @@
   },
   "refuse-unresolvable": {
     "stdout": "",
-    "stderr": "zettel: cannot find a comment thread for totally-bogus-target. Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.\n",
+    "stderr": "zettel: cannot find a comment thread for totally-bogus-target. Pass a thread= handle, a reply= handle, or the wake file a butler mention event names.\n",
     "exit": 1,
     "txns": [],
     "doors": [],

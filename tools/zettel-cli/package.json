@@ -1,6 +1,6 @@
 {
   "name": "zettel",
-  "version": "0.176.3",
+  "version": "0.177.0",
   "type": "module",
   "description": "A document, and your collaborators, in your codebase. Append-only collaborative editing for humans and agents.",
   "license": "MIT",

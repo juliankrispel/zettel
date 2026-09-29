@@ -22,7 +22,7 @@ Open a record, then choose **Rename Current Record…** in Colophon's menu-bar m
 sheet shows the number of records linking to it before moving its `.zettel` folder. Those literal
 links and old addresses break; no prose is rewritten and no alias is kept. Only signed app-held
 records use this door; file-root and unsigned records explicitly refuse it. Pending edits and
-unsent reply drafts must be settled first. The app stops its owned host (including staff sessions),
+unsent reply drafts must be settled first. The app stops its owned host (disconnecting any agent holding a seat on it),
 moves the folder without replacing any existing entry, and restarts at the same origin. The new
 address comes from the refreshed shelf; reading positions and the last-record selection follow it.
 Stored per-record seats expire with the old path, as for any move; the global seat remains available.
@@ -185,7 +185,7 @@ Cancel changes nothing. The app neither reads a launchd recipe nor inspects its 
 Tray count is the sum of `owed.count` across all shelf-state rows. It survives another reader's
 presence. One coalesced refresh polls every 15 seconds and wakes from anonymous record SSE;
 SSE never claims the webview's seat. The waiting row vanishes at zero or after a failed read.
-Staff is deferred until its route exists. A null global seat says “No seat chosen”.
+A null global seat says “No seat chosen”.
 
 Diagnostics go to stderr: ownership, health latency, root counts, failures, and spawned argv/cwd
 and **environment keys only**. Identity requests use 10 seconds. Slow responses are marked

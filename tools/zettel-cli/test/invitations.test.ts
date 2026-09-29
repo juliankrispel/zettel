@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
+import { classifyRecord } from "@zettel/collaboration";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { cmdServe } from "../src/serve-verb.ts";
@@ -12,7 +13,7 @@ import { birthAsPerson, writeAsPerson, postAsPerson, clientAsPerson } from "./pe
 import { readDir } from "../src/doc-io.ts";
 import { readStoredSeat } from "../src/seat.ts";
 import { parseInvite } from "../src/invite.ts";
-import { introduceSeat } from "../src/keystore.ts";
+import { hasKeyFor, introduceSeat } from "../src/keystore.ts";
 
 test("People → invitation → another host: sealed content, concurrent reopen, real writes and revocation", { timeout: 60000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "colophon-invitations-"));
@@ -112,4 +113,29 @@ test("People → invitation → another host: sealed content, concurrent reopen,
     await new Promise<void>(resolve => relay.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("hire introduces a seat and grants it, and stores no command", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "colophon-hire-"));
+  const configDir = join(root, "config"), heldRoot = join(root, "held"), keysRoot = join(root, "keys");
+  const files = join(root, "files"), staticDir = join(root, "static");
+  mkdirSync(files, { recursive: true }); mkdirSync(staticDir, { recursive: true });
+  writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Colophon</title>");
+  addRoot(files, { configDir });
+  const host = await cmdServe({ configDir, heldRoot, keysRoot, staticDir, stateDir: join(root, "state"), syncRoot: join(root, "sync"), port: 0, noBrowser: true, log: () => {} });
+  try {
+    birthAsPerson(heldRoot, keysRoot, "notes", "julian");
+    const res = await fetch(`${host.origin}/.well-known/zettel/invitations/hire`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ record: "notes", seat: "julian", name: "brought", holder: "session", briefing: "reviews the release notes" }),
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.seat, "brought/session");
+    // Hiring IS introducing (board row 180): the key the stranger gate reads is minted by the hire.
+    assert.ok(hasKeyFor("brought/session", keysRoot), "the seat must be met after being hired");
+    const cls = classifyRecord(readDir(join(heldRoot, "notes.zettel")).txns);
+    assert.ok(cls.kind === "signed" && cls.authorized.has("brought/session"), "and granted in the record");
+    assert.equal(existsSync(join(configDir, "runners.json")), false, "hiring must store no command");
+  } finally { await host.stop(); rmSync(root, { recursive: true, force: true }); }
 });

@@ -39,7 +39,7 @@ test("a waiting agent uses the same disc and says listening; a work claim says a
   const { host, bar } = setup();
   const seat = { agent: "cc/test", since: 1, status: "listening" as const };
   bar.render(model({ present: [seat] }));
-  expect(host.querySelectorAll(".zoom-disc-staff")).toHaveLength(1);
+  expect(host.querySelectorAll(".zoom-disc-agent")).toHaveLength(1);
   expect(host.querySelector(".zoom-presence-status")?.textContent).toBe("listening");
   expect(host.querySelector(".zoom-disc")?.getAttribute("aria-label")).toBe("cc/test · listening");
   bar.render(model({ present: [{ ...seat, workingThread: "julian,1" }] }));
@@ -233,13 +233,23 @@ test("a cross-record fact alone never raises a control that leads nowhere", () =
 });
 
 // One hue; the difference is shape, never a palette (spec §5). The three dresses are decided by
-// seat SHAPE -- a namespaced seat is staff -- and by who you are.
-test("a person, a staff seat and you get three different discs", () => {
+// seat SHAPE -- a namespaced seat is an agent -- and by who you are.
+test("a person, an agent seat and you get three different discs", () => {
   expect(discKindFor("nik", "julian")).toBe("person");
-  expect(discKindFor("advisor/claude", "julian")).toBe("staff");
+  expect(discKindFor("advisor/claude", "julian")).toBe("agent");
   expect(discKindFor("julian", "julian")).toBe("you");
   // You are still you even when your seat is namespaced.
   expect(discKindFor("cc/zoom", "cc/zoom")).toBe("you");
+});
+
+// Row 158 ruled the UI word is AGENTS, not staff, and row 180 renamed the class with it. The
+// retired name is asserted absent as well as the new one present, because a stray `.zoom-disc-staff`
+// would simply go unstyled -- there is no rule left to make it visible.
+test("an agent seat's disc is classed agent, not staff", () => {
+  const { host, bar } = setup();
+  bar.render(model({ present: [{ agent: "cc/brought", since: 1 }] }));
+  expect(host.querySelectorAll(".zoom-disc-agent")).toHaveLength(1);
+  expect(host.querySelector(".zoom-disc-staff")).toBeNull();
 });
 
 test("discs carry the seat as their second level, not as their label", () => {
@@ -254,7 +264,7 @@ test("discs carry the seat as their second level, not as their label", () => {
   const discs = [...host.querySelectorAll<HTMLElement>(".zoom-disc")];
   expect(discs.map((d) => d.textContent)).toEqual(["N", "C", "J"]);
   expect(discs.map((d) => d.className.replace("zoom-disc ", ""))).toEqual([
-    "zoom-disc-person", "zoom-disc-staff", "zoom-disc-you",
+    "zoom-disc-person", "zoom-disc-agent", "zoom-disc-you",
   ]);
   // The initial alone names nobody; the seat is the disc's second level.
   expect(discs.map((d) => d.title)).toEqual(["nik", "advisor/claude", "julian"]);
@@ -383,23 +393,16 @@ test("an arrived segment stops saying it is entering, but only after render has 
   expect(added.hasAttribute("data-entering")).toBe(false);
 });
 
-test("Staff names its own root and returns to the record crumb without confusing a passage named Staff", () => {
-  const { host, bar, steps, backs } = setup();
+// WAS "Staff names its own root and returns to the record crumb without confusing a passage named
+// Staff". `root: "staff"` was the bar's one non-record root and it retired with the staff page
+// (board row 180). What that test also pinned, and what is kept here, is that a PASSAGE called
+// "Staff" is just a passage: the record segment stays a door and its separator stays visible.
+test("a passage named Staff is a passage: the record crumb stays a door beside it", () => {
+  const { host, bar, backs } = setup();
   const record = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
-  bar.render(model({ root: "staff", trail: ["Staff"] }));
-  expect(record.hidden).toBe(true);
-  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Staff");
-  expect(host.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden).toBe(true);
-
-  bar.render(model({ root: "staff", trail: ["Staff", "Archivist"] }));
-  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Archivist");
-  const staff = host.querySelector<HTMLButtonElement>(".zoom-crumb-step")!;
-  expect(staff.textContent).toBe("Staff");
-  staff.click();
-  expect(steps).toEqual([0]);
-
   bar.render(model({ trail: ["Staff"] }));
   expect(record.hidden).toBe(false);
+  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Staff");
   expect(host.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden).toBe(false);
   record.click();
   expect(backs).toHaveLength(1);
@@ -422,7 +425,7 @@ test("the avatar group is one keyboard-accessible People door that survives repa
   expect(trigger.querySelectorAll(".zoom-disc")).toHaveLength(2);
 });
 
-test("archived state stays beside the record across levels, and clears on restore or Staff", () => {
+test("archived state stays beside the record across levels, and clears on restore", () => {
   const { host, bar } = setup();
   for (const trail of [[], ["A passage"], ["A passage", "A reply"]]) {
     bar.render(model({ archived: true, trail }));
@@ -430,8 +433,6 @@ test("archived state stays beside the record across levels, and clears on restor
     expect(label.hidden).toBe(false);
     expect(label.textContent).toBe("Archived");
   }
-  bar.render(model({ archived: true, root: "staff" }));
-  expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
   bar.render(model());
   expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
 });

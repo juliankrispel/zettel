@@ -2355,19 +2355,21 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   });
 }
 
-// STAFF, FROM THE READING PAGE AND BACK. The sidebar's Staff link was a bare `../staff.html`, which
-// dropped `?as=` -- and the staff page reads the staff AS a seat, so every click landed on "Staff
-// unavailable -- This page needs a seat in ?as= before it can read the staff." Reported by the owner as
-// "staff doesn't work". And the staff page's own way back went to the classic page, so even with a
-// seat a zoom reader was handed to the other surface. Asserted as the whole trip, since each half
-// looked fine on its own.
-// SUPERSEDED BY THE STAFF LEVEL (0.123.0), and red on main from the moment that merged: this
-// scene required the sidebar's Staff link to NAVIGATE to /.staff/staff.html and the page to say
-// "The people behind the records" — the two things Julian's ruling and row 114 retired. Staff
-// renders inside the reading page now, and that copy was false (they are programs on this Mac).
-// Its replacement is `shell-zoom-staff.e2e.ts`: the level, the crumb, the chrome staying mounted,
-// the poll stopping. Left as a comment rather than deleted, because a scene that disappears with
-// its subject is indistinguishable from one nobody noticed was gone.
+// A STAFF SCENE STOOD HERE, TWICE OVER, AND ITS SUBJECT IS NOW GONE ENTIRELY.
+//
+// First it drove the trip from the reading page to `/.staff/staff.html` and back: the sidebar's
+// Staff link was a bare `../staff.html`, which dropped `?as=` and landed every click on "Staff
+// unavailable", reported by the owner as "staff doesn't work". That scene was superseded in 0.123.0
+// by the staff LEVEL, and its replacement (`shell-zoom-staff.e2e.ts`) drove the level, the crumb,
+// the chrome staying mounted and the poll stopping.
+//
+// Board row 180 (2026-09-28) retires the page, the level and the `#staff` address together with the
+// in-app runner they managed, so the replacement went too. Who is in a record is the People level;
+// who this host has met is the `@` menu, read from `/.well-known/zettel/staff` -- which still
+// answers, and is covered by `shell-mention-menu.e2e.ts` and the picker scenes below.
+//
+// Left as a comment rather than deleted, because a scene that disappears with its subject is
+// indistinguishable from one nobody noticed was gone.
 
 // Browser-only gates: real geometry, native Enter/beforeinput, and focus in the shared URL form.
 test("reply selection tools float over the draft, preserve a link, and Cmd/Ctrl+Enter sends", async ({ page }) => {

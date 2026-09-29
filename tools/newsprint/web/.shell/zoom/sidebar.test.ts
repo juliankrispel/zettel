@@ -74,8 +74,8 @@ test("the stale Outline preference cannot hide the record list or revive tabs", 
 
 test("collapse makes the sidebar inert and hides it from assistive technology", () => {
   // `openFind` gives the panel its search button, which is what this test focuses: it needs SOME
-  // focusable descendant to prove focus leaves an inert panel, and the Staff link it used to
-  // focus left the foot in slice 1.
+  // focusable descendant to prove focus leaves an inert panel, and the link it used to focus left
+  // the foot in slice 1.
   const { bar, host, toggle } = setup({ openFind: () => {} });
   bar.toggle();
   host.querySelector<HTMLButtonElement>(".zoom-sidebar-search")!.focus();
@@ -129,9 +129,9 @@ test("the outline re-derives from the editor rather than snapshotting it", async
     .toEqual(["§01 The Margin", "Regulation"]);
 });
 
-// THE FOOT IS THE THEME CONTROL AND THE SEAT, AND NOTHING ELSE. Staff left it with change
-// awareness (slice 1): a list of records should hold records, and the door to a different room
-// is ⌘P's "place" row -- covered end to end by `shell-zoom-staff.e2e.ts`.
+// THE FOOT IS THE THEME CONTROL AND THE SEAT, AND NOTHING ELSE. The Staff link left it with change
+// awareness (slice 1): a list of records should hold records, not a door to a different room. There
+// is no other room to hold a door to now -- board row 180 retired that page.
 test("the foot carries the theme control and the seat, and no door to another room", async () => {
   const { host, bar } = setup();
   bar.setRecord("notes/r");
@@ -349,7 +349,7 @@ test("the archived record is findable from inside itself and from another record
     candidates: () => findCandidates({
       documents: bar.rows(), archived: bar.archived(), record: current,
       title: bar.rows().find(row => row.current)?.title ?? current,
-      doc: reading, editor, self: "julian",
+      doc: reading, editor,
     }),
   });
   bars.push(find);

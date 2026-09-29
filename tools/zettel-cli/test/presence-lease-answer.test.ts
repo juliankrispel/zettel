@@ -95,7 +95,10 @@ test("answer acknowledges pickup, but only settle clears the working claim", asy
     const settleCode = await new Promise<number | null>((resolve) => settled.on("close", resolve));
     assert.equal(settleCode, 0, `stdout=${settleOut}\nstderr=${settleErr}`);
     assert.match(settleOut, /conversation settled/i);
-    assert.match(settleOut, /resume watch:/, "the watch recipe belongs after explicit settlement");
+    // The affordance that returns a session to listening belongs AFTER explicit settlement, not
+    // after one reply. `watch` is retired (board row 180), so what the line names now is the
+    // doorbell that replaced it.
+    assert.match(settleOut, /listening again: zettel_wait/, "the way back to listening belongs after explicit settlement");
     assert.deepEqual(
       requests.find((request) => request.route === "/working/clear")?.body,
       { seat: "agent/attendee" },

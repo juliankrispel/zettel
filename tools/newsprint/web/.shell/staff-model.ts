@@ -1,13 +1,3 @@
-import { formatClaimedTime } from "../attribution.ts";
-
-export interface Runner {
-  readonly seat: string;
-  readonly hasResumeArgv: boolean;
-  readonly machine: { readonly repos: readonly string[]; readonly egress: "none" | "internet" };
-  /** The Claude account it answers from, by label, only when it is not the default. */
-  readonly account?: string;
-  readonly command?: string;
-}
 export interface LedgerRow {
   readonly seat: string;
   readonly exited: string;
@@ -28,55 +18,34 @@ export interface SignedRecord {
   readonly revoked: readonly string[];
   readonly regime?: "sealed" | "clear";
 }
-/** A runner this machine could hire from, as the host found it. */
-export interface HireableRunner {
-  readonly kind: string;
-  readonly label: string;
-  /** Present on this machine. */
-  readonly installed: boolean;
-  /** This host can write a runner entry for it. */
-  readonly hireable: boolean;
-  /** When `hireable` is false, what to do instead. */
-  readonly instead?: string;
-}
-/** A Claude account a hire may choose from (staff-hire.ts `Account`). */
-export interface HireableAccount {
-  readonly label: string;
-  readonly dir: string;
-  readonly default: boolean;
-}
+/**
+ * The host's reading of who works here, as `/.well-known/zettel/staff` answers it.
+ *
+ * NO `runners` FIELD, SINCE BOARD ROW 180 (2026-09-28). There is no in-app runner to read: an agent
+ * answers by being brought -- it introduces its seat through the MCP door and holds it with
+ * `zettel_wait`. `introduced` is therefore the whole of who this host knows, and it is what the `@`
+ * menu offers. A host that still SENDS `runners` (an older build, a cached reading) is not refused
+ * over it; the field is simply not read, so a runner it names is never offered as a colleague this
+ * machine could summon.
+ */
 export interface StaffSnapshot {
-  readonly runners: readonly Runner[];
   readonly running: readonly { seat: string; pid: number | null; record: string; started: string }[];
   readonly runs: readonly LedgerRow[];
   readonly records: readonly (SignedRecord | { name: string; signed: false } | { name: string; signed: true; error: string })[];
   /**
-   * Who could be hired. OPTIONAL, deliberately: a page served by a host that predates this field
-   * must degrade to "no hire door" rather than throw "the staff reading has the wrong shape",
-   * which would blank the whole staff page over a capability it simply does not have.
-   */
-  readonly hiring?: { readonly runners: readonly HireableRunner[]; readonly accounts?: readonly HireableAccount[] };
-  /**
-   * Seats this host has MET through `zettel_introduce` but not hired, with the one line each gave
-   * (row 139). OPTIONAL for the same reason `hiring` is: a host that predates the field must
-   * degrade to "nothing to offer", never to a thrown shape error.
+   * Seats this host has MET through `zettel_introduce`, with the one line each gave (row 139).
+   * OPTIONAL: a host that predates the field must degrade to "nothing to offer", never to a thrown
+   * shape error that would blank the `@` menu over a capability it simply does not have.
    */
   readonly introduced?: readonly { readonly seat: string; readonly purpose: string }[];
 }
 
-export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const stringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export const snapshotOf = (value: unknown): StaffSnapshot => {
-  if (!object(value) || !Array.isArray(value.runners) || !Array.isArray(value.running)
+  if (!object(value) || !Array.isArray(value.running)
     || !Array.isArray(value.runs) || !Array.isArray(value.records)) throw new Error("the staff reading has the wrong shape");
-  if (!value.runners.every((runner) => object(runner) && typeof runner.seat === "string"
-    && typeof runner.hasResumeArgv === "boolean" && object(runner.machine)
-    && stringArray(runner.machine.repos) && (runner.machine.egress === "none" || runner.machine.egress === "internet")
-    && (runner.command === undefined || typeof runner.command === "string")
-    && (runner.account === undefined || typeof runner.account === "string"))) {
-    throw new Error("the staff reading contains an invalid runner");
-  }
   if (!value.running.every((run) => object(run) && typeof run.seat === "string"
     && (run.pid === null || typeof run.pid === "number") && typeof run.record === "string"
     && typeof run.started === "string" && Number.isFinite(Date.parse(run.started)))) {
@@ -97,59 +66,9 @@ export const snapshotOf = (value: unknown): StaffSnapshot => {
         && (record.regime === undefined || record.regime === "sealed" || record.regime === "clear"))))) {
     throw new Error("the staff reading contains an invalid record grant");
   }
-  if (value.hiring !== undefined) {
-    if (!object(value.hiring) || !Array.isArray(value.hiring.runners)
-      || !value.hiring.runners.every((runner) => object(runner) && typeof runner.kind === "string"
-        && typeof runner.label === "string" && typeof runner.installed === "boolean"
-        && typeof runner.hireable === "boolean"
-        && (runner.instead === undefined || typeof runner.instead === "string"))) {
-      throw new Error("the staff reading contains an invalid hiring offer");
-    }
-    if (value.hiring.accounts !== undefined && (!Array.isArray(value.hiring.accounts)
-      || !value.hiring.accounts.every((account) => object(account) && typeof account.label === "string"
-        && typeof account.dir === "string" && typeof account.default === "boolean"))) {
-      throw new Error("the staff reading contains an invalid account");
-    }
-  }
   if (value.introduced !== undefined && (!Array.isArray(value.introduced)
     || !value.introduced.every((seat) => object(seat) && typeof seat.seat === "string" && typeof seat.purpose === "string"))) {
     throw new Error("the staff reading contains an invalid introduced seat");
   }
   return value as unknown as StaffSnapshot;
-};
-
-export const mayActOn = (record: SignedRecord, viewer: string, target: string) => {
-  const granted = new Set(record.granted);
-  const revoked = new Set(record.revoked);
-  const viewerLive = granted.has(viewer) && !revoked.has(viewer);
-  const targetLive = granted.has(target) && !revoked.has(target);
-  return { targetLive, isRevoked: revoked.has(target), mayAct: viewerLive && (viewer === record.founder || target < viewer) };
-};
-
-export const staffRows = (snapshot: StaffSnapshot, now: number) => snapshot.runners.map(runner => {
-  const first = runner.seat.split("/")[0] ?? "";
-  const name = first.charAt(0).toUpperCase() + first.slice(1);
-  // The ledger is append ordered; its last row is the last recorded run, even if clocks move.
-  const runs = snapshot.runs.filter(run => run.seat === runner.seat);
-  const last = runs.at(-1);
-  const activity = snapshot.running.some(run => run.seat === runner.seat) ? "Answering now"
-    : last ? `Last answered ${formatClaimedTime(Date.parse(last.exited), now).text}`
-      : "No answer in the recent ledger";
-  return { ...runner, name, initial: name.charAt(0), activity, last, runs };
-});
-export type StaffRow = ReturnType<typeof staffRows>[number];
-
-export const recordRows = (snapshot: StaffSnapshot, viewer: string, target: string) => {
-  const granted = [];
-  const ungranted = [];
-  const errors = [];
-  for (const record of snapshot.records) {
-    if (!record.signed) continue;
-    if ("error" in record) { errors.push(record); continue; }
-    const state = mayActOn(record, viewer, target);
-    const row = { ...record, ...state };
-    if (state.targetLive) granted.push(row);
-    else if (state.isRevoked || state.mayAct) ungranted.push(row);
-  }
-  return { granted, ungranted, errors };
 };

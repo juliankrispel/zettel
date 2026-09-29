@@ -1402,14 +1402,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return void sendFile(res, resolvePath(join(staticRoot, "app")), pathname.slice(APP_CHROME.length));
     }
 
-    // Host-wide Staff and its assets. A dot-prefixed path cannot collide with a record name.
-    if (pathname.startsWith("/.staff/")) {
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        return sendJson(res, 405, JSON.stringify({ error: "Staff is a GET or HEAD" }));
-      }
-      if (staticRoot === null) return sendJson(res, 404, JSON.stringify({ error: "this server carries no browser surface" }));
-      return void sendFile(res, resolvePath(join(staticRoot, ".shell")), pathname.slice("/.staff".length));
-    }
+    // `/.staff/` SERVED THE HOST-WIDE STAFF PAGE UNTIL 2026-09-28 (board row 180). The page is
+    // retired with the in-app runner it managed; the reading it drew from is not -- `GET
+    // /.well-known/zettel/staff` still answers, because the `@` menu's seat list and the margin's
+    // poll both read it. There is no page left to serve here, so the path falls through to the
+    // shelf and answers "no such record" like any other name nothing is filed under.
 
     // THE ARRANGEMENT (shelf-as-a-record, Task 2): its own route, not part of `/` -- the shelf
     // list is on the render path and must stay immediate, and this is a second phase the pane

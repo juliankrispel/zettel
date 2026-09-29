@@ -9,7 +9,6 @@ import { zettelTools, strangerSeatRefusal, humanSeatRefusal, EXCLUDED_SEAT_TOOLS
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir } from "../src/doc-io.ts";
 import { hasKeyFor, introduceSeat, introductionOf, keyFor, listIntroductions } from "../src/keystore.ts";
-import { staffListing } from "../src/staff-verb.ts";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 
@@ -17,7 +16,7 @@ registerCommentIsland();
 
 // THE GATE (Julian, 2026-09-14): "the agent seems to choose willy nilly ... ask the user to
 // confirm the seat name because they do need to know what to call them." A namespaced seat this
-// host has never met -- no key in the keystore, not a hired runner -- is refused on its first MCP
+// host has never met -- no key in the keystore -- is refused on its first MCP
 // write, by name, with the remedy: propose namespace/purpose, confirm it with the person, then
 // `zettel_introduce` it. Bare human seats and seats that already hold a key are never gated, so
 // every seat already working on a host keeps working unchanged.
@@ -37,16 +36,19 @@ const toolNamed = (tools: readonly McpTool[], name: string): McpTool => {
   return tool;
 };
 
-/** A host: held root, keystore, and a config dir whose runners.json hires exactly `runners`. */
-const host = (runners: readonly string[] = []) => {
+/** A host: held root, keystore, and a config dir whose runners.json hires exactly `runners`.
+ *  `null` writes no runners.json at all — the shape a host has once in-app runners are retired. */
+const host = (runners: readonly string[] | null = []) => {
   const base = tmp("introduce-");
   const held = join(base, "held");
   const keysRoot = join(base, "keys");
   const configDir = join(base, "config");
   mkdirSync(configDir, { recursive: true });
-  writeFileSync(join(configDir, "runners.json"), JSON.stringify(runners.map((seat) => ({
-    seat, argv: ["/bin/echo", "{prompt}"], timeoutMs: 1000, machine: { repos: [], egress: "none" },
-  }))));
+  if (runners !== null) {
+    writeFileSync(join(configDir, "runners.json"), JSON.stringify(runners.map((seat) => ({
+      seat, argv: ["/bin/echo", "{prompt}"], timeoutMs: 1000, machine: { repos: [], egress: "none" },
+    }))));
+  }
   const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot, meet: { configDir } });
   return { base, held, keysRoot, configDir, tools, ctx: ctxOver(held) };
 };
@@ -114,12 +116,54 @@ test("a never-met seat's append and grant are refused with the record untouched;
   assert.equal(readDir(dir).txns.length, before + 2, "grant + append landed");
 });
 
-test("a seat that already holds a key and a hired runner seat are never strangers; a bare human seat is refused as the person's, not as a stranger", async () => {
+// ROW 180: INTRODUCTION IS THE WHOLE PATH TO MET. In-app runners are retired, so being listed in
+// a runners.json meets nobody. The pair below is the gate on that: the first proves introduction
+// alone is a complete path (it has to be, or a brought agent could never write), the second proves
+// a hire is no longer a path at all. `zettel_introduce` is excluded from this gate
+// (`EXCLUDED_SEAT_TOOLS`) precisely so a stranger can always introduce itself, which is why
+// narrowing the predicate locks nobody out.
+test("an introduced seat is met with no runners.json at all", async () => {
+  const h = host(null);
+  assert.equal(existsSync(join(h.configDir, "runners.json")), false, "the fixture must hire nobody, by having no file");
+  introduceSeat("cc/brought", "what I am for", h.keysRoot);
+  await toolNamed(h.tools, "zettel_create_record").call({ name: "brought", seat: "cc/brought", clear: true }, h.ctx);
+  const dir = join(h.held, "brought.zettel");
+  assert.ok(existsSync(join(dir, "base.json")), "an introduced seat must be able to write without being hired");
+  const before = readDir(dir).txns.length;
+  await toolNamed(h.tools, "zettel_append").call({ record: "brought", markdown: "hello", seat: "cc/brought" }, h.ctx);
+  assert.equal(readDir(dir).txns.length, before + 1, "and its later writes pass the gate too");
+});
+
+test("runners.json no longer meets a seat that never introduced itself", async () => {
+  const h = host(["cc/hired"]);
+  // Not vacuous: the fixture really wrote a runners.json that hires this exact seat, in the shape
+  // the reader parses (a top-level array of entries) — before row 180 this seat wrote freely.
+  const hired = JSON.parse(readFileSync(join(h.configDir, "runners.json"), "utf8")) as { seat: string }[];
+  assert.deepEqual(hired.map((entry) => entry.seat), ["cc/hired"], "the fixture must really hire cc/hired");
+
+  await assert.rejects(
+    toolNamed(h.tools, "zettel_create_record").call({ name: "hired", seat: "cc/hired", clear: true }, h.ctx),
+    (err: Error) => {
+      assert.equal(err.message, strangerSeatRefusal("zettel_create_record", "cc/hired"),
+        "being listed in runners.json must no longer substitute for introducing yourself");
+      return true;
+    },
+  );
+  assert.equal(existsSync(join(h.held, "hired.zettel")), false, "a refused birth creates nothing");
+  assert.equal(hasKeyFor("cc/hired", h.keysRoot), false, "and mints no key");
+});
+
+test("a seat that already holds a key is never a stranger, a hired one is; a bare human seat is refused as the person's, not as a stranger", async () => {
   const h = host(["archivist/claude"]);
   keyFor("cc/veteran", h.keysRoot); // met before this slice existed: no introduction sidecar, just a key
   await toolNamed(h.tools, "zettel_create_record").call({ name: "a", seat: "cc/veteran", clear: true }, h.ctx);
-  await toolNamed(h.tools, "zettel_create_record").call({ name: "c", seat: "archivist/claude", clear: true }, h.ctx);
-  assert.ok(existsSync(join(h.held, "a.zettel")) && existsSync(join(h.held, "c.zettel")));
+  // The hire is no longer a path to met (row 180): only the key is, and archivist/claude holds none.
+  await assert.rejects(
+    toolNamed(h.tools, "zettel_create_record").call({ name: "c", seat: "archivist/claude", clear: true }, h.ctx),
+    (err: Error) => { assert.equal(err.message, strangerSeatRefusal("zettel_create_record", "archivist/claude")); return true; },
+  );
+  assert.ok(existsSync(join(h.held, "a.zettel")));
+  assert.equal(existsSync(join(h.held, "c.zettel")), false, "a hired seat's birth creates nothing");
   assert.equal(introductionOf("cc/veteran", h.keysRoot), null, "a key alone is enough; no sidecar is invented");
   // The person's seat has a door of its own (the browser's routes); through MCP it is refused by
   // the human rule -- never mistaken for a stranger, and nothing is born or minted.
@@ -177,12 +221,16 @@ test("zettel_introduce is a documented seat-tool exclusion: its seat is the call
   assert.match(description, /namespace\/purpose/);
 });
 
-test("zettel staff lists the seats this host has met, with their purpose", () => {
+// THE SEATS THIS HOST HAS MET are the introductions, and nothing else. This used to be read
+// through `zettel staff`'s listing, which composed the introductions with the runners.json
+// entries and subtracted the hired from the met. The verb is retired (board row 180) and the
+// listing goes with it, so the assertion is made where the fact now lives: the introduction
+// store. `archivist/claude` is hired in this fixture and appears nowhere — being listed in a
+// runners.json has met nobody since the stranger gate lost that branch.
+test("the seats this host has met are its introductions, with their purpose — a runners.json entry is not one", () => {
   const h = host(["archivist/claude"]);
   introduceSeat("cc/perf", "webapp performance", h.keysRoot);
-  const listing = staffListing({ configDir: h.configDir, keysRoot: h.keysRoot, dirs: [] });
-  assert.ok(!("kind" in listing));
-  assert.deepEqual(listing.introduced.map((i) => `${i.seat} — ${i.purpose}`), ["cc/perf — webapp performance"]);
+  assert.deepEqual(listIntroductions(h.keysRoot).map((i) => `${i.seat} — ${i.purpose}`), ["cc/perf — webapp performance"]);
 });
 
 // THE LIVE WIRING. `zettelTools` gates only when the host hands it `meet`; a gate the serve verb

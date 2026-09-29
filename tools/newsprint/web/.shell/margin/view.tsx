@@ -134,7 +134,7 @@ const Composer = ({ kind, handle, attach }: {
       "aria-label": compose ? "Write to this document" : "Reply to thread",
       placeholder: compose ? "Write to this document — @ a seat" : "Reply…",
     }),
-    pending ? element("p", "margin-grant-note", `${seats} ${state.pendingGrants.length === 1 ? "is" : "are"} not yet granted on this document. Sending grants them — a signed act under your seat, revocable from the staff page.`) : null,
+    pending ? element("p", "margin-grant-note", `${seats} ${state.pendingGrants.length === 1 ? "is" : "are"} not yet granted on this document. Sending grants them — a signed act under your seat, revocable later.`) : null,
     element("div", "margin-form-actions", [
       h(Action, { className: compose ? "margin-send" : "margin-reply", "aria-disabled": state.sending,
         onClick: () => { if (!state.sending) form.current?.requestSubmit(); } }, pending ? "Grant and send" : compose ? "Send" : "Send reply"),

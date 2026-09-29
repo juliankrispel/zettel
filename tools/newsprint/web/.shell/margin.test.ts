@@ -483,7 +483,7 @@ test.each(["compose", "reply"])("%s: selection only inserts; Send grants in ment
   expect(mounted.fake.commits).toHaveLength(0);
   expect(mounted.margin.querySelector('[role="dialog"]')).toBeNull();
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-grant-note")?.textContent).toBe(
-    "runner/beta and runner/alpha are not yet granted on this document. Sending grants them — a signed act under your seat, revocable from the staff page.",
+    "runner/beta and runner/alpha are not yet granted on this document. Sending grants them — a signed act under your seat, revocable later.",
   ));
   const form = field.closest("form")!;
   expect(form.classList.contains("has-pending-grant")).toBe(true);
@@ -510,7 +510,7 @@ test("deleting a selected mention removes its note, dress and grant; cancel pres
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
   (mounted.margin.querySelector(".margin-mention-option") as HTMLElement).click();
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-grant-note")?.textContent).toBe(
-    "runner/needed is not yet granted on this document. Sending grants them — a signed act under your seat, revocable from the staff page.",
+    "runner/needed is not yet granted on this document. Sending grants them — a signed act under your seat, revocable later.",
   ));
   (mounted.margin.querySelector(".margin-cancel") as HTMLElement).click();
   (mounted.margin.querySelector(".margin-compose-door") as HTMLElement).click();

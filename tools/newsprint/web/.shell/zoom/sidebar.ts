@@ -122,7 +122,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   const loadStatus = el("p", "zoom-sidebar-status");
   loadStatus.hidden = true;
 
-  // -- Foot: theme control, seat, Staff -----------------------------------------------------
+  // -- Foot: theme control, seat ------------------------------------------------------------
 
   const foot = el("footer", "zoom-sidebar-foot");
 
@@ -152,9 +152,10 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   seatEl.append(disc, seatName);
 
   // NO STAFF LINK HERE (change awareness, slice 1, decision 12). The shelf lists records; a door
-  // to a different room was the one thing on it that was not one. Staff is reached by ⌘P's
-  // "place" row and by `#staff` directly -- and row 159 retires the page itself in favour of the
-  // discs popover, which is why nothing replaces the link rather than something quieter.
+  // to a different room was the one thing on it that was not one. The room itself is gone now
+  // (board row 180 retired the staff page with the in-app runner), so there is nothing left for a
+  // link to point at: who is in a record is the discs popover, and who this host has met is the
+  // `@` menu's own list.
   foot.append(themeHost, seatEl);
 
   const search = el("button", "zoom-sidebar-search");
@@ -164,7 +165,7 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   searchKey.textContent = keysFor("quick-find");
   searchKey.setAttribute("aria-hidden", "true");
   search.append(searchKey);
-  search.title = shortcutTooltip("quick-find", "Search records, passages, conversations and staff");
+  search.title = shortcutTooltip("quick-find", "Search records, passages and conversations");
   search.setAttribute("aria-keyshortcuts", shortcutFor("quick-find").ariaKeyShortcuts);
   search.addEventListener("click", () => opts.openFind?.());
   host.replaceChildren(...(opts.openFind ? [search] : []), loadStatus, body, foot);

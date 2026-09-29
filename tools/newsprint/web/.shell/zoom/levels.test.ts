@@ -57,8 +57,7 @@ const harness = () => {
 test("a level round-trips through its hash, and an unreadable hash is the document", () => {
   const levels: Level[] = [
     { kind: "document" },
-    { kind: "staff" },
-    { kind: "staff", seat: "advisor/archivist #?% /文" },
+    { kind: "people" },
     { kind: "passage", handle: "379.anVsaWFu" },
     { kind: "conversation", handle: "42.YWdlbnQ" },
     { kind: "turn", handle: "7.bmlr" },
@@ -66,12 +65,14 @@ test("a level round-trips through its hash, and an unreadable hash is the docume
   for (const level of levels) expect(levelFromHash(hashFor(level))).toEqual(level);
 
   expect(hashFor({ kind: "document" })).toBe("#");
-  expect(hashFor({ kind: "staff" })).toBe("#staff");
-  expect(hashFor({ kind: "staff", seat: "advisor/archivist" })).toBe("#staff/advisor%2Farchivist");
+  expect(hashFor({ kind: "people" })).toBe("#people");
 
   // Everything unrecognised reads as the document rather than throwing: a reader who lands on a
   // stale or hand-edited fragment must still be shown their text.
-  for (const hash of ["", "#", "#nonsense", "#z/9", "#p/", "#p/%", "#c/%E0%A4", "#t/%GG", "#staff/", "#staff/%", "#staff/%E0%A4", "#staff/%GG", "#staff-other", "#block-handle-from-the-old-shell"]) {
+  // `#staff` AND `#staff/<seat>` ARE IN THIS LIST NOW (board row 180, 2026-09-28), not in the
+  // round trip above: the staff level retired with the in-app runner, and a link somebody saved to
+  // it must open their text rather than an empty page or a throw.
+  for (const hash of ["", "#", "#nonsense", "#z/9", "#p/", "#p/%", "#c/%E0%A4", "#t/%GG", "#staff", "#staff/advisor%2Farchivist", "#staff/", "#staff/%", "#staff/%E0%A4", "#staff/%GG", "#staff-other", "#block-handle-from-the-old-shell"]) {
     expect(levelFromHash(hash), hash).toEqual({ kind: "document" });
   }
 });
@@ -393,7 +394,7 @@ for (const [parent, child] of [
 
 
 test("unencodable text falls back to the document", () => {
-  expect(hashFor({ kind: "staff", seat: "\uD800" })).toBe("#");
+  expect(hashFor({ kind: "passage", handle: "\uD800" })).toBe("#");
   expect(hashFor({ kind: "conversation", handle: "\uD800" })).toBe("#");
 });
 

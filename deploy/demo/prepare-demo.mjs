@@ -8,8 +8,8 @@
 //                         CLEAR records born by one seat share a recordId (row 143), which makes
 //                         `share` bind to the wrong mailbox and an invite admit to the wrong
 //                         record. Sealed also means the relay holds only ciphertext.
-//   2. grant the staff  — a seat cannot be woken in a record it has no grant in.
-//   3. staff WRITES ONCE — the one nobody would guess. A mention only links against seats already
+//   2. grant the agent  — a seat cannot answer in a record it has no grant in.
+//   3. the agent WRITES ONCE — the one nobody would guess. A mention only links against seats already
 //                         in `seatsInDoc`, i.e. who has WRITTEN here. A grant makes a seat
 //                         allowed, not present, so `@archivist` in a record it has never written
 //                         in is inert text: `mentioned=[]`, no spawn, and every layer reports ok.
@@ -27,12 +27,12 @@ const arg = (name, fallback) => {
 const HOST = arg("host", "http://127.0.0.1:9388");
 const RELAY = arg("relay", "https://relay.colophon.news");
 const SEAT = arg("seat", "julian");
-const STAFF = arg("staff", "archivist/claude");
+const AGENT = arg("agent", "archivist/claude");
 const GUEST = arg("guest", "nik");
 const NAME = arg("name", null);
 
 if (NAME === null) {
-  console.error("usage: node prepare-demo.mjs --name='Demo record' [--guest=nik] [--relay=…] [--host=…]");
+  console.error("usage: node prepare-demo.mjs --name='Demo record' [--seat=julian] [--agent=archivist/claude] [--guest=nik] [--relay=…] [--host=…]");
   exit(2);
 }
 
@@ -65,15 +65,15 @@ const main = async () => {
   if (handle === undefined) throw new Error("could not find the seeded paragraph's handle; nothing else was done.");
   const thread = await call("zettel_comment", { record: NAME, handle, text: "Demo thread.", seat: SEAT });
 
-  step(3, `granting ${STAFF}`);
+  step(3, `granting ${AGENT}`);
   const granted = await fetch(`${HOST}/.well-known/zettel/records/grant`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ record: NAME, seat: SEAT, grantee: STAFF }),
+    body: JSON.stringify({ record: NAME, seat: SEAT, grantee: AGENT }),
   });
   if (!granted.ok) throw new Error(`grant: HTTP ${granted.status} ${await granted.text()}`);
 
-  step(4, `${STAFF} writes once — WITHOUT this, @mentions of it are silently inert`);
-  await call("zettel_reply", { record: NAME, handle: thread.thread, markdown: "Present and listening.", seat: STAFF });
+  step(4, `${AGENT} writes once — WITHOUT this, @mentions of it are silently inert`);
+  await call("zettel_reply", { record: NAME, handle: thread.thread, markdown: "Present and listening.", seat: AGENT });
 
   step(5, `sharing to ${RELAY}`);
   const shared = await call("zettel_share", { record: NAME, relay: RELAY, seat: SEAT });

@@ -1,3 +1,14 @@
+// THE WAKE FILE, lifted verbatim from `wake-context.ts` (board row 180) so that it outlives that
+// module. `answer` accepts a wake FILE — a documented argument of a surviving verb, named by the
+// butler's own `mention` event — and this is how the file names its conversation. What no longer
+// exists is a CLI verb that prints one.
+//
+// Task 3 inlined the THREAD half of this into `serve-verb.ts` as `threadTouched`, for a caller
+// that is handed an already-decrypted view and wants only the thread. The two therefore share the
+// thread walk (and a verbatim copy of `positionLike`) while differing in their inputs: this one
+// opens the file itself, re-reads a `tv: 2` envelope through `viewsOf`, and also finds the reply
+// marker. Noted rather than merged: this is a relocation, not a refactor.
+
 import { defaultKeysRoot } from "./keystore.ts";
 import { viewsOf } from "./epoch-keys.ts";
 import { readFileSync } from "node:fs";

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { createAllocator } from "@zettel/model";
 import { shellPathFor } from "../../shelf.ts";
-import { grantThenCatchUp, recordPathFor } from "./known-seats.ts";
+import { fetchKnownSeats, grantThenCatchUp, recordPathFor } from "./known-seats.ts";
 
 // ROW 139, THE DEFECT ONLY A BROWSER SHOWED. The grant route is signed by the HOST as the sender's
 // seat, so it spends one of that seat's counters in the record -- a counter the page's own
@@ -30,6 +30,42 @@ const stubFetch = (txnNames: readonly string[], grantStatus = 200) => {
   }) as typeof fetch;
   return { fetcher, calls };
 };
+
+// ROW 180: THE `@` MENU IS THE ONE HIRING DOOR LEFT, so its seat list is the thing the staff
+// page's retirement is not allowed to break. The reading it fetches no longer carries runners --
+// there are none to carry -- and a host that still sends some (an older build, a stale cache) must
+// not have them offered as colleagues this machine can summon.
+const staffFetch = (body: unknown) => (async (input: RequestInfo | URL) => {
+  if (String(input) === "/.well-known/zettel/staff") return new Response(JSON.stringify(body), { status: 200 });
+  return new Response("not found", { status: 404 });
+}) as typeof fetch;
+
+// What `serve-verb.ts`'s `staff:` supplier actually sends, minus whatever the case under test omits.
+const reading = (extra: Record<string, unknown>) => ({ running: [], runs: [], records: [], ...extra });
+
+describe("fetchKnownSeats", () => {
+  test("the @ menu offers introduced seats when the host has no runners at all", async () => {
+    const seats = await fetchKnownSeats(staffFetch(reading({ introduced: [{ seat: "cc/brought", purpose: "review" }] })));
+    expect(seats.map((s) => s.seat)).toEqual(["cc/brought"]);
+    expect(seats.every((s) => s.source === "introduced")).toBe(true);
+    expect(seats[0]!.purpose).toBe("review");
+  });
+
+  test("a snapshot that still carries runners does not offer them", async () => {
+    const seats = await fetchKnownSeats(staffFetch(reading({
+      // A FULLY VALID runner row, deliberately: a malformed one would be refused by the shape
+      // check and prove only that the validator works, never that the mapping stopped.
+      runners: [{ seat: "cc/old", hasResumeArgv: false, machine: { repos: [], egress: "none" } }],
+      introduced: [],
+    })));
+    expect(seats).toEqual([]);
+  });
+
+  test("a host that answers no reading at all says so rather than offering nobody", async () => {
+    const refusing = (async () => new Response(JSON.stringify({ error: "no staff reader" }), { status: 503 })) as typeof fetch;
+    await expect(fetchKnownSeats(refusing)).rejects.toThrow("the staff reading answered 503");
+  });
+});
 
 describe("grantThenCatchUp", () => {
   test("after the grant lands, the page's allocator is moved past the counter the host spent as this seat", async () => {

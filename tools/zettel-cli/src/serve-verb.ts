@@ -4,8 +4,8 @@ import { createWaiters } from "./mcp-wait.ts";
 import { invitationDoor } from "./invitations.ts";
 import { membersOf, viewsFrom, viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -14,19 +14,18 @@ import { defaultConfigDir, readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor, listIntroductions } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
-import { ensureNotebook } from "./notebooks.ts";
 import { archiveRecord } from "./archive-verb.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { landedStateOf } from "./landed-state.ts";
 import { arrangementOf } from "./arrangement-io.ts";
 import { Client, classifyRecord, noKeyToReadSentence, recordIdOf } from "@zettel/collaboration";
-import { seatsInDoc } from "@zettel/marginalia";
+import { mentionedSeats, readThreads, seatsInDoc } from "@zettel/marginalia";
+import { serializePositionId, type Doc, type PositionId } from "@zettel/model";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
-import { createAgentSupervisor, type AgentWake, type SpawnFn } from "../../butler/src/agent-supervisor.ts";
-import { createStaffRecordReader } from "./staff-records.ts";
+import { createAgentSupervisor, type AgentWake } from "../../butler/src/agent-supervisor.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake, mismatchMessage, type ServerFacts } from "./handshake.ts";
 import {
@@ -43,12 +42,6 @@ import { canonicalDir, listBindings, loadBinding, saveBinding, syncRootDefault, 
 import { SyncHealth } from "./sync-backoff.ts";
 import { abortableSleep, runSseSubscription } from "./sync-subscription.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
-import { decideDispatch } from "./dispatch.ts";
-import { detectRunners, discoverAccounts } from "./staff-hire.ts";
-import { accountLabelOf } from "./staff-verb.ts";
-import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
-import { branchRootFor } from "./branch-root.ts";
-import { wakeContextFromFile } from "./wake-context.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 import { createRecordReadings } from "./record-readings.ts";
 
@@ -126,8 +119,6 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    *  provenance gate exists — decoupled from whatever the relay's own manifest diff would or
    *  would not have re-sent, which stays a no-op for a just-fetched file regardless of the gate. */
   readonly onPushObserved?: (dir: string) => void;
-  /** Process injection for tests. Production uses node:child_process.spawn with shell:false. */
-  readonly agentSpawn?: SpawnFn;
   readonly agentNow?: () => number;
   readonly agentRunId?: () => string;
   /**
@@ -146,6 +137,38 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
 }
 
 export const AGENT_TIMEOUT_RECEIPT = "this run reached its configured timeout and was sent SIGTERM";
+
+const positionLike = (v: unknown): v is PositionId =>
+  v !== null && typeof v === "object" &&
+  typeof (v as Partial<PositionId>).agent === "string" &&
+  typeof (v as Partial<PositionId>).counter === "number";
+
+/**
+ * THE THREAD A LANDED TRANSACTION TOUCHED, or null when it touched none.
+ *
+ * Inline rather than `wake-context.ts`, which computed this AND the reply marker in order to brief
+ * a spawned runner. Nothing is briefed any more (board row 180), so only the thread half survives
+ * -- and it survives because "no thread" is still a fact worth saying out loud about a mention: a
+ * mention outside every thread reaches nobody, whether or not a session is holding the seat.
+ *
+ * The `json` handed in is already a VIEW (`viewsFrom`'s decrypted text), never the raw file, which
+ * is why there is no `tv: 2` re-read here: a sealed envelope has already been opened by the time
+ * this sees it.
+ */
+const threadTouched = (doc: Doc, json: string): string | null => {
+  const threads = new Set(readThreads(doc, { showDeleted: true }).map((thread) => thread.handle));
+  try {
+    const env = JSON.parse(json);
+    for (const op of Array.isArray(env?.ops) ? env.ops : []) {
+      const path = Array.isArray(op?.path) ? op.path : [];
+      const islandId = path[0]?.islandId;
+      if (!positionLike(islandId)) continue;
+      const candidate = serializePositionId(islandId);
+      if (threads.has(candidate)) return candidate;
+    }
+  } catch { return null; }
+  return null;
+};
 
 /** A running server, and the one way to stop it. */
 export interface ServeHandle {
@@ -245,30 +268,6 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const log = opts.log ?? ((line: string) => console.log(line));
   const env = opts.env ?? process.env;
 
-  // THE RUNNERS TABLE (spec §3, Task 7): STRICT at boot, mirroring the roots read just below --
-  // a typo in `runners.json` must surface at the one moment a person is watching a terminal, not
-  // silently drop dispatch for every mention from then on. `runnersNow` re-reads on every landing
-  // (the live-roots idiom `readRootsChecked`/`serveRoots` already use) but is TOLERANT there: a
-  // config that goes bad mid-run must not crash the doorbell, only keep serving the last table
-  // that parsed. `readRunnersChecked({ configDir: opts.configDir }, env)` treats an ABSENT file as
-  // `{kind:"ok", entries:[]}` (runners-config.ts) -- a host with no runners configured boots fine
-  // and simply never dispatches. `dispatchLanded` still reads each mention so its no-runner
-  // decision is visible in the terminal rather than indistinguishable from a dead consumer.
-  const bootRunners = readRunnersChecked({ configDir: opts.configDir }, env);
-  if (bootRunners.kind === "unreadable") {
-    throw new Error(`serve: ${bootRunners.reason} Nothing was started.`);
-  }
-  let lastGoodRunners: readonly RunnerEntry[] = bootRunners.entries;
-  const runnersNow = (): readonly RunnerEntry[] => {
-    const r = readRunnersChecked({ configDir: opts.configDir }, env);
-    if (r.kind === "unreadable") {
-      log(`serve: ${r.reason} (keeping last-good runner table)`);
-      return lastGoodRunners;
-    }
-    lastGoodRunners = r.entries;
-    return r.entries;
-  };
-
   // THE STRICT READ, AND WHY IT IS HERE RATHER THAN IN THE BUTLER.
   //
   // `serveRoots` is TOLERANT by design: a running server must not die because a volume went away.
@@ -310,7 +309,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   }
 
   // THE PORT, RESOLVED ONCE, STRICT AT BOOT (spec § 2): flag/injection → serve.json → 9388.
-  // Same posture as the runners and roots reads above — boot is the one moment a person is
+  // Same posture as the roots read above — boot is the one moment a person is
   // watching a terminal, and a port that silently fell back would move the origin every shell
   // rung depends on (spec § 1).
   const portRead = readServePortChecked({ configDir: opts.configDir }, env);
@@ -318,6 +317,18 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     throw new Error(`serve: ${portRead.reason} Nothing was started.`);
   }
   const askPort = opts.port ?? portRead.port;
+
+  // A runners.json LEFT OVER FROM BEFORE ROW 180 IS IGNORED BY NAME, NOT IN SILENCE. In-app
+  // runners are retired: nothing reads this file any more. Someone who configured one and is
+  // waiting for it to answer a mention would otherwise get no sentence at all -- the failure
+  // would be an agent that simply never speaks, which is the most expensive shape a refusal can
+  // take. Absence refuses; it never substitutes.
+  const staleRunners = join(opts.configDir ?? defaultConfigDir(env), "runners.json");
+  if (existsSync(staleRunners)) {
+    log(`serve: ignoring ${staleRunners} -- in-app runners are retired. Agents are brought now: `
+      + `a seat introduces itself through the MCP door and holds itself with zettel_wait. If that `
+      + `cost you something, say so in the "Working here" record.`);
+  }
 
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
   // discovery file carries it and the server reports it at /.well-known/zettel, and a client
@@ -385,7 +396,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   const agentStateDir = opts.stateDir ?? defaultStateDir(env);
   // ONE READING PER RECORD, HELD (2026-09-26). Declared this early because `zettelTools` (below)
-  // takes it as a constructor argument -- everything else that reads through it (`dispatchLanded`,
+  // takes it as a constructor argument -- everything else that reads through it (`reportMentions`,
   // `metadataOf`, `readView`) only closes over it, so for them the declaration's position in the
   // file would not matter, but this one call site runs synchronously during setup and needs the
   // value, not a promise of one later.
@@ -603,20 +614,6 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const target = canonicalDir(dir);
     return listBindings(syncRoot).find((b) => canonicalDir(b.dir) === target) ?? null;
   };
-  // THE HELD RECORD NAME FOR A DIRECTORY (task 7) -- the same shelf `grantCtx.resolveDir` below
-  // walks, in the other direction: given a `dir` that just landed a write, find the `Shelved` it
-  // matches and take its `.name`. Not cached, exactly like `grantCtx`'s own resolver and the
-  // router's own `ctx.list()` (butler's serve.ts, `refreshed()`) -- a fresh `scan`/`shelve` per
-  // call, correctness over caching, since a name that went stale (a root added or removed
-  // mid-run) is worse than the cost of rewalking. Falls back to the directory's own basename
-  // (minus the `.zettel` suffix) on the — should-never-happen — chance a landing fires for a
-  // directory the shelf cannot see at all, so dispatch still has SOME name to put in the wake
-  // rather than silently dropping it.
-  const recordNameFor = (dir: string): string => {
-    const target = canonicalDir(dir);
-    const found = shelve(scan([...roots, heldRootReal]).docs).docs.find((d) => canonicalDir(d.path) === target);
-    return found?.name ?? basename(dir).replace(/\.zettel$/u, "");
-  };
   const postTimeout = (wake: AgentWake): void => {
     const { baseJson, txns } = readDir(wake.dir);
     const cls = classifyRecord(txns);
@@ -630,33 +627,43 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     );
     writeAtDoor(wake.dir, reply, wake.seat, txns, { keysRoot }, { syncRoot, onLanded });
   };
+  // NOTHING SUMMONS THIS ANY MORE (board row 180). The in-app runner is retired: a mention
+  // spawns no process, so `summon` has no caller and the supervisor never starts a child. It is
+  // still constructed because three SURVIVING served surfaces read through it -- `supervisedWork`,
+  // `pauseRecordMove`'s "an agent is working here" guard, and the staff snapshot's `running` --
+  // and all three answer "nothing" from an idle supervisor, which is the truth now. Whether the
+  // supervisor itself goes is a separate decision about `tools/butler/src/agent-supervisor.ts`,
+  // which row 180 does not list.
   const supervisor = createAgentSupervisor({
     stateDir: agentStateDir,
-    ...(opts.agentSpawn === undefined ? {} : { spawn: opts.agentSpawn }),
     ...(opts.agentNow === undefined ? {} : { now: opts.agentNow }),
     ...(opts.agentRunId === undefined ? {} : { id: opts.agentRunId }),
     onTimeout: async (wake) => postTimeout(wake),
-    // LAZY BY CONSTRUCTION: `notebookFor` is defined further down, after `grantCtx` — this arrow
-    // only runs when a staff is actually summoned, long after both exist.
-    notebook: (seat) => notebookFor(seat),
     log,
   });
-  const staffRecords = createStaffRecordReader();
   const waits = createWaiters();
 
-  // THE DISPATCH CONSUMER (task 7, spec §4/§6). Wired into `onLanded` below for BOTH arms -- a
-  // mention summons its runner whether it arrived through this host's own door or through a
-  // synced fetch; the provenance gate a few lines down is for the OUTBOUND PUSH alone, never for
-  // dispatch. `runnersNow()` re-reads `runners.json` live (defined at boot, above) so a table
-  // edited after this process started takes effect on the very next landing, no restart. A spawn
-  // failure never rolls back the write that summoned it: this consumer runs only after landing.
-  const dispatchLanded = (dir: string, files: readonly string[]): void => {
-    const runners = runnersNow();
-    const binding = bindingForDir(dir);
-    const record = recordNameFor(dir);
-    // A join lands before its grant. Dispatch has no readable content until the host is admitted.
+  // THE MENTION REPORTER. Wired into `onLanded` below for BOTH arms -- a mention is said out loud
+  // whether it arrived through this host's own door or through a synced fetch.
+  //
+  // IT SUMMONS NOBODY (board row 180). Until now this was the dispatch consumer: it matched the
+  // mentioned seat against `runners.json` and spawned an agent under that runner's argv. In-app
+  // runners are retired -- an agent is brought, introduces its seat, and holds it with
+  // `zettel_wait` -- so the only positive answer left is LISTENING: a session is holding that
+  // seat right now and the waiter it is parked on delivers the mention (`waits.changed`, below).
+  // A mentioned seat nobody is holding gets nothing here, and the page says the seat's own absence
+  // word from the availability rows (row 161) rather than a process starting behind it.
+  //
+  // WHAT IS STILL WORTH SAYING, and why this consumer survives as a log line: `no thread` (a
+  // mention outside every thread reaches nobody, listener or not) and `author-skip` (a seat does
+  // not mention itself awake) are facts about the MENTION, not about a runner, and a person
+  // watching a terminal wondering why an agent stayed quiet needs them. `no grant` is not here:
+  // that refusal belongs to the door the agent actually knocks on, and `zettel_wait` already
+  // gives it (see `test/wait-claim-refusal.test.ts`).
+  const reportMentions = (dir: string, files: readonly string[]): void => {
+    // A join lands before its grant. There is no readable content until the host is admitted.
     // ONE FOLD FOR THE DOCUMENT, THROUGH THE HELD READING: `readings.of` reuses whatever this
-    // exact `dir` was last read as, at this exact landed count (by an earlier dispatch, or by an
+    // exact `dir` was last read as, at this exact landed count (by an earlier landing, or by an
     // MCP `zettel_read` sharing the SAME host-wide `readings`) -- one fold, not the explicit
     // `classifyRecord` + `openRecord`'s own classify the 2026-09-26 census measured landing here on
     // top of `viewsOf`'s.
@@ -674,17 +681,15 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       log(`dispatch: ${dir}: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
-    const recordId = binding?.recordId ?? recordIdOf(reading.txns); // null on an unsigned record
-    const cls = reading.cls;
     const doc = reading.doc;
     const report = (
       name: string,
       mentioned: readonly string[],
-      dispatches: readonly string[],
+      listening: readonly string[],
       refusals: readonly { readonly seat: string; readonly reason: string }[],
       error?: string,
     ): void => log(
-      `dispatch: ${name} mentioned=${JSON.stringify(mentioned)} dispatches=${JSON.stringify(dispatches)} ` +
+      `dispatch: ${name} mentioned=${JSON.stringify(mentioned)} listening=${JSON.stringify(listening)} ` +
       `refusals=${JSON.stringify(refusals)}${error === undefined ? "" : ` error=${JSON.stringify(error)}`}`,
     );
     for (const name of files) {
@@ -699,31 +704,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         report(name, [], [], [], "malformed transaction");
         continue;
       }
-      const { thread, reply } = wakeContextFromFile(dir, name, doc, source.json);
-      const ctx = {
-        recordId, record, file: name, thread,
-        signed: cls.kind !== "unsigned",
-        granted: (seat: string): boolean => cls.kind === "signed" && membersOf(cls).includes(seat),
-        runners,
-        listening: (seat: string) => waits.listening(dir, seat),
-      };
-      const decision = decideDispatch(env0, ctx);
-      report(
-        name,
-        decision.mentioned,
-        decision.dispatches.map(({ wake }) => wake.seat),
-        decision.refusals,
-      );
-      for (const dispatch of decision.dispatches) {
-        // `ctx.signed` rather than a second classify: the briefing must describe the SAME record
-        // this decision was made against, and re-deriving it here is how those two drift apart.
-        const branch = branchRootFor(doc, dispatch.thread, reply);
-        supervisor.summon(dispatch.runner, {
-          ...dispatch.wake, dir, thread: dispatch.thread, signed: ctx.signed,
-          ...(branch === null ? {} : { branch }),
-          ...(reply === null ? {} : { reply }),
-        });
+      const mentioned = mentionedSeats(env0);
+      const thread = threadTouched(doc, source.json);
+      if (thread === null) {
+        report(name, mentioned, [], mentioned.map((seat) => ({ seat, reason: "no thread" })));
+        continue;
       }
+      const author = (env0 as { agent?: unknown } | null)?.agent;
+      const listening: string[] = [];
+      const refusals: { readonly seat: string; readonly reason: string }[] = [];
+      for (const seat of mentioned) {
+        if (seat === author) { refusals.push({ seat, reason: "author-skip" }); continue; }
+        if (waits.listening(dir, seat)) { listening.push(seat); continue; }
+      }
+      report(name, mentioned, listening, refusals);
     }
   };
   // THE ONE BELL, TWO PRODUCERS, PROVENANCE-GATED CONSUMERS (task 6, spec §6). Before this it was
@@ -751,12 +745,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         queueMicrotask(() => { void runSync(binding); });
       }
     }
-    // CONSUMER — DISPATCH (task 7). Both arms, always -- see `dispatchLanded`'s own comment above.
+    // CONSUMER — THE MENTION REPORTER. Both arms, always -- see `reportMentions`'s own comment above.
     // DEFERRED VIA `queueMicrotask`, same as the push consumer just above, and for the identical
     // reason: `wrappedAcceptTxn` (below) rings `onLanded` for the DOOR arm BEFORE the file is
     // actually on disk -- butler's own `handlePostTxn` (tools/butler/src/server.ts) calls
     // `acceptTxn` (this door's decision) and only writes the bytes to `txns/` AFTER it returns.
-    // `dispatchLanded` reads each landed file straight off disk (`readFileSync`), so calling it
+    // `reportMentions` reads each landed file straight off disk (`readFileSync`), so calling it
     // synchronously here would race that write and silently see ENOENT on every door landing —
     // exactly the failure this comment exists to prevent a future edit from reintroducing. A
     // microtask queued here runs only once the CURRENT synchronous stretch fully unwinds, which
@@ -765,8 +759,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // `writeAtDoor`/`grantAtDoor` (both write-then-ring already) too, so this is a no-op timing
     // change for every OTHER call site.
     queueMicrotask(() => {
-      // Dispatch observes the open wait BEFORE delivery releases it.
-      dispatchLanded(dir, files);
+      // The report observes the open wait BEFORE delivery releases it.
+      reportMentions(dir, files);
       waits.changed(dir);
     });
     // Observable via the test hook below so a test can prove both arms ring without reaching
@@ -881,8 +875,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
-  // `meet`: the stranger gate is ON for the served door (mcp-tools.ts `withMetSeat`); the same
-  // configDir whose runners.json `runnersNow` reads names the hired seats the gate lets through.
+  // `meet`: the stranger gate is ON for the served door (mcp-tools.ts `withMetSeat`) -- a
+  // namespaced seat writes here only once it has introduced itself.
   const tools = zettelTools(custody, { keysRoot, meet: { configDir: opts.configDir } }, { syncRoot, onShared: subscribeSse, onLanded }, waits, readings);
   // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
   // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
@@ -903,34 +897,6 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         return null;
       }
     },
-  };
-
-  /**
-   * THE SEAT'S NOTEBOOK, MADE ON THE WAY TO A SUMMONS (row 113).
-   *
-   * Founded by THIS HOST'S OWN SEAT, never by the staff: the person who owns the Mac owns the
-   * instructions, and a notebook founded under the agent's name would make the agent the
-   * authority on what it has been told to do. Born `clear` — signed and readable — so no CLI verb
-   * can write to it, every write is grant-checked through the MCP door, and the owner can still
-   * read it with anything. Granted to exactly one staff.
-   *
-   * Every refusal is logged and answers `null`, and the briefing then says nothing about a
-   * notebook: a summons must never fail because memory could not be arranged.
-   */
-  const notebookFor = (seat: string): string | null => {
-    const home = ensureNotebook({
-      seat,
-      owner: readGlobalSeat()?.seat ?? null,
-      custody,
-      resolveDir: grantCtx.resolveDir,
-      grant: (args) => grantAtDoor(grantCtx, keysRoot, { onLanded })(args),
-    });
-    if (home.kind === "refused") {
-      log(`no notebook for ${seat}: ${home.reason}`);
-      return null;
-    }
-    if (home.created) log(`notebook for ${seat}: created ${JSON.stringify(home.name)}`);
-    return home.name;
   };
 
   // Display metadata only: write authorization continues to read and verify at its own door.
@@ -987,18 +953,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       `serve: walking ${root} takes ${ms}ms and it is walked whenever your records are listed. ` +
       `If it holds few records, point a root at the folder that does (zettel roots remove ${root}).`,
     ),
-    listeningPresence: {
-      ...waits,
-      availability: (dir) => {
-        const runners = readRunnersChecked({ configDir: opts.configDir }, env);
-        if (runners.kind === "ok") lastGoodRunners = runners.entries;
-        const rows = new Map<string, { seat: string; available: boolean; lastListening?: number }>(waits.availability(dir).map(row => [row.seat, row]));
-        for (const runner of lastGoodRunners) rows.set(runner.seat, {
-          ...rows.get(runner.seat), seat: runner.seat, available: true,
-        });
-        return [...rows.values()];
-      },
-    },
+    // THE ROSTER ANSWERS FROM LISTENING ALONE (row 161, board row 180). A configured runner used
+    // to be folded in here as `available: true`, so a seat no session was holding read as present
+    // on the page -- the page then had no way to say the true thing, which is that nobody has
+    // answered here yet. `waits` is now the whole answer: listening, or the seat's absence word.
+    listeningPresence: waits,
     pauseRecordMove: async (dir) => {
       if (supervisor.usesDirectory(dir)) throw new Error("An agent is working in this record. Rename it after the reply arrives.");
       const binding = bindingForDir(dir);
@@ -1030,7 +989,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     recordIdOf: (dir) => metadataOf(dir).recordId,
     birthSaltOf: (dir) => metadataOf(dir).birthSalt,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
-    invitations: invitationDoor({ tools, keysRoot, syncRoot, custody, onLanded, configDir: opts.configDir ?? defaultConfigDir(env) }),
+    invitations: invitationDoor({ tools, keysRoot, syncRoot, onLanded, configDir: opts.configDir ?? defaultConfigDir(env) }),
     // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
     // door, verifies a `tv:1` post, and refuses an unauthorized or tampered one -- same
     // `keysRoot`, so a seat's key is one key wherever it writes. Unsigned records: untouched.
@@ -1098,10 +1057,22 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // `zettel archive` cannot disagree about what archiving is. The seat is this host's own,
     // read the same way every other server-side write reads it.
     archive: (record, archived, seat) => archiveRecord(record, archived, () => seat),
-    staff: (shelf) => {
-      const freshRunners = readRunnersChecked({ configDir: opts.configDir }, env);
-      if (freshRunners.kind === "unreadable") throw new Error(freshRunners.reason);
-
+    // THE STAFF READING, NARROWED TO WHAT THERE IS TO READ (board row 180).
+    //
+    // It keeps its path and keeps answering, because the `@` menu's seat list (`known-seats.ts`)
+    // and the margin's own poll (`margin.ts`) both read it -- and the `@` menu is the hiring door
+    // row 180 keeps, so an endpoint that stopped answering would leave the replacement door unable
+    // to name anyone. What it no longer reads is `runners.json`: there are no runners, so there is
+    // no `runners` key and no `hiring` key -- both went with the machinery that wrote and sighted
+    // them, and the browser's `snapshotOf` no longer asks for either.
+    //
+    // `records` is EMPTY, not absent: `staffRecords` (the grant listing the staff page drew) went
+    // with that page, and the margin's own poll still parses the key. An empty list is the honest
+    // reading of "this host publishes no per-record grant state here" -- see `margin.ts`.
+    //
+    // `introduced` is the live half now, and it is no longer filtered against the runner table:
+    // every seat this host has met through `zettel_introduce`, with the one line it gave.
+    staff: () => {
       let ledger = "";
       try { ledger = readFileSync(join(agentStateDir, "agent-runs.jsonl"), "utf8"); }
       catch (err) {
@@ -1117,40 +1088,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         return row;
       });
 
-      const accounts = discoverAccounts();
       return {
-        runners: freshRunners.entries.map((entry) => ({
-          ...(entry.command === undefined ? {} : { command: entry.command.name }),
-          seat: entry.seat, machine: entry.machine, hasResumeArgv: entry.resumeArgv !== undefined,
-          // The account it answers from, by label, only when it is not the default -- so an older
-          // page that never heard of accounts sees exactly the fields it did before.
-          ...(entry.env?.["CLAUDE_CONFIG_DIR"] === undefined ? {} : { account: accountLabelOf(entry, accounts) }),
-        })),
         running: supervisor.running(),
         runs,
-        records: staffRecords(shelf.docs),
-        // SEATS THIS HOST HAS MET BUT NOT HIRED (row 139): what the zoom composer's `@` menu offers
-        // as "grant and mention", each with the one line it gave `zettel_introduce`. The same
-        // list `zettel staff` prints; a hired seat is a runner above, not repeated here.
-        introduced: listIntroductions(keysRoot)
-          .filter((i) => !freshRunners.entries.some((e) => e.seat === i.seat))
-          .map((i) => ({ seat: i.seat, purpose: i.purpose })),
-        // WHO COULD BE HIRED, not merely who is. A page that can only see the configured staff
-        // has no way to tell "nobody works here" from "the tool is not installed", which are
-        // different problems with different fixes -- so the sighting travels with the roster.
-        //
-        // Recomputed per request rather than cached at start, so installing Claude Code shows up
-        // on the next poll instead of after a restart. The cost is one `access` per candidate
-        // directory per runner -- tens of syscalls on a route that already re-reads runners.json
-        // every time -- and staleness here would be a lie about the machine.
-        hiring: {
-          runners: detectRunners().map(({ kind, label, hireable, instead, found }) => ({
-            kind, label, hireable, ...(instead === undefined ? {} : { instead }),
-            installed: found.kind === "found",
-          })),
-          // The Claude accounts a hire may choose from, the default first (staff-hire.ts).
-          accounts,
-        },
+        records: [],
+        introduced: listIntroductions(keysRoot).map((i) => ({ seat: i.seat, purpose: i.purpose })),
       };
     },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name

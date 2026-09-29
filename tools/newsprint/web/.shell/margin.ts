@@ -259,10 +259,18 @@ interface MentionStaffSnapshot {
   readonly records: readonly unknown[];
 }
 
+/**
+ * `runners` IS OPTIONAL HERE, AND ABSENT IN PRACTICE (board row 180, 2026-09-28). The host publishes
+ * no runner table any more -- nothing in the app spawns an agent -- so requiring the key would make
+ * every poll of a current host fail its parse and leave this reading permanently null. Absent reads
+ * as "no runner-backed seat", which is exactly what it means. `records` stays required: the key is
+ * still sent (empty while nothing publishes per-record grant state), and its absence would mean the
+ * reading is not the one this parser knows.
+ */
 const parseMentionStaff = (body: unknown): MentionStaffSnapshot | null => {
-  if (body === null || typeof body !== "object" || !Array.isArray((body as { runners?: unknown }).runners)
-    || !Array.isArray((body as { records?: unknown }).records)) return null;
-  const runners = (body as { runners: unknown[] }).runners;
+  if (body === null || typeof body !== "object" || !Array.isArray((body as { records?: unknown }).records)) return null;
+  const runners = (body as { runners?: unknown }).runners ?? [];
+  if (!Array.isArray(runners)) return null;
   if (!runners.every((row) => row !== null && typeof row === "object"
     && typeof (row as { seat?: unknown }).seat === "string" && (row as { seat: string }).seat.length > 0)) return null;
   return {
