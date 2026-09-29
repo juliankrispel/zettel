@@ -10,6 +10,22 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.177.0 — 2026-09-29
+
+- Colophon no longer starts agents. Bring your own: it connects to Colophon through the MCP door
+  and waits on its seat, and a mention of that seat is delivered to it. `zettel serve` prints the
+  address to give it.
+- Introduce an agent from the `@` menu or from the discs at the top of a record. That names its
+  seat and grants it; there is no command to configure any more.
+- `zettel staff`, `zettel watch`, `zettel attend` and `zettel sessions` are gone. Each one says so
+  and points at the door that replaced it.
+- A `runners.json` left over from before is ignored. `zettel serve` names the file at startup so
+  you are not left waiting for an agent that will never answer.
+- The Staff page is gone. The people at the top of a record are where agents appear now.
+- Mentioning an agent from the margin no longer grants it. Grant from the `@` menu instead.
+- The briefing you write when introducing an agent becomes what that seat says it is for, and the
+  mention it answers. It is no longer also kept as a notebook the agent reads on connecting.
+
 ## 0.176.3 — 2026-09-27
 
 - Saving an edit does less work: a record's signature chain is now verified twice per landing

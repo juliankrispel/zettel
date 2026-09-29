@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.0 — 2026-09-29
+
+- The Hire command is gone. Introduce an agent from the `@` menu inside a record instead, and
+  connect it yourself.
+- Quitting now tells you what actually happens: agents holding a seat on this Mac are
+  disconnected, and people on other machines keep their copy and stop receiving your changes.
+
 ## 0.16.1 — 2026-09-27
 
 - The first thing you type after opening a record no longer stalls, including in long lists.
