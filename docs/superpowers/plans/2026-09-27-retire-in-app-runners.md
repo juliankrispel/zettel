@@ -707,7 +707,90 @@ So deleting the staff reader outright would leave the `@` menu — row 180's *re
 
 ---
 
-## Task 6: Retire the staff page; narrow the staff reader to introduced seats
+## Task 6: Retire the staff page; narrow the staff reader to introduced seats — ✅ DONE (`e08fa5ed`)
+
+**Landed 2026-09-29.** The page, `/.staff/`, `staff.css`, the zoom `#staff` level and its hash
+grammar, three e2e scenes and the `place`/`staff` find kinds are gone; the reader is narrowed.
+`/.well-known/zettel/staff` keeps its path, loses `runners` and `hiring`, and keeps `running`,
+`runs`, `records: []` and `introduced`. **The `@` menu was demonstrated, not asserted:**
+`shell-zoom-page.e2e.ts`'s *"mention picker stays compact…"* introduces eight seats through the
+real MCP door and the menu offers nine options (the eight plus Hire), green against a live server.
+`typecheck-all: clean`; both ratchet baselines byte-unchanged (`929aa288…`, `f01606ec…`). CLI suite
+**1,587 pass / 0 fail across 178 files** (`sync-tracer` excluded and NOT run). Newsprint e2e
+compared full-run against a baseline worktree at `7d861662`: **65 failing names → 64, none of them
+new**; the five that left are the retired scenes.
+
+### Step 1's two answers, by grep
+
+1. **`tools/butler/src/agent-supervisor.ts` IS reachable, and is NOT dead.** `serve-verb.ts:28`
+   imports `createAgentSupervisor` and `type AgentWake`, and Task 3 left the supervisor
+   constructed: `supervisedWork`, `pauseRecordMove`'s "an agent is working in this record" guard
+   and the staff reading's `running` all read through it (all three now answer "nothing"), and
+   `tools/butler/test/agent-supervisor.test.ts` still drives it directly. So it was NOT deleted
+   here. **If Julian rules it out, these go with it:** `postTimeout` and `AGENT_TIMEOUT_RECEIPT`
+   (`serve-verb.ts:605`/`:629`/`:139`, wired to `onTimeout` and unreachable since Task 3), the
+   whole notebook briefing paragraph it still carries (`:69-77`, `:119-158`, `:246-254`, unfilled
+   since Task 3) including `:139`'s *"Being available as staff does not change your role"*, the
+   `running` key of the staff reading, and `agent-runs.jsonl` — which is still the one thing that
+   can make that route answer 503. Row 180 never listed it; this is a decision, not a deletion.
+2. **Every reader of `runners` off the snapshot, and what each one does now:**
+   `staff-model.ts:71,73` (the validator) and `:129` (`staffRows`) — removed with `Runner`,
+   `StaffRow`, `hiring`, `HireableRunner`, `HireableAccount`, `mayActOn` and `recordRows`, none of
+   which had a caller outside the deleted page. `known-seats.ts:21` — removed; `introduced` is the
+   whole list. `hire.ts:41,43,62` — removed with the chooser. `staff.ts:176` — deleted with the
+   page. `margin.ts:263,265,282,291,367,389` — **the one the plan's file list misses**: the margin
+   has its own parser, not `snapshotOf`, and it REQUIRED `runners`, so dropping the key would have
+   made every poll of a current host fail its parse. `runners` is optional there now, defaulting to
+   empty, which is what the host already sends.
+
+### Nine errors in Task 6's own text
+
+1. **`known-seats.test.ts` already exists** (89 lines of `grantThenCatchUp` tests). Step 2 says
+   "create it if absent — the inventory found no test file for it".
+2. **Step 3's expectation is wrong about which test goes red.** It predicts only the second fails.
+   **Both did**, and the first is the more interesting one: `snapshotOf` requires `runners`, so a
+   reading without the key throws *"the staff reading has the wrong shape"* before any mapping
+   happens. That is the validator narrowing, and the plan does not mention it is needed.
+3. **Step 2's second snippet cannot prove what it claims.** `{ seat: "cc/old" }` alone is refused
+   by the runner shape check, so the test would have gone red on validation rather than on the
+   mapping. Written here with a fully valid runner row instead.
+4. **`margin.ts` is missing from the file list** (see Step 1's answer 2). Only `margin.test.ts` is
+   listed, and its tests pass either way — the parser is what breaks.
+5. **`tools/newsprint/web/.shell/margin/view.tsx:137` is missing, and it is a fourth false
+   string:** the margin's grant note offered to revoke *"from the staff page"*. Now *"revocable
+   later"* — the only revoke surface left is the zoom People panel, which a margin reader cannot
+   reach, so naming a place would be a second false direction.
+6. **`tools/zettel-cli/test/pack-install.test.ts:148` is missing** and went red: it asserts the
+   tarball ships *"all four static pages"*, and `.shell/staff.html` was the fourth. Now asserted as
+   the exact three by name rather than as a count.
+7. **`desktop-host.ts`'s `desktopHire` is missing.** It invoked `request_hire`, which Task 4
+   deleted from the Rust; its only caller was the staff page. Retired here with the two dangling
+   invokes the brief already named.
+8. **Step 5 removes the only `place` row but keeps the `place` kind.** With Staff gone that kind
+   has no producer and no second instance, so `FindKind` loses `place` as well as `staff`. The
+   claims those rows carried — every kind is findable, and a row belonging to no record is found by
+   name but never offered unasked — moved to `act`, which is the surviving kind with exactly those
+   properties, rather than being deleted.
+9. **`e2e/shell-mention-menu.e2e.ts` is listed as "modify, do not delete", but both its scenes were
+   already red at `7d861662`** — measured, by restoring the pre-Task-6 reader and running them.
+   The first asserts `staffReading.runners` equals two configured seats; the second cannot open a
+   mention menu at all. Scene 1 is rewritten around what survives (a human who has written is
+   offered, an agent-shaped seat is not, and a mention starts nothing) and passes against a live
+   server. **Scene 2's subject is gone rather than moved, and that is a finding for Julian:** the
+   margin computes "not yet granted on this document" from the reading's `records`, which Task 3
+   set to `[]` when `staffRecords` was deleted — so grant-at-send from the margin has been inert
+   since Task 3, and restoring it needs a supplier this slice deleted.
+
+**Two false strings left for Task 7, both in Rust:** `apps/desktop/src/updates.rs:140` (*"The app
+and its staff will restart after your edits are saved"*) and `src/main.rs:598` (*"Staff will stop
+answering until Colophon runs again"*). Neither is a rename: they assert a mechanism that no longer
+exists. Left here because Task 6's list stops at the web surface and touching Rust means `cargo
+test`.
+
+**One leftover named rather than removed:** `record-menu.ts`'s `render({ archived, hidden })` keeps
+its `hidden` option, now always passed `false` — the staff root was its only producer. Removing it
+is a `record-menu.ts` + test edit outside this task's list.
+
 
 **Files:**
 - Delete: `tools/newsprint/web/.shell/staff.html` (37), `staff.ts` (610), `staff.css` (92), `staff.test.ts` (645)
