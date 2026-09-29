@@ -492,10 +492,10 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
   color: var(--paper-raised);
 }
 
-/* A staff seat: the same hue as a ring instead of a fill. One hue; the difference is shape,
- * never a palette (spec §5). DERIVED, not measured -- no 22px staff disc exists on a board; the
+/* An agent seat: the same hue as a ring instead of a fill. One hue; the difference is shape,
+ * never a palette (spec §5). DERIVED, not measured -- no 22px agent disc exists on a board; the
  * 1.5px ring is taken from the 20px Level-2 speech discs (1UF-0, 1WL-0) at this bar's size. */
-.zoom-disc-staff {
+.zoom-disc-agent {
   border: 1.5px solid var(--identity);
   color: var(--identity);
 }
@@ -959,7 +959,7 @@ html[data-host="desktop"] body:not([data-nav="open"]) #zoom-topbar {
 /*
  * Scoped to `.zoom-turn`: the base `.zoom-disc` rule above (1JL-0/1JN-0, the top bar) is 22px --
  * this is the smaller, 20px, Level-2 speech disc (1UF-0/1WL-0), the same three dresses (person
- * fill / staff ring / you paper-soft) at a different size, so only the size is overridden here.
+ * fill / agent ring / you paper-soft) at a different size, so only the size is overridden here.
  */
 .zoom-turn > .zoom-disc {
   grid-column: 1;

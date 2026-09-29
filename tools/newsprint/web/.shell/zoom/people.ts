@@ -135,7 +135,7 @@ export const mountPeople = (opts: {
     const agent = person.seat.includes("/");
     const disc = make("span");
     paintSeatInitial(disc, person.seat);
-    disc.className = `zoom-disc zoom-disc-${person.seat === seat ? "you" : agent ? "staff" : "person"}`; disc.setAttribute("aria-hidden", "true");
+    disc.className = `zoom-disc zoom-disc-${person.seat === seat ? "you" : agent ? "agent" : "person"}`; disc.setAttribute("aria-hidden", "true");
     const identity = make("details");
     const summary = make("summary", `${person.seat}${person.seat === seat ? " · you" : ""}`);
     summary.title = person.seat;

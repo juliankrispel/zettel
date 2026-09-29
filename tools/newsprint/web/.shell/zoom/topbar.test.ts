@@ -39,7 +39,7 @@ test("a waiting agent uses the same disc and says listening; a work claim says a
   const { host, bar } = setup();
   const seat = { agent: "cc/test", since: 1, status: "listening" as const };
   bar.render(model({ present: [seat] }));
-  expect(host.querySelectorAll(".zoom-disc-staff")).toHaveLength(1);
+  expect(host.querySelectorAll(".zoom-disc-agent")).toHaveLength(1);
   expect(host.querySelector(".zoom-presence-status")?.textContent).toBe("listening");
   expect(host.querySelector(".zoom-disc")?.getAttribute("aria-label")).toBe("cc/test · listening");
   bar.render(model({ present: [{ ...seat, workingThread: "julian,1" }] }));
@@ -233,13 +233,23 @@ test("a cross-record fact alone never raises a control that leads nowhere", () =
 });
 
 // One hue; the difference is shape, never a palette (spec §5). The three dresses are decided by
-// seat SHAPE -- a namespaced seat is staff -- and by who you are.
-test("a person, a staff seat and you get three different discs", () => {
+// seat SHAPE -- a namespaced seat is an agent -- and by who you are.
+test("a person, an agent seat and you get three different discs", () => {
   expect(discKindFor("nik", "julian")).toBe("person");
-  expect(discKindFor("advisor/claude", "julian")).toBe("staff");
+  expect(discKindFor("advisor/claude", "julian")).toBe("agent");
   expect(discKindFor("julian", "julian")).toBe("you");
   // You are still you even when your seat is namespaced.
   expect(discKindFor("cc/zoom", "cc/zoom")).toBe("you");
+});
+
+// Row 158 ruled the UI word is AGENTS, not staff, and row 180 renamed the class with it. The
+// retired name is asserted absent as well as the new one present, because a stray `.zoom-disc-staff`
+// would simply go unstyled -- there is no rule left to make it visible.
+test("an agent seat's disc is classed agent, not staff", () => {
+  const { host, bar } = setup();
+  bar.render(model({ present: [{ agent: "cc/brought", since: 1 }] }));
+  expect(host.querySelectorAll(".zoom-disc-agent")).toHaveLength(1);
+  expect(host.querySelector(".zoom-disc-staff")).toBeNull();
 });
 
 test("discs carry the seat as their second level, not as their label", () => {
@@ -254,7 +264,7 @@ test("discs carry the seat as their second level, not as their label", () => {
   const discs = [...host.querySelectorAll<HTMLElement>(".zoom-disc")];
   expect(discs.map((d) => d.textContent)).toEqual(["N", "C", "J"]);
   expect(discs.map((d) => d.className.replace("zoom-disc ", ""))).toEqual([
-    "zoom-disc-person", "zoom-disc-staff", "zoom-disc-you",
+    "zoom-disc-person", "zoom-disc-agent", "zoom-disc-you",
   ]);
   // The initial alone names nobody; the seat is the disc's second level.
   expect(discs.map((d) => d.title)).toEqual(["nik", "advisor/claude", "julian"]);

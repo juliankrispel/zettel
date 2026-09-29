@@ -137,7 +137,7 @@ async fn run(app: &tauri::AppHandle, manual: bool) -> Result<(), String> {
         }
         return Ok(());
     };
-    if !dialog(app, format!("Colophon {} is available.\n\n{}\n\nThe app and its staff will restart after your edits are saved.", update.version, update.body.as_deref().unwrap_or("")), Some("Download Update")).await { return Ok(()); }
+    if !dialog(app, format!("Colophon {} is available.\n\n{}\n\nColophon will restart to install it after your edits are saved.", update.version, update.body.as_deref().unwrap_or("")), Some("Download Update")).await { return Ok(()); }
     // Download and verify while the host remains alive. Installation must never see unchecked bytes.
     update.timeout = Some(Duration::from_secs(600));
     status(app, "Downloading Update…", false);

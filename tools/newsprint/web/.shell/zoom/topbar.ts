@@ -41,9 +41,9 @@ export interface TopBarModel {
 export const owedSentence = (count: number): string =>
   `${count} waiting on you · Open the first waiting conversation`;
 
-/** Person, staff or you — the three dresses, one hue (spec §5). */
-export const discKindFor = (seat: string, self: string): "you" | "staff" | "person" =>
-  seat === self ? "you" : agentShaped(seat) ? "staff" : "person";
+/** Person, agent or you — the three dresses, one hue (spec §5). */
+export const discKindFor = (seat: string, self: string): "you" | "agent" | "person" =>
+  seat === self ? "you" : agentShaped(seat) ? "agent" : "person";
 
 export interface TopBar {
   render(model: TopBarModel): void;
