@@ -20,10 +20,11 @@ const suggestionsPath = resolve(dir, "suggestions.css");
 const suggestionsCss = existsSync(suggestionsPath) ? readFileSync(suggestionsPath, "utf8") : "";
 const zoomPath = resolve(dir, "zoom.css");
 const zoomCss = existsSync(zoomPath) ? readFileSync(zoomPath, "utf8") : "";
-const staffPath = resolve(dir, "staff.css");
-const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
-const staffHtml = readFileSync(resolve(dir, "staff.html"), "utf8");
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${suggestionsCss}\n${staffCss}\n${zoomCss}`;
+// `staff.css` AND `staff.html` WERE READ HERE UNTIL 2026-09-28 (board row 180). The staff page is
+// retired with the in-app runner it managed, so there is no stylesheet of its own to hold to the
+// contract and no page of its own to resolve the dark tokens against. Both properties are still
+// gated -- by `zoom.css` below, which every remaining surface is dressed from.
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${suggestionsCss}\n${zoomCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const styledHtml = (): string => html
   .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
@@ -603,7 +604,7 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(marginCss, "margin.css must be a separate shipped stylesheet").not.toBe("");
   expect(changesCss, "changes.css must be a separate shipped stylesheet").not.toBe("");
   expect(suggestionsCss, "suggestions.css must be a separate shipped stylesheet").not.toBe("");
-  expect(staffCss, "staff.css must be a separate shipped stylesheet").not.toBe("");
+  expect(zoomCss, "zoom.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius", ruledCss.replace(marginCss, "").replace(suggestionsCss, "")).every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("border-radius", suggestionsCss).every((value) => ["0", "2px", "3px"].includes(value))).toBe(true);
@@ -613,24 +614,6 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
-});
-
-test("staff resolves the shared dark paper and ink tokens", async () => {
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    await page.setContent(staffHtml
-      .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
-      .replace(/<link rel="stylesheet" href="\.\/staff\.css">/, `<style>${staffCss}</style>`)
-      .replace(/<script type="module"[^>]*><\/script>/, ""));
-    await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark"; });
-    expect(await page.locator("body").evaluate((body) => {
-      const style = getComputedStyle(body);
-      return { background: style.backgroundColor, color: style.color };
-    })).toEqual({ background: "rgb(24, 22, 19)", color: "rgb(238, 232, 220)" });
-  } finally {
-    await browser.close();
-  }
 });
 
 test("suggestions.css keeps identity, alternate readings and vanished decisions inside the ruled meanings", async () => {

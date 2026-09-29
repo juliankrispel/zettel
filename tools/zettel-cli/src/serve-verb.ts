@@ -1050,11 +1050,13 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // It keeps its path and keeps answering, because the `@` menu's seat list (`known-seats.ts`)
     // and the margin's own poll (`margin.ts`) both read it -- and the `@` menu is the hiring door
     // row 180 keeps, so an endpoint that stopped answering would leave the replacement door unable
-    // to name anyone. What it no longer reads is `runners.json`: there are no runners, so
-    // `runners` is empty and `hiring` is gone with the machinery that sighted a hireable one.
-    // `records` is empty because the staff page it fed is being retired; `runners` and `records`
-    // stay PRESENT as empty arrays only because the browser's `snapshotOf` requires both keys and
-    // narrowing that validator belongs with the page's own retirement, not here.
+    // to name anyone. What it no longer reads is `runners.json`: there are no runners, so there is
+    // no `runners` key and no `hiring` key -- both went with the machinery that wrote and sighted
+    // them, and the browser's `snapshotOf` no longer asks for either.
+    //
+    // `records` is EMPTY, not absent: `staffRecords` (the grant listing the staff page drew) went
+    // with that page, and the margin's own poll still parses the key. An empty list is the honest
+    // reading of "this host publishes no per-record grant state here" -- see `margin.ts`.
     //
     // `introduced` is the live half now, and it is no longer filtered against the runner table:
     // every seat this host has met through `zettel_introduce`, with the one line it gave.
@@ -1075,7 +1077,6 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       });
 
       return {
-        runners: [],
         running: supervisor.running(),
         runs,
         records: [],

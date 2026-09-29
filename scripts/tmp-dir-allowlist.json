@@ -13,7 +13,6 @@
   "tools/butler/test/shelf-cache.test.ts",
   "tools/butler/test/shelf-copies.test.ts",
   "tools/butler/test/shelf-state-route.test.ts",
-  "tools/butler/test/staff-route.test.ts",
   "tools/butler/test/stop-route.test.ts",
   "tools/butler/test/txn-door.test.ts",
   "tools/butler/test/views.test.ts",

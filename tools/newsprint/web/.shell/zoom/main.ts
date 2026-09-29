@@ -22,14 +22,13 @@ import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
 import { mountPassagePage } from "./passage-page.ts";
 import { withZoomPage } from "./mount.ts";
-import { createLevelRouter, hashFor, levelFromHash, type Level } from "./levels.ts";
+import { createLevelRouter, type Level } from "./levels.ts";
 import { mountPassageTravel } from "./travel.ts";
 import { mountShelfIndex } from "./shelf-index.ts";
 import { focusEmptyHeadline } from "./new-record.ts";
 import { mountPageLine, notSavedLine, readOnlyLine } from "./line.ts";
 import { lostDeleteLine } from "./lost-delete-line.ts";
 import { mountRecordTravel } from "./records.ts";
-import { mountStaffView } from "../staff.ts";
 import { mountPeople } from "./people.ts";
 
 // READ BEFORE ANY THREAD IS READ. `readThreads` decodes comment-thread islands through a type
@@ -48,7 +47,6 @@ const editorHost = document.getElementById("editor")!;
 const pageHost = document.getElementById("zoom-page")!;
 // The page's one line (row 145): where every refusal is said in words. See zoom/line.ts.
 const line = mountPageLine(document.getElementById("zoom-line")!);
-const staffHost = document.getElementById("zoom-staff")!;
 let people: ReturnType<typeof mountPeople> | null = null;
 let currentRecord: string | null = null;
 const hidePeople = () => { people?.destroy(); people = null; };
@@ -63,12 +61,6 @@ const openPeople = (selected?: string) => {
     },
   });
   if (selected) people.show(selected); else people.toggle();
-};
-let staff: ReturnType<typeof mountStaffView> | null = null;
-const hideStaff = () => {
-  staff?.destroy();
-  staff = null;
-  staffHost.hidden = true;
 };
 
 const seat = new URL(location.href).searchParams.get("as")?.trim() ?? "";
@@ -275,10 +267,6 @@ const page = withZoomPage(createEditorMount, {
    */
   openTrail: (index) => {
     const level = router.current();
-    if (level.kind === "staff" && index === 0) {
-      router.go({ kind: "staff" });
-      return;
-    }
     const target = conversation.composerTarget();
     if (level.kind === "turn" && index === 0 && target !== null) {
       router.go({ kind: "conversation", handle: target.thread });
@@ -400,33 +388,12 @@ const paint = (level: Level): void => {
   footHost.hidden = !atDocument;
 
   if (level.kind === "people") {
-    hideStaff(); hideLevels(); page.setTrail([]);
+    hideLevels(); page.setTrail([]);
     // Old #people links still open People over the document; new visits never change levels.
     if (people === null) openPeople();
     return;
   }
   hidePeople();
-
-  if (level.kind === "staff") {
-    hideLevels();
-    staffHost.hidden = false;
-    if (staff === null) {
-      staff = mountStaffView({
-        list: document.getElementById("staff-list")!,
-        refusal: document.getElementById("staff-refusal")!,
-        viewer: seat,
-        selectedSeat: () => {
-          const current = levelFromHash(location.hash);
-          return current.kind === "staff" ? current.seat ?? "" : "";
-        },
-        hrefForSeat: seat => hashFor({ kind: "staff", seat }),
-        setTrail: trail => page.setTrail(trail, "staff"),
-        availability: () => availability,
-      });
-    } else staff.render();
-    return;
-  }
-  hideStaff();
 
   const existing = document.getElementById("zoom-pending");
 
@@ -603,7 +570,7 @@ void bootShell(page.mount, {
   // `activeAnchor` doc for the full reasoning; the classic page keeps the default (`true`).
   activeAnchor: false,
   onPresence: rows => { present = rows; page.setPresence(rows); conversation.refresh(); people?.refresh(); },
-  onAvailability: rows => { availability = rows; conversation.refresh(); staff?.render(); people?.refresh(); },
+  onAvailability: rows => { availability = rows; conversation.refresh(); people?.refresh(); },
   onGranted: page.setGranted,
   // REFUSALS ARE SAID IN THE PAGE (2026-09-14). Read-only up front when this seat holds no grant;
   // a refused write in the door's own words with the unsaved count. Both through the one line.
@@ -626,7 +593,6 @@ void bootShell(page.mount, {
     line.clear("read-only");
     line.clear("not-saved");
     line.clear("lost-delete");
-    hideStaff();
     router.destroy();
     travel.destroy();
     client = null;
@@ -671,7 +637,6 @@ void bootShell(page.mount, {
 
 window.addEventListener("pagehide", () => {
   hidePeople();
-  hideStaff();
   document.removeEventListener("keydown", onEscape);
   recordTravel.destroy();
   router.destroy();

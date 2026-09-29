@@ -383,23 +383,16 @@ test("an arrived segment stops saying it is entering, but only after render has 
   expect(added.hasAttribute("data-entering")).toBe(false);
 });
 
-test("Staff names its own root and returns to the record crumb without confusing a passage named Staff", () => {
-  const { host, bar, steps, backs } = setup();
+// WAS "Staff names its own root and returns to the record crumb without confusing a passage named
+// Staff". `root: "staff"` was the bar's one non-record root and it retired with the staff page
+// (board row 180). What that test also pinned, and what is kept here, is that a PASSAGE called
+// "Staff" is just a passage: the record segment stays a door and its separator stays visible.
+test("a passage named Staff is a passage: the record crumb stays a door beside it", () => {
+  const { host, bar, backs } = setup();
   const record = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
-  bar.render(model({ root: "staff", trail: ["Staff"] }));
-  expect(record.hidden).toBe(true);
-  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Staff");
-  expect(host.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden).toBe(true);
-
-  bar.render(model({ root: "staff", trail: ["Staff", "Archivist"] }));
-  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Archivist");
-  const staff = host.querySelector<HTMLButtonElement>(".zoom-crumb-step")!;
-  expect(staff.textContent).toBe("Staff");
-  staff.click();
-  expect(steps).toEqual([0]);
-
   bar.render(model({ trail: ["Staff"] }));
   expect(record.hidden).toBe(false);
+  expect(host.querySelector(".zoom-crumb-here")?.textContent).toBe("Staff");
   expect(host.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden).toBe(false);
   record.click();
   expect(backs).toHaveLength(1);
@@ -422,7 +415,7 @@ test("the avatar group is one keyboard-accessible People door that survives repa
   expect(trigger.querySelectorAll(".zoom-disc")).toHaveLength(2);
 });
 
-test("archived state stays beside the record across levels, and clears on restore or Staff", () => {
+test("archived state stays beside the record across levels, and clears on restore", () => {
   const { host, bar } = setup();
   for (const trail of [[], ["A passage"], ["A passage", "A reply"]]) {
     bar.render(model({ archived: true, trail }));
@@ -430,8 +423,6 @@ test("archived state stays beside the record across levels, and clears on restor
     expect(label.hidden).toBe(false);
     expect(label.textContent).toBe("Archived");
   }
-  bar.render(model({ archived: true, root: "staff" }));
-  expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
   bar.render(model());
   expect(host.querySelector<HTMLElement>(".zoom-record-archived")!.hidden).toBe(true);
 });

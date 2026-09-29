@@ -745,9 +745,11 @@ test("dispatch: a synced mention is reported on the sync arm while outbound sync
 // the seats this host has been INTRODUCED to -- never a configured runner, even with a
 // `runners.json` sitting right there naming one.
 //
-// `runners` and `records` are asserted EMPTY rather than absent on purpose: `staff-model.ts`'s
-// `snapshotOf` throws "the staff reading has the wrong shape" unless both keys are arrays, and
-// narrowing that validator belongs with the retirement of the page it validates for.
+// `runners` IS ASSERTED ABSENT, not empty (board row 180's UI half, 2026-09-28). It was sent as an
+// empty array while `staff-model.ts`'s `snapshotOf` still required the key; that validator was
+// narrowed with the page it validated for, so there is no longer a runner table to publish at all.
+// `records` IS STILL SENT, empty: the margin's own poll parses that key, and the grant listing that
+// used to fill it went with the staff page.
 test("staff: the reading offers introduced seats, never a configured runner", { timeout: 30_000 }, async () => {
   const { host, stateDir, keysRoot } = await bootDispatchHost("staff-snapshot-", [runnerRow("cc/hired")]);
   try {
@@ -755,7 +757,7 @@ test("staff: the reading offers introduced seats, never a configured runner", { 
     const active = await fetch(`${host.origin}/.well-known/zettel/staff`);
     assert.equal(active.status, 200);
     const snapshot = await active.json() as Record<string, unknown>;
-    assert.deepEqual(snapshot.runners, [], "a configured runner is not staff any more");
+    assert.equal("runners" in snapshot, false, "there is no runner table to publish any more");
     assert.deepEqual(snapshot.records, []);
     assert.deepEqual(snapshot.running, []);
     assert.deepEqual(snapshot.runs, []);

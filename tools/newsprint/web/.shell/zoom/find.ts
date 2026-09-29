@@ -35,7 +35,7 @@ export interface QuickFindOptions {
   readonly win: Window;
 }
 
-const KIND_LABEL = { record: "record", passage: "passage", conversation: "conversation", staff: "staff", place: "page", act: "action" } as const;
+const KIND_LABEL = { record: "record", passage: "passage", conversation: "conversation", act: "action" } as const;
 
 export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   const { host, win } = opts;
@@ -52,7 +52,7 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   const field = el("input", "zoom-find-input");
   field.type = "text";
   field.placeholder = "Search Colophon…";
-  field.setAttribute("aria-label", "Find a record, a passage, a conversation or a member of staff");
+  field.setAttribute("aria-label", "Find a record, a passage or a conversation");
   field.autocomplete = "off";
   const count = el("span", "zoom-find-count");
   fieldRow.append(field, count);
@@ -74,7 +74,7 @@ export const mountQuickFind = (opts: QuickFindOptions): QuickFind => {
   const archiveStatus = el("span", "zoom-find-hint");
   archiveLabel.append(archiveStatus);
   const scope = el("p", "zoom-find-scope");
-  scope.textContent = "Records, passages, conversations and staff";
+  scope.textContent = "Records, passages and conversations";
   sheet.append(fieldRow, scope, archiveLabel, list, foot);
   host.append(sheet);
   host.hidden = true;

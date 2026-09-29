@@ -6,7 +6,7 @@ import { mountQuickFind } from "./find.ts";
 import type { FindCandidate } from "./find-rank.ts";
 
 const candidates: readonly FindCandidate[] = [
-  { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false },
+  { kind: "act", key: "new-record", text: "New record", where: "make one and open it", here: false },
   { kind: "record", key: "insulin", text: "Insulin", where: "on this host", here: false, order: 0 },
   { kind: "record", key: "glycogen", text: "Glycogen notes", where: "on this host", here: false, order: 1 },
   { kind: "passage", key: "b1", text: "It has a short half-life of 4–6 minutes", where: "Insulin", record: "insulin", here: true, order: 0 },
@@ -143,19 +143,23 @@ test("candidates are read again on every keystroke, never cached at open", () =>
   find.destroy();
 });
 
-test("Staff is a destination in the finder, and its row says it is a page", () => {
+// WAS "Staff is a destination in the finder, and its row says it is a page". The one `place` row was
+// the staff page, retired with the in-app runner (board row 180); the claim it carried -- a row that
+// belongs to no record is still reachable by name, and its line says what kind of thing it is -- now
+// rides on the verb, which is the only such row left.
+test("New record is reachable in the finder, and its row says it is an action", () => {
   const went: string[] = [];
   const find = mount((key) => went.push(key));
   find.open();
   const field = host.querySelector<HTMLInputElement>(".zoom-find-input")!;
-  field.value = "staff";
+  field.value = "new rec";
   field.dispatchEvent(new Event("input", { bubbles: true }));
-  const row = host.querySelector<HTMLElement>(".zoom-find-row[data-kind='place']")!;
+  const row = host.querySelector<HTMLElement>(".zoom-find-row[data-kind='act']")!;
   expect(row).not.toBeNull();
-  expect(row.querySelector(".zoom-find-words")?.textContent).toBe("Staff");
-  expect(row.querySelector(".zoom-find-kind")?.textContent).toBe("page");
+  expect(row.querySelector(".zoom-find-words")?.textContent).toBe("New record");
+  expect(row.querySelector(".zoom-find-kind")?.textContent).toBe("action");
   key({ key: "Enter" });
-  expect(went).toEqual(["staff"]);
+  expect(went).toEqual(["new-record"]);
   find.destroy();
 });
 

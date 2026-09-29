@@ -12,11 +12,10 @@
 // server-side row, not a silent partial result. The count line says "in N records" precisely so
 // the reach is legible rather than assumed.
 
-import { readThreads, seatsInDoc } from "@zettel/marginalia";
+import { readThreads } from "@zettel/marginalia";
 import type { Doc } from "@zettel/model";
 import type { FindCandidate } from "./find-rank.ts";
 import type { DocumentRow } from "./documents-view.ts";
-import { discKindFor } from "./topbar.ts";
 
 /** A block worth offering: prose with words in it, addressed by the handle the router uses. */
 const PASSAGE_SELECTOR = "p[data-z], h1[data-z], h2[data-z], h3[data-z], li[data-z], blockquote[data-z]";
@@ -34,18 +33,16 @@ export interface FindSources {
   readonly archived?: ReadonlySet<string>;
   readonly doc: Doc | null;
   readonly editor: HTMLElement | null;
-  readonly self: string;
 }
 
 export const findCandidates = (sources: FindSources): readonly FindCandidate[] => {
-  const { record, title, doc, editor, self } = sources;
+  const { record, title, doc, editor } = sources;
   const where = title ?? record ?? "";
-  // THE ROOMS OF THIS APP, offered by name. Staff is the only one today, and it is here rather
-  // than only in the sidebar's foot because a finder that can reach every passage of a record but
-  // not the page listing the people who write in them is answering the smaller question.
+  // A `place` ROW ("Staff", the one room this app had) STOOD HERE UNTIL 2026-09-28: board row 180
+  // retired that page with the in-app runner it managed. Who is in a record is the People level;
+  // who this host has met is the `@` menu's own list. So what is left is the verb.
   const away = sources.archived ?? new Set<string>();
   const out: FindCandidate[] = [
-    { kind: "place", key: "staff", text: "Staff", where: "who works here", here: false },
     { kind: "act", key: "new-record", text: "New record", where: "make one and open it", here: false },
   ];
   out.push(...sources.documents.map((row, order) => ({
@@ -88,11 +85,9 @@ export const findCandidates = (sources: FindSources): readonly FindCandidate[] =
         order: order++,
       });
     }
-    let seatOrder = 0;
-    for (const seat of seatsInDoc(doc)) {
-      if (discKindFor(seat, self) !== "staff") continue;
-      out.push({ kind: "staff", key: seat, text: seat, where: `has written in ${where}`, record: record ?? "", here: true, order: seatOrder++ });
-    }
+    // A `staff` ROW PER AGENT SEAT IN THE RECORD STOOD HERE, and `Enter` on one opened the staff
+    // page focused on that seat. That page is retired (board row 180) and there is nowhere for such
+    // a row to go: an agent is met in the `@` menu and read about on the People level.
   }
   return out;
 };

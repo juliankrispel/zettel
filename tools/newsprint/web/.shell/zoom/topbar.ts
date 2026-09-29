@@ -33,7 +33,6 @@ export interface TopBarModel {
    * [passage] at Level 2; [passage, turn] at Level 3. Only parent segments are buttons.
    */
   readonly trail: readonly string[];
-  readonly root?: "record" | "staff";
   /** Whether the open record has been put away — the record menu offers the other state. */
   readonly archived?: boolean;
 }
@@ -66,8 +65,8 @@ export interface TopBarOptions {
   /**
    * Put the open record away, or take it back.
    *
-   * OPTIONAL, because the staff page and the tests that predate the menu have no record to act
-   * on, and a menu offering to archive nothing is worse than no menu.
+   * OPTIONAL, because the tests that predate the menu have no record to act on, and a menu
+   * offering to archive nothing is worse than no menu.
    */
   readonly setArchived?: (archived: boolean) => void;
   /** Ask the desktop app to rename this record's folder; `null` in a browser. */
@@ -169,7 +168,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
     void Promise.allSettled(running.map((a) => a.finished)).then(() => wrap.remove());
   };
 
-  const rebuildTail = (title: string, trail: readonly string[], atStaff: boolean): void => {
+  const rebuildTail = (title: string, trail: readonly string[]): void => {
     titleHere.textContent = title;
     // Below the document, only the final trail segment is current. Remove this hidden
     // title's class and aria-current too, so selectors cannot mistake it for that segment.
@@ -196,7 +195,6 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
           was.node.replaceWith(node);
           was.node = node;
         }
-        was.wrap.querySelector<HTMLElement>(".zoom-crumb-sep")!.hidden = atStaff && index === 0;
         next.push(was);
         continue;
       }
@@ -204,7 +202,6 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       const wrap = el("span", "zoom-crumb-seg");
       const node = nodeFor(label, index, last);
       const sep = separator();
-      sep.hidden = atStaff && index === 0;
       wrap.append(sep, node);
       // THE FIRST RENDER NEVER ANIMATES. A page opened straight onto `#t/...` has a three-segment
       // crumb from the start, and fanning all three in would be a cascade announcing a journey
@@ -273,21 +270,22 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   return {
     render: (model) => {
       degraded.hidden = !model.degraded;
-      archivedLabel.hidden = model.archived !== true || model.root === "staff";
+      archivedLabel.hidden = model.archived !== true;
 
       // The record segment is a door exactly when there is something below it, which is what
       // `trail` being non-empty means. A hidden button is neither focusable nor clickable, so
       // "not a real activatable control at Level 0" needs no second element shape.
-      record.hidden = model.root === "staff" || model.trail.length === 0;
+      record.hidden = model.trail.length === 0;
       // The seat-title pattern (`disc.title = author` a few lines below) doesn't apply here --
       // this segment's own text IS the full record name already; a long PASSAGE is what needs
       // truncating, and `.zoom-crumb-here`'s CSS (zoom.css) does that with an ellipsis rather
       // than this file cutting the string, so the right-side discs never get pushed off.
       record.textContent = model.title;
-      // AWAY FROM A RECORD THERE IS NOTHING TO PUT AWAY. The staff page is the top bar's other
-      // root, and it is not a record.
-      menu?.render({ archived: model.archived === true, hidden: model.root === "staff" });
-      rebuildTail(model.title, model.trail, model.root === "staff");
+      // ALWAYS A RECORD NOW. The staff page was the top bar's other root, and it was the only
+      // thing this bar ever sat above that was not a record; it retired with the in-app runner
+      // (board row 180), so there is no rootless state left to hide the record controls for.
+      menu?.render({ archived: model.archived === true, hidden: false });
+      rebuildTail(model.title, model.trail);
 
       // TWO KINDS OF STATE, ONE CONTROL, AND AN OBLIGATION OUTRANKS NEWS. `owed` is someone
       // blocked on you; `unread` is someone answering you. The shelf already ranks them that way
@@ -306,7 +304,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
       // shelf that might be showing five changed records -- and a disabled button making it. When
       // there is no state, there is no dot: spec §2/§3, one state dot whose sentence is never
       // printed.
-      dot.hidden = model.root === "staff" || (!waiting && !updates);
+      dot.hidden = !waiting && !updates;
       // A VISIBLE DOT ALWAYS HAS SOMEWHERE TO GO -- which is the same condition as being visible,
       // so the two states are one expression. Disabled as well as hidden, because `hidden` stops a
       // reader reaching it but not a script, and a control with nowhere to go must do nothing by
@@ -345,7 +343,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
         }
         return disc;
       }));
-      discs.hidden = opts.people === undefined || model.root === "staff";
+      discs.hidden = opts.people === undefined;
       if (discs.childElementCount === 0) discs.textContent = "People";
     },
     destroy: () => {

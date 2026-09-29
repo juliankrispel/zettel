@@ -107,7 +107,11 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   expect(owedMeta?.textContent).toBe("2 waiting on you");
   expect(getComputedStyle(owedMeta!).justifySelf).toBe("end");
   expect(getComputedStyle(dialog).width).toBe("480px");
-  expect(dialog.querySelector<HTMLAnchorElement>('.shelf-more a')?.getAttribute("href")).toBe("./staff.html?as=cc%2Fshelf");
+  // THE ONE LINK ON THE SHELF'S MORE MENU WAS "Staff", and it went with that page (board row 180).
+  // What is left there are views of the shelf itself, which is the whole of what this menu now is.
+  expect(dialog.querySelector('.shelf-more a')).toBeNull();
+  expect([...dialog.querySelectorAll<HTMLElement>('.shelf-more [data-shelf-view]')].map((node) => node.dataset["shelfView"]))
+    .toEqual(["arrangement", "activity", "folder"]);
 
   const find = dialog.querySelector<HTMLInputElement>("#shelf-find")!;
   find.value = "waiting work";

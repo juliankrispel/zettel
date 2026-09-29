@@ -112,27 +112,10 @@ export const desktopTrash = (win: Window): (() => void) | null => {
   if (typeof bridge?.core?.invoke !== "function") return null;
   return () => showTrashDialog(win, confirmed => bridge.core!.invoke!("request_trash", { confirmed }));
 };
-/**
- * The native hire door, or null in a browser.
- *
- * NULL RATHER THAN A NO-OP, for the same reason `desktopRename` answers null: a browser has no
- * trusted door, and a control that looks live and does nothing is worse than one that says why it
- * cannot act. The staff page draws the act disabled and points to the app.
- *
- * WHAT CROSSES THE BRIDGE: the name and the runner — the ASKING, never the act. That is row 147's
- * ruling applied to hiring: "the sheet is required only for the MOVE, never for the ASKING", after
- * the owner asked for controls "entirely in app" that "don't feel disjointed". It does not weaken
- * row 130's law, which is about EXECUTING a command line against a person's files: the command
- * line a hired staff runs is composed by the CLI from a fixed template and is never passed in
- * from here. Naming a colleague is not naming an executable.
+/*
+ * `desktopHire` STOOD HERE UNTIL 2026-09-28 (board row 180). It asked the native shell for
+ * `request_hire`, which wrote a runner entry so that a mention could spawn a process under it. The
+ * runner is retired and the Tauri command went with it (`apps/desktop/src/main.rs`), so the bridge
+ * call could only ever have answered "unknown command". Bringing an agent is now the `@` menu's own
+ * door: it names a seat and hands the person instructions for a session of their own.
  */
-export const desktopHire = (win: Window): ((name: string, runner: string, command?: string, seat?: string) => void) | null => {
-  if (win.document.documentElement.dataset["host"] !== "desktop") return null;
-  const bridge = (win as { __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => unknown } } }).__TAURI__;
-  const invoke = bridge?.core?.invoke;
-  if (typeof invoke !== "function") return null;
-  // The CLI validates the supplied command name before creating the runner.
-  return (name: string, runner: string, command?: string, seat?: string) => {
-    void invoke.call(bridge!.core, "request_hire", { name, runner, ...(command === undefined ? {} : { command }), ...(seat === undefined ? {} : { seat }) });
-  };
-};

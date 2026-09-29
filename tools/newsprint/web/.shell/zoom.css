@@ -2997,8 +2997,6 @@ body:has(#zoom-line:not([hidden])) .zoom-review-navigation { visibility: hidden;
 }
 .zoom-hire::backdrop, .zoom-trash::backdrop, .zoom-rename::backdrop { background: rgb(26 23 18 / 20%); }
 .zoom-hire h2, .zoom-trash h2, .zoom-rename h2 { margin: 0 0 20px; font: 600 19px/26px var(--font-talk); }
-.zoom-hire fieldset { border: 0; padding: 0; margin: 0; }
-.zoom-hire legend { color: var(--ink-soft); margin-bottom: 8px; }
 .zoom-hire label { display: block; padding: 9px 0; cursor: pointer; }
 .zoom-hire p, .zoom-trash p, .zoom-rename p { color: var(--ink-soft); }
 .zoom-hire summary { cursor: pointer; }

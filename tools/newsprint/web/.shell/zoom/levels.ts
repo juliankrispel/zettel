@@ -15,10 +15,17 @@ export interface ConversationLevel { readonly kind: "conversation"; readonly han
 /** One turn and its replies. */
 export interface TurnLevel { readonly kind: "turn"; readonly handle: string }
 
-/** The host's staff, optionally focused on one seat. */
-export interface StaffLevel { readonly kind: "staff"; readonly seat?: string }
+/*
+ * `StaffLevel` STOOD HERE UNTIL 2026-09-28 (board row 180), addressed as `#staff` and
+ * `#staff/<seat>`. It showed the host's configured runners and let a person hire one; both the page
+ * and the runner are retired, and an agent now answers by being brought rather than by being
+ * configured. Who is in a record is the People level (`#people`); who this host has met is the `@`
+ * menu's own list, read from `/.well-known/zettel/staff`. An old `#staff` link is not an error --
+ * `levelFromHash` does not recognise the prefix, so it reads as the document, which is what this
+ * reader does with every address from a level that no longer exists.
+ */
 
-export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel | StaffLevel | { readonly kind: "people" };
+export type Level = DocumentLevel | PassageLevel | ConversationLevel | TurnLevel | { readonly kind: "people" };
 
 /*
  * `depthOf` USED TO STAND HERE, and it is gone rather than kept. It existed for exactly one
@@ -39,7 +46,6 @@ export const hashFor = (level: Level): string => {
   try {
     return level.kind === "document" ? "#"
       : level.kind === "people" ? "#people"
-      : level.kind === "staff" ? (level.seat === undefined ? "#staff" : `#staff/${encodeURIComponent(level.seat)}`)
         : `#${PREFIX[level.kind]}/${encodeURIComponent(level.handle)}`;
   } catch { return "#"; }
 };
@@ -51,7 +57,6 @@ export const hashFor = (level: Level): string => {
  */
 export const levelFromHash = (hash: string): Level => {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
-  if (raw === "staff") return { kind: "staff" };
   if (raw === "people") return { kind: "people" };
   const slash = raw.indexOf("/");
   if (slash === -1) return { kind: "document" };
@@ -60,7 +65,6 @@ export const levelFromHash = (hash: string): Level => {
   catch { return { kind: "document" }; }
   if (handle === "") return { kind: "document" };
   switch (raw.slice(0, slash)) {
-    case "staff": return { kind: "staff", seat: handle };
     case "p": return { kind: "passage", handle };
     case "c": return { kind: "conversation", handle };
     case "t": return { kind: "turn", handle };

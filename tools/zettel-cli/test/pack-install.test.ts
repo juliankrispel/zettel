@@ -140,12 +140,17 @@ test("the packed tarball installs into a bare directory and works end to end", a
   assert.equal(readFileSync(packagedSuggestionsCss, "utf8"), readFileSync(sourceSuggestionsCss, "utf8"));
   const packagedTransient = join(staticDir, ".shell", "transient.js");
   const sourceTransient = join(dirname(PKG), "newsprint", "web", ".shell", "transient.js");
-  assert.ok(existsSync(packagedTransient), "the tarball ships no .shell/transient.js for Staff dismissal");
+  assert.ok(existsSync(packagedTransient), "the tarball ships no .shell/transient.js for dismissible transients");
   assert.equal(readFileSync(packagedTransient, "utf8"), readFileSync(sourceTransient, "utf8"));
   const htmlPaths = (readdirSync(staticDir, { recursive: true }) as string[])
     .filter((path) => path.endsWith(".html"))
     .sort();
-  assert.equal(htmlPaths.length, 4, `the tarball must ship all four static pages, got: ${htmlPaths.join(", ")}`);
+  // THREE PAGES SINCE 2026-09-28: the front door, the classic reading page and the zoom page.
+  // `.shell/staff.html` was the fourth and retired with the in-app runner it managed (board row
+  // 180). Asserted exactly rather than as a floor, so a page that stops shipping is a failure and
+  // not a quieter tarball.
+  assert.deepEqual(htmlPaths, [".shell/index.html", ".shell/zoom/index.html", "index.html"],
+    `the tarball must ship every static page, got: ${htmlPaths.join(", ")}`);
   for (const htmlPath of htmlPaths) {
     const packagedHtml = readFileSync(join(staticDir, htmlPath), "utf8");
     const refs = relativeRefs(packagedHtml);
