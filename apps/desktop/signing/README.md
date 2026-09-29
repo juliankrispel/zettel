@@ -25,9 +25,9 @@ than empty or `false`. They do not change any keychain settings.
 3. With Xcode command-line tools installed, store a local notary profile:
 
    ```sh
-   xcrun notarytool store-credentials colophon-notary \
+   xcrun notarytool store-credentials colophon \
      --keychain "$HOME/Library/Keychains/login.keychain-db"
-   export COLOPHON_NOTARY_PROFILE=colophon-notary
+   export COLOPHON_NOTARY_PROFILE=colophon
    ```
 
    Answer the interactive prompts for Apple ID, team ID and an app-specific
