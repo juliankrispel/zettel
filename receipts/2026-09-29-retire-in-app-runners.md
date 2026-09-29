@@ -37,14 +37,17 @@ record only".
 person's seat. People write through the browser; an agent writes as itself."* Task 1's human-seat
 gate, working on a live door.
 
-### The two GAPs, named rather than papered over
+### One GAP and one substitution, named rather than papered over
 
-- **The discs popover was not used.** Step 1 went through `zettel_introduce` over MCP. That is the
+Step 1 is marked WORKS because the door it exercised really works; it is listed here because the
+*surface* a person would touch was not the one driven. Step 8 is a GAP outright.
+
+- **SUBSTITUTION — the discs popover was not used.** Step 1 went through `zettel_introduce` over MCP. That is the
   same door the popover calls, but it is not the popover, and no browser was driven in this
   session. The popover's own behaviour is covered only by Task 6's e2e (`shell-zoom-page.e2e.ts`,
   eight seats introduced through the real MCP door, nine `@`-menu options, green against a live
   server) — which is good evidence, but it is not this walk.
-- **The rendered page was not read.** The availability SSE frame carried
+- **GAP — the rendered page was not read.** The availability SSE frame carried
   `{"seat":"cc/walk","lastListening":1790677980377,"available":false}`, and feeding that row to
   `absenceLabel` (`seat-availability.ts:22`) yields **"Away · last listening 11:33"**; a
   never-held seat yields **"Hasn't answered here yet"**. Both are row 161's words. **But that is
