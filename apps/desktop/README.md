@@ -163,7 +163,19 @@ Configuration/discovery use the corresponding home defaults (`.config/zettel/ser
 `.local/state/zettel/server.json`). An uncertain/unhealthy live process refuses startup.
 The startup lock is in `~/Library/Application Support/app.colophon.desktop/startup.lock`.
 That file stores no seat or ownership; an OS lock serializes concurrent starts.
-Butler output appends to `~/Library/Logs/Colophon/butler.log`.
+Butler output appends to `~/Library/Logs/Colophon/butler.log`. **That is the app host's only
+log — `~/.local/state/zettel/serve.log` belongs to the `zettel serve` CLI and holds a plausible
+but different story** (it records the CLI's own start attempts, including ones that merely
+adopted the running app). A rehearsal on 2026-09-13 read the wrong one and nearly filed
+"dispatch never ran" as a finding; the app's log showed dispatch running every time.
+
+**Running a SECOND host on this Mac needs all three XDG homes isolated, not just the data one.**
+The discovery note lives at `$XDG_STATE_HOME/zettel/server.json` (`discovery.ts`), so a second
+`zettel serve` given only `XDG_DATA_HOME` and `XDG_CONFIG_HOME` reads the app's note and adopts
+the running host instead of starting — `--port`, including `--port 0`, does not prevent it. Set
+`XDG_STATE_HOME` too. A failed attempt also writes its own note naming the adopted pid, so clear
+that file before retrying. This only matters when two hosts share one machine; two machines each
+run one host and never meet it.
 
 Library reopens the window. A native applicationShouldTerminate callback routes Cmd-Q and
 Dock Quit into the same owner-confirmation path;
