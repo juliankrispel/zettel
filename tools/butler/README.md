@@ -44,7 +44,8 @@ No dependencies. Requires Node ≥ 22.18 (native TypeScript type-stripping).
 
 `serveRoots` accepts an in-process `idleExit` option (`src/idle.ts`). "Idle" means no connected
 SSE clients, not no recent requests: one-shot POSTs like `/working` are fire-and-forget and must
-not extend a life; a resident `zettel watch` holds a real SSE connection and therefore counts.
+not extend a life; a reader's open page, or an agent parked on `zettel_wait`, holds a real SSE
+connection and therefore counts.
 
 ## Test
 

@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// Birth sealed, grant existing staff, share, THEN invite: the blob copies the relay binding.
-// Use an introduced agent seat whose name the person has confirmed. Never write as the staff.
+// Birth sealed, grant the existing agent seat, share, THEN invite: the blob copies the relay
+// binding. Use an introduced agent seat whose name the person has confirmed. Never write as it.
 import { parseArgs } from "node:util";
 const { values } = parseArgs({ options: {
   host: { type: "string", default: "http://127.0.0.1:9388" },
   relay: { type: "string", default: "https://relay.colophon.news" },
-  seat: { type: "string" }, staff: { type: "string", default: "archivist/claude" },
+  seat: { type: "string" }, agent: { type: "string", default: "archivist/claude" },
   guest: { type: "string", default: "nik" }, name: { type: "string" },
 } });
-const { host: HOST, relay: RELAY, seat: SEAT, staff: STAFF, guest: GUEST, name: NAME } = values;
+const { host: HOST, relay: RELAY, seat: SEAT, agent: AGENT, guest: GUEST, name: NAME } = values;
 
 if (!NAME?.trim() || !SEAT?.includes("/")) {
-  console.error("usage: node prepare-demo.mjs --name='Demo record' --seat=namespace/purpose [--staff=archivist/claude] [--guest=nik] [--relay=…] [--host=…]");
+  console.error("usage: node prepare-demo.mjs --name='Demo record' --seat=namespace/purpose [--agent=archivist/claude] [--guest=nik] [--relay=…] [--host=…]");
   process.exit(2);
 }
 
@@ -43,8 +43,8 @@ const main = async () => {
   await call("zettel_append", { record: NAME, markdown: `# ${NAME}\n\nWritten before the demo.`, seat: SEAT });
   const thread = await call("zettel_post", { record: NAME, text: "Demo thread. Add a reply here.", seat: SEAT });
 
-  step(3, `granting ${STAFF}`);
-  await call("zettel_grant", { record: NAME, seat: SEAT, grantee: STAFF });
+  step(3, `granting ${AGENT}`);
+  await call("zettel_grant", { record: NAME, seat: SEAT, grantee: AGENT });
 
   step(4, `sharing to ${RELAY}`);
   const shared = await call("zettel_share", { record: NAME, relay: RELAY });
@@ -57,7 +57,7 @@ const main = async () => {
 
   console.error(`Ready. Keep stdout private: its invite reserves ${GUEST} for one machine. Do not test it on another machine.`);
   console.log(JSON.stringify({ record: NAME, regime: born.regime, relay: RELAY, seat: GUEST,
-    staff: STAFF, thread: thread.thread, recordId: decoded.recordId, blob: invite.blob }, null, 2));
+    agent: AGENT, thread: thread.thread, recordId: decoded.recordId, blob: invite.blob }, null, 2));
 };
 
 main().catch((err) => {

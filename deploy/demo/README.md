@@ -55,22 +55,22 @@ running host. Quit/relaunch the app or stop/restart the owning CLI before the me
 1. Confirm the preparing agent's name with Julian (proposed: `agent/demo`).
 2. Introduce it through local MCP: `zettel_introduce` with that `seat` and
    `purpose: "prepares and checks the Nik demo"`.
-3. Check the Staff page / `/.well-known/zettel/staff`: `archivist/claude` must be hired.
+3. Check `/.well-known/zettel/staff`: `archivist/claude` must appear under `introduced`.
 4. Create a fresh record and invitation, with stdout kept private:
 
 ```sh
 umask 077
 node deploy/demo/prepare-demo.mjs \
   --name='Nik demo 2026-09-16' --seat=agent/demo \
-  --staff=archivist/claude --guest=nik \
+  --agent=archivist/claude --guest=nik \
   --host=http://127.0.0.1:9388 --relay=https://relay.colophon.news \
   > /private/tmp/nik-invite.json
 ```
 
 The script creates a sealed record, seeds a paragraph and thread, grants the existing
-staff, shares through the public relay, then mints the invite. It writes only as the
-preparing agent. A grant is sufficient for mentions; a fabricated first staff reply is
-unnecessary. The host's human seat is admitted automatically at birth.
+agent seat, shares through the public relay, then mints the invite. It writes only as the
+preparing agent. A grant is sufficient for mentions; a fabricated first reply from that
+agent is unnecessary. The host's human seat is admitted automatically at birth.
 
 Copy `nik-invite.json` into the private delivery kit. Never commit it. If a step fails,
 inspect the partial record; rerunning with the same name refuses, and previous writes
