@@ -562,25 +562,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "not an error. A note pointing at nothing alive is taken over rather than\n" +
       "believed, and the process it named is never signalled: a note can be\n" +
       "stale, and its number may belong to something else entirely by now.\n" +
-      "An exact seat in runners.json may be supervised here when a landed thread\n" +
-      "reply mentions it. Each entry supplies an absolute argv array containing one\n" +
-      "whole {prompt} token, timeoutMs, optional resumeWithinMs (default 30 minutes),\n" +
-      "optional sessionIdField (default session_id), and declared machine.repos/egress\n" +
-      "policy. An optional full resumeArgv contains exactly one whole {session} and\n" +
-      "{prompt}; without it every start is cold. No shell is involved. Put {prompt}\n" +
-      "LAST, and never straight after one of the runner binary's own variable-length\n" +
-      "options: such an option swallows every token up to the next option, {prompt}\n" +
-      "included, so the runner starts with no prompt at all and dies saying one was\n" +
-      "never given. Either write it closed, as option=value, or follow it with another\n" +
-      "option. In Claude's argv, add-dir and allowedTools are both like this.\n" +
-      "Claude example:\n" +
-      "resumeArgv [\"/absolute/claude\",\"-p\",\"--resume\",\"{session}\",\"{prompt}\"].\n" +
-      "Codex example: argv [\"/absolute/codex\",\"exec\",\"--json\",\"{prompt}\"],\n" +
-      "sessionIdField \"thread_id\", resumeArgv [\"/absolute/codex\",\"exec\",\"resume\",\n" +
-      "\"--json\",\"{session}\",\"{prompt}\"]. One process runs per seat; later thread\n" +
-      "work queues. A recent same-thread id uses that declared resume template; every\n" +
-      "server restart starts cold. Run logs and the\n" +
-      "append-only run ledger live in the machine state directory, never the record.\n" +
+      "A mention of a seat is delivered to whoever is holding it through\n" +
+      "zettel_wait, and to nobody otherwise: this server starts no agents. A seat\n" +
+      "no session is holding is reported by name rather than summoned.\n" +
       "Ctrl-C stops it and takes the note with it.\n" +
       "'zettel serve install' writes a macOS login item (launchd): the server\n" +
       "starts at login, restarts on crash, and re-checks itself every five\n" +

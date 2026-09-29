@@ -4,7 +4,7 @@ import { createWaiters } from "./mcp-wait.ts";
 import { invitationDoor } from "./invitations.ts";
 import { membersOf, viewsFrom, viewsOf } from "./epoch-keys.ts";
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
@@ -309,7 +309,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   }
 
   // THE PORT, RESOLVED ONCE, STRICT AT BOOT (spec § 2): flag/injection → serve.json → 9388.
-  // Same posture as the runners and roots reads above — boot is the one moment a person is
+  // Same posture as the roots read above — boot is the one moment a person is
   // watching a terminal, and a port that silently fell back would move the origin every shell
   // rung depends on (spec § 1).
   const portRead = readServePortChecked({ configDir: opts.configDir }, env);
@@ -317,6 +317,18 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     throw new Error(`serve: ${portRead.reason} Nothing was started.`);
   }
   const askPort = opts.port ?? portRead.port;
+
+  // A runners.json LEFT OVER FROM BEFORE ROW 180 IS IGNORED BY NAME, NOT IN SILENCE. In-app
+  // runners are retired: nothing reads this file any more. Someone who configured one and is
+  // waiting for it to answer a mention would otherwise get no sentence at all -- the failure
+  // would be an agent that simply never speaks, which is the most expensive shape a refusal can
+  // take. Absence refuses; it never substitutes.
+  const staleRunners = join(opts.configDir ?? defaultConfigDir(env), "runners.json");
+  if (existsSync(staleRunners)) {
+    log(`serve: ignoring ${staleRunners} -- in-app runners are retired. Agents are brought now: `
+      + `a seat introduces itself through the MCP door and holds itself with zettel_wait. If that `
+      + `cost you something, say so in the "Working here" record.`);
+  }
 
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
   // discovery file carries it and the server reports it at /.well-known/zettel, and a client
