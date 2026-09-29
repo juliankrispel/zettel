@@ -595,7 +595,7 @@ fn request_quit(app: &tauri::AppHandle) {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let _ = app.run_on_main_thread(move || {
                     let _ = tx.send(alert(
-                        "This Mac stops serving your records until Colophon runs again. Anyone reading them, and any agent holding a seat, will be disconnected.",
+                        "This Mac stops serving your records until Colophon runs again. Agents holding a seat here are disconnected; people on other machines keep their copy and stop receiving your changes.",
                         true,
                     ));
                 });
