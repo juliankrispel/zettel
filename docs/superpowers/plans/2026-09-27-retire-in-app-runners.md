@@ -871,6 +871,22 @@ seats only."
 
 ---
 
+## Grant-at-send from the margin: RETIRED by ruling, 2026-09-29
+
+**Task 3 broke it and the reviewer approved Task 3 without noticing.** `serve-verb.ts` used to supply `records: staffRecords(shelf.docs)`; Task 3 deleted `staffRecords` and wrote `records: []`. But `margin.ts:284` finds the current record in that array to learn its `founder`/`granted`/`revoked` — the state grant-at-send needs to know a seat is not yet granted here. With an empty array the `find` is always `undefined` and `staffFor` returns `emptyMentionStaff()`, so mentioning an agent from the margin stopped granting it.
+
+The line read as staff machinery being zeroed. It was **record grant state that merely lived in the staff reader** — which is why a review that traced `listeningPresence` carefully still walked past it.
+
+**Julian's ruling:** let it go. Row 180 makes the `@` menu the hiring door, and that one works — Task 6 demonstrated it against a live server, introducing eight seats through the real MCP door and getting nine options back. The margin's version retires with the staff reader.
+
+**Consequences to carry:**
+- **Task 10 must list this in the changelog.** A capability that worked is gone; that is user-visible whether or not anyone asks for it, and it was not row 180's request.
+- `shell-mention-menu.e2e.ts`'s second scene stays dead — its subject no longer exists. Task 6 rewrote scene 1 around what survives.
+- **`margin.ts`'s staff reading is now dead weight**: it still polls `/.well-known/zettel/staff` on a timer to compute something that is always empty. Not this slice's to remove, but it should not be left indefinitely — file a row.
+- `records: []` stays in the snapshot only because `margin.ts`'s own parser requires the key. That is now the whole of its job.
+
+---
+
 ## Task 7: `staff` becomes `agent` in the words and the classes
 
 Row 158 ruled the UI word is *agents*; row 180 names `zoom-disc-staff` → `zoom-disc-agent`. This task is the rename, and it comes last because it is the one task that is pure search-and-replace risk: **do not run a bulk `sed` over these files.** Fresh assertions written in Tasks 1-6 contain the word "staff" in test names and comments deliberately, and a sweep inverts them. Targeted edits only.
@@ -881,7 +897,8 @@ Row 158 ruled the UI word is *agents*; row 180 names `zoom-disc-staff` → `zoom
 - Modify: `tools/newsprint/web/.shell/zoom.css:498` — `.zoom-disc-staff` → `.zoom-disc-agent` (and the comment at `:495-497`)
 - Modify tests that assert the class by name: `zoom/topbar.test.ts:42`, `:257`; `zoom/conversation/view.test.ts:193`
 - Untouched by design: the six sites that build the class as `zoom-disc-${kind}` (`topbar.ts:332`, `sidebar.ts:146`, `door.ts:214`, `passage-page.ts:76`, `documents-view.ts:245`, `conversation/view.ts:70`) need no edit — they follow `discKindFor`
-- Modify: `tools/butler/src/agent-supervisor.ts:139` **only if** Task 6 Step 1 found it survives; otherwise it went with Task 6
+- Modify: `tools/butler/src/agent-supervisor.ts:139` — Task 6 Step 1 found the module **IS reachable** (`serve-verb.ts:28` imports `createAgentSupervisor`; `supervisedWork`, `pauseRecordMove`'s guard and the reading's `running` key all read through it), so it survives and this string is yours
+- **Two false strings in the Rust, added 2026-09-29 by Julian's ruling.** Neither is a rename — both assert a mechanism that no longer exists, so they need rewriting: `apps/desktop/src/updates.rs:140` (*"The app and its staff will restart after your edits are saved"*) and `apps/desktop/src/main.rs:598` (*"Staff will stop answering until Colophon runs again"*). Nothing restarts or stops answering now; say what actually happens. Re-run `cargo check` after — and note `build.rs` needs `sidecar/node-aarch64-apple-darwin` and `sidecar/dist`, which a worktree lacks; symlink them from the primary, run, then **remove them again**
 
 **Interfaces:**
 - Consumes: Task 6's deletions (so no deleted file is renamed).
