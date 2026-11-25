@@ -16,7 +16,8 @@ export interface IslandReMint {
   readonly claimedTargets: readonly PositionId[];
 }
 
-// Frozen — see ADR 004.
+// ADR 004's shape, amended by the causal clock: `applyChange` now receives the transaction's
+// clock, and a last-writer-wins register a facet keeps must be decided by it.
 //
 // The MODEL facet of an island type: how an `op:"island"` structural change is
 // reduced against the island run (the convergent apply), plus declared field-
@@ -24,6 +25,12 @@ export interface IslandReMint {
 // metadata for LEGIBILITY + fuzz generators — NOT per-type rebase code: island
 // ops rebase trivially and convergence lives in `applyChange` itself.
 export interface IslandModelFacet {
+  // `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`, already validated: a
+  // non-negative safe integer, 0 for a clockless transaction). A register this facet keeps in
+  // `props` must STORE its writer as a stamp, `withClock(change's id, clock)`, and pick the
+  // winner with `stampCompare` (clock first, the writer's name only on a tie) — never with
+  // `pidCompare`, which would let a lower-named writer's later write lose. The stored stamp is
+  // what `highClock` finds when it scans props, so an engine's next write lands above it.
   readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;
   readonly fieldTouches: Readonly<Record<string, readonly string[]>>; // op-kind -> props fields it writes (legibility + fuzz metadata)
   // ADR 016: the general invert facet. Given the PRE-op island state (`island`) and the
@@ -49,6 +56,10 @@ export interface IslandModelFacet {
   // over-reporting is harmless and under-reporting is the bug this hook exists to close.
   // Both are optional and default to "no ids" — an island type that doesn't implement
   // them just contributes nothing extra to the scan (today's pre-hook behavior).
+  // These ids feed the ID ALLOCATOR only (the engines' `Allocator.observe` and the Store's
+  // counter floor). They play no part in the CLOCK: `highClock` scans props structurally for
+  // any `clock` field and never calls a facet, so a type need not implement `idsInProps` for
+  // its stamps to count.
   readonly idsInChange?: (change: unknown) => readonly PositionId[];
   // Strictly the ids minted by this change. Wire envelopes use this narrower set to name
   // the new counter range without pulling existing referenced ids into that range.

@@ -12,7 +12,7 @@ export * from "./reading-index.js";
 export * from "./block-link.js";
 export * from "./islands.js";
 export * from "./resolve-island.js";
-// Frozen — see ADR 004.
+// ADR 004's island facet contract, amended by the causal clock — see island-registry.ts.
 export * from "./island-registry.js";
 export * from "./fixtures.js";
 export * from "./anchor.js";

@@ -103,6 +103,10 @@ export interface TxnLoop {
   // high-water mark (`highClock`), so a local write outranks every stamp this seat has seen.
   // `commit` and `undoRedo` stamp with it; a view that trial-applies a not-yet-committed
   // transaction to learn offsets stamps the trial with it too, so the trial and the commit agree.
+  // The same holds for ANY command author who trial-applies ops before handing them to the loop
+  // (to check a conversion took, or that a delete bid would win): stamp the trial with this
+  // clock, or with `highClock(doc) + 1` -- the equivalent -- where no loop is in reach. A trial at
+  // clock 0 loses to every stamp the engine has already written.
   nextClock(): number;
   // Registers a listener for every future `commit`/`undoRedo` (once drained). Returns an
   // unsubscribe function.
