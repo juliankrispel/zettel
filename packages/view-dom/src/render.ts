@@ -418,7 +418,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   // Setting the attribute on every option with a locally-true `chosen` (the OLD shape) let
   // arrival order decide which one a reader saw as "the" winner -- DOM order wearing a truth
   // costume. This loop only COLLECTS candidates; the winner is resolved once, after it, by
-  // `resolveAmongSiblings` (the SAME pidCompare-max fold `zettel read --marks` uses).
+  // `resolveAmongSiblings` (the SAME stampCompare-max fold `zettel read --marks` uses).
   const optionCandidates: { el: HTMLElement; markerId: PositionId; markerOffset: number }[] = [];
   for (const optionsList of b.children) {
     for (const opt of optionsList.children) {
@@ -444,7 +444,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   }
 
   // THE RESOLVED RULING -- singular is a property of the READING, not the record (fix round
-  // 1, Finding 1's amendment). `resolveAmongSiblings` (@zettel/model) is the pidCompare-max
+  // 1, Finding 1's amendment). `resolveAmongSiblings` (@zettel/model) is the stampCompare-max
   // fold across every LIVE `chosen` claim among THIS question's own options -- the identical
   // fold `zettel read --marks` (tools/zettel-cli/src/block-marks.ts) uses, so the two surfaces
   // cannot disagree about which option won (gate 6). `data-z-chosen` is set on exactly ONE

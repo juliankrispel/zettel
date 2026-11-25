@@ -30,12 +30,13 @@ const rebaseSplice = (s: Splice, over: Splice): Splice => {
   //    `over` had already removed. That is WRONG now that liveness is a convergent LWW
   //    register (Task 6): filtering the deleteId here drops the op's `livenessId`
   //    register-write before applySplice ever sees it, so the surviving register value
-  //    becomes the FIRST-applied delete's id rather than the pidCompare-MAX — which
-  //    diverges once a later revive with an intermediate id competes. Re-deleting an
+  //    becomes the FIRST-applied delete's stamp rather than the stampCompare-MAX — which
+  //    diverges once a later revive with an intermediate stamp competes. Re-deleting an
   //    already-tombstoned position is a no-op for `materialize` (dead stays dead
   //    either way) but MUST still reach applySplice so its livenessId re-competes for
   //    the register. So keep every deleteId; applySplice's LWW idempotency is the sole
-  //    arbiter (a higher id updates the register, a lower one is a no-op).
+  //    arbiter (a higher stamp — clock first, then name — updates the register, a lower
+  //    one is a no-op). (The insert tiebreak below is a pure sort and stays `pidCompare`.)
   const deleteIds = s.deleteIds;
 
   // 2. Insert anchor: if `over` also inserted at the same anchor, tiebreak.

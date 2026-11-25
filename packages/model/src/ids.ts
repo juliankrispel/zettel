@@ -42,10 +42,11 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
 // `id.agent` differs from this allocator's own `agent` (this allocator only ever
 // mints ids under its own agent, so an id under a DIFFERENT agent can never
 // collide with, or need to outrank via same-agent counter comparison, anything
-// this allocator will later hand out; cross-agent LWW is agent-name-ordered, not
-// counter-ordered -- see ADR 012 §(c)). For a MATCHING agent, `observe` guarantees
-// every id `alloc(n)` mints AFTER this call has counter > `id.counter` -- i.e. it
-// strictly pidCompare-dominates `id`. This is what lets `applyExternal` (a peer's
+// this allocator will later hand out; a cross-agent LWW race is decided by the clock,
+// and by agent name only on a tie, never by counter -- see `stampCompare`). For a
+// MATCHING agent, `observe` guarantees every id `alloc(n)` mints AFTER this call has
+// counter > `id.counter` -- i.e. it strictly outranks `id` whenever the clocks tie (the
+// counter is the last tiebreak). This is what lets `applyExternal` (a peer's
 // transaction integrated OUTSIDE the local History/allocator's own increment path)
 // keep a later local `undo`'s counter-ops dominating a same-agent remote op it
 // neutralizes, exactly mirroring the "solo exactness" guarantee ADR 012 already

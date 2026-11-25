@@ -12,7 +12,7 @@
 // (like island-registry.ts) so the DOM-typed view facet still type-checks when this module
 // is pulled into a DOM-less upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { pidEquals, pidCompare, stampCompare, withClock, defineIslandModel, arrayStore } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -31,9 +31,10 @@ export interface TableProps {
   readonly deletedRows?: readonly PositionId[];
   readonly deletedCols?: readonly PositionId[];
   // Per-id LWW liveness registers (ADR 016), keyed by `pidKey`. Mirror the atom `livenessId`
-  // model: every remove/revive WRITE goes here, and the entry whose livenessId wins `pidCompare`
-  // is the one that's live — so a later revive (higher livenessId) un-does an earlier remove
-  // regardless of delivery order, the axis-level analogue of atom undo. Object key ORDER carries
+  // model: every remove/revive WRITE goes here, and the entry whose livenessId stamp wins
+  // `stampCompare` (clock first, the writer's name only on a tie) is the one that's live — so a
+  // later revive (higher clock) un-does an earlier remove regardless of delivery order, the
+  // axis-level analogue of atom undo. Object key ORDER carries
   // no meaning (canonicalJson sorts keys on serialize, and equality checks compare structurally),
   // so — unlike the merges/deletedMerges arrays below — no explicit sort-on-write is needed here.
   readonly rowLiveness?: Readonly<Record<string, LivenessEntry>>;
@@ -52,12 +53,12 @@ export interface TableProps {
 }
 
 // One per-id LWW liveness register entry (ADR 016) — mirrors the atom `livenessId` model at the
-// row/column/merge axis. `deleted` is the register's current verdict; `livenessId` is the id
-// that WON it (highest by `pidCompare` — ADR 012, same-agent undo dominates, cross-agent ties by
-// agent), so a stale writer's entry never clobbers a fresher one regardless of delivery order.
+// row/column/merge axis. `deleted` is the register's current verdict; `livenessId` is the stamp
+// that WON it (highest by `stampCompare`: the clock first, then the writer's name, then its
+// counter), so a stale writer's entry never clobbers a fresher one regardless of delivery order.
 export interface LivenessEntry {
   readonly deleted: boolean;
-  readonly livenessId: PositionId;
+  readonly livenessId: Stamp;
 }
 
 // A merged-cell span: `id` names the merge itself (so it can be tombstoned independently of
@@ -102,8 +103,8 @@ const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean
 // use to look up an id's current liveness entry).
 export const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
 
-// LWW register write (ADR 016): keep the entry whose livenessId wins pidCompare; a writer whose
-// livenessId does NOT strictly win the existing entry is stale and loses — so applying the same
+// LWW register write (ADR 016): keep the entry whose livenessId stamp wins `stampCompare` (clock,
+// then name); a writer whose stamp does NOT strictly win the existing entry is stale and loses — so applying the same
 // write twice, or applying two writers' ops in either delivery order, converges on the same
 // entry.
 const writeLiveness = (
@@ -148,7 +149,7 @@ const insertOrdered = (list: readonly PositionId[], id: PositionId, after: Posit
 // deterministic ordered splice; remove/revive = LWW REGISTER WRITE (ADR 016) — retain the id in
 // rowIds/colIds/merges (so a concurrent insert-after-it, or an unmerge, still finds it), write
 // `{deleted, livenessId}` into the axis's liveness register. Idempotent (same write twice is a
-// no-op past the first) + order-independent (LWW by pidCompare) -> convergent regardless of
+// no-op past the first) + order-independent (LWW by stampCompare) -> convergent regardless of
 // delivery order, including remove/revive races on the SAME id.
 export const applyTableChange = (island: IslandRun, c: TableChange, clock: number): IslandRun => {
   const p = island.props as unknown as TableProps;
@@ -288,9 +289,9 @@ export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { con
 //   same reader every other facet uses, so "before" here means exactly what those
 //   readers mean everywhere else (register entry, falling back to the legacy list).
 // Every write's inverse carries a FRESH `livenessId` from `alloc` — never the original
-// op's id — so it dominates by `pidCompare` (a same-agent undo strictly outranks the op
-// it reverses, ADR 012; `alloc` is seeded past the acting agent's high-water by the
-// caller, e.g. History). All six `TableChange` kinds are handled: this never returns
+// op's id. The undo that carries it is stamped with a fresh, higher clock, so it wins
+// `stampCompare` on the clock; the fresh counter (`alloc` is seeded past the acting agent's
+// high-water by the caller, e.g. History) settles a same-agent tie at equal clocks. All six `TableChange` kinds are handled: this never returns
 // null (the table facet has no non-invertible change).
 export const invertTableChange = (island: IslandRun, c: TableChange, alloc: Allocator): TableChange => {
   const freshId = (): PositionId => alloc.alloc(1)[0]!;
@@ -384,7 +385,9 @@ export const resolveMerges = (
     survivors.push({ id: merge.id, anchorRow: merge.anchorRow, anchorCol: merge.anchorCol, lr, lc, rowRange: [rMin, rMax], colRange: [cMin, cMax] });
   }
 
-  // Step 3 — overlap by LWW: descending-id greedy (higher op id wins, ADR 012). Accept a
+  // Step 3 — overlap: descending-id greedy (higher op id wins by `pidCompare`, ADR 012). This
+  // is NOT a clocked register: a merge's id carries no clock, so overlap stays decided by
+  // name then counter, deterministically on every replica. Accept a
   // survivor iff its rectangle is disjoint from every accepted one; else dissolve it against the
   // FIRST accepted rectangle it intersects.
   const ordered = survivors.slice().sort((a, b) => pidCompare(b.id, a.id));
@@ -552,8 +555,9 @@ const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { hos
 };
 
 // The single explicit call (Pin 2) that wires table's facets into the registries.
-// Idempotent — `defineIsland*` is a map set. `mount` calls it; test setup calls it via
-// `@zettel/test-islands`'s registerBuiltinIslandsForTest.
+// Idempotent — `defineIsland*` is a map set. `createEditor` (@zettel/editor) calls it unless
+// told not to; a bare `mount` does not, so a host mounting directly registers it itself. Test
+// setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
     applyChange: (island, c, clock) => applyTableChange(island as IslandRun, c as TableChange, clock),

@@ -235,10 +235,11 @@ export interface MountHandle {
   // the session allocator's `observe` (packages/model/src/ids.ts), bumping its own
   // same-agent high-water strictly past it. Without this, a LATER local `undo`'s freshly
   // minted counter-op could come back UNDER a same-agent remote op's counter it needs to
-  // neutralize, silently losing LWW dominance (pidCompare, ADR 012 §(c)) -- "bypass" would
-  // silently mean "forget". `observe` is a no-op for a DIFFERENT agent's id (this
-  // allocator only ever mints under its own agent; cross-agent LWW is agent-name-ordered,
-  // not counter-ordered, so a different agent's counter never needs advancing here).
+  // neutralize, silently losing the tiebreak when the clocks are equal (`stampCompare`: clock,
+  // then agent name, then counter) -- "bypass" would silently mean "forget". `observe` is a
+  // no-op for a DIFFERENT agent's id (this allocator only ever mints under its own agent; a
+  // cross-agent race is decided by the clock and then the agent name, never by counter, so a
+  // different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   // ADR 023: show an ALREADY-INTEGRATED document. The Store is the only materializer; this
   // surface's job is to display its transitions, not to fold transactions of its own. Adds no

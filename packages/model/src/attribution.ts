@@ -31,12 +31,12 @@ export const authorship = (doc: Doc, from: number, to: number): readonly { from:
   return out;
 };
 
-// THE per-offset LWW fold itself (half-open [s,e), winner by pidCompare(op.id) — agent then
-// counter — ADR 012: under a lost tie the stampCompare-max wins), exposed as the OP rather than
+// THE per-offset LWW fold itself (half-open [s,e), winner by stampCompare(op.id) — the clock,
+// then agent, then counter), exposed as the OP rather than
 // a derived field, so a caller that needs the id (not just the value or the author) has one
 // place to get it. `attributesAt` and `markAuthorOf` are both this fold, read differently
 // (attributesAt projects EVERY type's value at once; markAuthorOf projects one type's author);
-// this is the fold's third, most literal reading, and the one a caller doing pidCompare work
+// this is the fold's third, most literal reading, and the one a caller comparing winners
 // of its own (e.g. `resolveAmongSiblings`, below) needs.
 export const markOpAt = (doc: Doc, offset: number, markType: string): MarkOp | undefined => {
   const retired = retiredSet(doc.markOps);
@@ -54,8 +54,8 @@ export const markOpAt = (doc: Doc, offset: number, markType: string): MarkOp | u
 
 // Who applied the winning mark of `markType` at `offset` (who bolded != who
 // wrote). The IDENTICAL LWW fold as attributesAt (half-open [s,e), winner by
-// pidCompare(op.id) — agent then counter), returning the surviving op's author
-// iff it's an active `add` (ADR 012: under a lost tie the stampCompare-max wins).
+// stampCompare(op.id) — the clock, then agent, then counter), returning the surviving op's
+// author iff it's an active `add`.
 // "Identical" includes ADR 019's retirement clause: a retired claim has no
 // author to credit, and a retirement is not itself a claim. This is the FIFTH
 // reader — ADR 019's compatibility section names four, and missing this one

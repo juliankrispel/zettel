@@ -1,6 +1,6 @@
 # Causal clock for every last-writer-wins register
 
-Date: 2026-11-25. Status: awaiting approval.
+Date: 2026-11-25. Status: approved 2026-11-25; implemented on branch causal-clock.
 
 ## Intent
 
@@ -75,7 +75,10 @@ by one walk the first time it is asked of a document, memoized, and carried forw
 `apply` in O(1). This is how an engine handed a document it did not build (a seed, a
 `setDoc`, a snapshot base) knows what its next clock must exceed. *Amended while planning:*
 the first draft stored it on `Doc`; a derived value cannot be dropped by one of the ~100
-places that build a `Doc` literal, and needs no serialization change.
+places that build a `Doc` literal, and needs no serialization change. *Amended after
+review:* the value is an upper bound found by a structural scan of island properties (any
+object carrying a numeric `clock`), never through an island type's `idsInProps`, so it does
+not depend on which types are registered.
 
 - *Text liveness.* The `livenessId` written onto a run is the op's `livenessId` with the
   clock attached. A delete or revive wins only when its stamp strictly outranks the run's

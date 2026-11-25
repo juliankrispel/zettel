@@ -241,9 +241,12 @@ export const arbUndoTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction
     return [localEdit, undoEntry.tx, remoteEdit];
   });
 
-// Revive family (Task 8): probes the liveness LWW register specifically — pidCompare is
-// agent-first-then-counter, so a same-agent chain is exact (monotonic counters), but a
-// cross-agent race is decided by AGENT NAME, not causal recency. Both required chains build
+// Revive family (Task 8): probes the liveness LWW register specifically. The register compares
+// by `stampCompare` — clock first, then agent, then counter — and these chains are built
+// CLOCKLESS (every stamp at clock 0), so the comparison falls through to the name: a same-agent
+// chain is exact (monotonic counters), but a cross-agent race is decided by AGENT NAME, not
+// causal recency. (With engine clocks, causal recency decides; see clock-reachability.test.ts.)
+// Both required chains build
 // the revive op the REAL way: commit a delete to a throwaway per-agent History, apply it,
 // then `undo` — the appended entry's `.tx` is the actual engine-produced revive splice
 // (same ids, LWW livenessId from the History's own allocator), exactly like `arbUndoTriple`.
@@ -257,7 +260,7 @@ const REVIVE_AGENT_PAIRS: readonly [string, string][] = [["a", "b"], ["b", "a"],
 
 // (a) SAME-AGENT delete -> revive -> delete: one agent deletes position p, undoes (reviving p
 // in place via the real engine), then deletes p again. All three ops share one agent, so their
-// (agent, counter) ids are monotonically increasing and pidCompare resolves the chain exactly
+// (agent, counter) ids are monotonically increasing and the name/counter tiebreak resolves the chain exactly
 // regardless of delivery order — this is the control case (no cross-agent asymmetry possible).
 export const arbSameAgentDeleteReviveDelete = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
   const n = positionCount(base);

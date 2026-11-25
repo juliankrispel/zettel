@@ -1,4 +1,4 @@
-import { pid, pidEquals, stampEquals, type PositionId } from "./ids.js";
+import { pid, pidEquals, stampEquals, type PositionId, type Stamp } from "./ids.js";
 import { runLength, liveLength as runLiveLength, type IslandRun, type Run, type TextRun } from "./runs.js";
 import { spliceRuns, spliceRunsWith, livenessKeys, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
@@ -693,7 +693,7 @@ const tryFastSplice = (
   built: Built,
   deleteIds: readonly PositionId[],
   reviveIds: readonly PositionId[],
-  livenessId: PositionId | undefined,
+  livenessId: Stamp | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): FastEdit | Declined => {
@@ -856,7 +856,7 @@ const tryFastRangeDelete = (
   built: Built,
   deleteIds: readonly PositionId[],
   reviveIds: readonly PositionId[],
-  livenessId: PositionId | undefined,
+  livenessId: Stamp | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): FastEdit | Declined => {

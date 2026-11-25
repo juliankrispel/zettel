@@ -1,4 +1,4 @@
-import type { PositionId } from "./ids.js";
+import type { PositionId, Stamp } from "./ids.js";
 import type { IslandRun, Run } from "./runs.js";
 import type { InsertRef } from "./ops.js";
 
@@ -37,9 +37,10 @@ export interface RunStore {
   changedChunks(): readonly ChunkId[];             // chunk ids whose runs changed vs the IMMEDIATE predecessor store ([] on base / no-op)
   // Liveness is a convergent LWW register (ADR: Task 6). `deleteIds`/`reviveIds` write
   // it (dead / live respectively); `livenessId` is the op's LWW identity, REQUIRED
-  // whenever either id-list is non-empty (absent only for a pure insert). A write wins
-  // a position only when `livenessId` strictly outranks that position's current one.
-  applySplice(deleteIds: readonly PositionId[], reviveIds: readonly PositionId[], livenessId: PositionId | undefined, after: InsertRef, content: readonly Run[]): RunStore;
+  // whenever either id-list is non-empty (absent only for a pure insert). `livenessId` is a
+  // stamp (it carries the transaction's clock), and a write wins a position only when it
+  // strictly outranks that position's current one by `stampCompare`: clock first, then name.
+  applySplice(deleteIds: readonly PositionId[], reviveIds: readonly PositionId[], livenessId: Stamp | undefined, after: InsertRef, content: readonly Run[]): RunStore;
   // IN-PLACE content replacement of the single-position run (marker/island/inline-object)
   // identified by `id` — same position, same id, NOT an insert/delete. Path-copies only the
   // leaf/chunk holding it (see sumtree.ts). Throws if `id` isn't found, if the run at `id` is

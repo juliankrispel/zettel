@@ -19,7 +19,7 @@ export interface MarkIndex {
 // here, not once per queried offset).
 export const buildMarkIndex = (doc: Doc): MarkIndex => {
   // Kept in original doc.markOps order: attributesAt's LWW fold only replaces the current
-  // winner when pidCompare(op.id, cur.id) > 0, so on a tie (equal ids — should not happen with
+  // winner when stampCompare(op.id, cur.id) > 0, so on a tie (equal stamps — should not happen with
   // well-formed unique ids, but the oracle's behavior is defined regardless) the FIRST op
   // encountered in doc.markOps order wins. Folding in this same order reproduces that exactly;
   // folding in a re-sorted order (e.g. by start offset) can pick a different winner on ties.
@@ -173,7 +173,7 @@ const upperBoundIdx = (doc: Doc, arr: readonly MarkEntry[], keyOf: (op: MarkOp) 
 
 // Folds an already-gathered (small) mark list into the winning Attrs at one
 // offset — the IDENTICAL algorithm to attributesAt/buildMarkIndex's attrsAt
-// (same half-open [s,e) test, same `pidCompare(op.id, cur.id) > 0` LWW
+// (same half-open [s,e) test, same `stampCompare(op.id, cur.id) > 0` LWW
 // tie-break). Exported so the projector can call it once per DIRTY CHUNK's
 // `overlap()` result and reuse that same small list for every character offset
 // in the chunk, instead of re-querying the index (binary search + resolve) per

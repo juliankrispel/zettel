@@ -13,7 +13,7 @@
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less upstream
 // program (model/projection/fuzz).
 import { arrayStore, defineIslandModel, isLiveClaim, pidEquals, retiredSet, serializePositionId, stampCompare, withClock } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId, Op, IslandReMint } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId, Op, IslandReMint, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -31,8 +31,9 @@ const BODY: SlotId = "body";
 // mode this move removes — the same argument `isBodyBlock` makes in marginalia.
 export const COMMENT_MARK = "comment";
 
-// `resolved` is an LWW register (like table's fields): `resolvedBy` records the id of the
-// highest-ranked setResolved op that last wrote it, so concurrent resolves converge.
+// `resolved` is an LWW register (like table's fields): `resolvedBy` records the stamp of the
+// setResolved op that won it by `stampCompare` (the transaction's clock first, the writer's
+// name only on a tie), so concurrent resolves converge and a later resolve always lands.
 //
 // A reaction is a toggleable claim by an agent about a seat (ADR 016 prop-taxonomy: mutable → LWW
 // register). Register key = (target, claiming agent, emoji). Because the agent is IN the key, two
@@ -41,7 +42,7 @@ export const COMMENT_MARK = "comment";
 // readers group chips without parsing the opaque key.
 export interface ReactionEntry {
   readonly present: boolean;
-  readonly opId: PositionId;
+  readonly opId: Stamp;
   readonly emoji: string;
   readonly target: PositionId;
   readonly agent: AgentId;
@@ -61,7 +62,7 @@ export interface ProposalProps {
   readonly wording?: { readonly original: string; readonly proposed: string };
   readonly conversation?: { readonly thread: PositionId; readonly reply: PositionId };
   readonly status: ProposalStatus;
-  readonly decidedBy?: PositionId;
+  readonly decidedBy?: Stamp;
   readonly removes: readonly IdRange[];
   readonly inserts: readonly IdRange[];
 }
@@ -76,7 +77,7 @@ export type ThreadScope = "record";
 export interface CommentProps {
   readonly scope?: ThreadScope;
   readonly resolved?: boolean;
-  readonly resolvedBy?: PositionId;
+  readonly resolvedBy?: Stamp;
   readonly reactions?: Readonly<Record<string, ReactionEntry>>;
   readonly proposal?: ProposalProps;
 }
@@ -128,8 +129,9 @@ const writeReaction = (
 };
 
 // MODEL facet — the convergent apply reducer, dispatched per change kind. `setResolved` is an
-// LWW register keyed on the op id (ADR 012 lineage, like table's merge overlap): the highest op
-// id wins, so applying two concurrent resolves in either order yields byte-identical props.
+// LWW register whose winner is the op's stamp by `stampCompare` (the transaction's clock first,
+// the writer's name only on a tie), so applying two concurrent resolves in either order yields
+// byte-identical props and the later write wins.
 // `react` is the same LWW discipline over the (target, agent, emoji)-keyed register (ADR 016).
 // An unknown change is identity (faithful — no throw, no schema rejection), matching the model's
 // discipline.
@@ -242,8 +244,9 @@ export const summarizeReactions = (props: CommentProps, target: PositionId): Rea
 // table's: it restores `island`'s (the PRE-op state) own value rather than telescoping a
 // fixed "undo" rule, so undoing a REDUNDANT change (same value as before) is a
 // no-visible-change restore, not a spurious flip. The inverse carries a FRESH `id` from
-// `alloc` — never the original op's id — so it dominates by `pidCompare` (ADR 012,
-// same-agent undo strictly outranks the op it reverses).
+// `alloc` — never the original op's id. The undo carrying it is stamped with a fresh, higher
+// clock, so it wins `stampCompare` on the clock; the fresh counter settles a same-agent tie at
+// equal clocks (ADR 012).
 //
 // `setResolved`'s absent-at-creation state (a fresh thread has no `resolved` key) restores
 // to `false` — the register's defined default (mirrors how `applyComment` reads an absent

@@ -306,7 +306,8 @@ export const idUniquenessReachable = (base: Doc, t1: Transaction, t2: Transactio
 
 // Durable gate (Task 6 — liveness register THROUGH rebase). Two concurrent deletes of the
 // SAME single position with different `livenessId`s, then a revive carrying a third id.
-// Liveness is a pidCompare-MAX LWW register resolved at the applySplice layer, so the
+// Liveness is a stampCompare-MAX LWW register (clock first, then name) resolved at the
+// applySplice layer, so the
 // surviving register value — and therefore whether the revive wins — must be independent of
 // which delete `rebase` happened to fold in first. This asserts BOTH rebase orders converge
 // on `materialize` AND on id-uniqueness. Guards against rebaseSplice ever again dropping a
