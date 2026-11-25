@@ -29,7 +29,7 @@ export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 // family this parameter exists to end. Gated by ops.silence.test.ts's explicit-lambda test.
 export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
   const out = t.ops.reduce((d, op) => applyOp(d, op, onSkip, t.meta.clock), doc);
-  carryHighClock(doc, out, t.meta.clock ?? 0);
+  carryHighClock(doc, out, t.meta.clock ?? 0, t.ops);
   return out;
 };
 
