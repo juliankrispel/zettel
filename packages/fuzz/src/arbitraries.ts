@@ -2,10 +2,15 @@ import fc from "fast-check";
 import {
   pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
   island,
-  turnInto, indent, apply, emptyHistory, commit, undo, createAllocator,
-  type Doc, type Run, type Transaction, type Path, type PositionId,
+  turnInto, indent, apply, emptyHistory, commit, undo, createAllocator, revive, isDeleted, attributesAt,
+  type Doc, type Run, type Transaction, type Path, type PositionId, type IslandRun,
 } from "@zettel/model";
-import { tableIsland, addRow, addColumn, removeRow, removeColumn, mergeCells, unmergeCells, cellKey } from "@zettel/test-islands";
+import {
+  tableIsland, addRow, addColumn, removeRow, removeColumn, mergeCells, unmergeCells, cellKey,
+  reviveRow, reviveColumn, isRowDead, isColDead, pidKey, commentThreadIsland, setResolved,
+  type TableProps, type CommentProps,
+} from "@zettel/test-islands";
+import type { RegisterProbe } from "./properties.js";
 
 // Build a base doc: alternating paragraph markers and short text, ids from agent "base".
 // Filtered to be non-empty so every generated pair exercises the delete/anchor paths
@@ -402,3 +407,199 @@ const arbTableSpansOp = (agent: string, insertCounterBase: number): fc.Arbitrary
 // counter bases (600 vs 700) keep the two calls' "zz"-agent addRow/addColumn ids from clashing.
 export const arbTableSpansPair: fc.Arbitrary<[Transaction, Transaction]> =
   fc.tuple(arbTableSpansOp("a", 600), arbTableSpansOp("b", 700));
+
+// --- Arbitrary clocks on concurrent transactions (causal clock, Task 8).
+//
+// Opt-in, so every existing corpus keeps drawing exactly the transactions it always drew. A
+// clock is absent (the meta key left out), 0, or a small value, so equal clocks between the two
+// sides of a pair are common and the name tiebreak is exercised as often as the clock itself.
+// Only for transactions built against the SAME base: on a causal chain a later op carrying a
+// lower clock legitimately loses, which is not a convergence question.
+export const arbClock: fc.Arbitrary<number | undefined> = fc.option(fc.nat({ max: 3 }), { nil: undefined, freq: 3 });
+
+export const withClockMeta = (t: Transaction, clock: number | undefined): Transaction =>
+  clock === undefined ? t : { ...t, meta: { ...t.meta, clock } };
+
+export const arbClockedPair = (pair: fc.Arbitrary<[Transaction, Transaction]>): fc.Arbitrary<[Transaction, Transaction]> =>
+  fc.tuple(pair, arbClock, arbClock).map(([[t1, t2], c1, c2]) => [withClockMeta(t1, c1), withClockMeta(t2, c2)]);
+
+// --- clockReachability scenario (causal clock, Task 8).
+//
+// One fixed base holding every target, so the generated transactions only WRITE registers over
+// positions and islands that already exist: every delivery order is causally valid.
+//   offsets 0..3  "mmmm"  mark targets (never deleted, so their live offsets never move)
+//   offset  4     "|"     separator, never written
+//   offsets 5..8  "llll"  text-liveness targets (delete / revive)
+//   then a 2x2 table island (row/column liveness) and a comment-thread island (resolved).
+// Islands sit last so they never shift a text offset.
+const CR_MARKS = [0, 1, 2, 3] as const;
+const CR_LIVE = [5, 6, 7, 8] as const;
+const CR_TABLE: PositionId = pid("base", 9);
+const CR_COMMENT: PositionId = pid("base", 10);
+const CR_ROWS = [pid("row", 0), pid("row", 1)] as const;
+const CR_COLS = [pid("col", 0), pid("col", 1)] as const;
+const CR_MARK_TYPES = ["link", "bold"] as const;
+type CrMarkType = (typeof CR_MARK_TYPES)[number];
+// Agents the base's own ids are filed under — a writer may not share a name with them.
+const CR_RESERVED = new Set(["base", "row", "col", "cbody"]);
+
+export const clockReachabilityBase: Doc = doc(
+  text(pid("base", 0), "mmmm|llll"),
+  tableIsland(CR_TABLE, [...CR_ROWS], [...CR_COLS]),
+  commentThreadIsland(CR_COMMENT, doc(text(pid("cbody", 0), "c"))),
+);
+
+// Agent names are arbitrary non-empty, well-formed strings. A tiny alphabet makes prefixes
+// ("a" vs "ab"), case ("A" vs "a") and astral characters common; the wider draw keeps the
+// space genuinely open. Unique, so "the lowest-named agent" is one agent.
+const arbAgentName: fc.Arbitrary<string> = fc.oneof(
+  fc.string({ unit: fc.constantFrom("a", "b", "A", "Z", "_", "é", "𝒳"), minLength: 1, maxLength: 3 }),
+  fc.string({ unit: "grapheme", minLength: 1, maxLength: 6 }),
+).filter((s) => !CR_RESERVED.has(s));
+
+type CrWrite =
+  | { readonly kind: "live"; readonly i: number; readonly dead: boolean }
+  | { readonly kind: "mark"; readonly type: CrMarkType; readonly lo: number; readonly len: number; readonly remove: boolean }
+  | { readonly kind: "row"; readonly i: number; readonly dead: boolean }
+  | { readonly kind: "col"; readonly i: number; readonly dead: boolean }
+  | { readonly kind: "resolved"; readonly value: boolean };
+
+const arbCrWrite: fc.Arbitrary<CrWrite> = fc.oneof(
+  fc.record({ kind: fc.constant("live" as const), i: fc.nat({ max: CR_LIVE.length - 1 }), dead: fc.boolean() }),
+  fc.record({
+    kind: fc.constant("mark" as const), type: fc.constantFrom(...CR_MARK_TYPES),
+    lo: fc.nat({ max: CR_MARKS.length - 1 }), len: fc.integer({ min: 1, max: CR_MARKS.length }), remove: fc.boolean(),
+  }),
+  fc.record({ kind: fc.constant("row" as const), i: fc.nat({ max: CR_ROWS.length - 1 }), dead: fc.boolean() }),
+  fc.record({ kind: fc.constant("col" as const), i: fc.nat({ max: CR_COLS.length - 1 }), dead: fc.boolean() }),
+  fc.record({ kind: fc.constant("resolved" as const), value: fc.boolean() }),
+);
+
+const linkValue = (agent: string, counter: number): string => `${agent}#${counter}`;
+
+// Every write's id is `pid(agent, counter)` with a counter unique across the scenario, so no two
+// writes share an identity and the winner is decided by the register, never by a duplicate.
+const buildCrWrite = (w: CrWrite, agent: string, counter: number, clock: number): Transaction => {
+  const id = pid(agent, counter);
+  const meta = { origin: agent, agent, clock };
+  const b = clockReachabilityBase;
+  switch (w.kind) {
+    case "live": {
+      const at = CR_LIVE[w.i]!;
+      return tx(meta, w.dead ? spliceAt(b, at, 1, undefined, undefined, undefined, id) : revive(b, [pid("base", at)], id));
+    }
+    case "mark": {
+      const hi = Math.min(w.lo + w.len, CR_MARKS.length);
+      return tx(meta, w.remove
+        ? removeMark(b, w.lo, hi, w.type, id)
+        : addMark(b, w.lo, hi, w.type, id, w.type === "link" ? linkValue(agent, counter) : true));
+    }
+    case "row": return tx(meta, w.dead ? removeRow(CR_TABLE, CR_ROWS[w.i]!, id) : reviveRow(CR_TABLE, CR_ROWS[w.i]!, id));
+    case "col": return tx(meta, w.dead ? removeColumn(CR_TABLE, CR_COLS[w.i]!, id) : reviveColumn(CR_TABLE, CR_COLS[w.i]!, id));
+    case "resolved": return tx(meta, setResolved(CR_COMMENT, id, w.value));
+  }
+};
+
+const islandIn = (d: Doc, id: PositionId): IslandRun => {
+  const r = [...d.store.runs()].find((x): x is IslandRun => x.kind === "island" && x.id.agent === id.agent && x.id.counter === id.counter);
+  if (!r) throw new Error(`clockReachability: island ${id.agent}:${id.counter} missing`);
+  return r;
+};
+
+// The liveness stamp the store holds for base position `counter` (runs are RLE, so find the run
+// whose id range covers it).
+const livenessStampAt = (d: Doc, counter: number): unknown => {
+  for (const r of d.store.runs()) {
+    if (r.kind === "text" && r.startId.agent === "base" && counter >= r.startId.counter && counter < r.startId.counter + r.text.length)
+      return r.livenessId ?? null;
+  }
+  throw new Error(`clockReachability: base position ${counter} missing`);
+};
+
+export interface ClockReachabilityScenario {
+  readonly agents: readonly string[];
+  readonly lowest: string;
+  readonly causal: readonly Transaction[];
+  readonly delivery: readonly Transaction[];
+  readonly probes: readonly RegisterProbe[];
+}
+
+const crFinalsArb = fc.record({
+  live: fc.array(fc.boolean(), { minLength: CR_LIVE.length, maxLength: CR_LIVE.length }),
+  marks: fc.array(fc.boolean(), { minLength: CR_MARK_TYPES.length, maxLength: CR_MARK_TYPES.length }), // true = remove
+  rows: fc.array(fc.boolean(), { minLength: CR_ROWS.length, maxLength: CR_ROWS.length }),
+  cols: fc.array(fc.boolean(), { minLength: CR_COLS.length, maxLength: CR_COLS.length }),
+  resolved: fc.boolean(),
+});
+
+// 2-4 agents, a causal sequence of clocked writes (strictly increasing clocks, gaps allowed),
+// then the lowest-named agent's write to EVERY target at max clock + 1, then a delivery order
+// drawn by fast-check over the whole set — finals included, so a final can arrive first.
+export const arbClockReachability: fc.Arbitrary<ClockReachabilityScenario> = fc.record({
+  agents: fc.uniqueArray(arbAgentName, { minLength: 2, maxLength: 4 }),
+  writes: fc.array(fc.record({ who: fc.nat(), gap: fc.nat({ max: 2 }), w: arbCrWrite }), { minLength: 1, maxLength: 12 }),
+  finals: crFinalsArb,
+}).chain(({ agents, writes, finals }) => {
+  const lowest = [...agents].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))[0]!; // the same `<` pidCompare uses
+  const causal: Transaction[] = [];
+  let clock = 0, counter = 0;
+  for (const { who, gap, w } of writes) {
+    clock += 1 + gap;
+    causal.push(buildCrWrite(w, agents[who % agents.length]!, counter++, clock));
+  }
+  const top = clock + 1;
+  const probes: RegisterProbe[] = [];
+  const final = (w: CrWrite): PositionId => {
+    const id = pid(lowest, counter);
+    causal.push(buildCrWrite(w, lowest, counter++, top));
+    return id;
+  };
+  const stamp = (id: PositionId): unknown => ({ ...id, clock: top });
+
+  CR_LIVE.forEach((at, i) => {
+    const dead = finals.live[i]!;
+    const id = final({ kind: "live", i, dead });
+    probes.push({ name: `text liveness of base:${at}`, read: (d) => isDeleted(d, pid("base", at)), expected: dead });
+    probes.push({ name: `text liveness stamp of base:${at}`, read: (d) => livenessStampAt(d, at), expected: stamp(id) });
+  });
+  CR_MARK_TYPES.forEach((type, i) => {
+    const remove = finals.marks[i]!;
+    const id = final({ kind: "mark", type, lo: 0, len: CR_MARKS.length, remove });
+    const value = remove ? null : type === "link" ? linkValue(lowest, id.counter) : true;
+    probes.push({
+      name: `${type} over the mark targets`,
+      read: (d) => CR_MARKS.map((m) => attributesAt(d, offsetOf(d, pid("base", m))!)[type] ?? null),
+      expected: CR_MARKS.map(() => value),
+    });
+  });
+  CR_ROWS.forEach((row, i) => {
+    const dead = finals.rows[i]!;
+    const id = final({ kind: "row", i, dead });
+    probes.push({ name: `row ${row.counter} liveness`, read: (d) => isRowDead(islandIn(d, CR_TABLE), row), expected: dead });
+    probes.push({
+      name: `row ${row.counter} liveness stamp`,
+      read: (d) => (islandIn(d, CR_TABLE).props as unknown as TableProps).rowLiveness?.[pidKey(row)]?.livenessId ?? null,
+      expected: stamp(id),
+    });
+  });
+  CR_COLS.forEach((col, i) => {
+    const dead = finals.cols[i]!;
+    const id = final({ kind: "col", i, dead });
+    probes.push({ name: `column ${col.counter} liveness`, read: (d) => isColDead(islandIn(d, CR_TABLE), col), expected: dead });
+    probes.push({
+      name: `column ${col.counter} liveness stamp`,
+      read: (d) => (islandIn(d, CR_TABLE).props as unknown as TableProps).colLiveness?.[pidKey(col)]?.livenessId ?? null,
+      expected: stamp(id),
+    });
+  });
+  {
+    const value = finals.resolved;
+    const id = final({ kind: "resolved", value });
+    const props = (d: Doc) => islandIn(d, CR_COMMENT).props as CommentProps;
+    probes.push({ name: "comment resolved", read: (d) => props(d).resolved ?? false, expected: value });
+    probes.push({ name: "comment resolvedBy", read: (d) => props(d).resolvedBy ?? null, expected: stamp(id) });
+  }
+
+  return fc.shuffledSubarray(causal, { minLength: causal.length, maxLength: causal.length })
+    .map((delivery): ClockReachabilityScenario => ({ agents, lowest, causal, delivery, probes }));
+});

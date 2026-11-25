@@ -1,4 +1,4 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, highClock, serialize, deserialize, type Doc, type Transaction, type PositionId } from "@zettel/model";
 import { project, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
 import { tableCells } from "@zettel/test-islands";
 
@@ -313,16 +313,72 @@ export const idUniquenessReachable = (base: Doc, t1: Transaction, t2: Transactio
 // delete/revive's register write (the "first-applied, not LWW-max" divergence).
 export const reviveRegisterConvergence = (
   base: Doc, p: PositionId, delId1: PositionId, delId2: PositionId, reviveId: PositionId,
+  clocks: readonly [number | undefined, number | undefined, number | undefined] = [undefined, undefined, undefined],
 ): void => {
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(base, 0, 1, undefined, undefined, undefined, delId1));
-  const t2 = tx({ origin: "b", agent: "b" }, spliceAt(base, 0, 1, undefined, undefined, undefined, delId2));
-  const t3 = tx({ origin: "c", agent: "c" }, revive(base, [p], reviveId));
+  // An absent clock leaves the meta key out entirely (exactOptionalPropertyTypes), so the default
+  // builds exactly the clockless transactions this property always built.
+  const meta = (agent: string, clock: number | undefined) =>
+    clock === undefined ? { origin: agent, agent } : { origin: agent, agent, clock };
+  const t1 = tx(meta("a", clocks[0]), spliceAt(base, 0, 1, undefined, undefined, undefined, delId1));
+  const t2 = tx(meta("b", clocks[1]), spliceAt(base, 0, 1, undefined, undefined, undefined, delId2));
+  const t3 = tx(meta("c", clocks[2]), revive(base, [p], reviveId));
   const orderA = apply(apply(apply(base, t1), rebase(t2, t1)), t3);
   const orderB = apply(apply(apply(base, t2), rebase(t1, t2)), t3);
   if (materialize(orderA) !== materialize(orderB))
     throw new Error(`revive-register divergence:\n  A=${JSON.stringify(materialize(orderA))}\n  B=${JSON.stringify(materialize(orderB))}`);
   idUniqueness(orderA);
   idUniqueness(orderB);
+};
+
+// ── clockReachability (causal clock, Task 8) ────────────────────────────────────────────────────
+// The plan's goal as a property: any peer that has seen a value can overwrite it, whatever the
+// peers are called and in whatever order transactions arrive. `causal` is a set of register writes
+// over targets that already exist in `base` (so every delivery order is causally valid), carrying
+// strictly increasing clocks in causal order, and ending with the lowest-named agent's write to
+// every target at `max clock + 1`. `delivery` is the same transactions in an arbitrary order.
+//
+// Asserts (a) the delivered replica serializes byte-identically to the causal one, and (b) every
+// probe reads its expected value on the delivered replica — the lowest-named agent's final write,
+// and, where a register exposes it, that write's own stamp as the winner. Under a name-first
+// comparison the lowest-named agent loses to any other agent that touched the target, so (b) is
+// exactly what a clock-blind register breaks.
+export interface RegisterProbe {
+  readonly name: string;
+  readonly read: (d: Doc) => unknown;
+  readonly expected: unknown;
+}
+
+export const clockReachability = (
+  base: Doc, causal: readonly Transaction[], delivery: readonly Transaction[], probes: readonly RegisterProbe[],
+): void => {
+  if (delivery.length !== causal.length || !causal.every((t) => delivery.includes(t)))
+    throw new Error("clockReachability: delivery is not a permutation of the causal transactions");
+  const fold = (order: readonly Transaction[]): Doc => order.reduce((d, t) => apply(d, t), base);
+  const inCausal = fold(causal), delivered = fold(delivery);
+
+  const high = Math.max(0, ...causal.map((t) => t.meta.clock ?? 0));
+  if (highClock(delivered) !== high)
+    throw new Error(`clockReachability: clocks did not arrive — highClock ${highClock(delivered)}, expected ${high}`);
+
+  const sc = serialize(inCausal), sd = serialize(delivered);
+  if (sc !== sd) throw new Error(`clock-reachability divergence:\n  causal   =${sc}\n  delivered=${sd}`);
+
+  for (const p of probes) {
+    const got = stableStringify(p.read(delivered));
+    const want = stableStringify(p.expected);
+    if (got !== want) throw new Error(`clock-reachability: ${p.name} reads ${got}, the lowest-named agent's final write is ${want}`);
+  }
+};
+
+// Serialize round-trip, stated as a property over one doc: a deserialized copy projects to the
+// same tree and re-serializes to the same bytes (so a stamp's clock survives storage).
+export const serializeRoundTrip = (d: Doc): void => {
+  const s = serialize(d);
+  const back = deserialize(s);
+  const pd = stableStringify(project(d)), pb = stableStringify(project(back));
+  if (pd !== pb) throw new Error(`round-trip: project() mismatch\n  before=${pd}\n  after =${pb}`);
+  const s2 = serialize(back);
+  if (s2 !== s) throw new Error(`round-trip: byte fixpoint violated\n  s =${s}\n  s2=${s2}`);
 };
 
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {
