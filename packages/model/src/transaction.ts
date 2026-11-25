@@ -2,6 +2,7 @@ import type { AgentId, PositionId, Allocator } from "./ids.js";
 import { serializePositionId } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
+import { carryHighClock } from "./high-clock.js";
 import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 import type { Path } from "./islands.js";
@@ -26,8 +27,11 @@ export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 // first op (falsy, so the sink silently vanishes) and 1 for the second (not callable, so it
 // throws). An API whose misuse is indistinguishable from correct use is itself a member of the
 // family this parameter exists to end. Gated by ops.silence.test.ts's explicit-lambda test.
-export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc =>
-  t.ops.reduce((d, op) => applyOp(d, op, onSkip, t.meta.clock), doc);
+export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
+  const out = t.ops.reduce((d, op) => applyOp(d, op, onSkip, t.meta.clock), doc);
+  carryHighClock(doc, out, t.meta.clock ?? 0);
+  return out;
+};
 
 // Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit), whose
 // inverse carries the same path (see invert). `island` (structural) ops are ALSO
