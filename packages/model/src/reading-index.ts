@@ -33,7 +33,8 @@
 // `marks.ts:retiredSet` builds, carried in state precisely so a retirement that arrives BEFORE the
 // claim it names still suppresses it. That is not decoration -- ADR 019 §2's convergence claim is
 // exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
-import { serializePositionId, stampCompare, withClock, type PositionId, type Stamp } from "./ids.js";
+import { serializePositionId, stampCompare, type PositionId, type Stamp } from "./ids.js";
+import { txnStamp } from "./txn-stamp.js";
 import type { Doc } from "./doc.js";
 import type { Transaction } from "./transaction.js";
 import type { Op, Splice } from "./ops.js";
@@ -193,7 +194,7 @@ const setLiveness = (
 // `clock` is the transaction's (`TxMeta.clock`): the fold sees only `(state, txn)`, so it stamps
 // the op's livenessId itself, the same way `applyOp` does before the store sees it.
 const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice, clock: number | undefined): void => {
-  const stamp = s.livenessId === undefined ? undefined : withClock(s.livenessId, clock);
+  const stamp = s.livenessId === undefined ? undefined : txnStamp(s.livenessId, clock);
   for (const id of s.deleteIds) setLiveness(byMarker, id, true, stamp);
   for (const id of s.reviveIds ?? []) setLiveness(byMarker, id, false, stamp);
   for (const r of s.insert?.content ?? []) {
@@ -227,7 +228,7 @@ const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m
   if (retired.has(serializePositionId(m.id))) return; // named by a retirement that arrived first
   const key = anchorMarkerKey(m);
   if (key === null) return;
-  byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: withClock(m.id, clock), value: m.value }));
+  byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: txnStamp(m.id, clock), value: m.value }));
 };
 
 const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op, clock: number | undefined): void => {

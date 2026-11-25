@@ -1,4 +1,5 @@
-import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
+import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, validClock, type PositionId, type Stamp } from "./ids.js";
+import { txnStamp } from "./txn-stamp.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
@@ -89,7 +90,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
   }
 
-  if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, { ...op.markOp, id: withClock(op.markOp.id, clock) }] };
+  if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, { ...op.markOp, id: txnStamp(op.markOp.id, clock) }] };
 
   if (op.op === "island") {
     const hit = findIsland(doc, op.islandId);
@@ -110,7 +111,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
   // The stamp travels in `applySplice`'s existing `livenessId` parameter, so every backend and
   // fast path carries the clock with no signature change of its own.
   const insert = op.insert;
-  const stamp = op.livenessId === undefined ? undefined : withClock(op.livenessId, clock);
+  const stamp = op.livenessId === undefined ? undefined : txnStamp(op.livenessId, clock);
   return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps, unplaced: doc.unplaced };
 };
 
