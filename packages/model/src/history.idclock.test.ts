@@ -14,7 +14,7 @@ test("re-apply after undo: bold -> undo -> bold again takes effect", () => {
   const a1 = alloc.alloc(1)[0]!;
   const b1 = d; const t1 = tx({ origin: "user", agent: "user" }, addMark(d, 1, 6, "bold", a1, true));
   d = apply(d, t1); h = commit(h, t1, b1);
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(attributesAt(d, 1).bold).toBeUndefined();
   const a2 = alloc.alloc(1)[0]!;
   const b2 = d; const t2 = tx({ origin: "user", agent: "user" }, addMark(d, 1, 6, "bold", a2, true));
@@ -28,8 +28,8 @@ test("toggle after redo: bold -> undo -> redo -> un-bold takes effect", () => {
   const a1 = alloc.alloc(1)[0]!;
   const b1 = d; const t1 = tx({ origin: "user", agent: "user" }, addMark(d, 1, 6, "bold", a1, true));
   d = apply(d, t1); h = commit(h, t1, b1);
-  ({ doc: d, history: h } = undo(h, d, alloc));
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(attributesAt(d, 1).bold).toBe(true);
   const a2 = alloc.alloc(1)[0]!;
   const b2 = d; const t2 = tx({ origin: "user", agent: "user" }, removeMark(d, 1, 6, "bold", a2));
@@ -42,7 +42,7 @@ test("agent guard: undo/redo with a foreign-agent allocator throws", () => {
   const a1 = pid("user", 5);
   const b1 = d; const t1 = tx({ origin: "user", agent: "user" }, addMark(d, 1, 6, "bold", a1, true));
   d = apply(d, t1); h = commit(h, t1, b1);
-  expect(() => undo(h, d, createAllocator("other", 1))).toThrow();
+  expect(() => undo(h, d, createAllocator("other", 1), 0)).toThrow();
 });
 
 // PROPERTY: a mark toggle always reflects the latest gesture, regardless of undo/redo history.
@@ -55,8 +55,8 @@ test("property: mark toggle survives arbitrary undo/redo interleaving", () => {
       let d: Doc = D(); let h: History = emptyHistory("user");
       let ri = 0;
       for (const step of steps) {
-        if (step === "undo") ({ doc: d, history: h } = undo(h, d, alloc));
-        else if (step === "redo") ({ doc: d, history: h } = redo(h, d, alloc));
+        if (step === "undo") ({ doc: d, history: h } = undo(h, d, alloc, 0));
+        else if (step === "redo") ({ doc: d, history: h } = redo(h, d, alloc, 0));
         else {
           const r = ranges[ri++ % ranges.length]!;
           const lo = Math.min(r.lo, r.hi), hi = Math.max(r.lo, r.hi);

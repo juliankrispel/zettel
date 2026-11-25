@@ -231,7 +231,7 @@ export const arbUndoTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction
     const afterLocal = apply(base, localEdit);
     const h = commit(emptyHistory("a"), localEdit, base);
     const alloc = createAllocator("a", 1_000_000);
-    const { history: h2 } = undo(h, afterLocal, alloc);
+    const { history: h2 } = undo(h, afterLocal, alloc, 0);
     const undoEntry = h2.log[h2.log.length - 1]!; // the freshly-appended "undo" entry (or unchanged tail if a no-op)
     return [localEdit, undoEntry.tx, remoteEdit];
   });
@@ -262,7 +262,7 @@ export const arbSameAgentDeleteReviveDelete = (base: Doc): fc.Arbitrary<[Transac
     const afterT1 = apply(base, t1);
     const h = commit(emptyHistory(agent), t1, base);
     const alloc = createAllocator(agent, 1_000_000);
-    const { history: h2 } = undo(h, afterT1, alloc);
+    const { history: h2 } = undo(h, afterT1, alloc, 0);
     const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (same agent, higher counter)
     const afterT2 = apply(afterT1, t2);
     const off2 = offsetOf(afterT2, targetId)!; // targetId is live again post-revive
@@ -288,7 +288,7 @@ export const arbCrossAgentReviveThenDelete = (base: Doc): fc.Arbitrary<[Transact
     const afterT1 = apply(base, t1);
     const h = commit(emptyHistory(reviveAgent), t1, base);
     const alloc = createAllocator(reviveAgent, 1_000_000);
-    const { history: h2 } = undo(h, afterT1, alloc);
+    const { history: h2 } = undo(h, afterT1, alloc, 0);
     const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (agent A)
     const afterT2 = apply(afterT1, t2);
     const off2 = offsetOf(afterT2, targetId)!;

@@ -77,7 +77,7 @@ test("PIN 1 (clock dominance): a local mark edit, then a same-agent remote apply
   d = applyExternalSim(d, alloc, remoteTxn); // apply + alloc.observe -- exactly what applyExternal does
 
   // local undo
-  const { doc: d2, history: h2 } = undo(h, d, alloc);
+  const { doc: d2, history: h2 } = undo(h, d, alloc, 0);
   const undoEntry = h2.log[h2.log.length - 1]!;
   const undoMarkOps = undoEntry.tx.ops.filter((op): op is MarkChange => op.op === "mark" && op.markOp.type === "bold");
   expect(undoMarkOps.length).toBeGreaterThan(0);
@@ -126,7 +126,7 @@ test("PIN 3 (undo-over-remote-marks, NAMED): local undo restores its own base ov
   expect(attributesAt(d, 7).bold, "sanity: remote's own write took effect pre-undo").toBe(true);
 
   // local undo
-  const { doc: d2 } = undo(h, d, alloc);
+  const { doc: d2 } = undo(h, d, alloc, 0);
 
   // Pure-local zone [2,4): no remote competition -- base-diff cleanly restores "no bold".
   expect(attributesAt(d2, 2).bold, "pure-local zone restores base").toBeUndefined();

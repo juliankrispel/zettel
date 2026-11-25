@@ -58,7 +58,7 @@ const buildInterleaveTriple = (
   const h = commit(emptyHistory(agent), localEdit, base);
   const alloc = createAllocator(agent, 1);
   const afterRemote = applyExternalSim(afterLocal, alloc, remoteEdit); // Pin 1: apply + observe
-  const { history: h2 } = undo(h, afterRemote, alloc);
+  const { history: h2 } = undo(h, afterRemote, alloc, 0);
   const undoTx = h2.log[h2.log.length - 1]!.tx;
   return [localEdit, remoteEdit, undoTx];
 };
@@ -74,10 +74,10 @@ const buildRedoQuad = (
   const afterLocal = apply(base, localEdit);
   const h = commit(emptyHistory(agent), localEdit, base);
   const alloc = createAllocator(agent, 1);
-  const { doc: afterUndo, history: h2 } = undo(h, afterLocal, alloc);
+  const { doc: afterUndo, history: h2 } = undo(h, afterLocal, alloc, 0);
   const undoTx = h2.log[h2.log.length - 1]!.tx;
   const afterRemote = applyExternalSim(afterUndo, alloc, remoteEdit); // remote arrives between undo and redo
-  const { history: h3 } = redo(h2, afterRemote, alloc);
+  const { history: h3 } = redo(h2, afterRemote, alloc, 0);
   const redoTx = h3.log[h3.log.length - 1]!.tx;
   return [localEdit, undoTx, remoteEdit, redoTx];
 };

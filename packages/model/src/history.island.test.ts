@@ -90,12 +90,12 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
   expect(resolvedOf(d)).toBe(true);
 
   // ONE undo call reverts BOTH register families at once — a single walk step, not two.
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(false);
   expect(resolvedOf(d)).toBe(false);
 
   // ONE redo call reapplies BOTH.
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(true);
   expect(resolvedOf(d)).toBe(true);
 });
@@ -134,11 +134,11 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   expect(isRowDead(findTable(d), ROW)).toBe(false);
   expect(resolvedOf(d)).toBe(false);
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(true); // restored to the seed's dead verdict, not "revived"
   expect(resolvedOf(d)).toBe(true); // restored to the seed's resolved verdict, not "unresolved"
 
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(false);
   expect(resolvedOf(d)).toBe(false);
 });
@@ -237,7 +237,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   // island register families all correct simultaneously — not just "the doc looks plausible".
   const walkStates: Doc[] = [d];
   for (let i = 0; i < k; i++) {
-    ({ doc: d, history: h } = undo(h, d, alloc));
+    ({ doc: d, history: h } = undo(h, d, alloc, 0));
     walkStates.push(d);
   }
   for (let i = 0; i <= k; i++) expect(snap(walkStates[i]!)).toBe(snap(snapshots[k - i]!));
@@ -251,7 +251,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   let rd = walkStates[k]!, rh = h;
   const redoStates: Doc[] = [rd];
   for (let j = 0; j < k; j++) {
-    ({ doc: rd, history: rh } = redo(rh, rd, alloc));
+    ({ doc: rd, history: rh } = redo(rh, rd, alloc, 0));
     redoStates.push(rd);
   }
   for (let j = 0; j <= k; j++) expect(snap(redoStates[j]!)).toBe(snap(walkStates[k - j]!));

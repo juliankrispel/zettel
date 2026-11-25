@@ -10,7 +10,7 @@ const withTombstones = (): Doc => {
   let h = emptyHistory("a");
   const t = tx({ origin: "user", agent: "a", undoGroup: "g" }, spliceAt(d, 6, 0, [text(pid("ins", 0), " world")]));
   const before = d; d = apply(d, t); h = commit(h, t, before);
-  const u = undo(h, d, alloc); return u.doc; // " world" now tombstoned
+  const u = undo(h, d, alloc, 0); return u.doc; // " world" now tombstoned
 };
 
 test("round-trip preserves materialize, project, and run count (tombstones included)", () => {

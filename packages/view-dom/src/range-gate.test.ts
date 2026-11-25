@@ -240,7 +240,7 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
   expect(gen2.removed).toBe(0); // no block boundary crossed -- still UNDO_BLOCK_COUNT blocks
 
   // Undo through the SAME history machinery incremental-undo.test.ts exercises.
-  const { doc: doc3, history: h2 } = undo(h, doc2, editAlloc);
+  const { doc: doc3, history: h2 } = undo(h, doc2, editAlloc, 0);
   void h2;
 
   const tree3 = p.project(doc3);

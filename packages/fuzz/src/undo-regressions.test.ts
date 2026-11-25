@@ -89,7 +89,7 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
   // commit+undo the edit that created B's orphan-adoption. The counter-op is the
   // REAL engine output (a "parent" mark counter-op), obtained via History.undo —
   // never hand-authored.
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   const treeAfterUndo = p.project(d);
   eq(treeAfterUndo, project(d)); // bit-identical to the pure oracle
 
@@ -136,7 +136,7 @@ test("mark-expansion-boundary: undoing an insert at an expanding mark's end boun
   expect(attributesAt(d, 4)["bold"]).toBe(true); // the inserted 'X' is bold (expansion)
 
   // commit+undo the insert — the REAL engine counter-op (a delete of the inserted id).
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
 
   // Bit-identical to pre-insert: same resolved [start,end) AND the same projected
   // text-node attrs (ADR 002's expansion boundary is restored exactly, not just

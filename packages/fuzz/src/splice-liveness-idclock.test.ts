@@ -24,7 +24,7 @@ test("delete -> undo -> re-delete (fresh id): the re-delete out-ranks the undo's
   expect(isDeleted(d, targetId)).toBe(true);
   expect(materialize(d)).toBe(" hllo");
 
-  ({ doc: d, history: h } = undo(h, d, alloc)); // revives the 'e' (real engine, shared alloc)
+  ({ doc: d, history: h } = undo(h, d, alloc, 0)); // revives the 'e' (real engine, shared alloc)
   expect(isDeleted(d, targetId)).toBe(false);
   expect(materialize(d)).toBe(" hello");
 
@@ -49,10 +49,10 @@ test("delete -> undo -> redo -> re-delete (fresh id): liveness reflects the LATE
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(isDeleted(d, targetId)).toBe(true);
 
-  ({ doc: d, history: h } = undo(h, d, alloc)); // revive
+  ({ doc: d, history: h } = undo(h, d, alloc, 0)); // revive
   expect(isDeleted(d, targetId)).toBe(false);
 
-  ({ doc: d, history: h } = redo(h, d, alloc)); // re-delete via the real engine (fresh id, still shared alloc)
+  ({ doc: d, history: h } = redo(h, d, alloc, 0)); // re-delete via the real engine (fresh id, still shared alloc)
   expect(isDeleted(d, targetId)).toBe(true);
   expect(materialize(d)).toBe(" hllo");
 
@@ -82,13 +82,13 @@ test("full undo returns to base: delete -> undo restores original content and li
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(materialize(d)).toBe(" hllo");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(isDeleted(d, targetId)).toBe(false);
   expect(materialize(d)).toBe(materialize(base));
 
   // Further undo calls are deterministic no-ops once the frontier is empty (no wrap-around).
   const stateBefore = d, hBefore = h;
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe(materialize(stateBefore));
   expect(h).toBe(hBefore);
 });

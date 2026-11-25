@@ -171,7 +171,7 @@ test("legacy deletedRows + register rowLiveness coexist on DIFFERENT rows: seria
   expect(isRowDead(findTable(d), ROW_B)).toBe(false);
   expect(isRowDead(findTable(d), ROW_A)).toBe(true); // legacy row unaffected
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW_B)).toBe(true); // undo restores the register row's PRE-op (dead) verdict
   expect(isRowDead(findTable(d), ROW_A)).toBe(true); // legacy row still unaffected
 });

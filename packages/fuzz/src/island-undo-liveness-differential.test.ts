@@ -49,7 +49,7 @@ test("killer regression: removeRow -> undo -> removeRow converges DEAD on every 
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(isRowDead(findTable(d), ROW)).toBe(true);
 
-  ({ doc: d, history: h } = undo(h, d, alloc)); // revive, via table's registered invertChange facet
+  ({ doc: d, history: h } = undo(h, d, alloc, 0)); // revive, via table's registered invertChange facet
   const t2: Transaction = h.log[h.log.length - 1]!.tx; // the real undo tx (a setRowLiveness revive, fresh id)
   expect(isRowDead(findTable(d), ROW)).toBe(false);
 
@@ -94,7 +94,7 @@ test("killer regression (property): removeRow -> undo -> removeRow converges DEA
         const t1 = tx({ origin: "a", agent: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
         d = apply(d, t1); h = commit(h, t1, b1);
 
-        ({ doc: d, history: h } = undo(h, d, alloc));
+        ({ doc: d, history: h } = undo(h, d, alloc, 0));
         const t2: Transaction = h.log[h.log.length - 1]!.tx;
 
         // The second remove: same alloc if the SAME agent continues locally (dominance via the

@@ -123,9 +123,9 @@ test("PIN 3: undo -> redo -> undo is exact across the cycle (multi-mark burst vi
   const afterEdit = apply(d0, t);
   const h = commit(emptyHistory("z"), t, d0);
 
-  const u1 = undo(h, afterEdit, createAllocator("z", 5000));
-  const r1 = redo(u1.history, u1.doc, createAllocator("z", 6000));
-  const u2 = undo(r1.history, r1.doc, createAllocator("z", 7000));
+  const u1 = undo(h, afterEdit, createAllocator("z", 5000), 0);
+  const r1 = redo(u1.history, u1.doc, createAllocator("z", 6000), 0);
+  const u2 = undo(r1.history, r1.doc, createAllocator("z", 7000), 0);
 
   expect(dump(u1.doc)).toBe(dump(d0));
   expect(dump(r1.doc)).toBe(dump(afterEdit));

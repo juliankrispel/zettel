@@ -137,18 +137,25 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // claim). Only these two op shapes read `states`; a pure splice/mark/key-form-remove
   // transaction still folds straight to `after`.
   const needsStates = t.ops.some((op) => op.op === "island" || isIdFormRemove(op));
+  // Every trial apply below runs at `t`'s OWN clock. The inverse is a diff of what `t` actually
+  // won against `before`, and under clock-first last-writer-wins a trial at clock 0 would lose
+  // races the real transaction won (a mark that beat a higher-named peer only by clock would
+  // look like a no-op, and its undo would do nothing). The inverse's own splices and island
+  // changes (step 2) run at the same clock, where the allocator's fresh counters settle the tie
+  // against `t`'s stamps; undo/redo then restamp the inverse with a fresh clock before applying it.
+  const clock = t.meta.clock;
   let after: Doc;
   let states: Doc[] | undefined;
   if (needsStates) {
     const s: Doc[] = [before];
-    for (const op of t.ops) s.push(applyOp(s[s.length - 1]!, op));
+    for (const op of t.ops) s.push(applyOp(s[s.length - 1]!, op, undefined, clock));
     states = s;
     after = s[s.length - 1]!;
   } else {
     // `invert` computes a HYPOTHETICAL inverse; it does not apply to the record. A skip reported
     // from here would be a phantom event no user action caused, so no sink is threaded. The
     // lambda is still required: see the reduce note on `apply` above.
-    after = t.ops.reduce((d, op) => applyOp(d, op), before);
+    after = t.ops.reduce((d, op) => applyOp(d, op, undefined, clock), before);
   }
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
@@ -250,7 +257,7 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // `applyOp`'s widened signature. The plan pins typecheck's baseline at exactly 3 pre-existing
   // lines, so a 4th is a hard, enforced failure — confirmed by reverting this line and running
   // `pnpm typecheck` (2026-07-31, task 1 fix round).
-  const D = spliceInvs.reduce((d, op) => applyOp(d, op), after);
+  const D = spliceInvs.reduce((d, op) => applyOp(d, op, undefined, clock), after);
   // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3), over the ops the
   // re-mint did NOT claim (Pin 2). The exclusion works BECAUSE `diffMarks` derives BOTH its type
   // set and its per-type diff domain from the ops list it is handed: drop the retract's own

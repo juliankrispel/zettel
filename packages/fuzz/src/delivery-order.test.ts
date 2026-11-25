@@ -99,7 +99,7 @@ test("regression: undo's revive-in-place no longer duplicates a third party's an
   const afterLocal = apply(base, t1);
   const h = commit(emptyHistory("a"), t1, base);
   const alloc = createAllocator("a", 1_000_000);
-  const { history: h2 } = undo(h, afterLocal, alloc);
+  const { history: h2 } = undo(h, afterLocal, alloc, 0);
   const undoTx: Transaction = h2.log[h2.log.length - 1]!.tx; // the real undo tx (revives base:2..4 in place, same ids)
   const t3 = tx({ origin: "b", agent: "b" }, spliceAt(base, 5, 0, [text(pid("b", 0), "R")]));
 
@@ -131,7 +131,7 @@ test("regression: revive-family cross-agent race is order-free even in the adver
   const afterT1 = apply(base, t1);
   const h = commit(emptyHistory("z"), t1, base);
   const alloc = createAllocator("z", 1_000_000);
-  const { history: h2 } = undo(h, afterT1, alloc);
+  const { history: h2 } = undo(h, afterT1, alloc, 0);
   const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // agent "z" undoes -> revives p (real engine, same ids)
   const afterT2 = apply(afterT1, t2);
   // Agent "a" (sorts BEFORE "z") deletes p, causally LATER than the revive (built off afterT2).

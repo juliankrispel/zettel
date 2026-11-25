@@ -46,9 +46,9 @@ test("commit -> undo restores the pre-edit reading; redo re-applies", () => {
   const t = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
   d = apply(d, t); h = commit(h, t, before);
   expect(materialize(d)).toBe("abc");
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(treeStr(d)).toBe(treeStr(before)); // reading restored...
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(materialize(d)).toBe("abc");
 });
 
@@ -66,7 +66,7 @@ test("coalesced-group exactness: one undo pops the whole burst as a unit", () =>
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abc");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(treeStr(d)).toBe(treeStr(before)); // all three popped as one unit
 });
 
@@ -83,7 +83,7 @@ test("coalesced-group exactness is non-vacuous: distinct groups undo only the la
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abc");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("ab"); // only the last (distinct-group) entry undone
 });
 
@@ -115,7 +115,7 @@ test("group-undo composes in REVERSE order: composing forward would leave a stal
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(attributesAt(d, 1)["align"]).toBe("center");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(attributesAt(d, 0)["align"]).toBeUndefined();
   expect(attributesAt(d, 1)["align"]).toBeUndefined(); // would be "left" under forward composition
   expect(attributesAt(d, 2)["align"]).toBeUndefined();
@@ -140,7 +140,7 @@ test("group-undo shares ONE allocator across entries: no counter-op id collision
   const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 1, 4, "bold", pid("a", 20), true));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   const undoEntry = h.log[h.log.length - 1]!; // the appended undo entry (redoable stack retired)
   const markIds = undoEntry.tx.ops.filter((o) => o.op === "mark").map((o) => `${o.markOp.id.agent}:${o.markOp.id.counter}`);
   expect(markIds.length).toBeGreaterThan(0); // sanity: this scenario does allocate fresh ids
@@ -163,7 +163,7 @@ test("remote-delete-then-undo: no resurrection, no throw", () => {
 
   const before = d;
   expect(() => {
-    ({ doc: d, history: h } = undo(h, d, alloc));
+    ({ doc: d, history: h } = undo(h, d, alloc, 0));
   }).not.toThrow();
   expect(materialize(d)).toBe(""); // no resurrection
   expect(treeStr(d)).toBe(treeStr(before));
@@ -178,7 +178,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("ac");
 
   // A remote edit lands on the doc in between the undo and the redo.
@@ -187,7 +187,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   expect(materialize(d)).toBe("acZ");
 
   expect(() => {
-    ({ doc: d, history: h } = redo(h, d, alloc));
+    ({ doc: d, history: h } = redo(h, d, alloc, 0));
   }).not.toThrow();
   // Deterministic and well-formed: the redo-reinserted content and the remote edit both
   // present, order determined by the anchors involved — assert sanity, not exact ordering.
@@ -256,7 +256,7 @@ test("payoff (pin e): bold survives delete-then-undo — marks anchored to a rev
   // Undo the delete: "bc" REVIVES (not re-inserts) in place, so the bold mark's start
   // anchor — bound to 'b's ORIGINAL id, which is now a revived (not fresh) atom —
   // resolves back to the correct offset with no extra work.
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("abcd");
   expect(attributesAt(d, 0)["bold"]).toBeUndefined();
   expect(attributesAt(d, 1)["bold"]).toBeUndefined();
@@ -294,10 +294,10 @@ test("redo of an undone deletion re-deletes (invertSplice total over reviveIds)"
   const base1 = d; d = apply(d, delTx); h = commit(h, delTx, base1);
   expect(materialize(d)).toBe("ac");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("abc"); // revive — correct even pre-fix
 
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(materialize(d)).toBe("ac"); // BUG pre-fix: was "abc" (redo was a no-op)
 });
 
@@ -315,10 +315,10 @@ test("redo of an undone replace reapplies both halves (delete + insert)", () => 
   const base1 = d; d = apply(d, repTx); h = commit(h, repTx, base1);
   expect(materialize(d)).toBe("aXc");
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("abc"); // X removed, b revived
 
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(materialize(d)).toBe("aXc"); // BUG pre-fix: was "aXbc" (delete half dropped)
 });
 
@@ -342,7 +342,7 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
 
   const before = d;
   expect(() => {
-    ({ doc: d, history: h } = undo(h, d, alloc));
+    ({ doc: d, history: h } = undo(h, d, alloc, 0));
   }).not.toThrow();
   expect(treeStr(d)).toBe(treeStr(before)); // no-op: did not skip past the barrier
   expect(materialize(d)).toBe("abc"); // the edit below the barrier is still present
@@ -375,7 +375,7 @@ test("a barrier entry is its own unit even with a shared undoGroup", () => {
   const before = d;
   const beforeLog = h.log;
   expect(() => {
-    ({ doc: d, history: h } = undo(h, d, alloc));
+    ({ doc: d, history: h } = undo(h, d, alloc, 0));
   }).not.toThrow();
   expect(treeStr(d)).toBe(treeStr(before)); // deterministic no-op: barrier uncrossable
   expect(materialize(d)).toBe("abcd"); // the two edits below the barrier are still present
@@ -396,9 +396,9 @@ test("tail eviction preserves redo of the head", () => {
   expect(materialize(d)).toBe("abc");
   expect(h.log.length).toBe(2); // oldest (t1) evicted; only t2, t3 remain
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("ab"); // c undone
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(materialize(d)).toBe("abc"); // redo of the (non-evicted) head still works
 });
 
@@ -407,11 +407,11 @@ test("undo of nothing / redo of nothing are no-ops", () => {
   const h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const u = undo(h, d, alloc);
+  const u = undo(h, d, alloc, 0);
   expect(u.doc).toBe(d);
   expect(u.history).toBe(h);
 
-  const r = redo(h, d, alloc);
+  const r = redo(h, d, alloc, 0);
   expect(r.doc).toBe(d);
   expect(r.history).toBe(h);
 });
@@ -521,21 +521,21 @@ test("multi-level: undo,undo walks back through BOTH edits (no toggle); redo,red
   expect(materialize(d)).toBe("ab");
 
   // undo #1 -> E2 undone; doc reads after E1.
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(treeStr(d)).toBe(treeStr(afterE1));
   expect(materialize(d)).toBe("a");
 
   // undo #2 -> E1 ALSO undone (walk back), NOT E2 redone (the old toggle bug).
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(treeStr(d)).toBe(treeStr(before));
   expect(materialize(d)).toBe("");
 
   // redo #1 -> E1 restored; doc reads after E1.
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(materialize(d)).toBe("a");
 
   // redo #2 -> E2 restored; doc reads "ab".
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(materialize(d)).toBe("ab");
 });
 
@@ -546,7 +546,7 @@ test("fresh edit after an undo clears redo (pin 2): undo, commit, redo is a no-o
   const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("");
 
   // A fresh edit lands after the undo -> the undone unit is no longer at the redo frontier.
@@ -557,7 +557,7 @@ test("fresh edit after an undo clears redo (pin 2): undo, commit, redo is a no-o
   // redo is a deterministic no-op: doc AND history are returned unchanged (===).
   const before = d;
   const beforeH = h;
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(d).toBe(before);
   expect(h).toBe(beforeH);
   expect(materialize(d)).toBe("Z");

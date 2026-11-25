@@ -495,7 +495,13 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     const before = getDoc();
     const from = nextCounter;
     const alloc = counting(agent, from);
-    const res = kind === "undo" ? historyUndo(history, before, alloc) : historyRedo(history, before, alloc);
+    // STOPGAP (causal-clock Task 6; Task 7 gives edits and undo/redo one clock source): this
+    // engine's own edits are still clockless, so its undo/redo is too. Before this task the inverse
+    // inherited the edit's absent clock; 0 reproduces that exactly. A clock past the doc's
+    // (`highClock + 1`) would let the undo outrank the user's NEXT clockless edit forever — type,
+    // bold, undo, bold would lose the second bold (editor.test.ts Probe 1).
+    const clock = 0;
+    const res = kind === "undo" ? historyUndo(history, before, alloc, clock) : historyRedo(history, before, alloc, clock);
     // history.ts signals a no-op by returning the SAME `history` ref -- NOT by doc identity (this is
     // the contract txn-loop.ts's `result.history === before` guard also relies on). Checking
     // `res.doc === before` instead would misclassify one real case: an invertible unit whose

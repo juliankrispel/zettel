@@ -160,7 +160,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // endpoints. A toggle engine fails this at i=2 already (see the report's non-vacuity RED).
     const walkStates: Doc[] = [d];
     for (let i = 0; i < k; i++) {
-      ({ doc: d, history: h } = undo(h, d, alloc));
+      ({ doc: d, history: h } = undo(h, d, alloc, 0));
       walkStates.push(d);
     }
     for (let i = 0; i <= k; i++) expect(snap(walkStates[i]!)).toBe(snap(localSnapshots[k - i]!));
@@ -174,7 +174,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // never wrap back around to redoing anything — the toggle bug).
     for (let extra = 0; extra < 3; extra++) {
       const stateBefore = d, hBefore = h;
-      expect(() => { ({ doc: d, history: h } = undo(h, d, alloc)); }).not.toThrow();
+      expect(() => { ({ doc: d, history: h } = undo(h, d, alloc, 0)); }).not.toThrow();
       expect(snap(d)).toBe(snap(stateBefore));
       expect(h).toBe(hBefore);
     }
@@ -188,7 +188,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     let rd = walkStates[k]!, rh = h; // fully-undone state (k undos already applied above)
     const redoStates: Doc[] = [rd];
     for (let j = 0; j < k; j++) {
-      ({ doc: rd, history: rh } = redo(rh, rd, alloc));
+      ({ doc: rd, history: rh } = redo(rh, rd, alloc, 0));
       redoStates.push(rd);
     }
     for (let j = 0; j <= k; j++) expect(snap(redoStates[j]!)).toBe(snap(walkStates[k - j]!));
@@ -197,7 +197,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // Redo frontier empty: further redo calls are deterministic, idempotent no-ops.
     for (let extra = 0; extra < 3; extra++) {
       const stateBefore = rd, hBefore = rh;
-      expect(() => { ({ doc: rd, history: rh } = redo(rh, rd, alloc)); }).not.toThrow();
+      expect(() => { ({ doc: rd, history: rh } = redo(rh, rd, alloc, 0)); }).not.toThrow();
       expect(snap(rd)).toBe(snap(stateBefore));
       expect(rh).toBe(hBefore);
     }
@@ -269,7 +269,7 @@ test("fresh mark toggle right after undo out-ranks the undo's correction (the id
       if (committed === 0) return; // vacuous plan (every mark unit was an empty-range no-op): skip
 
       const j = 1 + (jSeed % committed); // at least ONE undo — the after-undo id-race requires it
-      for (let i = 0; i < j; i++) ({ doc: d, history: h } = undo(h, d, alloc));
+      for (let i = 0; i < j; i++) ({ doc: d, history: h } = undo(h, d, alloc, 0));
 
       // The fresh toggle: resolved against the CURRENT (post-undo) live doc — never
       // pre-resolved — same discipline as arbMarkUnitSpec's forward mark units above.
@@ -340,7 +340,7 @@ test("interleaved remote (undo-in-company): the undo walk reverts only local uni
 
       const k = hasRemoteAfter.length;
       for (let i = 0; i < k; i++) {
-        ({ doc: d, history: h } = undo(h, d, alloc));
+        ({ doc: d, history: h } = undo(h, d, alloc, 0));
         expect(() => project(d)).not.toThrow();
       }
       const finalText = materialize(d);
@@ -381,13 +381,13 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
       for (let i = 0; i < above; i++) insertOne("a");
 
       // Undo `above` times unwinds everything above the barrier, landing exactly at it.
-      for (let i = 0; i < above; i++) ({ doc: d, history: h } = undo(h, d, alloc));
+      for (let i = 0; i < above; i++) ({ doc: d, history: h } = undo(h, d, alloc, 0));
       expect(snap(d)).toBe(snap(preBarrier));
 
       // Every further undo attempt is a no-op: below-barrier content is NEVER reached.
       for (let i = 0; i < below + 3; i++) {
         const stateBefore = d, hBefore = h;
-        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc)); }).not.toThrow();
+        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc, 0)); }).not.toThrow();
         expect(snap(d)).toBe(snap(stateBefore));
         expect(h).toBe(hBefore);
       }
@@ -420,11 +420,11 @@ test("eviction: undoing past a partly-evicted history (low maxDepth) is a bounde
 
       // Undo far more times than the live (post-eviction) history could possibly support.
       for (let i = 0; i < totalUnits + 5; i++) {
-        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc)); }).not.toThrow();
+        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc, 0)); }).not.toThrow();
         expect(() => project(d)).not.toThrow();
       }
       const stateBefore = d, hBefore = h;
-      ({ doc: d, history: h } = undo(h, d, alloc)); // one more: idempotent
+      ({ doc: d, history: h } = undo(h, d, alloc, 0)); // one more: idempotent
       expect(snap(d)).toBe(snap(stateBefore));
       expect(h).toBe(hBefore);
     },

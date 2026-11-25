@@ -100,7 +100,16 @@ const reconcileOverLive = (h: History, unitEntries: readonly HistoryEntry[], U: 
   return afterLive.reduce((acc, e) => rebase(acc, e.tx), U);
 };
 
-export const undo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; history: History } => {
+// An undo or redo is a FRESH write: it is stamped with the clock its caller chose, so it wins a
+// last-writer-wins race by being the later write. `invert`/`compose`/`rebase` copy the ORIGINAL
+// transaction's meta (clock included), so the restamp happens here, once, on the transaction
+// that is both applied and stored. Clock 0 leaves the key absent, as for any clockless write.
+const stamped = (t: Transaction, clock: number): Transaction => {
+  const { clock: _old, ...rest } = t.meta;
+  return { ...t, meta: clock === 0 ? rest : { ...rest, clock } };
+};
+
+export const undo = (h: History, doc: Doc, alloc: Allocator, clock: number): { doc: Doc; history: History } => {
   if (alloc.agent !== h.agent) throw new Error("undo: allocator agent must match history agent");
   // Walk the log-derived frontier: the most-recent LIVE edit unit (NOT the tail), so a second
   // consecutive undo reaches the edit BELOW the just-undone one instead of toggling it back.
@@ -116,7 +125,7 @@ export const undo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; histor
   let U = invs.reduce((acc, x) => (acc ? compose(acc, x) : x));
 
   // RECONCILE over the currently-LIVE edits strictly after the unit (multi-level outcome-2).
-  U = reconcileOverLive(h, unit, U);
+  U = stamped(reconcileOverLive(h, unit, U), clock);
 
   const preUndoDoc = doc;
   const doc2 = apply(doc, U);
@@ -130,7 +139,7 @@ export const undo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; histor
   };
 };
 
-export const redo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; history: History } => {
+export const redo = (h: History, doc: Doc, alloc: Allocator, clock: number): { doc: Doc; history: History } => {
   if (alloc.agent !== h.agent) throw new Error("redo: allocator agent must match history agent");
   // Log-derived redo frontier: the most-recently-undone-not-redone unit + its undo entry.
   const top = topUnitToRedo(h.log);
@@ -142,7 +151,7 @@ export const redo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; histor
   let R = r.tx;
   // RECONCILE the re-applied edit over the currently-LIVE edits strictly after the unit — the
   // symmetric counterpart to undo's reconcile.
-  R = reconcileOverLive(h, unit, R);
+  R = stamped(reconcileOverLive(h, unit, R), clock);
   const doc2 = apply(doc, R);
   // APPEND a "redo"-kind entry stamping targetUnit = the restored unit's id (net += -1 for it).
   const redoEntry: HistoryEntry = Object.freeze({ tx: R, base: doc, undoGroup: undefined, kind: "redo" as const, invertible: true, unitId: `unit-${h.nextUnit}`, targetUnit: undoEntry.targetUnit });

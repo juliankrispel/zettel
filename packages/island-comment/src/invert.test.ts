@@ -107,10 +107,10 @@ test("undo -> redo round-trips a setResolved exactly via History", () => {
   h = commit(h, t, before);
   expect(resolvedOf(d)).toBe(true);
 
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(resolvedOf(d)).toBe(false); // restored to before's effective (default) verdict
 
-  ({ doc: d, history: h } = redo(h, d, alloc));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(resolvedOf(d)).toBe(true); // re-resolved
 });
 

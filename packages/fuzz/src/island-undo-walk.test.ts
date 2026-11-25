@@ -52,7 +52,7 @@ test("pin 10 (control): same-agent removeRow -> undo(revive) -> removeRow conver
       const afterT1 = apply(baseDoc, t1);
       const h = commit(emptyHistory("a"), t1, baseDoc);
       const alloc = createAllocator("a", 1_000_000);
-      const { history: h2 } = undo(h, afterT1, alloc);
+      const { history: h2 } = undo(h, afterT1, alloc, 0);
       const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // the REAL revive tx (fresh id from alloc)
       const t3 = tx({ origin: "a", agent: "a" }, removeRow(ISLAND, row, alloc.alloc(1)[0]!));
 
@@ -86,7 +86,7 @@ test("pin 10 (cross-agent race): agent A's undo-produced revive vs agent B's con
         const afterT1 = apply(baseDoc, t1);
         const h = commit(emptyHistory("a"), t1, baseDoc);
         const alloc = createAllocator("a", 1_000_000);
-        const { history: h2 } = undo(h, afterT1, alloc);
+        const { history: h2 } = undo(h, afterT1, alloc, 0);
         const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // agent A's real revive tx
 
         const bAlloc = createAllocator(agentB, 2_000_000);
@@ -125,7 +125,7 @@ const buildAgentATxns = (plan: PlanA): Transaction[] => {
   const h = commit(emptyHistory("a"), t1, baseDoc);
   const alloc = createAllocator("a", 1_000_000);
   if (plan.secondKind === "undo") {
-    const { history: h2 } = undo(h, afterT1, alloc);
+    const { history: h2 } = undo(h, afterT1, alloc, 0);
     const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // real undo-produced revive
     return [t1, t2];
   }

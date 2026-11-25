@@ -405,7 +405,13 @@ export const createTxnLoop = (
   const undoRedo = (kind: "undo" | "redo"): boolean => {
     const before = history;
     const beforeDoc = doc;
-    const result = kind === "undo" ? historyUndo(history, doc, alloc) : historyRedo(history, doc, alloc);
+    // STOPGAP (causal-clock Task 6; Task 7 gives edits and undo/redo one clock source): this
+    // engine's own edits are still clockless, so its undo/redo is too. Before this task the inverse
+    // inherited the edit's absent clock; 0 reproduces that exactly. A clock past the doc's
+    // (`highClock + 1`) would let the undo outrank the user's NEXT clockless edit forever — type,
+    // bold, undo, bold would lose the second bold (editor.test.ts Probe 1).
+    const clock = 0;
+    const result = kind === "undo" ? historyUndo(history, doc, alloc, clock) : historyRedo(history, doc, alloc, clock);
     if (result.history === before) return false;
     doc = result.doc;
     history = result.history;

@@ -634,7 +634,7 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   // "heading" override, letting attrs fall back to T's own declared markerType
   // ("paragraph"). Structurally identical in shape to turnInto's own mark op (same
   // marker id, single position), so it must take the SAME fast path.
-  ({ doc: d, history: h } = undo(h, d, alloc));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
   const tree2 = p.project(d);
   eq(tree2, project(d)); // bit-identical to pure, again
   expect(p.forestVisits()).toBeGreaterThan(0);
