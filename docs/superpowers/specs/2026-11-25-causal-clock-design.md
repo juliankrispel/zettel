@@ -47,12 +47,19 @@ peer sets it to one more than the highest clock it has seen, including its own. 
 receiving a peer's transaction it raises its own high-water mark to that transaction's
 clock. A missing clock reads as `0`.
 
-**The stamp.** Every register write is identified by a stamp: the transaction's clock plus
-the op id it already carries. One comparator, exported from `@zettel/model`:
+**The stamp.** Every register write is identified by a stamp: the op id it already carries,
+with the transaction's clock riding inside it as an optional `clock` field
+(`Stamp = PositionId & { clock?: number }`). Identity (`pidEquals`,
+`serializePositionId`) ignores the clock. One comparator, exported from `@zettel/model`:
 
 ```
-stampCompare(a, b) = a.clock - b.clock, then pidCompare(a.id, b.id)
+stampCompare(a, b) = (a.clock ?? 0) - (b.clock ?? 0), then pidCompare(a, b)
 ```
+
+*Amended while planning (2026-11-25):* the first draft kept the clock in separate fields
+(`livenessClock`, `MarkOp.clock`). Carrying it inside the id means every place that already
+stores or forwards a register's id carries the clock for free, so far fewer sites change and
+none can forget it.
 
 This is the same ordering as `compareOrder` in `packages/editor-core/src/store.ts`
 (`seq`, then agent, then counter). The collaboration client's Lamport `seq` and this clock
@@ -62,18 +69,23 @@ are meant to be the same number.
 including into island slots (`ops.ts` slot recursion) and into `RunStore.applySplice`, so
 both store backends see it. Code that mints ids does not change.
 
-**The document's high-water mark.** A `Doc` carries the highest clock it has ever applied,
-maintained by `apply` and written by `serialize` only when non-zero. This is how an engine
-handed a document it did not build (a seed, a `setDoc`, a snapshot base) knows what its
-next clock must exceed, without walking the document.
+**The document's high-water mark.** `highClock(doc)` returns the highest clock on any stamp
+in the document, slots and island properties included. It is derived, not stored: computed
+by one walk the first time it is asked of a document, memoized, and carried forward by
+`apply` in O(1). This is how an engine handed a document it did not build (a seed, a
+`setDoc`, a snapshot base) knows what its next clock must exceed. *Amended while planning:*
+the first draft stored it on `Doc`; a derived value cannot be dropped by one of the ~100
+places that build a `Doc` literal, and needs no serialization change.
 
-- *Text liveness.* A run keeps `livenessId` and gains `livenessClock?: number` beside it.
-  A delete or revive wins only when its stamp strictly outranks the run's current stamp.
-- *Marks.* A `MarkOp` gains `clock?: number`, set when the op is appended to the document's
-  mark log. Every fold that picks a winner among competing marks uses `stampCompare`.
-- *Island properties.* The model facet's `applyChange` receives the stamp as a third
-  argument, and each island stores the clock beside the op id it already stores for its
-  registers.
+- *Text liveness.* The `livenessId` written onto a run is the op's `livenessId` with the
+  clock attached. A delete or revive wins only when its stamp strictly outranks the run's
+  current stamp.
+- *Marks.* A `MarkOp`'s `id` gets the clock attached when the op is appended to the
+  document's mark log. Every fold that picks a winner among competing marks uses
+  `stampCompare`.
+- *Island properties.* The model facet's `applyChange` receives the clock as a third
+  argument, and each island attaches it to the op id it already stores for its registers.
+  An island's `idsInProps` must return those stored ids, so `highClock` can see them.
 
 **The sites.** `pidCompare` picks a winner at these places today; all move to
 `stampCompare`:
@@ -86,8 +98,8 @@ next clock must exceed, without walking the document.
 
 The reading index is two paths and both change: `foldTxn` stamps from `txn.meta.clock`,
 `recomputeIndex` reads stamps off the document, and `Claim` / `MarkerRunFacts` carry the
-clock. Every equality check that compares a run's liveness (`ops.ts`, `sumtree.ts`) includes
-`livenessClock`.
+clock. Every equality check that compares a run's liveness (`ops.ts`, `sumtree.ts`) compares
+the clock as well as the id.
 
 Uses of `pidCompare` that only produce a stable sort are left alone: canonical mark-log
 order in `serialize.ts`, table row ordering, the rebase tie-break, and `retirerMap` in
@@ -104,7 +116,7 @@ unreachable.
 - `store` (replay) invents nothing, as today. `commit(seq, …)`, `undo(seq)` and `redo(seq)`
   keep their signatures, and the `seq` the caller passes **is** the clock: the store writes
   it to `meta.clock`. Choosing a `seq` above the document's high-water mark is the caller's
-  job; the store refuses a local commit whose `seq` is not.
+  job; the store refuses a local commit whose `seq` is not (when the mark is above zero).
 - A peer's transaction is applied with the clock in its own `meta`, never rewritten.
   `canonicalizeTxn` preserves it. If it has no clock it reads as `0`, whatever its
   `OrderKey.seq` says; see Old data.
@@ -121,9 +133,9 @@ nothing. The existing same-agent counter dominance stays as the tie-break within
 `mount.ts`). A trial delete applied at clock `0` can lose and shift every later offset, so
 trial transactions are stamped with the engine's next clock.
 
-**Serialization.** `livenessClock` and a mark op's `clock` are written only when non-zero,
-so a document with no clocks serializes to exactly the bytes it does today. A run's
-`livenessClock` takes part in run coalescing like any other field.
+**Serialization.** A stamp's `clock` is attached only when non-zero, so a document with no
+clocks serializes to exactly the bytes it does today. A run's stamp, clock included, takes
+part in run coalescing like any other field.
 
 **Old data.** Stamps with no clock read as clock `0`. Existing records load unchanged, name
 order still decides among their old stamps, and any new write beats any old stamp. An old
@@ -159,6 +171,5 @@ are not supported.
 ## Left to the builder
 
 - The exact name and shape of the stamp type and of the third `applyChange` argument.
-- The field name and serialized key for the document's high-water mark.
 - How island packages store the clock next to their existing op ids.
 - Test layout, and whether the two engines share one small clock helper.
