@@ -146,3 +146,15 @@ test("regression: revive-family cross-agent race is order-free even in the adver
   const divergence = deliveryOrderFree(base, [t1, t2, t3]);
   expect(divergence).toBeNull(); // order-free — the asymmetry is consistent, not order-dependent
 });
+
+test("rawDeliver forwards each transaction's clock: a later clock wins whichever name sorts higher", () => {
+  // "zz" deletes the "h" at clock 1; "aa" revives it at clock 2. By name alone "zz" would win; by
+  // clock "aa" does, in either delivery order, exactly as `apply` decides it.
+  const P = pid("s", 0);
+  const base = doc(text(P, "hi"));
+  const del: Transaction = { meta: { origin: "t", agent: "zz", clock: 1 }, ops: [{ op: "splice", deleteIds: [P], livenessId: pid("zz", 1) }] };
+  const rev: Transaction = { meta: { origin: "t", agent: "aa", clock: 2 }, ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: pid("aa", 1) }] };
+  expect(materialize(apply(apply(base, del), rev))).toBe("hi");
+  expect(materialize(rawDeliver(base, [del, rev]))).toBe("hi");
+  expect(materialize(rawDeliver(base, [rev, del]))).toBe("hi");
+});

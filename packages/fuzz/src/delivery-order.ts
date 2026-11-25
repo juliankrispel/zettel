@@ -48,7 +48,9 @@ export const rawDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
         // `pnpm typecheck` (TS2322 + TS2769 on this line) — confirmed by reverting and running
         // typecheck (2026-07-31, task 1 fix round). No fuzz run here currently drives a skipped
         // op through this fold, so it is typecheck, not a red test, that guards this site.
-        acc = t.ops.reduce((d, op) => applyOp(d, op), acc);
+        // The transaction's clock is forwarded, as `apply` does: without it every op would resolve
+        // its registers at clock 0 and raw delivery would decide races by name alone.
+        acc = t.ops.reduce((d, op) => applyOp(d, op, undefined, t.meta.clock), acc);
         pending.splice(i, 1);
         progress = true;
       } else i++;
