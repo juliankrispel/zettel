@@ -28,7 +28,7 @@ const bytesConverge = (base: Doc, t1: Transaction, t2: Transaction): void => {
   if (l !== r) throw new Error(`clocked replicas serialized to DIFFERENT bytes:\n  L=${l}\n  R=${r}`);
 };
 
-test("clockReachability: the lowest-named agent's later write stands on every register, in every delivery order", () => {
+test("clockReachability: the lowest-named agent's later write stands on text liveness, link/bold marks, table row/column liveness and comment resolved, in every delivery order", () => {
   fc.assert(
     fc.property(arbClockReachability, (s) => clockReachability(clockReachabilityBase, s.causal, s.delivery, s.probes)),
     { numRuns: 1000 },

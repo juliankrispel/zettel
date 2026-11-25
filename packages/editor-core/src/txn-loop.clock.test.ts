@@ -110,9 +110,9 @@ describe("txn-loop chooses the clock", () => {
   });
 
   test("bold, delete, undo: the text returns bold and the undo adds no mark ops", () => {
-    // The inversion of a delete runs trial applies internally; they must run at the original
-    // transaction's clock now that engine edits are clocked, or the restored span reads unbolded
-    // (or the undo has to mint fresh mark ops to repaint it).
+    // Asserts that undoing a delete of bolded text, with every step clocked by the loop, revives
+    // exactly the deleted span, that the revived span reads bold again through the original bold
+    // mark (the text after it stays unbolded), and that the undo adds no mark op to do so.
     const loop = createTxnLoop(seed(), { agent: "user" });
     const bold = addMark(loop.getDoc(), 1, 6, "bold", loop.alloc.alloc(1)[0]!, true);
     loop.commit(tx({ origin: "user", agent: "user" }, bold), "edit");

@@ -6,6 +6,7 @@ import { addMark, attributesAt } from "./marks.js";
 import { apply, type Transaction } from "./transaction.js";
 import { commit, emptyHistory, redo, undo, type History } from "./history.js";
 import { serialize } from "./serialize.js";
+import { marker, materialize, positionCount, spliceAt } from "./index.js";
 
 // Undo and redo are fresh writes: each is stamped with the clock its caller hands it, so an undo
 // wins a last-writer-wins race by being the later write, not by its author's name.
@@ -104,5 +105,29 @@ describe("undo and redo take a clock", () => {
       expect(lastEntry(r.history).tx.meta.clock).toBe(5);
       for (const o of [1, 2, 3]) expect(attributesAt(r.doc, o)["bold"]).toBe("low");
     });
+  });
+});
+
+// `invert`'s base-diff folds the inverse's splices (`D`) at the transaction's own clock. A
+// transaction that both deletes and adds a mark over a region a higher-named peer bolded by an
+// earlier clock is the shape that needs it: folded at clock 0, the diff misreads what the
+// transaction won, and undo no longer restores the pre-edit document.
+describe("invert's splice fold resolves at the transaction's clock", () => {
+  test("delete + bold in one clocked transaction over a peer's earlier bold undoes to the exact pre-edit document", () => {
+    const snap = (d: Doc): string =>
+      `${materialize(d)}|${Array.from({ length: positionCount(d) }, (_, o) => JSON.stringify(attributesAt(d, o))).join("")}`;
+    let d: Doc = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello world"));
+    d = apply(d, { meta: meta("zz", 1), ops: [addMark(d, 1, 5, "bold", pid("zz", 1), true)] });
+    const alloc = createAllocator("a", 1);
+    const before = d;
+    const t: Transaction = {
+      meta: meta("a", 2),
+      ops: [spliceAt(d, 1, 2, undefined, undefined, undefined, alloc.alloc(1)[0]!), addMark(d, 4, 9, "bold", alloc.alloc(1)[0]!, true)],
+    };
+    d = apply(d, t);
+    expect(snap(d)).not.toBe(snap(before));
+    const r = undo(commit(emptyHistory("a"), t, before), d, alloc, 3);
+    expect(materialize(r.doc)).toBe(materialize(before));
+    expect(snap(r.doc)).toBe(snap(before));
   });
 });
