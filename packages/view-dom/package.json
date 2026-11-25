@@ -1,0 +1,14 @@
+{
+  "name": "@zettel/view-dom",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": { "types": "./src/index.ts", "default": "./src/index.ts" },
+    "./island-registry": { "types": "./src/islands/island-registry.ts", "default": "./src/islands/island-registry.ts" }
+  },
+  "dependencies": { "@zettel/model": "workspace:*", "@zettel/markdown": "workspace:*", "@zettel/projection": "workspace:*", "@zettel/editor-core": "workspace:*", "@zettel/text-diff": "workspace:*" },
+  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
+}

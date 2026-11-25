@@ -1,0 +1,406 @@
+import { attrsEqual, isDeleted, offsetOf, type Doc, type PositionId } from "@zettel/model";
+import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
+import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
+import { project } from "./project.js";
+import { buildMarkIndex } from "./mark-index.js";
+import { getIslandProjection } from "./island-registry.js";
+import { membershipOf, type ChangeSet } from "./change-set.js";
+
+export type { RawBlock };
+
+// One segment item per live run-slice, in document order. `segment` never merges or
+// groups — that's `assembleForest`'s job, so per-chunk callers (the incremental
+// projector, Task 6) can split the item stream at any boundary and still coalesce
+// correctly downstream.
+export type SegItem =
+  | { readonly kind: "marker"; readonly block: RawBlock }
+  | { readonly kind: "inline"; readonly node: InlineNode };
+
+export interface Segmentation {
+  readonly items: readonly SegItem[];
+}
+
+export const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
+export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
+
+// A paint decoration overlays a computed `class` attr onto the covered text offsets
+// at render time, WITHOUT touching the record (doc/markOps are never mutated). Half-open
+// range [from, to). Purely additive: never overrides a real mark attr.
+export interface AbsoluteDecoration {
+  readonly from: number;
+  readonly to: number;
+  readonly className: string;
+}
+
+// A block-relative decoration is anchored to the block marker, which survives
+// text edits. `from`/`to` are offsets in that block's inline content (zero is
+// its first character), never document offsets. This gives incremental
+// projectors a stable identity while absolute decorations remain the generic
+// interop form.
+export interface BlockDecoration {
+  readonly block: PositionId;
+  readonly from: number;
+  readonly to: number;
+  readonly className: string;
+}
+
+export type Decoration = AbsoluteDecoration | BlockDecoration;
+
+export const isBlockDecoration = (decoration: Decoration): decoration is BlockDecoration => "block" in decoration;
+
+export const resolveDecorations = (doc: Doc, decorations: readonly Decoration[]): readonly AbsoluteDecoration[] => {
+  const out: AbsoluteDecoration[] = [];
+  for (const decoration of decorations) {
+    if (!isBlockDecoration(decoration)) {
+      out.push(decoration);
+      continue;
+    }
+    if (isDeleted(doc, decoration.block)) continue;
+    const markerOffset = offsetOf(doc, decoration.block);
+    if (markerOffset === null) continue;
+    out.push({
+      from: markerOffset + 1 + decoration.from,
+      to: markerOffset + 1 + decoration.to,
+      className: decoration.className,
+    });
+  }
+  return out;
+};
+
+// showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
+// deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
+// WITHOUT advancing the live offset. Absent / false ⇒ byte-identical to the live projection.
+export interface ProjectOpts {
+  readonly showDeleted?: boolean;
+  /**
+   * A DIFF READING: emit only the tombstones whose DELETER falls inside these writes, and flag
+   * the live text those writes minted. `showDeleted` is the unscoped special case and is
+   * unaffected by this; an empty change set reads byte-identically to the live projection.
+   */
+  readonly changes?: ChangeSet;
+}
+
+// Sweep decorations into a per-offset canonical class lookup: for an offset, the class is
+// ALL covering decorations' classNames split on whitespace, collected into a Set, sorted,
+// and joined by a single space -- so equal coverage produces an equal string, which is what
+// `mergeInline`'s attrsEqual seam-merge needs to coalesce runs correctly.
+export const buildClassAt = (decorations: readonly AbsoluteDecoration[]): ((offset: number) => string | undefined) => {
+  if (decorations.length === 0) return () => undefined;
+  const classesAt = new Map<number, Set<string>>();
+  for (const d of decorations) {
+    for (let off = d.from; off < d.to; off++) {
+      let set = classesAt.get(off);
+      if (!set) { set = new Set<string>(); classesAt.set(off, set); }
+      for (const cls of d.className.split(/\s+/)) if (cls) set.add(cls);
+    }
+  }
+  const resolved = new Map<number, string>();
+  for (const [off, set] of classesAt) resolved.set(off, [...set].sort().join(" "));
+  return (offset) => resolved.get(offset);
+};
+
+// 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
+// inline-object / island, and one SegItem per character for text runs (pre-merge).
+export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
+  const items: SegItem[] = [];
+  const classAt = buildClassAt(resolveDecorations(doc, decorations));
+  // Mark attributes come from the index, NOT from `attributesAt(doc, offset)` per offset.
+  // Both fold identically by construction (mark-index.ts's header states the obligation;
+  // mark-index-retirement.test.ts asserts equality at every offset) — the difference is
+  // WHERE the anchor resolution happens. `attributesAt` re-resolves every mark op's two
+  // anchors on every call, so calling it once per character made this O(chars x markOps)
+  // sumtree/HAMT walks: one 12,845-char comment body with 76 marks cost 956 ms. The index
+  // pays those resolutions ONCE per doc, which is the same trick `projector.ts`'s main-doc
+  // text path already uses via `foldAttrsAt`. Pinned by segment-scaling.test.ts.
+  const marks = buildMarkIndex(doc);
+  // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
+  const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
+  let offset = 0;
+  for (const r of doc.store.runs()) {
+    if (r.deleted === true) {
+      // showDeleted READING: surface a deleted TEXT run at its document position,
+      // one node per char (assembleForest's mergeInline coalesces adjacent equal
+      // ones), carrying ONLY {deleted, deletedBy}. deletedBy is the run's livenessId
+      // agent (the deleter, ADR 006) — never a live-space mark fold, since a
+      // tombstone has no live offset (its marks are a named deferral). Deleted
+      // markers/islands/inline-objects stay fully skipped (v1 = text).
+      // A DIFF READING shows a tombstone when a change set names the write that REMOVED it --
+      // `livenessId` is the deleter (ADR 006), and "did these writes remove this text" is a
+      // question about the deleter, never about the author who first typed it.
+      //
+      // BORN AND BURIED inside the same set: the reader never saw this text live, so neither arm
+      // claims it -- showing it struck through would report a keystroke, not a change. Tested on
+      // the run's FIRST character, which is what identifies a wholly-deleted run here; a splice
+      // addresses characters, so the store has already split any run that straddles the boundary.
+      // BORN AND BURIED, for a whole passage as much as for its words: a block somebody added and
+      // somebody else removed, both inside this set, was never live for the reader. Emitted, it is
+      // an empty passage -- a bullet with nothing beside it, counted as a change and walked to
+      // (owner, on screen, 2026-09-24). A marker takes the same rule its text already takes.
+      const bornHere = inSet(r.kind === "text" ? r.startId : r.id);
+      const named = opts?.changes !== undefined && r.livenessId !== undefined
+        && inSet(r.livenessId) && !bornHere;
+      if ((opts?.showDeleted === true || named) && r.kind === "text") {
+        for (const ch of r.text) {
+          items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
+        }
+      }
+      // A WHOLE BLOCK SOMEBODY REMOVED KEEPS ITS OWN BOUNDARY (owner's ruling, 2026-09-24).
+      // Deleting a paragraph deletes its marker, and the marker is what separates one block from
+      // the next; skipped, its words flow into the paragraph above and read as though they had
+      // always been part of it (seen on a real record the same day). A diff reading emits the dead
+      // marker as the boundary it was, opening a block that holds only tombstones -- which is
+      // exactly how a passage that is gone should read.
+      //
+      // ONLY FOR A NAMED DELETION, and never under `showDeleted`: that reading's contract is
+      // "text, and markers stay skipped" (v1), and every other reading treats a dead marker as
+      // absent. The block type and parent come from the RUN, not from a mark fold: a fold reads
+      // the live offset, which here is the NEXT block's, and would file this one under its
+      // neighbour's parent.
+      if (named && r.kind === "marker") {
+        items.push({ kind: "marker", block: { id: r.id, blockType: r.markerType, parent: r.parent, removed: true } });
+      }
+      continue; // a tombstone advances NO live offset (offset only counts live positions)
+    }
+    if (r.kind === "marker") {
+      const attrs = marks.attrsAt(offset);
+      const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
+      const parentAttr = attrs["parent"];
+      const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
+      const checked = attrs["checked"];
+      items.push({
+        kind: "marker",
+        block: {
+          id: r.id,
+          blockType,
+          parent,
+          ...(typeof checked === "boolean" ? { checked } : {}),
+        },
+      });
+      offset += 1; continue;
+    }
+    if (r.kind === "inline-object") {
+      items.push({ kind: "inline", node: { kind: "inline-object", id: r.id, objectType: r.objectType, props: r.props } });
+      offset += 1; continue;
+    }
+    if (r.kind === "island") {
+      const facet = getIslandProjection(r.islandType);
+      let node: IslandNode;
+      if (facet) {
+        node = facet.project(r, project);
+      } else {
+        const slots: Record<string, ProjTree> = {};
+        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
+        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
+      }
+      items.push({ kind: "inline", node });
+      offset += 1; continue;
+    }
+    // text: one inline item per character (pre-seam-merge)
+    for (let i = 0; i < r.text.length; i++) {
+      const ch = r.text[i]!, off = offset++;
+      const base = marks.attrsAt(off);
+      const cls = classAt(off);
+      const a = cls === undefined ? base : { ...base, class: cls };
+      // A DIFF READING flags the characters a named write minted. PER CHARACTER, because
+      // `apply()` coalesces adjacent runs: one TextRun's characters can belong to two batches,
+      // so a per-run test would be right on an op-built document and wrong on the same record
+      // after a serialize/load round trip. `mergeInline` folds the equal-attrs neighbours back
+      // into one node afterwards, so this costs nothing and the split lands exactly where the
+      // write stopped.
+      const flagged = opts?.changes !== undefined
+        && inSet({ agent: r.startId.agent, counter: r.startId.counter + i })
+        ? { ...a, inserted: true, insertedBy: r.startId.agent }
+        : a;
+      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: flagged } });
+    }
+  }
+  return { items };
+};
+
+// Seam-merge adjacent same-attrs TextNodes (content equality via `attrsEqual`, not
+// reference equality) within one block's already-ordered inline list. Extracted so
+// both `assembleForest` (groups a flat, full-doc SegItem stream) and the
+// block-incremental projector (Task 10 — recomputes only DIRTY blocks' inline by
+// concatenating their contributing chunks' cached inline and re-merging the seam)
+// share the exact same merge semantics; a text run split across a chunk boundary,
+// or two same-attrs runs in adjacent chunks within one block, must still coalesce
+// to a single TextNode.
+export const mergeInline = (nodes: readonly InlineNode[]): InlineNode[] => {
+  const out: InlineNode[] = [];
+  for (const node of nodes) {
+    if (node.kind === "text") {
+      const last = out[out.length - 1];
+      if (last && last.kind === "text" && attrsEqual(last.attrs, node.attrs)) {
+        out[out.length - 1] = { kind: "text", text: last.text + node.text, attrs: last.attrs } satisfies TextNode;
+        continue;
+      }
+    }
+    out.push(node);
+  }
+  return out;
+};
+
+export interface AssembledBlock {
+  readonly id: PositionId;
+  readonly blockType: string;
+  readonly parent: PositionId | undefined;
+  readonly checked?: boolean;
+  /** The passage a named write removed; carried to the node so a surface can show it as gone. */
+  readonly removed?: true;
+  readonly inline: readonly InlineNode[];
+}
+
+// Build the forest in document order from an ALREADY-CORRECTED parent map (blockId key
+// -> corrected parent, `resolveParent`'s output per block). Split out from `buildForest`
+// (below) so the incremental projector (Task 7, packages/projection/src/projector.ts)
+// can build the output tree from a CACHED corrected-parent map on its fast path — reusing
+// this exact node-construction logic — without paying `buildForest`'s O(blocks)
+// `resolveParent` recompute when nothing that could change a corrected parent happened.
+export const buildForestFromCorrectedParents = (
+  blocks: readonly AssembledBlock[],
+  correctedParent: ReadonlyMap<string, PositionId | undefined>,
+  deadTypeOf?: DeadTypeResolver,
+): ProjTree => {
+  const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
+  const nodes = blocks.map((b) => {
+    const withRemoved = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const base = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
+    const n = b.checked === undefined ? base : { ...base, checked: b.checked };
+    nodeOf.set(key(b.id), n);
+    return n;
+  });
+  // Root-promoted blocks are carried with their AssembledBlock so the shadow pass below
+  // can read the DECLARED (raw) parent — the corrected parent is `undefined` by
+  // definition here and carries no evidence of the intended container.
+  const roots: { node: BlockNode & { _children: BlockNode[] }; ab: AssembledBlock }[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]!, ab = blocks[i]!;
+    const cp = correctedParent.get(key(n.id));
+    if (cp && nodeOf.has(key(cp))) nodeOf.get(key(cp))!._children.push(n);
+    else roots.push({ node: n, ab });
+  }
+  // freeze _children into children
+  const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
+    const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
+    const base = n.removed === true ? { ...core, removed: true as const } : core;
+    return n.checked === undefined ? base : { ...base, checked: n.checked };
+  };
+  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf) };
+};
+
+// Resolves the RAW markerType of a marker that is not among the live blocks — i.e. a
+// tombstone. Supplied by the caller because it needs the Doc, which the forest builders
+// are deliberately free of. Absent ⇒ shadow types fall back to DEFAULT_CONTAINER.
+export type DeadTypeResolver = (id: PositionId) => string | undefined;
+
+// THE ONE DOOR shadows come through. Wrap every maximal run of CONSECUTIVE root-level
+// blocks that root cannot contain and that share a declared parent, in a shadow
+// container. Three properties this shape buys, each load-bearing:
+//
+//   • Document order is exact. Grouping only consecutive blocks means a shadow never
+//     hoists a distant sibling up next to its group — which would reorder the READING,
+//     a far worse defect than the one being repaired.
+//   • blockType is never mutated, so a block's own children stay valid under it (the
+//     failure that sank the "re-type root-invalid blocks to paragraph" design: a
+//     list-item retyped to paragraph illegally contains its own sub-list).
+//   • Grouping is neighbour-dependent, but ONLY here in tree construction — never in
+//     `resolveParent`, whose per-block locality ADR 005's cycle valve depends on. Adding
+//     or removing a root block is a STRUCTURAL change, which already forces a full
+//     forest rebuild in the incremental projector, so the grouping cannot go stale.
+export const encloseRootInvalid = (
+  roots: readonly { node: BlockNode; ab: AssembledBlock }[],
+  blocks: readonly AssembledBlock[],
+  deadTypeOf: DeadTypeResolver | undefined,
+): ChildNode[] => {
+  const liveType = new Map(blocks.map((b) => [key(b.id), b.blockType]));
+  const groupKey = (ab: AssembledBlock): string => (ab.parent === undefined ? "$none" : key(ab.parent));
+  const declaredParentType = (ab: AssembledBlock): string | undefined =>
+    ab.parent === undefined ? undefined : liveType.get(key(ab.parent)) ?? deadTypeOf?.(ab.parent);
+
+  // The enclosure predicate is "a container is KNOWN for this block", not merely "root
+  // cannot contain it". CONTAINMENT's `root` row is a declared vocabulary, not a census:
+  // block types outside it (e.g. `marginalia`, which legitimately lives at root) are not
+  // damage, and must be left exactly where they are rather than wrapped in an invented
+  // container. `shadowTypeFor` already returns undefined for anything root can hold.
+  const enclosureType = (ab: AssembledBlock): string | undefined =>
+    shadowTypeFor(ab.blockType, declaredParentType(ab));
+
+  // Fast path: the overwhelmingly common case is a document with nothing to repair.
+  if (!roots.some(({ ab }) => enclosureType(ab) !== undefined)) return roots.map(({ node }) => node);
+
+  const out: ChildNode[] = [];
+  let i = 0;
+  while (i < roots.length) {
+    const head = roots[i]!;
+    const blockType = enclosureType(head.ab);
+    if (blockType === undefined) { out.push(head.node); i++; continue; }
+    const gk = groupKey(head.ab);
+    const members: BlockNode[] = [];
+    while (i < roots.length) {
+      const m = roots[i]!;
+      if (enclosureType(m.ab) !== blockType || groupKey(m.ab) !== gk) break;
+      members.push(m.node); i++;
+    }
+    out.push({ kind: "shadow", blockType, children: members });
+  }
+  return out;
+};
+
+// Parent-correction + forest build over an already-assembled (seam-merged) block
+// list, in document order. Shared by `assembleForest` (below, grouped from a flat
+// SegItem stream) and the block-incremental projector (Task 10, which assembles
+// this list directly from its per-block cache — O(blocks) — instead of re-grouping
+// a flat item stream every call).
+export const buildForest = (blocks: readonly AssembledBlock[], deadTypeOf?: DeadTypeResolver): ProjTree => {
+  const byId = new Map<string, RawBlock>(blocks.map((b) => [key(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]));
+  const correctedParent = new Map<string, PositionId | undefined>();
+  for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId));
+  return buildForestFromCorrectedParents(blocks, correctedParent, deadTypeOf);
+};
+
+// A Doc-backed DeadTypeResolver: the raw markerType of a TOMBSTONED marker. `runsFrom`
+// is the store's bounded lookup (O(log n) to the leaf holding the id), so this costs
+// nothing on documents with no damage — it is only ever called for a block whose
+// declared parent is absent from the live set.
+export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
+  for (const r of doc.store.runsFrom(id)) {
+    return r.kind === "marker" && r.id.agent === id.agent && r.id.counter === id.counter ? r.markerType : undefined;
+  }
+  return undefined;
+};
+
+// 2. Group inline items into blocks at marker boundaries (falling back to one
+// IMPLICIT paragraph when there's no leading marker), seam-merge each block's
+// inline, correct parents, and build the block forest in document order.
+export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeResolver): ProjTree => {
+  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; removed?: true; inline: InlineNode[] };
+  const raws: Raw[] = [];
+  const ensure = (): Raw => {
+    if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
+    return raws[raws.length - 1]!;
+  };
+  for (const item of items) {
+    if (item.kind === "marker") {
+      raws.push({
+        id: item.block.id,
+        markerType: item.block.blockType,
+        parent: item.block.parent,
+        ...(item.block.checked === undefined ? {} : { checked: item.block.checked }),
+        ...(item.block.removed === true ? { removed: true as const } : {}),
+        inline: [],
+      });
+      continue;
+    }
+    ensure().inline.push(item.node);
+  }
+  if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
+
+  return buildForest(raws.map((r) => ({
+    id: r.id,
+    blockType: r.markerType,
+    parent: r.parent,
+    ...(r.checked === undefined ? {} : { checked: r.checked }),
+    ...(r.removed === true ? { removed: true as const } : {}),
+    inline: mergeInline(r.inline),
+  })), deadTypeOf);
+};

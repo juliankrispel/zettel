@@ -1,0 +1,49 @@
+// A path is silent when its outcome is indistinguishable from success (ADR 021).
+//
+// This module is that ADR's vocabulary. A `Skip` is what a reader says instead of going quiet:
+// it names WHAT was not done and WHY, in a form a caller can count, aggregate, surface, or
+// assert on. It is deliberately NOT an error — the paths that emit it are ones where continuing
+// is correct (a replay must tolerate what it finds; validity is interpretation at read time).
+// What is not correct is continuing WITHOUT SAYING SO.
+//
+// `SkipCode` is a closed union rather than a free string on purpose: a gate asserts on a code,
+// so rewording a `detail` cannot silently un-guard a test, and a new member of the family cannot
+// be added without the type system asking where it belongs.
+export type SkipCode =
+  // An op:island change against an island whose type has no registered model facet. The op is
+  // dropped (the doc is unchanged) — the surface simply lacks the capability to interpret it.
+  | "unregistered-island-type"
+  // An op names an island — as its target, or as a step in its path — that is not in the doc.
+  | "island-absent"
+  // An offset that the view cannot address, because a view filter renders a subset of the model.
+  | "unaddressable-offset"
+  // A presentation hook threw. The doc mutation it accompanied stands; the hook's effect does not.
+  | "hook-threw"
+  // An editing gesture arrived as an inputType this surface does not model, so it was CANCELLED
+  // rather than allowed to proceed. The alternative — letting the browser's default run — is not
+  // a lesser degradation but a worse one: the browser writes into the DOM, the model never hears
+  // about it, and the two diverge until the next reconcile silently discards the difference.
+  // Refusing keeps the invariant (the DOM is a projection of the model, never a second source of
+  // truth) and makes the gap a visible no-op. `detail` names the inputType, which is what a
+  // consumer needs to decide whether to implement it.
+  | "unsupported-input"
+  // A mark or block type the markdown vocabulary cannot express (M2.5). The prose is
+  // exported; the formatting is not, and saying so is what stops the export being
+  // lossy in silence.
+  | "no-markdown-spelling"
+  // An island run met while exporting prose — a comment thread is not prose. It stays
+  // in the record; it does not appear in the file.
+  | "island-not-exportable"
+  // An island-file naming an id the collection already holds. Ids are minted once (one
+  // allocator counter space per agent; a post-retirement second life mints a FRESH id), so a
+  // duplicate is redelivery or hostility — either way the first value stands and we say so.
+  | "island-file-duplicate";
+
+export interface Skip {
+  readonly code: SkipCode;
+  readonly detail: string;
+}
+
+// Where a skip goes. Injectable everywhere it is accepted, exactly as `loadDoc`'s `onQuarantine`
+// already is — the shape this generalizes.
+export type SkipSink = (skip: Skip) => void;

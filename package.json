@@ -1,0 +1,36 @@
+{
+  "name": "@zettel/workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/with-fresh-tmpdir.mjs vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -b",
+    "typecheck:all": "node scripts/typecheck-all.mjs",
+    "play": "tsx packages/fuzz/src/playground.ts",
+    "bench": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/store-bench.ts",
+    "bench:projection": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/projection-bench.ts",
+    "bench:attrib": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/project-phase-attribution.ts",
+    "sample:corrections": "tsx packages/fuzz/src/sample-corrections.ts",
+    "fuzz:exhaustive": "ZETTEL_EXHAUSTIVE=1 vitest run packages/fuzz/src/exhaustive.test.ts",
+    "demo:build": "esbuild packages/view-dom/demo/entry.ts --bundle --format=esm --outfile=packages/view-dom/demo/bundle.js",
+    "demo:build:playground": "esbuild packages/view-dom/demo/playground.ts --bundle --format=esm --outfile=packages/view-dom/demo/playground.bundle.js",
+    "demo:build:m1-ime": "esbuild packages/view-dom/demo/m1-ime-fixture.ts --bundle --format=esm --outfile=packages/view-dom/demo/m1-ime-fixture.bundle.js",
+    "demo:build:table": "esbuild packages/view-dom/demo/table.ts --bundle --format=esm --outfile=packages/view-dom/demo/table.bundle.js",
+    "demo:build:spans": "esbuild packages/view-dom/demo/spans.ts --bundle --format=esm --outfile=packages/view-dom/demo/spans.bundle.js",
+    "demo:build:figure": "esbuild packages/view-dom/demo/figure.ts --bundle --format=esm --outfile=packages/view-dom/demo/figure.bundle.js",
+    "test:e2e": "playwright test",
+    "cli:install": "TGZ=$(npm pack ./tools/zettel-cli --silent --pack-destination \"${TMPDIR:-/tmp}\") && { npm rm -g zettel >/dev/null 2>&1 || true; } && npm i -g \"${TMPDIR:-/tmp}/$TGZ\" && rm -f \"${TMPDIR:-/tmp}/$TGZ\" && zettel --help >/dev/null && echo \"zettel installed: $(command -v zettel)\""
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "typescript": "7.0.2",
+    "vitest": "4.1.10",
+    "fast-check": "4.9.0",
+    "tsx": "4.23.1",
+    "jsdom": "^25",
+    "@playwright/test": "^1.48",
+    "esbuild": "^0.24",
+    "fake-indexeddb": "^6.2.5"
+  }
+}

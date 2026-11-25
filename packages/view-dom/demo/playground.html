@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>zettel view-dom playground</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        margin: 0;
+        padding: 2.5rem 1.5rem;
+        background: #f7f5f0;
+        color: #1f1c17;
+        font-family:
+          "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+        display: flex;
+        justify-content: center;
+      }
+      main {
+        width: 100%;
+        max-width: 42rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+        font-weight: 600;
+        margin: 0 0 0.25rem;
+      }
+      .subtitle {
+        margin: 0 0 1.5rem;
+        color: #6b6255;
+        font-size: 0.9rem;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+      }
+      .toolbar button {
+        appearance: none;
+        border: 1px solid #cabfa8;
+        background: #fffdf9;
+        color: #1f1c17;
+        border-radius: 6px;
+        min-width: 2.25rem;
+        height: 2.25rem;
+        font-size: 1rem;
+        cursor: pointer;
+        line-height: 1;
+      }
+      .toolbar button:hover {
+        background: #f0ead9;
+      }
+      .toolbar button#tb-bold {
+        font-weight: 700;
+      }
+      .toolbar button#tb-italic {
+        font-style: italic;
+      }
+      .toolbar button.active {
+        background: #3a5a40;
+        border-color: #3a5a40;
+        color: #ffffff;
+      }
+      .hint {
+        margin: 0 0 1rem;
+        color: #8a8071;
+        font-size: 0.8rem;
+      }
+      #editor {
+        background: #fffdf9;
+        border: 1px solid #cabfa8;
+        border-radius: 8px;
+        padding: 1.25rem 1.5rem;
+        min-height: 10rem;
+        font-size: 1.05rem;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        outline: none;
+      }
+      #editor:focus {
+        border-color: #3a5a40;
+        box-shadow: 0 0 0 2px rgba(58, 90, 64, 0.2);
+      }
+      #editor strong {
+        font-weight: 700;
+      }
+      #editor em {
+        font-style: italic;
+      }
+      #editor a {
+        color: #2b5aa7;
+        text-decoration: underline;
+      }
+      /* Task 5: syntax-highlight decoration -- colors keyword spans the
+         playground's tokenizer emits (see playground.ts's decorationsProvider). */
+      #editor .tok-kw {
+        color: #a1260d;
+        font-weight: 600;
+      }
+      /* Task 3 (attribution-exposure slice): per-author coloring — a SUBTLE quiet hint,
+         not a highlighter. No background fill; just a faint 1px underline in the agent's
+         hue. "author-a" is the LOCAL agent ("user"); "author-b" the remote ("collab"). */
+      #editor .author-a { border-bottom: 1px solid rgba(43, 90, 167, 0.4); }
+      #editor .author-b { border-bottom: 1px solid rgba(181, 84, 26, 0.4); }
+      /* showDeleted slice: the read-only track-changes panel. Read-only render of
+         project(liveDoc, …, {showDeleted:true}); never edited, so contenteditable is
+         off (playground.ts also sets it false defensively). */
+      #track-changes {
+        background: #fbf7f2;
+        border: 1px dashed #cabfa8;
+        border-radius: 8px;
+        padding: 1.25rem 1.5rem;
+        min-height: 4rem;
+        font-size: 1.05rem;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        color: #1f1c17;
+      }
+      /* Deleted text is de-emphasized: dimmed to a muted grey, with the DELETER conveyed
+         only by a subtly-tinted strike line (not saturated fills). */
+      #track-changes del { text-decoration: line-through; color: #9a8f80; }
+      #track-changes del.del-author-user { text-decoration-color: rgba(181, 84, 26, 0.6); }
+      #track-changes del.del-author-collab { text-decoration-color: rgba(43, 90, 167, 0.6); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>zettel playground</h1>
+      <p class="subtitle">A readable demo of the model-authoritative contenteditable loop with a bold/italic/link toolbar.</p>
+      <div class="toolbar">
+        <button id="tb-bold" type="button" aria-pressed="false" aria-label="Bold">B</button>
+        <button id="tb-italic" type="button" aria-pressed="false" aria-label="Italic">I</button>
+        <button id="tb-link" type="button" aria-pressed="false" aria-label="Link">&#128279;</button>
+        <button id="tb-list" type="button" aria-pressed="false" aria-label="List">&#8226; List</button>
+      </div>
+      <p class="hint">Select some text, then click a toolbar button. &#8984;K / Ctrl+K to link.</p>
+      <div id="editor"></div>
+      <p class="hint" style="margin-top:1.5rem">Track changes (read-only) — deletions shown struck-through in the deleter's colour:</p>
+      <div id="track-changes" aria-readonly="true"></div>
+    </main>
+    <script type="module" src="./playground.bundle.js"></script>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "@zettel/projection",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@zettel/model": "workspace:*"
+  },
+  "devDependencies": { "@zettel/test-islands": "workspace:*" }
+}
