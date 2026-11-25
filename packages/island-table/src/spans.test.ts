@@ -28,7 +28,7 @@ test("mergeCells appends a Merge to props.merges", () => {
     anchorCol: pid("a", 3),
     rows: [pid("a", 1), pid("a", 2)],
     cols: [pid("a", 3), pid("a", 4)],
-  });
+  }, 0);
   const merges = propsOf(t2).merges ?? [];
   expect(merges).toHaveLength(1);
   expect(merges[0]).toEqual({
@@ -47,12 +47,12 @@ test("two concurrent mergeCells (different ids) both survive — append, order-a
   const t1 = applyTableChange(t, {
     kind: "mergeCells", id: m1, anchorRow: pid("a", 1), anchorCol: pid("a", 3),
     rows: [pid("a", 1), pid("a", 2)], cols: [pid("a", 3)],
-  });
+  }, 0);
   // apply the second merge on top (simulating both concurrent ops landing, in either order)
   const t2 = applyTableChange(t1, {
     kind: "mergeCells", id: m2, anchorRow: pid("a", 6), anchorCol: pid("a", 4),
     rows: [pid("a", 6)], cols: [pid("a", 3), pid("a", 4)],
-  });
+  }, 0);
   const ids = (propsOf(t2).merges ?? []).map((m) => m.id);
   expect(ids).toEqual([m1, m2]);
 
@@ -60,11 +60,11 @@ test("two concurrent mergeCells (different ids) both survive — append, order-a
   const u1 = applyTableChange(t, {
     kind: "mergeCells", id: m2, anchorRow: pid("a", 6), anchorCol: pid("a", 4),
     rows: [pid("a", 6)], cols: [pid("a", 3), pid("a", 4)],
-  });
+  }, 0);
   const u2 = applyTableChange(u1, {
     kind: "mergeCells", id: m1, anchorRow: pid("a", 1), anchorCol: pid("a", 3),
     rows: [pid("a", 1), pid("a", 2)], cols: [pid("a", 3)],
-  });
+  }, 0);
   const idsReversed = (propsOf(u2).merges ?? []).map((m) => m.id);
   expect(new Set(idsReversed)).toEqual(new Set(ids));
 });
@@ -79,9 +79,9 @@ test("unmergeCells writes a dead entry into mergeLiveness but leaves the merge i
     anchorCol: pid("a", 3),
     rows: [pid("a", 1), pid("a", 2)],
     cols: [pid("a", 3), pid("a", 4)],
-  });
+  }, 0);
   const lid = pid("lid", 1);
-  const unmerged = applyTableChange(merged, { kind: "setMergeLiveness", id: mergeId, deleted: true, livenessId: lid });
+  const unmerged = applyTableChange(merged, { kind: "setMergeLiveness", id: mergeId, deleted: true, livenessId: lid }, 0);
   const p = propsOf(unmerged);
   expect(p.mergeLiveness?.[pidKey(mergeId)]).toEqual({ deleted: true, livenessId: lid });
   // tombstone, not pruned: the merge itself is still present in props.merges
@@ -96,7 +96,7 @@ test("unmergeCells writes a dead entry into mergeLiveness but leaves the merge i
 test("resolveMerges: clean 1x2 merge -> one EffectiveMerge (colSpan 2), covered = non-anchor cell, no notes", () => {
   const [r1, c1, c2, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1], [c1, c2]);
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1, c2] });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1, c2] }, 0);
   const { merges, covered, notes } = resolveMerges(propsOf(merged));
   expect(notes).toEqual([]);
   expect(merges).toEqual([{ id: mId, anchorRow: r1, anchorCol: c1, rowSpan: 1, colSpan: 2 }]);
@@ -108,8 +108,8 @@ test("resolveMerges: clean 1x2 merge -> one EffectiveMerge (colSpan 2), covered 
 test("resolveMerges: middle row removed through a 3-row merge -> rowSpan 2, contiguous, no dissolve note", () => {
   const [r1, r2, r3, c1, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 4), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1, r2, r3], [c1]);
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1, r2, r3], cols: [c1] });
-  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r2, deleted: true, livenessId: pid("lid", 2) });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1, r2, r3], cols: [c1] }, 0);
+  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r2, deleted: true, livenessId: pid("lid", 2) }, 0);
   const { merges, covered, notes } = resolveMerges(propsOf(afterRemove));
   expect(notes).toEqual([]);
   expect(merges).toEqual([{ id: mId, anchorRow: r1, anchorCol: c1, rowSpan: 2, colSpan: 1 }]);
@@ -121,10 +121,10 @@ test("resolveMerges: middle row removed through a 3-row merge -> rowSpan 2, cont
 test("resolveMerges: insertion between merged rows splits the span -> dissolved-split, no EffectiveMerge", () => {
   const [r0, r2, c1, mId] = [pid("a", 1), pid("a", 2), pid("a", 4), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r0, r2], [c1]);
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c1, rows: [r0, r2], cols: [c1] });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c1, rows: [r0, r2], cols: [c1] }, 0);
   // insert a live row (counter 3) between r0 and r2 in the live order, NOT part of the merge
   const rMid = pid("a", 3);
-  const afterInsert = applyTableChange(merged, { kind: "addRow", id: rMid, after: r0 });
+  const afterInsert = applyTableChange(merged, { kind: "addRow", id: rMid, after: r0 }, 0);
   // sanity: rMid landed between the two merged rows in the live order
   expect(propsOf(afterInsert).rowIds).toEqual([r0, rMid, r2]);
   const { merges, covered, notes } = resolveMerges(propsOf(afterInsert));
@@ -139,8 +139,8 @@ test("resolveMerges: overlapping merges resolve by LWW -> lower id dissolved wit
   const [r1, r2, c1, c2] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 4)];
   const A = pid("a", 5), B = pid("b", 5); // pidCompare: "a" < "b" so A < B
   const t = tableIsland(pid("a", 0), [r1, r2], [c1, c2]);
-  const withA = applyTableChange(t, { kind: "mergeCells", id: A, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1] });
-  const withB = applyTableChange(withA, { kind: "mergeCells", id: B, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1, c2] });
+  const withA = applyTableChange(t, { kind: "mergeCells", id: A, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1] }, 0);
+  const withB = applyTableChange(withA, { kind: "mergeCells", id: B, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1, c2] }, 0);
   const { merges, notes } = resolveMerges(propsOf(withB));
   expect(notes).toEqual([{ kind: "dissolved-overlap", loserId: A, winnerId: B }]);
   expect(merges).toEqual([{ id: B, anchorRow: r1, anchorCol: c1, rowSpan: 1, colSpan: 2 }]);
@@ -151,8 +151,8 @@ test("resolveMerges: overlapping merges resolve by LWW -> lower id dissolved wit
 test("resolveMerges: dead anchor row -> anchor-promoted to first live covered cell", () => {
   const [r1, r2, c1, c2, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 4), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1, r2], [c1, c2]);
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1, c2] });
-  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("lid", 3) });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1, c2] }, 0);
+  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("lid", 3) }, 0);
   const { merges, covered, notes } = resolveMerges(propsOf(afterRemove));
   expect(notes).toEqual([{ kind: "anchor-promoted", mergeId: mId, fromRow: r1, fromCol: c1, toRow: r2, toCol: c1 }]);
   expect(merges).toEqual([{ id: mId, anchorRow: r2, anchorCol: c1, rowSpan: 1, colSpan: 2 }]);
@@ -163,8 +163,8 @@ test("resolveMerges: dead anchor row -> anchor-promoted to first live covered ce
 test("resolveMerges: fully-removed covered region -> dropped-empty, no EffectiveMerge", () => {
   const [r1, r2, c1, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1, r2], [c1]);
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1] });
-  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("lid", 4) });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1] }, 0);
+  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("lid", 4) }, 0);
   const { merges, covered, notes } = resolveMerges(propsOf(afterRemove));
   expect(notes).toEqual([{ kind: "dropped-empty", mergeId: mId }]);
   expect(merges).toEqual([]);
@@ -176,8 +176,8 @@ test("resolveMerges: deterministic — repeated calls on the same props are iden
   const [r1, r2, c1, c2] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 4)];
   const A = pid("a", 5), B = pid("b", 5);
   const t = tableIsland(pid("a", 0), [r1, r2], [c1, c2]);
-  const withA = applyTableChange(t, { kind: "mergeCells", id: A, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1] });
-  const withB = applyTableChange(withA, { kind: "mergeCells", id: B, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1, c2] });
+  const withA = applyTableChange(t, { kind: "mergeCells", id: A, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1] }, 0);
+  const withB = applyTableChange(withA, { kind: "mergeCells", id: B, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1, c2] }, 0);
   const props = propsOf(withB);
   const a = resolveMerges(props), b = resolveMerges(props);
   expect(a.merges).toEqual(b.merges);
@@ -201,7 +201,7 @@ test("renderTable: a 1x2 merge renders one spanning cell with both source docume
     [cellKey(r0, c0)]: cellDoc("A", "a"),
     [cellKey(r0, c1)]: cellDoc("B", "b"),
   });
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] }, 0);
   const d = wrap(merged);
   const { root } = render(d, project(d));
 
@@ -222,7 +222,7 @@ test("renderTable: a 2x1 merge renders <td rowspan=2> at the anchor; the covered
     [cellKey(r0, c0)]: cellDoc("A", "a"),
     [cellKey(r1, c0)]: cellDoc("B", "b"),
   });
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0, r1], cols: [c0] });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0, r1], cols: [c0] }, 0);
   const d = wrap(merged);
   const { root } = render(d, project(d));
 
@@ -264,7 +264,7 @@ test("enumerateHosts: a merged cell keeps every source document independently ed
     [cellKey(r0, c0)]: cellDoc("A", "a"),
     [cellKey(r0, c1)]: cellDoc("B", "b"),
   });
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] }, 0);
   const d = wrap(merged);
   const { root } = render(d, project(d));
   const tableEl = root.querySelector("table")!;

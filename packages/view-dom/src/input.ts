@@ -229,9 +229,9 @@ export const planEdit = (
   doc: Doc,
   alloc: Allocator,
   intent: Intent,
-  group?: string,
-  spans?: readonly Span[],
-  clock?: number,
+  group: string | undefined,
+  spans: readonly Span[] | undefined,
+  clock: number,
 ): { txn: Transaction; caretAfter: number; selAfter?: { lo: number; hi: number } } | null => {
   const meta = group ? { origin: "user", agent: alloc.agent, undoGroup: group } : { origin: "user", agent: alloc.agent };
   const count = positionCount(doc);
@@ -313,7 +313,7 @@ export const planEdit = (
             ? carvedOps(built.content)
             : [spliceAt(doc, lo, del, built.content, undefined, undefined, lid)];
         if (prefix) ops.unshift(prefix);
-        const postPaste = apply(doc, tx(clock === undefined ? meta : { ...meta, clock }, ...ops));
+        const postPaste = apply(doc, tx({ ...meta, clock }, ...ops));
         const markOps = built.marks.map((mark) => addMark(postPaste, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value));
         return { txn: tx(meta, ...ops, ...markOps), caretAfter: insertedAt + built.inserted };
       }

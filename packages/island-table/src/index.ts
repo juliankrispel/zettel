@@ -150,7 +150,7 @@ const insertOrdered = (list: readonly PositionId[], id: PositionId, after: Posit
 // `{deleted, livenessId}` into the axis's liveness register. Idempotent (same write twice is a
 // no-op past the first) + order-independent (LWW by pidCompare) -> convergent regardless of
 // delivery order, including remove/revive races on the SAME id.
-export const applyTableChange = (island: IslandRun, c: TableChange, clock = 0): IslandRun => {
+export const applyTableChange = (island: IslandRun, c: TableChange, clock: number): IslandRun => {
   const p = island.props as unknown as TableProps;
   if (c.kind === "addRow") return { ...island, props: { ...p, rowIds: insertOrdered(p.rowIds, c.id, c.after) } };
   if (c.kind === "addColumn") return { ...island, props: { ...p, colIds: insertOrdered(p.colIds, c.id, c.after) } };
