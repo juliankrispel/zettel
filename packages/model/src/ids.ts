@@ -9,6 +9,25 @@ export const pidEquals = (a: PositionId, b: PositionId): boolean =>
 export const pidCompare = (a: PositionId, b: PositionId): number =>
   a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : a.counter - b.counter;
 
+// A stamp is a position id carrying a Lamport clock. The clock decides a
+// last-writer-wins race before the writer's name does; identity (`pidEquals`,
+// `serializePositionId`) ignores it. A clock of 0 is the same as no clock, so the
+// key is omitted rather than written as 0.
+export type Stamp = PositionId & { readonly clock?: number };
+
+export const clockOf = (s: Stamp | undefined): number => s?.clock ?? 0;
+
+export const withClock = <T extends PositionId>(id: T, clock: number | undefined): T & Stamp =>
+  clock === undefined || clock === 0 ? id : { ...id, clock };
+
+export const stampCompare = (a: Stamp, b: Stamp): number =>
+  clockOf(a) - clockOf(b) || pidCompare(a, b);
+
+export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean =>
+  a === undefined || b === undefined
+    ? a === b
+    : pidEquals(a, b) && clockOf(a) === clockOf(b);
+
 // `observe` (ADR 017 Pin 1, mount-transaction-seam): bump this allocator's own
 // high-water mark past `id`'s counter WITHOUT minting anything -- a no-op when
 // `id.agent` differs from this allocator's own `agent` (this allocator only ever
