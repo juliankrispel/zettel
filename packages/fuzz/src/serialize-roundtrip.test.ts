@@ -9,10 +9,8 @@ import {
 } from "./arbitraries.js";
 import { stableStringify } from "./properties.js";
 
-// Full-space atom-identity comparator (mirrors packages/model/src/serialize.test.ts's
-// `sameDoc`, duplicated locally so the fuzz package doesn't reach into model's test-only
-// module): compares every run's fields EXCEPT `slots` (recursed separately below) —
-// kind, id(s), text, deleted, livenessId, attrs, props all included. This is deliberately
+// Full-space atom-identity comparator: compares every position's fields EXCEPT `slots`
+// (recursed separately below) — kind, id, text, deleted, livenessId, attrs, props all included. This is deliberately
 // NOT `project()` equality (that's asserted separately) and NOT markOps array-identity
 // (append order is replica-dependent and immaterial to the value) — it is the raw
 // live+dead atom sequence, which is exactly what the round-trip must preserve verbatim
@@ -23,9 +21,24 @@ const withoutSlots = (r: Run): Record<string, unknown> => {
   return rest;
 };
 
+// One entry per POSITION, not per run. `serialize` is canonical: it coalesces adjacent text runs
+// with equal attributes and contiguous ids, so run BOUNDARIES are not preserved by a round-trip
+// and must not be compared. Every position's id, character, liveness and attributes are.
+const atomsOf = (runs: readonly Run[]): Record<string, unknown>[] =>
+  runs.flatMap((r) => {
+    if (r.kind !== "text") return [withoutSlots(r)];
+    const rest = withoutSlots(r);
+    return Array.from({ length: r.text.length }, (_, i) => ({
+      ...rest, text: r.text[i], startId: { agent: r.startId.agent, counter: r.startId.counter + i },
+    }));
+  });
+
 const sameAtoms = (a: Doc, b: Doc): boolean => {
-  const ar = [...a.store.runs()], br = [...b.store.runs()];
-  if (stableStringify(ar.map(withoutSlots)) !== stableStringify(br.map(withoutSlots))) return false;
+  if (stableStringify(atomsOf([...a.store.runs()])) !== stableStringify(atomsOf([...b.store.runs()]))) return false;
+  // Islands are never coalesced, so they pair up in order on both sides.
+  const ar = [...a.store.runs()].filter((r) => r.kind === "island");
+  const br = [...b.store.runs()].filter((r) => r.kind === "island");
+  if (ar.length !== br.length) return false;
   for (let i = 0; i < ar.length; i++) {
     const ra = ar[i]!, rb = br[i]!;
     if (ra.kind === "island" && rb.kind === "island") {

@@ -88,7 +88,7 @@ test("resizing a nested image dispatches into its caption and undo restores it",
     const figure = el.querySelector<HTMLElement>("figcaption figure")!;
     Object.defineProperty(figure, "clientWidth", { value: 600 });
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
-    figure.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     const caption = () => requireIsland(editor.doc, outer).island.slots["caption"]!;
     expect(requireIsland(caption(), inner).island.props["width"]).toBe(190);
     expect(requireIsland(editor.doc, outer).island.props["width"]).toBeUndefined();
