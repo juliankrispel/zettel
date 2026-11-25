@@ -14,8 +14,8 @@
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less
 // upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { bindImageStatus } from "./asset-status.js";
-import { arrayStore, defineIslandModel, pidCompare } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path } from "@zettel/model";
+import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -248,11 +248,12 @@ const enumerateFigureHosts = (islandEl: HTMLElement, islandId: PositionId): { ho
 // test setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerFigureIsland = (): void => {
   defineIslandModel("figure", {
-    applyChange: (island, change) => {
+    applyChange: (island, change, clock) => {
       const c = widthChange(change);
-      const previous = island.props["widthId"] as PositionId | undefined;
-      if (c === null || (previous && pidCompare(c.id, previous) <= 0)) return island;
-      return { ...island, props: { ...island.props, width: c.width, widthId: c.id } };
+      const previous = island.props["widthId"] as Stamp | undefined;
+      const stamp = c === null ? null : withClock(c.id, clock);
+      if (c === null || stamp === null || (previous && stampCompare(stamp, previous) <= 0)) return island;
+      return { ...island, props: { ...island.props, width: c.width, widthId: stamp } };
     },
     fieldTouches: { setWidth: ["width", "widthId"] },
     invertChange: (island, change, alloc) => widthChange(change) === null ? null : ({

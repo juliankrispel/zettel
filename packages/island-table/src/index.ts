@@ -11,7 +11,7 @@
 // core-internal path and never a relative `../` escape. Carries the `dom` lib reference
 // (like island-registry.ts) so the DOM-typed view facet still type-checks when this module
 // is pulled into a DOM-less upstream program (model/projection/fuzz) via `@zettel/test-islands`.
-import { pidEquals, pidCompare, defineIslandModel, arrayStore } from "@zettel/model";
+import { pidEquals, pidCompare, stampCompare, withClock, defineIslandModel, arrayStore } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
@@ -111,11 +111,13 @@ const writeLiveness = (
   id: PositionId,
   deleted: boolean,
   livenessId: PositionId,
+  clock: number,
 ): Readonly<Record<string, LivenessEntry>> => {
   const k = pidKey(id);
   const cur = (reg ?? {})[k];
-  if (cur && pidCompare(livenessId, cur.livenessId) <= 0) return reg ?? {}; // stale writer loses
-  return { ...(reg ?? {}), [k]: { deleted, livenessId } };
+  const stamp = withClock(livenessId, clock);
+  if (cur && stampCompare(stamp, cur.livenessId) <= 0) return reg ?? {}; // stale writer loses (clock, then name)
+  return { ...(reg ?? {}), [k]: { deleted, livenessId: stamp } };
 };
 
 // Dead iff the register has an entry for `id` (its `deleted` verdict wins outright); else fall
@@ -148,7 +150,7 @@ const insertOrdered = (list: readonly PositionId[], id: PositionId, after: Posit
 // `{deleted, livenessId}` into the axis's liveness register. Idempotent (same write twice is a
 // no-op past the first) + order-independent (LWW by pidCompare) -> convergent regardless of
 // delivery order, including remove/revive races on the SAME id.
-export const applyTableChange = (island: IslandRun, c: TableChange): IslandRun => {
+export const applyTableChange = (island: IslandRun, c: TableChange, clock = 0): IslandRun => {
   const p = island.props as unknown as TableProps;
   if (c.kind === "addRow") return { ...island, props: { ...p, rowIds: insertOrdered(p.rowIds, c.id, c.after) } };
   if (c.kind === "addColumn") return { ...island, props: { ...p, colIds: insertOrdered(p.colIds, c.id, c.after) } };
@@ -162,9 +164,9 @@ export const applyTableChange = (island: IslandRun, c: TableChange): IslandRun =
     const merge: Merge = { id: c.id, anchorRow: c.anchorRow, anchorCol: c.anchorCol, rows: c.rows, cols: c.cols };
     return { ...island, props: { ...p, merges: [...(p.merges ?? []), merge].slice().sort((a, b) => pidCompare(a.id, b.id)) } };
   }
-  if (c.kind === "setRowLiveness") return { ...island, props: { ...p, rowLiveness: writeLiveness(p.rowLiveness, c.id, c.deleted, c.livenessId) } };
-  if (c.kind === "setColLiveness") return { ...island, props: { ...p, colLiveness: writeLiveness(p.colLiveness, c.id, c.deleted, c.livenessId) } };
-  if (c.kind === "setMergeLiveness") return { ...island, props: { ...p, mergeLiveness: writeLiveness(p.mergeLiveness, c.id, c.deleted, c.livenessId) } };
+  if (c.kind === "setRowLiveness") return { ...island, props: { ...p, rowLiveness: writeLiveness(p.rowLiveness, c.id, c.deleted, c.livenessId, clock) } };
+  if (c.kind === "setColLiveness") return { ...island, props: { ...p, colLiveness: writeLiveness(p.colLiveness, c.id, c.deleted, c.livenessId, clock) } };
+  if (c.kind === "setMergeLiveness") return { ...island, props: { ...p, mergeLiveness: writeLiveness(p.mergeLiveness, c.id, c.deleted, c.livenessId, clock) } };
   return island; // unreachable — TableChange's kinds are exhausted above
 };
 
@@ -554,7 +556,7 @@ const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { hos
 // `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
-    applyChange: (island, c) => applyTableChange(island as IslandRun, c as TableChange),
+    applyChange: (island, c, clock) => applyTableChange(island as IslandRun, c as TableChange, clock),
     fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], mergeCells: ["merges"], setRowLiveness: ["rowLiveness"], setColLiveness: ["colLiveness"], setMergeLiveness: ["mergeLiveness"] },
     invertChange: (island, c, alloc) => invertTableChange(island as IslandRun, c as TableChange, alloc),
     idsInChange: (c) => idsInTableChange(c as TableChange),

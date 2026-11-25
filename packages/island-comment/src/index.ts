@@ -12,7 +12,7 @@
 // never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less upstream
 // program (model/projection/fuzz).
-import { arrayStore, defineIslandModel, isLiveClaim, pidCompare, pidEquals, retiredSet, serializePositionId } from "@zettel/model";
+import { arrayStore, defineIslandModel, isLiveClaim, pidEquals, retiredSet, serializePositionId, stampCompare, withClock } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId, Op, IslandReMint } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
@@ -115,7 +115,7 @@ export const reactionKey = (target: PositionId, agent: AgentId, emoji: string): 
   `${pidKey(target)}|${agent}|${emoji}`;
 
 // LWW register write (ADR 016, mirrors island-table's writeLiveness): keep the entry whose opId
-// wins pidCompare; a non-winning writer is stale and loses — so the same write twice, or two
+// wins stampCompare (clock, then name); a non-winning writer is stale and loses — so the same write twice, or two
 // writers in either delivery order, converge on the same entry.
 const writeReaction = (
   reg: Readonly<Record<string, ReactionEntry>> | undefined,
@@ -123,7 +123,7 @@ const writeReaction = (
   entry: ReactionEntry,
 ): Readonly<Record<string, ReactionEntry>> => {
   const cur = (reg ?? {})[key];
-  if (cur && pidCompare(entry.opId, cur.opId) <= 0) return reg ?? {}; // stale writer loses
+  if (cur && stampCompare(entry.opId, cur.opId) <= 0) return reg ?? {}; // stale writer loses
   return { ...(reg ?? {}), [key]: entry };
 };
 
@@ -133,21 +133,23 @@ const writeReaction = (
 // `react` is the same LWW discipline over the (target, agent, emoji)-keyed register (ADR 016).
 // An unknown change is identity (faithful — no throw, no schema rejection), matching the model's
 // discipline.
-const applyComment = (island: IslandRun, change: unknown): IslandRun => {
+const applyComment = (island: IslandRun, change: unknown, clock: number): IslandRun => {
   const c = change as CommentChange;
   const p = island.props as CommentProps;
   if (c.kind === "setResolved") {
-    if (p.resolvedBy !== undefined && pidCompare(c.id, p.resolvedBy) <= 0) return island; // stale writer loses
-    return { ...island, props: { ...p, resolved: c.value, resolvedBy: c.id } };
+    const stamp = withClock(c.id, clock);
+    if (p.resolvedBy !== undefined && stampCompare(stamp, p.resolvedBy) <= 0) return island; // stale writer loses
+    return { ...island, props: { ...p, resolved: c.value, resolvedBy: stamp } };
   }
   if (c.kind === "setProposal") {
     if (p.proposal === undefined) return island; // not a proposal: identity, faithful
-    if (p.proposal.decidedBy !== undefined && pidCompare(c.id, p.proposal.decidedBy) <= 0) return island; // stale writer loses
-    return { ...island, props: { ...p, proposal: { ...p.proposal, status: c.status, decidedBy: c.id } } };
+    const stamp = withClock(c.id, clock);
+    if (p.proposal.decidedBy !== undefined && stampCompare(stamp, p.proposal.decidedBy) <= 0) return island; // stale writer loses
+    return { ...island, props: { ...p, proposal: { ...p.proposal, status: c.status, decidedBy: stamp } } };
   }
   if (c.kind === "react") {
     const key = reactionKey(c.target, c.id.agent, c.emoji);
-    const entry: ReactionEntry = { present: c.value, opId: c.id, emoji: c.emoji, target: c.target, agent: c.id.agent };
+    const entry: ReactionEntry = { present: c.value, opId: withClock(c.id, clock), emoji: c.emoji, target: c.target, agent: c.id.agent };
     return { ...island, props: { ...p, reactions: writeReaction(p.reactions, key, entry) } };
   }
   return island; // unknown change: identity (faithful — no throw)

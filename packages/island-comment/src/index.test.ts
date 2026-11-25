@@ -28,7 +28,7 @@ describe("comment-thread island — construction", () => {
 });
 
 describe("comment-thread island — model facet (resolved is LWW)", () => {
-  const apply = (i: IslandRun, c: unknown) => getIslandModel("comment-thread")!.applyChange(i, c);
+  const apply = (i: IslandRun, c: unknown) => getIslandModel("comment-thread")!.applyChange(i, c, 0);
 
   test("setResolved sets resolved + records the writing op id", () => {
     const i = apply(commentThreadIsland(pid("c", 0), doc()), { kind: "setResolved", id: pid("a", 1), value: true });
@@ -116,7 +116,7 @@ function* eachInline(tree: ProjTree): Generator<InlineNode> {
 import { setProposal, expandIdRanges, type ProposalProps } from "./index.js";
 
 describe("comment-thread island — proposal prop (spec §3.8)", () => {
-  const apply = (i: IslandRun, c: unknown) => getIslandModel("comment-thread")!.applyChange(i, c);
+  const apply = (i: IslandRun, c: unknown) => getIslandModel("comment-thread")!.applyChange(i, c, 0);
   const open: ProposalProps = {
     status: "open",
     removes: [{ id: pid("julian", 5), length: 3 }],

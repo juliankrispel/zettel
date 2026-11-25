@@ -24,7 +24,7 @@ export interface IslandReMint {
 // metadata for LEGIBILITY + fuzz generators — NOT per-type rebase code: island
 // ops rebase trivially and convergence lives in `applyChange` itself.
 export interface IslandModelFacet {
-  readonly applyChange: (island: IslandRun, change: unknown) => IslandRun;
+  readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;
   readonly fieldTouches: Readonly<Record<string, readonly string[]>>; // op-kind -> props fields it writes (legibility + fuzz metadata)
   // ADR 016: the general invert facet. Given the PRE-op island state (`island`) and the
   // change that was applied to it, return the inverse change (drawing fresh ids from

@@ -96,7 +96,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     if (hit === undefined) return skip("island-absent", `op targets island ${op.islandId.agent}@${op.islandId.counter}, not in doc`);
     const facet = getIslandModel(hit.island.islandType);
     if (!facet) return skip("unregistered-island-type", hit.island.islandType);
-    const updatedIsland = facet.applyChange(hit.island, op.change);
+    const updatedIsland = facet.applyChange(hit.island, op.change, clock ?? 0);
     if (hit.placement === "unplaced") {
       const unplaced = new Map(doc.unplaced);
       unplaced.set(serializePositionId(hit.island.id), updatedIsland);
