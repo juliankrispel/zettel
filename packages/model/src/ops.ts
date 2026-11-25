@@ -89,7 +89,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
   }
 
-  if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
+  if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, { ...op.markOp, id: withClock(op.markOp.id, clock) }] };
 
   if (op.op === "island") {
     const hit = findIsland(doc, op.islandId);

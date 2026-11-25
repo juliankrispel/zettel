@@ -33,13 +33,13 @@
 // `marks.ts:retiredSet` builds, carried in state precisely so a retirement that arrives BEFORE the
 // claim it names still suppresses it. That is not decoration -- ADR 019 §2's convergence claim is
 // exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
-import { pidCompare, serializePositionId, stampCompare, withClock, type PositionId, type Stamp } from "./ids.js";
+import { serializePositionId, stampCompare, withClock, type PositionId, type Stamp } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Transaction } from "./transaction.js";
 import type { Op, Splice } from "./ops.js";
 import { isLiveClaim, retiredSet, type MarkOp, type MarkOpId } from "./marks.js";
 
-// `MarkOpId` is `PositionId` (marks.ts:11), which is why `pidCompare` orders claims -- the same
+// `MarkOpId` is a `Stamp` (marks.ts), which is why `stampCompare` orders claims -- the same
 // order `attributesAt` resolves marks by, so the index and the mark reader cannot disagree.
 export interface Claim {
   readonly opId: MarkOpId;
@@ -66,7 +66,7 @@ export interface MarkerRunFacts {
 }
 
 export interface MarkerEntry {
-  /** Live claims, in mark-log order; the winner is the max by `pidCompare`. */
+  /** Live claims, in mark-log order; the winner is the max by `stampCompare`. */
   readonly blockType: readonly Claim[];
   readonly parent: readonly Claim[];
   /** `null` when this key names no marker run in the doc -- see the causal-delivery note above. */
@@ -85,7 +85,7 @@ const EMPTY_ENTRY: MarkerEntry = Object.freeze({ blockType: [], parent: [], run:
 
 const winner = (claims: readonly Claim[]): Claim | undefined =>
   claims.reduce<Claim | undefined>(
-    (best, c) => (best === undefined || pidCompare(c.opId, best.opId) > 0 ? c : best), undefined);
+    (best, c) => (best === undefined || stampCompare(c.opId, best.opId) > 0 ? c : best), undefined);
 
 /**
  * The EFFECTIVE block type and parent of one marker: mark space first, the marker run's own facts
@@ -208,7 +208,7 @@ const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice, clock: num
   }
 };
 
-const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m: MarkOp): void => {
+const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m: MarkOp, clock: number | undefined): void => {
   if (m.action === "remove" && m.target !== undefined) {
     // ADR 019 retirement BY NAME. Recording it in `retired` is what makes this order-free; the
     // sweep below is what promotes the runner-up, and it promotes it for free precisely because
@@ -227,7 +227,7 @@ const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m
   if (retired.has(serializePositionId(m.id))) return; // named by a retirement that arrived first
   const key = anchorMarkerKey(m);
   if (key === null) return;
-  byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: m.id, value: m.value }));
+  byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: withClock(m.id, clock), value: m.value }));
 };
 
 const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op, clock: number | undefined): void => {
@@ -239,7 +239,7 @@ const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: 
   // `doc.markOps` -- can never see.
   if (op.path !== undefined && op.path.length > 0) return;
   if (op.op === "island") return; // replaces an island run in place; markers are untouched
-  if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp); return; }
+  if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp, clock); return; }
   applySpliceOp(byMarker, op, clock);
 };
 

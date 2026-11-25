@@ -1,5 +1,5 @@
 import {
-  resolveAnchor, pidCompare, EMPTY_ATTRS, retiredSet, isLiveClaim, serializePositionId,
+  resolveAnchor, stampCompare, EMPTY_ATTRS, retiredSet, isLiveClaim, serializePositionId,
   type Attrs, type Doc, type MarkOp, type AnchorRef,
 } from "@zettel/model";
 
@@ -42,7 +42,7 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
     for (const m of resolved) {
       if (offset < m.s || offset >= m.e) continue; // half-open [s, e)
       const cur = winner.get(m.op.type);
-      if (cur === undefined || pidCompare(m.op.id, cur.id) > 0) winner.set(m.op.type, m.op);
+      if (cur === undefined || stampCompare(m.op.id, cur.id) > 0) winner.set(m.op.type, m.op);
     }
     const out: Record<string, unknown> = {};
     for (const [type, op] of winner) if (op.action === "add") out[type] = op.value ?? true;
@@ -189,7 +189,7 @@ export const foldAttrsAt = (marks: readonly ResolvedMark[], offset: number): Att
   for (const m of marks) {
     if (offset < m.s || offset >= m.e) continue; // half-open [s, e)
     const cur = winner.get(m.op.type);
-    if (cur === undefined || pidCompare(m.op.id, cur.id) > 0) winner.set(m.op.type, m.op);
+    if (cur === undefined || stampCompare(m.op.id, cur.id) > 0) winner.set(m.op.type, m.op);
   }
   const out: Record<string, unknown> = {};
   for (const [type, op] of winner) if (op.action === "add") out[type] = op.value ?? true;

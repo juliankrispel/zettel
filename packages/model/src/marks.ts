@@ -1,6 +1,6 @@
-import type { PositionId } from "./ids.js";
+import type { PositionId, Stamp } from "./ids.js";
 import type { Anchor } from "./anchor.js";
-import { pidCompare, serializePositionId } from "./ids.js";
+import { pidCompare, serializePositionId, stampCompare } from "./ids.js";
 import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
 import { anchorAt, resolveAnchor, type Bias } from "./anchor.js";
 import { offsetOf } from "./doc.js";
@@ -8,7 +8,9 @@ import type { Doc } from "./doc.js";
 import type { MarkChange } from "./ops.js";
 import type { Path } from "./islands.js";
 
-export type MarkOpId = PositionId;
+// A stamp: the writing transaction's clock rides on the id (absent at 0), so the winner picks
+// compare clock first, name second. Identity (`pidEquals`, `serializePositionId`) ignores it.
+export type MarkOpId = Stamp;
 export type MarkAction = "add" | "remove";
 export interface MarkOp {
   readonly id: MarkOpId;
@@ -108,7 +110,7 @@ export const attributesAt = (doc: Doc, offset: number): Attrs => {
   for (const { op, start, end } of resolvedClaims(doc)) {
     if (offset < start || offset >= end) continue; // half-open [start, end)
     const cur = winner.get(op.type);
-    if (cur === undefined || pidCompare(op.id, cur.id) > 0) winner.set(op.type, op);
+    if (cur === undefined || stampCompare(op.id, cur.id) > 0) winner.set(op.type, op);
   }
   const out: Record<string, unknown> = {};
   for (const [type, op] of winner) if (op.action === "add") out[type] = op.value ?? true;

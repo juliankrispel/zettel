@@ -1,6 +1,6 @@
 import { resolveAnchor } from "./anchor.js";
 import { type Doc } from "./doc.js";
-import { pidCompare, type AgentId, type PositionId } from "./ids.js";
+import { stampCompare, type AgentId, type PositionId } from "./ids.js";
 import { retiredSet, isLiveClaim, type MarkOp } from "./marks.js";
 
 // The address IS the byline: a PositionId's agent is its author, a field read
@@ -32,7 +32,7 @@ export const authorship = (doc: Doc, from: number, to: number): readonly { from:
 };
 
 // THE per-offset LWW fold itself (half-open [s,e), winner by pidCompare(op.id) — agent then
-// counter — ADR 012: under a lost tie the pidCompare-max wins), exposed as the OP rather than
+// counter — ADR 012: under a lost tie the stampCompare-max wins), exposed as the OP rather than
 // a derived field, so a caller that needs the id (not just the value or the author) has one
 // place to get it. `attributesAt` and `markAuthorOf` are both this fold, read differently
 // (attributesAt projects EVERY type's value at once; markAuthorOf projects one type's author);
@@ -47,7 +47,7 @@ export const markOpAt = (doc: Doc, offset: number, markType: string): MarkOp | u
     const s = resolveAnchor(doc, op.start);
     const e = resolveAnchor(doc, op.end);
     if (offset < s || offset >= e) continue;
-    if (winner === undefined || pidCompare(op.id, winner.id) > 0) winner = op;
+    if (winner === undefined || stampCompare(op.id, winner.id) > 0) winner = op;
   }
   return winner;
 };
@@ -55,7 +55,7 @@ export const markOpAt = (doc: Doc, offset: number, markType: string): MarkOp | u
 // Who applied the winning mark of `markType` at `offset` (who bolded != who
 // wrote). The IDENTICAL LWW fold as attributesAt (half-open [s,e), winner by
 // pidCompare(op.id) — agent then counter), returning the surviving op's author
-// iff it's an active `add` (ADR 012: under a lost tie the pidCompare-max wins).
+// iff it's an active `add` (ADR 012: under a lost tie the stampCompare-max wins).
 // "Identical" includes ADR 019's retirement clause: a retired claim has no
 // author to credit, and a retirement is not itself a claim. This is the FIFTH
 // reader — ADR 019's compatibility section names four, and missing this one
@@ -76,7 +76,7 @@ export const markAuthorOf = (doc: Doc, offset: number, markType: string): AgentI
  *
  * So this resolves it at READ time, the same fold the model already uses one level up: each
  * candidate's own LOCAL winner is found first (`markOpAt`, the ordinary per-offset LWW fold),
- * then the SET's winner is the `pidCompare`-max across those candidates' own winning ops.
+ * then the SET's winner is the `stampCompare`-max across those candidates' own winning ops.
  * Deterministic and convergent — every replica that has integrated the same transactions
  * computes the same answer, independent of arrival order.
  *
@@ -106,7 +106,7 @@ export const resolveAmongSiblings = (
     const op = markOpAt(doc, c.markerOffset, markType);
     if (op === undefined || op.action !== "add" || op.value !== true) continue;
     liveCount++;
-    if (winner === undefined || pidCompare(op.id, winner.op.id) > 0) winner = { markerId: c.markerId, op };
+    if (winner === undefined || stampCompare(op.id, winner.op.id) > 0) winner = { markerId: c.markerId, op };
   }
   return winner === undefined ? undefined : { winner: winner.markerId, contested: liveCount > 1 };
 };
@@ -114,7 +114,7 @@ export const resolveAmongSiblings = (
 /**
  * Every LIVE claim of `markType` whose resolved span covers ANY offset in `offsets` — the
  * WRITE-side mirror of `resolveAmongSiblings`'s reading fold. `resolveAmongSiblings` picks the
- * single pidCompare-max winner across candidates; a caller doing ADR 019's retire-then-add needs
+ * single stampCompare-max winner across candidates; a caller doing ADR 019's retire-then-add needs
  * every CURRENT incumbent instead, so nothing is left live to win once today's winner is retired.
  * (Single-offset callers pass a one-element `offsets`.)
  *

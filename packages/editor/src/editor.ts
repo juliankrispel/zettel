@@ -1,4 +1,4 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type QuestionTarget } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -227,7 +227,7 @@ const effectiveBlockTypes = (doc: Doc, blocks: readonly WalkedBlock[]): Readonly
     for (let i = lowerBound(markerOffsets, from); i < blocks.length && markerOffsets[i]! < to; i++) {
       const markerOffset = markerOffsets[i]!;
       const previous = winners.get(markerOffset);
-      if (previous === undefined || pidCompare(op.id, previous.id) > 0) winners.set(markerOffset, op);
+      if (previous === undefined || stampCompare(op.id, previous.id) > 0) winners.set(markerOffset, op);
     }
   }
   const out = new Map<number, string>();
