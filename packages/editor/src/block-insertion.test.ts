@@ -25,7 +25,7 @@ test("Details replaces the empty host in place, preserves its parent, and select
   const before = doc(marker(parent, "details"), text(pid("a", 10), "Outer"),
     marker(pid("a", 1), "paragraph", {}, parent), marker(pid("a", 2), "paragraph"), text(pid("a", 20), "After"));
   const site = insertionSiteAt(before, sel(7))!;
-  const built = blockInsertionOps(before, createAllocator("b", 1), "details", site)!;
+  const built = blockInsertionOps(before, createAllocator("b", 1), "details", site, 0)!;
   const after = apply(before, tx({ origin: "user", agent: "a" }, ...built.ops));
   const runs = [...after.store.runs()].filter((r) => !r.deleted);
   expect(runs.map((r) => r.kind === "marker" ? r.markerType : r.kind === "text" ? r.text : r.kind))
@@ -42,8 +42,8 @@ test("a stale or populated site refuses instead of moving the insert", () => {
   const site = insertionSiteAt(before, sel())!;
   const after = apply(before, tx({ origin: "user", agent: "a" }, spliceAt(before, 1, 0, [text(pid("a", 2), "ink")])));
   const alloc = createAllocator("b", 1);
-  expect(blockInsertionOps(after, alloc, "details", site)).toBeNull();
-  expect(blockInsertionOps(before, alloc, "details", { ...site, block: "missing" })).toBeNull();
+  expect(blockInsertionOps(after, alloc, "details", site, 0)).toBeNull();
+  expect(blockInsertionOps(before, alloc, "details", { ...site, block: "missing" }, 0)).toBeNull();
   expect(alloc.alloc(1)[0]!.counter).toBe(1);
 });
 
@@ -51,7 +51,7 @@ test("Table keeps exactly one paragraph carrier in place with a 3×3 island", as
   const { registerTableIsland } = await import("@zettel/island-table");
   registerTableIsland();
   const before = doc(marker(pid("a", 0), "paragraph"), marker(pid("a", 1), "heading"), text(pid("a", 2), "After"));
-  const built = blockInsertionOps(before, createAllocator("b", 1), "table", insertionSiteAt(before, sel())!)!;
+  const built = blockInsertionOps(before, createAllocator("b", 1), "table", insertionSiteAt(before, sel())!, 0)!;
   const after = apply(before, tx({ origin: "user", agent: "a" }, ...built.ops));
   const runs = [...after.store.runs()].filter((r) => !r.deleted);
   expect(runs.map((r) => r.kind)).toEqual(["marker", "island", "marker", "text"]);
@@ -73,5 +73,5 @@ test("Details refuses a replacement whose delete bid would lose", () => {
   const stamped = apply(before, tx({ origin: "user", agent: "a" }, {
     op: "splice", deleteIds: [], reviveIds: [pid("a", 0)], livenessId: pid("z", 100),
   }));
-  expect(blockInsertionOps(stamped, createAllocator("b", 1), "details", insertionSiteAt(stamped, sel())!)).toBeNull();
+  expect(blockInsertionOps(stamped, createAllocator("b", 1), "details", insertionSiteAt(stamped, sel())!, 0)).toBeNull();
 });

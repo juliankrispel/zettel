@@ -57,10 +57,17 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
   return { block: serializePositionId(id), parent: block.parent, offset: block.off + 1, kinds };
 };
 
-/** Pure construction; callers commit once through dispatchRoot. */
+/**
+ * Pure construction; callers commit once through dispatchRoot.
+ *
+ * `clock` is the clock the commit will carry: the engine's next clock (`TxnLoop.nextClock()`), or
+ * `highClock(doc) + 1` when no loop is in reach. Both trial applies below resolve at it, so a
+ * trial sees the registers exactly as the commit will; at clock 0 a trial loses to any stamp the
+ * engine already wrote and the insertion is refused although the commit would win.
+ */
 export const blockInsertionOps = (
-  doc: Doc, alloc: Allocator, kind: "table" | "details", site: InsertionSite,
-): { ops: Op[]; select: Sel; focus?: { island: string; slot: string } } | null => {
+  doc: Doc, alloc: Allocator, kind: "table" | "details", site: InsertionSite, clock: number,
+):{ ops: Op[]; select: Sel; focus?: { island: string; slot: string } } | null => {
   const current = insertionSiteAt(doc, { from: site.offset, to: site.offset, path: [] });
   if (current === null || current.block !== site.block || !current.kinds.includes(kind)
     || (current.parent === "root" || site.parent === "root"
@@ -73,7 +80,7 @@ export const blockInsertionOps = (
     const ops: Op[] = [];
     if (readingOf(doc).blockInfo(host)!.type !== "paragraph") {
       const convert = turnInto(doc, host, "paragraph", alloc.alloc(1)[0]!);
-      if (readingOf(applyOp(doc, convert)).blockInfo(host)?.type !== "paragraph") return null;
+      if (readingOf(applyOp(doc, convert, undefined, clock)).blockInfo(host)?.type !== "paragraph") return null;
       ops.push(convert);
     }
     const firstCell = cellKey(rows[0]!, columns[0]!);
@@ -95,7 +102,7 @@ export const blockInsertionOps = (
     marker(id, "details", {}, current.parent === "root" ? undefined : current.parent),
     text(summaryId, summary), marker(bodyId, "paragraph", {}, id),
   ], undefined, undefined, alloc.alloc(1)[0]!);
-  const after = applyOp(doc, op);
+  const after = applyOp(doc, op, undefined, clock);
   // A delete is a bid. Refuse the whole replacement if the old host would survive.
   if (!after.store.isDeleted(host)) return null;
   const start = offsetOf(after, id)! + 1;
