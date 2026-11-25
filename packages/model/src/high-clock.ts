@@ -1,22 +1,46 @@
 import type { Doc } from "./doc.js";
 import { clockOf } from "./ids.js";
-import { getIslandModel } from "./island-registry.js";
 import type { Op } from "./ops.js";
 import type { IslandRun, Run } from "./runs.js";
 
-// The highest Lamport clock a document contains: over every run's liveness stamp (tombstones
-// included), every mark op's id, every id a registered island's `idsInProps` returns, and every
-// slot of every placed and unplaced island, recursively. An editor engine mints its next write
-// above this. A clockless document is 0.
+// An upper bound on every Lamport clock a document holds, and on the clock of every transaction
+// applied to reach it: every run's liveness stamp (tombstones included), every mark op's id, every
+// numeric `clock` found anywhere in an island's props, and every slot of every placed and unplaced
+// island, recursively. An editor engine mints its next write above this. A clockless document
+// read cold is 0.
+//
+// Island props are scanned STRUCTURALLY — through plain objects and arrays, taking any object's
+// numeric `clock` field — and never through an island facet. A facet-driven walk made the value
+// depend on which types happened to be registered when it first ran (and the memo then kept that
+// answer), and a facet that throws on malformed peer props would throw here, inside `apply`.
+// Over-reporting is safe: the value only has to be at least every clock present.
 //
 // A deliberate whole-document walk, memoized per Doc value; `apply` carries the memo forward so
-// the walk is paid once, not once per transaction.
+// the walk is paid once, not once per transaction. A carried value also includes the clocks of
+// the transactions applied since, so it can exceed a cold walk of the same document.
 const memo = new WeakMap<Doc, number>();
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== "object") return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+
+// The highest numeric `clock` field carried by any object inside `v`, 0 if none.
+const propsHigh = (v: unknown): number => {
+  if (Array.isArray(v)) {
+    let high = 0;
+    for (const item of v) high = Math.max(high, propsHigh(item));
+    return high;
+  }
+  if (!isPlainObject(v)) return 0;
+  let high = typeof v["clock"] === "number" ? v["clock"] : 0;
+  for (const key of Object.keys(v)) high = Math.max(high, propsHigh(v[key]));
+  return high;
+};
+
 const walkIsland = (isl: IslandRun): number => {
-  let high = clockOf(isl.livenessId);
-  const ids = getIslandModel(isl.islandType)?.idsInProps?.(isl.props) ?? [];
-  for (const id of ids) high = Math.max(high, clockOf(id));
+  let high = Math.max(clockOf(isl.livenessId), propsHigh(isl.props));
   for (const slot of Object.values(isl.slots)) high = Math.max(high, walk(slot));
   return high;
 };
@@ -42,6 +66,7 @@ export const highClock = (doc: Doc): number => {
 
 // The highest clock in content a transaction's ops insert (inserted runs, recursively through
 // island props and slots, and each filed island): bounded by the transaction, never the document.
+// The same scan as the walk, so a carried value is never below a cold one.
 const insertedHigh = (ops: readonly Op[]): number => {
   let high = 0;
   for (const op of ops) {
