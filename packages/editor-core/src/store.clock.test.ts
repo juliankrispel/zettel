@@ -33,10 +33,10 @@ describe("store stamps seq as the clock", () => {
   test("commit refuses a seq that does not exceed the document's clock", () => {
     const store = createStore(seed(), { agent: "julian" });
     store.commit(3, bang);
-    expect(() => store.commit(3, bang)).toThrow("store: seq 3 does not exceed the document's clock 3");
-    expect(() => store.commit(2, bang)).toThrow("store: seq 2 does not exceed the document's clock 3");
-    expect(() => store.undo(3)).toThrow("store: seq 3 does not exceed the document's clock 3");
-    expect(() => store.redo(1)).toThrow("store: seq 1 does not exceed the document's clock 3");
+    expect(() => store.commit(3, bang)).toThrow("store: seq 3 does not exceed the doc's clock 3");
+    expect(() => store.commit(2, bang)).toThrow("store: seq 2 does not exceed the doc's clock 3");
+    expect(() => store.undo(3)).toThrow("store: seq 3 does not exceed the doc's clock 3");
+    expect(() => store.redo(1)).toThrow("store: seq 1 does not exceed the doc's clock 3");
     // A refused commit leaves nothing behind.
     expect(store.logKeys()).toHaveLength(1);
     expect(store.commit(4, bang).txn.meta.clock).toBe(4);
@@ -50,7 +50,7 @@ describe("store stamps seq as the clock", () => {
       order: { seq: 7, agent: "peer", counter: 0 },
       consumed: 0,
     }]);
-    expect(() => s.commit(7, bang)).toThrow("store: seq 7 does not exceed the document's clock 7");
+    expect(() => s.commit(7, bang)).toThrow("store: seq 7 does not exceed the doc's clock 7");
     expect(s.commit(8, bang).txn.meta.clock).toBe(8);
   });
 
@@ -65,7 +65,7 @@ describe("store stamps seq as the clock", () => {
     s.applyExternal([peer(2, 0)]);
     s.commit(5, bang);
     s.applyExternal([peer(1, 1)]); // lands BEHIND the commit: the replay rewinds to base
-    expect(() => s.commit(5, bang)).toThrow("store: seq 5 does not exceed the document's clock 5");
+    expect(() => s.commit(5, bang)).toThrow("store: seq 5 does not exceed the doc's clock 5");
   });
 
   test("a seq of 0 on a clockless document is accepted and stays clockless", () => {

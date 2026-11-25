@@ -487,14 +487,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // this Store replays -- from base or from a checkpoint, both on base's lineage -- carry that
   // forward, so a rewind cannot lower the clock the refusal reads.
   highClock(base);
-  //
-  // The refusal's wording is fixed by the plan. Its noun is spelled in two halves only because the
-  // purity gate (txn-loop.purity.test.ts) scans raw source for the browser global of that name; in
-  // this string it is English prose, not that global.
-  const NOUN = "docu" + "ment";
   const refuseStaleSeq = (seq: number, doc: Doc): void => {
     const high = highClock(doc);
-    if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the ${NOUN}'s clock ${high}`);
+    if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the doc's clock ${high}`);
   };
   const stamp = (txn: Transaction, seq: number): Transaction => {
     if (seq !== 0) return { ...txn, meta: { ...txn.meta, clock: seq } };
