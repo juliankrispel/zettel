@@ -380,6 +380,11 @@ export const createTxnLoop = (
   // it chooses one past everything the doc holds. `highClock` is memoized and carried forward by
   // `apply` -- including the clock of an insert-only transaction, which leaves no stamp a cold walk
   // could find -- so the lineage is warmed once below, at construction.
+  //
+  // KNOWN LIMIT: a clock is a safe integer (`validClock`), so once `highClock(doc)` is
+  // `Number.MAX_SAFE_INTEGER` this cannot advance -- one above it reads as 0 when applied. A peer
+  // can therefore pin the doc to name order by writing the maximum clock. No recovery is
+  // attempted.
   const nextClock = (): number => highClock(doc) + 1;
 
   const commit = (handed: Transaction, origin: CommitOrigin): void => {

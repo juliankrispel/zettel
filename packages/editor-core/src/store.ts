@@ -487,7 +487,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // this Store replays -- from base or from a checkpoint, both on base's lineage -- carry that
   // forward, so a rewind cannot lower the clock the refusal reads.
   highClock(base);
+  // A seq becomes a stored clock, so it must be one: a non-negative safe integer. Checked first,
+  // before the stale-seq comparison (which NaN would slip past) and before anything is mutated.
   const refuseStaleSeq = (seq: number, doc: Doc): void => {
+    if (!Number.isSafeInteger(seq) || seq < 0) throw new Error(`store: seq ${seq} is not a non-negative safe integer`);
     const high = highClock(doc);
     if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the doc's clock ${high}`);
   };

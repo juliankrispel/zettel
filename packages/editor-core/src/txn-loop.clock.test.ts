@@ -130,3 +130,32 @@ describe("txn-loop chooses the clock", () => {
     expect(loop.getDoc().markOps.length).toBe(markOpsBeforeDelete);
   });
 });
+
+describe("txn-loop under an invalid peer clock", () => {
+  const P = pid("seed", 1);
+  const peerRevive = (clock: number): Transaction => ({
+    meta: { origin: "peer", agent: "zz-peer", clock },
+    ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: pid("zz-peer", 0) }],
+  });
+  const localDelete = (loop: ReturnType<typeof createTxnLoop>): void =>
+    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(loop.getDoc(), 1, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
+
+  test.each([2 ** 53, Infinity, NaN, -4, 1.5])("a peer clock of %s reads as 0, so the next local write still advances and lands", (bad) => {
+    const loop = createTxnLoop(seed(), { agent: "user" });
+    loop.applyExternal(peerRevive(bad), {});
+    expect(loop.nextClock()).toBe(1);
+    localDelete(loop);
+    expect(isDeleted(loop.getDoc(), P)).toBe(true);
+    expect(loop.nextClock()).toBe(2);
+  });
+
+  test("known limit: a peer stamp at MAX_SAFE_INTEGER leaves no clock above it, so name order decides", () => {
+    const loop = createTxnLoop(seed(), { agent: "user" });
+    loop.applyExternal(peerRevive(Number.MAX_SAFE_INTEGER), {});
+    expect(highClock(loop.getDoc())).toBe(Number.MAX_SAFE_INTEGER);
+    // One above is not a safe integer: the commit's clock reads as 0, and "user" loses to "zz-peer".
+    localDelete(loop);
+    expect(isDeleted(loop.getDoc(), P)).toBe(false);
+    expect(highClock(loop.getDoc())).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});

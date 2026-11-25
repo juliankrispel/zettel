@@ -1,5 +1,5 @@
 import type { Doc } from "./doc.js";
-import { clockOf } from "./ids.js";
+import { clockOf, validClock } from "./ids.js";
 import type { Op } from "./ops.js";
 import type { IslandRun, Run } from "./runs.js";
 
@@ -26,7 +26,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-// The highest numeric `clock` field carried by any object inside `v`, 0 if none.
+// The highest valid `clock` field (`validClock`) carried by any object inside `v`, 0 if none.
 const propsHigh = (v: unknown): number => {
   if (Array.isArray(v)) {
     let high = 0;
@@ -34,7 +34,7 @@ const propsHigh = (v: unknown): number => {
     return high;
   }
   if (!isPlainObject(v)) return 0;
-  let high = typeof v["clock"] === "number" ? v["clock"] : 0;
+  let high = validClock(v["clock"]);
   for (const key of Object.keys(v)) high = Math.max(high, propsHigh(v[key]));
   return high;
 };

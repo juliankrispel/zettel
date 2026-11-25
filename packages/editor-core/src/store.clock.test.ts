@@ -136,3 +136,20 @@ describe("store stamps seq as the clock", () => {
     expect(materialize(forward.getDoc())).toBe(" hello world");
   });
 });
+
+describe("store refuses a seq that is not a clock", () => {
+  test.each([-1, 1.5, NaN, Infinity, 2 ** 53])("commit, undo and redo refuse seq %s before touching anything", (bad) => {
+    const s = createStore(seed(), { agent: "julian" });
+    s.commit(1, bang);
+    const before = serialize(s.getDoc());
+    let built = 0;
+    const message = `store: seq ${bad} is not a non-negative safe integer`;
+    expect(() => s.commit(bad, (d, alloc) => { built++; return bang(d, alloc); })).toThrow(message);
+    expect(() => s.undo(bad)).toThrow(message);
+    expect(() => s.redo(bad)).toThrow(message);
+    expect(built).toBe(0);
+    expect(s.logKeys()).toHaveLength(1);
+    expect(serialize(s.getDoc())).toBe(before);
+    expect(s.commit(2, bang).txn.meta.clock).toBe(2);
+  });
+});

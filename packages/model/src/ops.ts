@@ -1,4 +1,4 @@
-import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, withClock, type PositionId, type Stamp } from "./ids.js";
+import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
@@ -96,7 +96,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     if (hit === undefined) return skip("island-absent", `op targets island ${op.islandId.agent}@${op.islandId.counter}, not in doc`);
     const facet = getIslandModel(hit.island.islandType);
     if (!facet) return skip("unregistered-island-type", hit.island.islandType);
-    const updatedIsland = facet.applyChange(hit.island, op.change, clock ?? 0);
+    const updatedIsland = facet.applyChange(hit.island, op.change, validClock(clock));
     if (hit.placement === "unplaced") {
       const unplaced = new Map(doc.unplaced);
       unplaced.set(serializePositionId(hit.island.id), updatedIsland);

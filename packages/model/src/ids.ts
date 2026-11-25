@@ -15,10 +15,19 @@ export const pidCompare = (a: PositionId, b: PositionId): number =>
 // key is omitted rather than written as 0.
 export type Stamp = PositionId & { readonly clock?: number };
 
-export const clockOf = (s: Stamp | undefined): number => s?.clock ?? 0;
+// A clock arrives from peers, so every read of one goes through here: a clock is a non-negative
+// safe integer, and anything else (negative, fractional, NaN, infinite, beyond 2^53 - 1, not a
+// number) reads as 0. `clockOf`, `withClock` and `apply`'s read of `meta.clock` all use it, so an
+// invalid clock ranks as no clock everywhere and is never stored.
+export const validClock = (n: unknown): number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
 
-export const withClock = <T extends PositionId>(id: T, clock: number | undefined): T & Stamp =>
-  clock === undefined || clock === 0 ? id : { ...id, clock };
+export const clockOf = (s: Stamp | undefined): number => validClock(s?.clock);
+
+export const withClock = <T extends PositionId>(id: T, clock: number | undefined): T & Stamp => {
+  const valid = validClock(clock);
+  return valid === 0 ? id : { ...id, clock: valid };
+};
 
 export const stampCompare = (a: Stamp, b: Stamp): number =>
   clockOf(a) - clockOf(b) || pidCompare(a, b);

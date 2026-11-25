@@ -1,5 +1,5 @@
 import type { AgentId, PositionId, Allocator } from "./ids.js";
-import { serializePositionId } from "./ids.js";
+import { serializePositionId, validClock } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
 import { carryHighClock } from "./high-clock.js";
@@ -28,8 +28,11 @@ export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 // throws). An API whose misuse is indistinguishable from correct use is itself a member of the
 // family this parameter exists to end. Gated by ops.silence.test.ts's explicit-lambda test.
 export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
-  const out = t.ops.reduce((d, op) => applyOp(d, op, onSkip, t.meta.clock), doc);
-  carryHighClock(doc, out, t.meta.clock ?? 0, t.ops);
+  // A clock that is not a non-negative safe integer reads as 0 (`validClock`): it is never stored
+  // and never carried into the high-water mark.
+  const clock = validClock(t.meta.clock);
+  const out = t.ops.reduce((d, op) => applyOp(d, op, onSkip, clock), doc);
+  carryHighClock(doc, out, clock, t.ops);
   return out;
 };
 
@@ -143,7 +146,7 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // look like a no-op, and its undo would do nothing). The inverse's own splices and island
   // changes (step 2) run at the same clock, where the allocator's fresh counters settle the tie
   // against `t`'s stamps; undo/redo then restamp the inverse with a fresh clock before applying it.
-  const clock = t.meta.clock;
+  const clock = validClock(t.meta.clock);
   let after: Doc;
   let states: Doc[] | undefined;
   if (needsStates) {
