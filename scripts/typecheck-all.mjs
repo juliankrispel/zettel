@@ -18,8 +18,6 @@
 // not to make the truth pretty.
 
 import { spawnSync } from "node:child_process";
-import { runShellTypecheck } from "./check-shell-types.mjs";
-import { runE2eTypecheck } from "./check-e2e-types.mjs";
 
 // One entry per project that owns a tsconfig this repo relies on for the door guarantee (or, for
 // `root`, a `tsc -b` solution file referencing several). Each target's `tsc` invocation matches
@@ -34,10 +32,7 @@ import { runE2eTypecheck } from "./check-e2e-types.mjs";
 // `tsc -p` has none of that ceremony and is exactly what this repo's own AGENTS.md-documented
 // verification commands already use.
 const TARGETS = [
-  { label: "root (packages/* incl. collaboration + tools/newsprint)", args: ["tsc", "-b", "tsconfig.json"] },
-  { label: "zettel-cli", args: ["tsc", "--noEmit", "-p", "tools/zettel-cli/tsconfig.json"] },
-  // collab-proto (src+test) graduated into the root build as packages/collaboration — row 76,
-  // 2026-08-28; collab-proto (web) retired with the surface — row 74, 2026-08-23.
+  { label: "root (packages/*)", args: ["tsc", "-b", "tsconfig.json"] },
 ];
 
 const countErrors = (output) => (output.match(/error TS\d+/g) ?? []).length;
@@ -72,28 +67,6 @@ for (const target of TARGETS) {
   if (errors > 0) {
     console.log(`\n---- ${target.label} (${errors} error${errors === 1 ? "" : "s"}) ----`);
     console.log(output.trim());
-  }
-}
-
-// tools/newsprint/web/.shell/** (2026-09-08 finding: skipped by every existing tsconfig, because
-// a `**` include glob does not descend into dot-directories) is its own step, not a TARGETS
-// entry, because it is ratchet-aware: a handful of pre-existing errors there are baselined by
-// name in tools/newsprint/web/.shell/typecheck-baseline.json, and this step's job is to fail on
-// anything NOT in that baseline rather than on the raw tsc error count. See
-// scripts/check-shell-types.mjs for the matching rules.
-// e2e is deliberately outside the root package graph and uses the same ratchet discipline.
-for (const [label, run] of [
-  [".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", runShellTypecheck],
-  ["e2e (tools/newsprint/tsconfig.e2e.json, ratcheted)", runE2eTypecheck],
-]) {
-  const result = run();
-  if (!result.ok) {
-    anyCommandFailedToRun = true;
-    results.push({ label, errors: null, note: result.summary });
-    console.log(`\n---- ${label} — ${result.summary} ----`);
-    if (result.detail !== null) console.log(result.detail);
-  } else {
-    results.push({ label, errors: 0, note: result.summary });
   }
 }
 

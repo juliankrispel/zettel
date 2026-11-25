@@ -62,8 +62,6 @@ export const BANNED_NAMES = Object.keys(BANNED) as readonly BannedName[];
 export const FENCED_DIRS = [
   "packages/view-dom/src",
   "packages/editor/src",
-  "packages/marginalia/src",
-  "tools/newsprint/web",
 ] as const;
 
 /**

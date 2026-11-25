@@ -19,8 +19,7 @@
     "demo:build:table": "esbuild packages/view-dom/demo/table.ts --bundle --format=esm --outfile=packages/view-dom/demo/table.bundle.js",
     "demo:build:spans": "esbuild packages/view-dom/demo/spans.ts --bundle --format=esm --outfile=packages/view-dom/demo/spans.bundle.js",
     "demo:build:figure": "esbuild packages/view-dom/demo/figure.ts --bundle --format=esm --outfile=packages/view-dom/demo/figure.bundle.js",
-    "test:e2e": "playwright test",
-    "cli:install": "TGZ=$(npm pack ./tools/zettel-cli --silent --pack-destination \"${TMPDIR:-/tmp}\") && { npm rm -g zettel >/dev/null 2>&1 || true; } && npm i -g \"${TMPDIR:-/tmp}/$TGZ\" && rm -f \"${TMPDIR:-/tmp}/$TGZ\" && zettel --help >/dev/null && echo \"zettel installed: $(command -v zettel)\""
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@types/node": "26.1.1",

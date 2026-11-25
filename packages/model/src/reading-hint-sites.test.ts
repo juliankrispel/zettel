@@ -27,10 +27,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
-// packages/model/src -> the repo root. Scanned WHOLE, both workspaces: a second construction site
-// is just as dangerous in `tools/` (the collaboration client, the CLI) as in `packages/`.
+// packages/model/src -> the repo root. Every package is scanned.
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const ROOTS = ["packages", "tools"];
+const ROOTS = ["packages"];
 // Hand-rolled rather than `readdirSync(..., { recursive: true })` + filter: the recursive form
 // DESCENDS into `node_modules` before anything can filter it out, which on this workspace means
 // tens of thousands of files and a worker that dies rather than fails (measured -- it crashed the

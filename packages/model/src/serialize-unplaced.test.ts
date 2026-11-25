@@ -13,12 +13,10 @@ import { serialize, deserialize } from "./serialize.js";
 // record), v2 + the `unplaced` key otherwise — so a stale reader keeps reading everything it
 // always could, and only refuses loudly on a construct it genuinely cannot represent.
 
-// Belt-and-braces duplicate of packages/marginalia/src/pre-ship-reading.test.ts's own
-// byte-identity assertion (Task 6's G2) — that file stays the frozen v1-emission proof; this
-// one pins the SAME property at the model layer, where the emission rule actually lives.
+// Pins v1 emission against a frozen pre-unplaced record, at the layer where the emission rule lives.
 test("v1 emission for unplaced-free docs is byte-identical to the frozen fixture", () => {
   const frozen = readFileSync(
-    new URL("../../marginalia/test-fixtures/pre-ship.doc.json", import.meta.url),
+    new URL("../test-fixtures/pre-ship.doc.json", import.meta.url),
     "utf8",
   );
   expect(serialize(deserialize(frozen))).toBe(frozen);

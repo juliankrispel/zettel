@@ -36,30 +36,6 @@ importers:
         specifier: 4.1.10
         version: 4.1.10(@types/node@26.1.1)(jsdom@25.0.1)(vite@8.1.4(@types/node@26.1.1)(esbuild@0.24.2)(tsx@4.23.1))
 
-  packages/collaboration:
-    devDependencies:
-      '@zettel/editor-core':
-        specifier: workspace:*
-        version: link:../editor-core
-      '@zettel/island-comment':
-        specifier: workspace:*
-        version: link:../island-comment
-      '@zettel/marginalia':
-        specifier: workspace:*
-        version: link:../marginalia
-      '@zettel/markdown':
-        specifier: workspace:*
-        version: link:../markdown
-      '@zettel/model':
-        specifier: workspace:*
-        version: link:../model
-      '@zettel/projection':
-        specifier: workspace:*
-        version: link:../projection
-      '@zettel/text-diff':
-        specifier: workspace:*
-        version: link:../text-diff
-
   packages/editor:
     dependencies:
       '@zettel/island-figure':
@@ -139,27 +115,6 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
 
-  packages/marginalia:
-    devDependencies:
-      '@zettel/island-comment':
-        specifier: workspace:*
-        version: link:../island-comment
-      '@zettel/island-figure':
-        specifier: workspace:*
-        version: link:../island-figure
-      '@zettel/markdown':
-        specifier: workspace:*
-        version: link:../markdown
-      '@zettel/model':
-        specifier: workspace:*
-        version: link:../model
-      '@zettel/projection':
-        specifier: workspace:*
-        version: link:../projection
-      '@zettel/text-diff':
-        specifier: workspace:*
-        version: link:../text-diff
-
   packages/markdown:
     devDependencies:
       '@zettel/model':
@@ -235,77 +190,6 @@ importers:
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
-
-  tools/butler: {}
-
-  tools/newsprint:
-    dependencies:
-      '@zettel/collaboration':
-        specifier: workspace:*
-        version: link:../../packages/collaboration
-      '@zettel/editor':
-        specifier: workspace:*
-        version: link:../../packages/editor
-      '@zettel/island-comment':
-        specifier: workspace:*
-        version: link:../../packages/island-comment
-      '@zettel/island-figure':
-        specifier: workspace:*
-        version: link:../../packages/island-figure
-      '@zettel/island-table':
-        specifier: workspace:*
-        version: link:../../packages/island-table
-      '@zettel/marginalia':
-        specifier: workspace:*
-        version: link:../../packages/marginalia
-      '@zettel/markdown':
-        specifier: workspace:*
-        version: link:../../packages/markdown
-      '@zettel/model':
-        specifier: workspace:*
-        version: link:../../packages/model
-      '@zettel/projection':
-        specifier: workspace:*
-        version: link:../../packages/projection
-      '@zettel/text-diff':
-        specifier: workspace:*
-        version: link:../../packages/text-diff
-      '@zettel/view-dom':
-        specifier: workspace:*
-        version: link:../../packages/view-dom
-      lucide-preact:
-        specifier: ^1.28.0
-        version: 1.28.0(preact@10.29.7)
-      preact:
-        specifier: ^10.29.7
-        version: 10.29.7
-
-  tools/zettel-cli:
-    devDependencies:
-      '@zettel/collaboration':
-        specifier: workspace:*
-        version: link:../../packages/collaboration
-      '@zettel/island-comment':
-        specifier: workspace:*
-        version: link:../../packages/island-comment
-      '@zettel/island-figure':
-        specifier: workspace:*
-        version: link:../../packages/island-figure
-      '@zettel/marginalia':
-        specifier: workspace:*
-        version: link:../../packages/marginalia
-      '@zettel/markdown':
-        specifier: workspace:*
-        version: link:../../packages/markdown
-      '@zettel/model':
-        specifier: workspace:*
-        version: link:../../packages/model
-      '@zettel/projection':
-        specifier: workspace:*
-        version: link:../../packages/projection
-      '@zettel/text-diff':
-        specifier: workspace:*
-        version: link:../../packages/text-diff
 
 packages:
 
@@ -1198,11 +1082,6 @@ packages:
   lru-cache@10.4.3:
     resolution: {integrity: sha512-JNAzZcXrCt42VGLuYz0zfAzDfAvJWW6AfYlDBQyDV5DClI2m5sAmK+OIO7s59XfsRsWHp02jAJrRadPRGTt6SQ==}
 
-  lucide-preact@1.28.0:
-    resolution: {integrity: sha512-PVJGF+wapRdnMXpb7mce6Dz45maUK1driq9NyeH50eaR2dGhMkkFiDcEVgXnH8mJDjh4WU7mQD3/OHFD2I9N0A==}
-    peerDependencies:
-      preact: ^10.27.2
-
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
@@ -1259,14 +1138,6 @@ packages:
   postcss@8.5.19:
     resolution: {integrity: sha512-Mz8SaolMd8nB+G13WkORcxQKHZ/NE4xXevtkJHVuG+guo9/wYKlIMTKAqGdEmYOXR2ijPjTYNHssizdaVSUNdQ==}
     engines: {node: ^10 || ^12 || >=14}
-
-  preact@10.29.7:
-    resolution: {integrity: sha512-DCHYrK/B10yUD3ZjLfhZ3WIE/9Vf9VFUODcRE2dRomTYDpJk6z6L9wecSfhfE6M9ZTHUdyQkoC46arIDhEV84Q==}
-    peerDependencies:
-      preact-render-to-string: '>=5'
-    peerDependenciesMeta:
-      preact-render-to-string:
-        optional: true
 
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
@@ -2156,10 +2027,6 @@ snapshots:
 
   lru-cache@10.4.3: {}
 
-  lucide-preact@1.28.0(preact@10.29.7):
-    dependencies:
-      preact: 10.29.7
-
   magic-string@0.30.21:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
@@ -2203,8 +2070,6 @@ snapshots:
       nanoid: 3.3.16
       picocolors: 1.1.1
       source-map-js: 1.2.1
-
-  preact@10.29.7: {}
 
   punycode@2.3.1: {}
 

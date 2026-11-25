@@ -60,8 +60,8 @@ interface PlaywrightConfig { testDir?: string; testMatch?: string | string[]; pr
 test("every test file is reached by a command someone actually runs", async () => {
   const candidates = expand(
     [
-      "packages/**/*.test.ts", "tools/**/*.test.ts", "scripts/**/*.test.ts",
-      "packages/**/*.e2e.ts", "tools/**/*.e2e.ts",
+      "packages/**/*.test.ts", "scripts/**/*.test.ts",
+      "packages/**/*.e2e.ts",
     ],
     ROOT,
   ).filter((p) => !p.endsWith(".papertest.ts"));
@@ -87,7 +87,7 @@ test("every test file is reached by a command someone actually runs", async () =
   // 3. package.json scripts — `npm test --prefix <pkg>` and friends. Any token that names a test
   //    file or a glob of them counts, whether the script uses `node --test`, vitest, or anything
   //    else: the question is only whether the path is mentioned somewhere a runner will see it.
-  for (const rel of globSync(["package.json", "packages/*/package.json", "tools/*/package.json"], { cwd: ROOT })) {
+  for (const rel of globSync(["package.json", "packages/*/package.json"], { cwd: ROOT })) {
     const dir = dirname(abs(rel, ROOT));
     const scripts = (JSON.parse(readFileSync(abs(rel, ROOT), "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
     for (const cmd of Object.values(scripts)) {

@@ -69,19 +69,6 @@ describe("comment-thread island — model facet (resolved is LWW)", () => {
       react: ["reactions"],
     });
   });
-
-  test("commitLocal accepts a pure setResolved change without changing its canonical wire shape", async () => {
-    const { Client } = await import(["../../collaboration/src/client-core.ts"].join(""));
-    const thread = pid("thread", 0);
-    const client = new Client("reader", serialize(doc(commentThreadIsland(thread, doc()))));
-    const file = client.commitLocal(
-      tx({ origin: "resolve", agent: "reader" }, setResolved(thread, pid("reader", 1), true)),
-      "editor/dispatch",
-      17,
-    );
-
-    expect(file.json).toBe('{"agent":"reader","meta":{"agent":"reader","door":"editor/dispatch","origin":"resolve","time":17},"ops":[{"change":{"id":{"agent":"reader","counter":1},"kind":"setResolved","value":true},"islandId":{"agent":"thread","counter":0},"op":"island"}],"range":"1","seq":1,"tv":0}');
-  });
 });
 
 describe("comment-thread island — projection facet", () => {
