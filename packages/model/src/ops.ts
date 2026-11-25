@@ -1,4 +1,4 @@
-import { pid, pidEquals, pidCompare, serializePositionId, type PositionId } from "./ids.js";
+import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, withClock, type PositionId, type Stamp } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
@@ -47,10 +47,12 @@ const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
-export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc =>
-  carryReadings(doc, applyOpUncached(doc, op, onSkip), op);
+// `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`); a splice stamps it onto
+// its `livenessId` so the liveness register compares clock first, name second.
+export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc =>
+  carryReadings(doc, applyOpUncached(doc, op, onSkip, clock), op);
 
-const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
+const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc => {
   const skip = (code: Skip["code"], detail: string): Doc => {
     onSkip?.({ code, detail });
     return doc;
@@ -72,7 +74,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
     if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.agent}@${step!.islandId.counter}, not in doc`);
     const isl = hit.island;
     const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [], unplaced: new Map() };
-    const newSlot = applyOp(slot, { ...op, path: rest }, onSkip);
+    const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
     // An UNPLACED hit folds back into a COPIED unplaced map (the store is untouched — the
     // island has no position). A PLACED hit keeps the existing replaceRun path-copy.
@@ -105,8 +107,11 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.
+  // The stamp travels in `applySplice`'s existing `livenessId` parameter, so every backend and
+  // fast path carries the clock with no signature change of its own.
   const insert = op.insert;
-  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], op.livenessId, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps, unplaced: doc.unplaced };
+  const stamp = op.livenessId === undefined ? undefined : withClock(op.livenessId, clock);
+  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps, unplaced: doc.unplaced };
 };
 
 // The (delete, revive) id sets one splice resolves against, keyed for O(1) lookup.
@@ -129,10 +134,10 @@ export const livenessKeys = (
 // exact-id match — no collapse-point / survivor-counting machinery needed.
 // Liveness is a convergent LWW register (ADR: Task 6). Each atom carries
 // `(deleted, livenessId)`. A delete or revive of an atom wins — flipping its
-// `deleted` and stamping its `livenessId` = `opLivenessId` — ONLY when the op's id
-// STRICTLY outranks the atom's current `livenessId` by `pidCompare` (an absent
-// current livenessId is −∞, so it is always overridden). Because the winner is the
-// pidCompare-MAX op over all ops that ever touched the atom, the outcome is
+// `deleted` and stamping its `livenessId` = `opLivenessId` — ONLY when the op's stamp
+// STRICTLY outranks the atom's current `livenessId` by `stampCompare` (clock first,
+// then name; an absent current livenessId is −∞, so it is always overridden). Because
+// the winner is the stampCompare-MAX op over all ops that ever touched the atom, the outcome is
 // independent of application order (deletes and revives commute) — that is the
 // convergence guarantee. `opLivenessId` is REQUIRED whenever `deleteIds`/`reviveIds`
 // is non-empty (the op's LWW identity); asserted below.
@@ -147,14 +152,14 @@ export const livenessKeys = (
 export const spliceRunsWith = (
   runs: readonly Run[],
   keys: LivenessKeys,
-  opLivenessId: PositionId | undefined,
+  opLivenessId: Stamp | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): Run[] => {
   const { del, rev } = keys;
   if ((del.size > 0 || rev.size > 0) && opLivenessId === undefined)
     throw new Error("spliceRuns: livenessId is required when deleteIds or reviveIds is non-empty");
-  type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: PositionId };
+  type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: Stamp };
   const atoms: Atom[] = [];
   for (const r of runs)
     for (let i = 0; i < runLength(r); i++) {
@@ -163,8 +168,8 @@ export const spliceRunsWith = (
       let livenessId = r.livenessId;
       const k = key(id);
       if (del.has(k) || rev.has(k)) {
-        // LWW: the op's livenessId must strictly outrank the atom's current one.
-        if (livenessId === undefined || pidCompare(opLivenessId!, livenessId) > 0) {
+        // LWW: the op's stamp must strictly outrank the atom's current one (clock, then name).
+        if (livenessId === undefined || stampCompare(opLivenessId!, livenessId) > 0) {
           deleted = del.has(k); // delete → dead, revive → live
           livenessId = opLivenessId;
         }
@@ -195,7 +200,7 @@ export const spliceRuns = (
   runs: readonly Run[],
   deleteIds: readonly PositionId[],
   reviveIds: readonly PositionId[],
-  opLivenessId: PositionId | undefined,
+  opLivenessId: Stamp | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): Run[] => spliceRunsWith(runs, livenessKeys(deleteIds, reviveIds), opLivenessId, after, content);
@@ -216,15 +221,15 @@ const key = (p: PositionId): string => {
   return `${p.agent}:${p.counter}`;
 };
 
-const livenessEq = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
-  (a === undefined) === (b === undefined) && (a === undefined || pidEquals(a, b!));
+// Two runs share an LWW identity only when their stamps match INCLUDING the clock.
+const livenessEq = stampEquals;
 
-type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: PositionId };
+type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: Stamp };
 
 // Emit a non-text run carrying the atom's resolved (deleted, livenessId). Under
 // exactOptionalPropertyTypes the livenessId key must be ABSENT (not set to
 // undefined) when there is none — so build it conditionally.
-const emitRun = <T extends Run>(run: T, deleted: boolean, livenessId: PositionId | undefined): T =>
+const emitRun = <T extends Run>(run: T, deleted: boolean, livenessId: Stamp | undefined): T =>
   livenessId === undefined ? { ...run, deleted } : { ...run, deleted, livenessId };
 
 const recompress = (atoms: Atom[]): Run[] => {

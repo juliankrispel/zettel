@@ -33,7 +33,7 @@
 // `marks.ts:retiredSet` builds, carried in state precisely so a retirement that arrives BEFORE the
 // claim it names still suppresses it. That is not decoration -- ADR 019 §2's convergence claim is
 // exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
-import { pidCompare, serializePositionId, type PositionId } from "./ids.js";
+import { pidCompare, serializePositionId, stampCompare, withClock, type PositionId, type Stamp } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Transaction } from "./transaction.js";
 import type { Op, Splice } from "./ops.js";
@@ -60,8 +60,9 @@ export interface MarkerRunFacts {
    * The LWW register identity for this marker's liveness (`runs.ts`). Carried so the fold can
    * apply the SAME rule `spliceRuns` applies -- a delete or revive wins only when it strictly
    * outranks the atom's current identity -- rather than believing every delete it is handed.
+   * A stamp: the clock rides along, because it is compared first.
    */
-  readonly livenessId: PositionId | undefined;
+  readonly livenessId: Stamp | undefined;
 }
 
 export interface MarkerEntry {
@@ -178,19 +179,23 @@ export const recomputeIndex = (doc: Doc): IndexState => {
 // delete or revive takes a position only when its op identity STRICTLY outranks the identity
 // currently stamped on it (an absent one is -infinity). Believing every delete instead would make
 // the fold disagree with the store the oracle reads, which is the whole failure this mirrors away.
+// Compared by `stampCompare` (clock, then name), exactly as `spliceRuns` compares.
 const setLiveness = (
-  byMarker: Map<string, MarkerEntry>, id: PositionId, deleted: boolean, opLivenessId: PositionId | undefined,
+  byMarker: Map<string, MarkerEntry>, id: PositionId, deleted: boolean, opLivenessId: Stamp | undefined,
 ): void => {
   const e = byMarker.get(serializePositionId(id));
   if (e === undefined || e.run === null) return; // a text atom, or a marker this index never saw
   const current = e.run.livenessId;
-  if (current !== undefined && !(opLivenessId !== undefined && pidCompare(opLivenessId, current) > 0)) return;
+  if (current !== undefined && !(opLivenessId !== undefined && stampCompare(opLivenessId, current) > 0)) return;
   byMarker.set(serializePositionId(id), { ...e, run: { ...e.run, deleted, livenessId: opLivenessId } });
 };
 
-const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice): void => {
-  for (const id of s.deleteIds) setLiveness(byMarker, id, true, s.livenessId);
-  for (const id of s.reviveIds ?? []) setLiveness(byMarker, id, false, s.livenessId);
+// `clock` is the transaction's (`TxMeta.clock`): the fold sees only `(state, txn)`, so it stamps
+// the op's livenessId itself, the same way `applyOp` does before the store sees it.
+const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice, clock: number | undefined): void => {
+  const stamp = s.livenessId === undefined ? undefined : withClock(s.livenessId, clock);
+  for (const id of s.deleteIds) setLiveness(byMarker, id, true, stamp);
+  for (const id of s.reviveIds ?? []) setLiveness(byMarker, id, false, stamp);
   for (const r of s.insert?.content ?? []) {
     if (r.kind !== "marker") continue;
     const key = serializePositionId(r.id);
@@ -225,7 +230,7 @@ const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m
   byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: m.id, value: m.value }));
 };
 
-const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op): void => {
+const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op, clock: number | undefined): void => {
   // Island-file inserts no positions into the sequence — nothing for this index.
   if (op.op === "island-file") return;
   // A PATH-SCOPED op edits a nested slot Doc, never this doc's runs or mark log (`applyOp`
@@ -235,7 +240,7 @@ const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: 
   if (op.path !== undefined && op.path.length > 0) return;
   if (op.op === "island") return; // replaces an island run in place; markers are untouched
   if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp); return; }
-  applySpliceOp(byMarker, op);
+  applySpliceOp(byMarker, op, clock);
 };
 
 /**
@@ -245,6 +250,6 @@ const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: 
 export const foldTxn = (state: IndexState, txn: Transaction): IndexState => {
   const byMarker = new Map(state.byMarker);
   const retired = new Set(state.retired);
-  for (const op of txn.ops) applyOne(byMarker, retired, op);
+  for (const op of txn.ops) applyOne(byMarker, retired, op, txn.meta.clock);
   return { byMarker, children: childCounts(byMarker), retired };
 };

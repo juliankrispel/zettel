@@ -10,7 +10,9 @@ import { retireIsland } from "./marks.js";
 import type { SkipSink } from "./skip.js";
 import { findIslandAt } from "./resolve-island.js";
 
-export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
+// `clock` is the transaction's Lamport clock. It decides a last-writer-wins race before the
+// writer's name does; absent reads as 0, so a clockless transaction behaves as it always has.
+export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string; readonly clock?: number }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
 
 export type Inverted =
@@ -25,7 +27,7 @@ export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 // throws). An API whose misuse is indistinguishable from correct use is itself a member of the
 // family this parameter exists to end. Gated by ops.silence.test.ts's explicit-lambda test.
 export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc =>
-  t.ops.reduce((d, op) => applyOp(d, op, onSkip), doc);
+  t.ops.reduce((d, op) => applyOp(d, op, onSkip, t.meta.clock), doc);
 
 // Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit), whose
 // inverse carries the same path (see invert). `island` (structural) ops are ALSO

@@ -1,4 +1,4 @@
-import { pid, pidEquals, type PositionId } from "./ids.js";
+import { pid, pidEquals, stampEquals, type PositionId } from "./ids.js";
 import { runLength, liveLength as runLiveLength, type IslandRun, type Run, type TextRun } from "./runs.js";
 import { spliceRuns, spliceRunsWith, livenessKeys, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
@@ -141,8 +141,8 @@ const chunkRuns = (runs: readonly Run[], target: number): Run[][] => {
 
 // ── Leaf identity (rebuild-first positional reuse; see ADR 007) ──────────────
 
-const livenessEq = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
-  (a === undefined) === (b === undefined) && (a === undefined || pidEquals(a, b!));
+// Includes the clock: a stamp that differs only by clock is a different LWW identity.
+const livenessEq = stampEquals;
 
 const runEqual = (a: Run, b: Run): boolean => {
   if (a === b) return true;
