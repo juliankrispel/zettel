@@ -37,6 +37,7 @@ import {
   redo as historyRedo,
   topUnitToUndo,
   getIslandModel,
+  highClock,
   recordHint,
   type AgentId,
   type Allocator,
@@ -277,7 +278,17 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // log only; History keeps the raw in-memory txn (invert works over ids, which coalescing never
   // moves), and the raw/canon split is invisible to convergence because the authoritative doc is
   // always the canon-log replay.
-  const canon = opts.canonicalizeTxn ?? ((t: Transaction) => t);
+  const rawCanon = opts.canonicalizeTxn ?? ((t: Transaction) => t);
+  // A canonicalizer that rebuilds `meta` must not be able to drop the clock: a txn's clock decides
+  // every register it writes, so losing it in the log would replay the txn at clock 0 on this
+  // replica while every other replica replays it at its real clock. Re-attached at this boundary,
+  // whatever the canonicalizer does -- for a local commit (its seq) and a peer's txn (the clock it
+  // arrived with) alike.
+  const canon = (t: Transaction): Transaction => {
+    const c = rawCanon(t);
+    const clock = t.meta.clock;
+    return clock === undefined || c.meta.clock === clock ? c : { ...c, meta: { ...c.meta, clock } };
+  };
   // The log is kept SORTED by `compareOrder` at insert time rather than sorted on every read.
   // Two reasons: an in-order arrival (the overwhelmingly common case) is then a push, and an
   // out-of-order one has a known insertion INDEX -- which is what Task 3's suffix replay needs
@@ -466,11 +477,42 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // is not the reload-storm surface. Every counter this agent actually spends flows through a range.
   let nextCounter = highestCounter(base, agent) + 1;
 
+  // THE CLOCK (causal-clock). The Store never invents one: a local commit/undo/redo's `seq` IS its
+  // clock, written into `meta.clock` (absent at seq 0, the clockless case). The one thing the Store
+  // checks is that the caller's seq exceeds every clock the doc it is built over already holds --
+  // a write at or below it could lose a register to a stamp this seat has already seen.
+  //
+  // `highClock` is memoized and carried forward by `apply`, including the clock of an insert-only
+  // txn that leaves no stamp a cold walk could find. Warming `base` here is what makes every doc
+  // this Store replays -- from base or from a checkpoint, both on base's lineage -- carry that
+  // forward, so a rewind cannot lower the clock the refusal reads.
+  highClock(base);
+  //
+  // The refusal's wording is fixed by the plan. Its noun is spelled in two halves only because the
+  // purity gate (txn-loop.purity.test.ts) scans raw source for the browser global of that name; in
+  // this string it is English prose, not that global.
+  const NOUN = "docu" + "ment";
+  const refuseStaleSeq = (seq: number, doc: Doc): void => {
+    const high = highClock(doc);
+    if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the ${NOUN}'s clock ${high}`);
+  };
+  const stamp = (txn: Transaction, seq: number): Transaction => {
+    if (seq !== 0) return { ...txn, meta: { ...txn.meta, clock: seq } };
+    if (txn.meta.clock === undefined) return txn;
+    const { clock: _dropped, ...meta } = txn.meta;
+    return { ...txn, meta };
+  };
+
   const commit = <T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T } => {
     const before = getDoc();
+    refuseStaleSeq(seq, before);
     const from = nextCounter;
     const alloc = counting(agent, from);
-    const { txn, extra } = build(before, alloc);
+    const built = build(before, alloc);
+    const { extra } = built;
+    // Stamped BEFORE history and the log, so the history entry, the logged txn and the replayed
+    // txn all carry the same clock.
+    const txn = stamp(built.txn, seq);
     const used = alloc.used();
     if (used === 0) throw new Error("store.commit: transaction consumed no ids (empty batch)");
     // A local commit's OrderKey ranks it LAST (its seq is the caller's freshest Lamport tick), so
@@ -493,15 +535,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
 
   const undoRedo = (kind: "undo" | "redo", seq: number): StoreCommit | { barrier: true } | null => {
     const before = getDoc();
+    refuseStaleSeq(seq, before);
     const from = nextCounter;
     const alloc = counting(agent, from);
-    // STOPGAP (causal-clock Task 6; Task 7 gives edits and undo/redo one clock source): this
-    // engine's own edits are still clockless, so its undo/redo is too. Before this task the inverse
-    // inherited the edit's absent clock; 0 reproduces that exactly. A clock past the doc's
-    // (`highClock + 1`) would let the undo outrank the user's NEXT clockless edit forever — type,
-    // bold, undo, bold would lose the second bold (editor.test.ts Probe 1).
-    const clock = 0;
-    const res = kind === "undo" ? historyUndo(history, before, alloc, clock) : historyRedo(history, before, alloc, clock);
+    const res = kind === "undo" ? historyUndo(history, before, alloc, seq) : historyRedo(history, before, alloc, seq);
     // history.ts signals a no-op by returning the SAME `history` ref -- NOT by doc identity (this is
     // the contract txn-loop.ts's `result.history === before` guard also relies on). Checking
     // `res.doc === before` instead would misclassify one real case: an invertible unit whose

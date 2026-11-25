@@ -32,6 +32,7 @@ import {
   redo as historyRedo,
   findIslandAt,
   getIslandModel,
+  highClock,
   pid,
   recordHint,
   type Allocator,
@@ -98,6 +99,11 @@ export interface TxnLoop {
   // back the SAME history ref. On success, queues the fresh counter-transaction
   // `history.ts` just appended for `onCommit`, tagged with this call's own origin.
   undoRedo(kind: "undo" | "redo"): boolean;
+  // The Lamport clock the next local transaction is stamped with: one past the current doc's
+  // high-water mark (`highClock`), so a local write outranks every stamp this seat has seen.
+  // `commit` and `undoRedo` stamp with it; a view that trial-applies a not-yet-committed
+  // transaction to learn offsets stamps the trial with it too, so the trial and the commit agree.
+  nextClock(): number;
   // Registers a listener for every future `commit`/`undoRedo` (once drained). Returns an
   // unsubscribe function.
   onCommit(listener: CommitListener): () => void;
@@ -370,7 +376,16 @@ export const createTxnLoop = (
     commit(tx({ origin: "repair-empty-doc", agent: alloc.agent }, op), "dispatch");
   };
 
-  const commit = (txn: Transaction, origin: CommitOrigin): void => {
+  // THE CLOCK (causal-clock). This loop is one of the two engines allowed to choose a clock, and
+  // it chooses one past everything the doc holds. `highClock` is memoized and carried forward by
+  // `apply` -- including the clock of an insert-only transaction, which leaves no stamp a cold walk
+  // could find -- so the lineage is warmed once below, at construction.
+  const nextClock = (): number => highClock(doc) + 1;
+
+  const commit = (handed: Transaction, origin: CommitOrigin): void => {
+    // Stamp FIRST: apply, the hint chain, History and the onCommit listeners all see this one
+    // stamped object, never the clockless one the caller built.
+    const txn: Transaction = { ...handed, meta: { ...handed.meta, clock: nextClock() } };
     const before = doc; // History.commit wants the doc the transaction was applied to
     doc = apply(doc, txn);
     recordApplied(before, txn, doc);
@@ -405,12 +420,7 @@ export const createTxnLoop = (
   const undoRedo = (kind: "undo" | "redo"): boolean => {
     const before = history;
     const beforeDoc = doc;
-    // STOPGAP (causal-clock Task 6; Task 7 gives edits and undo/redo one clock source): this
-    // engine's own edits are still clockless, so its undo/redo is too. Before this task the inverse
-    // inherited the edit's absent clock; 0 reproduces that exactly. A clock past the doc's
-    // (`highClock + 1`) would let the undo outrank the user's NEXT clockless edit forever — type,
-    // bold, undo, bold would lose the second bold (editor.test.ts Probe 1).
-    const clock = 0;
+    const clock = nextClock();
     const result = kind === "undo" ? historyUndo(history, doc, alloc, clock) : historyRedo(history, doc, alloc, clock);
     if (result.history === before) return false;
     doc = result.doc;
@@ -602,6 +612,9 @@ export const createTxnLoop = (
   // At CONSTRUCTION too, not only after commits: a seed can arrive blockless. A peer tombstoned
   // the last block, a record was authored that way, or -- the reported case -- a previous session
   // left one behind. The surface must never mount onto a doc with nowhere to type.
+  // Warm the clock memo first (see `nextClock`): one walk of the seed, after which every doc this
+  // loop applies its way to carries its high-water mark forward without a walk.
+  highClock(doc);
   repairBlockless();
 
   return {
@@ -610,6 +623,7 @@ export const createTxnLoop = (
     alloc,
     commit,
     undoRedo,
+    nextClock,
     onCommit,
     drainCommits,
     runExclusive,

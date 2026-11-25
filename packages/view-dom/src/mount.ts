@@ -1202,8 +1202,12 @@ export const mount = (
     // The ONE place a probe doc advances. Returns the next probe and records the
     // link, so "the loop has the txs" and "the reads get the txs" cannot drift
     // apart the way they would if each of the four call sites did its own push.
+    //
+    // Stamped with the loop's `nextClock()`, NOT `highClock(probe) + 1`: the whole batch commits
+    // as ONE transaction at the loop's clock, so every probe step must resolve registers at that
+    // same clock or a later root's lookups see a different document than the commit produces.
     const advanceProbe = (probe: Doc, ops: readonly Op[]): Doc => {
-      const txn = tx({ origin: "probe", agent: alloc.agent }, ...ops);
+      const txn = tx({ origin: "probe", agent: alloc.agent, clock: loop.nextClock() }, ...ops);
       const next = apply(probe, txn);
       pendingHints.push(recordHint(probe, txn, next));
       return next;
@@ -1741,7 +1745,7 @@ export const mount = (
       // explicit rather than incidental to selectionchange timing.
       if (pendingCaret !== -1) clearPending();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, intent, group);
+      const plan = planEdit(doc, alloc, intent, group, undefined, loop.nextClock());
       if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -1819,7 +1823,7 @@ export const mount = (
     const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
       const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
-      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi)); // no group: commitOps mints its own
+      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi), loop.nextClock()); // no group: commitOps mints its own
       if (!plan) return false;
       return commitOps(plan.txn.ops, plan.caretAfter, range);
     };
@@ -1833,7 +1837,7 @@ export const mount = (
     const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi));
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi), loop.nextClock());
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -3738,7 +3742,7 @@ export const mount = (
       // untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
-      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi));
+      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock());
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that

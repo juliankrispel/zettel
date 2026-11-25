@@ -218,12 +218,19 @@ const checkedMark = (alloc: Allocator, markerId: PositionId, checked: boolean): 
 // `group`, when given, tags the transaction's undoGroup (coalescing burst
 // policy is a later task); omitted it's a single-event undo step, same as
 // before.
+//
+// `clock` is the clock the engine will stamp this transaction with when it is
+// committed (the txn loop's `nextClock()`). The planner itself never stamps the
+// transaction it returns -- the engine does that -- but a TRIAL apply it makes
+// to learn post-edit offsets is stamped with it, so the trial resolves every
+// register exactly as the commit will.
 export const planEdit = (
   doc: Doc,
   alloc: Allocator,
   intent: Intent,
   group?: string,
   spans?: readonly Span[],
+  clock?: number,
 ): { txn: Transaction; caretAfter: number; selAfter?: { lo: number; hi: number } } | null => {
   const meta = group ? { origin: "user", agent: alloc.agent, undoGroup: group } : { origin: "user", agent: alloc.agent };
   const count = positionCount(doc);
@@ -296,7 +303,7 @@ export const planEdit = (
         // is not a paste of nothing: the plain text beside it still holds the words. Fall through
         // to the plain path below rather than commit an empty transaction, which the client
         // refuses ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
-        if (built === null || built.content.length === 0) return planEdit(doc, alloc, { kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) }, group, spans);
+        if (built === null || built.content.length === 0) return planEdit(doc, alloc, { kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) }, group, spans, clock);
         // Keep the destination's remaining text in its own block, with its original type.
         if (intent.tail) built.content.push(marker(alloc.alloc(1)[0]!, intent.tail.type, {}, intent.tail.parent));
         const ops = replacement
@@ -305,7 +312,7 @@ export const planEdit = (
             ? carvedOps(built.content)
             : [spliceAt(doc, lo, del, built.content, undefined, undefined, lid)];
         if (prefix) ops.unshift(prefix);
-        const postPaste = apply(doc, tx(meta, ...ops));
+        const postPaste = apply(doc, tx(clock === undefined ? meta : { ...meta, clock }, ...ops));
         const markOps = built.marks.map((mark) => addMark(postPaste, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value));
         return { txn: tx(meta, ...ops, ...markOps), caretAfter: insertedAt + built.inserted };
       }
