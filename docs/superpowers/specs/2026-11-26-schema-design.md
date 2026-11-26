@@ -162,11 +162,13 @@ those plus `island-table` and `island-figure`.
 ```ts
 const callout = defineBlock("callout", {
   group: "container",
-  contains: ["text-block", "list"],        // groups or block names; omitted = holds text
+  text: false,                             // does the block hold its own text? default true
+  contains: ["text-block", "list"],        // groups or block names it may hold; default none
   attrs: { tone: ["info", "warning"] },    // attribute name to allowed values or a primitive type
 });
 const highlight = defineMark("highlight", { expands: true });
-const mention   = defineMark("mention",   { expands: false, value: "string" });
+const link      = defineMark("link",      { expands: false, value: "string" });
+const mention   = defineInlineObject("mention", { props: { user: "string" } });
 
 const schema = createSchema({
   name: "acme-notes", version: 3,
@@ -194,6 +196,24 @@ const schema = createSchema({
   on its node. Orphan and cycle corrections still apply, since they need no schema.
 - `expands` is data in the schema because it describes the mark, but it only affects writes. The
   design says so in the API documentation so nobody treats it as a compatibility concern.
+- **Text and children are independent.** `text` and `contains` are separate: a list item, a
+  quote and a details block hold their own text and child blocks, as they do today. The reading
+  does nothing to text found in a block declared `text: false`; it is kept and drawn.
+  `textBlock` must name a block with `text: true`.
+- **Inline objects** (the mention chip is one today) are declared with `defineInlineObject`,
+  naming their props. An undeclared inline object is kept and flagged unknown, like a block.
+- **One namespace for marks and attributes.** Attributes are stored as marks on the block
+  marker, so `createSchema` refuses an attribute whose name is also a mark's, and refuses two
+  blocks declaring one attribute name with different types. A block's `attrs` on its node hold
+  only the names that block's type declares, so an inline mark that happens to span a marker
+  does not leak in. A declared attribute whose stored value is outside the allowed set is passed
+  through as stored; views must tolerate it.
+- **Reserved names.** `blockType`, `parent`, `island-retire` and the decoration overlay `class`
+  are core mechanism. No definition may use them, and no schema needs to declare them.
+- **Undeclared marks.** Reading is permissive: a mark the schema lacks still appears on the text
+  it covers, and simply has no view. Writing is strict: the structural operations return nothing
+  for a mark, attribute or block the schema does not declare, and the low-level `addMark` takes
+  the mark's definition as an argument, so there is no silent fallback to an expanding default.
 
 ### Islands
 
@@ -201,7 +221,6 @@ An island definition has a schema part and code parts:
 
 ```ts
 const figure = defineIsland("figure", {
-  group: "text-block",
   props: { src: "string", alt: "string" },
   slots: { caption: { contains: ["text-block"] } },
   model: figureModelFacet,            // today's IslandModelFacet, unchanged
@@ -214,6 +233,13 @@ island's name, group, props and slots, and the island package's own declared `ve
 facet itself sits beside the data on the `Schema` object. The projection facet moves to the same
 definition (`projection: …`), supplied through a `@zettel/projection` helper so that `model` does
 not import projection types (see "Layering").
+
+An island is inline content today: it sits in the text of a block (a figure is a paragraph whose
+only content is a figure island), and nesting correction never looks at it. That stays. An island
+therefore has no `group` and takes no part in block nesting. Its slots do: each slot is a small
+document of its own, and the slot's `contains` is that document's root rule. Inside a slot the
+editor state carries the same `Schema` with the slot's root rule in place of the document's, and
+the structural operations check against it.
 
 The three registries and the `define/getIsland*` functions are removed. `registerTableIsland`
 and its siblings become exported definitions.
@@ -279,8 +305,10 @@ interface EditorState {
 interface Block { readonly id; type; attrs; parent?: Block; children: readonly Block[]; isEmpty; text; unknown: boolean }
 ```
 
-An `Edit` is the operations to apply plus where the caret goes afterwards. A command never
-commits. The editor applies an `Edit` through one path that does what every behaviour does by
+An `Edit` is any of: operations to apply; where the selection goes afterwards (a caret, a range,
+or a selected island); and a change to the marks armed for the next typed character. Each part is
+optional, so "move the caret" and "arm bold at a collapsed caret" are edits with no operations,
+as those behaviours are today. A command never commits. The editor applies an `Edit` through one path that does what every behaviour does by
 hand today: allocate the clock, commit, sync the DOM, place the caret, push undo.
 
 Structural operations, each returning an `Edit` or `null` when the schema forbids the result:
@@ -308,6 +336,14 @@ keymap({ Enter: [exitCalloutWhenEmpty], "Mod-Shift-H": [(s) => toggleMark(s.sele
 - `editor.run(command)` applies one; `editor.can(command)` reports whether it would return an
   edit; `editor.keys.describe(key)` lists the commands that would be tried and where each came
   from.
+- **Clicks.** Keymaps cover keys. A control a view adds (the task checkbox, the details toggle)
+  handles its own click: the view receives a `run(command)` function alongside the block and
+  calls it from its listener. There is no separate pointer-binding table.
+- **Paste.** Core exposes one more list beside `keys`: `paste`, handlers of the form
+  `(clipboard, state) => Edit | null`, tried in order, with plain-text insertion as core's last
+  resort. Today's HTML and markdown importers (`clipboard-html.ts`, the paste half of
+  `input.ts`) move to the kit as its paste handler, unchanged in behaviour; `view-dom` then no
+  longer depends on `@zettel/markdown`. A per-definition paste part is not designed here.
 - A command that throws is contained: the key falls through to the next command and the error
   goes to the existing skip sink.
 
@@ -323,7 +359,7 @@ an app can import from one place. A server that only reads documents imports `mo
 
 ### The kit
 
-`@zettel/kit` exports `schema`, `views` and `keys` for paragraph, the three headings, bullet,
+`@zettel/kit` (name agreed) exports `schema`, `views`, `keys` and `paste` for paragraph, the three headings, bullet,
 ordered and task lists, quote, code block, details, and bold, italic, underline, strikethrough,
 code and link. It also exports the commands it is built from that are useful to others (for
 example a generic "leave the container when the line is empty"). `island-table`, `island-figure`
@@ -348,8 +384,11 @@ Each phase is planned and merged on its own, with the suite green at every merge
 3. **Commands and keys.** `EditorState`, `Edit`, the single apply path, the structural
    operations, `keymap`. Then each behaviour in the inventory is lifted out of `mount.ts` into a
    command in the default keymaps, one behaviour per commit, each pinned by its existing tests.
-4. **The kit.** The default schema, views and keymaps move out of core into `@zettel/kit`. Core's
-   non-test source names no types. Tests that need a vocabulary import the kit.
+4. **The kit.** The default schema, views, keymaps and paste handler move out of core into
+   `@zettel/kit`. A gate checks that core's non-test source names no types, with a short
+   allow-list for the features phase 6 moves (`suggest-insert`, `suggest-delete`, `in-reply-to`,
+   the mention chip, attribution rendering). The goal holds without exceptions after phase 6.
+   Tests that need a vocabulary import the kit.
 5. **The outsider test.** A `callout`/`highlight` package inside the repository whose imports are
    checked by a gate to be public API only, with tests for rendering, toggling, Enter, Backspace.
 6. **Hand-wired features out.** Suggested edits, attribution colouring and show-deleted, the
@@ -397,6 +436,5 @@ behaviour. Behaviour is commands, outside the schema.
 
 ## Open for Julian
 
-- The kit's package name (`@zettel/kit` is a placeholder).
 - Whether the app passes three lists (`schema`, `views`, `keys`), or may also pass bundles. The
   design ships the three lists and adds bundles only if they prove tedious.
