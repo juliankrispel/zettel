@@ -347,7 +347,7 @@ export const createTxnLoop = (
   // IT LIVES IN THIS LOOP because the repair must MINT, and this is where the session allocator
   // is. Repairing from @zettel/editor was tried and reverted: MountHandle exposes no allocator
   // and `dispatch` takes caller-minted ops, so that layer would need a SECOND allocator under one
-  // agent -- the collision hazard tools/newsprint/web/writes.ts exists to prevent, which fails as
+  // agent -- the collision hazard a single shared allocator exists to prevent, which fails as
   // a duplicate-id generator with a latency fuse rather than loudly.
   //
   // The repair is an ORDINARY transaction through this same `commit` -- history, onCommit,
@@ -494,9 +494,9 @@ export const createTxnLoop = (
       // authoritative doc, accumulating every txn's ops before the single afterApply hook
       // below -- no History.commit, no onCommit queueing. `opts?.onSkip` (Task 5b): this is
       // the THIRD apply() call site (loadDoc and Store's replay are the other two) and the
-      // one newsprint's SSE peer-txn path folds through (main.ts) -- without wiring the sink
+      // one a host's peer-txn path folds through -- without wiring the sink
       // here, an unregistered-island-type/island-absent/unaddressable-offset in a peer's
-      // transaction stays silent on this surface while the Client/Store side already reports
+      // transaction stays silent on this path while the Store side already reports
       // it, one running app with two integration paths and opposite behaviour.
       const beforeThis = doc;
       doc = apply(doc, t, opts?.onSkip);

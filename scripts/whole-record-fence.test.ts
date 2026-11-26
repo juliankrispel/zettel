@@ -14,8 +14,7 @@
 // EXTENSIONS SCANNED: `*.ts` and `*.tsx` (excluding `*.test.ts`/`*.test.tsx`). The `.tsx` half of
 // that was a REAL, CLOSED hole, not a from-the-start property: an earlier version of this scanner
 // globbed `*.ts` only, which is silently blind to `.tsx` -- five files in
-// `tools/newsprint/web` (attention-panel.tsx, comment-controls.tsx, floating-toolbar.tsx,
-// record-tools.tsx, ui.tsx) were inside `FENCED_DIRS` but never read by the scan. Measured after
+// a host's web directory (five of them) were inside `FENCED_DIRS` but never read by the scan. Measured after
 // the fix: those five files contain zero banned call sites today, so the fix changed no counts --
 // but it closes the hole before something is written into one of them, which is the whole point of
 // fencing a directory rather than a file list (D2). `attention-panel.tsx` matters specifically: the

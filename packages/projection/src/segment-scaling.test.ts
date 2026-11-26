@@ -4,7 +4,7 @@
 // `segment` emits one SegItem per character, and for each one it needs that offset's folded
 // mark attributes. Asking `attributesAt(doc, offset)` per character re-resolves EVERY mark
 // op's two anchors at EVERY offset — O(chars x markOps) anchor resolutions, each one a
-// sumtree/HAMT walk. On the newsprint-lifetime record that made one comment body of 12,845
+// sumtree/HAMT walk. On a long-lived record that made one comment body of 12,845
 // chars x 76 marks cost 956 ms inside a single click (docs measured 2026-08-13).
 //
 // The mark index (mark-index.ts) exists precisely to pay those resolutions ONCE per doc, and

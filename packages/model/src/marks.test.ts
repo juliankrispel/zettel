@@ -67,9 +67,9 @@ test("concurrent turnInto resolves last-writer-wins", () => {
 // ── ONE RESOLUTION PER DOC, NOT ONE PER CALL ───────────────────────────────────────────────────
 //
 // `attributesAt` used to re-resolve EVERY mark in the document on every call, and its callers ask
-// it once per block. `blockSpans` (tools/zettel-cli/src/reading.ts) is the one that hurt: on a
+// it once per block. A per-block reader was the one that hurt: on a
 // real 157-block record carrying 209 marks, that came to ~65,600 `resolveAnchor` calls -- 72ms of
-// a 120ms keystroke, measured on `meki` 2026-09-01. Two nested loops with the position lookup on
+// a 120ms keystroke. Two nested loops with the position lookup on
 // the inside, so the cost is O(blocks x marks) and a document degrades as it gains comments.
 //
 // The resolution is LOOP-INVARIANT: within one pass `doc` never changes, so all 157 calls resolve

@@ -11,13 +11,12 @@
 //
 // ── THE HONEST LIMIT OF WHAT THIS SHIPS ───────────────────────────────────────────────────────
 //
-// Written down here, 2026-08-03, by the whole-branch review, because it was written down nowhere
-// and the difference between these two seams is easy to assume away.
+// The difference between these two seams is easy to assume away.
 //
 // `SkipSink` (skip.ts), whose shape this mirrors, is a THREADED PARAMETER and is wired in
-// production: `tools/newsprint/web/main.ts` constructs one collector for the page's lifetime and
-// hands it to both integration paths (`new Client(..., skips.sink)` and `mountConversation`'s
-// `onSkip`). A skip on the live page is therefore observed on the live page.
+// production: a host constructs one collector for the page's lifetime and hands it to both
+// integration paths (the client and the mount's `onSkip`). A skip on the live page is therefore
+// observed on the live page.
 //
 // `FallbackSink` is NOT threaded. Each instrumented layer holds a module-level sink defaulting to
 // a no-op, and the ONLY setter is that layer's `debugSetFallbackSinkForTest`. So what actually

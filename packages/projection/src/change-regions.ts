@@ -177,7 +177,7 @@ export const diffPiecesOf = (
  * becoming "the desktop app needs a nudge" as `<del>oe</del>` and `<del>ot</del>` -- the letters
  * the two versions happen to share, struck one at a time (measured in a browser, 2026-09-23).
  *
- * NON-TEXT NODES SURVIVE WHOLE. An island is a comment anchor, a figure, a question card; folding
+ * NON-TEXT NODES SURVIVE WHOLE. An island is a comment anchor, a figure, any other island; folding
  * one into the character stream would render it as the placeholder character it displays as and
  * take the conversation hanging off it with it. So the walk regroups the text BETWEEN objects and
  * leaves every object exactly where it stood.

@@ -3,8 +3,8 @@ import { doc, marker, text, island, materialize, pid, tx, type Skip, type Island
 import { createTxnLoop } from "./txn-loop.js";
 
 // ADR 021, Task 5b: the THIRD apply() call site. loadDoc (Task 2) and the Store's replay
-// (Task 3) both pass a sink; txn-loop's applyExternal -- the path newsprint folds every
-// SSE-delivered peer transaction through (main.ts) -- did not. This test pins that the live
+// (Task 3) both pass a sink; txn-loop's applyExternal -- the path a host folds every
+// network-delivered peer transaction through -- did not. This test pins that the live
 // editor's own replay reports a peer's model-level skips too, not only Task 5's hook-threw.
 //
 // A type name registered nowhere else in the repo: the island registry is module-global, so

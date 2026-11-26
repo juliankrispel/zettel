@@ -571,7 +571,7 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 //
 // Injected module-level (not per store), so a gate can observe every store in the process with one
 // call — the same shape as `debugSetFallbackSinkForTest` in `packages/projection/src/projector.ts`
-// and `tools/newsprint/web/threads.ts`, and as `debugBuildTreeCount` right here in this file.
+// and as `debugBuildTreeCount` right here in this file.
 // It does NOT replace `debugBuildTreeCount`: that counts `buildTree` CALLS, which include
 // legitimate cold construction (`sumTree()` itself), so it cannot tell an unwanted fallback from a
 // document being born; this counts the DISPATCH DECISION and names the shape that caused it.

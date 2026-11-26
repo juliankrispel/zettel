@@ -11,7 +11,7 @@
 //
 // Multi-hunk output is load-bearing, not incidental: emitting separate hunks leaves an
 // unchanged middle span untouched, so its characters keep their original authorship. Pinned
-// by tools/zettel-cli/test/revise.test.ts ("separate hunks so unchanged middle spans keep
+// by a host's revise test ("separate hunks so unchanged middle spans keep
 // authorship") and relied on by the composition inverter for the same reason -- an autocorrect
 // swap of "helo" -> "hello" must not re-ink the characters it did not change.
 

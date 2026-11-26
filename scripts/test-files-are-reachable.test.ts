@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // This gate exists because that gap has now been found three times on one branch, each time by
 // a human reading a script rather than by anything automatic:
 //
-//   1. tools/newsprint/e2e/*.e2e.ts     — in their own Playwright config; `pnpm test:e2e` ran
+//   1. a host's e2e/*.e2e.ts files      — in their own Playwright config; `pnpm test:e2e` ran
 //                                          everything except the only two tests that drove a
 //                                          real browser against a live record.
 //   2. tools/collab-proto/test/seat-grammar.test.ts — the package's `test:model` was an explicit

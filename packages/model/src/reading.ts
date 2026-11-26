@@ -350,8 +350,8 @@ const verifies = (chain: readonly HintLink[], doc: Doc): boolean => {
 // comment for why an unreset boolean is an order-dependent test bug waiting to happen.
 let everComputed = false;
 
-// THE REASON TABLE, in the shape `threads.ts` (tools/newsprint/web/threads.ts:92-112),
-// `projector.ts` and `sumtree.ts` (:519-528) each keep beside their own sink -- one row per
+// THE REASON TABLE, in the shape `projector.ts` and `sumtree.ts`
+// each keep beside their own sink -- one row per
 // `reason` string, tagged AT THE BRANCH THAT DECIDES IT (never re-derived at the call site), and
 // each pinned by a positive control asserting the EXACT reason list, never a count
 // (reading-fallback.test.ts). A reason with no control is a row that can silently stop matching
@@ -412,7 +412,7 @@ export type ReadingFallbackReason = "cold-start" | "mark-log-changed" | "foreign
 
 let fallbackSink: FallbackSink = () => {};
 
-// Same shape as `sumtree.ts:547` and `tools/newsprint/web/threads.ts:122`. NOT exported under
+// Same shape as the sink in `sumtree.ts`. NOT exported under
 // their bare name: `packages/model/src/index.ts` re-exports both this file and `sumtree.ts` via
 // `export *`, and `sumtree.ts` already claims `debugSetFallbackSinkForTest` in this same package
 // -- two same-named exports through one barrel is TS2308 ("has already exported a member named"),

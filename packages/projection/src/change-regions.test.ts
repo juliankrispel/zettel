@@ -127,7 +127,7 @@ test("a rendered diff groups into whole words", () => {
 });
 
 // AN ISLAND IS NOT A CHARACTER. Folding one into the stream would render a comment anchor, a
-// figure or a question card as the placeholder it displays as, and take the conversation hanging
+// figure or any other island as the placeholder it displays as, and take the conversation hanging
 // off it with it.
 test("objects survive whole, and the text between them is grouped around them", () => {
   const island = { kind: "island" as const, id: pid("i", 1), islandType: "comment-thread", props: {}, slots: {} };

@@ -215,7 +215,7 @@ const nestedListDoc = (): Doc => {
   return d;
 };
 
-test("Gate 1c -- a NESTED, question-free list costs zero attributesAt on reconcile", () => {
+test("Gate 1c -- a NESTED list costs zero attributesAt on reconcile", () => {
   const attrsAt = vi.spyOn(model, "attributesAt");
   try {
     const doc1 = nestedListDoc();

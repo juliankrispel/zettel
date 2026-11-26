@@ -2,9 +2,8 @@
 // Structured-writes-v2, Task 6b fix round 1, Finding 3: the guarantee `envelopeOf` gives ("an
 // unstamped write does not compile") is only as real as someone remembering which of several
 // `tsc` invocations to run. The root `tsc -b` (package.json's own `typecheck`) only references
-// `packages/*` and `tools/newsprint` -- for months it never once compiled the collaboration
-// kernel (where `envelopeOf` lives; graduated into the references as packages/collaboration by
-// row 76) or `tools/zettel-cli`, which it still does not reference. This script is the ONE
+// `packages/*` -- it can miss a package whose own typecheck script is not
+// referenced from the root config (where `envelopeOf` lives, say). This script is the ONE
 // command that runs every package's own typecheck script, so "the compiler is the gate" stops
 // depending on which of six commands a human happens to type.
 //

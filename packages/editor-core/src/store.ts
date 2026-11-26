@@ -152,8 +152,8 @@ export interface Store {
   // wire's broadcast trigger. Does NOT fire for applyExternal (no echo). Returns an unsubscribe.
   onCommit(listener: CommitListener): () => void;
   // Fires on ANY doc change (local commit OR applyExternal) -- the "repaint" ping. Returns an
-  // unsubscribe. (web/main.ts's newsprint surface re-projects on this; the collaboration gates
-  // read the doc directly and don't need it.)
+  // unsubscribe. (A host surface re-projects on this; gates that read the doc directly don't
+  // need it.)
   subscribe(listener: () => void): () => void;
   // Total `apply()` calls doc derivation has made since construction. Exists for ADR 022
   // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
@@ -281,11 +281,9 @@ const highestCounter = (doc: Doc, agent: AgentId): number => {
  * than a policy of any caller. `collaboration`'s `orderKeyOf` is the one adapter from an envelope
  * to this triple; everything that needs the order calls the pair.
  *
- * It was private here until 2026-09-25, and by then there were FOUR copies: this one,
- * `doc-dir.ts`'s `orderKey`, `newsprint/web/main.ts`'s `compareOrder`, and a fifth about to be
- * written inside the snapshot cache. Three of them carried a comment saying they matched the
- * others, which is what agreement by comment looks like just before it stops being true. The
- * copies were deleted rather than tested against each other: a test that N copies agree is a test
+ * It was once private here, and by then there were FOUR copies, three of them carrying a
+ * comment saying they matched the others, which is what agreement by comment looks like just
+ * before it stops being true. The copies were deleted rather than tested against each other: a test that N copies agree is a test
  * that gets skipped the day the N+1th is written.
  */
 export const compareOrder = (a: OrderKey, b: OrderKey): number =>
@@ -458,8 +456,8 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // PRECONDITION for a re-entrant caller: between the `log.splice` that disturbs the log and the
   // call to this function, the checkpoint list is transiently inconsistent with `log`, and
   // nothing may re-enter the Store until that gap closes. Today nothing can -- the only `onSkip`
-  // sink on the live surface is newsprint's `skipCollector` (an array push and a `console.warn`,
-  // boot.ts) -- but a future sink that calls back into `applyExternal` from inside a replay could
+  // sink on the live surface is a host's skip collector (an array push and a `console.warn`)
+  // -- but a future sink that calls back into `applyExternal` from inside a replay could
   // strand a stale checkpoint. If you write such a sink, defer its re-entry.
   const invalidateFrom = (fromIndex: number) => {
     if (fromIndex >= memoCount) return; // memo is still a valid prefix; nothing to drop

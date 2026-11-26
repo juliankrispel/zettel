@@ -34,7 +34,7 @@ interface DocBody {
  * Adjacent text runs that describe a contiguous span of one seat's characters, agreeing on
  * everything else, are the same span however the store came to hold them in pieces. Left
  * unmerged, `serialize` is PATH-dependent: replaying a record whole and replaying a prefix then
- * applying the rest produce identical documents in different bytes (measured on `meki`: 61,552
+ * applying the rest produce identical documents in different bytes (measured on a real record: 61,552
  * characters identical by id, liveness and order; 10,783 runs versus 10,951).
  *
  * That matters because two things compare these bytes — the reading token in

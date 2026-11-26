@@ -81,7 +81,7 @@ const RUNS_SPLIT =
   "also makes an absent thread REFUSE (IslandAbsentError) instead of silently handing back an " +
   "empty doc. READ (downstream of readThreads): readThreads itself (1 site) and readReplies, " +
   "called exclusively from readThreads (1 site). WRITE (once per user action, not per " +
-  "keystroke): findMarginalia, feeding buildComment (1 site); replyBlockRange, feeding " +
+  "keystroke): the comment-region finder, feeding buildComment (1 site); replyBlockRange, feeding " +
   "buildRetractReply and buildEditReply (1 site); isReplyBoundaryEver, feeding buildReplyRich " +
   "-- reply-branches slice, Task 2 (1 site). isReplyBoundaryEver's walk is SLOT-DOC-BOUNDED, not " +
   "record-bounded: it takes `body` (the target thread's own body slot, already resolved by its " +
@@ -104,4 +104,5 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },
   { file: "packages/editor/src/editor.ts", callee: "effectiveBlockTypes", count: 2, rowClass: "migrate", receipt: "audit row 2 -- O(record) fold, cost class stated in the row" },
   { file: "packages/editor/src/editor.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "audit row 2" },
-  { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },];
+  { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },
+];

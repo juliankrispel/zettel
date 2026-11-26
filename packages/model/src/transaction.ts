@@ -208,9 +208,8 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
     }
     if (op.op === "mark" && isIdFormRemove(op)) {
       // A RETIREMENT (ADR 019). Two things wear this shape and they invert differently:
-      //   · a remove naming a MARK op (retire-then-add: questionMarkOps, buildEditReply, a
-      //     retracted anchor) — the name resolves to no island, so it falls through to the
-      //     base-diff exactly as it did before Task 9, untouched.
+      //   · a remove naming a MARK op (retire-then-add, a retracted anchor) — the name
+      //     resolves to no island, so it falls through to the base-diff, untouched.
       //   · a remove naming an ISLAND (`retireIsland`) — spec §5's re-mint.
       // The seam (spec §2) decides which, on the PRE-op doc. `findIslandAt` walks any path
       // first and returns undefined rather than throwing, which is `invert`'s named outcome for

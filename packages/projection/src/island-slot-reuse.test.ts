@@ -2,7 +2,7 @@
 //
 // The incremental projector's whole contract stops at the island boundary: `projector.ts`
 // hands each island facet the NON-incremental `projectPure`, so any chunk that goes dirty
-// re-projects every island in it from scratch. On the newsprint-lifetime record that is pure
+// re-projects every island in it from scratch. On a long-lived record that is pure
 // waste — resolving a thread dirties exactly ONE chunk and changes only `props.resolved`,
 // while all 30 island body slot docs stay REFERENCE-IDENTICAL (measured 2026-08-13). The
 // re-projection of those untouched bodies cost 124-886 ms per click.

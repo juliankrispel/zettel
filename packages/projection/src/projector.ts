@@ -83,8 +83,7 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 // at all. A report that exists only while another fallback happens to co-occur is not observation.
 //
 // Injected module-level (not per projector instance) so a gate can observe every projector in the
-// process with one call, mirroring `debugSetThreadReaderForTest`/`debugSetFallbackSinkForTest` in
-// tools/newsprint/web/threads.ts.
+// process with one call, mirroring `debugSetFallbackSinkForTest` in the model package.
 let fallbackSink: FallbackSink = () => {};
 
 export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) => {
@@ -213,7 +212,7 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // rather than the bare `projectPure` import so the projector can hand down an instance-scoped
 // memo (see `slotMemo` in `projector()`): a slot Doc is an immutable value, so the same Doc
 // object must project to the same subtree, and re-walking it is pure waste. Without this, ANY
-// chunk going dirty re-projected every island in it from scratch — on the newsprint-lifetime
+// chunk going dirty re-projected every island in it from scratch — on a long-lived
 // record, resolving one thread (which changes island PROPS only, leaving all 30 body slot docs
 // reference-identical) cost 124-886 ms of re-projecting bodies nobody had touched.
 // Pinned by island-slot-reuse.test.ts.
