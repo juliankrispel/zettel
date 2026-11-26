@@ -46,8 +46,8 @@ export const DEFAULT_CONTAINER: Readonly<Record<string, string>> = { "list-item"
 // the child is already root-legal / no container is known. `declaredParentType` is the RAW
 // markerType of the block's declared parent — live OR tombstoned. Recovering it through a
 // tombstone is what lets a deleted `ordered-list` still read as an ordered list rather
-// than degrading to a bullet list (docs/decisions/025). Pure, and a function of the
-// block's own fields only, so it inherits `resolveParent`'s locality (ADR 005).
+// than degrading to a bullet list. Pure, and a function of the
+// block's own fields only, so it inherits `resolveParent`'s locality.
 export const shadowTypeFor = (childType: string, declaredParentType: string | undefined): string | undefined => {
   if (canContain("root", childType)) return undefined;
   if (declaredParentType !== undefined && canContain(declaredParentType, childType)) return declaredParentType;
@@ -58,7 +58,7 @@ export const shadowTypeFor = (childType: string, declaredParentType: string | un
 // honored as-is (or it had no declared parent to begin with). Exposed separately from
 // the plain PositionId|undefined result (via `resolveParentDetailed` below) because the
 // incremental projector's cycle-safe valve (Task 7, packages/projection/src/projector.ts)
-// needs to distinguish "cycle" from the other two reasons: per ADR 005, only a cycle's
+// needs to distinguish "cycle" from the other two reasons: only a cycle's
 // root-promotion can ripple to blocks OUTSIDE the corrected block's own direct children
 // (walking up ANY block's ancestor chain that passes through the cyclic pair also
 // re-discovers the cycle, however far away that block sits) — orphaned-parent and

@@ -19,7 +19,7 @@ const findTable = (d: ReturnType<typeof doc>): IslandRun => {
 const ISLAND = pid("t", 0);
 const ROW = pid("row", 0);
 
-// ADR 016 / island-op-undo-barrier: a transaction touching a registered island type whose
+// island-op-undo-barrier: a transaction touching a registered island type whose
 // facet supplies `invertChange` is no longer an unconditional barrier.
 
 test("a transaction with a single removeRow is no longer a barrier", () => {

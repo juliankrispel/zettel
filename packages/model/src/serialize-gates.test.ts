@@ -15,7 +15,7 @@ import {
 
 registerBuiltinIslandsForTest();
 
-// Named-gate model-only tests for the recursive canonical Doc serialization format (ADR 015).
+// Named-gate model-only tests for the recursive canonical Doc serialization format.
 // These are characterization gates, not exploratory tests: each pins a specific claim the
 // format engine makes (registry-independence, per-level canonicalization of nested markOps,
 // byte-stable idempotence for cross-runtime-risky values, fail-loud on lossy input). DOM-free —
@@ -110,7 +110,7 @@ test("deserialize rejects a non-array `markOps` with a namespaced error", () => 
   expect(() => deserialize('{"v":1,"runs":[],"markOps":5}')).toThrow(/@zettel\/model:.*markOps.*array/i);
 });
 
-// Final-review Finding 1: ADR 016's legacy-compatibility rule (a pre-register `deletedRows`
+// Final-review Finding 1: the legacy-compatibility rule (a pre-register `deletedRows`
 // tombstone list is still READ as a dead-at-−∞ fallback, coexisting with the current
 // `rowLiveness` LWW register) is otherwise only asserted in pieces — this pins it END-TO-END,
 // in one test, through the model's own serialize/deserialize + liveRowIds/isRowDead readers +
@@ -125,7 +125,7 @@ test("legacy deletedRows + register rowLiveness coexist on DIFFERENT rows: seria
   const ROW_B = pid("r", 1); // dead via the CURRENT rowLiveness register
   const ROW_C = pid("r", 2); // live — neither representation touches it
   const COL = pid("k", 0);
-  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first, ADR 012), so the "a"-authored
+  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first), so the "a"-authored
   // revive below is GUARANTEED to dominate the seed's register entry regardless of counter —
   // this test is about the legacy+register COEXISTENCE round-trip, not the separate
   // (already-characterized) cross-agent agent-sort race.
@@ -134,7 +134,7 @@ test("legacy deletedRows + register rowLiveness coexist on DIFFERENT rows: seria
   const base = tableIsland(TABLE, [ROW_A, ROW_B, ROW_C], [COL]);
   const props: TableProps = {
     ...(base.props as unknown as TableProps),
-    deletedRows: [ROW_A], // legacy shape (ADR 016 load-compat only — never written by current code)
+    deletedRows: [ROW_A], // legacy shape (load-compat only — never written by current code)
     rowLiveness: { [pidKey(ROW_B)]: { deleted: true, livenessId: seedLivenessId } }, // current register write
   };
   const before: Doc = doc({ ...base, props: props as unknown as IslandRun["props"] });

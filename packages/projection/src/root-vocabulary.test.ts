@@ -4,7 +4,7 @@ import { CONTAINMENT, canContain } from "./corrections.js";
 import { project } from "./project.js";
 
 // CONTAINMENT.root is the answer to "what may a document contain at top level". It is read
-// by the serializer, the input rules, and — since ADR 025 — the shadow-container enclosure
+// by the serializer, the input rules, and the shadow-container enclosure
 // predicate. These tests make the row DELIBERATE: adding a block type that can live at root
 // without declaring it here is a test failure, not a silent gap discovered months later by an
 // unrelated feature.

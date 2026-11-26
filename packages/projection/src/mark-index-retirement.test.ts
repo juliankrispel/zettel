@@ -2,12 +2,12 @@ import { expect, test } from "vitest";
 import { pid, text, doc, anchorAt, attributesAt, type Doc, type MarkOp } from "@zettel/model";
 import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
 
-// ADR 019 — both mark indexes must resolve retirement identically to attributesAt. The indexes
+// Both mark indexes must resolve retirement identically to attributesAt. The indexes
 // are where retirement is easiest to get subtly wrong: one resolves everything up front, the
 // other streams ops in and must cope with a retirement arriving on EITHER side of its target.
 
 const IMPORT = "import/html";
-const MIGRATE = "cc/gloss-migrate"; // sorts BELOW import/html — the inversion the ADR exists for
+const MIGRATE = "cc/gloss-migrate"; // sorts BELOW import/html — the inversion this test exists for
 
 const base = doc(text(pid(IMPORT, 1), "abc")); // offsets 0..2; "b" = [1,2)
 const start = anchorAt(base, 1, "before");

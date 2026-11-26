@@ -332,7 +332,7 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   expect(materialize(d)).toBe("abc");
 
   // An island op against a nonexistent island is a no-op on doc content but IS a barrier:
-  // island ops ARE invertible in general now (ADR 016, island-op-undo-barrier), contingent
+  // island ops ARE invertible in general now (island-op-undo-barrier), contingent
   // on the target island's registered facet — but here the island itself doesn't exist, so
   // `invert` can't resolve a pre-op island state to invert against and falls back to a
   // graceful barrier (see transaction.ts's `findIslandRun`/island branch in `invertWith`).

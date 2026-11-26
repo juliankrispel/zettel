@@ -121,11 +121,11 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // showDeleted READING: surface a deleted TEXT run at its document position,
       // one node per char (assembleForest's mergeInline coalesces adjacent equal
       // ones), carrying ONLY {deleted, deletedBy}. deletedBy is the run's livenessId
-      // agent (the deleter, ADR 006) — never a live-space mark fold, since a
+      // agent (the deleter) — never a live-space mark fold, since a
       // tombstone has no live offset (its marks are a named deferral). Deleted
       // markers/islands/inline-objects stay fully skipped (v1 = text).
       // A DIFF READING shows a tombstone when a change set names the write that REMOVED it --
-      // `livenessId` is the deleter (ADR 006), and "did these writes remove this text" is a
+      // `livenessId` is the deleter, and "did these writes remove this text" is a
       // question about the deleter, never about the author who first typed it.
       //
       // BORN AND BURIED inside the same set: the reader never saw this text live, so neither arm
@@ -304,7 +304,7 @@ export type DeadTypeResolver = (id: PositionId) => string | undefined;
 //     failure that sank the "re-type root-invalid blocks to paragraph" design: a
 //     list-item retyped to paragraph illegally contains its own sub-list).
 //   • Grouping is neighbour-dependent, but ONLY here in tree construction — never in
-//     `resolveParent`, whose per-block locality ADR 005's cycle valve depends on. Adding
+//     `resolveParent`, whose per-block locality the projector's cycle valve depends on. Adding
 //     or removing a root block is a STRUCTURAL change, which already forces a full
 //     forest rebuild in the incremental projector, so the grouping cannot go stale.
 export const encloseRootInvalid = (

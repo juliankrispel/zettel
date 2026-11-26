@@ -1,4 +1,4 @@
-// Collaborative-undo convergence gates (ADR 017, mount-transaction-seam, Task 5, pins 1-3):
+// Collaborative-undo convergence gates (mount-transaction-seam, Task 5, pins 1-3):
 // per-user undo must stay convergent when a remote (peer or same-agent-other-session)
 // transaction interleaves with local edits. `MountHandle.applyExternal` is exercised at the
 // DOM layer in packages/view-dom/src/mount.applyExternal.test.ts; THIS file pins the same
@@ -7,15 +7,14 @@
 // the local doc, then `alloc.observe` every id it carries -- exactly what `applyExternal`
 // does (packages/view-dom/src/mount.ts's `applyExternal`/`idsInOp`), just without the DOM.
 //
-// See docs/decisions/017-mount-transaction-seam.md and
-// docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pins 1-3).
+// See docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pins 1-3).
 import { test, expect } from "vitest";
 import {
   doc, text, pid, apply, tx, addMark, attributesAt, createAllocator, emptyHistory, commit, undo,
   pidCompare, type Doc, type Transaction, type MarkChange, type Allocator, type PositionId, type Op,
 } from "./index.js";
 
-// Model-level mirror of mount.ts's `idsInOp` (ADR 017 Pin 1), scoped to the splice/mark ops
+// Model-level mirror of mount.ts's `idsInOp` (Pin 1), scoped to the splice/mark ops
 // these gates use (no islands here -- the DOM-layer test file above already covers the
 // island-payload-id cases). Every PositionId an op directly carries: a splice's
 // deleteIds/reviveIds/livenessId + its inserted content's ids, or a mark's own id.
@@ -39,7 +38,7 @@ const idsInOp = (op: Op): PositionId[] => {
 // concerns, which belong to the view-dom layer): apply the txn's ops, then advance the
 // allocator's own high-water past every id it carries. This is the ONE thing a later local
 // `undo`'s dominance guarantee (Pin 1) depends on -- an external txn that skipped this step
-// would be the "bypass could silently mean forget" bug ADR 017 calls out.
+// would be the "bypass could silently mean forget" bug.
 const applyExternalSim = (d: Doc, alloc: Allocator, t: Transaction): Doc => {
   const d2 = apply(d, t);
   for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
@@ -93,7 +92,7 @@ test("PIN 1 (clock dominance): a local mark edit, then a same-agent remote apply
 
 // PIN 3 (undo-over-remote-marks, NAMED): the answer to "I hit undo and their highlight
 // vanished/survived" -- both outcomes are correct, depending on OVERLAP and on pidCompare's
-// agent-name-first LWW ordering (ADR 012), not on causal recency. This test pins the EXACT
+// agent-name-first LWW ordering, not on causal recency. This test pins the EXACT
 // outcome for one concrete, deliberately chosen pair of agent names so the behavior is a
 // spec line, not a debugging session:
 //   - OUTSIDE the local edit's own span: the remote mark is untouched by undo (survives).

@@ -1,5 +1,5 @@
 // txn-loop.purity.test.ts -- the grep gate for the mount-transaction-seam deferral's
-// "teeth" (ADR 017, "Teeth for the deferral"), now guarding the WHOLE @zettel/editor-core
+// "teeth", now guarding the WHOLE @zettel/editor-core
 // package. Asserts every source module here carries zero DOM surface, mirroring
 // scripts/island-gates.sh's reference-module purity gates (same style: a runnable check over
 // raw source text, not just the type checker -- a `Node`/`Element` overload from

@@ -49,7 +49,7 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 
 // ── The recompute-from-scratch paths, and how they announce themselves ─────────
 //
-// ADR 022 as amended (docs/decisions/022-keypress-derived-state-locality.md): a layer with a
+// A layer with a
 // recompute-from-scratch path must not only NAME the known clients of that path, it must COUNT
 // its invocations through a sink a test can observe. The audit
 // (docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md, row 10) recorded this layer as
@@ -65,7 +65,7 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 // | `new-chunk-id`         | pass 3 | O(chunks) + O(blocks) | a leaf split (an insert pushing a leaf past LEAF_TARGET — typing into a full leaf, or a paste) |
 // | `chunk-shape-changed`  | pass 3 | O(chunks) + O(blocks) | a block boundary moved inside a dirty chunk: Enter / marker insert, marker delete, or text inserted before a chunk's opening marker |
 // | `chunk-id-removed`     | pass 3 | O(chunks) + O(blocks) | NONE today, deliberately: the current sumTree never MERGES leaves. Kept as declared future-proofing for a merging store — see the note at its site, and the unit-level positive control that reaches it through a chunk-omitting store double |
-// | `block-removed`        | pass 4 | O(blocks)             | a marker tombstoned, so a block key present last pass is gone — an ORPHAN risk (ADR 005) whose blast radius this cache cannot bound |
+// | `block-removed`        | pass 4 | O(blocks)             | a marker tombstoned, so a block key present last pass is gone — an ORPHAN risk whose blast radius this cache cannot bound |
 // | `cycle-formed`         | pass 4 | O(blocks)             | an indent making a block its own ancestor |
 // | `cycle-broken`         | pass 4 | O(blocks)             | an indent re-opening a cycle that stood on a previous pass |
 //
@@ -388,7 +388,7 @@ export const projector = (): Projector => {
   // pass's predicted set resolves via "cycle" anymore (the cycle is gone), so
   // `cycleDetected` stays false — but any block that sat OUTSIDE the predicted set
   // and was cycle-promoted to root on a PRIOR pass (its ancestor chain merely
-  // passed through the cyclic pair — ADR 005) is never revisited, and keeps its
+  // passed through the cyclic pair) is never revisited, and keeps its
   // stale cached corrected-parent forever. Per the same "not provably bounded"
   // argument as cycle formation, the shrinking set of formerly-promoted blocks is
   // exactly the unbounded ripple the valve must guard against — so whenever the
@@ -955,7 +955,7 @@ export const projector = (): Projector => {
     // rather than an isolated regression. To be replaced by the store's changedSince/
     // Piece D in the pass-1 cascade step — the honest reason it's O(chunks), not fossil.
     //
-    // ADR 022's dead-code corollary is scoped to ACCIDENTAL unreachability, so this arm is KEPT,
+    // The dead-code rule is scoped to ACCIDENTAL unreachability, so this arm is KEPT,
     // not deleted: it declares itself as deliberate future-proofing (above), it takes the sink
     // anyway, and it carries a positive control — unit-level, through a chunk-omitting store
     // double, which is the level at which one can be constructed. Being deliberate does not buy
@@ -1138,7 +1138,7 @@ export const projector = (): Projector => {
     // (clean chunks reuse byte-identical cached SegItems, so their blocks' raw info
     // is provably unchanged) — a brand-new block (no prior cache entry) counts too.
     // `removed` catches the dual case: a marker present last pass but tombstoned
-    // this call, which can ORPHAN whatever referenced it as parent (ADR 005) even
+    // this call, which can ORPHAN whatever referenced it as parent even
     // though no indent/turnInto op was involved at all — bounding exactly which
     // survivors that touches needs a reverse raw-parent index this cache doesn't
     // keep, so it's routed straight to the full fallback below rather than guessed.
@@ -1216,7 +1216,7 @@ export const projector = (): Projector => {
         // reading the gate's own disjunct, not re-deriving a discarded fact — the two arms of
         // the `||` are exactly the two clients, so they get exactly two reasons.
         fallbackSink({ layer: "projector", reason: cycleDetected ? "cycle-formed" : "cycle-broken" });
-        // Per ADR 005 + design spec Finding 3: a cycle's root-promotion (or its
+        // A cycle's root-promotion (or its
         // reversal) ripples to EVERY block whose ancestor chain passes through the
         // cyclic pair, however far from the predicted set that block sits (walking
         // up from it re-enters the same cycle and re-triggers the "revisit" check)

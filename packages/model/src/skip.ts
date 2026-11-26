@@ -1,6 +1,6 @@
-// A path is silent when its outcome is indistinguishable from success (ADR 021).
+// A path is silent when its outcome is indistinguishable from success.
 //
-// This module is that ADR's vocabulary. A `Skip` is what a reader says instead of going quiet:
+// This module is the vocabulary for the alternative. A `Skip` is what a reader says instead of going quiet:
 // it names WHAT was not done and WHY, in a form a caller can count, aggregate, surface, or
 // assert on. It is deliberately NOT an error — the paths that emit it are ones where continuing
 // is correct (a replay must tolerate what it finds; validity is interpretation at read time).

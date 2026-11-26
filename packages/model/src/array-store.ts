@@ -9,7 +9,7 @@
 // into it), with `arrayStore` backing bounded island slot docs.
 //
 // It therefore has NO fast path, hence no fallback site, hence no `FallbackSink` and no
-// zero-fallback gate — ADR 022's amended instrumentation clause is explicitly scoped to layers
+// zero-fallback gate — the instrumentation rule is explicitly scoped to layers
 // that HAVE a fast path ("a layer that is unconditionally O(record) ... gets no sink and no gate";
 // a sink here would report "always", which is a fact and not an alarm). This layer was formally
 // excluded from the 2026-08-03 fallback-observability sweep for that reason. Header stated so a

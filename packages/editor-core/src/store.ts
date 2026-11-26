@@ -1,13 +1,13 @@
 // store.ts -- the headless REPLAY Store: the DOM-free editor core the collaboration client
-// drives (ADR 017's scheduled headless-core slice; the devx "store front-door"). It is the
+// drives (the scheduled headless-core slice; the devx "store front-door"). It is the
 // sibling of `txn-loop.ts`: same package, same DOM-free contract (grep-gated by
 // txn-loop.purity.test.ts), same three-capability seam vocabulary (commit / onCommit /
 // applyExternal) -- but a DIFFERENT engine, because it serves a DIFFERENT convergence need.
 
 // WHY a replay engine and not just `txn-loop`: `txn-loop` keeps ONE authoritative doc mutated
 // in place and integrates a peer's transaction by applying it IN ARRIVAL ORDER. That is right
-// for the DOM mount (a single local seat; the ADR accepts that coincident-anchor *order* under
-// raw delivery is undecided). It is WRONG for the collaboration client, whose first measured
+// for the DOM mount (a single local seat; coincident-anchor *order* under
+// raw delivery is accepted as undecided). It is WRONG for the collaboration client, whose first measured
 // claim is convergence bit-identical to an oracle: the model's `apply` is NOT order-free to
 // byte identity (two agents inserting at the same offset yield "BA" vs "AB" depending on
 // order), so applying peers in arrival order would let two replicas that saw the same txn SET
@@ -136,7 +136,7 @@ export interface Store {
   // per-verb closure (it receives the current doc + a counting allocator and returns the txn plus
   // any extra it wants threaded back, e.g. a comment handle). Throws if `build` consumed no ids.
   commit<T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T };
-  // Whole-editor undo/redo of THIS agent's own edits (local-agent-only History, ADR 012). Undo
+  // Whole-editor undo/redo of THIS agent's own edits (local-agent-only History). Undo
   // is a broadcast, not a rewind: it emits the reconciled inverse as a fresh logged+returned txn
   // (the caller posts it to the wire like any other). `{ barrier: true }` when the top unit can't
   // be inverted; `null` when there's nothing to undo/redo. `seq` fills the emitted txn's OrderKey.
@@ -155,12 +155,12 @@ export interface Store {
   // unsubscribe. (A host surface re-projects on this; gates that read the doc directly don't
   // need it.)
   subscribe(listener: () => void): () => void;
-  // Total `apply()` calls doc derivation has made since construction. Exists for ADR 022
+  // Total `apply()` calls doc derivation has made since construction. Exists for
   // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
   // `recomputes()` plays for projection. Not part of the convergence contract.
   debugApplyCount(): number;
   // Total `apply()` calls `docAt` has made since construction -- the scrub-side counterpart to
-  // `debugApplyCount`, kept separate so a scrubber's traffic never inflates the ADR 022 budget.
+  // `debugApplyCount`, kept separate so a scrubber's traffic never inflates the keypress budget.
   debugScrubApplyCount(): number;
   // THE HINT CHAIN, drained. Every txn this Store has APPLIED since the last drain, in apply
   // order, as `HintLink`s -- hand it straight to `readingOf(store.getDoc(), store.takeHints())`
@@ -188,13 +188,13 @@ export interface StoreOptions {
   // in-memory transaction fresh off a command builder and the SAME transaction after a
   // serialize/deserialize round-trip can apply to byte-distinct (but text-identical) docs. A
   // replica that AUTHORED an edit (in-memory txn) would then serialize to different bytes than a
-  // replica that RECEIVED it (wire txn) -- a convergence break by the digest criterion (ADR 015),
+  // replica that RECEIVED it (wire txn) -- a convergence break by the digest criterion,
   // even though both read the same text. So every replica must apply the SAME canonical form: the
   // collaboration client passes its `txn-io` round-trip here, exactly the normalization every
   // reader already applies (that is how the pre-Store client, which always re-derived from its
   // serialized txn files, stayed convergent). A host with no wire (a pure in-memory test) omits it.
   readonly canonicalizeTxn?: (txn: Transaction) => Transaction;
-  // Where this replica's skipped ops go (ADR 021). The Store is the BROWSER's replay engine --
+  // Where this replica's skipped ops go. The Store is the BROWSER's replay engine --
   // `loadDoc` is never on that path -- so a sink installed only there would leave every browser
   // surface silent, which is the exact shape row 27 was found in.
   readonly onSkip?: SkipSink;
@@ -347,15 +347,15 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // is derived by applying only the entries after it, never from base.
   //
   // The live editor reads this at every FLUSH-SAFE BOUNDARY -- a peer transaction arriving, or
-  // this seat's own write door minting -- which is the whole point of ADR 023's condition 1.
-  // (This comment used to say "on every keystroke", which the ADR's own amendment had already
-  // made false: no keypress path calls `getDoc()`. The error was in the harmless direction, but
+  // this seat's own write door minting.
+  // (This comment used to say "on every keystroke", which was already
+  // false: no keypress path calls `getDoc()`. The error was in the harmless direction, but
   // the fast path below is still load-bearing -- co-typing means frequent boundary reads.)
   // That is sound, not merely tolerated, because of the suffix
   // fast path: an in-order arrival (the overwhelming common case) costs one `apply` call; an
   // out-of-order arrival replays from the nearest checkpoint at or before its insertion index
   // (see below), never from base. Gated by `packages/fuzz/src/store-scaling.test.ts`, which bounds
-  // apply-call counts per ADR 022 across both arrival patterns -- that gate, not this comment, is
+  // apply-call counts across both arrival patterns -- that gate, not this comment, is
   // the source of truth for whether the keypress budget still holds.
   let docMemo: Doc | null = null;
   let memoCount = 0;
@@ -415,7 +415,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return docMemo;
   };
 
-  // Scrub applies are counted SEPARATELY from `applyCount`. `applyCount` is the ADR 022 keypress
+  // Scrub applies are counted SEPARATELY from `applyCount`. `applyCount` is the keypress
   // budget instrument that `packages/fuzz/src/store-scaling.test.ts` bounds; folding scrub traffic
   // into it would make that gate report a budget nobody spent on a keypress -- quietly wrong in
   // the permissive direction, in the counter whose whole job is to be believed.
@@ -616,7 +616,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // Canonicalize for uniformity; a wire-decoded txn is already in canonical form, so this is
     // idempotent for the collaboration client -- but it keeps the invariant "every logged txn is
     // canon" true no matter how a caller obtained the entry.
-    // Clock-advance across the seam (ADR 017 / Pin 1) from the RANGE TOKENS, not a doc walk: a
+    // Clock-advance across the seam (Pin 1) from the RANGE TOKENS, not a doc walk: a
     // same-agent batch (another session under our agent, or -- the common case -- our OWN txns being
     // replayed on reload) could carry an id that outranks our monotonic counter; jump past its
     // `consumed` range end so a later local edit's ids still dominate. This clears EVERY counter the

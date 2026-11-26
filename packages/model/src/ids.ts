@@ -52,7 +52,7 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
     ? a === b
     : pidEquals(a, b) && clockOf(a) === clockOf(b);
 
-// `observe` (ADR 017 Pin 1, mount-transaction-seam): bump this allocator's own
+// `observe`: bump this allocator's own
 // high-water mark past `id`'s counter WITHOUT minting anything -- a no-op when
 // `id.agent` differs from this allocator's own `agent` (this allocator only ever
 // mints ids under its own agent, so an id under a DIFFERENT agent can never
@@ -64,8 +64,8 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
 // counter is the last tiebreak). This is what lets `applyExternal` (a peer's
 // transaction integrated OUTSIDE the local History/allocator's own increment path)
 // keep a later local `undo`'s counter-ops dominating a same-agent remote op it
-// neutralizes, exactly mirroring the "solo exactness" guarantee ADR 012 already
-// gives same-agent chains produced entirely through this allocator's own `alloc`.
+// neutralizes, exactly mirroring the "solo exactness" guarantee already
+// given to same-agent chains produced entirely through this allocator's own `alloc`.
 export interface Allocator { readonly agent: AgentId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
 
 // THE COUNTER CEILING. A counter is a safe integer, so the largest one an allocator can hand out
@@ -118,13 +118,13 @@ export const createAllocator = (agent: AgentId, start = 0): Allocator => {
 // Ambient globals for TextEncoder/TextDecoder/btoa/atob: this package targets
 // "ES2022" lib only (no "DOM", no Node @types) so it stays environment-agnostic
 // (browser + Node both provide these as globals; we must not assume either's
-// full ambient lib, and must NOT use Node's `Buffer` — see ADR 014).
+// full ambient lib, and must NOT use Node's `Buffer`).
 declare const TextEncoder: new () => { encode(input: string): Uint8Array };
 declare const TextDecoder: new () => { decode(input: Uint8Array): string };
 declare function btoa(data: string): string;
 declare function atob(data: string): string;
 
-// URL-safe, CANONICAL serialization of a PositionId (ADR 014). Format:
+// URL-safe, CANONICAL serialization of a PositionId. Format:
 // `${counter}.${base64urlUnpadded(utf8(agent))}`. Canonical so token
 // string-equality === id equality (tokens are map keys: backlink indexes,
 // anchor caches). Digit-start identifies this format; non-digit-start tokens
@@ -154,7 +154,7 @@ const fromBase64Url = (t: string): string => {
   const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
   // atob throws a DOMException (not `instanceof Error` in browsers) on malformed input
   // (e.g. a base64url segment of length ≡ 1 mod 4). Re-throw as a clean Error so callers
-  // filtering on `instanceof Error` per ADR 014's "catch the thrown error" contract don't
+  // filtering on `instanceof Error` per the "catch the thrown error" contract don't
   // miss this failure mode.
   let bin: string;
   try { bin = atob(padded); } catch { throw new Error("parsePositionId: invalid base64url encoding"); }
@@ -166,7 +166,7 @@ const fromBase64Url = (t: string): string => {
 // Detects unpaired UTF-16 surrogates (a non-well-formed string). TextEncoder.encode
 // silently maps every lone surrogate to the U+FFFD replacement bytes (ef bf bd), so
 // e.g. "\uD800", "\uDC00", "\uDFFF" would all encode identically -- a silent token
-// collision that breaks the token<->id canonicality contract (ADR 014). Reject rather
+// collision that breaks the token<->id canonicality contract. Reject rather
 // than let that collapse happen. A manual scan is used instead of the newer
 // String.prototype.isWellFormed, which isn't guaranteed available on all targets.
 const hasLoneSurrogate = (s: string): boolean => {
@@ -199,7 +199,7 @@ export const parsePositionId = (token: string): PositionId => {
   if (!/^(0|[1-9][0-9]*)$/.test(counterStr)) throw new Error(`parsePositionId: non-canonical counter ${JSON.stringify(counterStr)}`);
   // Shape alone isn't enough: Number(counterStr) rounds lossily above 2^53-1, so e.g.
   // "9007199254740992" and "9007199254740993" would both parse to the same counter --
-  // a collision that breaks token<->id canonicality (ADR 014), mirroring the
+  // a collision that breaks token<->id canonicality, mirroring the
   // toBase64Url(agent) !== agentB64 re-encode check below for the agent segment. The
   // round-trip check alone is NOT sufficient: 2^53 itself (9007199254740992) is evenly
   // representable as a double, so it round-trips through String(Number(_)) despite being

@@ -14,7 +14,7 @@ import { debugLivenessKeyCount, debugResetLivenessKeyCount } from "./ops.js";
 import type { Run } from "./runs.js";
 
 // SumTree unit tests — mirror array-store.test.ts so the backend is testable in
-// isolation before the differential harness. See ADR 007.
+// isolation before the differential harness.
 
 test("sumTree reports live/full length and iterates runs", () => {
   const s = sumTree([text(pid("a", 0), "ab"), marker(pid("a", 2), "paragraph")]);

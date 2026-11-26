@@ -18,7 +18,7 @@ import type { FallbackSink } from "./fallback.js";
 // copy only the root→leaf path, share every sibling subtree by reference, local seam
 // re-canonicalization at the ≤3 affected leaves, BALANCED split on overflow with the
 // left half keeping the leaf's id and the right half(ves) getting fresh id(s) — see
-// "Path-copy applySplice" below and ADR 007) AND for multi-leaf LIVENESS RANGES
+// "Path-copy applySplice" below) AND for multi-leaf LIVENESS RANGES
 // or REVIVES (flip liveness in each affected leaf independently in place — no
 // merge, no rebalance, since a liveness flip never shrinks a leaf's full length —
 // splitting only the ONE leaf that also receives inserted content, if any, on
@@ -30,7 +30,7 @@ import type { FallbackSink } from "./fallback.js";
 // or at the fallback site; undo/redo revive is a real client, not "unrealistic."
 // No classes — factory functions + frozen plain-data nodes.
 //
-// ADR 022 as amended (2026-08-03): naming those clients is necessary and not sufficient — the
+// Naming those clients is necessary and not sufficient — the
 // fallback also COUNTS itself through a FallbackSink. See "The rebuild-first fallback, and how it
 // announces itself" below for the reason vocabulary and the client table it replaces this
 // paragraph's prose with.
@@ -50,7 +50,7 @@ export interface Summary {
 // itself: that's derived O(1) from `summary.liveLen` only at the chunks() seam
 // (Piece D.1), so leaf construction sites don't need to thread it through.
 // Reached through leafRuns() so a leaf could later become a lazy handle
-// (hydration stubbed — see ADR 007).
+// (hydration stubbed).
 interface Leaf extends Omit<Chunk, "liveLength"> {
   readonly kind: "leaf";
   readonly summary: Summary;
@@ -110,8 +110,8 @@ const foldNodes = (nodes: readonly Node[]): Summary => nodes.reduce((s, n) => ad
 // ── Chunking ─────────────────────────────────────────────────────────────────
 
 // Partition runs into leaf-sized run-slices (≤ LEAF_TARGET full positions each).
-// Text runs longer than the target are split at position boundaries — unobservable
-// (see ADR 007); applySplice re-merges via spliceRuns' recompress.
+// Text runs longer than the target are split at position boundaries — unobservable;
+// applySplice re-merges via spliceRuns' recompress.
 const chunkRuns = (runs: readonly Run[], target: number): Run[][] => {
   const norm: Run[] = [];
   for (const r of runs) {
@@ -139,7 +139,7 @@ const chunkRuns = (runs: readonly Run[], target: number): Run[][] => {
   return leaves;
 };
 
-// ── Leaf identity (rebuild-first positional reuse; see ADR 007) ──────────────
+// ── Leaf identity (rebuild-first positional reuse) ──────────────
 
 // Includes the clock: a stamp that differs only by clock is a different LWW identity.
 const livenessEq = stampEquals;
@@ -470,7 +470,7 @@ function* iterLeaves(root: Node): Generator<Leaf> {
 // into ≤3 leaves by ATOM COUNT — prev/next leaves' atom counts are unchanged by the
 // edit (deletes tombstone, never remove; the edit never touches their content), only
 // their RUN GROUPING at the seam might be, so splitting the window's output at
-// exactly those unchanged counts always lands on a valid atom boundary. See ADR 007.
+// exactly those unchanged counts always lands on a valid atom boundary.
 
 // Split a run list at exactly `n` atoms from the front, splitting a text run if `n`
 // falls mid-run (non-text runs are always 1 atom, so `n` never lands inside one).
@@ -504,7 +504,7 @@ const atomCount = (runs: readonly Run[]): number => runs.reduce((n, r) => n + ru
 // exceeding `target`) — NOT lopsided ("target keeps everything, overflow spills
 // into a new leaf"). A balanced split never leaves an undersized leaf behind, which
 // is why no merge/rebalance is ever needed elsewhere (deletes tombstone in place —
-// ADR 006 — so a delete never shrinks a leaf either). The common case (a single
+// so a delete never shrinks a leaf either). The common case (a single
 // keystroke overflowing an already-near-full leaf) yields exactly 2 pieces of ~half
 // each; only a splice whose inserted content alone spans multiple leaf widths (a
 // large paste) yields more than 2. Never splits a non-text run mid-atom (see
@@ -526,7 +526,7 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 
 // ── The rebuild-first fallback, and how it announces itself ─────────────────
 //
-// ADR 022 as amended (docs/decisions/022-keypress-derived-state-locality.md): a layer with a
+// A layer with a
 // recompute-from-scratch path must not only NAME the known clients of that path, it must COUNT its
 // invocations through a sink a test can observe. The audit
 // (docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md, row 11) scored this layer's
@@ -563,7 +563,7 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 // One tag below has NO client and is kept as a defensive guard, declared rather than assumed
 // away: `degenerate-range-leaf`. It requires a zero-run leaf that OWNS a position id, and
 // by the `chunkRuns` argument above a zero-run leaf only ever exists alone, in an empty document,
-// holding no ids. ADR 022's dead-code corollary does not reach it: it retires a FALLBACK no input
+// holding no ids. The dead-code rule does not reach it: that rule retires a FALLBACK no input
 // can reach, and this layer's fallback is reached by seven distinct shapes above. These are
 // branches INSIDE a fast
 // path whose job is to hand a shape it cannot attribute to a slower path that can — the safety
@@ -778,10 +778,10 @@ const tryFastSplice = (
 // ── Multi-leaf LIVENESS RANGE path-copy (Task 4 + revive fast path) ─────────
 //
 // A delete only ever TOMBSTONES and a revive only ever resurrects tombstones
-// (ADR 006 + the LWW liveness register): spliceRuns flips `deleted` on matching
+// (with the LWW liveness register): spliceRuns flips `deleted` on matching
 // atoms and re-splits any run whose atoms end up with a mixed deleted flag — it
 // never removes an atom, so a leaf's FULL length is unchanged by either liveness
-// flip (chunkRuns packs leaves by full length — see ADR 007). That means a range
+// flip (chunkRuns packs leaves by full length). That means a range
 // delete or undo-shaped revive spanning multiple leaves needs NO merge, NO
 // rebalance, and NO split on the liveness side: each affected leaf is independently
 // path-copied in place (same id, version+1), and every leaf outside the bounded
@@ -793,7 +793,7 @@ const tryFastSplice = (
 // single-leaf path's seam re-canonicalization): a pure liveness flip can never
 // need one — it doesn't change any atom's id or attrs, so whatever was or wasn't
 // mergeable across a leaf boundary before the edit is unchanged by it, and per
-// ADR 007 run GROUPING across a leaf boundary is unobservable regardless
+// run GROUPING across a leaf boundary is unobservable regardless
 // (materialize/offsetOf/positionIdAt/blockAt/project never inspect Run-object
 // boundaries, only per-atom content in order).
 //
@@ -894,7 +894,7 @@ const tryFastRangeDelete = (
   const livenessLeaves = indices.map((i) => leaves[i]!);
   // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`, :138),
   // and then it owns no position id for `deleteIds`/`reviveIds` to resolve to. Kept as a defensive
-  // guard and declared as one -- see the reason table above on why ADR 022's dead-code corollary
+  // guard and declared as one -- see the reason table above on why the dead-code rule
   // does not reach a decline branch inside a fast path.
   if (livenessLeaves.some((l) => l.runs.length === 0)) return decline("degenerate-range-leaf");
 

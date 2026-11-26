@@ -38,7 +38,7 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
 
 // Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit), whose
 // inverse carries the same path (see invert). `island` (structural) ops are ALSO
-// invertible now (ADR 016) — but only PER-OP, contingent on the target island's own
+// invertible now — but only PER-OP, contingent on the target island's own
 // model facet supplying `invertChange` (and the island itself still existing). That
 // per-op decision needs the doc state `invert`'s reverse loop already walks (which
 // island, which type), so it can't be answered from the op's shape alone; this
@@ -53,7 +53,7 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
 export const opInvertible = (op: Op): boolean =>
   op.op === "splice" || op.op === "mark" || op.op === "island" || op.op === "island-file";
 
-// An id-form `remove` (ADR 019): a retirement, naming the op — or the ISLAND — it retires,
+// An id-form `remove`: a retirement, naming the op — or the ISLAND — it retires,
 // rather than competing in the (type, start, end) register. `invert` needs the PRE-op doc for
 // these (to resolve what the name points at), which is why they join `island` ops in the
 // `states` precondition below.
@@ -172,7 +172,7 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // Pin 2 (spec §13 ruling 2): the mark op ids a `reMint` has taken responsibility for — the
   // retirement's own id, plus every `claimedTargets` entry the facet named. The base-diff below
   // is scoped to exclude them, because only the facet knows the NEW handle: the sole value the
-  // diff could restore is the OLD one, and that is the resurrection ADR 019 §5 forbids arriving
+  // diff could restore is the OLD one, and that is the resurrection that is forbidden from arriving
   // through the diff layer. Serialized, because PositionId is structural and Set is by
   // reference.
   const claimed = new Set<string>();
@@ -207,7 +207,7 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
       continue;
     }
     if (op.op === "mark" && isIdFormRemove(op)) {
-      // A RETIREMENT (ADR 019). Two things wear this shape and they invert differently:
+      // A RETIREMENT. Two things wear this shape and they invert differently:
       //   · a remove naming a MARK op (retire-then-add, a retracted anchor) — the name
       //     resolves to no island, so it falls through to the base-diff, untouched.
       //   · a remove naming an ISLAND (`retireIsland`) — spec §5's re-mint.
@@ -274,7 +274,7 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // ...WHICH IS EXACTLY WHY A SHARED TYPE REFUSES. Removing the claimed ops only keeps a type
   // out of the diff if NOTHING ELSE in the transaction carries it. One stray unclaimed op of a
   // claimed type puts that type straight back into the set, and the base-diff then restores the
-  // OLD handle's value over the retract's span — the resurrection ADR 019 §5 forbids arriving
+  // OLD handle's value over the retract's span — the resurrection that is forbidden from arriving
   // through the diff layer, arriving silently. No builder composes such a transaction today, so
   // this refuses nothing that exists; it refuses the composition rather than inverting it wrong.
   // A graceful barrier is a named outcome (spec §2's contract: absence refuses, it never

@@ -16,7 +16,7 @@ export interface IslandReMint {
   readonly claimedTargets: readonly PositionId[];
 }
 
-// ADR 004's shape, amended by the causal clock: `applyChange` now receives the transaction's
+// This shape is amended by the causal clock: `applyChange` now receives the transaction's
 // clock, and a last-writer-wins register a facet keeps must be decided by it.
 //
 // The MODEL facet of an island type: how an `op:"island"` structural change is
@@ -43,15 +43,15 @@ export interface IslandModelFacet {
   // invisible to both scans.
   readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;
   readonly fieldTouches: Readonly<Record<string, readonly string[]>>; // op-kind -> props fields it writes (legibility + fuzz metadata)
-  // ADR 016: the general invert facet. Given the PRE-op island state (`island`) and the
+  // The general invert facet. Given the PRE-op island state (`island`) and the
   // change that was applied to it, return the inverse change (drawing fresh ids from
-  // `alloc` — a same-agent undo must dominate the op it reverses, per ADR 012), or `null`
+  // `alloc` — a same-agent undo must dominate the op it reverses), or `null`
   // if this change is genuinely non-invertible. `invert` (transaction.ts) is the ONLY
   // caller and dispatches purely through this facet — no per-island-type branch in core.
   // Absent (or returning null) makes island ops in `invert` a graceful barrier, exactly
   // as if the type were unregistered.
   readonly invertChange?: (island: IslandRun, change: unknown, alloc: Allocator) => unknown | null;
-  // Pin 1 support (ADR 017, `MountHandle.applyExternal`'s clock-advance): a `change`
+  // Support for `MountHandle.applyExternal`'s clock-advance: a `change`
   // payload (`IslandChange.change`) and an island's `props` are both opaque to core
   // (`unknown` / a bare `Record<string, unknown>`) — core cannot enumerate the
   // PositionIds either one carries without asking the type that owns the shape. These
@@ -80,7 +80,7 @@ export interface IslandModelFacet {
    * (`propsIds`, high-clock.ts). Kept because the island packages still implement it.
    */
   readonly idsInProps?: (props: Props) => readonly PositionId[];
-  // Spec §5 / ADR 019 §5 — the inverse of a RETIREMENT, dispatched exactly as `invertChange`
+  // The inverse of a RETIREMENT, dispatched exactly as `invertChange`
   // is (no per-island-type branch in core). `invert` calls this when a transaction's id-form
   // `remove` names an island that resolves, via the seam, to an UNPLACED island in the PRE-op
   // doc. The answer is never "un-retire": the retired set is grow-only and the verbatim
@@ -93,7 +93,7 @@ export interface IslandModelFacet {
   // `island` is the PRE-OP value, so a same-transaction edit to the island survives into its
   // second life. Reading both from the pre-op state made the inverse order-dependent: with the
   // anchor retired first, the facet found none and the base-diff resurrected the old handle.
-  // Fresh ids come from `alloc` (ADR 012: a same-agent undo must dominate what it reverses) —
+  // Fresh ids come from `alloc` (a same-agent undo must dominate what it reverses) —
   // never minted ad hoc.
   //
   // Absent (or returning null) makes the retirement a graceful barrier, exactly as an absent

@@ -120,7 +120,7 @@ test("serialize/parse round-trip Number.MAX_SAFE_INTEGER itself (a valid safe in
 
 test("atob failure surfaces as a clean Error, not a bare DOMException", () => {
   // A base64url segment of length ≡ 1 (mod 4) is unpaddable and reaches atob, which
-  // throws a DOMException in browsers -- NOT `instanceof Error`. ADR 014's "catch the
+  // throws a DOMException in browsers -- NOT `instanceof Error`. The "catch the
   // thrown error" contract requires callers filtering on `instanceof Error` to catch this.
   expect(() => parsePositionId("1.X")).toThrow(Error);
   let caught: unknown;

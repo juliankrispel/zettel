@@ -1,6 +1,6 @@
 // Strict canonical JSON. Sorted object keys (UTF-16 code-unit = JS default sort), arrays preserve order,
 // finite numbers via ECMAScript Number->String, and a THROW on any non-JSON-plain value so a lossy record
-// is impossible by construction (ADR 015 rule 5). This is the format's engine — DOM-free, no deps.
+// is impossible by construction. This is the format's engine — DOM-free, no deps.
 export const canonicalJson = (value: unknown): string => {
   const out: string[] = [];
   write(value, out);
@@ -27,7 +27,7 @@ const write = (v: unknown, out: string[]): void => {
     const proto = Object.getPrototypeOf(v);
     if (proto !== Object.prototype && proto !== null)
       throw new Error(`canonicalJson: non-plain object (${(v as { constructor?: { name?: string } }).constructor?.name ?? "?"})`);
-    const keys = Object.keys(v as object).sort(); // UTF-16 code-unit order (ADR 015 rule 1)
+    const keys = Object.keys(v as object).sort(); // UTF-16 code-unit order
     out.push("{");
     let first = true;
     for (const k of keys) {

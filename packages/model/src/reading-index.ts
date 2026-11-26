@@ -6,7 +6,7 @@
 //
 // ── STATE HOLDS CLAIM SETS, NOT WINNERS ───────────────────────────────────────────────────────
 //
-// ADR 019 retires a mark by NAMING its op id, so retiring the CURRENT WINNER must promote the
+// A mark is retired by NAMING its op id, so retiring the CURRENT WINNER must promote the
 // runner-up. A winner-only state cannot do that: it threw the runner-up away at the moment it
 // decided. The sets are bounded by the claims standing on ONE marker -- never by the record -- so
 // this costs nothing a winner-only state was saving. `retire-promotes-runner-up` in
@@ -31,7 +31,7 @@
 // which point the claim is already there and attaches for free. RETIREMENT, by contrast, is
 // order-free and is made so explicitly: `IndexState.retired` is the same grow-only set
 // `marks.ts:retiredSet` builds, carried in state precisely so a retirement that arrives BEFORE the
-// claim it names still suppresses it. That is not decoration -- ADR 019 §2's convergence claim is
+// claim it names still suppresses it. That is not decoration -- the convergence claim is
 // exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
 import { serializePositionId, stampCompare, type PositionId, type Stamp } from "./ids.js";
 import { txnStamp } from "./txn-stamp.js";
@@ -78,7 +78,7 @@ export interface IndexState {
   readonly byMarker: ReadonlyMap<string, MarkerEntry>;
   /** Serialized EFFECTIVE parent id -> live child count. One lookup is `hasChildren`. */
   readonly children: ReadonlyMap<string, number>;
-  /** ADR 019's grow-only retired set, carried so retirement stays order-free. */
+  /** The grow-only retired set, carried so retirement stays order-free. */
   readonly retired: ReadonlySet<string>;
 }
 
@@ -166,7 +166,7 @@ export const recomputeIndex = (doc: Doc): IndexState => {
   const retired = retiredSet(doc.markOps);
   for (const op of doc.markOps) {
     if (op.type !== "blockType" && op.type !== "parent") continue;
-    if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
+    if (!isLiveClaim(op, retired)) continue; // retired by name, or a retirement itself
     const key = anchorMarkerKey(op);
     if (key === null) continue; // anchored on doc-start/doc-end: names no marker
     byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, op.type, { opId: op.id, value: op.value }));
@@ -211,7 +211,7 @@ const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice, clock: num
 
 const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m: MarkOp, clock: number | undefined): void => {
   if (m.action === "remove" && m.target !== undefined) {
-    // ADR 019 retirement BY NAME. Recording it in `retired` is what makes this order-free; the
+    // Retirement BY NAME. Recording it in `retired` is what makes this order-free; the
     // sweep below is what promotes the runner-up, and it promotes it for free precisely because
     // the state kept the whole claim set rather than a decision about it.
     const dead = serializePositionId(m.target);

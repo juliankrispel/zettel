@@ -79,8 +79,8 @@ test("corrections recurses into island slot docs", () => {
   expect(inSlot!.tx.ops[0]!.op).not.toBe("island-file");
   if (inSlot!.tx.ops[0]!.op !== "island-file") expect(inSlot!.tx.ops[0]!.path?.length).toBeGreaterThan(0); // path-scoped into the slot
 
-  // applying the repair fixes the slot doc's nesting — idempotent w.r.t. corrections
-  // (ADR 005): the in-slot invalid-nesting is gone after the repair is applied.
+  // applying the repair fixes the slot doc's nesting — idempotent w.r.t. corrections:
+  // the in-slot invalid-nesting is gone after the repair is applied.
   const repaired = apply(d, inSlot!.tx);
   expect(corrections(repaired).some((r) => r.reason === "invalid-nesting")).toBe(false);
 });

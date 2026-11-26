@@ -1,4 +1,4 @@
-// SCALING GATE for the diff reading (ADR 022's enforcement rule: pin a CALL COUNT, never wall
+// SCALING GATE for the diff reading (pin a CALL COUNT, never wall
 // time, so a regression cannot hide behind a fast machine).
 //
 // The reading must cost ONE pass over the runs however many writes the change set names. A linear

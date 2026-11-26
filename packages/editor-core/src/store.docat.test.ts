@@ -124,7 +124,7 @@ test("docAt writes no hint links, and cannot drop the chain a reader is owed", (
 });
 
 // A path-scoped op targeting an UNREGISTERED island type -- the fixture `store.skips.test.ts`
-// uses to prove the Store's replay reports skips at all (ADR 021). A plain-text splice (the
+// uses to prove the Store's replay reports skips at all. A plain-text splice (the
 // `ext()` fixture above) never touches ops.ts's skip conditions (ops.ts:52,68,71: island-absent
 // or unregistered-island-type), so it could never distinguish "docAt forwards onSkip" from
 // "docAt doesn't" -- both read as zero skips either way. This fixture actually trips the

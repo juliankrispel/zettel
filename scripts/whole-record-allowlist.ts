@@ -30,12 +30,12 @@ export interface Anchor {
 }
 
 /**
- * EXPIRY ANCHORS -- ADR 024 applied to allowlist rows. A by-design row does not carry its
+ * EXPIRY ANCHORS. A by-design row does not carry its
  * justification as prose (prose is a comment wearing a checksum); it carries a token the gate
  * RESOLVES on every run. Unresolvable => refused, never repaired.
  *
  * Anchored to the most FUNCTIONAL observables available (spec D4's ranking): the pin that asserts
- * the fallback FIRES, and the ADR 022 sink registration that counts it. Not a comment, not a
+ * the fallback FIRES, and the sink registration that counts it. Not a comment, not a
  * symbol name -- those survive refactors that kill the functionality.
  *
  * RESIDUAL, stated: an anchor can outlive its meaning if the fallback is KEPT BUT BYPASSED. That

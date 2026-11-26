@@ -13,7 +13,7 @@ export interface Doc {
   // Unplaced islands (spec 2026-08-18): current island state keyed by serializePositionId(id) —
   // the same relationship `store` has to the txn log. NON-OPTIONAL by ruling: every {store,
   // markOps} rebuild must be forced by the compiler to decide what happens to this map.
-  // Retirement is NOT stored here — it folds from markOps via retiredSet (ADR 019).
+  // Retirement is NOT stored here — it folds from markOps via retiredSet.
   readonly unplaced: ReadonlyMap<string, IslandRun>;
 }
 

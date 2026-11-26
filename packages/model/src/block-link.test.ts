@@ -9,7 +9,7 @@ import { rebase } from "./rebase.js";
 import { resolveBlock } from "./block-link.js";
 
 // Edit-matrix guarantee tests for resolveBlock — the PERMANENT model contract
-// for block-link handles (ADR 013's block-level sibling of resolveAnchor).
+// for block-link handles (the block-level sibling of resolveAnchor).
 // A block link is a marker PositionId. resolveBlock returns exactly one of:
 //   {position, exact:true}  -> the block is live, right here.
 //   {position, exact:false} -> the block WAS here and died (merge/delete);

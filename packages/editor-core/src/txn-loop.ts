@@ -1,5 +1,4 @@
-// txn-loop.ts -- the DOM-free transaction loop (ADR 017, mount-transaction-seam design
-// doc, "Teeth for the deferral"): commit -> history -> clock -> notify contains NOTHING
+// txn-loop.ts -- the DOM-free transaction loop (the mount-transaction-seam deferral): commit -> history -> clock -> notify contains NOTHING
 // DOM-shaped -- it was welded to the DOM mount only by construction history. This module
 // makes the IMPLEMENTATION match the already-DOM-free public signatures
 // (`Transaction`/`Op` in, `Transaction` out) so a future headless-core extraction is a
@@ -47,7 +46,7 @@ import {
   type Transaction,
 } from "@zettel/model";
 
-// Transactions OUT (ADR 017, the mount transaction seam): who "caused" a committed
+// Transactions OUT (the mount transaction seam): who "caused" a committed
 // transaction, threaded from the commit site all the way to `onCommit`'s listeners.
 // "edit" covers every gesture/programmatic edit that isn't dispatch/undo/redo -- typing,
 // toggleMark/link/toggleList/insertText, and their internal multi-transaction bursts
@@ -116,17 +115,17 @@ export interface TxnLoop {
   // caller (mount.ts's `syncDom`) calls this AFTER its own render, so a listener always
   // observes the doc/DOM already in its post-commit, post-render state.
   drainCommits(): void;
-  // Re-entrancy guard (ADR 017 amendment 1): while one `fn` is running (including any
+  // Re-entrancy guard: while one `fn` is running (including any
   // `drainCommits()` it triggers), a NESTED call is queued instead of recursing -- see the
   // module-level doc comment on `runExclusive`'s implementation below. `fn` is an opaque
   // `() => void`; this module never inspects what it does, so wrapping a DOM-touching
   // mount-level call costs nothing here.
   runExclusive(fn: () => void): void;
-  // Transactions IN (ADR 017 Task 4): integrate a peer's transaction(s) into the local
+  // Transactions IN (Task 4): integrate a peer's transaction(s) into the local
   // doc. Applies every txn's ops, IN THE ORDER GIVEN (the caller's causal contract), to
   // the ONE authoritative doc, accumulating all of them before the single `afterApply`
   // hook at the end (a client catching up on hundreds of queued txns after reconnect must
-  // not pay hundreds of renders). Adds NO History entry -- per-user undo (ADR 017's
+  // not pay hundreds of renders). Adds NO History entry -- per-user undo (the
   // collaborative-undo policy) undoes only the local user's own edits, never a peer's.
   // But bypassing History must NOT bypass the id clock (Pin 1, load-bearing): every op id
   // integrated here is fed to the allocator's `observe`, bumping its own same-agent
@@ -137,7 +136,7 @@ export interface TxnLoop {
   // change ping) on whether anything actually happened, without re-deriving the
   // array-normalize-and-empty-check this function already does internally.
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
-  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // Replace the doc with one the Store already derived. Deliberately NOT `commit`
   // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
   // ordering decision already happened upstream, which is the entire point).
   setDoc(next: Doc): void;
@@ -145,14 +144,14 @@ export interface TxnLoop {
   // apply order -- hand it to `readingOf(loop.getDoc(), loop.takeHints())` and a Reading miss is
   // repaired by folding those txns instead of re-walking the record. `undefined` means "no usable
   // chain": nothing was applied, or the chain was DROPPED because `setDoc` replaced the doc
-  // wholesale (ADR 023) and no sequence of txns describes that jump.
+  // wholesale and no sequence of txns describes that jump.
   //
   // Draining is DESTRUCTIVE. A chain nobody consumed is dropped rather than retained: it is a
   // hint, not a log, and each link pins a `Doc`. Same contract, same reasons and the same
   // 64-link retention bound as the replay Store's own `takeHints` (store.ts) -- one mechanism,
   // two seams, so a reader who has understood one has understood both.
   takeHints(): readonly HintLink[] | undefined;
-  // ADR 023 amendment, refinement 1: advance the allocator's clock past every id `txn`
+  // Advance the allocator's clock past every id `txn`
   // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
   // rendering, or notifying. The Store is the only materializer (setDoc is how its doc
   // reaches the screen); what this closes is the id-clock side of that split, so a peer's
@@ -170,7 +169,7 @@ export interface TxnLoop {
   }): void;
 }
 
-// Pin 1 support (ADR 017, clock-advance): every PositionId an `Op` directly carries -- a
+// Pin 1 support (clock-advance): every PositionId an `Op` directly carries -- a
 // splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's own id, an
 // island op's islandId -- plus the islandId of every step in the op's own `path` (an
 // already-allocated id, cheap to include). Used ONLY to feed `alloc.observe`, from BOTH
@@ -234,8 +233,7 @@ const idsInOp = (op: Op): PositionId[] => {
   return ids;
 };
 
-// The `alloc.observe` half of `applyExternal`'s per-txn loop, split out (ADR 023 amendment,
-// refinement 1) so `observeIds` (below) can drive it without the `apply()` half beside it.
+// The `alloc.observe` half of `applyExternal`'s per-txn loop, split out so `observeIds` (below) can drive it without the `apply()` half beside it.
 // It needs no doc: every id is found in the transaction itself (an island change's payload by
 // the structural scan, not by resolving the target island's type in some doc).
 //
@@ -293,7 +291,7 @@ export const createTxnLoop = (
   // task's) and one from `recomputeIndex` behind a Reading memo that had never seen the store the
   // previous commit produced.
   //
-  // `null` means the chain is BROKEN: `setDoc` (ADR 023) replaces the doc with one the Store
+  // `null` means the chain is BROKEN: `setDoc` replaces the doc with one the Store
   // derived, and no sequence of txns this loop applied describes that jump. Offering a chain
   // across it would manufacture a `hint-rejected` -- whose triage note says "chase the seam" --
   // for a doc that is honestly just unknown to the memo. `observeIds` records nothing either: it
@@ -334,8 +332,8 @@ export const createTxnLoop = (
   // the model, so the author's text is gone at save time while still on screen. Reproduced on the
   // main editor as well as the composer, which is why the repair lives here and not in a surface.
   //
-  // Raw DOM text the model never sees is a SECOND SOURCE OF DOCUMENT TRUTH -- exactly what ADR
-  // 023 ("the editor derives from the Store") exists to forbid.
+  // Raw DOM text the model never sees is a SECOND SOURCE OF DOCUMENT TRUTH -- exactly what the rule
+  // "the editor derives from the Store" exists to forbid.
   //
   // THE INVARIANT IS VIEW-SIDE, deliberately. "a doc never has zero blocks" would be wrong
   // under collaboration: a peer can legitimately tombstone the last block in an append-only
@@ -394,7 +392,7 @@ export const createTxnLoop = (
     // here, this allocator's high-water stays wherever it was, so a LATER native edit
     // (typing, toggleMark, ...) could mint an id that collides with -- or ranks BELOW --
     // an id the caller already committed under the same agent, silently losing pidCompare
-    // dominance (ADR 012 §(c)), exactly the failure `applyExternal` already guards against
+    // dominance, exactly the failure `applyExternal` already guards against
     // for a peer's transaction (see `applyExternal` below and its own doc comment). Fixed
     // the SAME way, and for every origin (not just "dispatch"): observe every op id THIS
     // commit just integrated. For "edit"/"undo"/"redo", the ids already came from THIS allocator's own
@@ -441,7 +439,7 @@ export const createTxnLoop = (
     return true;
   };
 
-  // Re-entrancy guard (ADR 017 amendment 1): every mutating entry point a listener could
+  // Re-entrancy guard: every mutating entry point a listener could
   // reach (dispatch/undo/redo) routes through `runExclusive`. While one such call is in
   // flight (including the synchronous `drainCommits()` the caller's own render triggers),
   // `committing` is true; a listener that synchronously calls back in (a bot
@@ -476,7 +474,7 @@ export const createTxnLoop = (
     }
   };
 
-  // Transactions IN (ADR 017 Task 4): integrate a peer's transaction(s) -- see the
+  // Transactions IN (Task 4): integrate a peer's transaction(s) -- see the
   // `TxnLoop.applyExternal` doc comment above for the full contract. Deliberately does NOT
   // go through `commit` (no History.commit, no pendingCommits push -- this is exactly what
   // "bypasses History, never fires onCommit" means) -- it drives the doc mutation and
@@ -507,7 +505,7 @@ export const createTxnLoop = (
       // different agent's id.
       observeOpIds(alloc, t);
     }
-    // CONTAINMENT (ADR 021, row 29). These two hooks are PRESENTATION: they repaint and they move
+    // CONTAINMENT. These two hooks are PRESENTATION: they repaint and they move
     // a caret. A throw in either used to propagate out of applyExternal and skip the caller's
     // notify(), so a cosmetic failure silently killed a correctness one -- the surface simply
     // stopped repainting when a peer's write landed, with nothing a user could see.
@@ -532,20 +530,20 @@ export const createTxnLoop = (
     return true;
   };
 
-  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // Replace the doc with one the Store already derived. Deliberately NOT `commit`
   // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
   // ordering decision already happened upstream, which is the entire point).
   // The chain BREAKS here: no txn this loop applied describes the jump from the old doc to the
   // Store's, so there is nothing honest to offer for it. See the `hints` comment.
   const setDoc = (next: Doc): void => { doc = next; hints = null; repairBlockless(); };
 
-  // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
+  // See the TxnLoop.observeIds doc comment above for the
   // full contract.
   //
   // HISTORY: this used to resolve each `op:"island"` change's target island TYPE in a doc (the
   // caller's `resolveAgainst`, or a throwaway progressive fold of the batch onto this loop's
   // doc) so the type's `idsInChange` facet could enumerate the payload's ids. That made the
-  // answer depend on the doc being current -- a deferred render (ADR 023's boundary rule) or a
+  // answer depend on the doc being current -- a deferred render (the boundary rule) or a
   // non-causal arrival order (`refresh()` in main.ts hands the butler's filename-ordered
   // listing straight through) left the island unresolvable and its change's ids PERMANENTLY
   // unobserved, since this editor's allocator never re-walks anything. `idsInOp` now scans the

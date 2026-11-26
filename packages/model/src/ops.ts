@@ -133,7 +133,7 @@ export const livenessKeys = (
 // can call it. Because tombstones stay in the atom list, an insert's `after`
 // id is ALWAYS found (it's never truly removed), so placement below is an
 // exact-id match — no collapse-point / survivor-counting machinery needed.
-// Liveness is a convergent LWW register (ADR: Task 6). Each atom carries
+// Liveness is a convergent LWW register. Each atom carries
 // `(deleted, livenessId)`. A delete or revive of an atom wins — flipping its
 // `deleted` and stamping its `livenessId` = `opLivenessId` — ONLY when the op's stamp
 // STRICTLY outranks the atom's current `livenessId` by `stampCompare` (clock first,

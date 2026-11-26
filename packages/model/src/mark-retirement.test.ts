@@ -7,7 +7,7 @@ import { createAllocator, serializePositionId } from "./ids.js";
 import { apply, invert, tx } from "./transaction.js";
 import { markAuthorOf } from "./attribution.js";
 
-// ADR 019 — retirement by name. A `remove` that names the op id it retires wins regardless of
+// Retirement by name. A `remove` that names the op id it retires wins regardless of
 // the agent-name ordering pidCompare imposes. These pins are written against the live record's
 // real inversion: `import/html` minted every legacy gloss, and any `cc/...` migration agent
 // sorts BELOW it ('c' < 'i'), so a fixture where the retirer outranked the author would pass
@@ -93,7 +93,7 @@ test("retiredSet / isLiveClaim expose the rule directly", () => {
   expect(isLiveClaim(keyRemove, retired), "a key-form remove still competes").toBe(true);
 });
 
-// ---- ADR 019 §5: undo ------------------------------------------------------------------
+// ---- undo ------------------------------------------------------------------
 //
 // "Undoing a `remove` appends a fresh re-`add` (new id, same content) — a second life, not a
 // resurrection." Nothing in mark-invert.ts was changed for this: invert() works by BASE-DIFF
@@ -130,11 +130,11 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
 
 // ---- the fifth reader ---------------------------------------------------------------------
 //
-// Found by the ADR's own "did any reader get missed?" sweep, not by a failing test.
+// Found by a "did any reader get missed?" sweep, not by a failing test.
 // `markAuthorOf` (attribution.ts) documents itself as "The IDENTICAL LWW fold as attributesAt"
 // — and identical it was, including in not knowing about retirement. It answers "who bolded
 // this?", so a retired mark's author would keep being credited for a claim that is no longer
-// live. ADR 019's compatibility clause names four readers; this is the fifth.
+// live. This is the fifth reader to honour retirement.
 
 test("markAuthorOf does not credit the author of a retired mark", () => {
   const withMark = { ...base, markOps: [original] };

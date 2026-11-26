@@ -1,5 +1,4 @@
-// SCALING GATE for `segment`'s per-offset attribute lookup (ADR 022's enforcement rule:
-// pin a CALL COUNT, never wall time, so a regression cannot hide behind a fast machine).
+// SCALING GATE for `segment`'s per-offset attribute lookup (pin a CALL COUNT, never wall time, so a regression cannot hide behind a fast machine).
 //
 // `segment` emits one SegItem per character, and for each one it needs that offset's folded
 // mark attributes. Asking `attributesAt(doc, offset)` per character re-resolves EVERY mark

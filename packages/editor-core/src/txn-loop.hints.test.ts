@@ -160,8 +160,8 @@ test("a peer batch through applyExternal hands EVERY transaction to the next rea
   expect(reasons, "a peer batch's transactions never reached the next read").toEqual([]);
 });
 
-// GUARDS `setDoc`'s `hints = null` -- THE CONTRACT DEFECT, not merely a coverage gap. ADR 023's
-// `setDoc` replaces the doc with one the Store derived; no sequence of txns THIS loop applied
+// GUARDS `setDoc`'s `hints = null` -- THE CONTRACT DEFECT, not merely a coverage gap. `setDoc`
+// replaces the doc with one the Store derived; no sequence of txns THIS loop applied
 // describes that jump, so the chain must be dropped. Deleting the line makes this test report
 // `hint-rejected` instead of `foreign-lineage` -- and `hint-rejected`'s triage note says to chase
 // a seam bug, which is exactly the wrong place to send a reader when the honest answer is "nobody
@@ -172,7 +172,7 @@ test("a peer batch through applyExternal hands EVERY transaction to the next rea
 // link already names would verify") and it does not hold: `sameDoc` requires a reference-identical
 // `.store`, so any chain that verifies against the installed doc is a chain that genuinely IS
 // correct for it. There is no corruption behind this line. There is a triager sent to the wrong
-// place, every time an ADR 023 surface reads after a `setDoc`, which is often enough to be worth a
+// place, every time a surface reads after a `setDoc`, which is often enough to be worth a
 // line of code.
 test("a setDoc DROPS the chain rather than offering one for a doc this loop never produced", () => {
   const loop = createTxnLoop(base(), { agent: "u" });
@@ -180,7 +180,7 @@ test("a setDoc DROPS the chain rather than offering one for a doc this loop neve
   readingOf(d0).blockSpanAt(1); // prime, uncollected
   loop.commit(tx({ origin: "test", agent: "u" }, spliceAt(d0, 1, 0, [text(pid("u", 1), "Z")])), "edit");
 
-  // A doc from somewhere else entirely -- what ADR 023's Store hands in.
+  // A doc from somewhere else entirely -- what the Store hands in.
   const elsewhere = doc(marker(pid("store", 0), "paragraph"), text(pid("store", 1), "derived"));
 
   const reasons = collect(() => {

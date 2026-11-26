@@ -61,7 +61,7 @@ test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a co
   expect(resolvedOf(after)).toBe(true);
 
   const inv = invert(t, before);
-  expect(inv.barrier).toBe(false); // neither register family is a barrier any more (ADR 016)
+  expect(inv.barrier).toBe(false); // neither register family is a barrier any more
   if (inv.barrier) throw new Error("unreachable");
 
   // ONE inverse tx, carrying BOTH halves — not two separate corrections.
@@ -107,7 +107,7 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
 // now exercised TOGETHER in one batch.
 test("composite group-undo (pin 8): each half restores to its OWN prior (non-default) value, not a naive flip", () => {
   const seedBase: Doc = doc(tableIsland(TABLE, [ROW], []), commentThreadIsland(THREAD, doc()));
-  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first, ADR 012), so every
+  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first), so every
   // subsequent "a"-authored register write below is GUARANTEED to dominate the seed's,
   // regardless of counter — this test is about base-diff restoring the correct PRIOR
   // value, not about the separate (already-characterized) cross-agent agent-sort race.

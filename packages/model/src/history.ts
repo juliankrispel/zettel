@@ -6,7 +6,7 @@ import { rebase } from "./rebase.js";
 export type EntryKind = "edit" | "undo" | "redo";
 export interface HistoryEntry {
   readonly tx: Transaction;
-  readonly base: Doc;            // snapshot tx was applied to — near-free via structural sharing (ADR 009)
+  readonly base: Doc;            // snapshot tx was applied to — near-free via structural sharing
   readonly undoGroup?: string | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
   readonly kind: EntryKind;
   readonly invertible: boolean;  // false ⇒ barrier entry (island/path op present)

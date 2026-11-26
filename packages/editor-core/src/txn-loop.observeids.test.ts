@@ -7,13 +7,13 @@ import { createTxnLoop } from "./txn-loop.js";
 // carries (`idsInChange`) whenever its target island does not yet exist in that doc. That is
 // exactly the shape of `main.ts`'s `refresh()`: it calls `editor.observeIds(arriving)` ONCE
 // with the WHOLE batch of transactions a reconnect just pulled in, arrival always running
-// BEFORE render (ADR 023 amendment) -- so a LATER transaction in that same batch, changing an
+// BEFORE render -- so a LATER transaction in that same batch, changing an
 // island an EARLIER transaction in the SAME batch just created, used to resolve against a doc
 // that (from this walk's point of view) does not have the island yet. `islandTypeAt` then
 // can't find a facet, `idsInChange` never runs, and the change's own freshly-minted id is
 // never observed -- PERMANENTLY: unlike the Store's own allocator (which self-heals on its
 // next full replay), this editor's `seatAllocator` never re-walks a transaction after the
-// fact (`setDoc`, ADR 023, is a bare doc-replace, not an id-observing integration).
+// fact (`setDoc` is a bare doc-replace, not an id-observing integration).
 //
 // A distinct island type registered nowhere else in the repo: the island registry is
 // module-global, so reusing another suite's name would make this test's result depend on file

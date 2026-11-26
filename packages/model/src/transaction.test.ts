@@ -97,7 +97,7 @@ test("compose equals sequential application", () => {
   expect(materialize(apply(d, compose(t1, t2)))).toBe(materialize(apply(d1, t2)));
 });
 
-// FLIPPED (island-op-undo-barrier, ADR 016): this test used to pin "island ops are always a
+// FLIPPED (island-op-undo-barrier): this test used to pin "island ops are always a
 // barrier" — true when written, but that was a consequence of the barrier being
 // UNCONDITIONAL, not an intentional guarantee. Now that a registered island type's facet can
 // supply `invertChange`, an `addRow` against a "table" island (registered by
@@ -128,7 +128,7 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
   }
 });
 
-// FLIPPED (island-op-undo-barrier, ADR 016): a MIXED transaction is a whole-txn barrier only
+// FLIPPED (island-op-undo-barrier): a MIXED transaction is a whole-txn barrier only
 // if SOME op in it can't be inverted (per-op `opInvertible`/facet check) — a splice and an
 // invertible island (table) op together both succeed, so the whole transaction inverts.
 test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {

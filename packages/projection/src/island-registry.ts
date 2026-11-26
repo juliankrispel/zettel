@@ -2,7 +2,7 @@ import type { Doc, IslandRun } from "@zettel/model";
 import type { IslandNode, ProjTree } from "./tree.js";
 import type { Repair } from "./repairs.js";
 
-// Frozen — see ADR 004.
+// Stable contract: island packages depend on this shape.
 //
 // The PROJECTION facet of an island type: how a live island run is turned into its
 // projected IslandNode (e.g. table's `grid`), which of its slots are LIVE (feed the

@@ -5,14 +5,14 @@ import { pidCompare } from "./ids.js";
 import { sumTree } from "./sumtree.js";
 import { canonicalJson } from "./canonical-json.js";
 
-// Recursive canonical Doc persistence format (ADR 015): a Doc (incl. every island slot,
+// Recursive canonical Doc persistence format: a Doc (incl. every island slot,
 // recursively) serializes to ONE canonical JSON string via canonicalJson (sorted keys,
 // deterministic — a lossy or ambiguous record is impossible by construction) and
 // deserializes back to a real Doc (a fresh sumTree-backed store per level). Strict on the
 // envelope (version, run-kind vocabulary, per-kind identity fields) but faithful on
 // everything else: unknown island types and emergent tree malformation (orphaned parents,
 // invalid nesting, tombstones) round-trip verbatim — this is a storage format, not a
-// correction pass. Corrections belong to projection (see docs/decisions, M2 repair work).
+// correction pass. Corrections belong to projection.
 
 // Emission is version-by-content (spec §6), not a fixed constant: v1 when a doc's `unplaced`
 // map is empty (byte-identical to every pre-Task-8 record — no digest anywhere moves), v2 with

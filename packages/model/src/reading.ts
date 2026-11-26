@@ -4,7 +4,7 @@ import { scopedReading } from "./scoped-reading.js";
 //
 // `Reading` structurally lacks runs(), chunks() and markOps, and there is no path from a Reading
 // back to the Doc it was made from. Within a layer holding one, an O(record) read is not a rule
-// that might be broken -- it is a method that does not exist. That is ADR 022's "not an option
+// that might be broken -- it is a method that does not exist. That is "not an option
 // the type system offers", delivered by the compiler rather than by a lint rule.
 //
 // ── THE NARROWING MUST SURVIVE THE RETURN VALUES ──────────────────────────────────────────────
@@ -385,7 +385,7 @@ let everComputed = false;
 //                        chain for. It is still REACHED in three honest situations -- a probe
 //                        document, an out-of-order arrival whose replay rewound (the chain is
 //                        dropped, deliberately, rather than offered and rejected), and `setDoc`'s
-//                        wholesale doc replacement (ADR 023) -- deliberately the SAME name
+//                        wholesale doc replacement -- deliberately the SAME name
 //                        `threads.ts` reports for the multi-step store advance named in
 //                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
 //                        straggler or a two-entry integrate advancing the store more than one

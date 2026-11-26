@@ -79,7 +79,7 @@ test("link (non-expanding config) undo restores exact boundaries", () => {
   expect(treeStr(undone)).toBe(treeStr(before));
 });
 
-// ADR 012 (v1 asymmetric LWW semantic): undo emits a FRESH counter-op carrying the UNDOING
+// v1 asymmetric LWW semantic: undo emits a FRESH counter-op carrying the UNDOING
 // agent's id, not the original op's agent. At an overlap with a concurrent peer's mark, that
 // counter-op competes for LWW exactly like any other op — via `pidCompare` (agent-first, then
 // counter). So whether an undo "wins" the overlap depends entirely on how the undoing agent's

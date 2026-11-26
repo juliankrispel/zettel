@@ -105,7 +105,7 @@ test("regression: concurrent remove-row(middle) + add-row-after-it converge", ()
   expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
 });
 
-// Slice 5 regression (ADR 016 update): two agents removing DIFFERENT rows write DIFFERENT keys
+// Slice 5 regression: two agents removing DIFFERENT rows write DIFFERENT keys
 // into the rowLiveness register, so both entries survive regardless of delivery order (object
 // key order carries no meaning — canonicalJson sorts keys on serialize, and equality here is
 // structural) -- the axis-register analogue of the old "dead-set converges" regression.

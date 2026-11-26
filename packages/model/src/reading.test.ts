@@ -134,8 +134,8 @@ test("Reading exposes no unbounded door", () => {
   }
 });
 
-// THE DEEP DOOR. The shallow check above only proves `Reading` itself carries no `.store`. ADR
-// 007/022 require the stronger claim: no value a `Reading` method RETURNS carries one either --
+// THE DEEP DOOR. The shallow check above only proves `Reading` itself carries no `.store`. The
+// stronger claim is required: no value a `Reading` method RETURNS carries one either --
 // not nested, not on a prototype. A single leaked reference anywhere in a returned value's
 // reachable graph restores the O(record) path this interface exists to remove.
 //

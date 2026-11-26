@@ -19,13 +19,13 @@ export interface MarkOp {
   readonly start: Anchor;
   readonly end: Anchor;
   readonly value?: unknown;
-  // ADR 019 — retirement by name. Present ⇒ this remove RETIRES the op it names and does not
+  // Retirement by name. Present ⇒ this remove RETIRES the op it names and does not
   // compete in the (type, start, end) key. Absent ⇒ legacy key-form: an LWW competitor within
   // the key, semantics frozen exactly as they were. Both forms are readable forever.
   readonly target?: MarkOpId;
 }
 
-// The grow-only retired set (ADR 019 §2): membership is order-free, commutative and idempotent
+// The grow-only retired set: membership is order-free, commutative and idempotent
 // — convergent by construction, with no clock and no comparison. This is the text-tombstone
 // mechanism extended one clause: positions die by name (livenessId), and now claims do too.
 // Keyed by the SERIALIZED id because PositionId is a structural object and Set uses reference
@@ -59,7 +59,7 @@ export const retirerMap = (ops: readonly MarkOp[]): ReadonlyMap<string, MarkOp> 
 // The single rule every reader in the repo folds through — model, projection, record.ts and
 // comment layout alike. An op is a live claim iff it is not itself an id-form remove (those are
 // retirements, never claims) and no remove has named it. Keeping this in ONE place is what
-// makes ADR 019's "every reader updates together" requirement reviewable.
+// makes the "every reader updates together" requirement reviewable.
 export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean => {
   if (op.action === "remove" && op.target !== undefined) return false;
   return !retired.has(serializePositionId(op.id));
@@ -98,7 +98,7 @@ const resolvedClaims = (doc: Doc): readonly ResolvedClaim[] => {
   const retired = retiredSet(doc.markOps);
   const claims: ResolvedClaim[] = [];
   for (const op of doc.markOps) {
-    if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
+    if (!isLiveClaim(op, retired)) continue; // retired by name, or a retirement itself
     claims.push({ op, start: resolveAnchor(doc, op.start), end: resolveAnchor(doc, op.end) });
   }
   resolvedMarksMemo.set(doc.store, { markOps: doc.markOps, claims });
@@ -166,7 +166,7 @@ export const removeMark = (
   return path && path.length ? { ...base, path } : base;
 };
 
-// ADR 019: retire a specific prior op BY NAME. Reuses the target's exact anchors and type — a
+// Retire a specific prior op BY NAME. Reuses the target's exact anchors and type — a
 // retirement that re-derived its own anchors from offsets could drift off the very op it means
 // to retire, which is the hazard removeMark's configFor() biases already invite (see
 // buildRetractThread, which hand-copied the add's anchors for exactly this reason). Takes no

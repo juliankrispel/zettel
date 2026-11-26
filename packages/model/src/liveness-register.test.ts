@@ -68,7 +68,7 @@ test("revive-newer-than-delete → live (both application orders converge)", () 
 
 // Cross-agent edge — documents the v1 LWW-not-causal asymmetry. pidCompare is
 // agent-first, so a causally-later delete may WIN or LOSE purely by agent id. The
-// Task 10 ADR records the counter-first-Lamport escalation that would restore causal
+// counter-first-Lamport escalation would restore causal
 // ordering; v1 deliberately keeps the simpler agent-first tiebreak.
 test("cross-agent: causally-later delete WINS when its agent outranks (z:50 > a:100)", () => {
   // agent "a" revives p (a:100); agent "z" deletes p CAUSALLY LATER (z:50).

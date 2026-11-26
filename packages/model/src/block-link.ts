@@ -5,10 +5,10 @@ import type { PositionId } from "./ids.js";
 //   { exact: true }  -> the block still exists; `position` is its live offset.
 //   { exact: false } -> the block WAS here and died (merge/delete); `position`
 //                       is the collapse point (former offset -> inside the
-//                       merged/neighbor block). Tombstone-preserved (ADR 006/013).
+//                       merged/neighbor block). Tombstone-preserved.
 //   null             -> the id was NEVER in this doc (foreign/unknown handle).
 // The null vs {exact:false} distinction is deliberate: dead-link UX must tell
-// "gone" from "not mine". Block-level sibling of resolveAnchor (ADR 013).
+// "gone" from "not mine". Block-level sibling of resolveAnchor.
 export const resolveBlock = (doc: Doc, handle: PositionId): { position: number; exact: boolean } | null => {
   const at = offsetOf(doc, handle);
   if (at === null) return null;

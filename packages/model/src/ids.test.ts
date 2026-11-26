@@ -12,7 +12,7 @@ const countingEncoders = (body: () => void): number => {
   return built;
 };
 
-// KEYPRESS ADR gate. blockMarks resolves marks per LIVE OFFSET, so a single
+// KEYPRESS gate. blockMarks resolves marks per LIVE OFFSET, so a single
 // classify() on the roadmap record serializes ~20k position ids across a
 // handful of agents. Encoding the agent once per call made toBase64Url 53% of
 // a 1.9s keydown. The agent->token map is pure and its key space is the record's

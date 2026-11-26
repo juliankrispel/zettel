@@ -56,9 +56,9 @@ export const markOpAt = (doc: Doc, offset: number, markType: string): MarkOp | u
 // wrote). The IDENTICAL LWW fold as attributesAt (half-open [s,e), winner by
 // stampCompare(op.id) — the clock, then agent, then counter), returning the surviving op's
 // author iff it's an active `add`.
-// "Identical" includes ADR 019's retirement clause: a retired claim has no
+// "Identical" includes the retirement clause: a retired claim has no
 // author to credit, and a retirement is not itself a claim. This is the FIFTH
-// reader — ADR 019's compatibility section names four, and missing this one
+// reader to honour it, and missing this one
 // would have kept crediting an author for a claim that is no longer live.
 export const markAuthorOf = (doc: Doc, offset: number, markType: string): AgentId | undefined => {
   const winner = markOpAt(doc, offset, markType);
@@ -67,7 +67,7 @@ export const markAuthorOf = (doc: Doc, offset: number, markType: string): AgentI
 
 /**
  * Every LIVE claim of `markType` whose resolved span covers ANY offset in `offsets`. Where
- * `markOpAt` picks the single stampCompare-max winner at one offset, a caller doing ADR 019's
+ * `markOpAt` picks the single stampCompare-max winner at one offset, a caller doing
  * retire-then-add needs every CURRENT incumbent instead, so nothing is left live to win once
  * today's winner is retired. (Single-offset callers pass a one-element `offsets`.)
  *
@@ -109,7 +109,7 @@ export const addedSince = (doc: Doc, agent: AgentId, watermark: number): readonl
   return out;
 };
 
-// Who tombstoned `id`, off the liveness register (ADR 006): the run owning `id`,
+// Who tombstoned `id`, off the liveness register: the run owning `id`,
 // if deleted, reports its livenessId.agent (the op that flipped its liveness).
 // undefined for a live position, a never-deleted atom (no livenessId), or a
 // foreign id.

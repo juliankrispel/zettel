@@ -6,7 +6,7 @@ export type ChunkId = string;
 export interface Chunk { readonly id: ChunkId; readonly version: number; readonly runs: readonly Run[]; readonly liveLength: number }
 
 // The physical backend behind a run sequence. IMMUTABLE: applySplice returns a NEW store that
-// structurally shares with the old (rider 2). Live-space vs full-space per ADR 006.
+// structurally shares with the old (rider 2). Live-space vs full-space.
 export interface RunStore {
   liveLength(): number;                            // LIVE positions
   fullLength(): number;                            // incl. tombstones
@@ -35,7 +35,7 @@ export interface RunStore {
   readonly lineage: symbol;
   readonly prevLineage: symbol | undefined;
   changedChunks(): readonly ChunkId[];             // chunk ids whose runs changed vs the IMMEDIATE predecessor store ([] on base / no-op)
-  // Liveness is a convergent LWW register (ADR: Task 6). `deleteIds`/`reviveIds` write
+  // Liveness is a convergent LWW register. `deleteIds`/`reviveIds` write
   // it (dead / live respectively); `livenessId` is the op's LWW identity, REQUIRED
   // whenever either id-list is non-empty (absent only for a pure insert). `livenessId` is a
   // stamp (it carries the transaction's clock), and a write wins a position only when it

@@ -23,7 +23,7 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
   // well-formed unique ids, but the oracle's behavior is defined regardless) the FIRST op
   // encountered in doc.markOps order wins. Folding in this same order reproduces that exactly;
   // folding in a re-sorted order (e.g. by start offset) can pick a different winner on ties.
-  // ADR 019: retirement is resolved ONCE, here — an op that is not a live claim (retired by
+  // Retirement is resolved ONCE, here — an op that is not a live claim (retired by
   // name, or a retirement itself) never enters the index at all. Both `attrsAt` and `overlap`
   // inherit that exclusion, which is what lets `foldAttrsAt` stay retirement-unaware and keeps
   // this index's fold provably identical to attributesAt's.
@@ -66,7 +66,7 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 //
 //   Document order of ids already in the doc is STABLE under a splice — an
 //   insert only ADDS ids, it never reorders two ids that already existed
-//   relative to each other (ADR 006/007). So a sorted-by-document-order array of
+//   relative to each other. So a sorted-by-document-order array of
 //   marks needs no re-sort, ever, on any splice: the only marks this structure
 //   ever inserts are newly APPENDED markOps (doc.markOps is append-only —
 //   add/removeMark, turnInto, indent), each via one binary search.
@@ -77,7 +77,7 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 //   - byStart's PREFIX up to the first start-key > hi bounds "start could be < hi".
 //   - byEnd's SUFFIX from the first end-key >= lo bounds "end could be > lo".
 // The true overlap set is the intersection of those two candidate sets. This
-// index is an AUGMENTED INTERVAL TREE (Task 2 / ADR 011): a `max`-of-`endRank`
+// index is an AUGMENTED INTERVAL TREE (Task 2): a `max`-of-`endRank`
 // segment tree over `byStart` order (each mark's `endRank` = its index in
 // `byEnd`, i.e. its full-space end position). `overlap` upper-bounds `hiRank` on
 // `byStart` and lower-bounds `loEndRank` on `byEnd` (two O(log marks) `offsetOf`
@@ -90,12 +90,12 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 // still linear in a doc of many small non-overlapping marks straddling one bound.
 //
 // The ranks are SPLICE-STABLE: `endRank`/the segment tree are a pure function of
-// document order, which a splice never perturbs (ADR 006/007), so a splice pass
+// document order, which a splice never perturbs, so a splice pass
 // (empty `newOps`) leaves the tree valid and untouched. Only a mark-ADD dirties
 // it, triggering one O(marks) `rebuild()` — offset-free, integer ranks only — on
 // the next `overlap`. Mark-adds are the rare keystroke class; the frequent splices
 // pay nothing. (Route-B escalation to a balanced BST with O(log) insertion is left
-// on the table in ADR 011 should the static rebuild's GC on mark-add ever miss.)
+// on the table should the static rebuild's GC on mark-add ever miss.)
 //
 // [Finding 5] Comparing two ids' document order is `store.offsetOf` — O(log n)
 // via the store's ID index (O(1) index lookup + O(leaf) scan on sumTree), NOT a
@@ -121,7 +121,7 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 const orderKey = (doc: Doc, ref: AnchorRef): number => {
   if (ref === "doc-start") return -1; // before every real id, forever (doc-start never moves)
   if (ref === "doc-end") return Number.POSITIVE_INFINITY; // see header comment: safe because hi never exceeds positionCount
-  const at = doc.store.offsetOf(ref); // LIVE offset for a live id, collapse-point for a dead one (ADR 006) — either way, document-order-preserving
+  const at = doc.store.offsetOf(ref); // LIVE offset for a live id, collapse-point for a dead one — either way, document-order-preserving
   return at ?? Number.POSITIVE_INFINITY; // foreign ref (defensive, unreachable for an in-doc anchor) -> sorts last, matching resolveAnchor's own fallback
 };
 
@@ -213,13 +213,13 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   const byEnd: MarkEntry[] = [];
   let seq = 0;
   let currentDoc = doc;
-  // ADR 019: the grow-only retired set. Consulted at QUERY time rather than filtered at insert
+  // The grow-only retired set. Consulted at QUERY time rather than filtered at insert
   // time, because a retirement may arrive on EITHER side of the op it names — an out-of-order
   // delivery must converge to the same reading, which is the whole point of a set with no clock
   // and no comparison in it.
   const retired = new Set<string>();
 
-  // ---- rank-keyed augmented interval tree (ADR 011) --------------------------
+  // ---- rank-keyed augmented interval tree --------------------------
   // Projector-local, mutable, NOT retained per version. The mark index (and its
   // interval tree) is projector closure state, rebuilt via `addOps`, never part
   // of a retained `Doc` version. So the immutability property's id-space reads do
@@ -235,7 +235,7 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   // byStart order. O(marks), offset-free (integer ranks only; NO resolveAnchor).
   // Called lazily from overlap() when `dirty` (i.e. after a mark-add). Splices never
   // dirty it: document order — hence every byEnd index / rank — is stable under a
-  // splice (ADR 006/007), so the tree stays valid until a mark is actually added.
+  // splice, so the tree stays valid until a mark is actually added.
   const rebuild = (): void => {
     for (let r = 0; r < byEnd.length; r++) byEnd[r]!.endRank = r; // end-rank = byEnd index
     const n = byStart.length;
@@ -304,7 +304,7 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     if (hiRank > 0) reportGE(1, 0, segSize, hiRank, loEndRank, hits);
     const out: (ResolvedMark & { readonly seq: number })[] = [];
     for (const entry of hits) {
-      if (retired.has(serializePositionId(entry.op.id))) continue; // ADR 019: retired by name
+      if (retired.has(serializePositionId(entry.op.id))) continue; // retired by name
       const s = resolveAnchor(currentDoc, entry.op.start);
       const e = resolveAnchor(currentDoc, entry.op.end);
       if (s < hi && e > lo) out.push({ op: entry.op, s, e, seq: entry.seq }); // exact filter — contract stays EXACT
