@@ -47,19 +47,20 @@ export interface IslandModelFacet {
   // PositionIds either one carries without asking the type that owns the shape. These
   // two hooks are that ask: `idsInChange` enumerates every id an `applyChange` payload
   // carries (e.g. table's `TableChange.id`/`livenessId`/`anchorRow`/`anchorCol`/
-  // `rows`/`cols`); `idsInProps` enumerates every id a FULL `props` object carries (used
-  // when an island run is INSERTED wholesale, e.g. a splice bringing in an
+  // `rows`/`cols`); `idsInProps` enumerates every id a FULL `props` object carries (once
+  // used when an island run is INSERTED wholesale, e.g. a splice bringing in an
   // already-populated table — its `props.rowIds`/`colIds` etc. need the same
-  // clock-advance a freshly-minted id would). Both are LIBERAL, not "minted-ids-only":
+  // clock-advance a freshly-minted id would; that now goes through `propsIds`, below). Both are LIBERAL, not "minted-ids-only":
   // report every id you know about, including a plain reference to something that
   // already existed — `Allocator.observe` no-ops unless it actually needs to advance, so
   // over-reporting is harmless and under-reporting is the bug this hook exists to close.
   // Both are optional and default to "no ids" — an island type that doesn't implement
   // them just contributes nothing extra to the scan (today's pre-hook behavior).
-  // These ids feed the ID ALLOCATOR only (the engines' `Allocator.observe` and the Store's
-  // counter floor). They play no part in the CLOCK: `highClock` scans props structurally for
-  // any `clock` field and never calls a facet, so a type need not implement `idsInProps` for
-  // its stamps to count.
+  // `idsInChange` ids feed the engines' `Allocator.observe`. `idsInProps` has NO caller in the
+  // engines any more: a facet that throws on malformed peer props threw out of `createStore` and
+  // out of `applyExternal`, so both engines find props ids STRUCTURALLY with `propsIds`
+  // (high-clock.ts), as `highClock` finds clocks. A type need not implement `idsInProps` for
+  // its props ids or its stamps to count; it stays as a description of the type's own shape.
   readonly idsInChange?: (change: unknown) => readonly PositionId[];
   // Strictly the ids minted by this change. Wire envelopes use this narrower set to name
   // the new counter range without pulling existing referenced ids into that range.

@@ -36,8 +36,8 @@ import {
   undo as historyUndo,
   redo as historyRedo,
   topUnitToUndo,
-  getIslandModel,
   highClock,
+  propsIds,
   recordHint,
   type AgentId,
   type Allocator,
@@ -213,14 +213,18 @@ const counting = (agent: AgentId, start: number): Counting => {
 };
 
 // The highest counter `agent` has used ANYWHERE in `base` (top-level runs, markOps, recursively
-// every island slot, and island PROPS ids via each type's registered `idsInProps` facet), or -1 if
+// every island slot, and every id found in island PROPS by `propsIds`' structural scan), or -1 if
 // none. Used ONLY to floor the id clock at construction from the immutable base: every counter the
 // agent spends AFTER base flows through a range token instead (local commits by `from + used`, peer
 // batches by `ExternalEntry.consumed`), which is complete where this walk is not (it cannot see a
 // livenessId or a claim id that a *txn* minted). The base scan is sound because base is the shared
 // starting doc, not a txn set, and -- by the fresh-counter-space model -- holds none of THIS agent's
 // ids at all; a walk of it therefore floors correctly and is never the reload-storm surface. (Still
-// a doc walk, hence the `idsInProps` facet coverage and the single-@zettel/model-dep note.)
+// a doc walk, hence the props scan and the single-@zettel/model-dep note.) The props scan is
+// structural, never an island facet's `idsInProps`: a facet throws on malformed props, which made
+// `createStore` throw on such a base, and a facet answers only once its type is registered. A
+// swallowed facet failure is no fix either -- it would let this floor miss an id that exists.
+// `propsIds` over-reports (any `agent`+`counter` object), which a floor tolerates.
 const highestCounter = (doc: Doc, agent: AgentId): number => {
   let hi = -1;
   const bump = (c: number) => { if (c > hi) hi = c; };
@@ -229,8 +233,7 @@ const highestCounter = (doc: Doc, agent: AgentId): number => {
       if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
       else if (r.id.agent === agent) bump(r.id.counter);
       if (r.kind === "island") {
-        const facet = getIslandModel(r.islandType);
-        if (facet?.idsInProps) for (const id of facet.idsInProps(r.props)) { if (id.agent === agent) bump(id.counter); }
+        for (const id of propsIds(r.props)) { if (id.agent === agent) bump(id.counter); }
         for (const slot of Object.values(r.slots)) walk(slot);
       }
     }

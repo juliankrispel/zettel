@@ -1,5 +1,5 @@
 import type { Doc } from "./doc.js";
-import { clockOf, validClock } from "./ids.js";
+import { clockOf, validClock, type PositionId } from "./ids.js";
 import type { Op } from "./ops.js";
 import type { IslandRun, Run } from "./runs.js";
 
@@ -13,7 +13,9 @@ import type { IslandRun, Run } from "./runs.js";
 // numeric `clock` field — and never through an island facet. A facet-driven walk made the value
 // depend on which types happened to be registered when it first ran (and the memo then kept that
 // answer), and a facet that throws on malformed peer props would throw here, inside `apply`.
-// Over-reporting is safe: the value only has to be at least every clock present.
+// Over-reporting is safe: the value only has to be at least every clock present. The same walker
+// (`visitPropsObjects`) backs `propsIds` below, which finds the position ids props carry for the
+// engines' id allocators: one walker, two readings of what it visits.
 //
 // A deliberate whole-document walk, memoized per Doc value; `apply` carries the memo forward so
 // the walk is paid once, not once per transaction. A carried value also includes the clocks of
@@ -48,6 +50,28 @@ const propsHigh = (v: unknown): number => {
   let high = 0;
   visitPropsObjects(v, (obj) => { high = Math.max(high, validClock(obj["clock"])); });
   return high;
+};
+
+const isCounter = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+const isIdShaped = (v: unknown): v is PositionId =>
+  isPlainObject(v) && typeof v["agent"] === "string" && isCounter(v["counter"]);
+
+// Every position id found in island props, by the same structural walk: any plain object with a
+// string `agent` and a non-negative integer `counter` is read as an id, and any plain object with
+// an id-shaped `id` and a positive integer `length` (a run-shaped id range, as a comment
+// proposal's `removes`/`inserts` hold) also claims its last counter, `id.counter + length - 1`.
+// For the ID ALLOCATOR: the engines floor their next counter above these, so they never re-mint
+// an id an island carries. Never asks a facet, for the reasons `highClock` doesn't (registration
+// order; a facet that throws on malformed peer props). Over-reporting is safe: the allocator only
+// has to stay above every id present. Ids come back as `{ agent, counter }`, in no promised order.
+export const propsIds = (props: unknown): PositionId[] => {
+  const ids: PositionId[] = [];
+  visitPropsObjects(props, (obj) => {
+    if (isIdShaped(obj)) ids.push({ agent: obj.agent, counter: obj.counter });
+    const id = obj["id"], length = obj["length"];
+    if (isIdShaped(id) && isCounter(length) && length > 1) ids.push({ agent: id.agent, counter: id.counter + length - 1 });
+  });
+  return ids;
 };
 
 const walkIsland = (isl: IslandRun): number => {

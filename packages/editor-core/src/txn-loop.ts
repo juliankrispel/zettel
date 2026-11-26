@@ -34,6 +34,7 @@ import {
   getIslandModel,
   highClock,
   pid,
+  propsIds,
   recordHint,
   type Allocator,
   type Anchor,
@@ -179,12 +180,15 @@ export interface TxnLoop {
 // of the seam.
 //
 // An island CHANGE's payload (`IslandChange.change: unknown`) and an inserted island run's
-// `props`/`slots` are opaque to CORE -- core cannot enumerate the ids either one carries
-// without asking the type that owns the shape. Two closes that gap, both liberal (report
-// every id you know about, minted or referenced -- `alloc.observe` no-ops on a
-// non-advancing id, so over-reporting is harmless):
-//   - `idsInRun`, for a non-text (island) run, additionally asks that island TYPE's model
-//     facet for its `props`' ids (`idsInProps`, island-registry.ts) and recurses into every
+// `props`/`slots` are opaque to CORE. Two closes that gap, both liberal (report every id you
+// know about, minted or referenced -- `alloc.observe` no-ops on a non-advancing id, so
+// over-reporting is harmless):
+//   - `idsInRun`, for a non-text (island) run, additionally scans its `props` STRUCTURALLY for
+//     ids (`propsIds`, @zettel/model: any `agent`+`counter` object, plus an id range's last
+//     counter) -- never through the type's `idsInProps` facet, which throws on malformed peer
+//     props: that threw out of `applyExternal` AFTER `doc` had advanced, leaving the batch
+//     half-integrated, and a swallowed throw would let the allocator re-mint an id that
+//     exists. It also answers for an unregistered type. It then recurses into every
 //     slot Doc -- each slot's own runs (via `idsInRun` again, so a nested island inside a
 //     slot is covered too) and its `markOps` ids. This is what makes an INSERTED,
 //     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with live
@@ -199,8 +203,7 @@ const idsInRun = (r: Run): PositionId[] => {
   if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i));
   const ids: PositionId[] = [r.id];
   if (r.kind === "island") {
-    const facet = getIslandModel(r.islandType);
-    if (facet?.idsInProps) ids.push(...facet.idsInProps(r.props));
+    ids.push(...propsIds(r.props));
     for (const slotDoc of Object.values(r.slots)) {
       for (const slotRun of slotDoc.store.runs()) ids.push(...idsInRun(slotRun));
       for (const markOp of slotDoc.markOps) ids.push(markOp.id);
