@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark, island } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
 import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
@@ -556,27 +556,33 @@ test("a removed block is named on the element, so a surface can show it as gone"
 test("a list item with leftover question attributes renders as an ordinary list item", () => {
   // `kind`/`status`/`recommended`/`chosen` are ordinary marks in a record; core view-dom gives
   // them no meaning. Shape: list > item > nested list > two items.
+  // Markers on agent "s"; each text run on its own agent, so no text id collides with a marker.
+  const item = pid("s", 1), first = pid("s", 3), second = pid("s", 4);
   const plain = doc(
     marker(pid("s", 0), "list"),
-    marker(pid("s", 1), "list-item", {}, pid("s", 0)),
-    text(pid("s", 2), "Ship it now, or wait?"),
-    marker(pid("s", 3), "list", {}, pid("s", 1)),
-    marker(pid("s", 4), "list-item", {}, pid("s", 3)),
-    text(pid("s", 5), "Ship now"),
-    marker(pid("s", 6), "list-item", {}, pid("s", 3)),
-    text(pid("s", 7), "Wait a week"),
+    marker(item, "list-item", {}, pid("s", 0)),
+    text(pid("t", 0), "Ship it now, or wait?"),
+    marker(pid("s", 2), "list", {}, item),
+    marker(first, "list-item", {}, pid("s", 2)),
+    text(pid("u", 0), "Ship now"),
+    marker(second, "list-item", {}, pid("s", 2)),
+    text(pid("v", 0), "Wait a week"),
   );
   let marked = plain;
-  const marks: readonly (readonly [number, string, unknown])[] = [
-    [1, "kind", "question"],
-    [1, "status", "open"],
-    [4, "recommended", true],
-    [6, "chosen", true],
+  const marks: readonly (readonly [PositionId, string, unknown])[] = [
+    [item, "kind", "question"],
+    [item, "status", "open"],
+    [first, "recommended", true],
+    [second, "chosen", true],
   ];
-  marks.forEach(([counter, type, value], i) => {
-    // The marker at pid("s", counter) sits at offset `counter`: no position precedes it but these.
-    marked = applyOp(marked, addMark(marked, counter, counter + 1, type, pid("m", i), value));
+  marks.forEach(([id, type, value], i) => {
+    const off = offsetOf(marked, id)!;
+    marked = applyOp(marked, addMark(marked, off, off + 1, type, pid("m", i), value));
   });
+  // Fixture check: each marker really carries its marks.
+  expect(attributesAt(marked, offsetOf(marked, item)!)).toMatchObject({ kind: "question", status: "open" });
+  expect(attributesAt(marked, offsetOf(marked, first)!)).toMatchObject({ recommended: true });
+  expect(attributesAt(marked, offsetOf(marked, second)!)).toMatchObject({ chosen: true });
 
   const { root } = render(marked, project(marked));
   const li = root.querySelector<HTMLElement>('[data-z="s:1"]')!;
