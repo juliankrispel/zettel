@@ -34,12 +34,15 @@ export interface Anchor {
  * justification as prose (prose is a comment wearing a checksum); it carries a token the gate
  * RESOLVES on every run. Unresolvable => refused, never repaired.
  *
- * Anchored to the most FUNCTIONAL observables available (spec D4's ranking): the pin that asserts
- * the fallback FIRES, and the sink registration that counts it. Not a comment, not a
+ * Anchors name the most FUNCTIONAL observables available (spec D4's ranking): a pin that asserts
+ * the fallback FIRES, a sink registration that counts it. Not a comment, not a
  * symbol name -- those survive refactors that kill the functionality.
  *
  * RESIDUAL, stated: an anchor can outlive its meaning if the fallback is KEPT BUT BYPASSED. That
  * hole closes at the C-flip, the same place the denylist's does.
+ *
+ * The anchor list is currently EMPTY. A token with no anchors can never expire, so the gate
+ * refuses any row that cites it.
  */
 export const EXPIRY_ANCHORS: Record<ExpiryToken, readonly Anchor[]> = {
   "audit-row-1-fallback": [],

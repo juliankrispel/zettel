@@ -171,6 +171,13 @@ test("every by-design justification still resolves -- the referent's death is th
   const dead: string[] = [];
   for (const row of ALLOWLIST) {
     if (row.expiresWith === undefined) continue;
+    if (EXPIRY_ANCHORS[row.expiresWith].length === 0) {
+      dead.push(
+        `justification \`${row.expiresWith}\` has no anchors, so it can never expire -> reclassify ` +
+          `this row's ${row.count} call sites in ${row.file} :: ${row.callee} from by-design to migrate`,
+      );
+      continue;
+    }
     for (const anchor of EXPIRY_ANCHORS[row.expiresWith]) {
       const src = readFileSync(join(REPO, anchor.file), "utf8");
       if (!src.includes(anchor.needle)) {
