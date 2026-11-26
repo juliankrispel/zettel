@@ -238,17 +238,26 @@ change it.
 ### Views (in `@zettel/view-dom`)
 
 ```ts
-blockView("callout", { tag: "aside", class: (attrs) => `callout callout-${attrs.tone ?? "info"}` });
-markView("highlight", { tag: "mark" });
+blockView("callout", (block) => {
+  const el = document.createElement("aside");
+  el.className = `callout callout-${block.attrs.tone ?? "info"}`;
+  return el;
+});
+markView("highlight", () => document.createElement("mark"));
 markView("mention", (value) => { /* build and return an element */ });
 islandView("figure", figureViewFacet);      // today's IslandViewFacet
 inlineObjectView("mention", (props) => …);  // replaces the hard-coded mention chip
 ```
 
-- A block view may also supply `decorate(el, block)` for extras the tag cannot express (the task
-  checkbox, the details toggle, an ordered list's `start`). Elements it adds are marked as
-  view-owned controls so reconcile and input leave them alone; that is today's `CARD_PART_ATTR`
-  mechanism, renamed.
+- A view is a function, and that is the only form core accepts (Julian, 2026-11-26). There is no
+  `{ tag, class }` shorthand in core. The kit may export a helper that builds a view from a tag
+  name; it is an ordinary function on the public API.
+- A block view returns the block's element. Core owns what goes inside it (the block's text or
+  child blocks) and decides when to call the view again: when the block is first drawn and when
+  its type or attributes change. An unchanged block keeps its element.
+- A block view may add extra elements inside what it returns (the task checkbox, the details
+  toggle). It marks them with the attribute core exports for view-owned controls, so reconcile
+  and input leave them alone; that is today's `CARD_PART_ATTR` mechanism, renamed.
 - A block with no view renders as a `div` carrying `data-block-type`. A mark with no view renders
   its text unwrapped. Neither is an error.
 - Mark nesting order in the DOM is the order of the `views` list.
