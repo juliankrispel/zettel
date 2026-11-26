@@ -82,10 +82,12 @@ export interface Editor {
   setDoc(doc: Doc): void;
   // ADR 023 amendment, refinement 1: re-exposes MountHandle.observeIds -- advance the id
   // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
-  // `opts.resolveAgainst` (final whole-branch review, C1) names the doc an `op:"island"`
-  // change resolves its island's type against; any caller that defers rendering MUST pass the
-  // Store's own doc. See mount.ts's observeIds doc comment for the full contract.
-  observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
+  // `opts.resolveAgainst` is deprecated and ignored (see txn-loop.ts's `observeIds`): ids in a
+  // change are found structurally, so no caller needs to name a doc, deferring or not.
+  observeIds(txn: Transaction | readonly Transaction[], opts?: {
+    /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
+    readonly resolveAgainst?: Doc;
+  }): void;
   // ADR 023 amendment (clarified 2026-08-03): re-exposes MountHandle.isComposing -- the ONE
   // authority on "is a composition open right now", reaching mount's own composition gate.
   // No consumer of this editor may keep its own tracker of composition state; this is the

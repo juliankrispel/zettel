@@ -249,13 +249,13 @@ export interface MountHandle {
   // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
   // flush-safe boundary; clock correctness may not be deferred with it.
   //
-  // `opts.resolveAgainst` (final whole-branch review, C1): the doc an `op:"island"` change
-  // resolves its target island's TYPE against -- pass the materialization that ALREADY holds
-  // these transactions (the Store's doc). A caller that DEFERS rendering must pass it: this
-  // mount's own doc is stale by construction while a render is owed, and an island it does
-  // not contain cannot be resolved, so the change's nested ids would be missed -- permanently,
-  // since `setDoc` never re-walks. See txn-loop.ts's `observeIds` for the full argument.
-  observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
+  // `opts.resolveAgainst` is deprecated and ignored (see txn-loop.ts's `observeIds`): every id
+  // is found in the transactions themselves, structurally, so a caller that defers rendering
+  // needs to name no doc -- a stale mount doc no longer hides a change's ids.
+  observeIds(txn: Transaction | readonly Transaction[], opts?: {
+    /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
+    readonly resolveAgainst?: Doc;
+  }): void;
   // ADR 023 amendment (clarified 2026-08-03): the ONE authority on "is a composition open
   // right now" -- reads the SAME composition gate (composition.ts) `applyExternal` already
   // buffers behind, promoted from the TEST/DEBUG-ONLY `compositionState` below to a real,

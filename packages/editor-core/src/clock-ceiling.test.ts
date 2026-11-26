@@ -1,6 +1,8 @@
-// At the clock ceiling (`MAX_CLOCK`, the largest safe integer) the engines degrade to name order
-// rather than lock anyone out: a local write is stamped WITH the ceiling, ties on clock, and the
-// writer's name decides, as before the clock existed. Every peer still converges.
+// At the clock ceiling (`MAX_CLOCK`, the largest safe integer) the two engines differ. The txn-loop
+// degrades to name order: a local write is stamped WITH the ceiling, ties on clock, and the
+// writer's name decides, as before the clock existed, and every peer still converges. The replay
+// Store REFUSES every local write: its log order would tie on seq and let the name replay a local
+// write before the peer write it was built on (see the Store tests below).
 import { describe, expect, test } from "vitest";
 import {
   apply, doc, isDeleted, island, marker, MAX_CLOCK, pid, revive, serialize, spliceAt, text, tx,

@@ -164,7 +164,10 @@ export interface TxnLoop {
   // change resolved its target island's type against, so the type's `idsInChange` facet could
   // enumerate the change's ids. Ids in a change are now found structurally (`propsIds`), with no
   // facet and no doc, so the option is accepted and ignored; omitting it is equally correct.
-  observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
+  observeIds(txn: Transaction | readonly Transaction[], opts?: {
+    /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
+    readonly resolveAgainst?: Doc;
+  }): void;
 }
 
 // Pin 1 support (ADR 017, clock-advance): every PositionId an `Op` directly carries -- a
@@ -293,8 +296,8 @@ export const createTxnLoop = (
   // `null` means the chain is BROKEN: `setDoc` (ADR 023) replaces the doc with one the Store
   // derived, and no sequence of txns this loop applied describes that jump. Offering a chain
   // across it would manufacture a `hint-rejected` -- whose triage note says "chase the seam" --
-  // for a doc that is honestly just unknown to the memo. `observeIds`' probe fold is NOT recorded
-  // either: it walks a THROWAWAY doc that is never rendered and never assigned back.
+  // for a doc that is honestly just unknown to the memo. `observeIds` records nothing either: it
+  // applies nothing, it only observes ids.
   const HINT_CHAIN_LIMIT = 64;
   let hints: HintLink[] | null = [];
   const recordApplied = (before: Doc, txn: Transaction, after: Doc): void => {
