@@ -31,3 +31,4 @@ export * from "./serialize.js";
 export * from "./whole-record.js";
 export * from "./scoped-reading.js";
 export * from "./block-reading.js";
+export * from "./schema.js";
