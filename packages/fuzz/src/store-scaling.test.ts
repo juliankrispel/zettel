@@ -1,4 +1,4 @@
-// Tier-2 scaling for ADR 023's condition 1, in the shape ADR 022's enforcement section requires:
+// Tier-2 scaling for the Store's derivation cost, in the required shape:
 // spy on call counts, sweep sizes, never wall time. A bound proven at one small fixture is one
 // point on a curve nobody swept.
 //
@@ -8,8 +8,8 @@
 // of log length (see store.ts's `getDoc`/`invalidateFrom`): nothing on that path reads document
 // content to decide how many times to call `apply()`. So sweeping `n` is honest evidence that
 // derivation cost carries no O(document-size) tax -- worth pinning, since a future change could
-// add one -- but it CANNOT by itself expose a regression in the log-length-bounded fast path ADR
-// 023 condition 1 actually describes ("bounded by the concurrency window rather than record
+// add one -- but it CANNOT by itself expose a regression in the log-length-bounded fast path
+// the Store actually has ("bounded by the concurrency window rather than record
 // size"); that axis is log length, which both tests below vary via a 100-entry build-up, not via
 // `n`. Do not read "passes at every n" as proof the suffix-replay fast path works -- it isn't;
 // see each test's own comment for what actually discriminates it.

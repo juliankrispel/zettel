@@ -5,7 +5,7 @@ import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/tes
 import { mount, type MountHandle } from "./mount.js";
 
 // The production "current selection as model offsets" accessor (the seam gap the
-// mount-transaction-seam slice surfaced -- see docs/decisions/017 + the verdict's
+// mount-transaction-seam slice surfaced -- see the verdict's
 // "A production selection->model-offset seam on `Editor`" deferral). Unblocks comment
 // CREATION in the collab prototype's seam-demo page: buildComment needs the live DOM
 // selection's [from, to) as MODEL offsets, and until now the only DOM->offset accessor

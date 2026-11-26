@@ -1,4 +1,4 @@
-// The generality proof (ADR 016 / island-op-undo-barrier Task 3): comment-thread's
+// The generality proof (island-op-undo-barrier Task 3): comment-thread's
 // `invertChange` inverts the SAME `resolved` LWW register table's `invertTableChange`
 // restores liveness registers through — via the identical `invert` dispatch
 // (transaction.ts's `getIslandModel(type).invertChange`, no per-type branch). This file

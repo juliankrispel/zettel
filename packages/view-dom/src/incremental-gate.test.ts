@@ -22,7 +22,7 @@ import { reconcile } from "./reconcile.js";
 import { rootBlocks } from "@zettel/projection";
 
 // M3.1a headline evidence: reconcile's DOM touches are O(dirty), not O(document size).
-// Six gates, per docs/decisions and the task-3 brief:
+// Six gates, per the task-3 brief:
 //   1. sumTree, one-block edit -> touched===1  (the O(dirty) proof)
 //   2. arrayStore, SAME edit  -> touched===40 (the non-vacuity twin: proves 1 isn't tautological)
 //   3. split                  -> touched===2  (patched survivor + new block)

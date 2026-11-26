@@ -111,8 +111,8 @@ test("concurrent delete/revive of a shared position converges through rebase (re
   );
 });
 
-// islands.ts's insertOrdered/removeId still filter row/col id-lists with no tombstone (ADR 006
-// flags this as a divergence risk). This forces the two highest-risk shapes — concurrent
+// islands.ts's insertOrdered/removeId still filter row/col id-lists with no tombstone (a known
+// divergence risk). This forces the two highest-risk shapes — concurrent
 // same-anchor addRow/addColumn, and concurrent remove-row/insert-after-that-row — and checks
 // the id-list still converges cross-agent at scale.
 test("table row/column id-list converges under concurrent same-anchor structural edits", () => {

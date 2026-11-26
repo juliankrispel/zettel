@@ -14,7 +14,7 @@ registerBuiltinIslandsForTest(); // table structural ops (arbIslandPair/arbTable
 
 // Slice 5 Task 6: the model-exit criterion. Mirrors every property block in properties.test.ts
 // (each still at 2000 runs there) but at 100k runs — the real stress test for the table id-list
-// (islands.ts's filter-based insertOrdered/removeId, flagged by ADR 006 as a divergence risk
+// (islands.ts's filter-based insertOrdered/removeId, flagged as a divergence risk
 // no tombstone protects against), and for every other convergence/totality/determinism property
 // besides.
 //
@@ -25,7 +25,7 @@ const t = RUN ? test : test.skip;
 // Target is 100k per family, but per-family 100k on the naive O(n) reference store exceeds
 // practical wall-clock (the M1 sum-tree store is what unlocks true 100k). `ZETTEL_EXHAUSTIVE_RUNS`
 // overrides the count so CI/dev can pick the highest cap that completes in bounded time; the
-// achieved cap is recorded in docs/correction-verdict.md / the Slice 5 report. See ADR 006 / plan.
+// achieved cap is recorded in docs/correction-verdict.md / the Slice 5 report.
 const RUNS = Number(process.env["ZETTEL_EXHAUSTIVE_RUNS"] ?? 100_000);
 const TIMEOUT_MS = 10 * 60 * 1000; // generous per-family ceiling, not the expected wall-clock
 
@@ -96,7 +96,7 @@ t("exhaustive: coincident multi-char inserts stay non-interleaving, three-way, a
 }, TIMEOUT_MS);
 
 // CRITICAL: the real test of whether the table id-list diverges cross-agent — filter-based
-// insertOrdered/removeId (ADR 006) at 50x the sample size of the default suite's 2k run.
+// insertOrdered/removeId at 50x the sample size of the default suite's 2k run.
 t("exhaustive: table row/column id-list convergence under structural stress at 100k", () => {
   fc.assert(
     fc.property(

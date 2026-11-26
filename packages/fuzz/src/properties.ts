@@ -173,7 +173,7 @@ export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transactio
 
 // ── correctionLocality (Task 9, §F) ─────────────────────────────────────────────
 // An edit whose id-set is DISJOINT from a block B's declared-parent chain must NOT
-// change B's corrected parent (ADR 005: orphaned-parent / invalid-nesting only ever
+// change B's corrected parent (orphaned-parent / invalid-nesting only ever
 // read a block's OWN blockType/parent and its IMMEDIATE parent's blockType; a cycle
 // can ripple further, but only by walking declared `parent` edges — so the declared
 // chain below, followed with a cycle guard, is exactly the set of ids an edit would

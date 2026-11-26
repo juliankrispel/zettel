@@ -18,7 +18,7 @@
 //      GC-bracketed windows (transient garbage + retained sharing), and total GC
 //      pause time observed during the clean latency pass (`PerformanceObserver`).
 //      Path-copy shifts cost to GC; a mean-latency number alone hides it.
-//   4. Named tails, broken out not averaged away: front-of-doc edits (the ADR 009
+//   4. Named tails, broken out not averaged away: front-of-doc edits (the
 //      cascade the store now bounds) and wide mark toggles (inherent O(range)).
 //
 // Plus two standalone benches:
@@ -129,7 +129,7 @@ const pickLiveMarker = (d: Doc, markerIds: readonly PositionId[], rnd: () => num
 type OpKind = "insert" | "delete" | "toggleMark" | "turnInto";
 const KIND_LABELS: readonly OpKind[] = ["insert", "delete", "toggleMark", "turnInto"];
 
-// Occasional front-of-doc edit (insert@0 / delete@0) — the ADR 009 tail that the M2
+// Occasional front-of-doc edit (insert@0 / delete@0) — the tail that the M2
 // verdict measured as catastrophic (front-edit p99 = 86 s at 1M, because SumTree's
 // rebuild-first buildTree re-versioned every downstream chunk). This milestone's
 // bounded-dirty store is supposed to have killed that cascade; keeping a small but
@@ -239,7 +239,7 @@ interface RunResult {
   readonly proj: Percentiles;  // project alone (re-projection)
   readonly recomputeHist: Map<number, number>;
   readonly kindCounts: Map<OpKind, number>;
-  readonly frontStats: CategoryStats;    // ADR 009 tail: insert@0/delete@0 — now bounded?
+  readonly frontStats: CategoryStats;    // front-of-doc tail: insert@0/delete@0 — now bounded?
   readonly nonFrontStats: CategoryStats;
   readonly wideToggleStats: CategoryStats; // inherent O(range) tail
   readonly allocPerEditBytes: number;    // median net heap growth per edit over GC-bracketed windows

@@ -6,7 +6,7 @@ import { serialize, canonicalizeSpans } from "./serialize.ts";
 import type { Block, Inline, Span } from "./blocks.ts";
 
 // A generator that never generates the case is WORSE than none, because the suite then reads
-// like coverage (the ADR 019 lesson). So the generator is fixture-checked FIRST: this test
+// like coverage. So the generator is fixture-checked FIRST: this test
 // fails if the arbitrary stops producing any member of the vocabulary.
 //
 // FIX ROUND 1, Critical 2 (review): the ORIGINAL generator here had `spans: fc.constant([])`

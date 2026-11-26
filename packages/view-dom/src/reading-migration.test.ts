@@ -8,7 +8,7 @@
 // marker: O(record^2), on a keypress path.
 //
 // COUNTED, NEVER TIMED. This repo has no wall-clock assertions and does not gain one here (see
-// vitest.config.ts's timeout comment, and ADR 022's enforcement clause: a bound "cannot hide
+// vitest.config.ts's timeout comment, and the enforcement clause: a bound "cannot hide
 // behind a fast machine", and equally cannot be *convicted* by a busy one).
 //
 // ── WHAT THIS GATE OBSERVES, AND WHY IT IS NOT JUST `runs()` ──────────────────────────────────

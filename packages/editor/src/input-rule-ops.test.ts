@@ -1,6 +1,6 @@
 // M2.5 Task 8, the op half. `matchInputRule` says WHAT to do; this says how, in the
 // model's own vocabulary, as ONE op list — which is what makes the conversion a single
-// undo unit when the surface hands it to `dispatch` (ADR 017's seam: one compound
+// undo unit when the surface hands it to `dispatch` (the seam: one compound
 // transaction, one undo unit).
 //
 // Model-level and DOM-free on purpose: every question this answers — does the trigger

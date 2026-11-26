@@ -88,7 +88,7 @@ test("with NO view filter, the doc-end fallback still inserts — the fix is not
   expect(materialize(handle.getDoc())).toContain("X");
 });
 
-// The other half of ADR 021's split, uncovered by the tests above (which only exercise
+// The other half of the split, uncovered by the tests above (which only exercise
 // `insertText`'s content-refuses path): `dispatch`'s fallback is a SELECTION snapshot, not
 // content, so with a view filter and no resolvable selection it must CLAMP via
 // `nearestRenderedOffset` instead of refusing -- and, unlike `insertText`, it must not throw at

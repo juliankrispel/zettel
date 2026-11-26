@@ -34,7 +34,7 @@ export const COMMENT_MARK = "comment";
 // setResolved op that won it by `stampCompare` (the transaction's clock first, the writer's
 // name only on a tie), so concurrent resolves converge and a later resolve always lands.
 //
-// A reaction is a toggleable claim by an agent about a seat (ADR 016 prop-taxonomy: mutable → LWW
+// A reaction is a toggleable claim by an agent about a seat (mutable → LWW
 // register). Register key = (target, claiming agent, emoji). Because the agent is IN the key, two
 // agents' claims are separate registers and never LWW-override each other; only an agent's own
 // toggle history competes with itself. `emoji`/`target`/`agent` are denormalized onto the entry so
@@ -114,7 +114,7 @@ const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
 export const reactionKey = (target: PositionId, agent: AgentId, emoji: string): string =>
   `${pidKey(target)}|${agent}|${emoji}`;
 
-// LWW register write (ADR 016, mirrors island-table's writeLiveness): keep the entry whose opId
+// LWW register write (mirrors island-table's writeLiveness): keep the entry whose opId
 // wins stampCompare (clock, then name); a non-winning writer is stale and loses — so the same write twice, or two
 // writers in either delivery order, converge on the same entry.
 const writeReaction = (
@@ -131,7 +131,7 @@ const writeReaction = (
 // LWW register whose winner is the op's stamp by `stampCompare` (the transaction's clock first,
 // the writer's name only on a tie), so applying two concurrent resolves in either order yields
 // byte-identical props and the later write wins.
-// `react` is the same LWW discipline over the (target, agent, emoji)-keyed register (ADR 016).
+// `react` is the same LWW discipline over the (target, agent, emoji)-keyed register.
 // An unknown change is identity (faithful — no throw, no schema rejection), matching the model's
 // discipline.
 const applyComment = (island: IslandRun, change: unknown, clock: number): IslandRun => {
@@ -156,7 +156,7 @@ const applyComment = (island: IslandRun, change: unknown, clock: number): Island
   return island; // unknown change: identity (faithful — no throw)
 };
 
-// Pin 1 support (ADR 017, `applyExternal`'s clock-advance — island-registry.ts's
+// Pin 1 support (`applyExternal`'s clock-advance — island-registry.ts's
 // `IslandModelFacet.idsInChange`/`idsInProps`): the ids a `CommentChange` payload / a
 // full `CommentProps` object carries. Liberal, same rationale as table's: `resolvedBy`
 // (props) is a reference to whichever `setResolved.id` last won the LWW race, and a
@@ -236,7 +236,7 @@ export const summarizeReactions = (props: CommentProps, target: PositionId): Rea
     .sort((a, b) => (a.emoji < b.emoji ? -1 : a.emoji > b.emoji ? 1 : 0));
 };
 
-// The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`,
+// The invert facet (island-registry.ts's `IslandModelFacet.invertChange`,
 // registered below) — the GENERALITY PROOF: a second, independent island type inverting
 // through the SAME `invert` dispatch table's `invertTableChange` uses (transaction.ts's
 // `getIslandModel(type).invertChange`, no per-island-type branch). BASE-DIFF style, like
@@ -245,7 +245,7 @@ export const summarizeReactions = (props: CommentProps, target: PositionId): Rea
 // no-visible-change restore, not a spurious flip. The inverse carries a FRESH `id` from
 // `alloc` — never the original op's id. The undo carrying it is stamped with a fresh, higher
 // clock, so it wins `stampCompare` on the clock; the fresh counter settles a same-agent tie at
-// equal clocks (ADR 012).
+// equal clocks.
 //
 // `setResolved`'s absent-at-creation state (a fresh thread has no `resolved` key) restores
 // to `false` — the register's defined default (mirrors how `applyComment` reads an absent
@@ -272,7 +272,7 @@ const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocat
   return { kind: "setResolved", id: freshId, value: before };
 };
 
-// THE RE-MINT (spec §5, ADR 019 §5, registered below as the model facet's `reMint`) — the
+// THE RE-MINT (registered below as the model facet's `reMint`) — the
 // inverse of RETIRING this thread. Never an un-retirement: the retired set is grow-only and the
 // old id stays in it forever. What comes back is a SECOND LIFE — a fresh island id carrying the
 // same conversation, and an anchor over the same span valued with the NEW handle.

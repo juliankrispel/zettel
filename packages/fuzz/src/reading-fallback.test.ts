@@ -1,7 +1,7 @@
 // The reading layer's fallback gate (Task 5 of the Reading API plan,
 // .superpowers/sdd/2026-08-04-reading-api-v1). `packages/model/src/reading.ts` keeps a WeakMap
 // memo of the O(record) index (`recomputeIndex`, reading-index.ts) keyed on the RunStore OBJECT,
-// and ADR 022 as amended requires that a recompute-from-scratch path COUNT its invocations through
+// and a recompute-from-scratch path must COUNT its invocations through
 // an observable sink, not merely name its clients. This file is that gate, in the shape
 // `sumtree-fallback.test.ts` and `thread-cache.test.ts` already established:
 //

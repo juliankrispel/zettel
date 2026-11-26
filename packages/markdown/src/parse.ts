@@ -2,7 +2,7 @@
 // Zettel documentation uses (docs/sneakernet-collab.md §6c). Not a full CommonMark
 // engine — headings, paragraphs, blockquotes, tight lists (nested by indent),
 // fenced code, and inline bold / italic / underline / strikethrough / links / inline-code. Its
-// output feeds import.ts, which lays it out as an ADR-015 document.
+// output feeds import.ts, which lays it out as a document.
 
 import type { Span, Inline, Block, ListItem } from "./blocks.js";
 import { canonicalizeSpans } from "./span-order.js";

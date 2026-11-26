@@ -122,7 +122,7 @@ test("regression: undo's revive-in-place no longer duplicates a third party's an
 // LATER than the revive. Because "a" < "z" by pidCompare, the causally-later delete does NOT
 // outrank the earlier revive's livenessId: p survives as LIVE. That is a real semantic
 // asymmetry (a causally-later cross-agent write can silently lose to an earlier one — see
-// docs/war-stories.md) worth documenting for Task 10's ADR, but it is NOT a delivery-order
+// docs/war-stories.md) worth documenting for Task 10, but it is NOT a delivery-order
 // divergence: every causal delivery order agrees on the same (surprising but consistent)
 // outcome, so `deliveryOrderFree` is null and Task 8's escalation criterion is NOT triggered.
 test("regression: revive-family cross-agent race is order-free even in the adversarial agent-name pairing (asymmetry does not bite as a divergence)", () => {

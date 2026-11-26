@@ -11,7 +11,7 @@ import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
-// The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
+// The DOM-free transaction loop: mount.ts calls INTO
 // txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
 // is re-exported here (index.ts's existing surface) so nothing outside this package needs
 // to know the type moved.
@@ -180,7 +180,7 @@ export interface MountHandle {
   // block at the caret.
   setBlockType(type: string): void;
   insertText(text: string): void;
-  // Commands IN (ADR 017, the mount transaction seam): commit an arbitrary,
+  // Commands IN (the mount transaction seam): commit an arbitrary,
   // caller-built op (or ops) through the SAME commit -> history -> render ->
   // selection loop typing/toggleMark/toggleList use -- one compound
   // transaction, one undo unit. Unlike insertText/doMark, dispatch has no
@@ -194,7 +194,7 @@ export interface MountHandle {
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   /** Commit a caller-built op against the outer document even while a nested island slot owns focus. */
   dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
-  // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
+  // Transactions OUT (the mount transaction seam): fires once per LOCAL commit
   // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
   // history and its `origin`. This is the collab client's broadcast/persist channel;
   // `origin` lets it skip re-broadcasting a transaction it just received back from
@@ -210,7 +210,7 @@ export interface MountHandle {
   // below), so onCommit's own call stack never grows unbounded no matter how many
   // listeners keep dispatching.
   onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
-  // Transactions IN (ADR 017, the mount transaction seam, Task 4): integrate a peer's
+  // Transactions IN (the mount transaction seam, Task 4): integrate a peer's
   // transaction(s) into the local doc. Applies every txn's ops, IN THE ORDER GIVEN (the
   // caller's causal contract -- tv:0's Lamport ordering lives in the caller, not here), to
   // the ONE authoritative doc, accumulating all of them before a SINGLE re-render at the
@@ -222,7 +222,7 @@ export interface MountHandle {
   // `onCommit` (echoing a remote txn back onto that channel would loop it back onto the
   // wire -- see onCommit's own doc comment).
   //
-  // Adds NO History entry -- per-user undo (ADR 017's collaborative-undo policy):
+  // Adds NO History entry -- per-user undo (the collaborative-undo policy):
   // `Ctrl+Z` undoes the local user's own edits, never a peer's. But bypassing History must
   // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here is fed to
   // the session allocator's `observe` (packages/model/src/ids.ts), bumping its own
@@ -234,11 +234,11 @@ export interface MountHandle {
   // cross-agent race is decided by the clock and then the agent name, never by counter, so a
   // different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
-  // ADR 023: show an ALREADY-INTEGRATED document. The Store is the only materializer; this
+  // Show an ALREADY-INTEGRATED document. The Store is the only materializer; this
   // surface's job is to display its transitions, not to fold transactions of its own. Adds no
   // History entry, fires `subscribe` but never `onCommit`, and preserves the local caret.
   setDoc(doc: Doc): void;
-  // ADR 023 amendment, refinement 1: advance the id clock past every id these transactions
+  // Advance the id clock past every id these transactions
   // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
   // flush-safe boundary; clock correctness may not be deferred with it.
   //
@@ -249,7 +249,7 @@ export interface MountHandle {
     /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
     readonly resolveAgainst?: Doc;
   }): void;
-  // ADR 023 amendment (clarified 2026-08-03): the ONE authority on "is a composition open
+  // The ONE authority on "is a composition open
   // right now" -- reads the SAME composition gate (composition.ts) `applyExternal` already
   // buffers behind, promoted from the TEST/DEBUG-ONLY `compositionState` below to a real,
   // production-facing query. Composition state is readable in many places (this is one of
@@ -263,7 +263,7 @@ export interface MountHandle {
   // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
   refresh(): void;
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
-  // resolvable selection (ADR 017's deferred production selection->model-offset seam). Runs
+  // resolvable selection (the production selection->model-offset seam). Runs
   // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
   // the TEST/DEBUG-ONLY debugResolveDomPoint below. A collapsed caret resolves to
   // from === to (never null). A selection inside a nested editing host (a table cell) is
@@ -344,7 +344,7 @@ interface BindingCtx {
   // doc). Called once per transaction; a two-transaction edit (a typed insert
   // that also consumes a pending mark) calls it twice, each capturing the
   // then-current doc as the pre-edit doc -- exactly as the inline code did.
-  // `origin` (ADR 017 Task 2) is threaded straight through to the mount-level
+  // `origin` (Task 2) is threaded straight through to the mount-level
   // commit queue `onCommit` drains at syncDom() -- see applyTxn.
   commit(txn: Transaction, origin: CommitOrigin): void;
   // Undo/redo a step of the authoritative history (whole-editor scope). Returns
@@ -455,7 +455,7 @@ export const mount = (
     // the seed. The loop never observes the seed, so this is the ONLY way to make the
     // allocator start above the seed's own same-agent counters.
     alloc?: Allocator;
-    // Skip-sink pass-through (ADR 021 Task 5b; to createTxnLoop's own `onSkip` opt -- see
+    // Skip-sink pass-through (Task 5b; to createTxnLoop's own `onSkip` opt -- see
     // txn-loop.ts). Omitted -> silent, byte-identical to prior behavior. Supplied -> reports
     // both Task 5's `hook-threw` (a presentation hook that threw) AND, via `applyExternal`'s
     // `apply()` call, a peer transaction's model-level skips (unregistered-island-type/
@@ -521,7 +521,7 @@ export const mount = (
   // preserve. Deriving both from one walk keeps the answer consistent by construction.
   let topLevelStarts: ReadonlySet<number> = new Set();
   // A top-level child's own model offset: its marker's, or -- for a `shadow` container, which
-  // corresponds to no run and so has no id of its own (ADR 025) -- its first real descendant's.
+  // corresponds to no run and so has no id of its own -- its first real descendant's.
   const childOffset = (c: ChildNode, d: Doc): number | null => {
     if (c.kind === "block") return offsetOf(d, c.id);
     for (const child of c.children) {
@@ -676,7 +676,7 @@ export const mount = (
   // every future inputType WebKit declines to announce. That set is unbounded and a guard list is
   // always one gesture behind.
   //
-  // The invariant is not: "these gestures are intercepted". It is ADR 023's: THE DOM IS A
+  // The invariant is not: "these gestures are intercepted". It is this: THE DOM IS A
   // PROJECTION AND NEVER AN AUTHOR. So the check belongs where authorship is violated rather than
   // where it is attempted — the browser may do what it likes, and anything it removes that the
   // model still holds is put back from the model.
@@ -784,7 +784,7 @@ export const mount = (
     for (const l of [...listeners]) l();
   };
 
-  // Transactions OUT (ADR 017, Task 2) and the re-entrancy guard (amendment 1) both now
+  // Transactions OUT (Task 2) and the re-entrancy guard both now
   // live in txn-loop.ts: `loop.onCommit`/`loop.drainCommits` own the listener set + the
   // queue every commit site (`loop.commit`, `loop.undoRedo`) pushes onto instead of firing
   // listeners inline; `loop.runExclusive` is the re-entrancy queue EVERY commit-producing
@@ -1113,7 +1113,7 @@ export const mount = (
       }
     };
 
-    // PRODUCTION "current selection as model offsets" accessor (ADR 017's deferred
+    // PRODUCTION "current selection as model offsets" accessor (the
     // selection->model-offset seam -- the gap that kept comment CREATION disabled in the
     // seam-demo page). Unlike debugResolveDomPoint (TEST/DEBUG ONLY, a single-point
     // accessor for exercising the container-addressed descent), this is a real editing-API
@@ -1621,7 +1621,7 @@ export const mount = (
       // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
       // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
       notify();
-      // Transactions OUT (ADR 017 Task 2): drain whatever this commit (or, for the
+      // Transactions OUT (Task 2): drain whatever this commit (or, for the
       // pending-mark-consume burst, these TWO commits) queued in loop.commit/
       // loop.undoRedo -- fired AFTER notify(), same choke point, same post-render
       // guarantee. `onCommit` listeners are free to synchronously call `dispatch` (see
@@ -1852,7 +1852,7 @@ export const mount = (
       resetBurst();
     };
 
-    // The no-selection fallback, split by what the caller is about to do with it (ADR 021).
+    // The no-selection fallback, split by what the caller is about to do with it.
     //
     // A CARET may be clamped: it is ephemeral UI state that self-corrects on the next keystroke,
     // and `nearestRenderedOffset` lands it on the pixel it already occupied. CONTENT may not: an
@@ -1894,7 +1894,7 @@ export const mount = (
       commitInsertAt(r, str);
     };
 
-    // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
+    // Commands IN: commit a caller-built op (or ops) through the exact
     // same commit/syncDom/writeSelection/pushUndo/resetBurst tail as doMark and
     // insertText above -- one compound transaction, one undo unit, real render.
     // Unlike those two, dispatch's ops arrive fully-formed from OUTSIDE (a demo,
@@ -2047,7 +2047,7 @@ export const mount = (
       if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
       if (!handled) {
         markHandled();
-        // Re-entrancy guard (ADR 017 amendment 1): a NATIVE Cmd+B/I reaches
+        // Re-entrancy guard: a NATIVE Cmd+B/I reaches
         // `doMark` directly (never through the already-wrapped `toggleMark`
         // MountHandle entry), so this call site is the guard's own seam --
         // wrapping `doMark` itself would double-wrap the API path instead.
@@ -2077,7 +2077,7 @@ export const mount = (
       const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
         ? { kind: "mark", markType: "link", action: "remove", lo, hi }
         : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
-      // Re-entrancy guard (ADR 017 amendment 1): same reasoning as tryFormat's
+      // Re-entrancy guard: same reasoning as tryFormat's
       // doMark call above -- Ctrl+K is a native gesture, never routed through
       // the already-wrapped `link` MountHandle entry.
       loop.runExclusive(() => doMark(intent)); // reuse doMark: own group, resetBurst, restore range
@@ -3031,7 +3031,7 @@ export const mount = (
         // editor is the correct browser behaviour for a surface with no indent.
         if (opts?.capabilities?.indent === false) return;
         e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
-        // Re-entrancy guard (ADR 017 amendment 1): indentItem/outdentItem are
+        // Re-entrancy guard: indentItem/outdentItem are
         // native-keyboard-only (no MountHandle entry wraps them), so the guard
         // has to live at this call site.
         if (e.shiftKey) loop.runExclusive(outdentItem);
@@ -3114,7 +3114,7 @@ export const mount = (
             bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
             return;
           }
-          // Re-entrancy guard (ADR 017 amendment 1): native-keyboard-only, see
+          // Re-entrancy guard: native-keyboard-only, see
           // the Tab branch's comment above.
           loop.runExclusive(() => mergeWithChildren(bi, r, kids, host));
           return;
@@ -3152,7 +3152,7 @@ export const mount = (
         }
         e.preventDefault();
         markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
-        // Re-entrancy guard (ADR 017 amendment 1): native-keyboard-only, see
+        // Re-entrancy guard: native-keyboard-only, see
         // the Tab branch's comment above.
         loop.runExclusive(() => mergeForward(x, y, r));
         return;
@@ -3163,7 +3163,7 @@ export const mount = (
         e.preventDefault();
         if (urHandled) { urHandled = false; return; } // paired signal of this gesture -- consume + disarm
         markUrHandled();
-        // Re-entrancy guard (ADR 017 amendment 1): a NATIVE Cmd+Z/Cmd+Shift+Z
+        // Re-entrancy guard: a NATIVE Cmd+Z/Cmd+Shift+Z
         // reaches doUndo/doRedo directly (never through the already-wrapped
         // `undo`/`redo` MountHandle entries), so this call site is the guard's
         // own seam -- wrapping doUndo/doRedo themselves would double-wrap the
@@ -3241,7 +3241,7 @@ export const mount = (
           urHandled = false; // paired signal of this gesture -- consume + disarm
         } else {
           markUrHandled();
-          // Re-entrancy guard (ADR 017 amendment 1): same reasoning as
+          // Re-entrancy guard: same reasoning as
           // onKeyDown's Cmd+Z branch above -- this is the native beforeinput
           // counterpart, also unwrapped by any MountHandle entry.
           if (e.inputType === "historyUndo") loop.runExclusive(doUndo);
@@ -3408,7 +3408,7 @@ export const mount = (
         // mutations and text present in the DOM and absent from the model, and
         // Shift+Enter (insertLineBreak) appended a "\n\n" the model never saw. Both
         // last exactly until the next reconcile discards them -- a failure that
-        // looks like success, which is the one shape ADR 021 exists to forbid.
+        // looks like success, which is the one shape to forbid.
         //
         // Note this is reached only by events we could otherwise have handled:
         // composition and non-cancelable events return EARLIER (see the gate
@@ -3651,14 +3651,14 @@ export const mount = (
         // saw it. A commit-routed delete that empties the doc IS repaired; this path is how the
         // browser gets there without one (packages/editor/src/empty-document.test.ts).
         //
-        // ADR 023 is the rule: the editor derives from the Store, so the DOM is a PROJECTION and
+        // The rule: the editor derives from the Store, so the DOM is a PROJECTION and
         // never an author. Refusing a genuine boundary no-op costs nothing -- the browser default
         // would have done nothing there too.
         e.preventDefault();
         return;
       }
       e.preventDefault();
-      // Re-entrancy guard (ADR 017 amendment 1): this NATIVE gesture's whole
+      // Re-entrancy guard: this NATIVE gesture's whole
       // commit -> syncDom (render + drainCommits) -> writeCaret -> pushUndo tail
       // runs inside `loop.runExclusive`, exactly like every API-initiated
       // MountHandle entry point below (dispatch/undo/redo/toggleMark/...) --
@@ -3990,8 +3990,7 @@ export const mount = (
     // Inverting the NET effect instead covers replacement, autocorrect, and mid-composition
     // backspace alike with the SAME read-back: diff the composing block's DOM text (via the
     // hardened caret/text reader, never a second walker) against the model's block text, and
-    // commit whatever hunks that diff produces as ONE transaction. Order matters (ADR-
-    // relevant): this commit runs BEFORE gate.end() drains any buffered external txns, so a
+    // commit whatever hunks that diff produces as ONE transaction. Order matters: this commit runs BEFORE gate.end() drains any buffered external txns, so a
     // queued remote insert whose offset falls PAST the composition point lands relative to the
     // POST-composition doc, not the pre-composition one.
     // Every `onCompositionEnd` exit routes through here (fix round 5), NOT just `gate.end()`
@@ -4328,7 +4327,7 @@ export const mount = (
   });
 
   // Host-gone (spec §2): the island a nested host addresses can vanish out from under it --
-  // `docAtPath` (ADR: the resolution seam, model Task 3) now REFUSES a missing island by
+  // `docAtPath` (the resolution seam, model Task 3) now REFUSES a missing island by
   // throwing `IslandAbsentError`, where it used to silently substitute an empty doc. A
   // WELL-BEHAVED single-level facet (table, figure) is structurally protected from ever
   // hitting this from mount's own render loop: `ensureCells` recomputes its `wanted` set from
@@ -4337,7 +4336,7 @@ export const mount = (
   // calls `getDoc()` again. But that protection is an emergent property of single-level
   // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces --
   // a facet whose host discovery names a DIFFERENT (e.g. nested/unplaced) island, or a
-  // `setDoc` (ADR 023) landing between a binding's construction and its next `.update()`, can
+  // `setDoc` landing between a binding's construction and its next `.update()`, can
   // still reach a `prefix` whose island genuinely is not in the current doc. The browser
   // surface may not throw on a keypress or a routine reconcile -- the parent reconcile is
   // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
@@ -4511,7 +4510,7 @@ export const mount = (
     for (const entry of cellBindings.values()) entry.binding.update();
   };
 
-  // Transactions IN (ADR 017 Task 4): integrate a peer's transaction(s) -- see the
+  // Transactions IN (Task 4): integrate a peer's transaction(s) -- see the
   // MountHandle.applyExternal doc comment above for the full contract. `loop.applyExternal`
   // (txn-loop.ts) owns the actual doc-mutation + Pin-1 clock-advance semantics (no
   // History.commit, no onCommit queueing); mount supplies the DOM-shaped tail as callbacks
@@ -4584,7 +4583,7 @@ export const mount = (
   // NAMED HOLE (final review, Minor 3) -- the no-op guarantee does NOT hold for a selection
   // inside a nested editing host (a table cell). The two sides of the comparison below use
   // different foreignness rules: `live` comes from `rootBinding.selectionOffsets()`, which
-  // returns `null` for a cell-interior selection (`isForeign`, the ADR 017 nested-host
+  // returns `null` for a cell-interior selection (`isForeign`, the nested-host
   // limitation), while `want` comes from raw `resolveAnchor`. So `intact` is always false there
   // and a cell selection reads as "disturbed" on every call -- i.e. it still gets the
   // UNCONDITIONAL restore, exactly as it did before Task 8. Byte-identical to pre-Task-8
@@ -4695,7 +4694,7 @@ export const mount = (
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
     // Every mutating MountHandle entry point below routes through `loop.runExclusive`
-    // (ADR 017 Task 2, re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
+    // (Task 2, re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
     // Cmd+Z, Tab/Backspace/Delete structural edits, etc.) call the binding's own
     // methods directly, bypassing THIS wrapper -- but they are NOT exempt from
     // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
@@ -4736,7 +4735,7 @@ export const mount = (
     // -- `restoreCaretIfDisturbed` (above) handles both: it restores only when the live
     // selection no longer matches where the snapshot resolves, in EITHER case.
     //
-    // Contained and reported, per ADR 021 row 29 -- the same rule the applyExternal hooks
+    // Contained and reported -- the same rule the applyExternal hooks
     // follow: failing to put a caret back is survivable, provided it is said. A silent
     // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
     //
@@ -4767,12 +4766,12 @@ export const mount = (
       if (snap !== null) restoreCaretIfDisturbed(snap, next, "setDoc");
       notify();
     }),
-    // ADR 023 amendment, refinement 1: the `alloc.observe` half of `applyExternal`, with no
+    // The `alloc.observe` half of `applyExternal`, with no
     // `apply()`, no render, no notify beside it -- `loop.observeIds` (txn-loop.ts) IS that
     // half, split out. No `runExclusive` wrap: this never touches `doc`, never calls a hook,
     // so it cannot re-enter anything a listener could observe.
     observeIds: (txn, opts) => loop.observeIds(txn, opts),
-    // ADR 023 amendment (clarified 2026-08-03): the production `isComposing` query -- see the
+    // The production `isComposing` query -- see the
     // interface doc comment. Same underlying read as `compositionState.composing()` below,
     // which stays TEST/DEBUG ONLY (it also exposes `drained()`, which this does not).
     isComposing: () => gate.composing(),

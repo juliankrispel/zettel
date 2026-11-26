@@ -1,4 +1,4 @@
-// The two-seat concurrency fixture. Built for ADR 023's condition-1 gates, and deliberately
+// The two-seat concurrency fixture. Built for the Store's concurrency gates, and deliberately
 // general enough that the Duel slice EXTENDS it rather than birthing its own: Duel's gates stop
 // needing equivalence machinery once the editor derives from the Store, so what it needs from
 // here is scripted interleavings, not a second harness.

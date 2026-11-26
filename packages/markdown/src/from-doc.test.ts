@@ -5,7 +5,7 @@
 // cannot say. A record holds comment threads, gloss handles, decorations — none of which
 // are prose. Dropping them silently would make the export quietly lossy in a way nobody
 // notices until they diff a file against the record it came from, so every one of them is
-// REPORTED through ADR 021's sink. That is G-11.
+// REPORTED through the skip sink. That is G-11.
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, island, inlineObject, type Skip } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";

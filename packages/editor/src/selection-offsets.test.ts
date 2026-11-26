@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor } from "./index.js";
 
-// Editor re-exposes MountHandle.selectionOffsets (ADR 017's deferred production
+// Editor re-exposes MountHandle.selectionOffsets (the production
 // selection->model-offset seam) so a consumer can read the live DOM selection as a
 // `[from, to)` model range -- the exact input buildComment needs to file a comment. Before
 // this, the only DOM->offset accessor was MountHandle.debugResolveDomPoint (TEST/DEBUG

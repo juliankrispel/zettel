@@ -1,7 +1,7 @@
 // The differential harness: build the SAME doc + op sequence against TWO RunStore
 // backends and assert bit-identical observable behavior after every op. ArrayStore
 // is the permanent oracle — every future backend (SumTree, WASM/CRDT, ...) is
-// validated bit-for-bit against it here. See docs/decisions and
+// validated bit-for-bit against it here. See
 // packages/fuzz/src/regressions/README.md for the write-up; ArrayStore is never deleted.
 import {
   arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
@@ -40,7 +40,7 @@ export const stableStringify = (v: unknown): string => {
 const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
 // One position's identity + content + liveness, atom-granular (a text run's i-th char is its own
-// atom). Comparing at THIS grain sidesteps Run-OBJECT grouping entirely, which per ADR 007 is a
+// atom). Comparing at THIS grain sidesteps Run-OBJECT grouping entirely, which is a
 // free implementation detail (sumTree's LEAF_TARGET chunking vs arrayStore's uncapped recompress
 // — proven genuinely different, not just theoretically, by trying a Run-object-level comparison
 // first: it fails on a >64-char merged run arrayStore keeps whole and sumTree fragments across
@@ -117,12 +117,12 @@ const trimAtId = (atoms: readonly Atom[], id: PositionId): readonly Atom[] => {
 
 // Cross-backend agreement — the check the brief actually asked for ("the two backends are
 // proven to agree on it under generated edits"). Abandoning a literal Run-object comparison (see
-// the discrepancy write-up in the task report: ADR 007 makes Run-object grouping a free
+// the discrepancy write-up in the task report: Run-object grouping is a free
 // per-backend implementation detail, and `runsFrom` is the first read to expose it) does NOT
 // mean giving up cross-backend agreement — it means comparing at the grain the contract actually
 // promises. Flatten each backend's own `runsFrom(id)` to atoms and trim BOTH to start exactly at
 // `id` (the same trim rule `checkRunsFromSelfConsistent` uses for its own output), which
-// discards exactly the leading-edge divergence ADR 007 permits and compares everything the
+// discards exactly the leading-edge divergence that is permitted and compares everything the
 // contract pins: order, content, and liveness from `id` to the end of the document.
 const checkRunsFromAgree = (docA: Doc, docB: Doc, id: PositionId, key: string, step: number): void => {
   const aAtoms = trimAtId(flattenAtoms([...docA.store.runsFrom(id)]), id);

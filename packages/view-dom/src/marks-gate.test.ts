@@ -182,7 +182,7 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 });
 
 // ---------------------------------------------------------------------------
-// Gate 2 -- expansion at a boundary (ADR 002 / mark config bias)
+// Gate 2 -- expansion at a boundary (mark config bias)
 //
 // EMPIRICAL FINDING (see the report): DEFAULT_MARK_CONFIG in marks.ts is
 // `{ startBias: "after", endBias: "before" }`, which -- per anchorAt/resolveAnchor's
@@ -196,7 +196,7 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 // is NOT absorbed at either edge -- confirming the formula/gate logic here is
 // right and the asymmetry is a genuine mark-config property, not a test bug.
 // Gates below assert the REAL observed behavior at both boundaries, per this
-// task's own instruction: "if observed expansion differs from ADR-002's
+// task's own instruction: "if observed expansion differs from the
 // stated bias, report the discrepancy rather than asserting a wrong
 // expectation."
 // ---------------------------------------------------------------------------

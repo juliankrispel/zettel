@@ -7,7 +7,7 @@ import {
   arbMarkerBase, arbMarkerPair,
 } from "./arbitraries.js";
 
-// THE RULE-6 DECISION POINT (ADR 015 §Decision, rule 6). Two agents concurrently edit the
+// THE SERIALIZED-BYTES DECISION POINT. Two agents concurrently edit the
 // SAME base; apply+rebase in BOTH orders (the standard two-agent convergence harness used
 // throughout this package — see properties.ts's `convergence`/`tableConvergence` and
 // table-spans-differential.test.ts's `bothOrders`) produces two Docs KNOWN to converge
@@ -17,7 +17,7 @@ import {
 // RLE run fragmentation heals non-identically across replicas (e.g. one order leaves a
 // cross-agent insert as two adjacent same-agent runs while the other order merges them),
 // `serialize` would emit different bytes for semantically-identical docs, breaking the
-// digest-comparison story ADR 015 builds on.
+// digest-comparison story.
 const bothOrders = (base: Doc, t1: Transaction, t2: Transaction): [Doc, Doc] => [
   apply(apply(base, t1), rebase(t2, t1)),
   apply(apply(base, t2), rebase(t1, t2)),

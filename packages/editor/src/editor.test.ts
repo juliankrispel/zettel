@@ -58,7 +58,7 @@ test("reload continues cleanly: further edits after reload work and don't collid
   expect(el2.textContent).toBe("hello");
 });
 
-// Commands IN (ADR 017, the mount transaction seam, Task 1): Editor.dispatch re-exposes
+// Commands IN (the mount transaction seam, Task 1): Editor.dispatch re-exposes
 // MountHandle.dispatch verbatim -- a caller-built op commits through the real
 // commit/history/render/selection loop as one undo unit, same as `type`/`bold`/`toggleList`.
 test("Editor.dispatch commits an op through the real commit/render/selection loop and is one undo unit", () => {
@@ -74,7 +74,7 @@ test("Editor.dispatch commits an op through the real commit/render/selection loo
   expect(el.textContent).toBe("hello");
 });
 
-// Transactions IN (ADR 017, the mount transaction seam, Task 4): Editor.applyExternal
+// Transactions IN (the mount transaction seam, Task 4): Editor.applyExternal
 // re-exposes MountHandle.applyExternal verbatim -- integrates a peer's transaction,
 // re-renders, but adds NO History entry and does NOT fire onCommit (no echo).
 test("Editor.applyExternal integrates a peer's transaction, re-renders, but adds no History entry and does not fire onCommit", () => {

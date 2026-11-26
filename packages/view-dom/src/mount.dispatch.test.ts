@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Commands IN (ADR 017, the mount transaction seam, Task 1): `MountHandle.dispatch`
+// Commands IN (the mount transaction seam, Task 1): `MountHandle.dispatch`
 // commits a caller-built op (or ops) through the SAME commit -> history -> render ->
 // selection loop typing/toggleMark/toggleList use -- one undo unit, real render, no
 // destroy()+remount. Two op families are gated: a plain text (splice) op, and a
@@ -276,7 +276,7 @@ test("dispatch(unmergeCells(...)) after a live merge restores BOTH cells as edit
 // observes those ids, a LATER native edit (typing, toggleMark, ...) mints its own id
 // straight off the allocator's untouched high-water, which can rank BELOW an id the
 // caller already committed under the same agent -- silently losing pidCompare dominance
-// (ADR 012 §(c)) for any future same-agent LWW comparison. This is the RED case: a
+// for any future same-agent LWW comparison. This is the RED case: a
 // dispatched op whose id counter is far ABOVE the allocator's current high-water, then a
 // native edit right after -- the native edit's freshly-minted id must come out STRICTLY
 // GREATER than the dispatched id's counter.

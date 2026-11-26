@@ -1,6 +1,6 @@
 # Regression corpus
 Every fuzz counterexample lands here as a named `*.test.ts` with a comment explaining
-the interleaving it captures and the ADR that resolved it. Never delete these.
+the interleaving it captures and the rule that resolved it. Never delete these.
 
 ## The differential harness
 

@@ -5,7 +5,7 @@ import {
   serialize, deserialize, positionCount, type Doc, type MarkOp,
 } from "@zettel/model";
 
-// ADR 019's convergence gate, stated in the ADR's own words: "random interleavings of add /
+// The retirement convergence gate: "random interleavings of add /
 // id-remove / re-add across agents converge to identical docs regardless of delivery order; a
 // retired op stays retired under every order."
 //

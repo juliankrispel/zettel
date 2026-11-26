@@ -15,7 +15,7 @@ import { mount, type MountHandle } from "./mount.js";
 //
 // The rule now: if we cannot model it, we cancel it. The gesture becomes a
 // visible no-op, the DOM cannot diverge from the model, and the refusal is
-// REPORTED through the SkipSink rather than inferred from a counter -- ADR 021's
+// REPORTED through the SkipSink rather than inferred from a counter -- the rule
 // "what is not correct is continuing without saying so", applied to input.
 //
 // Deliberately NOT refused (they return earlier and must keep doing so):

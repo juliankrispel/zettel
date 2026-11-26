@@ -186,7 +186,7 @@ export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction,
   });
 };
 
-// Forces the two id-list structural-concurrency shapes at highest divergence risk (ADR 006):
+// Forces the two id-list structural-concurrency shapes at highest divergence risk:
 // (a) both agents add a row/column after the SAME existing anchor; (b) one agent deletes the
 // anchor while the other concurrently inserts after that same (now possibly-dead) anchor.
 export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Transaction]> => {
@@ -360,7 +360,7 @@ const TS_SPLIT_PRONE_RECT_IDX = 4;
 // are `pid(agent, ...)`: the AGENT field alone keeps agent "a"'s and agent "b"'s ids distinct
 // regardless of counter overlap (pidEquals compares both fields). addRow/addColumn ids instead
 // use agent "zz" (with a per-caller counter offset to avoid a same-agent clash across the two
-// concurrent calls below) -- ADR 006's insertOrdered breaks ties by ascending pidCompare, which
+// concurrent calls below) -- insertOrdered breaks ties by ascending pidCompare, which
 // is agent-first, so an inserted id must sort AFTER "row"/"col" or insertOrdered walks it past
 // every subsequent row/col id and it lands at the END of the list instead of right after
 // `after` (see arbTableStressPair above, same trick) -- without this, addRow-after-row1 could

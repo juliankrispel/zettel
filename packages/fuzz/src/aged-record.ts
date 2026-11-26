@@ -1,4 +1,4 @@
-// The aged-record fixture (ADR 022 — docs/decisions/022-keypress-derived-state-locality.md).
+// The aged-record fixture.
 //
 // keypress-replay.test.ts's own header names the gap this closes: "Manual scaling walk (add to
 // your acceptance habit): type into a record with a few thousand txns — latency must stay flat

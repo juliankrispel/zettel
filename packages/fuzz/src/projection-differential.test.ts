@@ -3,7 +3,7 @@
 // doc. Unlike differential.test.ts (splice-only — never touches the mark index /
 // mark-delta / attrs path), this corpus interleaves mark ops (addMark, removeMark,
 // turnInto, indent) with splices, so a stale-segment or missed-dirty-on-mark-change
-// bug in the memo cache is actually exercised. See docs/decisions and
+// bug in the memo cache is actually exercised. See
 // packages/fuzz/src/regressions/README.md.
 import { test, expect } from "vitest";
 import fc from "fast-check";
@@ -316,7 +316,7 @@ test("insert@0 dirties <= 3 chunks (structural leaf identity, Task 3 split)", ()
 //
 // The differential harness (differential.test.ts) only checks OBSERVABLE
 // behavior (materialize/offsetOf/positionIdAt/blockAt/project) — it is, BY
-// DESIGN, grouping- and identity-insensitive (ADR 007), so it can never catch a
+// DESIGN, grouping- and identity-insensitive, so it can never catch a
 // regression back to positional/rebuild-first chunk matching: a correct-but-
 // global rebuild is indistinguishable from a local path-copy to that harness,
 // since it never looks at chunk ids/versions. The hand-built unit tests above
@@ -481,7 +481,7 @@ test("regression: a mark added across tombstoned/unedited chunks (version-unchan
   expect(initial.length).toBeGreaterThan(2);
 
   // Annihilate c1 and c2 entirely (live positions [63,187)) — a real tombstone-
-  // producing delete. Per ADR 007 chunk-id stability, c1/c2 survive as zero-width
+  // producing delete. Per chunk-id stability, c1/c2 survive as zero-width
   // (but still present) chunks, and c3/c4/c5 shift their live windows left by 124
   // WITHOUT their own version bumping (their own runs are untouched).
   d = applyOp(d, spliceAt(d, 63, 187 - 63, undefined, undefined, undefined, pid("del", 0)));
@@ -557,7 +557,7 @@ test("regression: a mark whose biased start anchor lands a neighbor across a shi
 
 // ── Cycle / orphan-chain forest regressions (Task 7's incremental valve) ───────
 //
-// Per ADR 005, `resolveParent` (packages/projection/src/corrections.ts) reparents
+// `resolveParent` (packages/projection/src/corrections.ts) reparents
 // a block to ROOT the instant its ancestor chain either revisits itself (cycle) or
 // references a dead/unknown id (orphan). Design spec Finding 3: this reparenting is
 // NOT bounded to "the dirty chunk's own blocks" — a single `indent` that closes a
@@ -724,7 +724,7 @@ test("valve: a cycle-forming indent falls back to a full rebuild (forestRecomput
 // block in that pass's predicted set resolves via "cycle" anymore (the cycle is
 // gone), so the valve takes the local-patch path. Any block that sat OUTSIDE the
 // predicted set but was cycle-promoted to root on a PRIOR pass (e.g. because its
-// ancestor chain passed through the cyclic pair, per ADR 005/corrections.ts) keeps
+// ancestor chain passed through the cyclic pair, per corrections.ts) keeps
 // its stale cached corrected-parent (root) forever — it never gets a chance to
 // re-attach, even though fresh `project` would nest it correctly again. Silent,
 // permanent divergence from the pure oracle.

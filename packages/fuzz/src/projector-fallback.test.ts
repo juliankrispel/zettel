@@ -1,5 +1,4 @@
-// The projector's fallback gates (ADR 022 as amended — docs/decisions/022-keypress-derived-state-
-// locality.md; audit row 10). `packages/projection/src/projector.ts` keeps three fast paths and a
+// The projector's fallback gates (audit row 10). `packages/projection/src/projector.ts` keeps three fast paths and a
 // recompute-from-scratch fallback behind each; this file is the pair of gates that keeps them
 // honest:
 //
@@ -396,7 +395,7 @@ test("marker inserted mid-block: a moved block boundary reports chunk-shape-chan
 
 // INTERNAL-API control, and deliberately so. `projector.ts`'s chunk-removal arm declares itself as
 // future-proofing for a MERGING store; the current sumTree never merges leaves, so no realistic op
-// removes a chunk id. ADR 022's dead-code corollary is scoped to ACCIDENTAL unreachability, and
+// removes a chunk id. The dead-code rule is scoped to ACCIDENTAL unreachability, and
 // its exception requires a control "at whatever level can construct one" — this is that level: a
 // store double that reports the same lineage (so every surviving chunk stays clean and the pass
 // reaches the set-diff with `structureDirtyReason` still null) while omitting a chunk the previous

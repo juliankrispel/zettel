@@ -462,7 +462,7 @@ export const planEdit = (
 // defaulted: one inputType already means two different edits depending on where the
 // caret is (Enter splits a paragraph, but adds a line to a fence — shape A, M2.5 § 3),
 // and a default would let a call site forget to say where it is and get the paragraph
-// answer in a code block, silently. That is the failure class ADR 021 is about, so the
+// answer in a code block, silently. That is the failure class of continuing silently, so the
 // type system asks the question instead.
 export const intentOf = (inputType: string, data: string | null, lo: number, hi: number, blockType: string, html?: string): Intent | null => {
   switch (inputType) {

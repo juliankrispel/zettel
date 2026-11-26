@@ -1,4 +1,4 @@
-// The KILLER REGRESSION (ADR 016 pin 1) for the island-op undo-barrier lift: the axis-level
+// The KILLER REGRESSION (pin 1) for the island-op undo-barrier lift: the axis-level
 // port of the atom layer's `delete -> undo -> delete` counterexample (see
 // packages/fuzz/src/splice-liveness-idclock.test.ts and
 // packages/fuzz/src/delivery-order.test.ts's dup-regression, which this file mirrors at the
@@ -8,7 +8,7 @@
 // trivially"), so a remote replica can legitimately receive the three real engine-produced
 // transactions in ANY interleaving, not just the order the local user produced them in.
 // Without a required, freshly-allocated, dominating `livenessId` on every write (the register
-// model ADR 016 decided on), the undo's revive and the second remove would have no way to be
+// model), the undo's revive and the second remove would have no way to be
 // ordered, and replicas would diverge depending on delivery order — the exact failure this
 // gate exists to close off, mirroring the run slice's own history.
 import { test, expect } from "vitest";
@@ -102,7 +102,7 @@ test("killer regression (property): removeRow -> undo -> removeRow converges DEA
         // above "a", any counter) if a different agent races it concurrently. Both are
         // guaranteed-dominance regimes by construction — this gate is about the register
         // correctly propagating a dominating write, NOT about the separate, already-documented
-        // ADR-012 cross-agent agent-sort asymmetry (a causally-later write whose agent sorts
+        // cross-agent agent-sort asymmetry (a causally-later write whose agent sorts
         // BELOW the incumbent's can lose) — that asymmetry lives in
         // model/src/liveness-register.test.ts and fuzz/src/delivery-order.test.ts and is
         // deliberately out of scope here.

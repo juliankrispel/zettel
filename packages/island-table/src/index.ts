@@ -20,17 +20,17 @@ import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for
-  // convergent ordering — see ADR 006); liveness (rowLiveness/colLiveness, below) marks which
+  // convergent ordering); liveness (rowLiveness/colLiveness, below) marks which
   // are dead.
   readonly rowIds: readonly PositionId[];
   readonly colIds: readonly PositionId[];
-  // LEGACY load-compat ONLY (ADR 016): pre-register docs stored a monotonic tombstone list here.
+  // LEGACY load-compat ONLY: pre-register docs stored a monotonic tombstone list here.
   // Never written by current code — removeRow/removeColumn write rowLiveness/colLiveness instead
   // — but still READ as a dead-at-−∞ fallback (see `isDead`) so an old-shape doc loads, projects
   // identically, and round-trips.
   readonly deletedRows?: readonly PositionId[];
   readonly deletedCols?: readonly PositionId[];
-  // Per-id LWW liveness registers (ADR 016), keyed by `pidKey`. Mirror the atom `livenessId`
+  // Per-id LWW liveness registers, keyed by `pidKey`. Mirror the atom `livenessId`
   // model: every remove/revive WRITE goes here, and the entry whose livenessId stamp wins
   // `stampCompare` (clock first, the writer's name only on a tie) is the one that's live — so a
   // later revive (higher clock) un-does an earlier remove regardless of delivery order, the
@@ -46,13 +46,13 @@ export interface TableProps {
   // though the live view converges. unmerge TOMBSTONES via mergeLiveness (never pruned, same
   // register pattern as rows/cols); deletedMerges (below) is the legacy load-compat fallback.
   readonly merges?: readonly Merge[];
-  // LEGACY load-compat ONLY (ADR 016) — see deletedRows/deletedCols above; mergeLiveness is the
+  // LEGACY load-compat ONLY — see deletedRows/deletedCols above; mergeLiveness is the
   // live write target.
   readonly deletedMerges?: readonly PositionId[];
   readonly mergeLiveness?: Readonly<Record<string, LivenessEntry>>;
 }
 
-// One per-id LWW liveness register entry (ADR 016) — mirrors the atom `livenessId` model at the
+// One per-id LWW liveness register entry — mirrors the atom `livenessId` model at the
 // row/column/merge axis. `deleted` is the register's current verdict; `livenessId` is the stamp
 // that WON it (highest by `stampCompare`: the clock first, then the writer's name, then its
 // counter), so a stale writer's entry never clobbers a fresher one regardless of delivery order.
@@ -89,7 +89,7 @@ export const tableIsland = (
 export type TableChange =
   | { readonly kind: "addRow" | "addColumn"; readonly id: PositionId; readonly after: PositionId | "start" }
   | { readonly kind: "mergeCells"; readonly id: PositionId; readonly anchorRow: PositionId; readonly anchorCol: PositionId; readonly rows: readonly PositionId[]; readonly cols: readonly PositionId[] }
-  // The liveness-write change (ADR 016): one kind per axis (row/col/merge), each a register
+  // The liveness-write change: one kind per axis (row/col/merge), each a register
   // write — `deleted:true` for remove, `deleted:false` for revive — carrying the `livenessId`
   // that decides the LWW race (see `writeLiveness`). Replaces the old `removeRow`/`removeColumn`/
   // `unmergeCells` tombstone-only kinds; `removeRow`/`reviveRow` etc. below are the public sugar
@@ -103,7 +103,7 @@ const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean
 // use to look up an id's current liveness entry).
 export const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
 
-// LWW register write (ADR 016): keep the entry whose livenessId stamp wins `stampCompare` (clock,
+// LWW register write: keep the entry whose livenessId stamp wins `stampCompare` (clock,
 // then name); a writer whose stamp does NOT strictly win the existing entry is stale and loses — so applying the same
 // write twice, or applying two writers' ops in either delivery order, converges on the same
 // entry.
@@ -146,7 +146,7 @@ const insertOrdered = (list: readonly PositionId[], id: PositionId, after: Posit
 };
 
 // The convergent apply reducer, registered as the model facet's `applyChange`. Insert =
-// deterministic ordered splice; remove/revive = LWW REGISTER WRITE (ADR 016) — retain the id in
+// deterministic ordered splice; remove/revive = LWW REGISTER WRITE — retain the id in
 // rowIds/colIds/merges (so a concurrent insert-after-it, or an unmerge, still finds it), write
 // `{deleted, livenessId}` into the axis's liveness register. Idempotent (same write twice is a
 // no-op past the first) + order-independent (LWW by stampCompare) -> convergent regardless of
@@ -171,7 +171,7 @@ export const applyTableChange = (island: IslandRun, c: TableChange, clock: numbe
   return island; // unreachable — TableChange's kinds are exhausted above
 };
 
-// Pin 1 support (ADR 017, `applyExternal`'s clock-advance — island-registry.ts's
+// Pin 1 support (`applyExternal`'s clock-advance — island-registry.ts's
 // `IslandModelFacet.idsInChange`): every PositionId a `TableChange` payload carries.
 // Liberal, not "minted-only" — `id`/`livenessId` are always freshly minted by the
 // writer, but `after`/`anchorRow`/`anchorCol`/`rows`/`cols` are references to
@@ -233,7 +233,7 @@ const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange
   path && path.length ? { op: "island", islandId, change: c, path } : { op: "island", islandId, change: c };
 // Structural op builders. Each names the `props` field it writes: disjoint fields commute (row
 // vs column edits never contend); same-field edits converge by the reducer above. remove/revive
-// (ADR 016 pin 1) construct a liveness-write change and REQUIRE a `livenessId` — id-less remove
+// (pin 1) construct a liveness-write change and REQUIRE a `livenessId` — id-less remove
 // is a construction error, mirroring the atom `livenessId` model.
 export const addRow = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addRow", id, after }, path); // touches rowIds
 export const addColumn = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addColumn", id, after }, path); // touches colIds
@@ -267,14 +267,14 @@ const liveIds = (
 export const liveRowIds = (island: IslandRun): PositionId[] => { const p = island.props as unknown as TableProps; return liveIds(p.rowIds, p.rowLiveness, p.deletedRows); };
 export const liveColIds = (island: IslandRun): PositionId[] => { const p = island.props as unknown as TableProps; return liveIds(p.colIds, p.colLiveness, p.deletedCols); };
 
-// Per-id deadness readers (ADR 016) — the seam other facets (e.g. Task 2's invertChange, which
+// Per-id deadness readers — the seam other facets (e.g. Task 2's invertChange, which
 // needs "what was this id's liveness before this change") read a single id's verdict through,
 // without re-deriving the whole live list.
 export const isRowDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.rowLiveness, p.deletedRows); };
 export const isColDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.colLiveness, p.deletedCols); };
 export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.mergeLiveness, p.deletedMerges); };
 
-// The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`),
+// The invert facet (island-registry.ts's `IslandModelFacet.invertChange`),
 // registered below. BASE-DIFF style, like the core splice/mark inverses: it restores
 // `island`'s (the PRE-op state) own value rather than telescoping a fixed "undo the
 // action" rule, so undoing a REDUNDANT write (e.g. removing an already-dead row) is a
@@ -385,7 +385,7 @@ export const resolveMerges = (
     survivors.push({ id: merge.id, anchorRow: merge.anchorRow, anchorCol: merge.anchorCol, lr, lc, rowRange: [rMin, rMax], colRange: [cMin, cMax] });
   }
 
-  // Step 3 — overlap: descending-id greedy (higher op id wins by `pidCompare`, ADR 012). This
+  // Step 3 — overlap: descending-id greedy (higher op id wins by `pidCompare`). This
   // is NOT a clocked register: a merge's id carries no clock, so overlap stays decided by
   // name then counter, deterministically on every replica. Accept a
   // survivor iff its rectangle is disjoint from every accepted one; else dissolve it against the

@@ -315,7 +315,7 @@ export const captureInline = (
     // since (see islandPropsSeen above) -- a nested cell/slot edit leaves `.props`
     // unchanged, so the common case (typing inside a cell) still reuses the shell
     // verbatim, exactly as before. A DIFFERENT `.props` value (a structural op --
-    // mergeCells/unmergeCells/addRow/... via `dispatch`, ADR 017) means the island's own
+    // mergeCells/unmergeCells/addRow/... via `dispatch`) means the island's own
     // structure changed, so the stale shell is discarded and a fresh one built -- this is
     // what makes a live structural dispatch actually RENDER instead of silently updating
     // only the model (mount transaction seam, Task 1: retires the spans demo's

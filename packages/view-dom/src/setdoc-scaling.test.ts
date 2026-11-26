@@ -2,14 +2,14 @@
 //
 // THE GATE ON THE AXIS THAT REGRESSED (final whole-branch review, I1).
 //
-// ADR 023 moved the live surface from `applyExternal` (fold a peer's txn into the mount's own
+// The live surface moved from `applyExternal` (fold a peer's txn into the mount's own
 // doc) to `setDoc` (be shown the Store's). `packages/fuzz/src/store-scaling.test.ts` gates the
 // half that got FASTER -- `apply()` call counts INSIDE the Store -- and is structurally
 // incapable of seeing the half that got slower, because projection and reconcile are on the
 // other side of that seam. That is verbatim this branch's own war-story standard: a gate that
 // cannot see a thing does not report "no problems", it reports nothing in a voice that sounds
 // exactly like "no problems". So: this file counts the RENDER-side work a peer arrival causes,
-// on the same aged-record sweep, per ADR 022's enforcement rule (call counts, never wall time).
+// on the same aged-record sweep, per the enforcement rule (call counts, never wall time).
 //
 // WHAT IT MEASURES. `MountHandle.touched()` is the reconciler's own per-block counter: how many
 // block hosts `rootBinding.update()` re-entered on the last pass. Scenes, all real (`createStore`
@@ -21,8 +21,8 @@
 //                          trusts `changedChunks()`, and the cost is O(changed). THE ONLY SHAPE
 //                          THE ORIGINAL VERSION OF THIS FILE DROVE.
 //   active typist       -- ONE local keystroke folded into the mount's own doc since the last
-//                          render (which is what mount.commit does, and what ADR 023's amendment
-//                          permits between flush boundaries). The mount's doc and the Store's doc
+//                          render (which is what mount.commit does, and what is
+//                          permitted between flush boundaries). The mount's doc and the Store's doc
 //                          are now on DIFFERENT object chains, so `setDoc(store.getDoc())` hands
 //                          the projector a non-successor: `projector.ts`'s foreign-lineage guard
 //                          runs `resetIncrementalState()` and rebuilds every chunk. O(record).
@@ -57,18 +57,16 @@
 // want. That is deliberate, and it is the same move `keypress-scaling.test.ts`'s "KNOWN GAP" test
 // makes: pin the real number so a future regression that makes it WORSE goes red, and so a future
 // fix that closes it has a red/green target to flip rather than an unexamined assumption. The debt
-// is priced in ADR 023 (docs/decisions/023-editor-derives-from-store.md, "Priced honestly, part
-// two"), whose condition 1 names `changedChunks` as the mechanism views were supposed to consume --
-// and which nothing on this branch consumes. Closing it means keeping the editor's doc ON the
-// Store's lineage (i.e. not folding locally at all), which is an ADR-sized change, not a fix-pass
+// is that `changedChunks` is the mechanism views were supposed to consume --
+// and nothing on this branch consumes it. Closing it means keeping the editor's doc ON the
+// Store's lineage (i.e. not folding locally at all), which is an architectural change, not a fix-pass
 // one.
 //
-// UPDATE CONDITION, STATED EXPLICITLY: when local keystrokes reach the Store synchronously (the
-// amendment ADR 023's "Priced honestly, part two" names as the real fix -- only the WIRE stays
+// UPDATE CONDITION, STATED EXPLICITLY: when local keystrokes reach the Store synchronously (the real fix -- only the WIRE stays
 // batched), these bounds tighten toward 1. WHEN ANY OF THESE ASSERTIONS GOES RED BECAUSE THE NUMBER
 // GOT SMALLER: that is the debt being paid, and it is the tripwire firing correctly. The right
-// response is to TIGHTEN that assertion to the new bound (and strike the matching row from the
-// ADR's table once every row reads 1) -- never to widen an assertion back to keep this file green.
+// response is to TIGHTEN that assertion to the new bound (once every row reads 1, the debt is
+// paid) -- never to widen an assertion back to keep this file green.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { pid, text, marker, sumTree, tx, spliceAt, apply, type Doc, type Transaction } from "@zettel/model";
 import { createStore } from "@zettel/editor-core";
@@ -212,7 +210,7 @@ test("MEASURED DEBT: a peer arrival while the user is typing reconciles the WHOL
     sel.addRange(r);
     expect(s.typeLocally(), `n=${n}: fixture check -- a local keystroke itself stays O(1)`).toBe(1);
 
-    // The expedited flush ADR 023's amendment requires: the Store holds the keystroke BEFORE the
+    // The expedited flush: the Store holds the keystroke BEFORE the
     // render. Data loss is not the defect here -- cost is.
     s.flushLocal();
 
@@ -234,8 +232,7 @@ test("MEASURED DEBT: a peer arrival while the user is typing reconciles the WHOL
   }
 });
 
-// PIN ON A NAMED DEBT (ADR 023, "Priced honestly, part two" -- the 2026-08-03 owner-authorised
-// correction). NOT the active-typist debt above: nobody types in this scene. The idle-reader row
+// PIN ON A NAMED DEBT. NOT the active-typist debt above: nobody types in this scene. The idle-reader row
 // at the top of this file asserts 1 for a SINGLE in-order arrival -- the only shape it drove. This
 // row is the same idle reader, but the batching scheduler handed the Store TWO peer entries in one
 // `applyExternal` call (`refresh()`'s `client.integrate` over a `fresh` batch of more than one
@@ -271,8 +268,7 @@ test("MEASURED DEBT: a two-entry applyExternal integrate reconciles the WHOLE re
   }
 });
 
-// PIN ON A NAMED DEBT (ADR 023, "Priced honestly, part two" -- the 2026-08-03 owner-authorised
-// correction). Same family as the two-entry row above -- an idle reader, no typing -- but reached
+// PIN ON A NAMED DEBT. Same family as the two-entry row above -- an idle reader, no typing -- but reached
 // by a different door: TWO separate `applyExternal` calls, the second stamped with a seq LOWER
 // than the first's (a peer transaction arriving out of causal order, which a render deferred by an
 // open composition can accumulate into a single later `setDoc` just as easily as it can accumulate

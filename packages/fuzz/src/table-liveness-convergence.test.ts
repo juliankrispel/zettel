@@ -1,4 +1,4 @@
-// The Task 1 convergence gate for the axis/merge LWW liveness registers (ADR 016): concurrent
+// The Task 1 convergence gate for the axis/merge LWW liveness registers: concurrent
 // register writes (remove/revive/add/merge) from >=2 agents must converge on an IDENTICAL
 // liveRowIds/liveColIds/resolveMerges reading regardless of delivery order — including races
 // where BOTH agents write the SAME row/col/merge id (one removes, the other revives), which is

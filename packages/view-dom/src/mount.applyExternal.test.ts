@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// Transactions IN (ADR 017, the mount transaction seam, Task 4): `MountHandle.applyExternal`
+// Transactions IN (the mount transaction seam, Task 4): `MountHandle.applyExternal`
 // integrates a peer's transaction(s) into the local doc -- apply, re-render ONCE, preserve
 // the local caret (via Task 3's anchor snapshot/restore), advance the id clock (Pin 1), and
 // add NO History entry (no undo unit, `onCommit` does NOT fire -- no echo). `subscribe`'s bare
 // change-ping DOES fire (the UI must repaint). See docs/superpowers/specs/
-// 2026-07-24-mount-transaction-seam-design.md and docs/decisions/017-mount-transaction-seam.md.
+// 2026-07-24-mount-transaction-seam-design.md.
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   doc, marker, text, pid, addMark, spliceAt, tx, apply, materialize, positionCount, pidCompare,
@@ -131,7 +131,7 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
   // Both the local mount AND the "remote" transaction below use agent "user" -- the
   // realistic same-user, multiple-device/session scenario Pin 1 protects: absent
   // clock-advance, the two allocators' counters collide/underrank each other, and
-  // ADR 012's cross-agent LWW asymmetry doesn't apply (same agent -> pure counter compare).
+  // the cross-agent LWW asymmetry doesn't apply (same agent -> pure counter compare).
   handle = mount(root, oneBlockDoc("hello"), { agent: "user" });
   const p = root.querySelector("p")!;
   // Select "ell" (model offsets [2,5), "h|ell|o") and bold it -- one local edit,

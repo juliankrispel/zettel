@@ -1,10 +1,9 @@
-// Tier-2: the aged-record SCALING harness (ADR 022 — docs/decisions/022-keypress-derived-state-
-// locality.md). Tier-1 gates (projection-incremental.test.ts, keypress-replay.test.ts)
+// Tier-2: the aged-record SCALING harness. Tier-1 gates (projection-incremental.test.ts, keypress-replay.test.ts)
 // each pin call counts at ONE fixed, small fixture — real
 // and valuable, but a bound proven at N=8 is not evidence it holds at N=8,000; it is one point on
 // a curve nobody swept. This file sweeps `buildAgedRecord` (aged-record.ts) across growing sizes
 // and re-runs the same call-count assertion at each — spying on `projector()`'s own recompute
-// counters, never wall time (per ADR 022's enforcement section), so a regression cannot hide
+// counters, never wall time, so a regression cannot hide
 // behind a fast machine.
 import { expect, test } from "vitest";
 import { pid, text, apply, tx, spliceAt, type Doc } from "@zettel/model";
@@ -48,7 +47,7 @@ test("a BACKSPACE keystroke recomputes O(1) chunks and blocks, independent of re
     // returns a fresh value, never mutates `base`) so the O(blocks) SumTree build itself, which
     // this gate does not care about, isn't paid 3× per size.
     const base = buildAgedRecord(n);
-    // front, middle, and last block — the ADR 009 cascade this repo has hit before was a
+    // front, middle, and last block — the cascade this repo has hit before was a
     // front-of-doc-specific tail, so locality must hold WHEREVER the keystroke lands, not just at
     // the position a single fixed-size fixture happened to exercise.
     const targets = [0, n >> 1, n - 1];
@@ -67,7 +66,7 @@ test("a BACKSPACE keystroke recomputes O(1) chunks and blocks, independent of re
   }
 });
 
-// THE DISCLOSED GAP (ADR 022's enforcement clause: a recompute-from-scratch path must name its
+// THE DISCLOSED GAP (a recompute-from-scratch path must name its
 // known clients, not hide behind "no realistic op reaches here"). Every existing pass-4 regression
 // (projection-incremental.test.ts) fixes its ROOT COUNT at 1–2 via a nested list/list-item chain —
 // proof that `forestVisits()` is O(dirty+depth) THERE says nothing about a flat document, where

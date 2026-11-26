@@ -70,7 +70,7 @@ test("pin 10 (control): same-agent removeRow -> undo(revive) -> removeRow conver
 // Agent A locally removes then undoes (revives, real engine) a row. Concurrently — never
 // having seen A's revive — agent B either removes or revives the SAME row. `agentB` spans both
 // sides of "a" in pidCompare's agent-sort order ("0" < "a" < "b"/"z"), so this sweeps both
-// directions of the ADR-012 cross-agent asymmetry the register inherits from the atom model.
+// directions of the cross-agent asymmetry the register inherits from the atom model.
 // Unlike the atom-level anchor-resolution races (which CAN be order-dependent at raw,
 // unrebased delivery — see delivery-order.test.ts's coincident-insert regression), a register
 // write has no positional dependency: `writeLiveness` is a pure per-id max-fold over whichever

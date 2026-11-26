@@ -1,4 +1,4 @@
-// Collaborative-undo convergence gates (ADR 017, mount-transaction-seam, Task 5, pin 2): the
+// Collaborative-undo convergence gates (mount-transaction-seam, Task 5, pin 2): the
 // interleaving fuzz. `local edit -> remote applyExternal -> local undo -> both replicas
 // converge`, and the redo cycle (`undo -> remote applyExternal -> redo`), including the
 // coincident-insert-anchor family (Bucket-2, delivery-order.ts's own divergence class) --
@@ -6,7 +6,7 @@
 // delivery-order harness (packages/fuzz/src/delivery-order.ts): `causalOrders` enumerates
 // every causal-order-respecting delivery (per-agent order preserved, cross-agent free), and
 // `deliveryOrderFree` checks raw delivery agrees with itself across every such order AND with
-// rebase-delivery. See docs/decisions/017-mount-transaction-seam.md and
+// rebase-delivery. See
 // docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pin 2).
 import { test, expect } from "vitest";
 import fc from "fast-check";
@@ -65,7 +65,7 @@ const buildInterleaveTriple = (
 
 // Build [localEdit, undoTx, remoteEdit, redoTx] -- the redo-cycle shape (`local edit -> local
 // undo -> remote applyExternal -> local redo`). `redo` reads local History alone
-// (`applyExternal` never touches it, per ADR 017's bypass-History policy), so the remote
+// (`applyExternal` never touches it -- the bypass-History policy), so the remote
 // arrival landing BETWEEN the undo and the redo must not disturb redo eligibility.
 const buildRedoQuad = (
   base: Doc, localEdit: Transaction, remoteEdit: Transaction,
@@ -158,7 +158,7 @@ test("PIN 2 redo-of-coincident-insert (NAMED, characterization): RAW delivery in
   const orders = causalOrders(quad); // per-agent ("a": local/undo/redo) order preserved; "b" (remote) free
 
   // RAW delivery (the applyExternal mechanism itself -- "the seam applies what it is given
-  // in the order given", ADR 017): order-DEPENDENT, inheriting the pre-existing gap -- NOT
+  // in the order given"): order-DEPENDENT, inheriting the pre-existing gap -- NOT
   // every causal order agrees on the same final reading.
   const rawFingerprints = new Set(orders.map((o) => materialize(rawDeliver(base, o))));
   expect(

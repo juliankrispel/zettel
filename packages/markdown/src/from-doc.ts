@@ -3,7 +3,7 @@
 // The interesting half is refusal. A record holds things markdown has no words for —
 // comment threads, gloss handles, decorations, whole regions of conversation — and an
 // export that dropped them silently would be lossy in the way that is hardest to notice:
-// the file looks complete. So every one of them goes out through ADR 021's sink instead.
+// the file looks complete. So every one of them goes out through the skip sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
 import { attributesAt, offsetOf, type Doc, type SkipSink } from "@zettel/model";
 import { project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";

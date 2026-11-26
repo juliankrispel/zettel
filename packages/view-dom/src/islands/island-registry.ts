@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// Frozen — see ADR 004.
+// Stable contract: island packages depend on this shape.
 //
 // The VIEW facet of an island type: how a projected IslandNode becomes its DOM shell
 // (a table's `<table>`), and — for an island with nested editing hosts (a table's cells)

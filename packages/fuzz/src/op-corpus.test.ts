@@ -75,7 +75,7 @@ test("undo-revive, multi-range, and contiguous-double-insert are two-generation 
 });
 
 // THE ATTRIBUTION PIN for `two-seat-duel`, and it guards a failure mode the other members do not
-// have. Its transactions come from ADR 023's `concurrency-fixture.ts`, which builds each seat's
+// have. Its transactions come from `concurrency-fixture.ts`, which builds each seat's
 // edit against that seat's own view of a BASE doc. The member threads the gate's own `d` through
 // as that base (`twoSeatInterleaving({ ..., base: d })`) precisely so every `after` anchor resolves
 // in the doc the gate primed on.

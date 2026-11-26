@@ -10,8 +10,8 @@ import { rootBlocks } from "@zettel/projection";
 // Task 9 (§F) — named regressions pinning the undo-slice behaviors that were the
 // whole point of the slice: (a) a corrected-parent adoption undone must not perturb
 // an unrelated subtree's projected identity, and (b) an expanding mark's boundary
-// growth from an insert must undo back to the EXACT pre-insert anchors/attrs (ADR
-// 002). Both build their undo tx the REAL way — commit to a `History`, then call
+// growth from an insert must undo back to the EXACT pre-insert anchors/attrs.
+// Both build their undo tx the REAL way — commit to a `History`, then call
 // `undo` — never a hand-rolled inverse (mirrors arbitraries.ts's `arbUndoTriple`).
 
 const eq = (a: unknown, b: unknown): void => expect(JSON.stringify(a)).toBe(JSON.stringify(b));
@@ -139,7 +139,7 @@ test("mark-expansion-boundary: undoing an insert at an expanding mark's end boun
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
 
   // Bit-identical to pre-insert: same resolved [start,end) AND the same projected
-  // text-node attrs (ADR 002's expansion boundary is restored exactly, not just
+  // text-node attrs (the expansion boundary is restored exactly, not just
   // approximately — ids are tombstoned in place, not re-anchored).
   expect(resolveAnchor(d, boldChange.markOp.start)).toBe(preS);
   expect(resolveAnchor(d, boldChange.markOp.end)).toBe(preE);

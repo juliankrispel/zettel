@@ -47,7 +47,7 @@
 //     (six single-character inserts from TWO seats, delivered in a causal permutation; the
 //      arithmetic is `typing`'s, the provenance is not -- see the member's own comment)
 //   retire-promotes-runner-up (3 generations): every generation live +0, full +0
-//     (three MARK ops -- two competing blockType claims and an ADR 019 retirement of the winner.
+//     (three MARK ops -- two competing blockType claims and a retirement of the winner.
 //      Zero is the honest number, not a missing measurement: `applyOp`'s mark branch returns
 //      `{ ...doc, markOps: [...] }` and REUSES the store object, so no position moves and the
 //      store's own lineage does not advance. That is the property, and it is why this member
@@ -104,7 +104,7 @@
 //
 // 0. CLOSED 2026-08-04 -- NO TWO-SEAT CONCURRENCY SHAPE. This was the third hole, and unlike the
 //    two below it was disclosed as a `pending` MEMBER rather than as a paragraph, because the
-//    fixture it needed was owned by another branch in flight (ADR 023). That branch landed;
+//    fixture it needed was owned by another branch in flight. That branch landed;
 //    `two-seat-duel` now calls `concurrency-fixture.ts` by name and all three layers' negative
 //    gates exercise it. Recorded here rather than deleted, because the shape of the disclosure is
 //    the reusable part: a declared-but-skipped member made the gap visible to every consumer of
@@ -136,7 +136,7 @@
 //    offset 0. Same front-of-record limit, one offset further forward.
 //    So no negative gate on this branch has ever exercised a MID-RECORD or END-OF-RECORD edit.
 //    That matters because the front of a record is where fast paths are most likely to be right --
-//    the repo's own ADR 009 incident was a front-of-doc-specific tail, and
+//    the repo's own earlier incident was a front-of-doc-specific tail, and
 //    `keypress-scaling.test.ts` sweeps three edit positions precisely because locality must hold
 //    wherever the keystroke lands. The fixtures cannot compensate: the edit offset is the member's
 //    choice, not the fixture's.
@@ -182,7 +182,7 @@ import {
   text as textRun, turnInto, tx,
   type Doc, type PositionId, type Transaction,
 } from "@zettel/model";
-// ADR 023's fixture, imported by name rather than reimplemented -- see `two-seat-duel` below.
+// The two-seat concurrency fixture, imported by name rather than reimplemented -- see `two-seat-duel` below.
 import { shuffleArrivals, twoSeatInterleaving } from "./concurrency-fixture.js";
 
 const meta = { origin: "corpus", agent: "corpus/seat" } as const;
@@ -313,7 +313,7 @@ const firstLiveMarkerOf = (d: Doc): PositionId => {
 };
 
 // gen1: claim A (`list-item`) on the first marker. gen2: claim B (`heading`), which OUTRANKS A by
-// pidCompare -- same agent, higher counter. gen3: an ADR 019 retirement NAMING B, after which the
+// pidCompare -- same agent, higher counter. gen3: a retirement NAMING B, after which the
 // effective block type must fall back to A. That fallback is impossible from a winner-only index
 // state, which is exactly what this member exists to falsify.
 const retirePromotesRunnerUpEdit = (d: Doc): Generations => {
@@ -468,7 +468,7 @@ const RAW_CORPUS: readonly RawMember[] = [
   },
   {
     // WAS `pending` UNTIL 2026-08-04. The declaration read: "The two-seat concurrency fixture is
-    // owned by ADR 023 (branch `agent/editor-derives-from-store`). Declared here so the gap is
+    // owned by another branch (`agent/editor-derives-from-store`). Declared here so the gap is
     // visible; DO NOT build a second one. When that branch lands, replace `pending` with real
     // `steps` that call THEIR fixture by name." That branch landed; this is that replacement, and
     // no second fixture was built. `concurrency-fixture.ts` is theirs, imported by name.
@@ -490,7 +490,7 @@ const RAW_CORPUS: readonly RawMember[] = [
     // WHAT THE SHAPE IS. Two seats each edit against THEIR OWN view (base plus only their own
     // prior edits), which is what makes these genuinely concurrent rather than sequential, and
     // `coincident: true` aims both at the SAME offset -- the shape that produced the `" heBAllo"`
-    // vs `" heABllo"` divergence ADR 023 exists for. `shuffleArrivals` then delivers them in a
+    // vs `" heABllo"` divergence the replay Store exists to prevent. `shuffleArrivals` then delivers them in a
     // CAUSAL permutation: each seat's own transactions keep their relative order, cross-seat
     // interleaving is free. So every generation here is one peer transaction landing on the
     // previous generation, which is exactly what a gate that classifies generation by generation
@@ -507,7 +507,7 @@ const RAW_CORPUS: readonly RawMember[] = [
   },
   {
     // ADDED 2026-08-05 by the Reading API slice. Two competing `blockType` claims on ONE marker,
-    // then an ADR 019 retirement of the WINNER. The effective type must fall back to the loser --
+    // then a retirement of the WINNER. The effective type must fall back to the loser --
     // impossible from a winner-only state, which is why `IndexState` (packages/model/src/
     // reading-index.ts) holds claim SETS. This member exists to make that structural decision
     // falsifiable rather than merely argued, and the mutation that keeps only the winning claim

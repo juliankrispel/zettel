@@ -40,7 +40,7 @@ export interface Editor {
   selectAll(): void;
   undo(): void;
   redo(): void;
-  // Commands IN (ADR 017, the mount transaction seam): re-exposes
+  // Commands IN (the mount transaction seam): re-exposes
   // MountHandle.dispatch (see @zettel/view-dom's mount.ts) -- commits a
   // caller-built op (or ops) through the real commit/history/render/selection
   // loop, as one undo unit. The seam a collaboration client (or any code
@@ -62,12 +62,12 @@ export interface Editor {
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   /** Commit a structural op against the outer document even when focus is inside an island slot. */
   dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
-  // Transactions OUT (ADR 017, the mount transaction seam): re-exposes
+  // Transactions OUT (the mount transaction seam): re-exposes
   // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
   // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
   // comment for the full contract (no echo for applyExternal, re-entrancy queueing).
   onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
-  // Transactions IN (ADR 017, the mount transaction seam): re-exposes
+  // Transactions IN (the mount transaction seam): re-exposes
   // MountHandle.applyExternal -- integrates a peer's transaction(s) into the
   // local doc: applies the ops, re-renders once, preserves the local caret,
   // advances the id clock (so a later local undo still dominates an
@@ -75,12 +75,12 @@ export interface Editor {
   // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
-  // ADR 023: re-exposes MountHandle.setDoc -- show an ALREADY-INTEGRATED document instead of
+  // Re-exposes MountHandle.setDoc -- show an ALREADY-INTEGRATED document instead of
   // folding a transaction of its own. Adds no History entry, fires `subscribe` but never
   // `onCommit`, and preserves the local caret. See mount.ts's setDoc doc comment for the full
   // contract.
   setDoc(doc: Doc): void;
-  // ADR 023 amendment, refinement 1: re-exposes MountHandle.observeIds -- advance the id
+  // Re-exposes MountHandle.observeIds -- advance the id
   // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
   // `opts.resolveAgainst` is deprecated and ignored (see txn-loop.ts's `observeIds`): ids in a
   // change are found structurally, so no caller needs to name a doc, deferring or not.
@@ -88,7 +88,7 @@ export interface Editor {
     /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
     readonly resolveAgainst?: Doc;
   }): void;
-  // ADR 023 amendment (clarified 2026-08-03): re-exposes MountHandle.isComposing -- the ONE
+  // Re-exposes MountHandle.isComposing -- the ONE
   // authority on "is a composition open right now", reaching mount's own composition gate.
   // No consumer of this editor may keep its own tracker of composition state; this is the
   // read side, and mount's own private compositionstart/compositionend listeners are the
@@ -98,7 +98,7 @@ export interface Editor {
   // Re-render the current Doc and decoration providers without producing a transaction.
   refresh(): void;
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
-  // resolvable selection (ADR 017's deferred production selection->model-offset seam --
+  // resolvable selection (the production selection->model-offset seam --
   // re-exposes MountHandle.selectionOffsets). This is the production path from a live
   // Selection to a model offset a consumer building a comment op needs (buildComment's
   // `[from, to)`), replacing the TEST/DEBUG-ONLY debugResolveDomPoint the seam-demo page
@@ -317,7 +317,7 @@ export const createEditor = (opts?: {
   // unchanged). The ONLY safe way to reuse the seed doc's own authoring agent -- see the WARNING
   // above.
   alloc?: Allocator;
-  // Skip-sink pass-through (ADR 021 Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
+  // Skip-sink pass-through (Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
   // createTxnLoop's `onSkip` (see txn-loop.ts). Omitted -> silent, byte-identical to prior
   // behavior. One sink for both Task 5's hook-containment (`hook-threw`) and a peer transaction's
   // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/a host's

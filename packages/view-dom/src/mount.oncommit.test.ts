@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Transactions OUT (ADR 017, the mount transaction seam, Task 2): `MountHandle.onCommit`
+// Transactions OUT (the mount transaction seam, Task 2): `MountHandle.onCommit`
 // fires once per LOCAL commit with the exact committed Transaction + its origin (edit /
-// dispatch / undo / redo). Distinct from `subscribe()`'s bare change-ping -- see the ADR's
-// "which event fires when" note. `applyExternal` (Task 4) deliberately does NOT fire this
+// dispatch / undo / redo). Distinct from `subscribe()`'s bare change-ping.
+// `applyExternal` (Task 4) deliberately does NOT fire this
 // channel (no echo); that's out of scope here, only designed for.
 //
 // Re-entrancy (amendment 1): a listener may synchronously call `dispatch` (a bot

@@ -130,7 +130,7 @@ test("resolveMerges converges (layout AND notes) under concurrent table-op pairs
 // It FAILS if applyTableChange appends merges unsorted (concurrent disjoint merges -> [A,B] vs
 // [B,A]); it PASSES because applyTableChange sorts merges by id on append — the same
 // sort-on-write discipline the pre-register dead-set used before remove/revive moved to the
-// writeLiveness LWW register (ADR 016).
+// writeLiveness LWW register.
 const rawMergeProps = (island: IslandRun): string => {
   const p = island.props as unknown as TableProps;
   // Read merges/deletedMerges in their STORED order -- no .sort(), no canonicalization. This is

@@ -69,7 +69,7 @@ test("retire-promotes-runner-up: retiring the winning blockType claim promotes t
   expect(typeOfFirstBlock(docs[2]!), "gen3: retiring B must promote A, not fall to the run's own type").toBe("list-item");
 });
 
-// The fold is order-free about RETIREMENT, and that is not decoration: ADR 019 §2's convergence
+// The fold is order-free about RETIREMENT, and that is not decoration: the convergence
 // claim is exactly this. A retirement delivered BEFORE the claim it names must still suppress it,
 // which is only possible because `IndexState` carries the grow-only retired set rather than merely
 // deleting from the claim arrays.

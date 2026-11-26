@@ -14,7 +14,7 @@ import { stableStringify } from "./properties.js";
 // NOT `project()` equality (that's asserted separately) and NOT markOps array-identity
 // (append order is replica-dependent and immaterial to the value) — it is the raw
 // live+dead atom sequence, which is exactly what the round-trip must preserve verbatim
-// per ADR 015 ("a storage format, not a correction pass").
+// ("a storage format, not a correction pass").
 const withoutSlots = (r: Run): Record<string, unknown> => {
   const rest: Record<string, unknown> = { ...r };
   delete rest["slots"];

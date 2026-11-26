@@ -71,7 +71,7 @@ test("deleting a placed island via an external splice: no throw, host cardinalit
 // emergent property of every SHIPPED facet naming ITSELF in its own `slotPath` -- core does
 // not enforce it. A facet whose host discovery names a DIFFERENT island (a plausible shape
 // once nested/unplaced islands are addressable, spec §2) is not protected the same way: a
-// `setDoc` (ADR 023, a Store-derived whole-doc replacement) landing between this host's last
+// `setDoc` (a Store-derived whole-doc replacement) landing between this host's last
 // render and its next `.update()` can leave `prefix` naming an island that is genuinely gone
 // from the new doc -- not tombstoned (tombstones are always retained and still resolve),
 // truly absent. This fake facet exists ONLY to construct that gap deterministically, without

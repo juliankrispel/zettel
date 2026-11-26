@@ -1,5 +1,4 @@
-// The sumtree's fallback gates (ADR 022 as amended — docs/decisions/022-keypress-derived-state-
-// locality.md; audit row 11). `packages/model/src/sumtree.ts` keeps two fast paths tried in order
+// The sumtree's fallback gates (audit row 11). `packages/model/src/sumtree.ts` keeps two fast paths tried in order
 // — `tryFastSplice ?? tryFastRangeDelete` — and ONE recompute-from-scratch body behind them, which
 // flattens the whole tree, re-splices and rebuilds (`indexLeavesFresh` writes one HAMT entry per
 // atom in the document). This file is the pair of gates that keeps that dispatch honest, in the
@@ -291,15 +290,15 @@ test("a delete-and-insert after an unknown id reports unresolvable-after+unresol
 });
 
 // The adversarial/corrupted-input control. No realistic op names a position the store has never
-// seen; a cross-document or truncated transaction does. ADR 022's exception explicitly allows a
-// control "at whatever level can construct one" — here that level is still the public API.
+// seen; a cross-document or truncated transaction does. A control is explicitly allowed
+// "at whatever level can construct one" — here that level is still the public API.
 test("a delete naming an id this store has never seen reports unknown-id+unknown-id", () => {
   const store = seamStore();
   const reported = collectFallbacks(() => { store.applySplice([UNKNOWN], [], pid("l", 9), "doc-start", []); });
   expect(reasonsOf(reported)).toEqual(["unknown-id+unknown-id"]);
 });
 
-// The realistic one, and the shape ADR 022's Context cites: a revive. Undo of a CONTIGUOUS delete
+// The realistic one: a revive. Undo of a CONTIGUOUS delete
 // does NOT reach here — that is the bounded window `tryFastRangeDelete` fast-paths, and
 // sumtree.test.ts:481 pins it. This is a revive whose ids resolve to a NON-CONTIGUOUS leaf set:
 // two deletes in leaves 1 and 3, undone together.
@@ -385,8 +384,8 @@ test("a splice with no ids and no content reports empty-edit+no-liveness-range, 
 
 // NO CONTROL, DECLARED: `degenerate-range-leaf`. It requires a zero-run leaf that owns a position
 // id, and by the `chunkRuns` argument above a zero-run leaf only ever exists ALONE in an empty
-// document, owning no ids. It is a defensive guard inside a fast path, not a fallback, so ADR 022's
-// dead-code corollary does not reach it — it retires a fallback no input can reach, and this
+// document, owning no ids. It is a defensive guard inside a fast path, not a fallback, so the
+// dead-code rule does not reach it — it retires a fallback no input can reach, and this
 // layer's fallback has the seven clients controlled above. Recorded here so a future reader meets
 // the reachability argument instead of re-deriving it, or "cleaning up" a guard on the model's
 // correctness path.

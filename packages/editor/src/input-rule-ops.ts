@@ -2,7 +2,7 @@
 // trigger means; this turns that decision into the model's own ops, as ONE list. The
 // surface hands the list to `dispatch`, which commits it as one compound transaction —
 // so the whole conversion is a single undo unit and one Cmd+Z gives the author back the
-// literal characters they typed (ADR 017's seam contract).
+// literal characters they typed (the seam contract).
 //
 // Model-level and DOM-free, so every property worth pinning — the trigger really
 // disappears, an ordered item really gets an `ordered-list` container, undo really

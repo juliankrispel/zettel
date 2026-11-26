@@ -6,7 +6,7 @@ import { mount, type MountHandle } from "../src/index.js";
 import { registerTableIsland, tableIsland, cellKey, mergeCells, unmergeCells } from "@zettel/island-table";
 
 // Merged-cell table demo (Task 5, table-spans; driven via MountHandle.dispatch since the
-// mount transaction seam, ADR 017 Task 1). A SEPARATE page from table.html so this demo's
+// mount transaction seam, Task 1). A SEPARATE page from table.html so this demo's
 // merge/unmerge interactions can never perturb table.e2e.ts's existing 2x2-table assertions
 // (the showDeleted/table lesson -- see .superpowers/sdd/task-5-brief.md). Seeds a plain 3x3
 // table (no merge), and exposes Merge/Unmerge controls -- both DOM buttons and a
@@ -45,7 +45,7 @@ const host = document.getElementById("spans-editor")!;
 
 const handle: MountHandle = mount(host as HTMLElement, seedDoc());
 
-// unmergeCells requires a livenessId (ADR 016 -- merge liveness is an LWW register). The
+// unmergeCells requires a livenessId (merge liveness is an LWW register). The
 // demo mints a fixed one; a real client would mint a fresh one per unmerge gesture, but a
 // stable id is fine here (this window only ever unmerges the one live merge at a time).
 const UNMERGE_LIVENESS_ID = pid("unmerge", 0);

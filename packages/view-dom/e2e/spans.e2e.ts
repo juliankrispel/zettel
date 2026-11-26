@@ -95,7 +95,7 @@ test("unmerge: restores BOTH cells, the covered one reappearing with its ORIGINA
   await expect(anchor).not.toHaveAttribute("colspan");
   await expect(covered).toHaveCount(1);
   // the covered cell's ORIGINAL text survived the merge/unmerge round-trip untouched --
-  // this is the tombstone-not-prune property (ADR: merges/deletedMerges) proven end to end.
+  // this is the tombstone-not-prune property (merges/deletedMerges) proven end to end.
   await expect(covered).toHaveText("R0C1");
   await expect(anchor).toHaveText("R0C0");
 

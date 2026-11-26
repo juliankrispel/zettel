@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// ADR 023: the editor stops integrating and starts being SHOWN a document. `setDoc` inherits
+// The editor stops integrating and starts being SHOWN a document. `setDoc` inherits
 // every clause of the old applyExternal contract -- no History, no onCommit echo, a repaint
 // ping, and a surviving caret. The caret clause is not theoretical: refresh() shipped without
 // it and a peer moving their cursor dropped the local caret to block start.

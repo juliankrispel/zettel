@@ -1,8 +1,8 @@
-// Per-id LWW liveness registers (ADR 016) — the axis-level analogue of the atom `livenessId`
+// Per-id LWW liveness registers — the axis-level analogue of the atom `livenessId`
 // model. removeRow/removeColumn/unmergeCells now WRITE a register entry (never a monotonic
 // tombstone-only append); reviveRow/reviveColumn/reviveMerge write the opposite verdict. Two
-// writes to the SAME id converge on whichever carries the higher livenessId (pidCompare, ADR
-// 012), regardless of delivery order. The legacy deletedRows/deletedCols/deletedMerges arrays
+// writes to the SAME id converge on whichever carries the higher livenessId (pidCompare),
+// regardless of delivery order. The legacy deletedRows/deletedCols/deletedMerges arrays
 // stay load-compat ONLY: read as dead-at-−∞ when the register has no entry for an id, but never
 // written by current code.
 import { expect, test } from "vitest";

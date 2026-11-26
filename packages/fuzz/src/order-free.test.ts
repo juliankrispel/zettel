@@ -1,4 +1,4 @@
-// ADR 023, gate 1. The same op set delivered in N different causal orders must materialize
+// Gate 1. The same op set delivered in N different causal orders must materialize
 // byte-identically. This is the property whose absence let the editor's arrival-order fold
 // diverge from the record for as long as nobody looked.
 import { expect, test } from "vitest";

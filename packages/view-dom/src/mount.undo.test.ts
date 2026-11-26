@@ -96,8 +96,7 @@ test("coalescing: a caret move between bursts breaks the group into TWO distinct
   // past its own "undo"-kind entry to the next real, still-live edit. This
   // is exactly the proof this test exists for: group-0 ("ab") and group-1
   // ("X") were genuinely two distinct units, now demonstrated cleanly by
-  // undoing both in sequence rather than by a same-unit redo toggle. See
-  // ADR 012's "Multi-level undo" note (RESOLVED) and the
+  // undoing both in sequence rather than by a same-unit redo toggle. See the
   // undo-engine-multilevel slice.
   handle.undo();
   expect(materialize(handle.getDoc())).toBe(" "); // walks back and removes group-0 too
@@ -332,7 +331,7 @@ test("collapsed formatBold stores a pending mark -- no bail, no doc change (M3.2
 });
 
 // ---------------------------------------------------------------------------
-// Multi-level undo (walk-back) -- RESOLVED, see ADR 012
+// Multi-level undo (walk-back) -- RESOLVED
 //
 // @zettel/model's History (packages/model/src/history.ts) used to be
 // single-level only: `undo()` appended its inverse to the log's tail as an
@@ -345,7 +344,7 @@ test("collapsed formatBold stores a pending mark -- no bail, no doc change (M3.2
 // and consecutive redos walk forward again -- until a fresh edit is
 // committed, which clears redo eligibility for everything before it (the
 // undone entries stay in the append-only log, unreachable but not deleted).
-// See ADR 012's "Single-level undo" note (now RESOLVED) and the fuzz walk
+// See the fuzz walk
 // property in packages/fuzz.
 // ---------------------------------------------------------------------------
 
