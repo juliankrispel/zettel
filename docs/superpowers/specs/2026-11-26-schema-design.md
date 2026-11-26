@@ -389,6 +389,14 @@ keymap({ Enter: [exitCalloutWhenEmpty], "Mod-Shift-H": [(s) => toggleMark(s.sele
 
 - For a key, commands are tried in the order of the `keys` list, then within each keymap in
   array order. The first to return an `Edit` wins.
+- **No priorities (Julian, 2026-11-26).** A priority is chosen by a package author who cannot
+  know what else is installed; list order is chosen by the app author, in one visible place.
+  Commands are expected to be narrow (they answer only in their own block or situation), so order
+  decides nothing unless two commands claim the same key in the same state.
+- **Conflict warning.** Because commands are pure, a development build asks every command bound
+  to a pressed key, not only the first. When more than one returns an edit it logs which
+  commands, from which keymaps, and which one won. A production build stops at the first. The
+  warning can be silenced per key for an overlap the app intends.
 - Core's last resort, when nothing claims a key: Enter splits, Backspace and Delete remove a
   character or join blocks, typing inserts text. An editor with no keymaps still edits.
 - `editor.run(command)` applies one; `editor.can(command)` reports whether it would return an
