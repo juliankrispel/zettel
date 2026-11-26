@@ -10,9 +10,10 @@ import type { Run } from "./runs.js";
 // ── Task 6: liveness is a convergent LWW register ────────────────────────────
 //
 // Per position, liveness is a last-writer-wins register keyed by the op's
-// `livenessId` under `pidCompare` (agent-first, then counter). A delete/revive wins
-// a position ONLY when its id strictly outranks the position's current livenessId
-// (absent = −∞). The winner is the pidCompare-MAX op over everything that touched the
+// `livenessId` stamp under `stampCompare` (the transaction's clock first, then agent, then
+// counter; these transactions are clockless, so agent and counter decide). A delete/revive
+// wins a position ONLY when its stamp strictly outranks the position's current livenessId
+// (absent = −∞). The winner is the stampCompare-MAX op over everything that touched the
 // position, so the outcome is independent of application order — that is convergence.
 
 // Run a doc on both backends so the register logic is verified on the array oracle AND

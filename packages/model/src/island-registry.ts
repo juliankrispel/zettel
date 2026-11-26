@@ -32,6 +32,14 @@ export interface IslandModelFacet {
   // change's id — and pick the winner with `stampCompare` (clock first, the writer's name only on a tie) — never with
   // `pidCompare`, which would let a lower-named writer's later write lose. The stored stamp is
   // what `highClock` finds when it scans props, so an engine's next write lands above it.
+  //
+  // RESERVED SHAPES IN `props`. Core reads props STRUCTURALLY, through plain objects and arrays,
+  // without asking this facet (high-clock.ts): any object with a numeric `clock` field is read as
+  // a stamp, so never use a field named `clock` for anything else; and any object with a string
+  // `agent` and a non-negative integer `counter` is read as a position id (and one with such an
+  // `id` and an integer `length` as an id range claiming `id.counter + length - 1`), so the id
+  // allocators stay above it. Reading too much is safe; a field that looks like none of these is
+  // invisible to both scans.
   readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;
   readonly fieldTouches: Readonly<Record<string, readonly string[]>>; // op-kind -> props fields it writes (legibility + fuzz metadata)
   // ADR 016: the general invert facet. Given the PRE-op island state (`island`) and the
@@ -51,8 +59,8 @@ export interface IslandModelFacet {
   // `rows`/`cols`); `idsInProps` enumerates every id a FULL `props` object carries (once
   // used when an island run is INSERTED wholesale, e.g. a splice bringing in an
   // already-populated table — its `props.rowIds`/`colIds` etc. need the same
-  // clock-advance a freshly-minted id would; that now goes through `propsIds`, below). Both are LIBERAL, not "minted-ids-only":
-  // report every id you know about, including a plain reference to something that
+  // clock-advance a freshly-minted id would; that now goes through `propsIds`, below).
+  // Both are LIBERAL, not "minted-ids-only": report every id you know about, including a plain reference to something that
   // already existed — `Allocator.observe` no-ops unless it actually needs to advance, so
   // over-reporting is harmless and under-reporting is the bug this hook exists to close.
   // Both are optional and default to "no ids" — an island type that doesn't implement

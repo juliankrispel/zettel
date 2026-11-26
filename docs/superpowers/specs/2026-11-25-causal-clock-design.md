@@ -88,7 +88,9 @@ not depend on which types are registered.
   `stampCompare`.
 - *Island properties.* The model facet's `applyChange` receives the clock as a third
   argument, and each island attaches it to the op id it already stores for its registers.
-  An island's `idsInProps` must return those stored ids, so `highClock` can see them.
+  `highClock` finds stamps in island props by a structural scan, so any object in props with a
+  numeric `clock` field is read as a stamp, and island authors must not use a field named
+  `clock` for anything else.
 
 **The sites.** `pidCompare` picks a winner at these places today; all move to
 `stampCompare`:

@@ -47,11 +47,12 @@ test("overlapping deletes remove the intersection once", () => {
 
 // Regression (liveness register through rebase): two concurrent deletes of the SAME
 // position with different livenessIds, then a revive whose id sits BETWEEN them. The
-// per-op (applySplice) layer resolves liveness as a pidCompare-MAX LWW register, so the
+// per-op (applySplice) layer resolves liveness as a stampCompare-MAX LWW register (clock, then
+// name; these transactions are clockless, so name decides), so the
 // surviving register value must be the MAX delete id regardless of rebase order — a
 // following intermediate revive must then lose (or win) identically in both orders.
 // Before the fix, rebaseSplice dropped whichever delete `over` had already applied, so
-// the register kept the FIRST-applied delete's id, not the pidCompare-max => divergence.
+// the register kept the FIRST-applied delete's id, not the stampCompare-max => divergence.
 test("concurrent deletes + intermediate revive: liveness register converges through rebase", () => {
   const base = doc(text(pid("base", 0), "a"));
   const p = pid("base", 0);
@@ -62,7 +63,7 @@ test("concurrent deletes + intermediate revive: liveness register converges thro
 
   const orderA = apply(apply(apply(base, t1), rebase(t2, t1)), t3);
   const orderB = apply(apply(apply(base, t2), rebase(t1, t2)), t3);
-  // pidCompare-max delete is t2 (q:0). L_R (p:0) < q:0 => p stays dead => "" in BOTH orders.
+  // stampCompare-max delete is t2 (q:0; all clockless). L_R (p:0) < q:0 => p stays dead => "" in BOTH orders.
   expect(materialize(orderA)).toBe(materialize(orderB));
   expect(materialize(orderA)).toBe("");
 });

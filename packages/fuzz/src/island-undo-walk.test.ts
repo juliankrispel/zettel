@@ -15,7 +15,8 @@
 //
 // This is a CHARACTERIZATION gate on already-built machinery (Task 1's LWW liveness register +
 // Task 2's general invertChange dispatch): `writeLiveness` (island-table/src/index.ts) folds
-// concurrent writes to the SAME id via a pure per-id "keep the pidCompare-max" rule, which is
+// concurrent writes to the SAME id via a pure per-id "keep the stampCompare-max" rule (clock,
+// then name), which is
 // order-independent by construction regardless of WHICH writer produced a given write (a
 // hand-authored op or `invertChange`'s fresh-id correction) — so this is expected to be GREEN.
 // A failure here would mean undo-produced register writes are somehow special-cased or

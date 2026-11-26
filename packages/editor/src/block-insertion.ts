@@ -67,7 +67,7 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
  */
 export const blockInsertionOps = (
   doc: Doc, alloc: Allocator, kind: "table" | "details", site: InsertionSite, clock: number,
-):{ ops: Op[]; select: Sel; focus?: { island: string; slot: string } } | null => {
+): { ops: Op[]; select: Sel; focus?: { island: string; slot: string } } | null => {
   const current = insertionSiteAt(doc, { from: site.offset, to: site.offset, path: [] });
   if (current === null || current.block !== site.block || !current.kinds.includes(kind)
     || (current.parent === "root" || site.parent === "root"
