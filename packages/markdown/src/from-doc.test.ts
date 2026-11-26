@@ -20,6 +20,11 @@ defineIslandProjection("thread", {
   liveSlots: () => [],
   corrections: () => [],
 });
+defineIslandProjection("figure", {
+  project: (isl) => ({ kind: "island", id: isl.id, islandType: isl.islandType, props: isl.props, slots: {} }),
+  liveSlots: () => [],
+  corrections: () => [],
+});
 
 const collect = (d: Parameters<typeof fromDoc>[0]) => {
   const skips: Skip[] = [];
@@ -114,6 +119,26 @@ test("a fence with no lang exports a bare fence", () => {
 test("a blockquote exports as one", () => {
   const d = doc(marker(pid("a", 0), "blockquote"), text(pid("a", 1), "said so"));
   expect(collect(d).md).toBe("> said so\n");
+});
+
+test("a figure exports as a markdown image whatever its src path", () => {
+  const figure = (n: number, props: Record<string, string>) => [
+    marker(pid("f", n), "paragraph"),
+    island(pid("f", n + 1), "figure", props),
+  ];
+  const d = doc(
+    ...figure(0, { asset: "https://example.test/x.png", alt: "remote" }),
+    ...figure(2, { asset: "assets/abc.png", alt: "local" }),
+    ...figure(4, {}),
+  );
+  const { blocks, skips, md } = collect(d);
+  expect(blocks).toEqual([
+    { kind: "image", src: "https://example.test/x.png", alt: "remote" },
+    { kind: "image", src: "assets/abc.png", alt: "local" },
+  ]);
+  expect(md).toBe("![remote](https://example.test/x.png)\n\n![local](assets/abc.png)\n");
+  // A figure with no source still has no markdown spelling, and says so.
+  expect(skips.map((s) => s.code)).toEqual(["island-not-exportable"]);
 });
 
 // --- G-11: the export says what it could not take ---

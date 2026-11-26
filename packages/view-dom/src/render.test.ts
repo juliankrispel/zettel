@@ -368,7 +368,7 @@ test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", 
   const { root } = render(doc(), tree());
   const dels = root.querySelectorAll("del");
   expect(dels.length).toBe(2); // the two deleted runs, not the live one
-  const withDeleter = root.querySelector("del.del-author-b");
+  const withDeleter = root.querySelector("del.del-author-b-1j88139");
   expect(withDeleter).not.toBeNull();
   expect(withDeleter!.textContent).toBe("gone");
 });
@@ -517,11 +517,11 @@ const changedTree = (): ProjTree => ({
 test("an inserted TextNode renders inside <ins>, coloured by the seat that added it", () => {
   const { root } = render(doc(), changedTree());
 
-  const ins = root.querySelector("ins.ins-author-nik");
+  const ins = root.querySelector("ins.ins-author-nik-3i9g0p");
   expect(ins).not.toBeNull();
   expect(ins!.textContent).toBe("new");
   // The removal keeps its own paint, and the untouched text gets neither.
-  expect(root.querySelector("del.del-author-alex")!.textContent).toBe("gone");
+  expect(root.querySelector("del.del-author-alex-1rpur0l")!.textContent).toBe("gone");
   expect(root.querySelectorAll("ins").length).toBe(1);
 });
 
@@ -536,6 +536,28 @@ test("an inserted node with no seat renders a bare <ins>", () => {
   const ins = root.querySelector("ins")!;
   expect(ins.className).toBe("");
   expect(ins.textContent).toBe("new");
+});
+
+test("the author class is a valid class token for any agent name", () => {
+  const delClassFor = (agent: string): string => {
+    const { root } = render(doc(), {
+      kind: "root",
+      children: [{
+        kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
+        inline: [{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: agent } }],
+      }],
+    });
+    const dels = root.querySelectorAll("del");
+    expect(dels).toHaveLength(1);
+    return dels[0]!.className;
+  };
+  const agents = ["cc/perf", "Ada Lovelace", "é", "", "a.b:c"];
+  const classes = agents.map(delClassFor);
+  for (const c of classes) expect(c).toMatch(/^del-author-[a-z0-9_-]+$/);
+  expect(new Set(classes).size).toBe(agents.length); // distinct agents, distinct classes
+  expect(agents.map(delClassFor)).toEqual(classes); // the same agent, the same class, every render
+  // Names that differ only in characters the slug folds away still differ.
+  expect(delClassFor("cc/perf")).not.toBe(delClassFor("cc-perf"));
 });
 
 test("a removed block is named on the element, so a surface can show it as gone", () => {

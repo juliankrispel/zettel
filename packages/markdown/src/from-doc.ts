@@ -115,15 +115,15 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
     // A shadow container carries no record position (no marker, no offsets), so none of the
     // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
     if (b.kind === "shadow") { out.push(listOf(doc, b, onSkip)); continue; }
-    // Images are figures with a content-addressed local asset prop. Treat exactly the one-island
-    // paragraph shape minted by Client.append as markdown; other figures retain the existing
-    // honest skip path rather than being guessed into an image.
+    // Images are figures with an `asset` source, whatever its path. Treat exactly the one-island
+    // paragraph shape as markdown; a figure with no source retains the honest skip path rather
+    // than being guessed into an image.
     const image = b.inline.length === 1 && b.inline[0]?.kind === "island" && b.inline[0].islandType === "figure"
       ? b.inline[0]
       : null;
     const props = image?.props;
-    const asset = typeof props?.["asset"] === "string" ? props["asset"] : null;
-    if (b.blockType === "paragraph" && asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
+    const asset = typeof props?.["asset"] === "string" && props["asset"].length > 0 ? props["asset"] : null;
+    if (b.blockType === "paragraph" && asset !== null) {
       out.push({ kind: "image", src: asset, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
       continue;
     }
