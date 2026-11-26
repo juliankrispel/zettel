@@ -176,22 +176,16 @@ const taskCheckbox = (el: HTMLElement, checked: boolean): HTMLInputElement => {
 // clipboard-html.ts drops it from pasted HTML. Exported so those files check it without
 // duplicating the literal string.
 export const CARD_PART_ATTR = "data-z-card-part";
-// An agent name → a CSS-class slug for `del-author-<slug>` / `ins-author-<slug>` (the
-// showDeleted reading colours struck text by its deleter). Assumes nothing about how names are
-// spelled: lower-case ASCII letters and digits are kept, every other run of characters becomes
-// `-`, and a hash of the FULL name is appended, so two names the folding makes equal still get
-// different classes and an empty name is still a token. A pure function of the name, so every
-// peer and every render produce the same class.
-const authorClassSlug = (agent: string): string => {
-  // FNV-1a, 32-bit.
-  let h = 0x811c9dc5;
-  for (let i = 0; i < agent.length; i++) h = Math.imul(h ^ agent.charCodeAt(i), 0x01000193);
-  const hash = (h >>> 0).toString(36);
-  const readable = agent.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return readable.length > 0 ? `${readable}-${hash}` : hash;
+// An agent name → a plain CSS-class slug for `del-author-<slug>` / `ins-author-<slug>` (the
+// showDeleted reading colours struck text by its deleter): lower-cased, every run of characters
+// outside `[a-z0-9]` becomes `-`, leading/trailing `-` trimmed. Non-string / empty ⇒ undefined ⇒
+// a bare <del> with no colour class. Two known limits: different names can fold to the same
+// class (`a/b` and `a-b`), and a name with no ASCII letter or digit gets no class at all.
+const slugOf = (deletedBy: unknown): string | undefined => {
+  if (typeof deletedBy !== "string" || deletedBy.length === 0) return undefined;
+  const s = deletedBy.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return s.length > 0 ? s : undefined;
 };
-// Non-string ⇒ undefined ⇒ a bare <del>/<ins> with no colour class.
-const slugOf = (by: unknown): string | undefined => typeof by === "string" ? authorClassSlug(by) : undefined;
 
 // The render ctx handed to an island VIEW facet (islands/island-registry.ts): the block→DOM
 // renderer + the `data-z` key format + a throwaway per-cell OffsetMap factory, so a facet
