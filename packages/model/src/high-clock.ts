@@ -80,8 +80,10 @@ export const propsIds = (props: unknown): PositionId[] => {
     if (id !== undefined && length !== undefined && length > 1) {
       // `length - 1` first: `counter + length` can round past 2^53 and back to a safe-looking
       // value. A sum that is not a safe integer is past the ceiling: report it as the ceiling.
+      // `readCounter` caps `length` at the ceiling, so a capped length means the true tail is
+      // past the ceiling whatever the start (from counter 0 the sum would read `MAX_COUNTER - 1`).
       const last = id.counter + (length - 1);
-      ids.push({ agent: id.agent, counter: Number.isSafeInteger(last) ? last : MAX_COUNTER });
+      ids.push({ agent: id.agent, counter: length < MAX_COUNTER && Number.isSafeInteger(last) ? last : MAX_COUNTER });
     }
   });
   return ids;

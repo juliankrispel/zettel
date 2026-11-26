@@ -307,6 +307,10 @@ describe("an exhausted allocator refuses; it never re-mints", () => {
     const byCounter = (ids: PositionId[]) => [...ids].sort((x, y) => x.counter - y.counter); // order is unpromised
     expect(byCounter(propsIds({ r: { id: { agent: "u", counter: S - 4 }, length: 5 } }))).toEqual([{ agent: "u", counter: S - 4 }, { agent: "u", counter: S }]);
     expect(byCounter(propsIds({ r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } }))).toEqual([{ agent: "u", counter: 2 ** 52 }, { agent: "u", counter: S }]);
+    // a range starting at counter 0 whose length is itself past the ceiling: the tail is S, not S - 1
+    for (const length of [2 ** 53, 2 ** 60, 1e300]) {
+      expect(byCounter(propsIds({ r: { id: { agent: "u", counter: 0 }, length } }))).toEqual([{ agent: "u", counter: 0 }, { agent: "u", counter: S }]);
+    }
     // malformed counters are not ids
     expect(propsIds({ a: { agent: "u", counter: -1 }, b: { agent: "u", counter: 1.5 }, c: { agent: "u", counter: NaN }, d: { agent: "u", counter: "7" } })).toEqual([]);
   });
