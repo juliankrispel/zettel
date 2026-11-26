@@ -1,8 +1,8 @@
 import {
   anchorAt, arrayStore, resolveAnchor, serializePositionId, scopedReading, retiredSet, isLiveClaim,
-  blockContent, type Doc, type PositionId,
+  blockContent, defaultSchema, type Doc, type PositionId,
 } from "@zettel/model";
-import { segment, mergeInline, type ProjectOpts } from "./segment.js";
+import { segment, mergeInline, isUnknownBlock, type ProjectOpts } from "./segment.js";
 import type { BlockNode } from "./tree.js";
 
 // A block fold uses the same segmentation as a whole projection. Only its input is narrowed:
@@ -44,7 +44,8 @@ export const readBlockProjection = (doc: Doc, id: PositionId, opts?: ProjectOpts
   const marker = items[0];
   if (marker?.kind !== "marker") return null;
   const { parent: _parent, ...props } = marker.block;
-  return { block: { kind: "block", ...props,
+  const unknown = isUnknownBlock(props, opts?.schema ?? defaultSchema) ? { unknown: true as const } : {};
+  return { block: { kind: "block", ...props, ...unknown,
     inline: mergeInline(items.flatMap(item => item.kind === "inline" ? [item.node] : [])), children: [],
   }, width };
 };

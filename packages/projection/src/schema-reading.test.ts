@@ -51,11 +51,12 @@ test("a block typed like a prototype key is an ordinary unknown block", () => {
   expect(() => project(d2)).not.toThrow();
   expect(project(d2).children.map((c) => c.blockType)).toEqual(["constructor"]);
 
-  // As a parent it contains nothing, so its child reads at root instead of throwing.
+  // As a parent it is an unknown block like any other: it keeps its child, and reading it does not throw.
   const d3 = doc(
     marker(pid("a", 0), "constructor"), text(pid("a", 1), "x"),
     marker(pid("a", 2), "paragraph", {}, pid("a", 0)), text(pid("a", 3), "y"),
   );
   expect(() => project(d3)).not.toThrow();
-  expect(topLevelTypes(project(d3))).toEqual(["constructor", "paragraph"]);
+  expect(topLevelTypes(project(d3))).toEqual(["constructor"]);
+  expect(project(d3).children[0]!.children.map((c) => c.blockType)).toEqual(["paragraph"]);
 });

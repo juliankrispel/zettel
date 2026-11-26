@@ -5,7 +5,7 @@ import {
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
   IMPLICIT, key as blockKey, mergeInline, buildClassAt, isBlockDecoration, resolveDecorations,
-  deadMarkerTypeIn, encloseRootInvalid,
+  deadMarkerTypeIn, encloseRootInvalid, isUnknownBlock,
   type AbsoluteDecoration, type AssembledBlock, type DeadTypeResolver, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
@@ -567,6 +567,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
           id: node.id,
           inline,
           children: kids,
+          ...(node.unknown === true ? { unknown: true } : {}),
           ...(node.checked === undefined ? {} : { checked: node.checked }),
         }) as BlockNode;
       nextDecoCache.set(k, { input: node, sig, out });
@@ -635,6 +636,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
           id: node.id,
           inline,
           children: kids,
+          ...(node.unknown === true ? { unknown: true } : {}),
           ...(node.checked === undefined ? {} : { checked: node.checked }),
         }) as BlockNode;
       nextDecoCache.set(key, { input: node, sig, out });
@@ -758,6 +760,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
         id: ab.id,
         inline: ab.inline,
         children: kids,
+        ...(isUnknownBlock(ab, schema) ? { unknown: true } : {}),
         ...(ab.checked === undefined ? {} : { checked: ab.checked }),
       }) as BlockNode;
       nextCache.set(k, { node, ab });

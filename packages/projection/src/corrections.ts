@@ -9,8 +9,9 @@ export interface RawBlock {
   readonly removed?: true;
 }
 
-// Which block types may contain which is the schema's answer (`schema.canContain`); a type
-// the schema does not know contains no blocks. ROOT is the implicit top level.
+// Which block types may contain which is the schema's answer (`schema.canContain`). Nesting
+// is corrected only between two types the schema knows: a block of unknown type keeps its
+// declared parent and its declared children. ROOT is the implicit top level.
 //
 // NOTE (gesture authors): these corrections guarantee a valid *reading* of any
 // doc -- every block gets a coherent parent, orphaned/cyclic/invalid parents
@@ -29,8 +30,11 @@ export interface RawBlock {
 // tombstone is what lets a deleted `ordered-list` still read as an ordered list rather
 // than degrading to a bullet list. When the declared parent carries no usable evidence,
 // the schema's default container for the child is used; a child with none is left at
-// root rather than wrapped in an invented container. Pure, and a function of the
-// block's own fields only, so it inherits `resolveParent`'s locality.
+// root rather than wrapped in an invented container. A block of unknown type has none, so
+// it is never wrapped; a block whose LIVE parent is of unknown type is never at root for a
+// nesting reason (see `resolveParentDetailed`), so it reaches here only through an orphan
+// (a deleted parent) or a cycle, which are corrected as for any other block. Pure, and a
+// function of the block's own fields only, so it inherits `resolveParent`'s locality.
 export const shadowTypeFor = (childType: string, declaredParentType: string | undefined, schema: Schema): string | undefined => {
   if (schema.canContain(ROOT, childType)) return undefined;
   if (declaredParentType !== undefined && schema.canContain(declaredParentType, childType)) return declaredParentType;
@@ -70,9 +74,12 @@ export const resolveParentDetailed = (
     seen.add(key(cur));
     cur = byId.get(key(cur))?.parent;
   }
-  // invalid-nesting: check if parent can contain this block
+  // invalid-nesting: only a schema that knows BOTH types can call the nesting wrong. A type
+  // it does not know (another peer's vocabulary) keeps its place and its children, so this
+  // reading never tears apart structure it cannot judge.
   const parentBlock = byId.get(key(p));
-  if (parentBlock && !schema.canContain(parentBlock.blockType, block.blockType)) return { parent: undefined, reason: "invalid-nesting" }; // invalid nesting -> root
+  if (parentBlock && schema.knowsBlock(parentBlock.blockType) && schema.knowsBlock(block.blockType)
+    && !schema.canContain(parentBlock.blockType, block.blockType)) return { parent: undefined, reason: "invalid-nesting" }; // invalid nesting -> root
   return { parent: p, reason: "none" };
 };
 

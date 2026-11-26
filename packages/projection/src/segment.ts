@@ -257,6 +257,12 @@ export interface AssembledBlock {
   readonly inline: readonly InlineNode[];
 }
 
+// Whether a block node carries `unknown: true`: its type is one the schema does not know. The
+// leading block the reading invents for text before any marker is the reading's own, never
+// another vocabulary's, so it is never flagged. Shared by every block-node builder so they agree.
+export const isUnknownBlock = (b: { readonly id: PositionId; readonly blockType: string }, schema: Schema): boolean =>
+  !schema.knowsBlock(b.blockType) && key(b.id) !== key(IMPLICIT);
+
 // Build the forest in document order from an ALREADY-CORRECTED parent map (blockId key
 // -> corrected parent, `resolveParent`'s output per block). Split out from `buildForest`
 // (below) so the incremental projector (Task 7, packages/projection/src/projector.ts)
@@ -272,7 +278,8 @@ export const buildForestFromCorrectedParents = (
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => {
     const withRemoved = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
-    const base = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
+    const removed = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
+    const base = isUnknownBlock(b, schema) ? { ...removed, unknown: true as const } : removed;
     const n = b.checked === undefined ? base : { ...base, checked: b.checked };
     nodeOf.set(key(b.id), n);
     return n;
@@ -290,7 +297,8 @@ export const buildForestFromCorrectedParents = (
   // freeze _children into children
   const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
     const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
-    const base = n.removed === true ? { ...core, removed: true as const } : core;
+    const removed = n.removed === true ? { ...core, removed: true as const } : core;
+    const base = n.unknown === true ? { ...removed, unknown: true as const } : removed;
     return n.checked === undefined ? base : { ...base, checked: n.checked };
   };
   return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf, schema) };

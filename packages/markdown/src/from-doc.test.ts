@@ -208,16 +208,10 @@ test("G-11: a block type with no markdown spelling is skipped", () => {
   expect(skips.map((s) => s.code)).toContain("no-markdown-spelling");
   expect(skips.find((s) => s.code === "no-markdown-spelling")!.detail).toContain("aside");
 
-  // AND ITS CHILD EXPORTS ANYWAY — asserted because it is TRUE, not because it is
-  // wanted. `aside` is not in CONTAINMENT (packages/projection/src/corrections.ts),
-  // so the projection's invalid-nesting correction promotes its child to ROOT before
-  // fromDoc ever sees the tree: measured, `project` returns `aside(kids=0),
-  // paragraph(kids=0)`. The plan's "its CHILDREN are not walked" clause therefore
-  // protects nothing for any block type absent from that table — there are no children
-  // left to decline. Pinned here so the gap is a recorded fact rather than a belief;
-  // closing it means deciding what an export owes a block the projection has already
-  // re-parented, which is Task 5's contract to settle, not this one's.
-  expect(md).toBe("a private remark\n\nreal prose\n");
+  // AND ITS CHILD IS SKIPPED WITH IT. `aside` is a type the schema does not know, so the
+  // projection keeps the paragraph inside it rather than moving it to root, and the
+  // "its CHILDREN are not walked" clause declines it along with its parent.
+  expect(md).toBe("real prose\n");
 });
 
 test("a doc with nothing unexportable emits NO skips — the sink is not chatty", () => {

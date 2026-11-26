@@ -17,6 +17,11 @@ export interface BlockNode {
    * whose contract is text with markers skipped.
    */
   readonly removed?: true;
+  /**
+   * The schema of this reading does not know `blockType`. Such a block keeps its place and its
+   * children; a surface decides how to show it. Absent on every block the schema knows.
+   */
+  readonly unknown?: true;
 }
 // A container the READING synthesizes so the projected tree satisfies CONTAINMENT even
 // when the record does not (e.g. a `list-item` whose `list` parent was tombstoned would
