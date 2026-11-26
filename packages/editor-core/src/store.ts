@@ -37,6 +37,7 @@ import {
   redo as historyRedo,
   topUnitToUndo,
   highClock,
+  movesAllocator,
   propsIds,
   recordHint,
   type AgentId,
@@ -207,7 +208,7 @@ const counting = (agent: AgentId, start: number): Counting => {
   return {
     agent,
     alloc: (n) => Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId)),
-    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
+    observe: (id) => { if (id.agent === agent && id.counter >= next && movesAllocator(id.counter)) next = id.counter + 1; },
     used: () => next - start,
   };
 };
@@ -227,7 +228,8 @@ const counting = (agent: AgentId, start: number): Counting => {
 // `propsIds` over-reports (any `agent`+`counter` object), which a floor tolerates.
 const highestCounter = (doc: Doc, agent: AgentId): number => {
   let hi = -1;
-  const bump = (c: number) => { if (c > hi) hi = c; };
+  // An id whose counter + 1 is not a safe integer never moves the floor (`movesAllocator`).
+  const bump = (c: number) => { if (c > hi && movesAllocator(c)) hi = c; };
   const walk = (d: Doc): void => {
     for (const r of d.store.runs()) {
       if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }

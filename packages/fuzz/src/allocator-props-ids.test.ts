@@ -6,7 +6,7 @@
 import { describe, expect, test } from "vitest";
 import {
   doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
-  type Doc, type IslandRun, type PositionId, type Transaction,
+  type Allocator, type Doc, type IslandRun, type PositionId, type Transaction,
 } from "@zettel/model";
 import { createStore, createTxnLoop } from "@zettel/editor-core";
 import { commentThreadIsland, figureIsland, registerBuiltinIslandsForTest, tableIsland, type CommentProps } from "@zettel/test-islands";
@@ -201,5 +201,50 @@ describe("a malformed island change does not break txn-loop integration", () => 
       kind: "mergeCells", id: pid("p", 9), anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: [pid("u", 60)], cols: [pid("c", 0)],
     } }] }, {});
     expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(60);
+  });
+});
+
+// A counter is a SAFE integer. `observe` sets `next = counter + 1`, which sticks at 2^53 (2^53 + 1
+// is not representable), so one unsafe id used to make the loop mint the same id twice and make
+// every Store commit throw "transaction consumed no ids". Such an id never moves an allocator.
+describe("an id whose counter is not a safe integer never moves the allocator", () => {
+  const unsafe = 2 ** 53;
+  const poisoned: readonly (readonly [string, Readonly<Record<string, unknown>>])[] = [
+    ["a props id with counter 2^53", { by: { agent: "u", counter: unsafe } }],
+    ["a props id range whose last counter is 2^53", { r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } }],
+  ];
+  const mintTwice = (d: Doc, a: Allocator) => {
+    const [x] = a.alloc(1);
+    return { txn: tx({ origin: "user", agent: "u" }, spliceAt(d, 1, 0, [text(x!, "!")])), extra: x! };
+  };
+  for (const [name, props] of poisoned) {
+    test(`txn-loop, ${name} inserted by a peer: two local commits mint distinct safe ids`, () => {
+      const loop = createTxnLoop(base(), { agent: "u" });
+      loop.applyExternal(insertIsland(island(pid("peer", 1), "allocator-unsafe-unregistered", props, {})), {});
+      const a = loop.alloc.alloc(1)[0]!;
+      loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(a, "!")])), "edit");
+      const b = loop.alloc.alloc(1)[0]!;
+      loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(b, "?")])), "edit");
+      expect(Number.isSafeInteger(a.counter) && Number.isSafeInteger(b.counter)).toBe(true);
+      expect(b.counter).not.toBe(a.counter);
+    });
+    test(`Store, ${name} in the base: two commits do not throw and mint distinct ids`, () => {
+      const s = createStore(base(island(pid("peer", 1), "allocator-unsafe-unregistered", props, {})), { agent: "u" });
+      let x: PositionId | undefined, y: PositionId | undefined;
+      expect(() => { x = s.commit(1, mintTwice).extra; y = s.commit(2, mintTwice).extra; }).not.toThrow();
+      expect(Number.isSafeInteger(x!.counter)).toBe(true);
+      expect(y!.counter).not.toBe(x!.counter);
+    });
+  }
+  test("txn-loop, a peer's deleteIds naming counter 2^53: two local commits mint distinct safe ids", () => {
+    const loop = createTxnLoop(base(), { agent: "u" });
+    loop.applyExternal({ meta: { origin: "peer", agent: "peer" }, ops: [{ op: "splice", deleteIds: [{ agent: "u", counter: unsafe }], livenessId: pid("peer", 3) }] }, {});
+    const [a, b] = loop.alloc.alloc(2);
+    expect(Number.isSafeInteger(a!.counter)).toBe(true);
+    expect(b!.counter).not.toBe(a!.counter);
+  });
+  test("propsIds reports no unsafe counter and no range whose last counter is unsafe", () => {
+    expect(propsIds({ a: { agent: "u", counter: unsafe }, b: { agent: "u", counter: 1e300 } })).toEqual([]);
+    expect(propsIds({ r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } })).toEqual([{ agent: "u", counter: 2 ** 52 }]);
   });
 });

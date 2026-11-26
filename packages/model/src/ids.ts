@@ -68,12 +68,18 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
 // gives same-agent chains produced entirely through this allocator's own `alloc`.
 export interface Allocator { readonly agent: AgentId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
 
+// Whether an observed counter may advance an allocator: only when one past it is still a safe
+// integer. Ids arrive from peers, and `next = counter + 1` sticks at 2^53 (2^53 + 1 is not
+// representable), so one unsafe id would make an allocator mint the same id forever. An unsafe
+// counter is not a counter this allocator could ever reach anyway, so ignoring it re-mints nothing.
+export const movesAllocator = (counter: number): boolean => Number.isSafeInteger(counter + 1) && counter >= 0;
+
 export const createAllocator = (agent: AgentId, start = 0): Allocator => {
   let next = start;
   return {
     agent,
     alloc: (n) => Array.from({ length: n }, () => pid(agent, next++)),
-    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
+    observe: (id) => { if (id.agent === agent && id.counter >= next && movesAllocator(id.counter)) next = id.counter + 1; },
   };
 };
 

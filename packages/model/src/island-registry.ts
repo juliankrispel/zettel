@@ -36,8 +36,8 @@ export interface IslandModelFacet {
   // RESERVED SHAPES IN `props`. Core reads props STRUCTURALLY, through plain objects and arrays,
   // without asking this facet (high-clock.ts): any object with a numeric `clock` field is read as
   // a stamp, so never use a field named `clock` for anything else; and any object with a string
-  // `agent` and a non-negative integer `counter` is read as a position id (and one with such an
-  // `id` and an integer `length` as an id range claiming `id.counter + length - 1`), so the id
+  // `agent` and a non-negative safe-integer `counter` is read as a position id (and one with such
+  // an `id` and an integer `length` as an id range claiming `id.counter + length - 1`), so the id
   // allocators stay above it. Reading too much is safe; a field that looks like none of these is
   // invisible to both scans.
   readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;

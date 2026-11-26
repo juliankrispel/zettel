@@ -52,13 +52,15 @@ const propsHigh = (v: unknown): number => {
   return high;
 };
 
-const isCounter = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+// A counter is a non-negative SAFE integer: an unsafe one would pin an allocator that observes it.
+const isCounter = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 const isIdShaped = (v: unknown): v is PositionId =>
   isPlainObject(v) && typeof v["agent"] === "string" && isCounter(v["counter"]);
 
 // Every position id found in island props, by the same structural walk: any plain object with a
-// string `agent` and a non-negative integer `counter` is read as an id, and any plain object with
-// an id-shaped `id` and a positive integer `length` (a run-shaped id range, as a comment
+// string `agent` and a non-negative SAFE integer `counter` is read as an id, and any plain object
+// with an id-shaped `id` and a positive integer `length` whose last counter is still safe (a
+// run-shaped id range, as a comment
 // proposal's `removes`/`inserts` hold) also claims its last counter, `id.counter + length - 1`.
 // For the ID ALLOCATOR: the engines floor their next counter above these, so they never re-mint
 // an id an island carries. Never asks a facet, for the reasons `highClock` doesn't (registration
@@ -69,7 +71,9 @@ export const propsIds = (props: unknown): PositionId[] => {
   visitPropsObjects(props, (obj) => {
     if (isIdShaped(obj)) ids.push({ agent: obj.agent, counter: obj.counter });
     const id = obj["id"], length = obj["length"];
-    if (isIdShaped(id) && isCounter(length) && length > 1) ids.push({ agent: id.agent, counter: id.counter + length - 1 });
+    // `length - 1` first: `counter + length` can round past 2^53 and back to a safe-looking value.
+    const last = isIdShaped(id) && isCounter(length) && length > 1 ? id.counter + (length - 1) : -1;
+    if (isIdShaped(id) && isCounter(last)) ids.push({ agent: id.agent, counter: last });
   });
   return ids;
 };
