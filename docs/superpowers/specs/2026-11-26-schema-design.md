@@ -1,0 +1,393 @@
+# The schema: core knows no names
+
+Date: 2026-11-26. Status: awaiting approval.
+
+## Intent
+
+Zettel is to be released as a low-level framework that others build editors on. Today its core
+packages hard-code one editor's vocabulary: which blocks exist, what nests in what, which marks
+exist, how each renders, what Enter and Backspace do in each. A developer who wants a block that
+is not on the list has to edit core.
+
+After this work, core holds mechanism only. Everything it knows about blocks, marks and islands
+is handed to it. The standard blocks become a package written against the same public API an
+outside developer uses.
+
+Julian's bar (2026-11-26): an outside developer adds a `callout` block and a `highlight` mark from
+their own package, with rendering, toggling, Enter and Backspace, without editing core.
+
+## Terms
+
+- **Schema**: what a document is. Which blocks, marks and islands exist; what may nest in what;
+  which attributes a block may carry. Plain data. Peers editing one document must agree on it.
+- **Views**: how each block, mark and island is drawn. Local to one app.
+- **Keys**: which commands run on which keys. Local to one app.
+- **Command**: a function from a read-only editor state to an edit, or nothing.
+- **Kit**: a package of ready-made schema, views and keys for the ordinary blocks and marks.
+
+## Decisions Julian made
+
+1. Extension is by objects passed in. No global registries.
+2. Packages export small definitions; the app composes them.
+3. The schema is data only. Behaviour is not part of it.
+4. Behaviour is code: core offers commands, key bindings and a few structural operations. There
+   is no list of named behaviours (such as "exit when empty") in core. Those are ordinary
+   functions in the kit or in the developer's package.
+5. A command works on an explicit block (`state.blockAtCursor`), not on implicit "current" state.
+6. Agreeing on a schema is the app's responsibility for now. The schema carries a name and a
+   version so that a document can name its schema in a later step (the sync client).
+7. A block the schema does not know keeps its children where they were written.
+8. How concurrent edits are resolved is the same for everything, stays in core, and is not
+   configurable.
+9. Three tiers: core, standard kit, kitchen-sink demo. Old documents need not load.
+
+## Goals
+
+- No block, mark, island or inline-object type name appears in the non-test source of `model`,
+  `projection`, `editor-core`, `view-dom` or `editor`, except as documentation examples.
+- `callout` and `highlight` are written in a package that imports only public API, and pass a
+  test covering rendering, toggling, Enter and Backspace.
+- The standard blocks and marks live in a kit package written against that same public API.
+- Reading a document (projection) needs the schema and nothing else: no views, no keys, no DOM.
+- At every merged step the existing suite stays green.
+
+## Non-goals
+
+- A document naming its schema, or peers checking each other's. Sync step.
+- Typing shortcuts (`> ` for a quote) and per-block markdown export. Both fit the same pattern
+  later as further parts a package can export. The existing input-rule code has no caller in this
+  repository and is left as it is.
+- Configurable merge rules, for marks or for islands.
+- Any change to the stored document format beyond what "unknown blocks keep their children"
+  requires (it requires none: it is a change to reading, not to storage).
+- Rewriting `mount.ts` wholesale. Behaviour is lifted out of it piece by piece.
+
+## Anti-goals
+
+- A schema that carries functions. The moment it does, two peers cannot compare schemas.
+- A kit that needs a private door into core. If the kit cannot be written on the public API, the
+  API is unfinished.
+- A second vocabulary of behaviour strings in core, replacing the first.
+- Two readings of one document inside one process because the schema arrived by a global. The
+  schema is always an explicit argument or bound at construction.
+
+## What exists today (survey, 2026-11-26)
+
+The facts the design rests on. Line numbers will drift; find by content.
+
+**Nesting.** `projection/src/corrections.ts` holds `CONTAINMENT` (parent type to allowed child
+types, with a `root` row), `canContain`, and `DEFAULT_CONTAINER` (`list-item` to `list`).
+`resolveParentDetailed` sends a block to root when its parent is orphaned, in a cycle, or may not
+contain it. `encloseRootInvalid` then wraps root-level strays in a synthesized "shadow" container.
+A block of unknown type at root is left alone. A block whose parent is of unknown type is moved
+out to root, because an unknown type's row is empty.
+
+**Block type, parent and attributes are marks.** A block's type and parent are last-writer-wins
+marks named `blockType` and `parent` on the block marker's own position, falling back to fields
+on the marker. `checked` (list items), `start` (ordered lists) and `lang` (code) are marks on the
+marker too. Only `checked` reaches the projected `BlockNode`; `start` and `lang` are read straight
+from the document by the renderer and the markdown exporter. `lang` has no entry in `markConfig`,
+so it wrongly uses the expanding default.
+
+**Mark edge behaviour is fixed at write time.** `markConfig` in `model/src/marks.ts` gives each
+mark a start and end bias. `addMark` and `removeMark` consult it once, when writing, and bake the
+result into the stored anchors. Readers are type-agnostic. So whether a mark expands is not a
+reading rule and peers need not agree on it. `blockType`, `parent`, `checked`, `start` must be
+non-expanding or their anchors drift off the marker; the marker index relies on that.
+
+**Two readings.** The projection applies containment corrections. The model's own `Reading`
+(effective type and parent per marker) does not, and `view-dom` uses it for `blockInfo`. Only the
+projection depends on the schema.
+
+**Islands carry code that all peers run.** An island type has three facets in three module-level
+registries. The model facet (`applyChange`, `invertChange`, `reMint`, id bookkeeping) runs inside
+`apply`, on every peer. The projection facet (`project`, `liveSlots`, `corrections`) runs inside
+every reading. The view facet renders. `apply(doc, txn, onSkip)` and `applyOp` take positional
+arguments and reach the model facet through the global `getIslandModel`; an unregistered type is
+skipped and reported.
+
+**Rendering.** `view-dom/src/render.ts` holds `TAGS` (block type to HTML tag, fallback `p`) and
+`MARK_TAGS` (five marks to tags). `link`, suggestion marks, deleted/inserted attribution, the
+`mention` inline object, the list-item checkbox, ordered-list `start` and the details toggle are
+each special-cased in `render.ts` and `reconcile.ts`.
+
+**Keys.** There is no command or key-binding abstraction. `mount.ts` (about 4,800 lines) handles
+keys in inline `if` chains inside one closure, `createBinding`. Each behaviour reads closure state
+(`ctx.getDoc()`, `resolveRange()`, `blockInfo`, `alloc`, `loop.nextClock()`) and commits by hand
+(`ctx.commit`, `syncDom`, write the caret, push undo). Mark shortcuts (Cmd+B/I/U, Cmd+Shift+X,
+Cmd+K) are inline. The behaviour inventory:
+
+- Enter: newline inside `code`, and exit from `code` on an empty last line; empty list item
+  outdents; non-empty list item makes a sibling item that adopts the current item's children and
+  starts unchecked; inside a quote, empty exits and non-empty makes a sibling; a quote holding
+  its own text is first normalised into quote-with-paragraphs; inside `details`, a sibling
+  paragraph; everything else splits and inserts a parentless `paragraph`.
+- Backspace at the start of a block: refused in the first block of the document; an empty block
+  after an island is removed and the island selected; a block after `details` merges into it; a
+  list item with no previous sibling outdents; a list item with children merges and hands its
+  children to the previous item; otherwise the marker is deleted, which merges with the previous
+  block.
+- Delete at the end of a list item: merges the next block forward if it is a list item, a
+  paragraph or a `heading` (not `heading-2`/`heading-3`, apparently an oversight).
+- Tab and Shift+Tab: act on list items only (nest under the previous sibling; lift to the
+  grandparent or out to a root paragraph), carrying trailing siblings along and removing a list
+  left empty.
+- ArrowLeft at the start of a list item; click on a details summary; click on a task checkbox.
+- Commands reachable only through the mount handle: `toggleList`, `setBlockType`, `todoList`,
+  `details`, `toggleMark`, `link`.
+
+Reusable pieces that already exist as functions: `turnInto` and `indent` (change type, change
+parent), `addMark`/`removeMark`/`retireMark`, `spliceAt`, `planEdit` (its `split`, `delete` and
+`mark` intents), `mergeListIntoOps`. Everything else is a closure in `mount.ts`. No general
+"wrap these blocks in a container" exists.
+
+**Hard-coded `paragraph`.** The plain split, the repair of a document left with no block
+(`editor-core/src/txn-loop.ts`), the implicit leading block in the projection, and several paste
+paths all name `paragraph`.
+
+**Caches.** `projection/src/diff-reading.ts` caches a projected tree per document store at module
+level. It would return a tree made under one schema to a caller using another.
+
+**Entry points.** `createEditor`, `mount`, `createTxnLoop`, `createStore` and `project` each take
+an options object. `projector()` takes nothing. `apply` and `applyOp` take positional arguments.
+
+**Package dependencies.** `model` depends on nothing. `projection` on `model`. `editor-core` on
+`model`. `view-dom` on `model`, `projection`, `editor-core`, `markdown`, `text-diff`. `editor` on
+those plus `island-table` and `island-figure`.
+
+## Design
+
+### The schema (in `@zettel/model`)
+
+```ts
+const callout = defineBlock("callout", {
+  group: "container",
+  contains: ["text-block", "list"],        // groups or block names; omitted = holds text
+  attrs: { tone: ["info", "warning"] },    // attribute name to allowed values or a primitive type
+});
+const highlight = defineMark("highlight", { expands: true });
+const mention   = defineMark("mention",   { expands: false, value: "string" });
+
+const schema = createSchema({
+  name: "acme-notes", version: 3,
+  textBlock: "paragraph",                  // the block a plain split or a repair produces
+  use: [...kit.schema, callout, highlight],
+});
+```
+
+- `define*` return plain frozen data. `createSchema` composes them, resolves groups, and returns
+  a frozen `Schema` whose data part (`schema.data`) is JSON-serializable.
+- `createSchema` throws, naming both definitions, on a duplicate name, on `contains` naming a
+  group or block nothing provides, and on a `textBlock` that is not a text-holding block.
+- **Root** is a built-in container. `createSchema` takes `root: [...]` (groups or names allowed
+  at the top level), defaulting to every group.
+- **Block attributes** are declared per block. They are stored as they are today, as
+  non-expanding marks on the block marker. The schema is what makes them non-expanding (fixing
+  `lang`) and what puts all of a block's declared attributes on `BlockNode.attrs`, replacing the
+  lone `checked` field and the renderer's direct reads of `start`.
+- **Structural marks** `blockType` and `parent` stay core mechanism with reserved names. A mark
+  or attribute definition may not use them.
+- **Default container.** A block may declare `defaultContainer: "list"`: where a stray of this
+  type is wrapped when found outside any valid parent. This replaces `DEFAULT_CONTAINER`.
+- **Unknown blocks.** A block whose type the schema lacks is kept where it is, keeps its declared
+  children, is exempt from nesting correction in both directions, and is flagged `unknown: true`
+  on its node. Orphan and cycle corrections still apply, since they need no schema.
+- `expands` is data in the schema because it describes the mark, but it only affects writes. The
+  design says so in the API documentation so nobody treats it as a compatibility concern.
+
+### Islands
+
+An island definition has a schema part and code parts:
+
+```ts
+const figure = defineIsland("figure", {
+  group: "text-block",
+  props: { src: "string", alt: "string" },
+  slots: { caption: { contains: ["text-block"] } },
+  model: figureModelFacet,            // today's IslandModelFacet, unchanged
+});
+```
+
+The model facet is code that every peer runs inside `apply`, so it cannot be data, and peers must
+run the same one. This is the one place the schema is not pure data. `schema.data` records the
+island's name, group, props and slots, and the island package's own declared `version`; the
+facet itself sits beside the data on the `Schema` object. The projection facet moves to the same
+definition (`projection: …`), supplied through a `@zettel/projection` helper so that `model` does
+not import projection types (see "Layering").
+
+The three registries and the `define/getIsland*` functions are removed. `registerTableIsland`
+and its siblings become exported definitions.
+
+### Threading the schema
+
+No function finds the schema through a global.
+
+| Function | Today | After |
+|---|---|---|
+| `apply`, `applyOp` | `(doc, txn, onSkip?)` | `(doc, txn, { schema, onSkip? })` |
+| `addMark`, `removeMark` | consult global `markConfig` | take the mark's definition, or the schema, as an argument |
+| `project` | `(doc, decorations?, opts?)` | `opts.schema`, required |
+| `projector()` | no arguments | `projector(schema)` |
+| `diffReading` and its cache | keyed on the store | takes the schema; cache keyed on store and schema |
+| `createTxnLoop`, `createStore` | options object | `schema` in the options, required |
+| `mount`, `createEditor` | options object | `schema`, `views`, `keys` in the options |
+
+A `Schema` is compared by identity for caching. An editor is created with one schema and cannot
+change it.
+
+### Views (in `@zettel/view-dom`)
+
+```ts
+blockView("callout", { tag: "aside", class: (attrs) => `callout callout-${attrs.tone ?? "info"}` });
+markView("highlight", { tag: "mark" });
+markView("mention", (value) => { /* build and return an element */ });
+islandView("figure", figureViewFacet);      // today's IslandViewFacet
+inlineObjectView("mention", (props) => …);  // replaces the hard-coded mention chip
+```
+
+- A block view may also supply `decorate(el, block)` for extras the tag cannot express (the task
+  checkbox, the details toggle, an ordered list's `start`). Elements it adds are marked as
+  view-owned controls so reconcile and input leave them alone; that is today's `CARD_PART_ATTR`
+  mechanism, renamed.
+- A block with no view renders as a `div` carrying `data-block-type`. A mark with no view renders
+  its text unwrapped. Neither is an error.
+- Mark nesting order in the DOM is the order of the `views` list.
+- Core ships no CSS.
+
+### Commands and keys (in `@zettel/editor`)
+
+```ts
+type Command = (state: EditorState) => Edit | null;
+
+interface EditorState {
+  readonly doc: Doc;
+  readonly schema: Schema;
+  readonly selection: Selection;        // has .blocks: the blocks the selection touches
+  readonly blockAtCursor?: Block;       // absent when the selection spans blocks
+  readonly cursorAtStart: boolean;      // of blockAtCursor's content
+  readonly cursorAtEnd: boolean;
+}
+interface Block { readonly id; type; attrs; parent?: Block; children: readonly Block[]; isEmpty; text; unknown: boolean }
+```
+
+An `Edit` is the operations to apply plus where the caret goes afterwards. A command never
+commits. The editor applies an `Edit` through one path that does what every behaviour does by
+hand today: allocate the clock, commit, sync the DOM, place the caret, push undo.
+
+Structural operations, each returning an `Edit` or `null` when the schema forbids the result:
+
+- `split(state)`: split at the cursor; the new block is of `schema.textBlock` unless told
+  otherwise (`split(state, { type, parent, adoptChildren })`).
+- `joinWithPrevious(block)`, `joinWithNext(block)`.
+- `lift(block)`: move a block out of its container, to the container's parent.
+- `moveInto(block, newParent)`: reparent.
+- `wrap(blocks, type, attrs?)`: put blocks inside a new container. New.
+- `setType(block, type, attrs?)`.
+- `setAttr(block, name, value)`.
+- `toggleMark(selection, name, value?)`.
+- `insertText(state, text)`, `deleteRange(selection)`.
+- `chain(...edits)`: combine several into one undoable edit.
+
+```ts
+keymap({ Enter: [exitCalloutWhenEmpty], "Mod-Shift-H": [(s) => toggleMark(s.selection, "highlight")] });
+```
+
+- For a key, commands are tried in the order of the `keys` list, then within each keymap in
+  array order. The first to return an `Edit` wins.
+- Core's last resort, when nothing claims a key: Enter splits, Backspace and Delete remove a
+  character or join blocks, typing inserts text. An editor with no keymaps still edits.
+- `editor.run(command)` applies one; `editor.can(command)` reports whether it would return an
+  edit; `editor.keys.describe(key)` lists the commands that would be tried and where each came
+  from.
+- A command that throws is contained: the key falls through to the next command and the error
+  goes to the existing skip sink.
+
+### Layering
+
+`defineBlock`, `defineMark`, `defineIsland`, `createSchema` live in `@zettel/model`.
+`@zettel/projection` adds the projection facet type. `@zettel/view-dom` adds the view helpers.
+`@zettel/editor` adds commands, keymaps and the structural operations, and re-exports the rest so
+an app can import from one place. A server that only reads documents imports `model` and
+`projection`.
+
+`editor` stops depending on `island-table` and `island-figure`; `registerBuiltinIslands` goes.
+
+### The kit
+
+`@zettel/kit` exports `schema`, `views` and `keys` for paragraph, the three headings, bullet,
+ordered and task lists, quote, code block, details, and bold, italic, underline, strikethrough,
+code and link. It also exports the commands it is built from that are useful to others (for
+example a generic "leave the container when the line is empty"). `island-table`, `island-figure`
+and `island-comment` stay separate packages and export definitions in the new shape.
+
+The kit reproduces today's behaviour inventory above, behaviour for behaviour. Where today's
+behaviour looks like an oversight (Delete not merging `heading-2`), the kit keeps it and a test
+pins it, so that moving code and changing behaviour are separate commits.
+
+## Phases
+
+Each phase is planned and merged on its own, with the suite green at every merge.
+
+1. **Schema as data; reading takes it.** `define*`, `createSchema`, a built-in default schema
+   that reproduces today's tables exactly. `project`, the projector, `diffReading`, `apply`,
+   `addMark` take the schema explicitly; the default is passed at every existing call site.
+   Unknown blocks keep their children. `BlockNode.attrs`. Island model and projection facets come
+   from the schema; the two registries go.
+2. **Views passed in.** `blockView`, `markView`, `islandView`, `inlineObjectView`; `TAGS`,
+   `MARK_TAGS` and the special cases in `render.ts`/`reconcile.ts` become the default views. The
+   view registry goes.
+3. **Commands and keys.** `EditorState`, `Edit`, the single apply path, the structural
+   operations, `keymap`. Then each behaviour in the inventory is lifted out of `mount.ts` into a
+   command in the default keymaps, one behaviour per commit, each pinned by its existing tests.
+4. **The kit.** The default schema, views and keymaps move out of core into `@zettel/kit`. Core's
+   non-test source names no types. Tests that need a vocabulary import the kit.
+5. **The outsider test.** A `callout`/`highlight` package inside the repository whose imports are
+   checked by a gate to be public API only, with tests for rendering, toggling, Enter, Backspace.
+6. **Hand-wired features out.** Suggested edits, attribution colouring and show-deleted, the
+   `in-reply-to` mark, mention chips, details. Each becomes definitions in a kitchen-sink
+   package. Designed separately once phases 1–5 show what the API can carry.
+
+Phase 3 is the largest and the riskiest. Phases 1 and 2 are mostly mechanical threading.
+
+## Risks
+
+- **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
+  Enter, Backspace and the list commands, and moves trailing siblings and prunes empty lists as
+  side effects. Lifting it one behaviour per commit, under its existing tests, is the mitigation.
+  Tests that reach into `mount` internals may need to move with the behaviour.
+- **Threading the schema through `apply`** touches every caller of `apply`, including the fuzz
+  suite. Mechanical, wide.
+- **Islands make the schema not purely data.** Accepted; recorded so the sync step knows an
+  island's version must be part of what a document names.
+- **Composition order** decides who handles a key. `describe` makes it visible; a wrong order is
+  still a silent behaviour difference.
+- **Browser coverage.** The Playwright suites have not been run in this repository; phase 3
+  changes exactly what they cover. They must run before phase 3 merges.
+
+## Approaches considered
+
+1. **One schema object the app writes in one place.** Smallest API; but a package cannot export
+   a complete feature, reading rules and presentation sit mixed, and islands, which carry code,
+   do not fit.
+2. **Small definitions that packages export, composed by the app (chosen).** The unit of
+   extension is what a package exports. Costs more API surface and composition rules.
+3. **Definitions as code** (each type supplies functions for nesting, rendering, keys). Maximum
+   freedom; but nesting rules written as functions cannot be compared between peers.
+
+Within the chosen approach, behaviour was first drafted as named strings in the schema
+(`enter: "exit-when-empty"`). Julian rejected that: it commits core to enumerating every
+behaviour. Behaviour is commands, outside the schema.
+
+## Left to the builder
+
+- Exact type names and signatures, so long as the shapes above hold.
+- Whether `EditorState.Block` is computed eagerly or lazily.
+- How mount's existing tests are regrouped as behaviours move.
+- The mechanics of the public-API-only import gate in phase 5.
+- The names of the kit's exported commands.
+
+## Open for Julian
+
+- The kit's package name (`@zettel/kit` is a placeholder).
+- Whether the app passes three lists (`schema`, `views`, `keys`), or may also pass bundles. The
+  design ships the three lists and adds bundles only if they prove tedious.
