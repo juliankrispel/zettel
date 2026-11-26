@@ -58,7 +58,7 @@
 // makes: pin the real number so a future regression that makes it WORSE goes red, and so a future
 // fix that closes it has a red/green target to flip rather than an unexamined assumption. The debt
 // is that `changedChunks` is the mechanism views were supposed to consume --
-// and nothing on this branch consumes it. Closing it means keeping the editor's doc ON the
+// and no view consumes it on the setDoc path. Closing it means keeping the editor's doc ON the
 // Store's lineage (i.e. not folding locally at all), which is an architectural change, not a fix-pass
 // one.
 //

@@ -196,9 +196,9 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 // is NOT absorbed at either edge -- confirming the formula/gate logic here is
 // right and the asymmetry is a genuine mark-config property, not a test bug.
 // Gates below assert the REAL observed behavior at both boundaries, per this
-// task's own instruction: "if observed expansion differs from the
+// task's own instruction: if observed expansion differs from the
 // stated bias, report the discrepancy rather than asserting a wrong
-// expectation."
+// expectation.
 // ---------------------------------------------------------------------------
 
 test("Gate 2a -- insert a char at the END of a bold run: absorbed into bold (expanding), rendered inside <strong>", async () => {

@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Real-Chromium e2e. Vitest only globs packages/*/src/**/*.test.ts, so the e2e directories
-// (and their *.e2e.ts files) are naturally outside its reach -- no separate exclude needed.
+// Real-Chromium e2e. Vitest only globs packages/*/src/**/*.test.ts and scripts/**/*.test.ts,
+// so the e2e directories (and their *.e2e.ts files) are naturally outside its reach -- no
+// separate exclude needed.
 //
 // ONE CONFIG, ONE COMMAND: `pnpm test:e2e`. Every browser suite is a PROJECT here rather than
 // a separate config. A browser gate in its own config means the normal invocation runs
@@ -10,7 +11,7 @@ import { defineConfig, devices } from "@playwright/test";
 // configs is also the same shape of mistake as two grammars: the second one drifts, and the
 // drift is invisible until it matters.
 //
-// Focused runs: `pnpm test:e2e --project=view-dom`.
+// Focused runs: `pnpm test:e2e --project=view-dom` or `pnpm test:e2e --project=view-dom-webkit`.
 export default defineConfig({
   testMatch: "**/*.e2e.ts",
   fullyParallel: true,

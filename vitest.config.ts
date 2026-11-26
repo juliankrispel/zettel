@@ -19,10 +19,9 @@ export default defineConfig({
     // real evidence: docs/dx-probe-editor-facade-verdict.md had to exclude packages/fuzz over
     // exactly this.)
     //
-    // No perf gate in this repo is enforced by wall time, and that is deliberate — ADR 022's
-    // enforcement clause (docs/decisions/022-keypress-derived-state-locality.md) requires the
-    // locality gates to spy on CALL COUNTS precisely so a bound "cannot hide behind a fast
-    // machine". A timeout can only observe how loaded the box was, so raising it masks nothing
+    // No perf gate in this repo is enforced by wall time, and that is deliberate — the
+    // locality gates spy on CALL COUNTS precisely so a bound cannot hide behind a fast
+    // machine. A timeout can only observe how loaded the box was, so raising it masks nothing
     // those gates protect. If you want a wall-clock regression signal, it belongs in the bench
     // harness (`pnpm bench`, `pnpm bench:projection`) which nothing else is competing with.
     //

@@ -792,7 +792,7 @@ const tryFastSplice = (
 // (Task 3). No neighbor's boundary run is pulled into a window here (unlike the
 // single-leaf path's seam re-canonicalization): a pure liveness flip can never
 // need one — it doesn't change any atom's id or attrs, so whatever was or wasn't
-// mergeable across a leaf boundary before the edit is unchanged by it, and per
+// mergeable across a leaf boundary before the edit is unchanged by it, and
 // run GROUPING across a leaf boundary is unobservable regardless
 // (materialize/offsetOf/positionIdAt/blockAt/project never inspect Run-object
 // boundaries, only per-atom content in order).
