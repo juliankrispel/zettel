@@ -1,7 +1,7 @@
 // The projector's fallback gates (ADR 022 as amended — docs/decisions/022-keypress-derived-state-
 // locality.md; audit row 10). `packages/projection/src/projector.ts` keeps three fast paths and a
 // recompute-from-scratch fallback behind each; this file is the pair of gates that keeps them
-// honest, in the shape `tools/newsprint/web/thread-cache.test.ts` established:
+// honest:
 //
 //   - ONE negative gate: no shared-corpus shape may reach ANY of them, generation by generation,
 //     on a record whose receiving leaf has ROOM. That qualifier is load-bearing and measured, not

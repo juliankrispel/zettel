@@ -51,10 +51,10 @@ const caretAtStart = (host: HTMLElement): void => {
 /** Blocks the model actually owns -- not what the DOM happens to be showing. */
 const modelBlocks = (e: Editor) => walkBlocks(e.doc);
 
-// IMPLEMENTED 2026-08-07 in packages/editor-core's createTxnLoop. NOT in @zettel/editor. The repair must mint a block,
+// IMPLEMENTED in packages/editor-core's createTxnLoop. NOT in @zettel/editor. The repair must mint a block,
 // `MountHandle` exposes no allocator, and `dispatch` takes caller-minted ops -- so repairing
 // from this layer means a SECOND allocator under one agent, which is the exact collision hazard
-// tools/newsprint/web/writes.ts exists to prevent. The session allocator lives in
+// a single shared allocator exists to prevent. The session allocator lives in
 // packages/editor-core's createTxnLoop; the invariant belongs there or in view-dom's mount,
 // applied after every commit and at mount time.
 describe("the empty-document invariant", () => {
@@ -67,7 +67,7 @@ test("a fresh editor owns exactly one block", () => {
 // WHY THE GESTURE IS NOT DRIVEN HERE. jsdom does not perform a `deleteContentBackward` -- it
 // dispatches the event and changes nothing -- so a backspace test in this file passes while the
 // defect stands, which makes it exactly the wrong instrument. The GESTURE is gated in real
-// Chromium (tools/newsprint/e2e). What is gated HERE is the invariant itself, reached by
+// Chromium (in a host's e2e suite). What is gated HERE is the invariant itself, reached by
 // mounting a document that already has zero blocks: the state a peer's tombstone can produce
 // legitimately, and the state the backspace produces accidentally.
 

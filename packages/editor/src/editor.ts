@@ -24,7 +24,7 @@ export interface Editor {
   // caret so the next typed characters carry it — the same contract as bold()
   // and italic(), which is why it is named for the mark rather than for the
   // gesture (`code`, not `toggleCode`: this is a sibling of bold/italic, not of
-  // toggleList). The newsprint surface binds Cmd/Ctrl+E to it.
+  // toggleList). A host can bind Cmd/Ctrl+E to it.
   code(): void;
   link(url: string | null): void;
   toggleList(): void;
@@ -34,7 +34,7 @@ export interface Editor {
   // Turns the block at the current caret/selection into `type` (e.g.
   // "paragraph", "heading", "heading-2") -- delegates to MountHandle's
   // own setBlockType (which owns the compound turnInto tx end-to-end,
-  // same runExclusive+commit shape as toggleList). The newsprint surface's
+  // same runExclusive+commit shape as toggleList). The
   // heading-keybinding seam (matchHeadingBinding -> editor.setBlockType).
   setBlockType(type: string): void;
   selectAll(): void;
@@ -304,7 +304,6 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
 // across sibling editors) and the allocator starts ABOVE every existing same-agent id
 // instead of at counter 1 -- so `{ agent: recordAgent, doc: subDoc, alloc }` is safe
 // where `{ agent: recordAgent, doc: subDoc }` alone is the collision footgun above.
-// See tools/newsprint/web/writes.test.ts for the canonical saved-doc use.
 export const createEditor = (opts?: {
   agent?: string;
   doc?: Doc;
@@ -321,8 +320,8 @@ export const createEditor = (opts?: {
   // Skip-sink pass-through (ADR 021 Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
   // createTxnLoop's `onSkip` (see txn-loop.ts). Omitted -> silent, byte-identical to prior
   // behavior. One sink for both Task 5's hook-containment (`hook-threw`) and a peer transaction's
-  // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/newsprint's
-  // SSE peer-txn fold-in (tools/newsprint/web/main.ts) both go through.
+  // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/a host's
+  // peer-txn fold-in both go through.
   onSkip?: SkipSink;
   registerBuiltinIslands?: boolean;
   // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --

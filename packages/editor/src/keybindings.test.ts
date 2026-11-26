@@ -12,7 +12,7 @@ const key = (opts: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?:
   } as unknown as KeyboardEvent);
 
 // The surface's block-feature set. A document surface has every heading; a reply surface has
-// none (tools/newsprint/web/surfaces.ts's REPLY_FEATURES), which is the case this parameter
+// none (a reply-style host surface), which is the case this parameter
 // exists for.
 const ALL = new Set(["heading", "heading-2", "heading-3", "list", "blockquote", "code-block"]);
 const NO_HEADINGS = new Set(["list", "blockquote", "code-block"]);

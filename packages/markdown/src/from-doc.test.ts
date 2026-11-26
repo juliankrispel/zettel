@@ -214,18 +214,18 @@ test("G-11: an inline object is skipped as no-markdown-spelling", () => {
 test("G-11: a block type with no markdown spelling is skipped", () => {
   const region = pid("a", 0);
   const d = doc(
-    marker(region, "marginalia"),
+    marker(region, "aside"),
     marker(pid("a", 10), "paragraph", {}, region), text(pid("a", 11), "a private remark"),
     marker(pid("a", 20), "paragraph"), text(pid("a", 21), "real prose"),
   );
   const { skips, md } = collect(d);
   expect(skips.map((s) => s.code)).toContain("no-markdown-spelling");
-  expect(skips.find((s) => s.code === "no-markdown-spelling")!.detail).toContain("marginalia");
+  expect(skips.find((s) => s.code === "no-markdown-spelling")!.detail).toContain("aside");
 
   // AND ITS CHILD EXPORTS ANYWAY — asserted because it is TRUE, not because it is
-  // wanted. `marginalia` is not in CONTAINMENT (packages/projection/src/corrections.ts),
+  // wanted. `aside` is not in CONTAINMENT (packages/projection/src/corrections.ts),
   // so the projection's invalid-nesting correction promotes its child to ROOT before
-  // fromDoc ever sees the tree: measured, `project` returns `marginalia(kids=0),
+  // fromDoc ever sees the tree: measured, `project` returns `aside(kids=0),
   // paragraph(kids=0)`. The plan's "its CHILDREN are not walked" clause therefore
   // protects nothing for any block type absent from that table — there are no children
   // left to decline. Pinned here so the gap is a recorded fact rather than a belief;

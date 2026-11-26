@@ -1,4 +1,4 @@
-// Markdown input rules for the newsprint surface (M2.5 spec § 7). PURE, exactly like
+// Markdown input rules for a host surface. PURE, exactly like
 // matchHeadingBinding next door: it takes what was typed and returns a rule or null; the
 // surface owns the preventDefault + dispatch. That shape is what makes these cheap to gate.
 //

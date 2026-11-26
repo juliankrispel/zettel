@@ -14,10 +14,8 @@
 // them, and an unmeasured intermediate generation is exactly as unshipped as an unmeasured final
 // one.
 //
-// Re-derive these with `tools/newsprint/web/op-corpus-bench.ts` -- it is KEPT in the tree (unlike
-// a one-shot bench script) specifically so a future change to `steps()` can be re-measured rather
-// than trusted on the strength of this comment. It reads `OP_CORPUS` directly, so the numbers
-// below can never silently drift from what ships.
+// Re-derive these by measuring `OP_CORPUS` directly, so a future change to `steps()` is
+// re-measured rather than trusted on the strength of this comment.
 //
 // Per this repo's standing rule, a claim about record state is quoted with a REPLICA IDENTITY
 // (txn count + digest), not just lengths -- a session once published wrong facts from a stale

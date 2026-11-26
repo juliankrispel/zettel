@@ -1,4 +1,4 @@
-// Heading keybindings for the newsprint surface. Vocabulary: paragraph +
+// Heading keybindings for a host surface. Vocabulary: paragraph +
 // three heading levels. Pure -- takes a KeyboardEvent, returns the block type
 // to turn into or null. The surface owns the `preventDefault` + dispatch.
 export interface HeadingBinding { readonly type: "paragraph" | "heading" | "heading-2" | "heading-3"; }
@@ -11,10 +11,9 @@ const KEYS: Record<string, HeadingBinding> = {
 };
 
 /**
- * @param allowed the surface's block-feature set — `SurfaceFeatures.blocks` in
- *   tools/newsprint/web/surfaces.ts. Typed `ReadonlySet<string>` rather than importing
- *   `BlockFeature` on purpose: @zettel/editor is the library and newsprint is one of its
- *   consumers, so the dependency must not run that way. The strings are the same either way.
+ * @param allowed the surface's block-feature set, as the host describes it. Typed
+ *   `ReadonlySet<string>` rather than importing a host's feature type on purpose: @zettel/editor
+ *   is the library and the host is one of its consumers, so the dependency must not run that way. The strings are the same either way.
  *
  * Paragraph is not gated on a feature of its own. It is the ground state — how a block gets
  * turned BACK into ordinary prose — so it is offered wherever ANY block feature is. A surface

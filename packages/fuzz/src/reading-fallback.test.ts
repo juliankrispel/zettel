@@ -545,7 +545,7 @@ test("takeHints() before getDoc() is not a trap: the chain still covers the pend
 // ── THE SECOND SEAM'S COMPOUND GATE, and the measurement that forced it ────────────────────────
 //
 // The gate above drives the replay Store. `txn-loop.ts` is the OTHER seam that applies txns -- the
-// one the DOM mount and newsprint's input rules commit through -- and until this test nothing drove
+// one the DOM mount and a host's input rules commit through -- and until this test nothing drove
 // a corpus shape through it. Task 9's report claimed the two-transaction fixture in
 // `txn-loop.hints.test.ts` ruled out a "record once outside the loop" implementation. IT DOES NOT,
 // and the correction is worth more than the claim was: a reviewer installed exactly that slip

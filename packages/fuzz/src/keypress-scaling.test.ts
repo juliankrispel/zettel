@@ -1,6 +1,6 @@
 // Tier-2: the aged-record SCALING harness (ADR 022 — docs/decisions/022-keypress-derived-state-
-// locality.md). Tier-1 gates (projection-incremental.test.ts, tools/newsprint/web/thread-
-// cache.test.ts, keypress-replay.test.ts) each pin call counts at ONE fixed, small fixture — real
+// locality.md). Tier-1 gates (projection-incremental.test.ts, keypress-replay.test.ts)
+// each pin call counts at ONE fixed, small fixture — real
 // and valuable, but a bound proven at N=8 is not evidence it holds at N=8,000; it is one point on
 // a curve nobody swept. This file sweeps `buildAgedRecord` (aged-record.ts) across growing sizes
 // and re-runs the same call-count assertion at each — spying on `projector()`'s own recompute

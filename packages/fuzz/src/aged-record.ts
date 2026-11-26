@@ -4,7 +4,7 @@
 // your acceptance habit): type into a record with a few thousand txns — latency must stay flat
 // with history, not grow with every keystroke." That walk was manual and wall-clock. Every
 // locality gate that existed before this file (projection-incremental.test.ts,
-// tools/newsprint/web/thread-cache.test.ts, keypress-replay.test.ts) pins ONE fixed-size fixture
+// keypress-replay.test.ts) pins ONE fixed-size fixture
 // — proof a bound holds at N=8 is not proof it holds at N=8,000, only a fixed point on a curve
 // nobody swept. `buildAgedRecord` is that sweep's fixture: a flat chain of N independent
 // root-level paragraph blocks standing in for a document with real history behind it, sized so a

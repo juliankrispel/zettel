@@ -3,8 +3,7 @@
 // — `tryFastSplice ?? tryFastRangeDelete` — and ONE recompute-from-scratch body behind them, which
 // flattens the whole tree, re-splices and rebuilds (`indexLeavesFresh` writes one HAMT entry per
 // atom in the document). This file is the pair of gates that keeps that dispatch honest, in the
-// shape `tools/newsprint/web/thread-cache.test.ts` established and
-// `packages/fuzz/src/projector-fallback.test.ts` extended:
+// shape `packages/fuzz/src/projector-fallback.test.ts` also uses:
 //
 //   - ONE negative gate: no shared-corpus shape may reach the fallback, on any of three fixtures
 //     whose leaf arithmetic is stated rather than assumed.
