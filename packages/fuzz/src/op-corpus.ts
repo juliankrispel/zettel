@@ -94,7 +94,7 @@
 //
 // The admission standard above says what a member must carry to SHIP. It said nothing about what
 // is MISSING, and this corpus drives the negative gates of all three instrumented layers
-// (`threads.ts`, `projector.ts`, `sumtree.ts`) -- so a hole here is a hole in three gates at once,
+// (a host's thread reader, `projector.ts`, `sumtree.ts`) -- so a hole here is a hole in three gates at once,
 // and this header is where a consumer looks. Added 2026-08-03 by the whole-branch review; both
 // holes were known, and both were disclosed only in a sibling test's comment or an audit note.
 //
@@ -143,7 +143,7 @@
 //
 // ──────────────────────────────────────────────────────────────────────────────────────────────
 //
-// Every SPLICE-shaped generation above lands on exactly one of `threads.ts`'s three whitelisted
+// Every SPLICE-shaped generation above lands on exactly one of a host thread reader's three whitelisted
 // arithmetic shapes (deletion, revive, or insertion respectively) -- confirming, independently of
 // the sink, that a gate classifying generation by generation SHOULD see zero fallbacks for those
 // members.
@@ -163,7 +163,7 @@
 // -- it reuses the store object, so `pureEditFromPrevious` stops at its FIRST ordered clause
 // (`d.store.lineage === previous.lineage` -> `mark-log-changed`) and never reaches the deltas at
 // all. The consuming gates say so by name with measured entries rather than by a flat `[]`; see
-// `thread-cache.test.ts`'s negative gate and `projector-fallback.test.ts`'s leaf-aligned pin.
+// a host thread-cache's negative gate and `projector-fallback.test.ts`'s leaf-aligned pin.
 //
 // `apply` is DERIVED from `steps`, never authored beside it (2026-08-03, Task 9 follow-up). A
 // member that wrote both independently would be two claims about one edit -- the exact
@@ -453,7 +453,7 @@ const RAW_CORPUS: readonly RawMember[] = [
     // 2026-08-03, Finding 1: TWO SEPARATE single-char insertions, landing CONTIGUOUS in the final
     // doc. Unlike `undo-revive`/`multi-range` above, this member's NET delta (live +2, full +2)
     // DOES satisfy the insertion branch's entry condition (`liveDelta > 0 && liveDelta ===
-    // fullDelta`, threads.ts's insertion guard) -- and `contiguousStart` finds both new atoms at
+    // fullDelta`, a thread reader's insertion guard) -- and `contiguousStart` finds both new atoms at
     // adjacent offsets in the final doc regardless of which generation the sink last saw, because
     // `changedChunks()`'s single leaf ends up holding both atoms' runs (verified: this only holds
     // because the fixture is small enough to be one leaf; see the batch pin test for the
@@ -498,7 +498,7 @@ const RAW_CORPUS: readonly RawMember[] = [
     // on its own earlier one, which causal order guarantees has already been delivered.
     //
     // Deltas measured with `op-corpus-bench.ts`, per generation -- see the header. Every
-    // generation is a single-character insert (live +1, full +1), which lands on `threads.ts`'s
+    // generation is a single-character insert (live +1, full +1), which lands on a thread reader's
     // insertion branch like `typing` does; what is new here is not the arithmetic but the
     // PROVENANCE, two seats interleaved rather than one seat typing.
     name: "two-seat-duel",

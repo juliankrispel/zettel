@@ -259,7 +259,7 @@ export interface HintLink {
 //  1. THIS IS THE ONLY FUNCTION IN THE REPO THAT BUILDS A `HintLink`. No caller assembles a link
 //     literal -- not the Store, not the mount's probe chain, not the tests. Enforced by a
 //     grep-gate (`reading-hint-sites.test.ts`) that fails on a second construction site anywhere
-//     under `packages/` or `tools/`, and that proves itself by injection rather than by reasoning.
+//     under `packages/`, and that proves itself by injection rather than by reasoning.
 //     "Every seam records honestly" is an N-site discipline that decays as N grows; "the one
 //     function that builds links is honest" is a single-site property one review holds forever.
 //  2. CONSTRUCTION BACKSTOPS IT IN CI -- BUT ONLY EXACTLY AS FAR AS A GATE REACHES, AND THAT WAS
@@ -345,7 +345,7 @@ const verifies = (chain: readonly HintLink[], doc: Doc): boolean => {
 // but a mark-only transaction REUSES the store object and swaps only `markOps`, so store identity
 // alone is not enough). `everComputed` exists ONLY to tell `cold-start` apart from
 // `foreign-lineage` below; it is a bare boolean, not a lineage chain, and deliberately does not
-// try to verify single-step succession the way `threads.ts`'s `previousThreadEntry` does -- see
+// try to verify single-step succession the way a host's thread reader can -- see
 // the reason table. Reset by `debugSetReadingFallbackSinkForTest` below -- see that function's
 // comment for why an unreset boolean is an order-dependent test bug waiting to happen.
 let everComputed = false;
@@ -386,7 +386,7 @@ let everComputed = false;
 //                        document, an out-of-order arrival whose replay rewound (the chain is
 //                        dropped, deliberately, rather than offered and rejected), and `setDoc`'s
 //                        wholesale doc replacement -- deliberately the SAME name
-//                        `threads.ts` reports for the multi-step store advance named in
+//                        a host's thread reader reports for the multi-step store advance named in
 //                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
 //                        straggler or a two-entry integrate advancing the store more than one
 //                        tracked step) -- reused on purpose, so this layer's residual full-recompute
@@ -419,8 +419,7 @@ let fallbackSink: FallbackSink = () => {};
 // measured directly against this repo's barrel before picking this name. Each layer still owns
 // its own module-level sink and its own setter; only the exported spelling had to give way.
 //
-// RESETS `everComputed` on BOTH ends -- entering AND leaving -- the same shape
-// `debugSetThreadReaderForTest` (threads.ts:70-78) takes with `debugResetThreadCacheForTest`.
+// RESETS `everComputed` on BOTH ends -- entering AND leaving.
 // `everComputed` is process-lifetime state with no other reset hook; left unreset, whichever test
 // in a file happens to run first "spends" `cold-start` for the whole file and every later test
 // asserting it observes `foreign-lineage` instead -- a real, reproduced failure

@@ -14,7 +14,7 @@
 // worth doing and is a separate change -- it keeps the diagnosis readable when a leak happens
 // anyway, but it is no longer what stands between the suite and a stall.
 //
-// The variable reaches CHILDREN, which is the point: the butler and the CLI under test spawn their
+// The variable reaches CHILDREN, which is the point: a server or CLI under test spawns its
 // own processes and write their own temp files, and would otherwise keep writing to the machine's.
 //
 // Usage: node scripts/with-fresh-tmpdir.mjs <command> [args...]

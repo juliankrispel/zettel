@@ -319,9 +319,8 @@ export const encloseRootInvalid = (
 
   // The enclosure predicate is "a container is KNOWN for this block", not merely "root
   // cannot contain it". CONTAINMENT's `root` row is a declared vocabulary, not a census:
-  // block types outside it (e.g. an island host's block type, which legitimately lives at root) are not
-  // damage, and must be left exactly where they are rather than wrapped in an invented
-  // container. `shadowTypeFor` already returns undefined for anything root can hold.
+  // a block type outside it is not damage, and must be left exactly where it is rather than
+  // wrapped in an invented container. `shadowTypeFor` already returns undefined for anything root can hold.
   const enclosureType = (ab: AssembledBlock): string | undefined =>
     shadowTypeFor(ab.blockType, declaredParentType(ab));
 

@@ -32,4 +32,4 @@ Workflow when Task 9 fails:
 2. Create `NNN-short-name.test.ts` reconstructing that exact base + t1 + t2.
 3. Assert the property that failed. Confirm it FAILS (red).
 4. Fix `rebase.ts`/`anchor.ts`; confirm the new test + `pnpm test` all pass (green).
-5. Write `docs/decisions/NNN-<rule>.md` recording the bias/tiebreak rule you settled.
+5. Record the bias/tiebreak rule you settled in a comment on the code that implements it.

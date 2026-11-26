@@ -216,7 +216,7 @@ test("a 200-keystroke typing burst across leaf splits never falls back", () => {
 // transactions, so each generation is a pure delete or a pure insert. Proven by inversion, not
 // argued: making `tryFastRangeDelete` decline unconditionally reddens this test alone among the
 // zero-fallback gates. Widening the shared corpus is a cross-layer change (its members drive
-// `threads.ts`'s and the projector's gates too) and belongs to whoever owns the corpus, not here.
+// a host thread reader's and the projector's gates too) and belongs to whoever owns the corpus, not here.
 test("a range delete whose insert lands in the previous leaf (chunk seam) never falls back", () => {
   const store = seamDoc().store;
   const reported = collectFallbacks(() => {

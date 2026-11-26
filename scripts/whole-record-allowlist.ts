@@ -42,63 +42,8 @@ export interface Anchor {
  * hole closes at the C-flip, the same place the denylist's does.
  */
 export const EXPIRY_ANCHORS: Record<ExpiryToken, readonly Anchor[]> = {
-  "audit-row-1-fallback": [
-    {
-      file: "tools/newsprint/web/thread-cache.test.ts",
-      needle: '"cold start: the first classify of a session reports cold-start, on the threads layer"',
-    },
-    { file: "tools/newsprint/web/threads.ts", needle: 'fallbackSink({ layer: "threads"' },
-  ],
+  "audit-row-1-fallback": [],
 };
-
-// AUDIT ROW 8, sharpened after fix-round-1 review: comments.ts is NOT uniformly row 1's fallback
-// body. Its markOps/store.runs() call sites split into a READ half (downstream of readThreads,
-// which threads.ts:3 imports and threads.ts:21 binds as the fallback threadReader) and a WRITE
-// half (feeding buildComment/buildReply/buildReplyRich/buildEditReply/buildRetractReply/
-// buildRetractThread -- one call per user ACTION: file a comment, post/edit/retract a reply,
-// retract a thread -- never per keystroke, which is their own legitimate cost-class receipt and
-// was never covered by the fallback story). scanFence counts per (file, callee), not per
-// function, so one row necessarily carries both halves.
-const RECLASSIFY_ON_EXPIRY =
-  "when audit-row-1-fallback stops resolving, this row reclassifies to migrate for every site it " +
-  "counts -- over-broad for the write-path sites (their own justification survives independently " +
-  "of the fallback), but conservative: it forces a future look rather than forgiving them silently";
-
-const MARKOPS_SPLIT =
-  "8 sites split 4 read-path / 4 write-path. READ (downstream of readThreads, row 1's actual " +
-  "fallback body): readThreads itself (2 sites: retirerMap(doc.markOps) -- ONE fold giving both " +
-  "the retired-membership set and the pidCompare-max retirer per target, so Task 6's unplaced " +
-  "fold reads deletedBy off the resulting map with zero extra doc.markOps reads -- and the " +
-  "for-of over doc.markOps building markByHandle) and resolveLiveMarks, which feeds blockMarks " +
-  "<- readReplies <- readThreads (2 sites). WRITE (once per user action, not per keystroke): " +
-  "liveMarkClaimsOn, feeding buildEditReply (2 sites), and anchorAddOp, feeding " +
-  "buildRetractThread (2 sites). " + RECLASSIFY_ON_EXPIRY;
-
-const RUNS_SPLIT =
-  "5 sites split 2 read-path / 3 write-path. Task 6 paid one write-path site: bodyDocOf's own " +
-  "store.runs() walk is GONE, migrated to the model's requireIsland (packages/model, outside " +
-  "this fence) -- the collection-first, then-placed-store-walk resolution seam (spec §2), which " +
-  "also makes an absent thread REFUSE (IslandAbsentError) instead of silently handing back an " +
-  "empty doc. READ (downstream of readThreads): readThreads itself (1 site) and readReplies, " +
-  "called exclusively from readThreads (1 site). WRITE (once per user action, not per " +
-  "keystroke): the comment-region finder, feeding buildComment (1 site); replyBlockRange, feeding " +
-  "buildRetractReply and buildEditReply (1 site); isReplyBoundaryEver, feeding buildReplyRich " +
-  "-- reply-branches slice, Task 2 (1 site). isReplyBoundaryEver's walk is SLOT-DOC-BOUNDED, not " +
-  "record-bounded: it takes `body` (the target thread's own body slot, already resolved by its " +
-  "caller via bodyDocOf) and walks only that slot's runs -- bounded by one thread's reply count, " +
-  "the same cost class replyBlockRange already carries and was already admitted at this row. It " +
-  "fires only when a caller supplies `replyTo` (buildReplyRich's short-circuit: " +
-  "`replyTo !== undefined && !isReplyBoundaryEver(...)`), so it is gated behind the same " +
-  "once-per-user-action, never-per-keystroke boundary as its siblings. It cannot be folded into " +
-  "readReplies (the existing read-path site downstream of readThreads): readReplies skips " +
-  "tombstoned boundaries by design (default showDeleted semantics feed a materialized Reply[] " +
-  "for RENDERING), while isReplyBoundaryEver must see a tombstoned boundary as a legitimate " +
-  "in-reply-to target (spec §4 -- answering a turn that was, or is being concurrently, " +
-  "retracted) -- forcing showDeleted:true through the read path for a write-side validity check " +
-  "would change readReplies' own contract for every caller to serve one. Nor can it be folded " +
-  "into replyBlockRange, which explicitly filters `!r.deleted` and throws on a continuation id -- " +
-  "both wrong for this question (a tombstoned or non-open marker is exactly what must be told " +
-  "apart from a live boundary, not skipped or refused). " + RECLASSIFY_ON_EXPIRY;
 
 export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },

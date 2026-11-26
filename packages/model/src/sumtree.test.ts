@@ -516,7 +516,7 @@ test("undo-shaped revive over a bounded leaf range does not call buildTree and m
 // A whole-document delete resolves to EVERY leaf, so it is the shape that exposes
 // whether `tryFastRangeDelete` shares one delete-key set across the leaves it splices
 // or rebuilds that set inside each one. Rebuilding costs O(leaves x ids) -- on the
-// homepage record (12,665 live positions over 471 leaves) that measured 5.88M key
+// large real record (12,665 live positions over 471 leaves) that measured 5.88M key
 // builds against 12,932 atoms of real work, and made undo of a select-all delete take
 // ~330ms per apply. The honest bound is O(ids + atoms): the set once, plus one key per
 // atom actually visited. Pinned as a COUNT, not a duration, so it cannot flake.

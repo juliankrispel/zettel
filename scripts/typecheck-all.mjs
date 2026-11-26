@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-// Structured-writes-v2, Task 6b fix round 1, Finding 3: the guarantee `envelopeOf` gives ("an
-// unstamped write does not compile") is only as real as someone remembering which of several
-// `tsc` invocations to run. The root `tsc -b` (package.json's own `typecheck`) only references
-// `packages/*` -- it can miss a package whose own typecheck script is not
-// referenced from the root config (where `envelopeOf` lives, say). This script is the ONE
-// command that runs every package's own typecheck script, so "the compiler is the gate" stops
-// depending on which of six commands a human happens to type.
+// Typecheck every package rather than trusting the root build's reference list. The root
+// `tsc -b` (package.json's own `typecheck`) only compiles the packages its tsconfig
+// references, and a package missing from that list is silently never compiled. This script is
+// the ONE command that runs every package's own typecheck script, so "the compiler is the
+// gate" stops depending on which of several `tsc` invocations a human happens to type.
 //
 // WHAT THIS DELIBERATELY DOES NOT DO: hide a package's pre-existing errors to stay green. Every
 // package here has real, attributable typecheck debt as of this script's introduction (see the

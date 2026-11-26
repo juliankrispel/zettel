@@ -5,7 +5,7 @@ import { createTxnLoop } from "./txn-loop.js";
 // Task 8 fix round 1, Finding 2: `observeIds`'s per-txn walk used to run every transaction in
 // the call against the SAME, un-mutated `doc` -- which drops the ids an `op:"island"` CHANGE
 // carries (`idsInChange`) whenever its target island does not yet exist in that doc. That is
-// exactly the shape of `main.ts`'s `refresh()`: it calls `editor.observeIds(arriving)` ONCE
+// exactly the shape of a host's refresh step: it calls `editor.observeIds(arriving)` ONCE
 // with the WHOLE batch of transactions a reconnect just pulled in, arrival always running
 // BEFORE render -- so a LATER transaction in that same batch, changing an
 // island an EARLIER transaction in the SAME batch just created, used to resolve against a doc
@@ -37,7 +37,7 @@ test("observeIds advances the allocator past an island-change id whose target is
   // Transaction 1 (an earlier arrival in the SAME batch): creates the island. Transaction 2 (a
   // later arrival in the SAME batch): an island-CHANGE against that island, carrying a fresh id
   // under the SAME agent as the editor's own allocator -- the two-allocators-one-seat shape
-  // (writes.ts's own header comment) that makes a missed observe a real, same-agent collision
+  // (a host's write path and its editor share one agent name) that makes a missed observe a real, same-agent collision
   // hazard, not just a cosmetic gap.
   const create = tx({ origin: "remote", agent: "julian" }, spliceAt(base, positionCount(base), 0, [island(islandId, TYPE)]));
   const freshChangeId = pid("julian", 50);

@@ -1228,8 +1228,8 @@ export const mount = (
     // in the doc).
     /**
      * The live block a rendered element's `data-z` names, or null when the model no longer holds
-     * it. `zid` is `${agent}:${counter}` (render.ts) and the seat grammar forbids ':' inside an
-     * agent, so the last colon is the only separator there can be.
+     * it. `zid` is `${agent}:${counter}` (render.ts) and a counter is a number, so the last colon is
+     * the only separator there can be, even when an agent name itself contains ':'.
      */
     const markerOfZid = (key: string): BlockInfo | null => {
       const at = key.lastIndexOf(":");
@@ -4575,7 +4575,7 @@ export const mount = (
   // a restore is still needed when a reconcile genuinely moved the caret -- but writing on
   // EVERY call fires a spurious `selectionchange` that a host's presence publisher listens
   // to (POST, echo, repaint, write, POST). A fix that depends on two OTHER dampers (B1's echo
-  // gate, the butler's `json === lastSelection` guard) to avoid oscillating is the wrong shape.
+  // gate, a host's `json === lastSelection` guard) to avoid oscillating is the wrong shape.
   // Restore only when the reconcile actually disturbed the selection. Direction is part of
   // "disturbed": identical lo/hi with a flipped backward flag is a different selection, and
   // comparing offsets alone would skip a restore that was needed.

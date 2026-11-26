@@ -37,9 +37,9 @@ interface DocBody {
  * applying the rest produce identical documents in different bytes (measured on a real record: 61,552
  * characters identical by id, liveness and order; 10,783 runs versus 10,951).
  *
- * That matters because two things compare these bytes — the reading token in
- * `structured-writes.ts`, whose refusal tells a person to "read again", and `zettel init`'s
- * receipt digest, the replica identity agents are told to quote. A check whose remedy is "read
+ * That matters because two things compare these bytes — a host's reading
+ * token, whose refusal tells a person to "read again", and a host's receipt digest, the replica
+ * identity agents are told to quote. A check whose remedy is "read
  * again" must never be able to fail on a correct read.
  *
  * Merged only when: both are text, the same agent, the second starts exactly where the first ends,

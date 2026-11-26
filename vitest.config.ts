@@ -37,7 +37,7 @@ export default defineConfig({
     // Amplification, measured on that slowest test rather than assumed:
     //
     //   full `vitest run`, nothing else running          22.5s
-    //   full run + tools/zettel-cli's node:test suite    76.3s   -> 3.4x
+    //   full run + a second test suite alongside         76.3s   -> 3.4x
     //
     // There is almost no amplification from vitest's own parallelism (serial and full-run
     // measured 20.06s / 20.34s before the split). The multiplier is entirely about something
@@ -58,9 +58,9 @@ export default defineConfig({
     //
     // TO RE-DERIVE (do this, do not guess, when the suite grows, a heavy test lands, or the
     // file layout changes). Measure the CONTENDED case directly — run both at once:
-    //   node_modules/.bin/vitest run packages tools --reporter=verbose 2>&1 \
-    //     | grep -oE '[0-9]{4,}ms' | sort -rn | head -3        # while, in another shell:
-    //   (cd tools/zettel-cli && node --import tsx --test test/*.test.ts)
+    //   node_modules/.bin/vitest run packages --reporter=verbose 2>&1 \
+    //     | grep -oE '[0-9]{4,}ms' | sort -rn | head -3        # while, in another shell,
+    //   another test suite runs alongside it.
     // Take the slowest, add ~40% margin. Keep this the ONLY timeout number in the repo: a
     // per-file override that is tighter silently reintroduces the flake it was copied to fix,
     // and one that is looser hides the staleness this table exists to expose.

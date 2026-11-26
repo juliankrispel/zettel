@@ -240,7 +240,7 @@ test("a doc with nothing unexportable emits NO skips — the sink is not chatty"
 });
 
 test("an EMPTY paragraph is not exported — markdown has no spelling for one", () => {
-  // A record born from `zettel init` carries an empty first paragraph, and an author
+  // A newly created doc can carry an empty first paragraph, and an author
   // leaves empty paragraphs behind all the time. Markdown cannot express one: blank
   // lines are separators, so `a\n\n\n\nb` parses back to exactly two paragraphs. Emitting
   // one anyway put two blank lines at the top of every exported document.

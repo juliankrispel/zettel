@@ -141,7 +141,7 @@ test(
   "block MARKER changes the chunk shape at any leaf occupancy",
   () => {
     // Per-member MEASURED expectations, in the shape the leaf-aligned pin below and
-    // `thread-cache.test.ts`'s own negative gate already use -- a flat `[]` for every member plus a
+    // a host thread-cache's own negative gate already use -- a flat `[]` for every member plus a
     // `toBeDefined()` that fails CLOSED on a new one. It became a map on 2026-08-05 (Reading API
     // v1, Task 9) when the corpus gained its first two members that INSERT A BLOCK MARKER, and it
     // reddened rather than defaulting them green.
@@ -462,7 +462,7 @@ test("cycle broken: re-opening a standing cycle reports cycle-broken", () => {
 });
 
 // PIN — the external-apply batch gap (audit row 6), the projector's half of the one
-// `thread-cache.test.ts` pins for `threads.ts`. Skipping straight to the final generation of a
+// a host thread-cache gate pins for its thread reader. Skipping straight to the final generation of a
 // multi-step member advances the store more than one step, so `doc.store.prevLineage` is an
 // intermediate store the projector never saw and the foreign-lineage guard throws away EVERY
 // cache. Per audit note 2 this is not only a batch: any single transaction carrying two or more

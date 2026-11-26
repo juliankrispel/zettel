@@ -117,8 +117,8 @@ test("Pin 2: a BACKWARD selection survives a DISTURBING refresh() (a presence-de
     .toEqual({ from: 3, to: 7, backward: true });
 });
 
-// Task 9 fix round 1: the `setDoc` half of the same property, on the path production actually
-// calls (live-sync.ts's `render`). Probed by hand first (see task-9-report.md, Fix round 1):
+// The `setDoc` half of the same property, on the path a host's sync client actually
+// calls to render. Probed by hand first:
 // `setDoc`'s reconcile is NOT scoped to what changed -- passing a FRESH but content-identical
 // doc (a brand new `baseDoc()` call, no structural sharing with the mounted one) rebuilds the
 // text node and collapses the live Range regardless, and the SAME collapse happens even for a

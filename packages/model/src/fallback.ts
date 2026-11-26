@@ -35,10 +35,8 @@ export interface Fallback {
   /** The derived layer that fell back: "threads", "projector", "sumtree". */
   readonly layer: string;
   /**
-   * Why the fast path declined. Examples are drawn from reasons that ACTUALLY SHIP (checked
-   * 2026-08-03; an earlier version of this comment cited "unlisted-shape" and "mark-log-changed"
-   * before either existed, and `fallback.test.ts` cited a "revive-splice" no layer has ever
-   * emitted): `threads.ts` emits "cold-start" / "mark-log-changed" / "foreign-lineage" /
+   * Why the fast path declined. Examples are drawn from reasons that ACTUALLY SHIP: a
+   * host's thread-reading layer emits "cold-start" / "mark-log-changed" / "foreign-lineage" /
    * "unlisted-shape" / "unpatchable-anchor"; `projector.ts` emits "unverified-successor",
    * "new-chunk-id", "cycle-broken" and six more; `sumtree.ts` emits the positional composite of
    * its two fast paths' declines, e.g. "multi-leaf-span+scattered-revive".

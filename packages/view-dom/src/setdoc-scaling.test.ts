@@ -134,10 +134,10 @@ const scene = (n: number) => {
       h.setDoc(store.getDoc());
       return h.touched();
     },
-    // ONE `applyExternal` call, TWO peer entries -- exactly what `refresh()`'s `client.integrate`
+    // ONE `applyExternal` call, TWO peer entries -- exactly what a host's sync client
     // does with a `fresh` batch of more than one file. Both transactions are built against the
     // SAME current doc (two peers editing concurrently, each unaware of the other), so this is not
-    // a contrived double-edit -- it's what "the butler had two new files at poll time" looks like.
+    // a contrived double-edit -- it's what "the sync server had two new files at poll time" looks like.
     peerArrivesTwoEntry(blockIndexA: number, blockIndexB: number): number {
       const before = store.getDoc();
       const tA = peerEditAt(before, blockIndexA);

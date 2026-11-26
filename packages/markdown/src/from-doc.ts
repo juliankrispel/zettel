@@ -138,8 +138,8 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
       case "paragraph": {
         // An EMPTY paragraph has no markdown spelling: blank lines are separators, so
         // `a\n\n\n\nb` parses back as two paragraphs and the emptiness cannot survive the
-        // trip anyway. Emitting one put two blank lines at the top of every record born
-        // from `zettel init`. Not reported through the sink — nothing is lost, and an
+        // trip anyway. Emitting one put two blank lines at the top of every newly
+        // created doc. Not reported through the sink — nothing is lost, and an
         // advisory that fires for every record teaches readers to ignore advisories.
         const inline = inlineOf(b, onSkip);
         if (inline.text.length === 0 && inline.spans.length === 0) break;

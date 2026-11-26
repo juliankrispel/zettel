@@ -7,8 +7,8 @@ import { serialize, deserialize } from "./serialize.js";
 // Today it does not: replaying a record whole, and replaying a prefix then applying the tail onto
 // that state, produce identical documents — every character matching by id, liveness and order —
 // in different bytes, because adjacent text runs coalesce differently. Two things already compare
-// those bytes: the reading token in `structured-writes.ts`, whose refusal tells the user to "read
-// again", and `zettel init`'s receipt digest, which is the replica identity agents are told to
+// those bytes: a host's reading token, whose refusal tells the user to "read
+// again", and a host's receipt digest, which is the replica identity agents are told to
 // quote. A check whose remedy is "read again" must never be able to fail on a correct read.
 
 const runsOf = (json: string) => (JSON.parse(json) as { runs: { kind: string; text?: string }[] }).runs;

@@ -71,15 +71,14 @@ interface ResolvedClaim { readonly op: MarkOp; readonly start: number; readonly 
 // ── THE MEMO ───────────────────────────────────────────────────────────────────────────────────
 //
 // ONE RESOLUTION PER DOC, NOT ONE PER CALL. `attributesAt` used to re-resolve every mark in the
-// document on every call, and its callers ask it once per block: `blockSpans`
+// document on every call, and its callers ask it once per block: a per-block reader
 // reads a block's effective parent that way, so reading a
 // 157-block record carrying 209 marks cost ~65,600 `resolveAnchor` calls -- two nested loops with
 // the position lookup on the inside, O(blocks x marks), degrading as a document gains comments.
-// Hoisting the resolution took a 72ms share of a 120ms keystroke to ~1.4ms, answers
+// Measured: 72ms of a 120ms keystroke, and 70.8ms -> 1.4ms once hoisted, answers
 // byte-identical.
 //
-// Keyed on the `(store, markOps)` PAIR by identity, as any per-doc memo should be, and
-// for the same reason: every op returns a new `{store, markOps}` object,
+// Keyed on the `(store, markOps)` PAIR by identity: every op returns a new `{store, markOps}` object,
 // so a doc that has changed is never the doc that was cached. BOTH halves are load-bearing here.
 // The store alone is not enough -- `mark --set` changes the mark log with no splice at all, and
 // this is the function that reads it. `markOps` alone is not enough either: an anchor resolves

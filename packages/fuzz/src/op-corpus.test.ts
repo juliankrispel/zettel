@@ -90,7 +90,7 @@ test("undo-revive, multi-range, and contiguous-double-insert are two-generation 
 // and corrected a SECOND time by review. The first version claimed such a member would "sail
 // through all three layers' negative gates" -- a false green. **That was wrong, and the probe that
 // was supposed to confirm it refuted it.** Undoing the threading turns 5 sibling tests RED, not
-// green -- `sumtree-fallback`'s negative gate, `thread-cache`'s, and `projector-fallback`'s
+// green -- `sumtree-fallback`'s negative gate, a host thread-cache's, and `projector-fallback`'s
 // leaf-split pin -- because `apply` still mints a new store lineage each generation, so a doc that
 // is byte-identical is still a NEW doc whose zero delta matches no whitelisted arithmetic shape.
 //
@@ -101,7 +101,7 @@ test("undo-revive, multi-range, and contiguous-double-insert are two-generation 
 // and read together they suggest a shape the corpus deliberately exercises rather than a member
 // that has become inert. This branch has already paid for that exact ambiguity once: Task 9 spent
 // a whole experiment establishing that `undo-revive`'s red was a gate artifact and not a
-// `threads.ts` gap. This pin puts the cause in the failure message, beside the reasons, so the
+// thread-reader gap. This pin puts the cause in the failure message, beside the reasons, so the
 // second occurrence costs a read instead of an investigation.
 //
 // So this asserts the member does work: every generation differs from the one before it, and the

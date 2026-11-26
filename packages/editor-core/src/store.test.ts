@@ -90,7 +90,7 @@ describe("headless replay Store", () => {
   });
 
   test("a remote txn arriving between edit and undo keeps both replicas convergent", () => {
-    // Mirrors collab-proto's undo gate, at the Store layer: divergent local/remote interleavings,
+    // An undo gate at the Store layer: divergent local/remote interleavings,
     // identical bytes required. julian edits, advisor edits concurrently, julian integrates the
     // remote, then julian undoes -- and a replica that saw the same txn set in a different local/
     // remote split must land on the same bytes.

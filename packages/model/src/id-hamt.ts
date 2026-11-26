@@ -70,7 +70,7 @@ const makeCollision = <V>(hash: number, entries: readonly (readonly [string, V])
 
 // The NODE is frozen; its `children` array deliberately is NOT. Freezing the array
 // was, on measurement, essentially the entire cost of this module: re-setting 12,932
-// entries (a whole-document edit on the homepage record) took 34.6ms with it and 7.7ms
+// entries (a whole-document edit on a large real record) took 34.6ms with it and 7.7ms
 // without, and freezing the node object alone accounts for almost none of that. The
 // array's immutability is carried by the `readonly HamtNode<V>[]` type (which rejects
 // `children[i] = x` at compile time) and by the fact that no code outside this ~200-line

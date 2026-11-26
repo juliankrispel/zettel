@@ -544,7 +544,7 @@ export const createTxnLoop = (
   // caller's `resolveAgainst`, or a throwaway progressive fold of the batch onto this loop's
   // doc) so the type's `idsInChange` facet could enumerate the payload's ids. That made the
   // answer depend on the doc being current -- a deferred render (the boundary rule) or a
-  // non-causal arrival order (`refresh()` in main.ts hands the butler's filename-ordered
+  // non-causal arrival order (a host that hands a sync server's filename-ordered
   // listing straight through) left the island unresolvable and its change's ids PERMANENTLY
   // unobserved, since this editor's allocator never re-walks anything. `idsInOp` now scans the
   // payload structurally (`propsIds`), which needs no facet and no doc, so every id in `txn` is

@@ -146,7 +146,7 @@ export const livenessKeys = (
 // `tryFastRangeDelete`) splices the SAME op into every leaf it spans, and the op's id
 // set does not vary between them -- so keying it inside this function would rebuild an
 // identical set once per leaf, making a whole-document delete O(leaves x ids) in string
-// allocation while the real work is only O(atoms). On the homepage record that was 5.88M
+// allocation while the real work is only O(atoms). On a large real record that was 5.88M
 // key builds for 12,932 atoms (471 leaves x 12,665 ids), ~330ms per apply. Callers that
 // splice one run-list use `spliceRuns` below and never see this; callers that loop over
 // leaves hoist `livenessKeys` out of the loop and call this.

@@ -11,20 +11,18 @@ import { fileURLToPath } from "node:url";
 //   1. a host's e2e/*.e2e.ts files      — in their own Playwright config; `pnpm test:e2e` ran
 //                                          everything except the only two tests that drove a
 //                                          real browser against a live record.
-//   2. tools/collab-proto/test/seat-grammar.test.ts — the package's `test:model` was an explicit
+//   2. a package's test file             — the package's `test:model` script was an explicit
 //                                          FILE LIST, and the new file was never added to it.
-//                                          Eight tests, including the only proof that the seat
-//                                          grammar admits every seat the live record has minted.
-//   3. tools/homepage/web/*.test.ts     — found BY THIS GATE on its first run: 114 passing tests
-//                                          of the former homepage editing surface, reached by no
-//                                          script at all. That tool retired in 2026; the incident
-//                                          remains why this repository-wide gate exists.
+//                                          Eight tests, including the only proof of one naming
+//                                          rule against the names a live record had minted.
+//   3. a host's editing-surface tests    — found BY THIS GATE on its first run: 114 passing tests
+//                                          reached by no script at all.
 //
 // Each of those is worse than having no test, because the suite READS like it has the coverage.
 // A count in a report ("87 passing") is not evidence when the command a person actually types
 // prints a different number.
 //
-// THE RULE: every *.test.ts / *.e2e.ts file under packages/, tools/ or scripts/ must be reached
+// THE RULE: every *.test.ts / *.e2e.ts file under packages/ or scripts/ must be reached
 // by at least one declared runner. "Declared" means one of exactly three things, all read from
 // the real configuration rather than assumed:
 //

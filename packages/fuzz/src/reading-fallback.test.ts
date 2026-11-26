@@ -3,7 +3,7 @@
 // memo of the O(record) index (`recomputeIndex`, reading-index.ts) keyed on the RunStore OBJECT,
 // and a recompute-from-scratch path must COUNT its invocations through
 // an observable sink, not merely name its clients. This file is that gate, in the shape
-// `sumtree-fallback.test.ts` and `thread-cache.test.ts` already established:
+// `sumtree-fallback.test.ts` and a host's thread-cache gate already established:
 //
 //   - ONE test per reason, asserting the EXACT reason list a controlled call produces, never a
 //     count -- a reason with no control is a table row that can silently stop matching the code.
@@ -57,18 +57,16 @@ test("probe traffic does not evict the live document's entry", () => {
 
 // cold-start's positive control is the FIRST assertion in this file, above -- not repeated as a
 // separate test, though it now COULD be: `debugSetReadingFallbackSinkForTest` resets
-// `everComputed` on both the setter and the restore closure (mirroring
-// `debugResetThreadCacheForTest` in threads.ts), so every `collect()` episode, anywhere in this
+// `everComputed` on both the setter and the restore closure, so every `collect()` episode, anywhere in this
 // file, in any order, starts cold on its own. Fixed a real, reproduced flake: run with
 // `--sequence.shuffle=true --sequence.seed=42` and, before this reset existed, whichever test
 // happened to run its first `collect()` block first "spent" cold-start for the rest of the
-// file, and every later test asserting it observed `foreign-lineage` instead. See
-// task-5-report.md's fix-round-1 section for the exact command and both the red and green runs.
+// file, and every later test asserting it observed `foreign-lineage` instead.
 
 // POSITIVE CONTROL: mark-log-changed. Same STORE object (RunStore is immutable, `store.ts:8`, so
 // object identity only ever repeats when nothing rebuilt it), different `markOps` ARRAY identity
-// -- exactly the shape a mark-only transaction produces (threads.ts's own comment: "a mark-only
-// transaction REUSES the store"). No real MarkOp is needed to prove this: two structurally-empty
+// -- exactly the shape a mark-only transaction produces (a mark-only
+// transaction REUSES the store). No real MarkOp is needed to prove this: two structurally-empty
 // but reference-DISTINCT arrays are enough to trip the identity check the memo actually runs.
 test("mark-log-changed: same store, a new markOps array", () => {
   const base = buildAgedRecord(8);

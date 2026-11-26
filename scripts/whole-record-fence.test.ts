@@ -14,11 +14,10 @@
 // EXTENSIONS SCANNED: `*.ts` and `*.tsx` (excluding `*.test.ts`/`*.test.tsx`). The `.tsx` half of
 // that was a REAL, CLOSED hole, not a from-the-start property: an earlier version of this scanner
 // globbed `*.ts` only, which is silently blind to `.tsx` -- five files in
-// a host's web directory (five of them) were inside `FENCED_DIRS` but never read by the scan. Measured after
+// a host's web directory were inside `FENCED_DIRS` but never read by the scan. Measured after
 // the fix: those five files contain zero banned call sites today, so the fix changed no counts --
 // but it closes the hole before something is written into one of them, which is the whole point of
-// fencing a directory rather than a file list (D2). `attention-panel.tsx` matters specifically: the
-// design doc names it as this project's own next consumer.
+// fencing a directory rather than a file list (D2).
 //
 // WHAT IT CANNOT SEE, stated as real holes, not hypotheticals:
 //
@@ -183,7 +182,7 @@ test("every by-design justification still resolves -- the referent's death is th
       }
     }
   }
-  expect(dead, "ADR 024: a reference that cannot be resolved is refused, never repaired.").toEqual([]);
+  expect(dead, "A reference that cannot be resolved is refused, never repaired.").toEqual([]);
 });
 
 test("every row's shape is valid -- scripts/ is typechecked by NOTHING, so the gate checks it", () => {
