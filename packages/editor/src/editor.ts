@@ -1,5 +1,5 @@
 import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type QuestionTarget } from "@zettel/view-dom";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { isImageWidth, registerFigureIsland, registerFileIsland } from "@zettel/island-figure";
@@ -346,17 +346,6 @@ export const createEditor = (opts?: {
   // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
   // neither this layer nor view-dom learns the question.
   capabilities?: MountCapabilities;
-  // Pass-through to core view-dom `mount`'s own `onOptionTap` option (see mount.ts) -- NOT a
-  // new view-dom surface, just re-exposing the existing one at this layer. Fires with the
-  // QUESTION's and the chosen OPTION's own markers, resolved from a click on a question card's
-  // option button; mints nothing itself (see mount.ts's doc comment for why). Omitted -> a tap
-  // does nothing beyond the preventDefault that stops the browser placing a caret in it.
-  onOptionTap?: (
-    question: QuestionTarget,
-    option: QuestionTarget,
-    optionText: string,
-  ) => void;
-  onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -453,20 +442,12 @@ export const createEditor = (opts?: {
         onSkip?: SkipSink;
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
-        onOptionTap?: (
-          question: QuestionTarget,
-          option: QuestionTarget,
-          optionText: string,
-        ) => void;
-        onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
       } = { agent, decorations };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
-      if (opts?.onOptionTap !== undefined) mountOpts.onOptionTap = opts.onOptionTap;
-      if (opts?.onQuestionOther !== undefined) mountOpts.onQuestionOther = opts.onQuestionOther;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       el.addEventListener("zettel-image-resize", resizeImage);

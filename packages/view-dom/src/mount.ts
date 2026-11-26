@@ -80,13 +80,6 @@ export interface ActiveSelection {
   readonly path: Path;
 }
 
-/** A question block resolved in the offset space of the host that rendered it. */
-export interface QuestionTarget {
-  readonly markerId: PositionId;
-  readonly markerOffset: number;
-  readonly path?: Path;
-}
-
 // `BlockInfo` is now THE MODEL'S -- `Reading.blockInfo` returns it, and this file used to
 // declare a structurally identical twin next to the function that built one by hand. Two
 // identical declarations of the same fact is a drift waiting to happen, and the hand-built
@@ -488,21 +481,6 @@ export const mount = (
     // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
     // therefore untouched by this option's existence.
     capabilities?: MountCapabilities;
-    // Question-card tap (Task 6, docs/question-cards spec): fires when a reader clicks an
-    // option's "Choose this option" button (render.ts's `data-z-option-tap`). mount resolves
-    // the click into the QUESTION's and the chosen OPTION's own markers -- the one DOM->model
-    // translation only this closure's OffsetMap can do -- and this option's rendered text
-    // (`blockTextOf`, the SAME reader `domPointToOffset` uses, never `el.textContent`). mount
-    // mints NOTHING itself: the write needs a `Client` and a seat, both host concerns, so this
-    // hands the resolved targets to the host and lets it mint through its own one write door
-    // (tools/newsprint/web/writes.ts's `Writer.rule`). Omitted -> a tap on the button does
-    // nothing beyond the `preventDefault` that stops the browser from placing a caret in it.
-    onOptionTap?: (
-      question: QuestionTarget,
-      option: QuestionTarget,
-      optionText: string,
-    ) => void;
-    onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -1987,95 +1965,6 @@ export const mount = (
       if (typeof current !== "boolean") return;
       const before = resolveRange() ?? caretFallback(doc);
       dispatch(addMark(doc, off, off + 1, "checked", alloc.alloc(1)[0]!, !current), { select: before });
-    };
-
-    // Question-card tap (Task 6): resolves a click on an option's "Choose this option" button
-    // (render.ts's `data-z-option-tap`) into the QUESTION's and the chosen OPTION's own markers,
-    // then hands them to `opts.onOptionTap` -- the host mints through its own write door, this
-    // closure only ever reads.
-    //
-    // Deliberately NOT `toggleTaskCheckbox`'s `offsetOf(...) === null` guard, above: it is safe
-    // THERE only because the very next line bails unless `attributesAt(...)["checked"]` is a
-    // boolean -- an accidental second liveness check riding along with a real one. The tap has
-    // no such backstop, and `buildQuestionRuling` (@zettel/marginalia's comments.ts) already
-    // owns the one correct liveness test (`isDeleted`), re-resolving each target's offset itself
-    // and refusing to mint anything before either target is touched if either block was removed.
-    // A caller-side `offsetOf(...) === null` guard here would silently no-op instead of
-    // surfacing that refusal -- see that builder's own doc comment ("the CALLER's markerOffset
-    // is trusted only as far as isDeleted, then discarded"). The `?? 0` below is exactly that
-    // discarding: the offset this closure computes is dead weight to the builder, which
-    // re-derives its own from `markerId` the moment it re-proves liveness; kept only because the
-    // `RulingTarget` shape names both fields.
-    const handleOptionTap = (btn: HTMLElement): void => {
-      if (opts?.onOptionTap === undefined) return;
-      const optionEl = btn.closest("[data-z]");
-      if (!(optionEl instanceof HTMLElement) || !hostEl.contains(optionEl)) return;
-      const optionEntry = map.blocks.get(optionEl);
-      if (optionEntry === undefined) return;
-      const questionEl = optionEl.closest("[data-z-question]");
-      if (!(questionEl instanceof HTMLElement) || !hostEl.contains(questionEl)) return;
-      const questionEntry = map.blocks.get(questionEl);
-      if (questionEntry === undefined) return;
-
-      const doc = ctx.getDoc();
-      const before = resolveRange() ?? caretFallback(doc);
-
-      opts.onOptionTap(
-        { markerId: questionEntry.markerId, markerOffset: offsetOf(doc, questionEntry.markerId) ?? 0,
-          ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}) },
-        { markerId: optionEntry.markerId, markerOffset: offsetOf(doc, optionEntry.markerId) ?? 0,
-          ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}) },
-        blockTextOf(optionEntry),
-      );
-
-      // The caret home, restored by NAME (`before`, captured above this write ever ran) rather
-      // than reconstructed from whatever the DOM reports afterward: a real `<button>` steals
-      // focus off the contenteditable host on 'mousedown', before this handler ever runs --
-      // which would leave the host's own post-write anchor-based restore
-      // (`MountHandle.setDoc`'s `debugSnapshotCaretAsAnchor`) with nothing live to snapshot.
-      // (Fix round 1 of Task 7's review: this branch used to call `e.preventDefault()` here too,
-      // on the theory that it kept the browser from placing a caret in the button. It does not
-      // -- `render.ts`'s tap button is `type="button"`, which has no activation behavior for
-      // `preventDefault` to cancel; the checkbox branch's own call, just above this one, is NOT
-      // the same case, because an `<input type=checkbox>`'s activation behavior IS the toggle.
-      // Deleted rather than kept with a corrected comment, since honest text here would just
-      // say "cancels nothing.") Safe to restore verbatim: every op `buildQuestionRuling`
-      // mints is either a MARK change (touches no position) or an APPEND at the doc's live end
-      // (buildComment's thread island), so nothing precedes `before` that this write could have
-      // moved.
-      //
-      // Fix round 1 minor: `count`/`clamp` below are measured against `ctx.getDoc()` -- the
-      // PRE-write doc. This is not the same seam `dispatch`'s own comment (mount.ts:1751-1758)
-      // warns about ("only right by luck" once an op changes how many positions precede the
-      // caret): that comment is about a LOCAL, synchronous commit, where `ctx.getDoc()` at the
-      // point of the clamp already reflects the op. Here the write is EXTERNAL (through
-      // `Client`/`Writer`, never `dispatch`), and its own re-render is QUEUED behind this
-      // click's still-open `loop.runExclusive` frame (Finding 3, fix round 1) -- so `count` is
-      // always this block's PRE-write `positionCount`, and since nothing before `before` ever
-      // moves (the paragraph above), `before.lo/hi` are always `<= count` already. The clamp is
-      // therefore a genuine no-op today, kept only because a caller that ever changed what kind
-      // of ops route through this same tail should not silently lose it -- not because it does
-      // anything against a post-write doc no line here can see yet.
-      const count = positionCount(ctx.getDoc());
-      const clamp = (n: number): number => Math.max(0, Math.min(n, count));
-      writeSelection(before.lo <= count && before.hi <= count ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) });
-    };
-
-    const handleQuestionOther = (btn: HTMLElement): void => {
-      if (opts?.onQuestionOther === undefined) return;
-      const questionEl = btn.closest<HTMLElement>("[data-z-question]");
-      if (questionEl === null || !hostEl.contains(questionEl)) return;
-      const slot = [...questionEl.children].find((child): child is HTMLElement =>
-        child instanceof HTMLElement && child.getAttribute("data-z-question-other-slot") === "true");
-      if (slot === undefined) return;
-      const entry = map.blocks.get(questionEl);
-      if (entry === undefined) return;
-      const doc = ctx.getDoc();
-      opts.onQuestionOther({
-        markerId: entry.markerId,
-        markerOffset: offsetOf(doc, entry.markerId) ?? 0,
-        ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}),
-      }, entry.markerId.agent, slot);
     };
 
     // The caret's current toggle marks, projected from attributesAt (which
@@ -3894,16 +3783,6 @@ export const mount = (
         e.preventDefault();
         if (isForeign(target)) return;
         loop.runExclusive(() => toggleTaskCheckbox(target));
-        return;
-      }
-      if (target instanceof HTMLElement && target.getAttribute("data-z-option-tap") === "true") {
-        if (isForeign(target)) return;
-        loop.runExclusive(() => handleOptionTap(target));
-        return;
-      }
-      if (target instanceof HTMLElement && target.getAttribute("data-z-question-other") === "true") {
-        if (isForeign(target)) return;
-        loop.runExclusive(() => handleQuestionOther(target));
         return;
       }
     };

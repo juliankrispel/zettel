@@ -104,6 +104,4 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },
   { file: "packages/editor/src/editor.ts", callee: "effectiveBlockTypes", count: 2, rowClass: "migrate", receipt: "audit row 2 -- O(record) fold, cost class stated in the row" },
   { file: "packages/editor/src/editor.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "audit row 2" },
-  { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },
-  { file: "packages/view-dom/src/render.ts", callee: "doc.markOps", count: 1, rowClass: "migrate", receipt: "mayHoldAQuestion -- one memoized scan per Doc, the question-card prefilter; found unlisted when the library was cut from the product repo, and it leaves with question cards when they move out of view-dom" },
-];
+  { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },];

@@ -1,5 +1,5 @@
 import {
-  applyOp, attributesAt, doc as createDoc, marker, offsetOf, parsePositionId, pidEquals, positionCount,
+  applyOp, doc as createDoc, marker, offsetOf, parsePositionId, pidEquals, positionCount,
   readingOf, serializePositionId, spliceAt, text, turnInto,
   type Allocator, type Doc, type Op, type PositionId,
 } from "@zettel/model";
@@ -42,8 +42,7 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
   let ancestor = block;
   for (;;) {
     const key = serializePositionId(ancestor.markerId);
-    if (seen.has(key) || attributesAt(doc, ancestor.off)["kind"] === "question"
-      || ancestor.type === "marginalia") return null;
+    if (seen.has(key) || ancestor.type === "marginalia") return null;
     seen.add(key);
     if (ancestor.parent === "root") break;
     const parent = reading.blockInfo(ancestor.parent);

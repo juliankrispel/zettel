@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, marker, doc } from "./fixtures.js";
 import { applyOp } from "./ops.js";
-import { addMark, attributesAt, retireMark } from "./marks.js";
+import { addMark, attributesAt } from "./marks.js";
 import { isDeleted, offsetOf, type Doc } from "./doc.js";
-import { authorOf, authorship, markAuthorOf, markOpAt, resolveAmongSiblings, addedSince, deleterOf } from "./attribution.js";
+import { authorOf, authorship, markAuthorOf, markOpAt, addedSince, deleterOf } from "./attribution.js";
 import { tx } from "./transaction.js";
 
 // ── basics ────────────────────────────────────────────────────────────────
@@ -102,72 +102,12 @@ test("PIN 4: addedSince filters on actual ids across a counter jump, not a dense
   expect(addedSince(d, "X", 50)).toEqual([pid("X", 50), pid("X", 51)]); // only the post-jump ids
 });
 
-// ── resolveAmongSiblings: singular is a property of the READING, not the record ──────────
-// docs/superpowers/specs/2026-08-15-question-cards-design.md, "Singular is a property of the
-// READING". Retire-then-add (ADR 019/row 47) resolves competition over ONE span; this resolves
-// it across a SET of spans, which no writer can enforce because no writer sees every peer's
-// claim before it commits.
+// ── markOpAt ──────────────────────────────────────────────────────────────
 
 const siblingFixture = (): Doc => doc(
   marker(pid("a", 0), "list-item"), text(pid("a", 1), "x"),
   marker(pid("b", 0), "list-item"), text(pid("b", 1), "y"),
 );
-const siblingCandidates = [{ markerId: pid("a", 0), markerOffset: 0 }, { markerId: pid("b", 0), markerOffset: 2 }];
-
-test("resolveAmongSiblings: no live claim anywhere resolves to undefined", () => {
-  const d = siblingFixture();
-  expect(resolveAmongSiblings(d, "chosen", siblingCandidates)).toBeUndefined();
-});
-
-test("resolveAmongSiblings: a single live claim resolves to it, uncontested", () => {
-  const base = siblingFixture();
-  const d = applyOp(base, addMark(base, 0, 1, "chosen", pid("m", 0), true));
-  expect(resolveAmongSiblings(d, "chosen", siblingCandidates)).toEqual({ winner: pid("a", 0), contested: false });
-});
-
-// THE CONCURRENT CASE ITSELF: two seats, "aaa" and "zzz", EACH mint their own `chosen=true`
-// over a DIFFERENT sibling option -- neither transaction retires anything, because neither
-// writer could see the other's claim. This is the WRITE side of a union merge; the record
-// legitimately holds both, live, at different offsets.
-test("resolveAmongSiblings: two live claims on different siblings resolve to the pidCompare-max, and report contested", () => {
-  const base = siblingFixture();
-  const d1 = applyOp(base, addMark(base, 0, 1, "chosen", pid("aaa", 0), true));
-  const merged = applyOp(d1, addMark(d1, 2, 3, "chosen", pid("zzz", 0), true));
-  // "zzz" sorts ABOVE "aaa" by pidCompare (agent name first), so zzz's claim -- on sibling
-  // "b" -- must be the resolved winner, even though "aaa"'s claim was minted first.
-  expect(resolveAmongSiblings(merged, "chosen", siblingCandidates)).toEqual({ winner: pid("b", 0), contested: true });
-});
-
-test("resolveAmongSiblings: the SAME two transactions applied in the OTHER order resolve to the SAME winner", () => {
-  const base = siblingFixture();
-  const opA = addMark(base, 0, 1, "chosen", pid("aaa", 0), true);
-  const opB = addMark(base, 2, 3, "chosen", pid("zzz", 0), true);
-
-  const orderAB = applyOp(applyOp(base, opA), opB);
-  const orderBA = applyOp(applyOp(base, opB), opA);
-
-  const resolvedAB = resolveAmongSiblings(orderAB, "chosen", siblingCandidates);
-  const resolvedBA = resolveAmongSiblings(orderBA, "chosen", siblingCandidates);
-  expect(resolvedAB).toEqual(resolvedBA);
-  expect(resolvedAB).toEqual({ winner: pid("b", 0), contested: true });
-});
-
-// THE SEQUENTIAL CASE, at this fold's own level: a RETIRED sibling claim must not count toward
-// `contested`, and must not win -- row 47's gate, one level up.
-test("resolveAmongSiblings: a retired sibling claim neither wins nor counts toward contested", () => {
-  const base = siblingFixture();
-  const first = addMark(base, 0, 1, "chosen", pid("m", 0), true);
-  let d = applyOp(base, first);
-  d = applyOp(d, retireMark(first.markOp, pid("m", 1)));
-  d = applyOp(d, addMark(d, 2, 3, "chosen", pid("m", 2), true));
-  expect(resolveAmongSiblings(d, "chosen", siblingCandidates)).toEqual({ winner: pid("b", 0), contested: false });
-});
-
-test("resolveAmongSiblings: a `chosen: false` claim is not a winner and does not count toward contested", () => {
-  const base = siblingFixture();
-  const d = applyOp(base, addMark(base, 0, 1, "chosen", pid("m", 0), false));
-  expect(resolveAmongSiblings(d, "chosen", siblingCandidates)).toBeUndefined();
-});
 
 test("markOpAt returns the winning op itself, id included, unlike markAuthorOf which discards it", () => {
   const base = siblingFixture();

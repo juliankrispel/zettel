@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, createAllocator, doc, marker, pid, text, tx, readingOf, spliceAt, addMark } from "@zettel/model";
+import { apply, createAllocator, doc, marker, pid, text, tx, readingOf, spliceAt } from "@zettel/model";
 import { blockInsertionOps, insertionSiteAt } from "./block-insertion.js";
 
 const empty = () => doc(marker(pid("a", 0), "paragraph"));
@@ -16,8 +16,6 @@ test("eligibility requires an empty live leaf and reports containment by menu ki
   expect(insertionSiteAt(quote, sel())).toBeNull();
   expect(insertionSiteAt(quote, sel(2))?.kinds).toContain("table");
   expect(insertionSiteAt(quote, sel(2))?.kinds).not.toContain("details");
-  const card = apply(quote, tx({ origin: "user", agent: "a" }, addMark(quote, 0, 1, "kind", pid("a", 10), "question")));
-  expect(insertionSiteAt(card, sel(2))).toBeNull();
 });
 
 test("Details replaces the empty host in place, preserves its parent, and selects its summary", () => {

@@ -362,11 +362,9 @@ const tree = (): ProjTree => ({
 });
 
 test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", () => {
-  // A real (empty) Doc, not a stub: decorateQuestion (Task 5) now unconditionally reads
-  // offsetOf(doc, b.id) for every block, so `doc` must be Doc-shaped even here, where the
-  // ProjTree is hand-built and doesn't correspond to any real backing store. offsetOf(doc(),
-  // ...) simply returns null (marker not found), which decorateQuestion already treats as
-  // "not a question" -- the empty doc is a legitimate no-op input, not a workaround.
+  // A real (empty) Doc, not a stub: `doc` must be Doc-shaped even here, where the ProjTree is
+  // hand-built and doesn't correspond to any real backing store -- the empty doc is a
+  // legitimate no-op input, not a workaround.
   const { root } = render(doc(), tree());
   const dels = root.querySelectorAll("del");
   expect(dels.length).toBe(2); // the two deleted runs, not the live one
@@ -553,4 +551,43 @@ test("a removed block is named on the element, so a surface can show it as gone"
   const removed = root.querySelectorAll("[data-z-removed]");
   expect(removed).toHaveLength(1);
   expect(removed[0]!.textContent).toBe("gone");
+});
+
+test("a list item with leftover question attributes renders as an ordinary list item", () => {
+  // `kind`/`status`/`recommended`/`chosen` are ordinary marks in a record; core view-dom gives
+  // them no meaning. Shape: list > item > nested list > two items.
+  const plain = doc(
+    marker(pid("s", 0), "list"),
+    marker(pid("s", 1), "list-item", {}, pid("s", 0)),
+    text(pid("s", 2), "Ship it now, or wait?"),
+    marker(pid("s", 3), "list", {}, pid("s", 1)),
+    marker(pid("s", 4), "list-item", {}, pid("s", 3)),
+    text(pid("s", 5), "Ship now"),
+    marker(pid("s", 6), "list-item", {}, pid("s", 3)),
+    text(pid("s", 7), "Wait a week"),
+  );
+  let marked = plain;
+  const marks: readonly (readonly [number, string, unknown])[] = [
+    [1, "kind", "question"],
+    [1, "status", "open"],
+    [4, "recommended", true],
+    [6, "chosen", true],
+  ];
+  marks.forEach(([counter, type, value], i) => {
+    // The marker at pid("s", counter) sits at offset `counter`: no position precedes it but these.
+    marked = applyOp(marked, addMark(marked, counter, counter + 1, type, pid("m", i), value));
+  });
+
+  const { root } = render(marked, project(marked));
+  const li = root.querySelector<HTMLElement>('[data-z="s:1"]')!;
+  expect(li.tagName).toBe("LI");
+  const all = [li, ...li.querySelectorAll("*")];
+  const cardAttrs = all.flatMap((el) => [...el.attributes].map((a) => a.name))
+    .filter((name) => name.startsWith("data-z-card") || name.startsWith("data-z-question")
+      || name.startsWith("data-z-option") || name === "data-z-chosen" || name === "data-z-recommended");
+  expect(cardAttrs).toEqual([]);
+  expect(li.querySelectorAll("button")).toHaveLength(0);
+  expect(li.textContent).toBe("Ship it now, or wait?Ship nowWait a week");
+  // And it is byte-for-byte the render of the same list without those marks.
+  expect(root.innerHTML).toBe(render(plain, project(plain)).root.innerHTML);
 });

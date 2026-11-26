@@ -186,15 +186,14 @@ test("Gate 1b -- checked task reconcile consumes projected checked state, not re
   }
 });
 
-// A NESTED list-item is the case Gate 1b cannot see. decorateQuestion's cheap exit is
-// `b.children.length === 0`, so a corpus of LEAF list-items (Gate 1b's) can never reach the
-// expensive branch -- the gate passed while every PARENT list-item in a real document paid a
-// record-wide offsetOf + attributesAt on every repaint, question or not. Found 2026-09-24 from
-// "typing has got slow, especially in deeply nested list items": 400 nested parents cost 400
-// attributesAt calls and ~16ms PER KEYSTROKE, all of it for blocks that are not questions.
+// A NESTED list-item is the case Gate 1b cannot see: a corpus of LEAF list-items (Gate 1b's)
+// never exercises a per-block path that only PARENT list-items take. Found 2026-09-24 from
+// "typing has got slow, especially in deeply nested list items": a per-parent record-wide
+// offsetOf + attributesAt cost 400 attributesAt calls and ~16ms PER KEYSTROKE for 400 nested
+// parents.
 //
-// The corpus here is deliberately NESTED and question-FREE: the invariant is that a document
-// with no question anywhere costs nothing to check, however deep its lists go.
+// The corpus here is deliberately NESTED: the invariant is that reconciling a list costs no
+// record-wide attribute read, however deep it goes.
 const NESTED_GROUPS = 20;
 const nestedListDoc = (): Doc => {
   const listId = pid("nest", 0);

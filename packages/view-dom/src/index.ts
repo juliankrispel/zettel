@@ -1,6 +1,6 @@
 export const VIEW_DOM = "0.0.0";
 
-export { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveMarks, type ActiveSelection, type QuestionTarget } from "./mount.js";
+export { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 export { render, renderInert } from "./render.js";
 // `renderInert` (not `renderChild`/`renderBlock`/`OffsetMap`) is the public surface for a

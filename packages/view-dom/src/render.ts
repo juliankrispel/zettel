@@ -1,4 +1,4 @@
-import { attributesAt, canonicalJson, markAuthorOf, offsetOf, pidEquals, resolveAmongSiblings, serializePositionId, EMPTY_ATTRS, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, canonicalJson, offsetOf, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -169,336 +169,13 @@ const taskCheckbox = (el: HTMLElement, checked: boolean): HTMLInputElement => {
   return box;
 };
 
-// Question cards (Task 5, docs/question-cards spec, ruled 2026-08-17; fix round 1 addressed
-// three review findings -- reconcile survival, perf, and a removal path, all noted at their
-// exact spot below). A QUESTION is a list-item carrying the mark `kind=question`; its options
-// live in a NESTED list under it, one list-item each -- two hops.
-
-// The card's tap control on each OPTION, built exactly like appendTaskCheckbox above: a real
-// <button>, not a checkbox, because choosing an option is an ACT (a later task wires the
-// click), not a persistent toggle.
-const QUESTION_TAP_ATTR = "data-z-option-tap";
-const QUESTION_ASKED_ATTR = "data-z-question-asked";
-const QUESTION_RULED_ATTR = "data-z-question-ruled";
-const QUESTION_OTHER_ATTR = "data-z-question-other";
-const QUESTION_OTHER_SLOT_ATTR = "data-z-question-other-slot";
-// Fix round 1's amendment (Finding 1, concurrent half): set on the QUESTION when more than one
-// sibling option carries a live `chosen` claim at once -- two hands ruled concurrently, a union
-// merge neither writer could have prevented (see `resolveAmongSiblings`, @zettel/model). A
-// stable hook so a reader (CSS, or a test) can ask "was this decided by one hand or two"
-// without parsing the ruled span's own text.
-const QUESTION_CONTESTED_ATTR = "data-z-question-contested";
-const OPTION_RECOMMENDED_LABEL_ATTR = "data-z-option-recommended-label";
-// A shared marker every question-card-OWNED node carries, in ADDITION to its own specific
-// attribute above -- so reconcile.ts's partitionChildren (which owns the generic inline-content
-// sweep between reconcile passes) can give this feature's nodes ONE escape branch instead of
-// one per node kind, and a future card node added here doesn't also require a partitionChildren
-// edit. Exported so reconcile.ts can check it without duplicating the literal string (unlike
-// "data-z-task-checkbox", which IS duplicated across both files -- that precedent was fine when
-// there was exactly one such string; four made a shared export worth it).
+// A shared marker every VIEW-OWNED control node carries (today: the details toggle that
+// inlineHostForBlock prepends into <summary>) -- a node that is not the block's own content.
+// reconcile.ts's partitionChildren and captureInline's cursor step over it rather than sweeping
+// it as stale inline content, mount.ts ignores input events whose target sits inside one, and
+// clipboard-html.ts drops it from pasted HTML. Exported so those files check it without
+// duplicating the literal string.
 export const CARD_PART_ATTR = "data-z-card-part";
-const appendOptionTap = (
-  el: HTMLElement,
-  state: { readonly label: string; readonly pressed: boolean; readonly disabled?: boolean },
-): void => {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "z-option-tap";
-  btn.setAttribute(QUESTION_TAP_ATTR, "true");
-  btn.setAttribute(CARD_PART_ATTR, "true");
-  btn.setAttribute("contenteditable", "false"); // the words stay editable; the control does not
-  btn.setAttribute("aria-label", state.label);
-  btn.setAttribute("aria-pressed", String(state.pressed));
-  btn.textContent = state.label;
-  btn.disabled = state.disabled === true;
-  el.appendChild(btn);
-};
-
-const appendOtherAnswer = (el: HTMLElement): void => {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "z-question-other";
-  btn.setAttribute(QUESTION_OTHER_ATTR, "true");
-  btn.setAttribute(CARD_PART_ATTR, "true");
-  btn.setAttribute("contenteditable", "false");
-  btn.textContent = "Other…";
-  btn.setAttribute("aria-label", "Give another answer");
-  let slot = directChildWithAttr(el, QUESTION_OTHER_SLOT_ATTR);
-  if (slot === undefined) {
-    slot = document.createElement("div");
-    slot.className = "z-question-other-slot";
-    slot.setAttribute(QUESTION_OTHER_SLOT_ATTR, "true");
-    slot.setAttribute(CARD_PART_ATTR, "true");
-    slot.setAttribute("contenteditable", "false");
-    el.appendChild(slot);
-  }
-  el.insertBefore(btn, slot);
-};
-
-// Finds the already-rendered descendant carrying marker `id`'s `data-z` key, by comparing
-// `getAttribute` values rather than building a CSS-selector string from the key -- the same
-// choice reconcile.ts's own `data-z` matching makes (its NodeMap is keyed off the attribute
-// value, never a selector built from it): an agent id is arbitrary text, and nothing here
-// should have to assume what characters a CSS attribute-selector string can safely carry.
-const findByZid = (root: HTMLElement, id: PositionId): HTMLElement | null => {
-  const want = zid(id);
-  for (const cand of root.querySelectorAll<HTMLElement>("[data-z]")) {
-    if (cand.getAttribute("data-z") === want) return cand;
-  }
-  return null;
-};
-
-// The one DIRECT child of `el` carrying `attr` -- never deeper, and never a CSS-selector
-// string (same reasoning as findByZid above). Every card-owned node this file creates
-// (asked/ruled/recommended-label spans, the tap button) is always a direct child of the
-// element it decorates, so this is enough to find-and-clear them without a selector.
-const directChildWithAttr = (el: HTMLElement, attr: string): HTMLElement | undefined => {
-  for (const child of Array.from(el.children)) if (child.hasAttribute(attr)) return child as HTMLElement;
-  return undefined;
-};
-
-// Strips every card node/attribute THIS function or its caller may have left on `el` (the
-// question) and its options from a PRIOR pass. FINDING 3 (fix round 1): an element that stops
-// being a question keeps its blockType (list-item), so reconcile.ts REUSES it rather than
-// replacing it -- syncOrderedListStart's `else { el.removeAttribute("start") }` branch is the
-// precedent (render.ts, above): stale state must be actively cleared, not merely left unset,
-// because nothing else will ever remove it once the mark that justified it is retired.
-const clearQuestionDecoration = (el: HTMLElement, b: BlockNode, preserveOtherSlot = false): void => {
-  el.classList.remove("z-question-card");
-  el.removeAttribute("data-z-question");
-  el.removeAttribute(QUESTION_CONTESTED_ATTR);
-  directChildWithAttr(el, QUESTION_ASKED_ATTR)?.remove();
-  directChildWithAttr(el, QUESTION_RULED_ATTR)?.remove();
-  directChildWithAttr(el, QUESTION_OTHER_ATTR)?.remove();
-  if (!preserveOtherSlot) directChildWithAttr(el, QUESTION_OTHER_SLOT_ATTR)?.remove();
-  for (const optionsList of b.children) {
-    for (const opt of optionsList.children) {
-      if (opt.blockType !== "list-item") continue; // Finding 2 bonus -- see decorateQuestion.
-      const optEl = findByZid(el, opt.id);
-      if (optEl === null) continue;
-      optEl.removeAttribute("data-z-option");
-      optEl.removeAttribute("data-z-chosen");
-      optEl.removeAttribute("data-z-recommended");
-      directChildWithAttr(optEl, OPTION_RECOMMENDED_LABEL_ATTR)?.remove();
-      directChildWithAttr(optEl, QUESTION_TAP_ATTR)?.remove();
-    }
-  }
-};
-
-// A mark reaching the rendered element, read HERE at render time -- the `start` precedent
-// above (syncOrderedListStart), not the `checked` one: `checked` is threaded through the
-// PROJECTOR as a BlockNode field, at ~15 call sites. `kind`/`status`/`chosen`/`recommended`
-// are read straight off the Doc instead, so nothing downstream of the projection needs to
-// know a question is a question, and a later gate reads the SAME attributesAt fold this
-// function does, rather than a second derivation that has to agree with it by hand. Per
-// spec: absent `status`, or any value other than `decided`, is OPEN -- no third state.
-//
-// `doc` is OPTIONAL on `renderBlock`/`reconcileBlockInto`: an island facet's first shell render
-// has only projected children. Editable slot hosts are subsequently reconciled by their nested
-// binding with the slot Doc, so table-cell questions gain the same decoration and callbacks as
-// root questions. An inert island interior with no binding keeps the lossless list shape.
-//
-// Finds its options by walking the BlockNode TREE (b.children, then THEIR children) -- not
-// by threading extra state through renderBlock's own recursion, and not by re-deriving
-// "effective parent" from raw marker/mark fields (which would miss every field-parented
-// list-item, i.e. almost every real one -- `parentAt` reads only a `parent` MARK override,
-// never a marker run's own `.parent` field). The projected tree has ALREADY resolved the
-// two-hop containment (CONTAINMENT corrections, packages/projection/src/segment.ts) into this
-// nesting by the time render.ts sees it, so reading b.children here is reading THAT
-// resolution, not a second one.
-//
-// CALLED FROM BOTH render.ts's renderBlock AND reconcile.ts's reconcileBlockInto (fix round 1,
-// Finding 1: it was construction-only before -- wired only into renderBlock, so the FIRST
-// reconcile pass after a fresh render destroyed the card and nothing ever rebuilt it, because
-// nothing called this on that path, and partitionChildren had no escape branch for its nodes
-// so they were swept as ordinary stale inline content in the meantime. Both gaps are fixed
-// here and in reconcile.ts's partitionChildren.).
-/**
- * Could ANY block in this document be a question? Memoized per Doc.
- *
- * A Doc is immutable -- every edit produces a new one -- so this is keyed on identity and a
- * WeakMap lets the answer die with the document it describes. One markOps scan per Doc replaces
- * one attributesAt pass per parent list-item per repaint; see decorateQuestion for why that
- * matters and why the test is existence rather than LWW victory.
- */
-const questionPossible = new WeakMap<Doc, boolean>();
-const mayHoldAQuestion = (doc: Doc): boolean => {
-  const known = questionPossible.get(doc);
-  if (known !== undefined) return known;
-  let possible = false;
-  for (const op of doc.markOps) {
-    // `?? true` is attributesAt's own reading of a valueless add, so an add with no value is a
-    // `kind` of `true`, never "question" -- matching it here would resurrect the slow path for
-    // every document carrying any other kind mark.
-    if (op.type === "kind" && op.action === "add" && op.value === "question") { possible = true; break; }
-  }
-  questionPossible.set(doc, possible);
-  return possible;
-};
-
-export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
-  // FINDING 2 (perf, fix round 1): a question is a list-item, full stop -- short-circuit on
-  // blockType BEFORE ever touching the doc, mirroring syncOrderedListStart's own blockType
-  // guard above exactly. Without this, decorateQuestion cost one attributesAt/offsetOf pass
-  // -- O(markOps), each op doing a resolveAnchor->offsetOf linear scan -- for EVERY block in
-  // the document, not just list-items. Measured (jsdom, 300 paragraphs / 200 marks): 7ms ->
-  // 432ms per render() with only this guard removed; see task-5-report.md for the re-measure.
-  //
-  // FINDING 2 BONUS: this pre-filter also made it a clean one-line addition (in
-  // clearQuestionDecoration and the option loop below) to skip a non-list-item grandchild --
-  // an explanatory nested blockquote under a question no longer gets treated as an option.
-  if (b.blockType !== "list-item") return;
-
-  // `wasQuestion` -- a DOM-only check, zero doc cost -- also gates a SECOND, cheap exit found
-  // during fix round 1's own regression hunt: `incremental-gate.test.ts`'s "checked task
-  // reconcile consumes projected checked state, not record-wide marker attrs" gate reconciles
-  // 40 CHECKED (not question) list-items and asserts `attributesAt` is called ZERO times.
-  // Every one of those is a LEAF (b.children.length === 0 -- refreshTaskCheckbox's own
-  // fast-path condition requires exactly this), and under the ruled shape a question can
-  // NEVER be a leaf: its options always live in a nested list that is itself a CHILD, so
-  // `b.children.length === 0` proves "not a question" with zero doc cost, same as the
-  // blockType check above. Skipped only when `!wasQuestion`: a list-item that WAS a question
-  // could in principle have lost every child in one edit (its whole options list removed)
-  // while its `kind` mark is still live -- rare, but `wasQuestion` catches it so
-  // clearQuestionDecoration still runs and the stale `data-z-question` doesn't survive.
-  const wasQuestion = el.hasAttribute("data-z-question");
-  if (!wasQuestion && b.children.length === 0) return;
-
-  // THE LEAF EXIT ABOVE CANNOT SEE A NESTED LIST, which is where real documents live. Its
-  // condition is `b.children.length === 0`, so every list-item that OWNS a sub-list falls
-  // through to the record-wide pass below -- question or not, on every repaint. In a deeply
-  // nested board that is one offsetOf + attributesAt per parent item per KEYSTROKE: measured
-  // 400 parents -> 400 attributesAt calls, ~16ms a keystroke, every call for a block that is
-  // not a question. Reported as "typing has got slow, especially in deeply nested list items"
-  // (2026-09-24); Gate 1b could not catch it because its corpus is all leaves, and Gate 1c is
-  // the nested twin that does.
-  //
-  // `attributesAt` reads ONLY markOps (through resolvedClaims -- it never consults a marker
-  // run's own attrs), so a document in which no op ever sets kind=question cannot resolve one
-  // at any offset, and the whole pass is waste. Asking that question is a scan of markOps with
-  // NO anchor resolution, memoized per Doc, so it costs once per document rather than once per
-  // block. Deliberately conservative: it asks whether such an op EXISTS, not whether it still
-  // wins its LWW key, so a superseded question keeps the old path rather than risking a second,
-  // divergent reading of mark semantics here.
-  if (!wasQuestion && !mayHoldAQuestion(doc)) return;
-
-  const off = offsetOf(doc, b.id);
-  const attrs = off === null ? EMPTY_ATTRS : attributesAt(doc, off);
-  const isQuestion = attrs["kind"] === "question";
-
-  // `wasQuestion` also gates clearQuestionDecoration's descendant walk so an ordinary
-  // list-item that never was and isn't now a question -- e.g. one with an ordinary nested
-  // sub-list, like the negative-arm fixture in question-card.test.ts -- never runs it.
-  if (wasQuestion) clearQuestionDecoration(el, b, isQuestion);
-  if (!isQuestion) return;
-
-  const status: "open" | "decided" = attrs["status"] === "decided" ? "decided" : "open";
-  el.setAttribute("data-z-question", status);
-  el.classList.add("z-question-card");
-
-  // THE ASKER. The question MARKER's own id -- the seat that minted it -- never a mark op:
-  // there is no "asker" mark. `zettel rule`'s askerSeatOf reads exactly this field
-  // (tools/zettel-cli/src/index.ts:150: `question.markerId.agent`).
-  const asked = document.createElement("span");
-  asked.setAttribute(QUESTION_ASKED_ATTR, "true");
-  asked.setAttribute(CARD_PART_ATTR, "true");
-  asked.setAttribute("contenteditable", "false"); // decoration, not tracked content -- see the tap button's own precedent
-  asked.textContent = `Asked by ${b.id.agent}`;
-  el.insertBefore(asked, el.firstChild);
-
-  // THE OPTIONS -- two hops: b.children are the nested list(s); THEIR children are the
-  // option list-items. `opt.blockType !== "list-item"` (Finding 2 bonus) skips anything else
-  // nested there -- e.g. an explanatory blockquote under the question -- so it never gets
-  // treated as a choosable option.
-  //
-  // `data-z-chosen` is NOT set inside this loop (fix round 1, Finding 1's amendment). The
-  // record may lawfully hold more than one live `chosen` among the sibling options -- two
-  // seats on two replicas each retiring every incumbent THEY could see (none) and adding their
-  // own claim, unioned by a merge neither writer's transaction disagrees about being correct.
-  // Setting the attribute on every option with a locally-true `chosen` (the OLD shape) let
-  // arrival order decide which one a reader saw as "the" winner -- DOM order wearing a truth
-  // costume. This loop only COLLECTS candidates; the winner is resolved once, after it, by
-  // `resolveAmongSiblings` (the SAME stampCompare-max fold `zettel read --marks` uses).
-  const optionCandidates: { el: HTMLElement; markerId: PositionId; markerOffset: number }[] = [];
-  for (const optionsList of b.children) {
-    for (const opt of optionsList.children) {
-      if (opt.blockType !== "list-item") continue;
-      const optEl = findByZid(el, opt.id);
-      if (optEl === null) continue;
-      const optOff = offsetOf(doc, opt.id);
-      if (optOff === null) continue;
-      const optAttrs = attributesAt(doc, optOff);
-      optEl.setAttribute("data-z-option", "true");
-      optionCandidates.push({ el: optEl, markerId: opt.id, markerOffset: optOff });
-      if (optAttrs["recommended"] === true) {
-        optEl.setAttribute("data-z-recommended", "true");
-        const label = document.createElement("span");
-        label.setAttribute(OPTION_RECOMMENDED_LABEL_ATTR, "true");
-        label.setAttribute(CARD_PART_ATTR, "true");
-        label.setAttribute("contenteditable", "false"); // decoration, not tracked content
-        label.className = "z-option-recommended-label";
-        label.textContent = "Recommended";
-        optEl.insertBefore(label, optEl.firstChild);
-      }
-    }
-  }
-
-  // THE RESOLVED RULING -- singular is a property of the READING, not the record (fix round
-  // 1, Finding 1's amendment). `resolveAmongSiblings` (@zettel/model) is the stampCompare-max
-  // fold across every LIVE `chosen` claim among THIS question's own options -- the identical
-  // fold `zettel read --marks` (tools/zettel-cli/src/block-marks.ts) uses, so the two surfaces
-  // cannot disagree about which option won (gate 6). `data-z-chosen` is set on exactly ONE
-  // option: the resolved winner, never every option that happens to carry a live claim.
-  const resolved = resolveAmongSiblings(doc, "chosen", optionCandidates.map((c) => ({ markerId: c.markerId, markerOffset: c.markerOffset })));
-  let chosenAgent: string | undefined;
-  let chosenEl: HTMLElement | undefined;
-  let contested = false;
-  if (resolved !== undefined) {
-    contested = resolved.contested;
-    const winnerEntry = optionCandidates.find((c) => pidEquals(c.markerId, resolved.winner));
-    if (winnerEntry !== undefined) {
-      winnerEntry.el.setAttribute("data-z-chosen", "true");
-      chosenEl = winnerEntry.el;
-      // The CHOOSING hand is the winning `chosen` claim's OWN author -- markAuthorOf folds
-      // doc.markOps with the identical LWW rule attributesAt itself uses
-      // (packages/model/src/attribution.ts:42-54), so this is the SAME derivation
-      // `zettel read --marks` would show, not a second one built by hand here.
-      chosenAgent = markAuthorOf(doc, winnerEntry.markerOffset, "chosen");
-    }
-  }
-  if (contested) el.setAttribute(QUESTION_CONTESTED_ATTR, "true");
-
-  // Choice is an explicit control, never the editable prose itself. Keep the author's option
-  // order intact: recommendation is metadata, not permission for the view to rewrite sequence.
-  for (const candidate of optionCandidates) {
-    const isChosen = candidate.el === chosenEl;
-    appendOptionTap(candidate.el, status === "open"
-      ? { label: "Choose", pressed: false }
-      : isChosen
-        ? { label: "Chosen", pressed: true, disabled: true }
-        : { label: "Choose instead", pressed: false });
-  }
-
-  appendOtherAnswer(el);
-
-  // ONCE DECIDED, THE CHOOSING HAND. An open question has no ruling to show and must not
-  // invent one, so this only fires when status is "decided" AND a live `chosen` claim was
-  // actually found above. When CONTESTED (two hands ruled concurrently -- a union merge, not
-  // a mistake), the card names the resolved winner AND says so plainly rather than showing
-  // both options as equally chosen or hiding the concurrency (spec: "renders the situation
-  // honestly").
-  if (status === "decided" && chosenAgent !== undefined) {
-    const ruled = document.createElement("span");
-    ruled.setAttribute(QUESTION_RULED_ATTR, "true");
-    ruled.setAttribute(CARD_PART_ATTR, "true");
-    ruled.setAttribute("contenteditable", "false"); // decoration, not tracked content
-    ruled.textContent = contested
-      ? `Decided by ${chosenAgent} — ruled concurrently by more than one hand`
-      : `Decided by ${chosenAgent}`;
-    el.insertBefore(ruled, asked.nextSibling);
-  }
-};
-
 // A changed TextNode's seat → a CSS-class slug for `del-author-<slug>` / `ins-author-<slug>`
 // (the showDeleted reading colours struck text by its deleter). Non-string / empty
 // ⇒ undefined ⇒ a bare <del> with no colour class.
@@ -584,8 +261,8 @@ export const captureInline = (
     // function, a leftover text node is dropped. insertBefore against a reference that is no
     // longer our child throws NotFoundError, so fall back to appending.
     if (cursor !== null && cursor.parentNode !== el) cursor = null;
-    // A CARD PART (decorateQuestion's asked/ruled/recommended spans, the details toggle that
-    // inlineHostForBlock prepends into <summary>) is owned by its builder, not by this function.
+    // A CARD PART (the details toggle that inlineHostForBlock prepends into <summary>) is owned
+    // by its builder, not by this function.
     // partitionChildren skips these for the same reason. Step OVER them: inserting in front of
     // one would put this block's text before its own disclosure toggle.
     while (cursor !== null && cursor.nodeType === Node.ELEMENT_NODE
@@ -811,7 +488,6 @@ export const renderBlock = (
   syncOrderedListStart(el, b, doc);
   const inlines = captureInline(inlineHostForBlock(el, b), b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc, nodeMap));
-  if (doc !== undefined) decorateQuestion(el, b, doc);
   const entry = { markerId: b.id, inlines };
   map.blocks.set(el, entry);
   // AFTER the recursion, so the map fills in post-order exactly as reconcileChildren records it.
@@ -840,11 +516,8 @@ export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, doc?:
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, doc) : renderBlock(c, map, doc);
 
-// `doc` -- not `_doc`: the underscore meant "accepted but unused" (render() never touched it
-// directly, only threaded it through to renderBlock/captureInline), but decorateQuestion made
-// it load-bearing for every block, not merely passed along -- see the stub-Doc fix in
-// render.test.ts's two `render(doc(), tree())` calls, which exists because a garbage `_doc`
-// value used to work here and no longer does.
+// `doc` -- not `_doc`: render() never touches it directly, but it is threaded through to
+// renderBlock, where syncOrderedListStart reads it, so it must be a real Doc.
 export const render = (doc: Doc, tree: ProjTree): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
