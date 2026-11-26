@@ -141,6 +141,26 @@ test("a figure exports as a markdown image whatever its src path", () => {
   expect(skips.map((s) => s.code)).toEqual(["island-not-exportable"]);
 });
 
+test.each(["x y.png", "a)b", "a(b", "<x>", "x\ny", "x)\n\n# Heading", "x\ty"])(
+  "a figure whose source a bare destination cannot spell (%j) is skipped, not exported",
+  (asset) => {
+    const d = doc(marker(pid("f", 0), "paragraph"), island(pid("f", 1), "figure", { asset, alt: "a" }));
+    const { blocks, skips } = collect(d);
+    expect(blocks.filter((b) => b.kind === "image")).toEqual([]);
+    expect(skips.map((s) => s.code)).toEqual(["island-not-exportable"]);
+  },
+);
+
+test.each(["https://example.test/x.png", "assets/abc.png", "x.pdf"])(
+  "a figure whose source is a bare destination (%j) exports as an image",
+  (asset) => {
+    const d = doc(marker(pid("f", 0), "paragraph"), island(pid("f", 1), "figure", { asset, alt: "a" }));
+    const { blocks, skips } = collect(d);
+    expect(blocks).toEqual([{ kind: "image", src: asset, alt: "a" }]);
+    expect(skips).toEqual([]);
+  },
+);
+
 // --- G-11: the export says what it could not take ---
 
 test("G-11: an island is skipped as island-not-exportable, and the prose still exports", () => {

@@ -109,6 +109,10 @@ const listOf = (doc: Doc, b: { readonly blockType: string; readonly children: re
   }),
 });
 
+// The serializer writes `![alt](src)` unescaped, so a source with whitespace, a control character
+// or a bracket would end the destination early or inject structure: refuse it rather than mangle.
+const isSpellableDestination = (src: string): boolean => src.length > 0 && !/[\s\x00-\x1f\x7f()<>]/.test(src);
+
 const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
   const out: Block[] = [];
   for (const b of nodes) {
@@ -122,7 +126,7 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
       ? b.inline[0]
       : null;
     const props = image?.props;
-    const asset = typeof props?.["asset"] === "string" && props["asset"].length > 0 ? props["asset"] : null;
+    const asset = typeof props?.["asset"] === "string" && isSpellableDestination(props["asset"]) ? props["asset"] : null;
     if (b.blockType === "paragraph" && asset !== null) {
       out.push({ kind: "image", src: asset, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
       continue;
