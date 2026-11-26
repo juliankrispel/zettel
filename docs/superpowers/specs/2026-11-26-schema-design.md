@@ -33,7 +33,8 @@ their own package, with rendering, toggling, Enter and Backspace, without editin
 4. Behaviour is code: core offers commands, key bindings and a few structural operations. There
    is no list of named behaviours (such as "exit when empty") in core. Those are ordinary
    functions in the kit or in the developer's package.
-5. A command works on an explicit block (`state.blockAtCursor`), not on implicit "current" state.
+5. A command works on an explicit block taken from the selection (`selection.block`), not on
+   implicit "current" state.
 6. Agreeing on a schema is the app's responsibility for now. The schema carries a name and a
    version so that a document can name its schema in a later step (the sync client).
 7. A block the schema does not know keeps its children where they were written.
@@ -199,8 +200,11 @@ const schema = createSchema({
 - **Unknown blocks.** A block whose type the schema lacks is kept where it is, keeps its declared
   children, is exempt from nesting correction in both directions, and is flagged `unknown: true`
   on its node. Orphan and cycle corrections still apply, since they need no schema.
-- `expands` is data in the schema because it describes the mark, but it only affects writes. The
-  design says so in the API documentation so nobody treats it as a compatibility concern.
+- `expands` is a rule for writing, not for reading. It is applied once when a mark is written and
+  stored with it, so peers with different values never see different documents. It sits in the
+  mark's definition, not on each write call, so that every command writes a given mark the same
+  way (Julian, 2026-11-26). The API documentation says plainly that a mismatch between peers is
+  harmless. Core itself forces block attributes and the structural marks to be non-expanding.
 - **Text and children are independent.** `text` and `contains` are separate: a list item, a
   quote and a details block hold their own text and child blocks, as they do today. The reading
   does nothing to text found in a block declared `text: false`; it is kept and drawn.
@@ -302,16 +306,29 @@ type Command = (state: EditorState) => Edit | null;
 interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
-  readonly selection: Selection;        // has .blocks: the blocks the selection touches
-  readonly blockAtCursor?: Block;       // absent when the selection spans blocks
-  readonly cursorAtStart: boolean;      // of blockAtCursor's content
-  readonly cursorAtEnd: boolean;
+  readonly selection: Selection;
 }
-interface Block { readonly id; type; attrs; parent?: Block; children: readonly Block[]; isEmpty; text; unknown: boolean }
+
+type Selection =
+  | { kind: "cursor"; block: Block; offset: number; atStart: boolean; atEnd: boolean;
+      marks: ReadonlySet<string> }     // the marks the next typed character will get
+  | { kind: "range"; blocks: readonly Block[]; /* start and end positions */
+      marks: ReadonlySet<string> }     // the marks covering the whole range
+  | { kind: "island"; island: Island };
+
+interface Block { readonly id; type; attrs; parent?: Block; children: readonly Block[]; text; isEmpty; unknown: boolean }
 ```
 
-An `Edit` is any of: operations to apply; where the selection goes afterwards (a caret, a range,
-or a selected island); and a change to the marks armed for the next typed character. Each part is
+The selection is a tagged union (Julian, 2026-11-26, replacing the earlier `blockAtCursor` and
+`cursorAtStart` fields): a command narrows on `kind` before it can ask about a cursor. There is
+no public notion of "pending" or "armed" marks. `selection.marks` answers "which marks are on
+here": for a range, read from the document; for a cursor, the marks the stored anchors give the
+text at that position, with any toggles made since the cursor arrived applied on top.
+
+An `Edit` is `{ ops?, selection?, nextMarks? }`: operations to apply; where the selection goes
+afterwards (a cursor, a range, or a selected island); and the marks the next typed character
+should get. The editor keeps `nextMarks` until the user types (the inserted text is made to match
+it, as one undoable edit) or the selection moves (it is dropped). Each part is
 optional, so "move the caret" and "arm bold at a collapsed caret" are edits with no operations,
 as those behaviours are today. A command never commits. The editor applies an `Edit` through one path that does what every behaviour does by
 hand today: allocate the clock, commit, sync the DOM, place the caret, push undo.
@@ -448,5 +465,8 @@ behaviour. Behaviour is commands, outside the schema.
 
 ## Open for Julian
 
+- Whether `Block.parent` and `Block.children` are the stored structure or the corrected one the
+  user sees. Today's key handling reads the stored structure. The design intends the displayed
+  one; phase 3 settles it with tests on documents that need correcting.
 - Whether the app passes three lists (`schema`, `views`, `keys`), or may also pass bundles. The
   design ships the three lists and adds bundles only if they prove tedious.
