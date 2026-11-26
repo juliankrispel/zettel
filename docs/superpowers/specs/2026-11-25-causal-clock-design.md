@@ -126,6 +126,12 @@ unreachable.
   `canonicalizeTxn` preserves it. If it has no clock it reads as `0`, whatever its
   `OrderKey.seq` says; see Old data.
 
+At the ceiling (`MAX_CLOCK`, the largest safe integer) local writes are stamped with the
+ceiling itself, so they tie on clock and the name decides: `txn-loop`'s next clock is capped
+there, and the store accepts a `seq` equal to the document's clock only at that value. A peer
+that writes the maximum clock pins the document to name order permanently; this is a
+documented limit, chosen over refusing writes.
+
 **Undo and redo.** These need a model API change. `invertWith`, `compose` and `rebase` copy
 the original transaction's `meta`, so an inverse would inherit the old clock and lose.
 `undo` and `redo` in `history.ts` take the new clock as a parameter and stamp the

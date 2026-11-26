@@ -37,6 +37,7 @@ import {
   redo as historyRedo,
   topUnitToUndo,
   highClock,
+  MAX_CLOCK,
   propsIds,
   recordHint,
   type AgentId,
@@ -483,7 +484,8 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // THE CLOCK (causal-clock). The Store never invents one: a local commit/undo/redo's `seq` IS its
   // clock, written into `meta.clock` (absent at seq 0, the clockless case). The one thing the Store
   // checks is that the caller's seq exceeds every clock the doc it is built over already holds --
-  // a write at or below it could lose a register to a stamp this seat has already seen.
+  // a write at or below it could lose a register to a stamp this seat has already seen -- except
+  // at the ceiling (`MAX_CLOCK`), where a seq equal to it is the best there is (see the refusal).
   //
   // `highClock` is memoized and carried forward by `apply`, including the clock of an insert-only
   // txn that leaves no stamp a cold walk could find. Warming `base` here is what makes every doc
@@ -495,7 +497,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const refuseStaleSeq = (seq: number, doc: Doc): void => {
     if (!Number.isSafeInteger(seq) || seq < 0) throw new Error(`store: seq ${seq} is not a non-negative safe integer`);
     const high = highClock(doc);
-    if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the doc's clock ${high}`);
+    // AT THE CEILING a seq cannot exceed the doc's clock, so a seq EQUAL to it is accepted: the
+    // write ties on clock and the name decides. A peer that writes the maximum clock pins the
+    // doc to name order permanently; this is a documented limit, chosen over refusing writes.
+    if (high > 0 && seq <= high && !(seq === high && high === MAX_CLOCK)) throw new Error(`store: seq ${seq} does not exceed the doc's clock ${high}`);
   };
   const stamp = (txn: Transaction, seq: number): Transaction => {
     if (seq !== 0) return { ...txn, meta: { ...txn.meta, clock: seq } };

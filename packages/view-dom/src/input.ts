@@ -223,8 +223,8 @@ const checkedMark = (alloc: Allocator, markerId: PositionId, checked: boolean): 
 // committed (the txn loop's `nextClock()`). The planner itself never stamps the
 // transaction it returns -- the engine does that -- but a TRIAL apply it makes
 // to learn post-edit offsets is stamped with it, so the trial resolves every
-// register exactly as the commit will. Where no loop is in reach, `highClock(doc) + 1` is the
-// equivalent; a trial at clock 0 would lose to every stamp the engine has already written.
+// register exactly as the commit will. Where no loop is in reach, `Math.min(highClock(doc) + 1,
+// MAX_CLOCK)` is the equivalent (uncapped, one past the ceiling reads as 0); a trial at clock 0 would lose to every stamp the engine has already written.
 export const planEdit = (
   doc: Doc,
   alloc: Allocator,

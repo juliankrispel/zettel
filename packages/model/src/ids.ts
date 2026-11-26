@@ -20,6 +20,11 @@ export type Stamp = PositionId & { readonly clock?: number };
 // number) reads as 0. `clockOf`, `withClock` and `apply`'s read of `meta.clock` all use it, so an
 // invalid clock ranks as no clock everywhere, and a stamp written through `withClock` never
 // stores one.
+// The highest clock there is: the largest safe integer. An engine at this ceiling stamps its
+// writes WITH it, so they tie on clock and the writer's name decides (see `nextClock` in
+// editor-core's txn-loop and the Store's stale-seq refusal).
+export const MAX_CLOCK = Number.MAX_SAFE_INTEGER;
+
 export const validClock = (n: unknown): number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
 

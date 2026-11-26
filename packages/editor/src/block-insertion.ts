@@ -61,7 +61,7 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
  * Pure construction; callers commit once through dispatchRoot.
  *
  * `clock` is the clock the commit will carry: the engine's next clock (`TxnLoop.nextClock()`), or
- * `highClock(doc) + 1` when no loop is in reach. Both trial applies below resolve at it, so a
+ * `Math.min(highClock(doc) + 1, MAX_CLOCK)` when no loop is in reach. Both trial applies below resolve at it, so a
  * trial sees the registers exactly as the commit will; at clock 0 a trial loses to any stamp the
  * engine already wrote and the insertion is refused although the commit would win.
  */
