@@ -126,11 +126,12 @@ unreachable.
   `canonicalizeTxn` preserves it. If it has no clock it reads as `0`, whatever its
   `OrderKey.seq` says; see Old data.
 
-At the ceiling (`MAX_CLOCK`, the largest safe integer) local writes are stamped with the
-ceiling itself, so they tie on clock and the name decides: `txn-loop`'s next clock is capped
-there, and the store accepts a `seq` equal to the document's clock only at that value. A peer
-that writes the maximum clock pins the document to name order permanently; this is a
-documented limit, chosen over refusing writes.
+At the ceiling (`MAX_CLOCK`, the largest safe integer) the mounted editor's writes are
+stamped with the ceiling itself (`txn-loop`'s next clock is capped there), so they tie on
+clock and name order decides; the replay store refuses local writes, because its log's order
+key would tie on `seq` and let the name replay a local write before the peer write it was
+built on. A peer that writes the maximum clock therefore pins the document to name order in
+the loop and stops local writes through the store; this is a documented limit.
 
 **Undo and redo.** These need a model API change. `invertWith`, `compose` and `rebase` copy
 the original transaction's `meta`, so an inverse would inherit the old clock and lose.

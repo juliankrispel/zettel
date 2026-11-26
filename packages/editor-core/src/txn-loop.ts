@@ -395,7 +395,9 @@ export const createTxnLoop = (
   // `MAX_CLOCK` this cannot advance (one above it would read as 0 and lose to everything clocked).
   // It stamps WITH the ceiling instead: the write ties on clock and the name decides. A peer that
   // writes the maximum clock pins the doc to name order permanently; this is a documented
-  // limit, chosen over refusing writes.
+  // limit, chosen over refusing writes. A host that replays a log ordered by `(seq, agent,
+  // counter)` with seq equal to the clock has the same exposure for this loop's transactions at
+  // the ceiling as the Store would (which is why the Store refuses there; see store.ts).
   const nextClock = (): number => Math.min(highClock(doc) + 1, MAX_CLOCK);
 
   const commit = (handed: Transaction, origin: CommitOrigin): void => {
