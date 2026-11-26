@@ -309,10 +309,15 @@ interface EditorState {
   readonly selection: Selection;
 }
 
+interface Point { readonly block: Block; readonly offset: number }
+
 type Selection =
-  | { kind: "cursor"; block: Block; offset: number; atStart: boolean; atEnd: boolean;
+  | { kind: "cursor"; block: Block; offset: number; atBlockStart: boolean; atBlockEnd: boolean;
       marks: ReadonlySet<string> }     // the marks the next typed character will get
-  | { kind: "range"; blocks: readonly Block[]; /* start and end positions */
+  | { kind: "range";
+      anchor: Point; focus: Point;     // where it began, and the end the user is moving
+      start: Point; end: Point;        // the same two points in document order
+      blocks: readonly Block[];        // every block the range touches
       marks: ReadonlySet<string> }     // the marks covering the whole range
   | { kind: "island"; island: Island };
 
@@ -324,6 +329,12 @@ The selection is a tagged union (Julian, 2026-11-26, replacing the earlier `bloc
 no public notion of "pending" or "armed" marks. `selection.marks` answers "which marks are on
 here": for a range, read from the document; for a cursor, the marks the stored anchors give the
 text at that position, with any toggles made since the cursor arrived applied on top.
+
+A range carries both views of its two ends: `start`/`end` in document order, which is what most
+commands want, and `anchor`/`focus`, which a command passes back when it returns a new selection
+so that the direction survives the edit and Shift+Arrow keeps extending the right end. Several
+separate ranges at once, and a rectangular selection of table cells, are not modelled; a further
+`kind` can carry either later.
 
 An `Edit` is `{ ops?, selection?, nextMarks? }`: operations to apply; where the selection goes
 afterwards (a cursor, a range, or a selected island); and the marks the next typed character
