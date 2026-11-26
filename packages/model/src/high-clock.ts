@@ -26,16 +26,27 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
+// THE props walker: calls `visit` on every plain object reachable from `v` through plain objects
+// and arrays, in no promised order. Iterative, with an explicit stack: props arrive from peers, so
+// their depth is the peer's to choose, and a recursive walk overflowed the call stack at about
+// 8000 levels — inside `apply`, which runs this over inserted content.
+const visitPropsObjects = (v: unknown, visit: (obj: Record<string, unknown>) => void): void => {
+  const stack: unknown[] = [v];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (Array.isArray(cur)) {
+      for (const item of cur) stack.push(item);
+    } else if (isPlainObject(cur)) {
+      visit(cur);
+      for (const key of Object.keys(cur)) stack.push(cur[key]);
+    }
+  }
+};
+
 // The highest valid `clock` field (`validClock`) carried by any object inside `v`, 0 if none.
 const propsHigh = (v: unknown): number => {
-  if (Array.isArray(v)) {
-    let high = 0;
-    for (const item of v) high = Math.max(high, propsHigh(item));
-    return high;
-  }
-  if (!isPlainObject(v)) return 0;
-  let high = validClock(v["clock"]);
-  for (const key of Object.keys(v)) high = Math.max(high, propsHigh(v[key]));
+  let high = 0;
+  visitPropsObjects(v, (obj) => { high = Math.max(high, validClock(obj["clock"])); });
   return high;
 };
 

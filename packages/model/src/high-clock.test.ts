@@ -136,4 +136,23 @@ describe("highClock", () => {
     expect(apply(d0, { meta: { origin: "t", agent: "a", clock: 50 }, ops: [] })).toBe(d0);
     expect(highClock(d0)).toBe(3);
   });
+  // Props arrive from peers, so their depth is theirs to choose: a recursive scan overflowed the
+  // stack at about 8000 levels, and `apply` runs the same scan over inserted content. Built
+  // iteratively, and never serialized (serialize is recursive and out of this scan's scope).
+  test("props nested 50,000 deep are scanned without overflowing the stack", () => {
+    let deep: unknown = { by: withClock(pid("z", 1), 21) };
+    for (let i = 0; i < 25_000; i++) deep = { a: deep };
+    for (let i = 0; i < 25_000; i++) deep = [deep];
+    const isl = island(pid("i", 9), "hc-deep", { deep }, {});
+    expect(highClock(doc(marker(pid("p", 0), "paragraph"), isl))).toBe(21);
+    const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
+    expect(highClock(d0)).toBe(0); // known, so `apply` carries — and so scans the inserted island
+    const ins: Transaction = {
+      meta: { origin: "peer", agent: "peer" },
+      ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [isl] } }],
+    };
+    let d1: Doc | undefined;
+    expect(() => { d1 = apply(d0, ins); }).not.toThrow();
+    expect(highClock(d1!)).toBe(21);
+  });
 });
