@@ -1,10 +1,9 @@
 import {
   applyOp, doc as createDoc, marker, offsetOf, parsePositionId, pidEquals, positionCount,
-  readingOf, serializePositionId, spliceAt, text, turnInto,
-  type Allocator, type Doc, type Op, type PositionId,
+  readingOf, serializePositionId, spliceAt, text, turnInto, defaultSchema,
+  type Allocator, type Doc, type Op, type PositionId, type Schema,
 } from "@zettel/model";
 import { cellKey, tableIsland } from "@zettel/island-table";
-import { canContain } from "@zettel/projection";
 import type { ActiveSelection, Sel } from "@zettel/view-dom";
 
 const BLOCK_TYPES = {
@@ -21,7 +20,9 @@ export interface InsertionSite {
 }
 
 /** One eligibility oracle for reveal, open and choose. Root writes never adopt a slot offset. */
-export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): InsertionSite | null => {
+export const insertionSiteAt = (
+  doc: Doc, sel: ActiveSelection | null, schema: Schema = defaultSchema,
+): InsertionSite | null => {
   if (sel === null || sel.path.length !== 0 || sel.from !== sel.to
     || !Number.isInteger(sel.from) || sel.from < 0 || sel.from > positionCount(doc)) return null;
   const reading = readingOf(doc);
@@ -51,7 +52,7 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
   }
   const parentType = block.parent === "root" ? "root" : reading.blockInfo(block.parent)!.type;
   const kinds = (Object.keys(BLOCK_TYPES) as InsertionKind[])
-    .filter((kind) => canContain(parentType, BLOCK_TYPES[kind]));
+    .filter((kind) => schema.canContain(parentType, BLOCK_TYPES[kind]));
   if (kinds.length === 0) return null;
   return { block: serializePositionId(id), parent: block.parent, offset: block.off + 1, kinds };
 };
@@ -66,8 +67,9 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
  */
 export const blockInsertionOps = (
   doc: Doc, alloc: Allocator, kind: "table" | "details", site: InsertionSite, clock: number,
+  schema: Schema = defaultSchema,
 ): { ops: Op[]; select: Sel; focus?: { island: string; slot: string } } | null => {
-  const current = insertionSiteAt(doc, { from: site.offset, to: site.offset, path: [] });
+  const current = insertionSiteAt(doc, { from: site.offset, to: site.offset, path: [] }, schema);
   if (current === null || current.block !== site.block || !current.kinds.includes(kind)
     || (current.parent === "root" || site.parent === "root"
       ? current.parent !== site.parent : !pidEquals(current.parent, site.parent))) return null;

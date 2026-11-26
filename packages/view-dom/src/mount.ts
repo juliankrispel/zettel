@@ -1,5 +1,5 @@
-import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
-import { adjacentCompatibleLists, canContain, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
+import { apply, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
+import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
@@ -480,8 +480,13 @@ export const mount = (
     // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
     // therefore untouched by this option's existence.
     capabilities?: MountCapabilities;
+    // The nesting rules this surface reads and edits against: the projector, every island
+    // slot's reading, and each gesture's "may this block hold that one" check all consult it.
+    // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
+    schema?: Schema;
   },
 ): MountHandle => {
+  const schema = opts?.schema ?? defaultSchema;
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
   // Island types are registered by an explicit `register<Type>Island()` call the CONSUMER
   // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
@@ -576,7 +581,7 @@ export const mount = (
   // builds the next doc directly on the previous one, which is exactly what
   // the projector requires to trust its cache instead of falling back to a
   // full recompute.
-  const p = projector();
+  const p = projector(schema);
 
   let escapes = 0;
   // `escapes` must mean exactly one thing: DOM mutations the browser made
@@ -2151,7 +2156,7 @@ export const mount = (
 
     // The leaving item's DIRECT child blocks: live markers whose EFFECTIVE parent
     // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
-    // skipping tombstones. A list-item may own a sub-list and/or (per CONTAINMENT
+    // skipping tombstones. A list-item may own a sub-list and/or (per the default schema,
     // list-item->[paragraph,list]) a child paragraph. Backspace reparents these
     // onto the merge host before deleting the item's marker, so they follow the
     // merged text instead of orphaning (resolveParent would promote an orphan to
@@ -2327,7 +2332,7 @@ export const mount = (
         // toggle ON: join a compatible preceding bullet list, else insert a new list marker.
         // Any compatible list immediately after this paragraph is folded into the same target
         // in this transaction, so removing the prose gap cannot strand adjacent <ul>s.
-        const neighbors = adjacentCompatibleLists(doc, bi.markerId, "bullet");
+        const neighbors = adjacentCompatibleLists(doc, bi.markerId, "bullet", schema);
         let listId: PositionId;
         if (neighbors.previous !== null) {
           listId = neighbors.previous;
@@ -2339,7 +2344,7 @@ export const mount = (
           ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
           caretShift = 1; // the inserted list marker shifts every later position +1
         }
-        for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc));
+        for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc, schema));
       }
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "edit");
@@ -2435,7 +2440,7 @@ export const mount = (
     // closing over resolveRange()/blockInfo() directly -- nests the item into
     // a SUB-LIST under its previous SIBLING (same effective parent list),
     // either JOINING that sibling's existing sub-list or inserting a brand-new
-    // one (a `list-item` can't hold a `list-item` directly -- CONTAINMENT:
+    // one (a `list-item` can't hold a `list-item` directly -- the default schema:
     // list-item -> [paragraph, list]). null = can't indent: no previous
     // sibling (this item is first in its list), or `markerId` isn't a live
     // list-item at all.
@@ -2634,7 +2639,7 @@ export const mount = (
       }
       const parentType = parent === "root" ? "root" : infoForMarker(parent, doc)?.type;
       const unique = [...new Map((roots as BlockInfo[]).map((root) => [`${root.markerId.agent}:${root.markerId.counter}`, root])).values()];
-      if (parentType === undefined || !canContain(parentType, "details") || unique.some((info) => !canContain("details", info.type))) {
+      if (parentType === undefined || !schema.canContain(parentType, "details") || unique.some((info) => !schema.canContain("details", info.type))) {
         bailed++;
         return;
       }
@@ -2680,7 +2685,7 @@ export const mount = (
         if (info === null) continue;
         const ops: Op[] = [];
         if (info.type !== "list-item") {
-          const neighbors = adjacentCompatibleLists(probe, id, family);
+          const neighbors = adjacentCompatibleLists(probe, id, family, schema);
           let listId = neighbors.previous;
           if (listId !== null) {
             ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
@@ -2693,7 +2698,7 @@ export const mount = (
             ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
             if (roots.length === 1) caretShift = 1;
           }
-          for (const following of neighbors.following) ops.push(...mergeListIntoOps(probe, following, listId!, alloc));
+          for (const following of neighbors.following) ops.push(...mergeListIntoOps(probe, following, listId!, alloc, schema));
         }
         if (checked !== undefined) {
           const currentInfo = infoForMarker(id, probe);
@@ -3137,7 +3142,7 @@ export const mount = (
         if (y === null || y.off !== r.lo) return; // caret not at end (text after it) or doc end -> ordinary forward delete
         // Merge only when the next block holds its OWN text -- a LEAF: list-item /
         // paragraph / heading. If it's a CONTAINER (list or blockquote -- holds
-        // blocks, not text, per CONTAINMENT) the next visible line is nested
+        // blocks, not text, per the default schema) the next visible line is nested
         // BEHIND it: merging would strand text (list) or silently demolish the
         // wrapper (blockquote). Deferred as a CONTROLLED no-op (preventDefault +
         // markHandled + bailed++, NOT a fall-through -- onInput's generic delete
@@ -3542,7 +3547,7 @@ export const mount = (
           // `into`: the item a block paste's first block joins (input.ts's ListLanding).
           const box = typeof attributesAt(ctx.getDoc(), bi.off)["checked"] === "boolean" ? { checked: false } : {};
           intent = { ...intent, sibling: { type: "list-item", parent: bi.parent, ...box }, into: bi.markerId };
-        } else if (bi && bi.parent !== "root" && canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
+        } else if (bi && bi.parent !== "root" && schema.canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         }
       }
@@ -4379,7 +4384,7 @@ export const mount = (
     let lastHostDoc: Doc = docAtPath(loop.getDoc(), prefix);
     const binding = createBinding(host, {
       getDoc: () => { lastHostDoc = hostDocOr(() => loop.getDoc(), prefix, lastHostDoc); return lastHostDoc; },
-      project: (d) => project(d),
+      project: (d) => project(d, undefined, { schema }),
       pathPrefix: prefix,
       commit: (txn, origin) => {
         const prefixed: Transaction = {

@@ -3,9 +3,8 @@
 // newlines, shape A). Pinned through `corrections()` rather than only against the table,
 // because the table alone cannot show whether a rule is enforced: see the root note below.
 import { expect, test } from "vitest";
-import { pid, marker, text, doc } from "@zettel/model";
+import { pid, marker, text, doc, defaultSchema, ROOT } from "@zettel/model";
 import { corrections } from "./repairs.js";
-import { CONTAINMENT, canContain } from "./corrections.js";
 import { project } from "./project.js";
 
 test("an ordered-list containing list-items needs no correction", () => {
@@ -82,21 +81,21 @@ test("code is a LEAF: a block parented under it is corrected to root", () => {
 });
 
 test("the declared root vocabulary carries both new types", () => {
-  // A TABLE-SHAPE pin, deliberately weaker than the ones above: `CONTAINMENT["root"]`
+  // A TABLE-SHAPE pin, deliberately weaker than the ones above: the schema's root row
   // is never read by `resolveParentDetailed` — a block with no parent returns early
   // with reason "none", so root membership is declared vocabulary, not enforcement.
   // It is pinned because the serializer and the input rules read this list as the
   // answer to "what may a document contain", and a silently-missing entry there is a
   // gap no correction test can catch.
-  expect(CONTAINMENT["root"]).toContain("ordered-list");
-  expect(CONTAINMENT["root"]).toContain("code");
-  expect(CONTAINMENT["root"]).toContain("heading-3");
-  expect(CONTAINMENT["ordered-list"]).toEqual(["list-item"]);
-  expect(CONTAINMENT["code"]).toBeUndefined(); // absent key => leaf
+  expect(defaultSchema.data.root).toContain("ordered-list");
+  expect(defaultSchema.data.root).toContain("code");
+  expect(defaultSchema.data.root).toContain("heading-3");
+  expect(defaultSchema.data.blocks["ordered-list"]!.contains).toEqual(["list-item"]);
+  expect(defaultSchema.data.blocks["code"]!.contains).toEqual([]); // a leaf contains no blocks
 });
 
 test("a marginalia block is an unknown type: it is not a valid child of root by name", () => {
-  expect(canContain("root", "marginalia")).toBe(canContain("root", "no-such-type"));
+  expect(defaultSchema.canContain(ROOT, "marginalia")).toBe(defaultSchema.canContain(ROOT, "no-such-type"));
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "body"), marker(pid("a", 2), "marginalia"));
   expect(() => project(d)).not.toThrow();
 });

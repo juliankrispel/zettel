@@ -8,15 +8,15 @@
 // disappears, an ordered item really gets an `ordered-list` container, undo really
 // returns the text — is answerable without a browser.
 import {
-  parsePositionId, spliceAt, turnInto, indent, addMark, marker, text, readingOf,
-  type Doc, type Op, type Allocator,
+  parsePositionId, spliceAt, turnInto, indent, addMark, marker, text, readingOf, defaultSchema,
+  type Doc, type Op, type Allocator, type Schema,
 } from "@zettel/model";
-import { adjacentCompatibleLists, canContain, mergeListIntoOps, type ListFamily } from "@zettel/projection";
+import { adjacentCompatibleLists, mergeListIntoOps, type ListFamily } from "@zettel/projection";
 import type { InputRule } from "./input-rules.js";
 
 // `list-item` is the child of BOTH list containers — what makes an item ordered is the
-// container above it, not a different item type (see CONTAINMENT in
-// packages/projection/src/corrections.ts). So the rule's `ordered-list-item` name maps
+// container above it, not a different item type (see the default schema in
+// packages/model/src/default-schema.ts). So the rule's `ordered-list-item` name maps
 // here to a container choice, and nowhere else.
 const containerFor = (blockType: "list-item" | "ordered-list-item" | "task-list-item"): string =>
   blockType === "ordered-list-item" ? "ordered-list" : "list";
@@ -65,6 +65,7 @@ export const inputRuleOps = (
   alloc: Allocator,
   rule: InputRule,
   caretOffset: number,
+  schema: Schema = defaultSchema,
 ): { ops: Op[]; select: { lo: number; hi: number } } | null => {
   const reading = readingOf(doc);
   const span = reading.blockSpanAt(caretOffset);
@@ -97,7 +98,7 @@ export const inputRuleOps = (
       ? "root"
       : reading.blockInfo(info.parent)?.type;
     if (parentType === undefined) return null;
-    if (!canContain(parentType, resultTypeFor(rule))) return null;
+    if (!schema.canContain(parentType, resultTypeFor(rule))) return null;
   }
 
   const ops: Op[] = [];
@@ -138,7 +139,7 @@ export const inputRuleOps = (
     return { ops, select: caretAt(0) };
   }
   const family = familyFor(rule.blockType);
-  const neighbors = adjacentCompatibleLists(doc, markerId, family);
+  const neighbors = adjacentCompatibleLists(doc, markerId, family, schema);
   const listId = neighbors.previous ?? alloc.alloc(1)[0]!;
   const listType = containerFor(rule.blockType);
   if (neighbors.previous === null) {
@@ -167,6 +168,6 @@ export const inputRuleOps = (
     });
   }
   if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
-  for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc));
+  for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc, schema));
   return { ops, select: caretAt(neighbors.previous === null ? 1 : 0) };
 };

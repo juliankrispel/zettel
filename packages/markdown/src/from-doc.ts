@@ -5,7 +5,7 @@
 // export that dropped them silently would be lossy in the way that is hardest to notice:
 // the file looks complete. So every one of them goes out through the skip sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
-import { attributesAt, offsetOf, type Doc, type SkipSink } from "@zettel/model";
+import { attributesAt, defaultSchema, offsetOf, type Doc, type Schema, type SkipSink } from "@zettel/model";
 import { project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
 
 // The projection's index re-exports TextNode/BlockNode/IslandNode but not the InlineNode
@@ -165,6 +165,7 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
  * The record as markdown blocks, in reading order. `onSkip` receives one report for every
  * thing the markdown vocabulary could not carry; omitting the sink does not make the
  * export lossless, only silent — which is the whole reason the parameter exists.
+ * `schema` is the nesting the reading corrects against before export.
  */
-export const fromDoc = (doc: Doc, onSkip?: SkipSink): Block[] =>
-  blocksOf(doc, project(doc).children, onSkip);
+export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema: Schema = defaultSchema): Block[] =>
+  blocksOf(doc, project(doc, undefined, { schema }).children, onSkip);

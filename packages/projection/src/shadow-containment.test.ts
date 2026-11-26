@@ -1,20 +1,19 @@
 import { expect, test } from "vitest";
-import { apply, doc, marker, pid, text, type PositionId } from "@zettel/model";
-import { CONTAINMENT } from "./corrections.js";
+import { apply, defaultSchema, doc, marker, pid, text, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import type { ChildNode, ProjTree } from "./tree.js";
 
 // The invariant this slice installs, stated as an executable oracle:
 //
-//   Every node in a projected tree satisfies CONTAINMENT with respect to its
-//   parent, ROOT INCLUDED — even when the record does not.
+//   Every node in a projected tree satisfies the default schema's nesting with
+//   respect to its parent, ROOT INCLUDED — even when the record does not.
 //
 // Today `list-item` is the only block type root cannot contain, so every
 // violation below reads `root > list-item`. The oracle is written against
-// CONTAINMENT itself rather than that one string, so it keeps its teeth if the
+// the schema itself rather than that one string, so it keeps its teeth if the
 // vocabulary grows.
 const canContain = (parentType: string, childType: string): boolean =>
-  (CONTAINMENT[parentType] ?? []).includes(childType);
+  defaultSchema.canContain(parentType, childType);
 
 const violations = (tree: ProjTree): string[] => {
   const out: string[] = [];

@@ -1,6 +1,6 @@
 import {
-  resolveAnchor, pidEquals,
-  type ChunkId, type Doc, type FallbackSink, type PositionId, type Run,
+  resolveAnchor, pidEquals, defaultSchema,
+  type ChunkId, type Doc, type FallbackSink, type PositionId, type Run, type Schema,
 } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
@@ -290,12 +290,12 @@ const parentIdEquals = (a: PositionId | undefined, b: PositionId | undefined): b
 // refreshed on a pass that actually computes `reason` for every block, which a
 // full recompute does for free while it's already walking `assembled`.
 const fullRecompute = (
-  assembled: readonly AssembledBlock[], byId: ReadonlyMap<string, RawBlock>,
+  assembled: readonly AssembledBlock[], byId: ReadonlyMap<string, RawBlock>, schema: Schema,
 ): { readonly correctedParent: Map<string, PositionId | undefined>; readonly anyCycle: boolean } => {
   const correctedParent = new Map<string, PositionId | undefined>();
   let anyCycle = false;
   for (const b of assembled) {
-    const { parent, reason } = resolveParentDetailed({ id: b.id, blockType: b.blockType, parent: b.parent }, byId);
+    const { parent, reason } = resolveParentDetailed({ id: b.id, blockType: b.blockType, parent: b.parent }, byId, schema);
     correctedParent.set(blockKey(b.id), parent);
     if (reason === "cycle") anyCycle = true;
   }
@@ -313,8 +313,10 @@ const fullRecompute = (
 // `markOps.slice(prevMarkOpCount)` — no need to re-derive coverage for marks that
 // existed on the previous call, and no need to fingerprint every chunk to find out
 // which ones a mark touches. No classes — a factory closing over mutable cache
-// state, returning a frozen object.
-export const projector = (): Projector => {
+// state, returning a frozen object. A projector is bound to the schema it was created with:
+// every reading it returns, island slots included, corrects nesting against that schema.
+export const projector = (schema: Schema = defaultSchema): Projector => {
+  const schemaOpts = { schema } as const;
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
   // ISLAND SLOT MEMO. Keyed on the slot Doc's OBJECT IDENTITY, which is a sound key precisely
@@ -331,7 +333,7 @@ export const projector = (): Projector => {
   const projectSlot = (d: Doc): ProjTree => {
     const hit = slotMemo.get(d);
     if (hit !== undefined) return hit;
-    const tree = projectPure(d);
+    const tree = projectPure(d, undefined, schemaOpts);
     slotMemo.set(d, tree);
     return tree;
   };
@@ -768,6 +770,7 @@ export const projector = (): Projector => {
       rootKeys.map((k) => ({ node: buildNode(k), ab: abOf(k) })),
       assembled,
       currentDeadTypeOf,
+      schema,
     );
     nodeCache = nextCache;
     lastForestNodeAllocs = allocs;
@@ -1177,7 +1180,7 @@ export const projector = (): Projector => {
       forestRecomputeCount = 0;
     } else if (removed) {
       fallbackSink({ layer: "projector", reason: "block-removed" });
-      const full = fullRecompute(assembled, byId);
+      const full = fullRecompute(assembled, byId, schema);
       // parentStructureChanged = true (a block was removed / parents moved) ⇒
       // structureChanged is necessarily true ⇒ the full route-A structural path runs.
       tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys, blockIndexByKey);
@@ -1197,7 +1200,7 @@ export const projector = (): Projector => {
       const patched = new Map<string, PositionId | undefined>();
       for (const k of predicted) {
         const raw = byId.get(k)!;
-        const { parent, reason } = resolveParentDetailed(raw, byId);
+        const { parent, reason } = resolveParentDetailed(raw, byId, schema);
         patched.set(k, parent);
         if (reason === "cycle") cycleDetected = true;
       }
@@ -1222,7 +1225,7 @@ export const projector = (): Projector => {
         // up from it re-enters the same cycle and re-triggers the "revisit" check)
         // — not provably bounded, so verify by falling back to a full rebuild
         // rather than trust the local patch. Correctness first.
-        const full = fullRecompute(assembled, byId);
+        const full = fullRecompute(assembled, byId, schema);
         // parentStructureChanged = true (a cycle formed/broke) ⇒ structureChanged
         // true ⇒ full route-A structural path (the skip is disabled, W not stranded).
         tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys, blockIndexByKey);

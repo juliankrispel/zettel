@@ -1,4 +1,4 @@
-import type { PositionId } from "@zettel/model";
+import { ROOT, type PositionId, type Schema } from "@zettel/model";
 
 export interface RawBlock {
   readonly id: PositionId;
@@ -9,8 +9,8 @@ export interface RawBlock {
   readonly removed?: true;
 }
 
-// Which block types may contain which. Absent key => leaf (contains no blocks).
-// "root" is the implicit top level.
+// Which block types may contain which is the schema's answer (`schema.canContain`); a type
+// the schema does not know contains no blocks. ROOT is the implicit top level.
 //
 // NOTE (gesture authors): these corrections guarantee a valid *reading* of any
 // doc -- every block gets a coherent parent, orphaned/cyclic/invalid parents
@@ -19,39 +19,22 @@ export interface RawBlock {
 // list) that is the WRONG merge outcome; a gesture that needs a specific child
 // outcome must compose the ops to achieve it (see the Backspace-merge deferral
 // in view-dom's mount.ts).
-// NOTE: "root" is declared vocabulary, not enforcement — `resolveParentDetailed` returns
-// early for a block with no parent, so nothing consults this row directly. It is the answer
-// to "what may a document contain" that the serializer and the input rules read.
-export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
-  root: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details"],
-  list: ["list-item"],
-  "ordered-list": ["list-item"],
-  "list-item": ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "code"],
-  blockquote: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list"],
-  details: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details"],
-};
-
-export const canContain = (parentType: string, childType: string): boolean =>
-  (CONTAINMENT[parentType] ?? []).includes(childType);
-
-// The container a root-invalid block falls back to when its DECLARED parent carries no
-// usable evidence (absent, or itself unable to contain the child). Keyed by child type;
-// `list-item` is the only type root cannot contain today, so this has exactly one row.
-// An unlisted type means "no container known" — the reading then leaves the block at
-// root rather than inventing a wrapper, which is unreachable today but keeps the rule
-// total by construction rather than by the vocabulary happening to line up.
-export const DEFAULT_CONTAINER: Readonly<Record<string, string>> = { "list-item": "list" };
+// NOTE: the root row is declared vocabulary, not enforcement — `resolveParentDetailed` returns
+// early for a block with no parent, so it never consults that row. It is the answer
+// to "what may a document contain" that the shadow pass, the serializer and the input rules read.
 
 // The type of the shadow container that makes `childType` legal at root, or undefined if
 // the child is already root-legal / no container is known. `declaredParentType` is the RAW
 // markerType of the block's declared parent — live OR tombstoned. Recovering it through a
 // tombstone is what lets a deleted `ordered-list` still read as an ordered list rather
-// than degrading to a bullet list. Pure, and a function of the
+// than degrading to a bullet list. When the declared parent carries no usable evidence,
+// the schema's default container for the child is used; a child with none is left at
+// root rather than wrapped in an invented container. Pure, and a function of the
 // block's own fields only, so it inherits `resolveParent`'s locality.
-export const shadowTypeFor = (childType: string, declaredParentType: string | undefined): string | undefined => {
-  if (canContain("root", childType)) return undefined;
-  if (declaredParentType !== undefined && canContain(declaredParentType, childType)) return declaredParentType;
-  return DEFAULT_CONTAINER[childType];
+export const shadowTypeFor = (childType: string, declaredParentType: string | undefined, schema: Schema): string | undefined => {
+  if (schema.canContain(ROOT, childType)) return undefined;
+  if (declaredParentType !== undefined && schema.canContain(declaredParentType, childType)) return declaredParentType;
+  return schema.defaultContainerOf(childType);
 };
 
 // Why `resolveParent` promoted a block to root, or "none" if its declared parent was
@@ -73,7 +56,7 @@ export type ParentCorrectionReason = "none" | "orphaned" | "cycle" | "invalid-ne
 // (invalid-nesting added in Task 3.) `resolveParent` below is the plain-result oracle,
 // implemented in terms of this — identical behavior, reason just discarded.
 export const resolveParentDetailed = (
-  block: RawBlock, byId: ReadonlyMap<string, RawBlock>,
+  block: RawBlock, byId: ReadonlyMap<string, RawBlock>, schema: Schema,
 ): { readonly parent: PositionId | undefined; readonly reason: ParentCorrectionReason } => {
   const key = (p: PositionId) => `${p.agent}:${p.counter}`;
   const p = block.parent;
@@ -89,12 +72,12 @@ export const resolveParentDetailed = (
   }
   // invalid-nesting: check if parent can contain this block
   const parentBlock = byId.get(key(p));
-  if (parentBlock && !canContain(parentBlock.blockType, block.blockType)) return { parent: undefined, reason: "invalid-nesting" }; // invalid nesting -> root
+  if (parentBlock && !schema.canContain(parentBlock.blockType, block.blockType)) return { parent: undefined, reason: "invalid-nesting" }; // invalid nesting -> root
   return { parent: p, reason: "none" };
 };
 
 // Resolve a block's corrected parent id (or undefined = root). Pure oracle, unchanged
 // behavior — `assembleForest`/`buildForest` (segment.ts) and `corrections` (repairs.ts)
 // both still call this exact function.
-export const resolveParent = (block: RawBlock, byId: ReadonlyMap<string, RawBlock>): PositionId | undefined =>
-  resolveParentDetailed(block, byId).parent;
+export const resolveParent = (block: RawBlock, byId: ReadonlyMap<string, RawBlock>, schema: Schema): PositionId | undefined =>
+  resolveParentDetailed(block, byId, schema).parent;

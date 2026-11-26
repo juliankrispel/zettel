@@ -1,4 +1,4 @@
-import { indent, offsetOf, pidEquals, spliceAt, type Allocator, type Doc, type Op, type PositionId } from "@zettel/model";
+import { defaultSchema, indent, offsetOf, pidEquals, spliceAt, type Allocator, type Doc, type Op, type PositionId, type Schema } from "@zettel/model";
 import { project } from "./project.js";
 import type { BlockNode, ChildNode } from "./tree.js";
 
@@ -41,8 +41,9 @@ export const adjacentCompatibleLists = (
   doc: Doc,
   blockId: PositionId,
   family: ListFamily,
+  schema: Schema = defaultSchema,
 ): AdjacentCompatibleLists => {
-  const context = siblingContext(project(doc).children, blockId);
+  const context = siblingContext(project(doc, undefined, { schema }).children, blockId);
   if (context === null) return { previous: null, following: [] };
   const before = context.siblings[context.index - 1];
   const previous = before?.kind === "block" && listFamilyOf(before) === family ? before.id : null;
@@ -61,8 +62,9 @@ export const mergeListIntoOps = (
   source: PositionId,
   target: PositionId,
   alloc: Allocator,
+  schema: Schema = defaultSchema,
 ): Op[] => {
-  const context = siblingContext(project(doc).children, source);
+  const context = siblingContext(project(doc, undefined, { schema }).children, source);
   const block = context?.siblings[context.index];
   if (block?.kind !== "block" || listFamilyOf(block) === null) return [];
   const at = offsetOf(doc, source);

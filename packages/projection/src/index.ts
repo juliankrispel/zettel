@@ -1,7 +1,7 @@
 export { project } from "./project.js";
 export type { TextNode, BlockNode, ShadowNode, ChildNode, ProjTree, IslandNode } from "./tree.js";
 export { rootBlocks } from "./tree.js";
-export { CONTAINMENT, canContain, DEFAULT_CONTAINER, shadowTypeFor } from "./corrections.js";
+export { shadowTypeFor } from "./corrections.js";
 export type { Decoration } from "./segment.js";
 export { corrections } from "./repairs.js";
 export type { Repair } from "./repairs.js";

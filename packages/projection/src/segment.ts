@@ -1,4 +1,4 @@
-import { attrsEqual, isDeleted, offsetOf, type Doc, type PositionId } from "@zettel/model";
+import { attrsEqual, defaultSchema, isDeleted, offsetOf, type Doc, type PositionId, type Schema } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -78,6 +78,11 @@ export interface ProjectOpts {
    * unaffected by this; an empty change set reads byte-identically to the live projection.
    */
   readonly changes?: ChangeSet;
+  /**
+   * The nesting rules the reading corrects against. Absent ⇒ `defaultSchema`. Slot docs
+   * inside islands are read with the same schema as the doc that holds them.
+   */
+  readonly schema?: Schema;
 }
 
 // Sweep decorations into a per-offset canonical class lookup: for an offset, the class is
@@ -115,6 +120,8 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
   const marks = buildMarkIndex(doc);
   // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
   const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
+  const slotOpts: ProjectOpts = { schema: opts?.schema ?? defaultSchema };
+  const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, slotOpts);
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted === true) {
@@ -186,10 +193,10 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       const facet = getIslandProjection(r.islandType);
       let node: IslandNode;
       if (facet) {
-        node = facet.project(r, project);
+        node = facet.project(r, projectSlot);
       } else {
         const slots: Record<string, ProjTree> = {};
-        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
+        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = projectSlot(slotDoc);
         node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
       }
       items.push({ kind: "inline", node });
@@ -259,7 +266,8 @@ export interface AssembledBlock {
 export const buildForestFromCorrectedParents = (
   blocks: readonly AssembledBlock[],
   correctedParent: ReadonlyMap<string, PositionId | undefined>,
-  deadTypeOf?: DeadTypeResolver,
+  deadTypeOf: DeadTypeResolver | undefined,
+  schema: Schema,
 ): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => {
@@ -285,12 +293,12 @@ export const buildForestFromCorrectedParents = (
     const base = n.removed === true ? { ...core, removed: true as const } : core;
     return n.checked === undefined ? base : { ...base, checked: n.checked };
   };
-  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf) };
+  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf, schema) };
 };
 
 // Resolves the RAW markerType of a marker that is not among the live blocks — i.e. a
 // tombstone. Supplied by the caller because it needs the Doc, which the forest builders
-// are deliberately free of. Absent ⇒ shadow types fall back to DEFAULT_CONTAINER.
+// are deliberately free of. Absent ⇒ shadow types fall back to the schema's default container.
 export type DeadTypeResolver = (id: PositionId) => string | undefined;
 
 // THE ONE DOOR shadows come through. Wrap every maximal run of CONSECUTIVE root-level
@@ -311,6 +319,7 @@ export const encloseRootInvalid = (
   roots: readonly { node: BlockNode; ab: AssembledBlock }[],
   blocks: readonly AssembledBlock[],
   deadTypeOf: DeadTypeResolver | undefined,
+  schema: Schema,
 ): ChildNode[] => {
   const liveType = new Map(blocks.map((b) => [key(b.id), b.blockType]));
   const groupKey = (ab: AssembledBlock): string => (ab.parent === undefined ? "$none" : key(ab.parent));
@@ -318,11 +327,11 @@ export const encloseRootInvalid = (
     ab.parent === undefined ? undefined : liveType.get(key(ab.parent)) ?? deadTypeOf?.(ab.parent);
 
   // The enclosure predicate is "a container is KNOWN for this block", not merely "root
-  // cannot contain it". CONTAINMENT's `root` row is a declared vocabulary, not a census:
+  // cannot contain it". The schema's root row is a declared vocabulary, not a census:
   // a block type outside it is not damage, and must be left exactly where it is rather than
   // wrapped in an invented container. `shadowTypeFor` already returns undefined for anything root can hold.
   const enclosureType = (ab: AssembledBlock): string | undefined =>
-    shadowTypeFor(ab.blockType, declaredParentType(ab));
+    shadowTypeFor(ab.blockType, declaredParentType(ab), schema);
 
   // Fast path: the overwhelmingly common case is a document with nothing to repair.
   if (!roots.some(({ ab }) => enclosureType(ab) !== undefined)) return roots.map(({ node }) => node);
@@ -350,11 +359,11 @@ export const encloseRootInvalid = (
 // SegItem stream) and the block-incremental projector (Task 10, which assembles
 // this list directly from its per-block cache — O(blocks) — instead of re-grouping
 // a flat item stream every call).
-export const buildForest = (blocks: readonly AssembledBlock[], deadTypeOf?: DeadTypeResolver): ProjTree => {
+export const buildForest = (blocks: readonly AssembledBlock[], deadTypeOf: DeadTypeResolver | undefined, schema: Schema): ProjTree => {
   const byId = new Map<string, RawBlock>(blocks.map((b) => [key(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]));
   const correctedParent = new Map<string, PositionId | undefined>();
-  for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId));
-  return buildForestFromCorrectedParents(blocks, correctedParent, deadTypeOf);
+  for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId, schema));
+  return buildForestFromCorrectedParents(blocks, correctedParent, deadTypeOf, schema);
 };
 
 // A Doc-backed DeadTypeResolver: the raw markerType of a TOMBSTONED marker. `runsFrom`
@@ -371,7 +380,7 @@ export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
 // 2. Group inline items into blocks at marker boundaries (falling back to one
 // IMPLICIT paragraph when there's no leading marker), seam-merge each block's
 // inline, correct parents, and build the block forest in document order.
-export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeResolver): ProjTree => {
+export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeResolver | undefined, schema: Schema): ProjTree => {
   type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; removed?: true; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
@@ -401,5 +410,5 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeR
     ...(r.checked === undefined ? {} : { checked: r.checked }),
     ...(r.removed === true ? { removed: true as const } : {}),
     inline: mergeInline(r.inline),
-  })), deadTypeOf);
+  })), deadTypeOf, schema);
 };

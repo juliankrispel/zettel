@@ -1,4 +1,4 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -345,6 +345,9 @@ export const createEditor = (opts?: {
   // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
   // neither this layer nor view-dom learns the question.
   capabilities?: MountCapabilities;
+  // Pass-through to core view-dom `mount`'s own `schema` option: the nesting rules the surface
+  // reads and edits against. Omitted -> `defaultSchema`, unchanged.
+  schema?: Schema;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -441,12 +444,14 @@ export const createEditor = (opts?: {
         onSkip?: SkipSink;
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
+        schema?: Schema;
       } = { agent, decorations };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
+      if (opts?.schema !== undefined) mountOpts.schema = opts.schema;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       el.addEventListener("zettel-image-resize", resizeImage);
