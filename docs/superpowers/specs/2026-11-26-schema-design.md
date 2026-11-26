@@ -1,6 +1,6 @@
 # The schema: core knows no names
 
-Date: 2026-11-26. Status: awaiting approval.
+Date: 2026-11-26. Status: approved by Julian, 2026-11-26. Phase 1 is being planned.
 
 ## Intent
 
