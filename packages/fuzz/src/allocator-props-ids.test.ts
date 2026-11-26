@@ -5,7 +5,7 @@
 // finds clocks. Lives in fuzz because it needs both engines and real island types.
 import { describe, expect, test } from "vitest";
 import {
-  doc, findIsland, getIslandModel, island, marker, pid, propsIds, spliceAt, text, tx,
+  doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
   type Doc, type IslandRun, type PositionId, type Transaction,
 } from "@zettel/model";
 import { createStore, createTxnLoop } from "@zettel/editor-core";
@@ -137,4 +137,69 @@ describe("propsIds dominates every built-in idsInProps", () => {
       for (const [agent, hi] of highs(facet)) expect(scan.get(agent) ?? -1).toBeGreaterThanOrEqual(hi);
     });
   }
+});
+
+// The same for a CHANGE payload: `loop.applyExternal` found a change's ids through the target
+// type's `idsInChange`, which throws on a malformed payload AFTER the loop's doc has advanced
+// (the rest of the batch then never applied). It now scans the payload with `propsIds` too, so
+// that scan must never see less than a shipped facet does.
+describe("propsIds dominates every built-in idsInChange", () => {
+  const changes: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["table", { kind: "addRow", id: pid("a", 1), after: pid("r", 7) }],
+    ["table", { kind: "addColumn", id: pid("a", 2), after: "start" }],
+    ["table", { kind: "mergeCells", id: pid("m", 3), anchorRow: pid("r", 1), anchorCol: pid("k", 1), rows: [pid("r", 1), pid("r", 9)], cols: [pid("k", 1), pid("k", 4)] }],
+    ["table", { kind: "setRowLiveness", id: pid("r", 2), deleted: true, livenessId: pid("l", 5) }],
+    ["table", { kind: "setColLiveness", id: pid("k", 2), deleted: false, livenessId: pid("l", 6) }],
+    ["table", { kind: "setMergeLiveness", id: pid("m", 3), deleted: true, livenessId: pid("l", 8) }],
+    ["comment-thread", { kind: "setResolved", id: pid("a", 4), value: true }],
+    ["comment-thread", { kind: "setProposal", id: pid("a", 5), status: "accepted" }],
+    ["comment-thread", { kind: "react", id: pid("b", 6), target: pid("c", 9), emoji: "x", value: true }],
+    ["figure", { kind: "setWidth", id: pid("w", 7), width: 300 }],
+  ];
+  const highs = (ids: readonly PositionId[]): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const id of ids) m.set(id.agent, Math.max(m.get(id.agent) ?? -1, id.counter));
+    return m;
+  };
+  for (const [type, change] of changes) {
+    test(`${type} ${String(change["kind"])}`, () => {
+      const facet = getIslandModel(type)!.idsInChange!(change);
+      expect(facet.length).toBeGreaterThan(0);
+      const scan = highs(propsIds(change));
+      for (const [agent, hi] of highs(facet)) expect(scan.get(agent) ?? -1).toBeGreaterThanOrEqual(hi);
+    });
+  }
+});
+
+describe("a malformed island change does not break txn-loop integration", () => {
+  const T = pid("t", 1);
+  const tableBase = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), tableIsland(T, [pid("r", 0)], [pid("c", 0)]));
+  // `rows: 5` applies cleanly (the table facet stores it), but `idsInChange` spreads `c.rows`.
+  const bad: Transaction = { meta: { origin: "peer", agent: "p" }, ops: [{ op: "island", islandId: T, change: {
+    kind: "mergeCells", id: pid("p", 8), anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: 5, cols: [pid("c", 0)],
+  } }] };
+  const next: Transaction = { meta: { origin: "peer", agent: "p" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("p", 20), "X")] } }] };
+  test("the facet really does throw on this change", () => {
+    expect(() => getIslandModel("table")!.idsInChange!((bad.ops[0] as { change: unknown }).change)).toThrow(/not iterable/);
+  });
+  test("applyExternal of [bad, next] does not throw, and applies both", () => {
+    const loop = createTxnLoop(tableBase(), { agent: "u" });
+    let painted = false;
+    expect(() => loop.applyExternal([bad, next], { afterApply: () => { painted = true; } })).not.toThrow();
+    expect((findIsland(loop.getDoc(), T)!.island.props as { merges?: unknown[] }).merges).toHaveLength(1);
+    expect(materialize(loop.getDoc())).toContain("X");
+    expect(painted).toBe(true);
+    expect(loop.takeHints()?.map((h) => h.txn)).toEqual([bad, next]);
+  });
+  test("observeIds of the bad change does not throw", () => {
+    const loop = createTxnLoop(tableBase(), { agent: "u" });
+    expect(() => loop.observeIds([bad, next])).not.toThrow();
+  });
+  test("an id only inside a change payload is observed: the next mint lands above it", () => {
+    const loop = createTxnLoop(tableBase(), { agent: "u" });
+    loop.applyExternal({ meta: { origin: "peer", agent: "p" }, ops: [{ op: "island", islandId: T, change: {
+      kind: "mergeCells", id: pid("p", 9), anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: [pid("u", 60)], cols: [pid("c", 0)],
+    } }] }, {});
+    expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(60);
+  });
 });

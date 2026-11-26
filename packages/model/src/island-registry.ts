@@ -60,20 +60,24 @@ export interface IslandModelFacet {
   // used when an island run is INSERTED wholesale, e.g. a splice bringing in an
   // already-populated table — its `props.rowIds`/`colIds` etc. need the same
   // clock-advance a freshly-minted id would; that now goes through `propsIds`, below).
-  // Both are LIBERAL, not "minted-ids-only": report every id you know about, including a plain reference to something that
-  // already existed — `Allocator.observe` no-ops unless it actually needs to advance, so
+  // Both are LIBERAL, not "minted-ids-only": report every id you know about, including a plain
+  // reference to something that already existed — `Allocator.observe` no-ops unless it actually needs to advance, so
   // over-reporting is harmless and under-reporting is the bug this hook exists to close.
   // Both are optional and default to "no ids" — an island type that doesn't implement
   // them just contributes nothing extra to the scan (today's pre-hook behavior).
-  // `idsInChange` ids feed the engines' `Allocator.observe`. `idsInProps` has NO caller in the
-  // engines any more: a facet that throws on malformed peer props threw out of `createStore` and
-  // out of `applyExternal`, so both engines find props ids STRUCTURALLY with `propsIds`
-  // (high-clock.ts), as `highClock` finds clocks. A type need not implement `idsInProps` for
-  // its props ids or its stamps to count; it stays as a description of the type's own shape.
+  // NEITHER hook has a caller in the engines any more: a facet that throws on malformed peer
+  // input (props, or a change payload its `applyChange` tolerated) threw out of `createStore` and
+  // out of `applyExternal` after the doc had advanced, so both engines find ids STRUCTURALLY with
+  // `propsIds` (high-clock.ts), over props and over change payloads alike, as `highClock` finds
+  // clocks. A type need not implement either hook for its ids or its stamps to count.
   readonly idsInChange?: (change: unknown) => readonly PositionId[];
   // Strictly the ids minted by this change. Wire envelopes use this narrower set to name
   // the new counter range without pulling existing referenced ids into that range.
   readonly mintedIdsInChange?: (change: unknown) => readonly PositionId[];
+  /**
+   * @deprecated Core no longer calls this: ids in island props are found structurally
+   * (`propsIds`, high-clock.ts). Kept because the island packages still implement it.
+   */
   readonly idsInProps?: (props: Props) => readonly PositionId[];
   // Spec §5 / ADR 019 §5 — the inverse of a RETIREMENT, dispatched exactly as `invertChange`
   // is (no per-island-type branch in core). `invert` calls this when a transaction's id-form

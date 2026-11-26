@@ -30,8 +30,6 @@ import {
   commit as historyCommit,
   undo as historyUndo,
   redo as historyRedo,
-  findIslandAt,
-  getIslandModel,
   highClock,
   MAX_CLOCK,
   pid,
@@ -43,7 +41,6 @@ import {
   type HintLink,
   type History,
   type Op,
-  type Path,
   type PositionId,
   type Run,
   type SkipSink,
@@ -163,14 +160,10 @@ export interface TxnLoop {
   // observed the instant they arrive, never deferred to whenever a render happens to be
   // safe to paint.
   //
-  // `opts.resolveAgainst` (final whole-branch review, C1) is the doc an `op:"island"` change
-  // resolves its target island's TYPE against. Pass the materialization that ALREADY CONTAINS
-  // these transactions -- for every live caller that is the Store's own doc, which by
-  // construction holds them before this is ever called. Omitting it falls back to this loop's
-  // own doc plus a progressive fold, which is correct only when that doc is current; a caller
-  // that defers rendering (ADR 023's boundary rule) leaves it deliberately stale, and a stale
-  // doc cannot resolve an island it does not contain yet -- so the change's own freshly-minted
-  // id is silently never observed, PERMANENTLY (see `observeIds`' implementation comment).
+  // `opts.resolveAgainst` (final whole-branch review, C1) USED to name the doc an `op:"island"`
+  // change resolved its target island's type against, so the type's `idsInChange` facet could
+  // enumerate the change's ids. Ids in a change are now found structurally (`propsIds`), with no
+  // facet and no doc, so the option is accepted and ignored; omitting it is equally correct.
   observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
 }
 
@@ -197,11 +190,14 @@ export interface TxnLoop {
 //     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with live
 //     rows/cols/cells) advance the clock past every id it carries, not just its own
 //     top-level `r.id`.
-//   - `idsInOp`, for an `op:"island"` change, resolves the target island's type via
-//     `islandTypeAt` (below -- walks `op.path`'s ancestor descent the same way `applyOp`
-//     itself does) and asks that facet's `idsInChange` to enumerate the change payload's ids
-//     (e.g. table's `addRow.id`, `mergeCells.id`, every `setRowLiveness.livenessId`; comment's
-//     `setResolved.id`).
+//   - `idsInOp`, for an `op:"island"` change, scans the change PAYLOAD with the same
+//     structural `propsIds` (e.g. table's `addRow.id`, `mergeCells.id`/anchors/rows/cols,
+//     every `setRowLiveness.livenessId`; comment's `setResolved.id`, `react.target`) --
+//     never through the target type's `idsInChange`: a malformed payload the facet's
+//     `applyChange` tolerates (`mergeCells` with `rows: 5`) made `idsInChange` throw AFTER
+//     `doc` had advanced, so the rest of the batch never applied. Needing no facet, it also
+//     needs no doc to resolve the target island's type in, so a change whose island this
+//     loop's doc does not hold yet is covered too.
 const idsInRun = (r: Run): PositionId[] => {
   if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i));
   const ids: PositionId[] = [r.id];
@@ -215,18 +211,7 @@ const idsInRun = (r: Run): PositionId[] => {
   return ids;
 };
 
-// Resolves the islandType of the island an `op:"island"` op directly targets: delegates to
-// the resolution seam's non-throwing walk (`findIslandAt`, resolve-island.ts), which walks
-// `path` (the ancestor-island descent, same as `applyOp`'s own recursion in ops.ts) and finds
-// `islandId` in either the resolved doc's placed runs OR its unplaced collection -- so an
-// island reached only through `doc.unplaced` (a brand-new one, not yet spliced into any
-// slot) resolves too, not just a placed one. Returns undefined when the island can't be
-// found (deleted mid-flight / never existed, placed or unplaced) -- `applyOp` will skip this
-// op with a receipt; the observation layer says nothing because there is nothing.
-const islandTypeAt = (doc: Doc, path: Path | undefined, islandId: PositionId): string | undefined =>
-  findIslandAt(doc, path, islandId)?.island.islandType;
-
-const idsInOp = (doc: Doc, op: Op): PositionId[] => {
+const idsInOp = (op: Op): PositionId[] => {
   const ids: PositionId[] = [];
   if (op.op === "splice") {
     ids.push(...op.deleteIds);
@@ -236,10 +221,7 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   } else if (op.op === "mark") {
     ids.push(op.markOp.id);
   } else if (op.op === "island") {
-    ids.push(op.islandId);
-    const islandType = islandTypeAt(doc, op.path, op.islandId);
-    const facet = islandType ? getIslandModel(islandType) : undefined;
-    if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
+    ids.push(op.islandId, ...propsIds(op.change));
   } else if (op.op === "island-file") {
     // A brand-new island entering the record via the doc-level collection — same clock-advance
     // obligation as an inserted island run: observe its id and every id its slots carry.
@@ -251,14 +233,8 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
 
 // The `alloc.observe` half of `applyExternal`'s per-txn loop, split out (ADR 023 amendment,
 // refinement 1) so `observeIds` (below) can drive it without the `apply()` half beside it.
-// `atDoc` is the doc `idsInOp`'s `op:"island"` branch resolves the target island's type
-// against -- `applyExternal` hands it the POST-apply doc (the island just got materialized,
-// possibly by this very op); `observeIds` hands it whichever doc its caller named (see that
-// function). Only an `op:"island"` CHANGE reads `atDoc` at all -- a splice/mark op's ids (the
-// overwhelming majority of what a live typing session integrates) never touch it -- but for
-// that one case `atDoc` MUST be a doc that already contains the island, because
-// `islandTypeAt` is what unlocks `idsInChange`, and an unresolved type means the change's
-// nested ids are never enumerated.
+// It needs no doc: every id is found in the transaction itself (an island change's payload by
+// the structural scan, not by resolving the target island's type in some doc).
 //
 // UNDER-REPORTING IS NOT SAFE HERE (final whole-branch review, C1 -- this comment used to
 // claim the opposite, and `observeIds`' own comment 200 lines below correctly said "a miss
@@ -266,8 +242,8 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
 // re-observes on its next full replay, and false of the EDITOR's, which never re-walks
 // anything: `setDoc` is a bare doc-replace. A miss on this path is a duplicate PositionId in
 // an append-only record, with a latency fuse.
-const observeOpIds = (atDoc: Doc, alloc: Allocator, t: Transaction): void => {
-  for (const op of t.ops) for (const id of idsInOp(atDoc, op)) alloc.observe(id);
+const observeOpIds = (alloc: Allocator, t: Transaction): void => {
+  for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
 };
 
 export const createTxnLoop = (
@@ -418,13 +394,12 @@ export const createTxnLoop = (
     // dominance (ADR 012 §(c)), exactly the failure `applyExternal` already guards against
     // for a peer's transaction (see `applyExternal` below and its own doc comment). Fixed
     // the SAME way, and for every origin (not just "dispatch"): observe every op id THIS
-    // commit just integrated, using the POST-apply `doc` for `idsInOp`'s island-change
-    // branch. For "edit"/"undo"/"redo", the ids already came from THIS allocator's own
+    // commit just integrated. For "edit"/"undo"/"redo", the ids already came from THIS allocator's own
     // `alloc()` (planEdit/history mint through it directly), so observing them here is a
     // provably harmless no-op (`observe`'s contract: id.counter < next -> no-op) -- this is
     // not origin-gated because it doesn't need to be, and gating it would just be an
     // untested special case for no benefit.
-    for (const op of txn.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
+    observeOpIds(alloc, txn);
     history = historyCommit(history, txn, before);
     // Transactions OUT: queue for onCommit, drained by the caller at its own render choke
     // point (never fired here -- this runs mid-commit, before the render this same
@@ -526,11 +501,8 @@ export const createTxnLoop = (
       // Pin 1: advance the shared allocator's own same-agent high-water past every op id
       // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
       // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
-      // different agent's id. `idsInOp` is handed the POST-apply `doc` (this loop var,
-      // already reassigned above) so its island-change branch can resolve the target
-      // island's type via `islandTypeAt` -- the island is still present (tombstones
-      // retained) even if this same op just deleted it.
-      observeOpIds(doc, alloc, t);
+      // different agent's id.
+      observeOpIds(alloc, t);
     }
     // CONTAINMENT (ADR 021, row 29). These two hooks are PRESENTATION: they repaint and they move
     // a caret. A throw in either used to propagate out of applyExternal and skip the caller's
@@ -567,64 +539,19 @@ export const createTxnLoop = (
   // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
   // full contract.
   //
-  // Task 8 fix round 1, Finding 2: an EARLIER version of this walked every txn against the
-  // SAME static `doc` (this loop's real, un-mutated doc). That drops ids for an `op:"island"`
-  // CHANGE whose target island was itself only just CREATED -- by an earlier op in the SAME
-  // transaction, or by an earlier transaction in the SAME batch (a client catching up on a
-  // burst of arrivals after reconnect: `refresh()` in main.ts calls `observeIds` once with the
-  // WHOLE arriving array). `islandTypeAt` cannot resolve a type for an island that, from the
-  // walk's point of view, does not exist yet -- so `idsInChange` never runs, and the change's
-  // own freshly-minted id (island-comment's `setResolved`/`react` `c.id`) is never observed.
-  // Unlike the Store's own allocator (which self-heals on its NEXT full replay), this editor's
-  // `seatAllocator` never re-walks anything after the fact -- `setDoc` (ADR 023) is a bare
-  // doc-replace, not an id-observing integration -- so a miss here is PERMANENT, not merely
-  // delayed: this editor's own next same-agent mint can come back at or under a counter the
-  // Store already committed, which is exactly the same-agent LWW-dominance hazard `applyExternal`
-  // (below) exists to prevent for a peer's transaction.
-  //
-  // FIX (final whole-branch review, C1). Task 8's own fix walked progressively from `doc` into
-  // a throwaway probe, which resolved the same-call case but left the miss reachable two ways
-  // that matter more, because BOTH are ordinary live behaviour:
-  //
-  //   1. `doc` is deliberately stale. ADR 023's boundary rule DEFERS rendering while a
-  //      composition is open, so the editor's doc is guaranteed not to contain an island this
-  //      seat's own write door just minted. Folding the arriving txns onto a stale base does
-  //      not help: the `op:"island"` CHANGE resolves against a doc whose island was created by
-  //      a transaction that is NOT in this batch (it was minted moments earlier and deferred).
-  //   2. Arrival order is not causal order. `refresh()` in main.ts hands the butler's `/txns`
-  //      listing straight through, and that is filename-lexicographic -- `julian.10-12.json`
-  //      before `julian.5-7.json` -- so a progressive fold can walk a change before its
-  //      island's creation even with no composition anywhere in sight.
-  //
-  // So the probe base is the CALLER's to name, and every live caller names the Store's own
-  // doc: the one materializer, which has already integrated these transactions before this is
-  // called (main.ts integrates then observes; writes.ts mints THROUGH the Client, so the Store
-  // holds the txn before the file even exists). Against a doc that already contains them, both
-  // staleness and ordering stop mattering -- there is nothing left to fold, so nothing is
-  // applied at all and this is O(arriving ops), not O(arriving ops x batch).
-  //
-  // Without `resolveAgainst` the old progressive walk stands, unchanged, for callers whose own
-  // doc IS current (`mount.observeids.test.ts`, `@zettel/editor` consumers that never defer a
-  // render). The fold is into a THROWAWAY `probe` -- never assigned back to this loop's real
-  // `doc`, never rendered, never handed to a hook -- so it is not a second materializer (the
-  // global constraint this ADR exists to enforce): the result resolves which island a change
-  // targets and is then discarded. No `onSkip` either way: a throwaway walk that will never
-  // render is not a materialization path a skip needs reporting against (same precedent as
-  // `commit`'s own bare `apply(doc, txn)` call, above, which also passes no sink).
-  // (`observeOpts`, not `opts`: `createTxnLoop`'s own `opts` is in scope here and shadowing it
-  // inside a function that reads neither would be a trap for the next editor of this file.)
-  const observeIds = (txn: Transaction | readonly Transaction[], observeOpts?: { readonly resolveAgainst?: Doc }): void => {
+  // HISTORY: this used to resolve each `op:"island"` change's target island TYPE in a doc (the
+  // caller's `resolveAgainst`, or a throwaway progressive fold of the batch onto this loop's
+  // doc) so the type's `idsInChange` facet could enumerate the payload's ids. That made the
+  // answer depend on the doc being current -- a deferred render (ADR 023's boundary rule) or a
+  // non-causal arrival order (`refresh()` in main.ts hands the butler's filename-ordered
+  // listing straight through) left the island unresolvable and its change's ids PERMANENTLY
+  // unobserved, since this editor's allocator never re-walks anything. `idsInOp` now scans the
+  // payload structurally (`propsIds`), which needs no facet and no doc, so every id in `txn` is
+  // observed whatever doc this loop holds and in whatever order the batch arrives.
+  // `resolveAgainst` is accepted and no longer needed.
+  const observeIds = (txn: Transaction | readonly Transaction[], _observeOpts?: { readonly resolveAgainst?: Doc }): void => {
     const txns = Array.isArray(txn) ? txn : [txn as Transaction];
-    const given = observeOpts?.resolveAgainst;
-    if (given !== undefined) {
-      for (const t of txns) observeOpIds(given, alloc, t);
-      return;
-    }
-    let probe = doc;
-    for (const t of txns) {
-      probe = apply(probe, t);
-      observeOpIds(probe, alloc, t);
-    }
+    for (const t of txns) observeOpIds(alloc, t);
   };
 
   // At CONSTRUCTION too, not only after commits: a seed can arrive blockless. A peer tombstoned
