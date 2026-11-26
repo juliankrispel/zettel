@@ -43,6 +43,58 @@ const beforeInput = (inputType: string, data: string | null = null): InputEvent 
   return event;
 };
 
+// The summary's first child is the view-owned toggle, so its text is not `firstChild`.
+const summaryText = (summary: Element): Text => {
+  for (const node of summary.childNodes) if (node.nodeType === Node.TEXT_NODE) return node as Text;
+  throw new Error("summary has no text node");
+};
+
+const caretInText = (node: Text, offset: number): void => {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+};
+
+test("typing in the summary reconciles around the toggle: same toggle first, same text node", () => {
+  const summary = root.querySelector("summary")!;
+  const toggle = summary.querySelector("[data-z-details-toggle]")!;
+  const textBefore = summaryText(summary);
+  caretInText(textBefore, "Why".length);
+  beforeInput("insertText", "x");
+
+  const summaryAfter = root.querySelector("summary")!;
+  expect(summaryAfter.textContent).toBe("Whyx");
+  expect(summaryAfter.firstElementChild).toBe(toggle);
+  expect(summaryText(summaryAfter)).toBe(textBefore);
+});
+
+test("beforeinput aimed at the toggle is left to the control", () => {
+  const summary = root.querySelector("summary")!;
+  caretInText(summaryText(summary), 1);
+  const toggle = summary.querySelector("[data-z-details-toggle]")!;
+  const before = handle!.getDoc();
+  const event = new InputEvent("beforeinput", { inputType: "insertText", data: "x", cancelable: true, bubbles: true });
+  toggle.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(false);
+  expect(handle!.getDoc()).toBe(before);
+});
+
+test("Cmd/Ctrl+B aimed at the toggle is left to the control", () => {
+  const summary = root.querySelector("summary")!;
+  caretInText(summaryText(summary), 1);
+  const toggle = summary.querySelector("[data-z-details-toggle]")!;
+  const before = handle!.getDoc();
+  const event = new KeyboardEvent("keydown", { key: "b", metaKey: true, ctrlKey: true, cancelable: true, bubbles: true });
+  toggle.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(false);
+  expect(handle!.getDoc()).toBe(before);
+});
+
 test("summary text edits without toggling; its explicit control toggles", () => {
   const details = root.querySelector("details")!;
   const summary = details.querySelector("summary")!;
