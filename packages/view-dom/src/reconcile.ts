@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -105,7 +105,7 @@ const directTaskCheckbox = (el: HTMLElement): HTMLInputElement | undefined => {
 };
 
 const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode): boolean => {
-  const checked = b.blockType === "list-item" ? b.checked : undefined;
+  const checked = taskStateOf(b);
   const box = directTaskCheckbox(el);
   if (checked === undefined) {
     el.classList.remove("z-task-list-item");
@@ -141,7 +141,7 @@ const reconcileBlockInto = (
   counters: { touched: number; removed: number },
   doc?: Doc,
 ): void => {
-  syncOrderedListStart(el, b, doc);
+  syncOrderedListStart(el, b);
   const inlineHost = inlineHostForBlock(el, b);
   const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el, inlineHost);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;

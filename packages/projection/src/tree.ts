@@ -9,7 +9,12 @@ export interface BlockNode {
   readonly id: PositionId;
   readonly inline: readonly InlineNode[];
   readonly children: readonly BlockNode[];
-  readonly checked?: boolean;
+  /**
+   * The attributes `blockType` declares in the reading's schema that are set on this block's
+   * marker, as stored (not checked against the declared type). Absent when none is set, and
+   * always absent on a block whose type the schema does not know.
+   */
+  readonly attrs?: Readonly<Record<string, unknown>>;
   /**
    * The passage a named write REMOVED, shown by a diff reading at the boundary it used to hold.
    *

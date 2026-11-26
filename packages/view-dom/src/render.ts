@@ -1,4 +1,4 @@
-import { attributesAt, canonicalJson, offsetOf, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -53,13 +53,12 @@ export const setBlockIdentity = (el: HTMLElement, id: PositionId): void => {
   el.id = serializePositionId(id);
 };
 
-// Ordered-list numbering is container state, stored on the container marker. Read it from
-// the record rather than inferring it from the first item: the item text no longer contains
-// the trigger after the input rule consumes `2.`.
-export const syncOrderedListStart = (el: HTMLElement, b: BlockNode, doc?: Doc): void => {
+// Ordered-list numbering is container state, stored on the container marker and carried on the
+// node as its `start` attribute. Read it from there rather than inferring it from the first item:
+// the item text no longer contains the trigger after the input rule consumes `2.`.
+export const syncOrderedListStart = (el: HTMLElement, b: BlockNode): void => {
   if (b.blockType !== "ordered-list") return;
-  const off = doc === undefined ? null : offsetOf(doc, b.id);
-  const start = off === null || doc === undefined ? undefined : attributesAt(doc, off)["start"];
+  const start = b.attrs?.["start"];
   if (typeof start === "number" && Number.isSafeInteger(start)) {
     el.setAttribute("start", String(start));
   } else {
@@ -145,6 +144,14 @@ const linkOf = (attrs: Attrs): string | undefined => {
 const classOf = (attrs: Attrs): string | undefined => {
   const c = attrs["class"];
   return typeof c === "string" && c.length > 0 ? c : undefined;
+};
+
+// A list-item's checkbox state: its `checked` attribute when that holds a boolean, otherwise
+// none (the item renders without a box). Shared by render and reconcile so they agree.
+export const taskStateOf = (b: BlockNode): boolean | undefined => {
+  if (b.blockType !== "list-item") return undefined;
+  const checked = b.attrs?.["checked"];
+  return typeof checked === "boolean" ? checked : undefined;
 };
 
 // The box's state is written as ATTRIBUTES as well as the `checked` property, on the box and on
@@ -273,7 +280,7 @@ export const captureInline = (
     el.insertBefore(node, cursor);
   };
 
-  const checked = b.blockType === "list-item" ? b.checked : undefined;
+  const checked = taskStateOf(b);
   if (checked !== undefined) place(taskCheckbox(el, checked));
 
   const existingTexts = existing?.texts ?? [];
@@ -485,7 +492,7 @@ export const renderBlock = (
   // somebody rewrote from scratch. Absent from the live editor's DOM: only a diff reading marks
   // a block this way.
   if (b.removed === true) el.setAttribute("data-z-removed", "true");
-  syncOrderedListStart(el, b, doc);
+  syncOrderedListStart(el, b);
   const inlines = captureInline(inlineHostForBlock(el, b), b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc, nodeMap));
   const entry = { markerId: b.id, inlines };
@@ -516,8 +523,8 @@ export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, doc?:
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, doc) : renderBlock(c, map, doc);
 
-// `doc` -- not `_doc`: render() never touches it directly, but it is threaded through to
-// renderBlock, where syncOrderedListStart reads it, so it must be a real Doc.
+// `doc` is threaded through to renderBlock and on to captureInline; render() itself never
+// touches it. A block's own attributes (an ordered list's start) come from its node, not the doc.
 export const render = (doc: Doc, tree: ProjTree): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");

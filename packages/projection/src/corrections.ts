@@ -4,7 +4,8 @@ export interface RawBlock {
   readonly id: PositionId;
   readonly blockType: string;
   readonly parent: PositionId | undefined;
-  readonly checked?: boolean;
+  /** The attributes this block's type declares that are set on its marker; absent when none is. */
+  readonly attrs?: Readonly<Record<string, unknown>>;
   /** This whole block is gone: a DIFF READING is showing the passage a named write removed. */
   readonly removed?: true;
 }

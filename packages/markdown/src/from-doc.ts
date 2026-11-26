@@ -5,7 +5,7 @@
 // export that dropped them silently would be lossy in the way that is hardest to notice:
 // the file looks complete. So every one of them goes out through the skip sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
-import { attributesAt, defaultSchema, offsetOf, type Doc, type Schema, type SkipSink } from "@zettel/model";
+import { defaultSchema, type Doc, type Schema, type SkipSink } from "@zettel/model";
 import { project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
 
 // The projection's index re-exports TextNode/BlockNode/IslandNode but not the InlineNode
@@ -72,21 +72,16 @@ const inlineOf = (node: BlockNode, onSkip?: SkipSink): Inline => {
   return { text, spans: coalesce(spans) };
 };
 
-// A fence's language. It lives as a MARK over the marker's own position (M2.5 Task 8) —
-// the same mechanism `blockType` and `parent` use — because `turnInto` sets only the block
-// type and `BlockNode` carries no attributes at all. So it is read from the Doc here
-// rather than from the tree: this is the first consumer the language has ever had.
-const langOf = (doc: Doc, b: BlockNode): string | undefined => {
-  const off = offsetOf(doc, b.id);
-  if (off === null) return undefined;
-  const lang = attributesAt(doc, off)["lang"];
+// A fence's language and a task item's state are block attributes: stored as marks over the
+// marker and carried on the node as `attrs`, unvalidated. A value of the wrong kind is not
+// exported.
+const langOf = (b: BlockNode): string | undefined => {
+  const lang = b.attrs?.["lang"];
   return typeof lang === "string" && lang.length > 0 ? lang : undefined;
 };
 
-const checkedOf = (doc: Doc, b: BlockNode): boolean | undefined => {
-  const off = offsetOf(doc, b.id);
-  if (off === null) return undefined;
-  const checked = attributesAt(doc, off)["checked"];
+const checkedOf = (b: BlockNode): boolean | undefined => {
+  const checked = b.attrs?.["checked"];
   return typeof checked === "boolean" ? checked : undefined;
 };
 
@@ -94,27 +89,27 @@ const checkedOf = (doc: Doc, b: BlockNode): boolean | undefined => {
 // synthesized list wrapper, which has a blockType and children but deliberately no id —
 // exports through this exact path. A repaired list must serialize as the list it visually
 // is, or the reading and the export are two different documents.
-const listOf = (doc: Doc, b: { readonly blockType: string; readonly children: readonly BlockNode[] }, onSkip?: SkipSink): Block => ({
+const listOf = (b: { readonly blockType: string; readonly children: readonly BlockNode[] }, onSkip?: SkipSink): Block => ({
   kind: "list",
   ordered: b.blockType === "ordered-list",
   items: b.children.map((item): ListItem => {
-    const checked = checkedOf(doc, item);
+    const checked = checkedOf(item);
     return {
       ...(checked === undefined ? {} : { checked }),
       inline: inlineOf(item, onSkip),
       // One level of nesting is the slice's scope; a deeper list simply walks again, and a
       // non-list child of an item (a fence inside a step) exports in place.
-      children: blocksOf(doc, item.children, onSkip),
+      children: blocksOf(item.children, onSkip),
     };
   }),
 });
 
-const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
+const blocksOf = (nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
   const out: Block[] = [];
   for (const b of nodes) {
     // A shadow container carries no record position (no marker, no offsets), so none of the
     // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
-    if (b.kind === "shadow") { out.push(listOf(doc, b, onSkip)); continue; }
+    if (b.kind === "shadow") { out.push(listOf(b, onSkip)); continue; }
     // A figure exports as an image only when its source has the one shape markdown import
     // (parse.ts IMAGE_RE) accepts. Any other source is skipped and reported, not written as
     // something import cannot read. (The alt text is written unescaped, so an alt holding `]`
@@ -144,10 +139,10 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
         break;
       }
       case "blockquote": out.push({ kind: "blockquote", inline: inlineOf(b, onSkip) }); break;
-      case "code": out.push({ kind: "code", lang: langOf(doc, b), text: inlineOf(b, onSkip).text }); break;
+      case "code": out.push({ kind: "code", lang: langOf(b), text: inlineOf(b, onSkip).text }); break;
       case "list":
       case "ordered-list":
-        out.push(listOf(doc, b, onSkip));
+        out.push(listOf(b, onSkip));
         continue; // listOf already walked the items; walking `children` again would double them
       default:
         // A block type with no markdown spelling — a side region, an island host.
@@ -156,7 +151,7 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
         onSkip?.({ code: "no-markdown-spelling", detail: `block type '${b.blockType}'` });
         continue;
     }
-    out.push(...blocksOf(doc, b.children, onSkip));
+    out.push(...blocksOf(b.children, onSkip));
   }
   return out;
 };
@@ -168,4 +163,4 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
  * `schema` is the nesting the reading corrects against before export.
  */
 export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema: Schema = defaultSchema): Block[] =>
-  blocksOf(doc, project(doc, undefined, { schema }).children, onSkip);
+  blocksOf(project(doc, undefined, { schema }).children, onSkip);

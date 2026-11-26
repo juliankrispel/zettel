@@ -104,6 +104,22 @@ export const buildClassAt = (decorations: readonly AbsoluteDecoration[]): ((offs
   return (offset) => resolved.get(offset);
 };
 
+// The attributes a block carries: for each name its type declares, the value the marks over its
+// marker resolve to, as stored. A removed mark resolves to no value and is not set. Any other mark
+// over the marker (blockType, parent, an inline mark that happens to span it) is left out.
+// Undefined when no declared attribute is set, so a block without any carries no `attrs` key.
+// Shared by both readings' marker builders so they agree key for key, in the schema's order.
+export const declaredAttrs = (
+  folded: Readonly<Record<string, unknown>>, blockType: string, schema: Schema,
+): Readonly<Record<string, unknown>> | undefined => {
+  let out: Record<string, unknown> | undefined;
+  for (const name of schema.attrNamesOf(blockType)) {
+    if (!Object.hasOwn(folded, name)) continue;
+    (out ??= {})[name] = folded[name];
+  }
+  return out === undefined ? undefined : Object.freeze(out);
+};
+
 // 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
 export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
@@ -120,7 +136,8 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
   const marks = buildMarkIndex(doc);
   // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
   const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
-  const slotOpts: ProjectOpts = { schema: opts?.schema ?? defaultSchema };
+  const schema = opts?.schema ?? defaultSchema;
+  const slotOpts: ProjectOpts = { schema };
   const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, slotOpts);
   let offset = 0;
   for (const r of doc.store.runs()) {
@@ -173,14 +190,14 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
-      const checked = attrs["checked"];
+      const declared = declaredAttrs(attrs, blockType, schema);
       items.push({
         kind: "marker",
         block: {
           id: r.id,
           blockType,
           parent,
-          ...(typeof checked === "boolean" ? { checked } : {}),
+          ...(declared === undefined ? {} : { attrs: declared }),
         },
       });
       offset += 1; continue;
@@ -251,7 +268,7 @@ export interface AssembledBlock {
   readonly id: PositionId;
   readonly blockType: string;
   readonly parent: PositionId | undefined;
-  readonly checked?: boolean;
+  readonly attrs?: Readonly<Record<string, unknown>>;
   /** The passage a named write removed; carried to the node so a surface can show it as gone. */
   readonly removed?: true;
   readonly inline: readonly InlineNode[];
@@ -280,7 +297,7 @@ export const buildForestFromCorrectedParents = (
     const withRemoved = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
     const removed = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
     const base = isUnknownBlock(b, schema) ? { ...removed, unknown: true as const } : removed;
-    const n = b.checked === undefined ? base : { ...base, checked: b.checked };
+    const n = b.attrs === undefined ? base : { ...base, attrs: b.attrs };
     nodeOf.set(key(b.id), n);
     return n;
   });
@@ -299,7 +316,7 @@ export const buildForestFromCorrectedParents = (
     const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
     const removed = n.removed === true ? { ...core, removed: true as const } : core;
     const base = n.unknown === true ? { ...removed, unknown: true as const } : removed;
-    return n.checked === undefined ? base : { ...base, checked: n.checked };
+    return n.attrs === undefined ? base : { ...base, attrs: n.attrs };
   };
   return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf, schema) };
 };
@@ -389,7 +406,7 @@ export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
 // IMPLICIT paragraph when there's no leading marker), seam-merge each block's
 // inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeResolver | undefined, schema: Schema): ProjTree => {
-  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; removed?: true; inline: InlineNode[] };
+  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; attrs?: Readonly<Record<string, unknown>>; removed?: true; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
     if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
@@ -401,7 +418,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeRe
         id: item.block.id,
         markerType: item.block.blockType,
         parent: item.block.parent,
-        ...(item.block.checked === undefined ? {} : { checked: item.block.checked }),
+        ...(item.block.attrs === undefined ? {} : { attrs: item.block.attrs }),
         ...(item.block.removed === true ? { removed: true as const } : {}),
         inline: [],
       });
@@ -415,7 +432,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeRe
     id: r.id,
     blockType: r.markerType,
     parent: r.parent,
-    ...(r.checked === undefined ? {} : { checked: r.checked }),
+    ...(r.attrs === undefined ? {} : { attrs: r.attrs }),
     ...(r.removed === true ? { removed: true as const } : {}),
     inline: mergeInline(r.inline),
   })), deadTypeOf, schema);

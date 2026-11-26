@@ -5,7 +5,7 @@ import {
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
   IMPLICIT, key as blockKey, mergeInline, buildClassAt, isBlockDecoration, resolveDecorations,
-  deadMarkerTypeIn, encloseRootInvalid, isUnknownBlock,
+  deadMarkerTypeIn, encloseRootInvalid, isUnknownBlock, declaredAttrs,
   type AbsoluteDecoration, type AssembledBlock, type DeadTypeResolver, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
@@ -216,7 +216,7 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // record, resolving one thread (which changes island PROPS only, leaving all 30 body slot docs
 // reference-identical) cost 124-886 ms of re-projecting bodies nobody had touched.
 // Pinned by island-slot-reuse.test.ts.
-const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex, projectSlot: (d: Doc) => ProjTree): SegItem[] => {
+const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex, projectSlot: (d: Doc) => ProjTree, schema: Schema): SegItem[] => {
   const items: SegItem[] = [];
   const t0Overlap = _t();
   const overlapping = idx.overlap(chunkLo, chunkHi);
@@ -230,14 +230,14 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
-      const checked = attrs["checked"];
+      const declared = declaredAttrs(attrs, blockType, schema);
       items.push({
         kind: "marker",
         block: {
           id: r.id,
           blockType,
           parent,
-          ...(typeof checked === "boolean" ? { checked } : {}),
+          ...(declared === undefined ? {} : { attrs: declared }),
         },
       });
       offset += 1;
@@ -568,7 +568,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
           inline,
           children: kids,
           ...(node.unknown === true ? { unknown: true } : {}),
-          ...(node.checked === undefined ? {} : { checked: node.checked }),
+          ...(node.attrs === undefined ? {} : { attrs: node.attrs }),
         }) as BlockNode;
       nextDecoCache.set(k, { input: node, sig, out });
       return out;
@@ -637,7 +637,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
           inline,
           children: kids,
           ...(node.unknown === true ? { unknown: true } : {}),
-          ...(node.checked === undefined ? {} : { checked: node.checked }),
+          ...(node.attrs === undefined ? {} : { attrs: node.attrs }),
         }) as BlockNode;
       nextDecoCache.set(key, { input: node, sig, out });
       return out;
@@ -761,7 +761,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
         inline: ab.inline,
         children: kids,
         ...(isUnknownBlock(ab, schema) ? { unknown: true } : {}),
-        ...(ab.checked === undefined ? {} : { checked: ab.checked }),
+        ...(ab.attrs === undefined ? {} : { attrs: ab.attrs }),
       }) as BlockNode;
       nextCache.set(k, { node, ab });
       return node;
@@ -932,7 +932,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
       if (isDirty) {
-        const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot);
+        const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot, schema);
         const segments = segmentChunkItems(items);
         const shape = chunkShape(segments);
         // Compare to the OLD cached shape (read from `cache` BEFORE it's overwritten
@@ -1066,7 +1066,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
           id: agg.block.id,
           blockType: agg.block.blockType,
           parent: agg.block.parent,
-          ...(agg.block.checked === undefined ? {} : { checked: agg.block.checked }),
+          ...(agg.block.attrs === undefined ? {} : { attrs: agg.block.attrs }),
           inline: mergeInline(flat),
         }) as AssembledBlock;
         nextBlockCache.set(agg.key, ab);
@@ -1108,7 +1108,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
           id: rb.id,
           blockType: rb.blockType,
           parent: rb.parent,
-          ...(rb.checked === undefined ? {} : { checked: rb.checked }),
+          ...(rb.attrs === undefined ? {} : { attrs: rb.attrs }),
           inline: mergeInline(flat),
         }) as AssembledBlock;
         assembled[blockIndexByKey.get(key)!] = ab;
