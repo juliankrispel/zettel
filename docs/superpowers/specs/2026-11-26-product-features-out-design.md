@@ -1,6 +1,23 @@
 # Take product features out of core
 
-Date: 2026-11-26. Status: awaiting approval.
+Date: 2026-11-26. Status: approved and implemented on `product-features-out`, with the
+deviations below.
+
+## Outcome (2026-11-26)
+
+Where the branch differs from the text that follows:
+
+- **Figure export keeps the `assets/<sha256>` rule** (Julian, 2026-11-26). Markdown import, the
+  figure package and clipboard paste accept only that source shape, so export agrees with them
+  until figures are redesigned. The rule is still a leftover product convention, in four places.
+- **The author class is unchanged.** The existing slug already knew nothing about the name
+  grammar; only its comments did. A hash suffix was tried and dropped (Julian, 2026-11-26):
+  it changed every class and a host could not compute it.
+- **`CARD_PART_ATTR` stays.** The details block's toggle uses it, not only the question cards.
+  Its name is now a misnomer, to be fixed with the schema work.
+- **The final search has two deliberate hits for `marginalia`:** a test pinning that it is now
+  an unknown block type, and one frozen fixture file.
+- **ADR numbers remain in nine test titles and string literals**, which were not comments.
 
 ## Intent
 

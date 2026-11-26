@@ -116,8 +116,9 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
     // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
     if (b.kind === "shadow") { out.push(listOf(doc, b, onSkip)); continue; }
     // A figure exports as an image only when its source has the one shape markdown import
-    // (parse.ts IMAGE_RE) reads back, so an exported image always round-trips. Any other source
-    // is skipped and reported, not written as something import cannot read.
+    // (parse.ts IMAGE_RE) accepts. Any other source is skipped and reported, not written as
+    // something import cannot read. (The alt text is written unescaped, so an alt holding `]`
+    // or a newline still does not read back.)
     const image = b.inline.length === 1 && b.inline[0]?.kind === "island" && b.inline[0].islandType === "figure"
       ? b.inline[0]
       : null;
