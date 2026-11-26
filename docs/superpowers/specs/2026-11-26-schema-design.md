@@ -173,9 +173,14 @@ const mention   = defineInlineObject("mention", { props: { user: "string" } });
 const schema = createSchema({
   name: "acme-notes", version: 3,
   textBlock: "paragraph",                  // the block a plain split or a repair produces
-  use: [...kit.schema, callout, highlight],
+  use: [kit.schema, callout, highlight],
 });
 ```
+
+- **Lists nest.** `use`, and the editor's `views`, `keys` and `paste`, each accept definitions
+  and arrays of definitions to any depth and flatten them in order (Julian, 2026-11-26). An app
+  writes `views: [kit.views, callout.views]` with no spreading, and a package may export one
+  definition or many without the app caring which.
 
 - `define*` return plain frozen data. `createSchema` composes them, resolves groups, and returns
   a frozen `Schema` whose data part (`schema.data`) is JSON-serializable.
@@ -336,6 +341,13 @@ keymap({ Enter: [exitCalloutWhenEmpty], "Mod-Shift-H": [(s) => toggleMark(s.sele
 - `editor.run(command)` applies one; `editor.can(command)` reports whether it would return an
   edit; `editor.keys.describe(key)` lists the commands that would be tried and where each came
   from.
+- **Without an editor.** The structural operations need only a document and a schema. A
+  `stateOf(doc, schema, selection?)` function gives the same `EditorState` and `Block` handles a
+  command sees, so a server import, a migration or a test fixture can call `lift(block)` and get
+  the same schema checks. Applying the resulting operations there is the caller's job (`apply`).
+- **The raw door stays.** `editor.dispatch(transaction)` remains, as today, for the rare change
+  no structural operation expresses. Edits from other peers arrive through `applyExternal`, also
+  as today; they are never commands.
 - **Clicks.** Keymaps cover keys. A control a view adds (the task checkbox, the details toggle)
   handles its own click: the view receives a `run(command)` function alongside the block and
   calls it from its listener. There is no separate pointer-binding table.
