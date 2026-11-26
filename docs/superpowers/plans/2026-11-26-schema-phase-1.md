@@ -40,6 +40,22 @@ Two deliberate differences from the spec's wording, both temporary and both endi
 4. **An inline mark that spans a block marker.** A bold range covering two blocks covers the second block's marker; `bold` must not appear in that block's `attrs`. A stored attribute value outside the declared set is passed through. Pinned in Task 5.
 5. **The same definition supplied twice.** `use: [kit, [kit]]` lists every definition twice by identity; that is not a clash. Two different definition objects with one name is. Pinned in Task 1.
 
+## Verified against the code (2026-11-26)
+
+These were checked by reading the source after the plan was drafted. Where a task's text differs, this section wins.
+
+- **Branch:** work on `schema-phase-1a`, cut from `schema-design`. Merging to `main` is Julian's call.
+- **Fixtures** (`@zettel/model`): `doc(...runs)`, `marker(id, markerType, attrs?, parent?)`, `text(startId, s, attrs?)`, `inlineObject(id, objectType, props?)`, `pid(agent, counter)`. A marker's `attrs` and `parent` can be given directly, so a test builds nesting and attributes without writing marks: `marker(pid("a", 2), "paragraph", {}, pid("a", 0))` is a paragraph inside the block whose marker id is `a:0`.
+- **Signatures today:** `project(doc, decorations?, opts?: ProjectOpts)`; `projector()` returns `{ project(doc, decorations?) … }`; `diffReading(doc, changes, decorations?)`; `shadowTypeFor(childType, declaredParentType)`; `canContain(parentType, childType)`; `addMark(doc, from, to, type, id, value?, path?)`; `removeMark(doc, from, to, type, id, path?)`; `turnInto(doc, markerId, blockType, id, path?)`; `indent(doc, markerId, parent, id, path?)`; `syncOrderedListStart(el, b, doc?)` in `view-dom/src/render.ts`; `langOf(doc, b)` in `markdown/src/from-doc.ts`; `insertionSiteAt(doc, sel)`; `repairBlockless` is a closure inside `createTxnLoop`.
+- **The old nesting lookup throws on prototype keys.** `canContain` is `(CONTAINMENT[parent] ?? []).includes(child)` on a plain object, so a parent of type `constructor` throws `TypeError`, and `DEFAULT_CONTAINER["constructor"]` is a function. Task 2's equivalence test must therefore compare only ordinary names (drop `"constructor"` from its `types` list; keep `"no-such-type"`). Task 3 is "no behaviour change" **except** that such a type no longer throws; Task 3's prototype-key test pins the new behaviour.
+- **`markConfig` keys today:** `link`, `code`, `blockType`, `parent`, `checked`, `start`, `in-reply-to`, `suggest-insert`, `suggest-delete`, all non-expanding. Everything else, `lang`, `island-retire` and `class` included, gets the expanding default. Task 1's `markBias` rule matches this.
+- **Mention:** rendered by `view-dom/src/render.ts` as an inline object of type `mention` with prop `seat`. The default schema declares `props: { seat: "string" }`.
+- **Whether a block holds text:** nothing in today's tables says. The default schema sets `text: false` for `list` and `ordered-list` and `true` for the rest (a quote and a details block hold their own first line today). No reading rule in this plan depends on `text`; only `textBlock` validation does.
+- **Where block attributes come from (Task 5):** the marker's already-resolved attributes. `segment.ts` (near `const checked = attrs["checked"]`) and `projector.ts` (same line shape) each have the marker's `attrs` record in hand when they build a block. Read the declared names out of that record. Do **not** add a per-block `attributesAt` call; that is the quadratic reading this codebase already removed once. `checked` is then carried through about fifteen sites in `projector.ts` and six in `segment.ts` (grep `checked` in both): every one carries `attrs` instead.
+- **Tests that reference the old tables** (15 files): `markdown/src/from-doc.test.ts`, `view-dom/src/{mount.outdent-children,mount.forwarddelete,mount.backspace,selection,reconcile}.test.ts`, `model/src/{mark-invert,marks}.test.ts`, `fuzz/src/undo-regressions.test.ts`, `projection/src/{corrections,repairs,shadow-containment,root-vocabulary,projection-incremental,project}.test.ts`. Most only mention the names in comments or titles; the typecheck says which import them.
+- **Production call sites that need a schema:** `project(` in `markdown/src/from-doc.ts`, `projection/src/adjacent-lists.ts` (two), `projection/src/diff-reading.ts` (two), `projection/src/segment.ts` (slot documents), `view-dom/src/mount.ts` (one, plus `projector()`); `createTxnLoop(` in `mount.ts`. Each enclosing function gains a schema parameter or option. `diffReading(` and `createStore(` have no production caller.
+- **Hard-coded `"paragraph"` that Task 7 replaces with `schema.textBlock`:** `editor-core/src/txn-loop.ts` (`repairBlockless`), `view-dom/src/mount.ts` (the blockless repair near line 4421), `projection/src/segment.ts` (two implicit-block lines), `projection/src/projector.ts` (three implicit-block lines), `view-dom/src/input.ts` (the two plain-split `marker(id, "paragraph")` lines), `editor/src/editor.ts` (`emptyDocFor`). **Left for later phases, on purpose:** every other `"paragraph"` in `mount.ts` (Enter and Backspace rules, phase 3), `input.ts` paste and `clipboard-html.ts` (the kit's paste handler, phase 4), `block-insertion.ts`, `keybindings.ts`, demos.
+
 ---
 
 ### Task 1: Schema definitions and `createSchema`
@@ -216,7 +232,8 @@ Marks: `bold`, `italic`, `underline`, `strikethrough` with `expands: true`; `lin
 import { defaultSchema, ROOT } from "@zettel/model";
 import { CONTAINMENT, DEFAULT_CONTAINER, canContain } from "./corrections.js";
 
-const types = [...new Set([...Object.keys(CONTAINMENT), ...Object.values(CONTAINMENT).flat(), "no-such-type", "constructor"])];
+// ordinary names only: the old lookup throws on prototype keys, which Task 1 pins separately
+const types = [...new Set([...Object.keys(CONTAINMENT), ...Object.values(CONTAINMENT).flat(), "no-such-type"])];
 
 test("the default schema allows exactly the nesting CONTAINMENT allows", () => {
   for (const parent of types) for (const child of types) {
@@ -378,6 +395,17 @@ test("unknown blocks are flagged, known ones are not", () => {
   expect("unknown" in aside.children[0]).toBe(false);
 });
 test("the incremental projector agrees with the cold projection on all of the above", () => { /* projector().project(d) toEqual project(d) for each fixture */ });
+test("one projector, across an edit: a block that becomes unknown, and one that becomes known", () => {
+  // nested fixture with two siblings: blockquote > [paragraph A, paragraph B]
+  const p = projector();
+  p.project(d0);
+  const d1 = applyOp(d0, turnInto(d0, idOfA, "widget", markId1));          // A becomes unknown
+  expect(p.project(d1)).toEqual(project(d1));
+  expect(findBlock(p.project(d1), idOfA).unknown).toBe(true);
+  const d2 = applyOp(d1, turnInto(d1, idOfA, "paragraph", markId2));       // and known again
+  expect(p.project(d2)).toEqual(project(d2));
+  expect("unknown" in findBlock(p.project(d2), idOfA)).toBe(false);
+});
 ```
 
 `shape` maps a tree to nested `[blockType, children]` pairs.
@@ -434,10 +462,22 @@ test("a custom schema's attribute is surfaced", () => {
   expect(project(d, undefined, { schema }).children[0].attrs).toEqual({ tone: "warning" });
 });
 test("the incremental projector builds the same attrs", () => { /* projector().project(d) toEqual project(d) */ });
+test("one projector, across an edit: a changed attribute reaches the reused tree", () => {
+  // list-item > [ordered-list (start 4) > two list-items, code (lang "ts")]; one projector throughout
+  const p = projector();
+  p.project(d0);
+  const d1 = applyOp(d0, addMark(d0, orderedOff, orderedOff + 1, "start", markId1, 9));
+  expect(p.project(d1)).toEqual(project(d1));
+  expect(findBlock(p.project(d1), orderedId).attrs).toEqual({ start: 9 });
+  const d2 = applyOp(d1, addMark(d1, codeOff, codeOff + 1, "lang", markId2, "rust"));
+  expect(p.project(d2)).toEqual(project(d2));
+  expect(findBlock(p.project(d2), codeId).attrs).toEqual({ lang: "rust" });
+});
 ```
 
 - [ ] **Step 2: Run** `npx vitest run packages/projection/src/block-attrs.test.ts`. Expected: fails.
 - [ ] **Step 3: Implement** `attrs` in both builders and remove `checked`. Follow the typecheck errors to every reader and switch each to `node.attrs?.["checked"]` and so on. `listFamilyOf` treats a list as a task list when every child has a boolean `attrs.checked`, exactly as it tested `checked` before.
+- [ ] **Step 3b: Pin the mounted view.** In a new `packages/view-dom/src/mount.block-attrs.test.ts`: mount a doc holding an ordered list with `start: 4` and a code block with `lang: "ts"`; assert the `<ol>` has `start="4"` and the code element carries the language the renderer sets today (read `render.ts` for the exact attribute or class). Then dispatch a `start` mark of 9 and a `lang` mark of `"rust"` through the mount's own dispatch and assert both DOM values changed. This catches a reconcile that skips a node whose only change is an attribute.
 - [ ] **Step 4: Update existing tests** that assert `node.checked` or a node literal containing `checked: …` to the `attrs` form. This is the permitted assertion change for this task; list each file and count. No expected value changes, only where it is read from.
 - [ ] **Step 5: Run** the typecheck and the full suite. Expected: clean, none failing.
 - [ ] **Step 6: Commit** `projection: a block's declared attributes are on its node`.
@@ -504,7 +544,7 @@ test("blockType and parent never expand under any schema", () => { /* turnInto t
 
 **The gate** (`scripts/schema-is-explicit.test.ts`): over every non-test `.ts` file under `packages/*/src` (exclude `*.test.ts`, `dist/`, `packages/fuzz`, `packages/test-islands`, and `default-schema.ts` itself), with comments stripped the way `scripts/whole-record-scan.ts` strips them:
 1. The identifier `defaultSchema` appears only in parameter-default position (`= defaultSchema`) or in an export/import statement. Any other use is a production call site leaning on the default.
-2. Each call of `project(`, `projector(`, `diffReading(`, `addMark(`, `removeMark(`, `createTxnLoop(` and `createStore(` has the identifier `schema` somewhere inside its balanced parentheses.
+2. Each **free call** of `project(`, `projector(`, `addMark(`, `removeMark(` and `createTxnLoop(` has the identifier `schema` somewhere inside its balanced parentheses. A free call is the name not preceded by `.` or an identifier character, and not preceded by `function `, `const `, or followed by a `:` type annotation (so `p.project(…)`, method signatures and the definitions themselves are skipped). `diffReading` and `createStore` have no production caller and are not checked.
 
 Failures list `file:line` and the call text. A short allow-list in the test file, each entry with a one-line reason, covers calls that genuinely need no schema.
 
@@ -523,7 +563,7 @@ And the gate file, with its two rules.
 
 - [ ] **Step 2: Run** both. Expected: the loop tests fail (no option); the gate fails listing the production call sites that do not yet pass a schema.
 - [ ] **Step 3: Implement** the options, replace the four hard-coded `"paragraph"` creations named above with `schema.textBlock`, and pass the schema at every site the gate lists.
-- [ ] **Step 4: Prove the gate.** Temporarily remove the schema argument from one `project(` call in `mount.ts`; the gate fails naming that line; restore. Temporarily write `defaultSchema.canContain(…)` in `block-insertion.ts`; rule 1 fails; restore. Put both failure messages in the report.
+- [ ] **Step 4: Prove the gate, once per checked name.** For each of `project`, `projector`, `addMark`, `removeMark`, `createTxnLoop`: temporarily remove the schema argument from one production call, see the gate fail naming that line, restore. Then temporarily write `defaultSchema.canContain(…)` in `block-insertion.ts`; rule 1 fails; restore. Also confirm the gate reports a non-zero count of calls inspected per name (a name with zero calls inspected fails the gate). Put all six failure messages in the report.
 - [ ] **Step 5: Run** the typecheck and the full suite. Expected: clean, none failing.
 - [ ] **Step 6: Commit** `editor-core, view-dom: engines take the schema; production code never leans on the default`.
 

@@ -470,6 +470,22 @@ Each phase is planned and merged on its own, with the suite green at every merge
 
 Phase 3 is the largest and the riskiest. Phases 1 and 2 are mostly mechanical threading.
 
+### Amendment: how phase 1 is being built (2026-11-26, awaiting Julian's confirmation)
+
+The plan for phase 1 (`docs/superpowers/plans/2026-11-26-schema-phase-1.md`) differs from the
+text above in three ways. Each is temporary and ends by phase 4.
+
+1. **Phase 1 is split.** 1a covers blocks and marks (nesting, attributes, edge rules). 1b covers
+   islands (facets on the schema, `apply` taking the schema, the two registries removed). The
+   registries are reached from fifty test files and from inside `apply`; doing both at once would
+   make a failing test impossible to attribute.
+2. **The schema parameter is optional, defaulting to the built-in default schema.** About 1,450
+   test call sites use `apply`, `project` and `addMark`, and phase 4 rewrites them anyway when
+   tests start importing the kit. Until then every non-test call site passes a schema, and a gate
+   enforces it. The parameter becomes required when the default leaves core in phase 4.
+3. **Writing an undeclared mark is still allowed**, with the expanding rule. Tests write marks
+   with arbitrary names. Refusal arrives with the structural operations in phase 3.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
