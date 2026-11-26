@@ -161,13 +161,13 @@ test("Backspace preserves the first empty paragraph instead of letting WebKit re
 });
 
 // THE CLASS, NOT THE CELL. 0.137.3 guarded the lone empty PARAGRAPH and the report came back
-// twice more, because a Colophon record begins with a headline: clear it and the last block left
+// twice more, because a record can begin with a headline: clear it and the last block left
 // is an empty <h1>, which the type check let through. WebKit then removes the element without
 // firing `beforeinput` and the document has no block the model owns.
 //
 // jsdom performs no delete, so this asserts the REFUSAL (defaultPrevented) rather than the
 // survival of the element — that is what stops the browser acting. The gesture itself is gated in
-// a real WebKit at tools/newsprint/e2e/zero-block.e2e.ts.
+// a real WebKit in a host's e2e suite.
 test.each([
   ["heading", "heading"],
   ["quote", "blockquote"],

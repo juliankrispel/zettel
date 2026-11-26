@@ -3,9 +3,8 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, apply, tx, addMark } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
-// LIST EDGE CASES (2026-09-18 sweep). Each test is one defect the browser matrix found in the
-// real zoom page (Chromium and WebKit both); the model-side half is pinned here, the real
-// clipboard and keyboard half in tools/newsprint/e2e/list-edges.e2e.ts.
+// LIST EDGE CASES. Each test is one defect the browser matrix found (Chromium and WebKit both);
+// the model-side half is pinned here, the real clipboard and keyboard half in a host's e2e suite.
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

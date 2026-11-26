@@ -5,7 +5,7 @@
 // MODEL, so it can legitimately land in the gap -- and used to throw there, from
 // offsetToDomPoint, which aborted the whole applyExternal call BEFORE `notify()` ran.
 //
-// The shape that reaches it is the newsprint conversation surface's most ordinary one: the
+// The shape that reaches it is a conversation-style host's most ordinary one: the
 // caret sits at the end of the body text, which IS the doc end, so `anchorAt` snapshots the
 // `doc-end` ref; a peer's write appends a comment thread, a block `isBodyBlock` hides; and
 // `doc-end` re-resolves INTO the hidden region. The decoration rendered, the rail did not:
@@ -32,9 +32,9 @@ afterEach(() => {
   root.remove();
 });
 
-// The newsprint shape in miniature: one body block the view renders, and a block type it
-// deliberately does not. `isBodyBlock` in @zettel/marginalia is the real predicate; the one
-// property that matters here is that some top-level block type is filtered OUT.
+// A hidden-block host shape in miniature: one body block the view renders, and a block type it
+// deliberately does not. The one property that matters here is that some top-level block type
+// is filtered OUT.
 const isBody = (blockType: string): boolean => blockType === "paragraph";
 
 const bodyOnly: Doc = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
@@ -62,11 +62,11 @@ const liveCaretOffset = (h: MountHandle): number => {
 };
 
 // A peer appending a whole hidden block (marker + its text) at the doc's end -- exactly what
-// `zettel comment` produces for a surface whose showBlock rejects the marginalia type.
+// a host's comment command produces for a surface whose showBlock rejects the aside type.
 const appendHiddenBlock = (base: Doc, counter: number, body: string): Transaction => tx(
   { origin: "remote", agent: "peer" },
   spliceAt(base, positionCount(base), 0, [
-    marker(pid("peer", counter), "marginalia"),
+    marker(pid("peer", counter), "aside"),
     text(pid("peer", counter + 1), body),
   ]),
 );
@@ -120,7 +120,7 @@ test("a caret that is already addressable is left exactly alone -- the clamp fir
   // the anchor's own answer, untouched by the nearest-rendered search.
   const mixed: Doc = doc(
     marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
-    marker(pid("m", 0), "marginalia"), text(pid("m", 1), "note"),
+    marker(pid("m", 0), "aside"), text(pid("m", 1), "note"),
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
   );
   handle = mount(root, mixed, { agent: "user", showBlock: isBody });

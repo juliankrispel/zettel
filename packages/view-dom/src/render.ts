@@ -533,13 +533,13 @@ export const render = (doc: Doc, tree: ProjTree): { root: HTMLElement; map: Offs
 };
 
 // The INERT sibling of `render()` -- same block composition, no editable promise. Exists so a
-// read-only surface (the time-machine scrubber, tools/newsprint/web/scrub-render.ts) can render
+// read-only surface (a time-machine scrubber, say) can render
 // a past Doc through the SAME block renderers the live editor uses -- identical typography,
 // which is what makes a cross-fade between a scrub position and the live document honest --
 // without ever constructing the one thing that makes a DOM subtree editable. `render()` above
-// sets `contenteditable="true"` on its root; that line IS the promise `tools/newsprint/web/
-// index.html`'s doctrine comment names ("an editable surface is a PROMISE THE JAVASCRIPT MAKES,
-// and it can only make it once it can keep it"). `renderInert` is everything `render()` does
+// sets `contenteditable="true"` on its root; that line IS the promise
+// ("an editable surface is a PROMISE THE JAVASCRIPT MAKES, and it can only make it once it can
+// keep it"). `renderInert` is everything `render()` does
 // MINUS that one line -- deliberately kept as a sibling in this same file, immediately below
 // `render()`, rather than left for a caller to hand-compose from `renderChild`/`renderBlock`:
 // keeping them adjacent is what stops the two from drifting apart (e.g. `render()` growing a

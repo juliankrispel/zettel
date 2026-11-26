@@ -40,7 +40,7 @@ const handle = mount(host as HTMLElement, start, { agent: "a" });
 // longer describe the block's live DOM (Gboard's mid-composition node
 // split) -- a different question from crossBlockDeclines, so its own
 // counter rather than folded into that one. This fixture is minimal on
-// purpose, upgraded to the real newsprint surface once Task 8 lands.
+// purpose.
 // Task 6: divergence() -- the direct correctness oracle (does the DOM still say what the
 // model says, per block) -- exposed alongside the four counters, same discipline: a
 // device-pass reading taken off this fixture must be able to name it. Fix round 1: each

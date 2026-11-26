@@ -3,14 +3,13 @@
 // draft of the spec said otherwise and was wrong. The defect is that the restore is
 // UNCONDITIONAL: it writes the selection on every call whether or not the reconcile disturbed
 // anything. Two costs, and the second is the one that bites:
-//   1. a spurious `selectionchange`, which in newsprint re-enters the publish/echo loop;
+//   1. a spurious `selectionchange`, which in a host re-enters the publish/echo loop;
 //   2. before Task 4, that write went through addRange -- so every refresh actively NORMALIZED
 //      a backward selection forward. That, not reconcile churn, is the drag symptom.
 //
 // Task 9 fix round 1: `setDoc` carried the SAME unconditional restore `refresh` was fixed for
-// here, undetected because nothing in this file exercised `setDoc`. Newsprint's row 36 fix
-// (presence-duel.test.ts) routes every peer/write/presence repaint through `setDoc`
-// (live-sync.ts's `render`), not `refresh` -- and a grep confirms zero production call sites
+// here, undetected because nothing in this file exercised `setDoc`. A host routes every
+// peer/write/presence repaint through `setDoc`, not `refresh` -- and a grep confirms zero production call sites
 // call `.refresh()` any more (only `setDoc`, via the boundary). Both `refresh` and `setDoc` now
 // share ONE conditional-restore helper (`restoreCaretIfDisturbed`, mount.ts) by construction, so
 // the two blocks below pin the SAME property on the path production actually runs, alongside the

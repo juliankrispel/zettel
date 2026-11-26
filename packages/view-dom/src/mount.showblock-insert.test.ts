@@ -55,7 +55,7 @@ const liveCaretOffset = (h: MountHandle): number => {
   return h.debugResolveDomPoint(s.anchorNode, s.anchorOffset);
 };
 
-// One rendered block and one the filter hides — the newsprint shape in miniature.
+// One rendered block and one the filter hides — a hidden-block host shape in miniature.
 // Distinct agent letters per run (as mount.showblock-caret.test.ts's own `mixed` fixture does):
 // `text(startId, s)` allocates one id per CHARACTER starting at `startId.counter`, so
 // `text(pid("a",1),"hello")` already consumes a:1..a:5 -- reusing "a" with a low counter for
@@ -63,7 +63,7 @@ const liveCaretOffset = (h: MountHandle): number => {
 // second character and corrupts the store's canonical ordering.
 const mixed: Doc = doc(
   marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
-  marker(pid("m", 0), "marginalia"), text(pid("m", 1), "a thread nobody rendered"),
+  marker(pid("m", 0), "aside"), text(pid("m", 1), "a thread nobody rendered"),
 );
 
 test("fixture: the hidden block really is beyond the rendered space", () => {

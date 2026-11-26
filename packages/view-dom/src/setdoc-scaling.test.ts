@@ -39,8 +39,8 @@
 //
 //   two-entry integrate  -- ONE `store.applyExternal` call carrying TWO peer entries. `refresh()`
 //                          folds a whole `fresh` batch into one `client.integrate` call, so this is
-//                          ordinary newsprint behaviour whenever the butler has more than one new
-//                          file at poll time -- not a rare race. Each entry costs its own internal
+//                          ordinary host behaviour whenever a poll returns more than one new
+//                          entry -- not a rare race. Each entry costs its own internal
 //                          `apply()`, so the resulting store's `prevLineage` points at the
 //                          intermediate store after the first entry, not at what the mount last
 //                          rendered. Same guard, same O(record) rebuild, with NOBODY typing.
@@ -113,9 +113,9 @@ const peerEditAt = (d: Doc, blockIndex: number): Transaction =>
 // A scene: a Store over an aged record, a mount showing it, and the counters zeroed after the
 // cold mount. `type` folds a local keystroke into the MOUNT's doc only (exactly what
 // mount.commit does between flush boundaries); `flushLocal` then feeds that same transaction to
-// the Store the way newsprint's expedited flush does (Client.commitLocal -> store.applyExternal),
+// the Store the way a host's expedited flush does (commitLocal -> store.applyExternal),
 // so by the time the render happens the Store already holds the user's typing -- the invariant
-// boundary-render.ts exists to guarantee. What it does NOT restore is lineage.
+// a host's boundary render exists to guarantee. What it does NOT restore is lineage.
 const scene = (n: number) => {
   const base = agedRecord(n);
   const store = createStore(base, { agent: "local" });

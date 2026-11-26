@@ -6,9 +6,7 @@ import { test, expect } from "@playwright/test";
 // jsdom never fires real compositionstart/compositionend semantics, so this
 // is the one place that risk actually gets killed. Fixture:
 // ../demo/m1-ime-fixture.ts, doc shape borrowed verbatim from
-// mount.composition.test.ts's `twoParas()`. Task 8 retargets this at the
-// real newsprint surface once tools/newsprint lands; this fixture is kept
-// deliberately minimal until then.
+// mount.composition.test.ts's `twoParas()`. The fixture is kept deliberately minimal.
 declare global {
   interface Window {
     __zettel: {

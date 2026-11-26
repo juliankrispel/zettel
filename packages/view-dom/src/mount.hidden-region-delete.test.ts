@@ -2,7 +2,7 @@
 // THE INCIDENT, in miniature. On 2026-08-18 five comment threads in weird-machines-thesis.zettel
 // reported themselves "[retracted by julian]" after an ordinary prose delete. Nobody ran retract.
 //
-// The record's comment region -- a `marginalia` marker plus one opaque `comment-thread` island
+// The record's comment region -- an `aside` marker plus one opaque `comment-thread` island
 // per thread -- is appended at the document's TRUE end (`positionCount`). So is `zettel append`.
 // The moment an agent appended prose after a comment existed, the region was stranded in the
 // MIDDLE of the body while staying invisible on screen (`showBlock: isBodyBlock`). From then on
@@ -10,7 +10,7 @@
 // the islands along with the prose.
 //
 // These gates pin the guard against exactly that shape. The fixture is the real one, in offsets:
-// " hello ￼ world" is 14 positions -- marker(0), "hello"(1-5), marginalia marker(6), island(7),
+// " hello ￼ world" is 14 positions -- marker(0), "hello"(1-5), aside marker(6), island(7),
 // marker(8), "world"(9-13) -- and the gesture is a drag from inside "hello" to inside "world",
 // which is [3, 12).
 import { test, expect, beforeEach, afterEach } from "vitest";
@@ -22,15 +22,15 @@ let handle: MountHandle | undefined;
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
-// `isBodyBlock` in @zettel/marginalia is the real predicate; the property that matters here is
-// that one top-level block type is filtered OUT of the rendered tree.
-const isBody = (blockType: string): boolean => blockType !== "marginalia";
+// The property that matters here is that one top-level block type is filtered OUT of the
+// rendered tree.
+const isBody = (blockType: string): boolean => blockType !== "aside";
 
 // The stranded shape: comment region BETWEEN two body blocks, because prose was appended after
 // the comment was filed.
 const stranded = (): Doc => doc(
   marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
-  marker(pid("m", 0), "marginalia"),
+  marker(pid("m", 0), "aside"),
   island(pid("t", 0), "comment-thread", {}, { body: doc() }),
   marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
 );
@@ -40,7 +40,7 @@ const stranded = (): Doc => doc(
 const atEnd = (): Doc => doc(
   marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
   marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
-  marker(pid("m", 0), "marginalia"),
+  marker(pid("m", 0), "aside"),
   island(pid("t", 0), "comment-thread", {}, { body: doc() }),
 );
 
@@ -75,7 +75,7 @@ test("a delete spanning the seam removes the selected prose and leaves the hidde
   dragDeleteAcross(2, 3);
 
   expect(threadAlive(handle.getDoc())).toBe(true);
-  // Exactly the selected characters are gone: "llo" and "wor". The marginalia marker and the
+  // Exactly the selected characters are gone: "llo" and "wor". The aside marker and the
   // island keep their positions, and so does "world"'s own paragraph marker.
   expect(materialize(handle.getDoc())).toBe(" he ￼ ld");
 });

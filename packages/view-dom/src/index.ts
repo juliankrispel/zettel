@@ -5,7 +5,7 @@ export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type Togg
 export { render, renderInert } from "./render.js";
 // `renderInert` (not `renderChild`/`renderBlock`/`OffsetMap`) is the public surface for a
 // read-only consumer that wants render()'s block composition without its editable root --
-// tools/newsprint/web/scrub-render.ts (time-machine scrub mode, Task 5). `renderChild`/
+// a time-machine scrub mode, say. `renderChild`/
 // `renderBlock` take a mutable `OffsetMap` by reference and a positional `index`: internal
 // composition primitives render.ts and reconcile.ts share INSIDE this package, not a shape
 // designed for an outside caller to hand-compose. Exporting `renderInert` instead keeps that

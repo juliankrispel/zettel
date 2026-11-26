@@ -83,8 +83,8 @@ test("render root is a contenteditable div", () => {
 });
 
 // The property `renderInert` exists to guarantee -- no editable node, at any depth -- is a
-// view-dom property first, not only a tools/newsprint/web one: `renderScrub` (the time-machine
-// scrub consumer) just calls this function and trusts it. Pinning it HERE, beside `renderInert`
+// view-dom property first, not only a host's: a read-only scrub consumer
+// just calls this function and trusts it. Pinning it HERE, beside `renderInert`
 // itself, catches a regression (someone adding a `contenteditable` line to this function, or to
 // a block renderer it calls) at the source, in the same file review that would touch the
 // function -- rather than relying solely on a downstream consumer's test to notice. Mirrors the
@@ -514,7 +514,7 @@ const changedTree = (): ProjTree => ({
   ],
 });
 
-test("an inserted TextNode renders inside <ins>, coloured by the seat that added it", () => {
+test("an inserted TextNode renders inside <ins>, coloured by the agent that added it", () => {
   const { root } = render(doc(), changedTree());
 
   const ins = root.querySelector("ins.ins-author-nik-3i9g0p");
@@ -525,7 +525,7 @@ test("an inserted TextNode renders inside <ins>, coloured by the seat that added
   expect(root.querySelectorAll("ins").length).toBe(1);
 });
 
-test("an inserted node with no seat renders a bare <ins>", () => {
+test("an inserted node with no author renders a bare <ins>", () => {
   const { root } = render(doc(), {
     kind: "root",
     children: [{

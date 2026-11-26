@@ -28,7 +28,7 @@ test("a hole inside the range splits it into the two visible pieces", () => {
 });
 
 // THE FIXTURE FROM THE INCIDENT, in offsets: " hello ￼ world" is 14 positions -- marker(0),
-// "hello"(1-5), marginalia marker(6), thread island(7), marker(8), "world"(9-13). A drag from
+// "hello"(1-5), aside marker(6), thread island(7), marker(8), "world"(9-13). A drag from
 // inside "hello" to inside "world" is [3, 12). The hole is the comment region, [6, 8).
 test("the piece after a hole keeps the block marker that opens it", () => {
   // Without this rule the second piece starts at 8 -- the paragraph marker -- and deleting it

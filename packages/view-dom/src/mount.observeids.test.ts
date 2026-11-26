@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // ADR 023 amendment, refinement 1: the id clock learns at ARRIVAL, never at paint. `observeIds`
 // is the `alloc.observe` half of applyExternal, split out -- because a render deferred to a
-// flush-safe boundary must not defer clock correctness with it. tools/newsprint/web/writes.ts
-// used to route Client-minted same-agent ids through applyExternal for exactly this effect.
+// flush-safe boundary must not defer clock correctness with it. A host used to
+// route client-minted same-agent ids through applyExternal for exactly this effect.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, createAllocator, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";

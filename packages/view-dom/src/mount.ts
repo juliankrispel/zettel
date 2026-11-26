@@ -174,7 +174,7 @@ export interface MountHandle {
   /** Wrap the selected top-level blocks in one native details disclosure. */
   details(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
-  // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
+  // "paragraph" <-> "heading") -- the heading-keybinding
   // seam. Same shape as toggleList/toggleMark: one compound transaction, one
   // undo unit, a controlled no-op (never a throw) when there's no resolvable
   // block at the caret.
@@ -255,7 +255,7 @@ export interface MountHandle {
   // production-facing query. Composition state is readable in many places (this is one of
   // them) and writable in exactly one -- this gate's own compositionstart/compositionend
   // listeners, private to mount.ts. A consumer that needs to know whether it is safe to
-  // reconcile the DOM right now (tools/newsprint/web's boundary-render.ts, via
+  // reconcile the DOM right now (a host's boundary render, via
   // Editor.isComposing) reads THIS, never a tracker of its own.
   isComposing(): boolean;
   activeMarks(): ActiveMarks;
@@ -385,7 +385,7 @@ interface BindingCtx {
 // construction, and the only surfaces that change are the ones that opt out on purpose.
 //
 // These are BOOLEANS, not a vocabulary. view-dom knows nothing of any consumer's feature table
-// (newsprint's `SurfaceFeatures` is a strictly newer concept, and a package that predates it must
+// (a host's feature table is a newer concept than this package, which must
 // not learn its name): the consumer derives these booleans from whatever it uses to describe a
 // surface, and hands down the answer, not the question.
 export interface MountCapabilities {
@@ -1504,7 +1504,7 @@ export const mount = (
     // the whole applyExternal call with it, including the `notify()` that fires AFTER it
     // (mount.ts's applyExternalNow -> txn-loop's applyExternal), so a cosmetic concern
     // (where the caret sits) would silently kill a correctness one (the surface repaints
-    // when a peer's write lands). The newsprint conversation surface reaches this on its
+    // when a peer's write lands). A conversation-style host reaches this on its
     // most ordinary shape: a caret at the end of the body text IS the doc end, `anchorAt`
     // snapshots it as the `doc-end` ref, and the peer's write appends a comment thread --
     // a block `showBlock: isBodyBlock` hides -- so `doc-end` re-resolves INTO the hidden
@@ -2359,8 +2359,8 @@ export const mount = (
     };
 
     // Turns the block at the current caret/selection into `type` (e.g.
-    // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
-    // seam (Task 22). Same compound-single-tx shape as toggleList above (one
+    // "paragraph" <-> "heading") -- the heading-keybinding
+    // seam. Same compound-single-tx shape as toggleList above (one
     // `turnInto` MARK op, one group, one undo unit): resolveRange -> blockInfo
     // -> tx -> ctx.commit -> syncDom -> writeSelection -> pushUndo -> clear
     // redoStack -> resetBurst. No-op (bailed++) when there's no resolvable
@@ -3060,8 +3060,8 @@ export const mount = (
         //   webkit     NONE           NONE            NONE                    NONE             beforeinput
         //
         // THIS USED TO SAY `bi.type === "paragraph"`, which closed the reported shape instead of
-        // the class -- and the shape a reader actually reaches is the HEADING, because every
-        // Colophon record begins with a headline typed as "# ...". Clear that headline and the
+        // the class -- and the shape a reader actually reaches is the HEADING, because a
+        // record commonly begins with a headline typed as "# ...". Clear that headline and the
         // last block left is an empty <h1>; the guard stood by and WebKit ate it. Third report in
         // two days, each one this same cell.
         //
@@ -3359,7 +3359,7 @@ export const mount = (
         // spilling its thread island into the writer's own paragraph, [OBJ] box and all, with
         // nothing on screen to explain what was hit. A real browser cannot do this (its own
         // getTargetRanges() span is derived from the DOM, where that position does not exist,
-        // which is the "target" arm above and is gated in tools/newsprint/e2e/surface.e2e.ts);
+        // which is the "target" arm above and is gated in a host's e2e suite);
         // this arm, which invents the span instead of reading it, could.
         //
         // The rule is the honest one and needs no knowledge of WHY a block is missing: a
@@ -4574,7 +4574,7 @@ export const mount = (
   // repaint that disturbs nothing). A reconcile removes and re-appends a block's inline nodes
   // whenever its inline shape changes, which collapses any live Range anchored inside them, so
   // a restore is still needed when a reconcile genuinely moved the caret -- but writing on
-  // EVERY call fires a spurious `selectionchange` that newsprint's presence publisher listens
+  // EVERY call fires a spurious `selectionchange` that a host's presence publisher listens
   // to (POST, echo, repaint, write, POST). A fix that depends on two OTHER dampers (B1's echo
   // gate, the butler's `json === lastSelection` guard) to avoid oscillating is the wrong shape.
   // Restore only when the reconcile actually disturbed the selection. Direction is part of
@@ -4747,7 +4747,7 @@ export const mount = (
     // rather than to each caller, and this is the caller that has not been folded in. It is
     // defensible and is deliberately left: `applyExternalNow` only ever runs when a real
     // transaction is being applied, so the reconcile HAS changed the doc and a restore is the
-    // expected case, not a spurious write -- and newsprint's repaint loop, the one that made
+    // expected case, not a spurious write -- and a host's repaint loop, the one that made
     // unconditional writes expensive (POST -> echo -> repaint -> write -> POST), reaches the
     // editor through `setDoc`, never through this path. If a third caller of the shared helper
     // ever appears, or `applyExternal` becomes echo-reachable, fold it in rather than reasoning
