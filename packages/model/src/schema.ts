@@ -83,6 +83,20 @@ const flatten = (defs: Definitions, out: Definition[] = []): Definition[] => {
   return out;
 };
 
+const isDefinition = (d: unknown): d is Definition => {
+  if (d === null || typeof d !== "object") return false;
+  const { kind, name } = d as { kind?: unknown; name?: unknown };
+  return typeof name === "string" && (kind === "block" || kind === "mark" || kind === "inline-object");
+};
+
+const copyType = (t: AttrType): AttrType => (typeof t === "string" ? t : [...t]);
+const copyTypes = (r: Readonly<Record<string, AttrType>>): Record<string, AttrType> =>
+  Object.fromEntries(Object.entries(r).map(([k, t]) => [k, copyType(t)]));
+const copyDefinition = (d: Definition): Definition =>
+  d.kind === "block" ? { ...d, contains: [...d.contains], attrs: copyTypes(d.attrs) }
+  : d.kind === "mark" ? { ...d }
+  : { ...d, props: copyTypes(d.props) };
+
 const sameType = (a: AttrType, b: AttrType): boolean =>
   typeof a === "string" || typeof b === "string"
     ? a === b
@@ -105,16 +119,18 @@ export const createSchema = (spec: {
     if (RESERVED_MARKS.has(name) || name === ROOT) fail(`"${name}" is a reserved name`);
   };
   for (const d of flatten(spec.use)) {
+    if (!isDefinition(d)) fail('"use" holds something that is not a definition');
     if (seen.has(d)) continue;
     seen.add(d);
     const table: Map<string, Definition> = d.kind === "block" ? blocks : d.kind === "mark" ? marks : objects;
     if (table.has(d.name)) fail(`two definitions named "${d.name}"`);
     if (d.kind !== "inline-object") reserve(d.name);
     if (d.kind === "block") {
-      if (d.group !== undefined) reserve(d.group);
+      if (d.group === ROOT) fail(`"${ROOT}" is a reserved name`);
       for (const a of Object.keys(d.attrs)) if (RESERVED_MARKS.has(a)) fail(`"${a}" is a reserved name`);
     }
-    table.set(d.name, d);
+    // The schema keeps its own copy, so freezing it never touches the caller's objects.
+    table.set(d.name, copyDefinition(d));
   }
 
   // A name resolves to the block of that name plus every block in the group of that name.
@@ -157,7 +173,7 @@ export const createSchema = (spec: {
   const canContain = (parent: string, child: string): boolean => children.get(parent)?.has(child) ?? false;
 
   for (const b of resolved.values()) {
-    if (b.defaultContainer !== undefined && !canContain(b.defaultContainer, b.name)) {
+    if (b.defaultContainer !== undefined && (b.defaultContainer === ROOT || !canContain(b.defaultContainer, b.name))) {
       fail(`"${b.name}" has default container "${b.defaultContainer}", which cannot contain it`);
     }
   }

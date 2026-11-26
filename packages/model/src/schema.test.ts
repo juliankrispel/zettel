@@ -175,3 +175,61 @@ test("throws when a default container cannot contain its block", () => {
     defineBlock("box", { text: false }),
   ] })).toThrow('schema: "paragraph" has default container "box", which cannot contain it');
 });
+
+const PROTO_KEYS = ["constructor", "toString", "__proto__", "hasOwnProperty"];
+
+test("prototype keys answer nothing on every lookup", () => {
+  const s = createSchema({ ...base, use: defineBlock("paragraph") });
+  for (const k of PROTO_KEYS) {
+    expect(s.block(k)).toBeUndefined();
+    expect(s.defaultContainerOf(k)).toBeUndefined();
+    expect(s.isAttr(k)).toBe(false);
+    expect(s.markBias(k)).toEqual({ startBias: "after", endBias: "before" });
+  }
+});
+
+test("prototype keys in contains and root are unknown names", () => {
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { contains: ["constructor"] })] }))
+    .toThrow('schema: "paragraph" contains "constructor", which no block or group provides');
+  expect(() => createSchema({ ...base, root: ["toString"], use: [defineBlock("paragraph")] }))
+    .toThrow('schema: root allows "toString", which no block or group provides');
+});
+
+test("the schema owns its data: the caller's objects are neither frozen nor aliased", () => {
+  const attrs = { tone: ["a", "b"] as string[] };
+  const contains = ["paragraph"];
+  const s = createSchema({ ...base, use: [defineBlock("paragraph", { attrs, contains })] });
+  expect(Object.isFrozen(attrs)).toBe(false);
+  expect(Object.isFrozen(attrs.tone)).toBe(false);
+  expect(Object.isFrozen(contains)).toBe(false);
+  attrs.tone.push("c");
+  contains.push("ghost");
+  expect(s.data.blocks["paragraph"]!.attrs["tone"]).toEqual(["a", "b"]);
+  expect(s.data.blocks["paragraph"]!.contains).toEqual(["paragraph"]);
+});
+
+test("a caller-frozen outer object with a mutable inner array still yields frozen data", () => {
+  const attrs = Object.freeze({ tone: ["a", "b"] as string[] });
+  const props = Object.freeze({ kind: ["x"] as string[] });
+  const s = createSchema({ ...base, use: [defineBlock("paragraph", { attrs }), defineInlineObject("obj", { props })] });
+  expect(Object.isFrozen(s.data.blocks["paragraph"]!.attrs["tone"])).toBe(true);
+  expect(Object.isFrozen(s.data.inlineObjects["obj"]!.props["kind"])).toBe(true);
+  expect(Object.isFrozen(s.block("paragraph")!.attrs["tone"])).toBe(true);
+});
+
+test("root is not a valid default container", () => {
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { defaultContainer: "root" })] }))
+    .toThrow('schema: "paragraph" has default container "root", which cannot contain it');
+});
+
+test("only root is reserved as a group name", () => {
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { group: "class" }), defineBlock("h", { group: "parent" })] })).not.toThrow();
+});
+
+test("a non-definition in use is refused", () => {
+  const msg = 'schema: "use" holds something that is not a definition';
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), undefined as never] })).toThrow(msg);
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), null as never] })).toThrow(msg);
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), { name: "x" } as never] })).toThrow(msg);
+  expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), { kind: "nope", name: "x" } as never] })).toThrow(msg);
+});
