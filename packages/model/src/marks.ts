@@ -57,7 +57,7 @@ export const retirerMap = (ops: readonly MarkOp[]): ReadonlyMap<string, MarkOp> 
 };
 
 // The single rule every reader in the repo folds through — model, projection, record.ts and
-// marginalia alike. An op is a live claim iff it is not itself an id-form remove (those are
+// comment layout alike. An op is a live claim iff it is not itself an id-form remove (those are
 // retirements, never claims) and no remove has named it. Keeping this in ONE place is what
 // makes ADR 019's "every reader updates together" requirement reviewable.
 export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean => {

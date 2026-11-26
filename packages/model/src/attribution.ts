@@ -72,8 +72,8 @@ export const markAuthorOf = (doc: Doc, offset: number, markType: string): AgentI
  * today's winner is retired. (Single-offset callers pass a one-element `offsets`.)
  *
  * This is the sanctioned whole-record door itself — `packages/model` is not a fenced layer — for
- * exactly the fold `scripts/whole-record-fence.test.ts` asks a keypress-reachable caller (e.g.
- * `packages/marginalia`) to push down here rather than re-scan `doc.markOps` in place.
+ * exactly the fold `scripts/whole-record-fence.test.ts` asks a keypress-reachable caller (e.g. a
+ * comment-layout package) to push down here rather than re-scan `doc.markOps` in place.
  */
 export const liveClaimsCovering = (
   doc: Doc, markType: string, offsets: Iterable<number>,

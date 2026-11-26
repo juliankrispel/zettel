@@ -42,7 +42,7 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
   let ancestor = block;
   for (;;) {
     const key = serializePositionId(ancestor.markerId);
-    if (seen.has(key) || ancestor.type === "marginalia") return null;
+    if (seen.has(key)) return null;
     seen.add(key);
     if (ancestor.parent === "root") break;
     const parent = reading.blockInfo(ancestor.parent);

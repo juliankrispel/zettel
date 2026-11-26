@@ -25,10 +25,9 @@ const BODY: SlotId = "body";
 
 // The mark type whose VALUE is a thread handle — the anchor. It lives HERE, in the package that
 // owns the thread island, because two things need it and only one of them used to have it:
-// `@zettel/marginalia` writes and reads anchors (it imported this package already, so the
-// direction is clean), and `reMint` below must re-point the anchor at a new handle, which it
-// cannot do without naming the type. A second literal beside the second reader is the failure
-// mode this move removes — the same argument `isBodyBlock` makes in marginalia.
+// whatever writes and reads anchors (it imports this package, so the direction is clean), and
+// `reMint` below must re-point the anchor at a new handle, which it cannot do without naming
+// the type. A second literal beside the second reader is the failure mode this avoids.
 export const COMMENT_MARK = "comment";
 
 // `resolved` is an LWW register (like table's fields): `resolvedBy` records the stamp of the
@@ -69,7 +68,7 @@ export interface ProposalProps {
 
 // THE ONE SCOPE CLAIM (record-scoped-threads spec §3.1). A thread that says nothing is anchored
 // -- the ground state, like `paragraph` for a reply block -- so "anchored" is never written and
-// `ThreadScope` has exactly one member. Set at birth by `buildRecordThread` (marginalia); no
+// `ThreadScope` has exactly one member. Set at birth by `buildRecordThread`; no
 // CommentChange kind names it, so no verb can write or strip it after birth. `applyComment`
 // spreads `...p` on every change, which is what carries it; G1 pins that.
 export type ThreadScope = "record";
@@ -337,7 +336,7 @@ const liveCommentSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[]
 ];
 
 // VIEW facet — a MINIMAL in-flow fallback: a read-only `<div class="comment-thread">` shell.
-// The real thread UI is the margin rail (`layoutRail`, @zettel/marginalia), an overlay beside the text
+// The real thread UI is a margin rail, an overlay beside the text
 // flow — so this island exposes NO editable host (no `binding`), keeping the ownership treaty
 // (prose stream vs. overlay chrome) untouched.
 const renderComment = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {

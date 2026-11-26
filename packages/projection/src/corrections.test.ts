@@ -5,7 +5,8 @@
 import { expect, test } from "vitest";
 import { pid, marker, text, doc } from "@zettel/model";
 import { corrections } from "./repairs.js";
-import { CONTAINMENT } from "./corrections.js";
+import { CONTAINMENT, canContain } from "./corrections.js";
+import { project } from "./project.js";
 
 test("an ordered-list containing list-items needs no correction", () => {
   const ol = pid("a", 0);
@@ -92,4 +93,10 @@ test("the declared root vocabulary carries both new types", () => {
   expect(CONTAINMENT["root"]).toContain("heading-3");
   expect(CONTAINMENT["ordered-list"]).toEqual(["list-item"]);
   expect(CONTAINMENT["code"]).toBeUndefined(); // absent key => leaf
+});
+
+test("a marginalia block is an unknown type: it is not a valid child of root by name", () => {
+  expect(canContain("root", "marginalia")).toBe(canContain("root", "no-such-type"));
+  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "body"), marker(pid("a", 2), "marginalia"));
+  expect(() => project(d)).not.toThrow();
 });

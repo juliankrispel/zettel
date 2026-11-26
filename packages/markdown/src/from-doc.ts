@@ -149,7 +149,7 @@ const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Blo
         out.push(listOf(doc, b, onSkip));
         continue; // listOf already walked the items; walking `children` again would double them
       default:
-        // A block type with no markdown spelling — a marginalia region, an island host.
+        // A block type with no markdown spelling — a side region, an island host.
         // Its CHILDREN are deliberately NOT walked: exporting a thread's body as prose
         // would put the conversation about the document into the document.
         onSkip?.({ code: "no-markdown-spelling", detail: `block type '${b.blockType}'` });

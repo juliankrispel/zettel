@@ -473,9 +473,8 @@ export const mount = (
     // shift another block's offsets -- which is the property that makes this safe at all.
     //
     // mount stays type-agnostic: it names no blockType, exactly as it names no islandType.
-    // The consumer supplies the rule (the newsprint surface passes `@zettel/marginalia`'s
-    // `isBodyBlock`, the one definition of "what counts as body text" that `zettel read`
-    // also reads by).
+    // The consumer supplies the rule (for example, a predicate that
+    // keeps body-text blocks and leaves out a side region).
     showBlock?: (blockType: string) => boolean;
     // What this surface may BUILD -- see MountCapabilities above. Omitted (or any field
     // omitted) -> today's behaviour, exactly. The document surface passes nothing and is

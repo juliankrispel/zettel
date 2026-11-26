@@ -2,7 +2,7 @@
 // M2.5 follow-up — the link door. Cmd/Ctrl+K is bound inside view-dom's mount
 // (mount.ts's onKeyDown, beside Tab), so every surface that mounts an editor has
 // inherited it since M1. That inheritance was ASSUMED here rather than shown, and
-// an assumed door is how the marginalia brief's Finding 1 happened; these walk it.
+// an assumed door is how an earlier finding happened; these walk it.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt } from "@zettel/model";
 import { createEditor, type Editor } from "./editor.js";

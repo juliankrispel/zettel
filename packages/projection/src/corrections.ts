@@ -22,16 +22,8 @@ export interface RawBlock {
 // NOTE: "root" is declared vocabulary, not enforcement — `resolveParentDetailed` returns
 // early for a block with no parent, so nothing consults this row directly. It is the answer
 // to "what may a document contain" that the serializer and the input rules read.
-//
-// `marginalia` (the end-of-doc comment region, @zettel/marginalia's MARGINALIA marker) was
-// MISSING from this row until 2026-08-06, and was found as an ABSENCE rather than a bug:
-// the shadow-container enclosure predicate (ADR 025) asked "can root contain this?" of
-// every root block and reported `root > marginalia` on the live roadmap record. It was
-// harmless — the predicate keys on "is a container KNOWN for this type", so an undeclared
-// type is left alone rather than wrapped — but a vocabulary that is incomplete by accident
-// will be incomplete again, which is what `root-vocabulary.test.ts` now pins.
 export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
-  root: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details", "marginalia"],
+  root: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details"],
   list: ["list-item"],
   "ordered-list": ["list-item"],
   "list-item": ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "code"],

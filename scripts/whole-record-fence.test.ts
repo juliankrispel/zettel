@@ -85,7 +85,7 @@ test("a comment that merely mentions a door is not a call site", () => {
 });
 
 test("markOps CONSTRUCTION is a write, and the scanner must not count it", () => {
-  // Verbatim from packages/marginalia/src/comments.ts -- the exact line an earlier looser scan
+  // Verbatim from a comments module's source -- the exact line an earlier looser scan
   // wrongly counted, which is where this slice's 15-vs-13 correction came from.
   expect(countIn("const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));", "doc.markOps")).toBe(0);
 });

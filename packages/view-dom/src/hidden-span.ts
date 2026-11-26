@@ -5,8 +5,8 @@
 // WHY THIS EXISTS. mount's `showBlock` view filter leaves whole top-level blocks out of the
 // rendered tree, which makes the MODEL's offset space strictly larger than the space this view
 // can see or address. Two blocks that touch on screen can be several positions apart in the
-// model, with something invisible in between -- the comment region is exactly that: a
-// `marginalia` marker plus one opaque `comment-thread` island per thread.
+// model, with something invisible in between -- a side region is exactly that: a
+// region marker plus one opaque island per item.
 //
 // A DOM selection spanning that seam resolves (range.ts's targetRangeToModel) to ONE contiguous
 // [lo, hi). There is no boundary in the DOM at which it could stop, because the hidden region
