@@ -18,15 +18,25 @@ export type Stamp = PositionId & { readonly clock?: number };
 // A clock arrives from peers, so every read of one goes through here: a clock is a non-negative
 // safe integer, and anything else (negative, fractional, NaN, infinite, beyond 2^53 - 1, not a
 // number) reads as 0. `clockOf`, `withClock` and `apply`'s read of `meta.clock` all use it, so an
-// invalid clock ranks as no clock everywhere and is never stored.
+// invalid clock ranks as no clock everywhere, and a stamp written through `withClock` never
+// stores one.
 export const validClock = (n: unknown): number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
 
 export const clockOf = (s: Stamp | undefined): number => validClock(s?.clock);
 
+// AUTHORITATIVE: the result's clock is exactly `validClock(clock)`, whatever clock `id` itself
+// carried. Ids arrive from peers, so a `clock` that rode in on one (a clockless transaction whose
+// change id says `clock: 50`, or JSON `1e999` read as Infinity) is replaced, never kept: kept, it
+// would put a stored stamp above the high-water mark `apply` carries, and Infinity would make
+// `serialize` throw. At clock 0 the result has NO `clock` key; it is `id` itself only when `id`
+// already has none (no allocation, byte-stable). Every other field of `id` is kept.
 export const withClock = <T extends PositionId>(id: T, clock: number | undefined): T & Stamp => {
   const valid = validClock(clock);
-  return valid === 0 ? id : { ...id, clock: valid };
+  if (valid !== 0) return { ...id, clock: valid };
+  if (!("clock" in id)) return id;
+  const { clock: _dropped, ...bare } = id as T & { clock?: unknown };
+  return bare as T & Stamp;
 };
 
 export const stampCompare = (a: Stamp, b: Stamp): number =>

@@ -27,8 +27,9 @@ export interface IslandReMint {
 export interface IslandModelFacet {
   // `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`, already validated: a
   // non-negative safe integer, 0 for a clockless transaction). A register this facet keeps in
-  // `props` must STORE its writer as a stamp, `withClock(change's id, clock)`, and pick the
-  // winner with `stampCompare` (clock first, the writer's name only on a tie) — never with
+  // `props` must STORE its writer as a stamp, `withClock(change's id, clock)` — which REPLACES any
+  // clock the id arrived carrying with `clock` (none at 0), so a peer cannot smuggle one in on a
+  // change's id — and pick the winner with `stampCompare` (clock first, the writer's name only on a tie) — never with
   // `pidCompare`, which would let a lower-named writer's later write lose. The stored stamp is
   // what `highClock` finds when it scans props, so an engine's next write lands above it.
   readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;

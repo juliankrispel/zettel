@@ -2,7 +2,7 @@
 // non-negative safe integer reads as 0 everywhere and is never stored (the stamp's key is absent).
 import { describe, expect, test } from "vitest";
 import {
-  apply, clockOf, deserialize, doc, highClock, isDeleted, island, marker, pid, serialize, text, validClock, withClock,
+  apply, clockOf, deserialize, doc, highClock, isDeleted, island, marker, pid, serialize, sumTree, text, validClock, withClock,
   type Doc, type Transaction,
 } from "./index.js";
 
@@ -67,4 +67,39 @@ describe("an invalid transaction clock reads as 0 and is never stored", () => {
     const isl = island(pid("i", 1), "cv-unregistered", { by: { agent: "z", counter: 1, clock: NaN }, n: { clock: 2 ** 53 } }, {});
     expect(highClock(doc(marker(pid("p", 0), "paragraph"), isl))).toBe(0);
   });
+});
+
+// An inserted ISLAND run keeps the `livenessId` it arrived with (a text run's is dropped), so an
+// invalid clock on it would be stored, and Infinity would make `serialize` throw. Both store
+// backends place inserted content through `spliceRunsWith`, which normalizes it there.
+describe("an inserted island's own livenessId never stores an invalid clock", () => {
+  const stores: [string, (d: Doc) => Doc][] = [
+    ["arrayStore", (d) => d],
+    ["sumTree", (d) => ({ ...d, store: sumTree([...d.store.runs()]) })],
+  ];
+  for (const [name, backend] of stores) {
+    for (const after of ["doc-start", P] as const) {
+      for (const bad of [Infinity, NaN, -3, 2 ** 53]) {
+        test(`${name}, inserted after ${after === "doc-start" ? "doc-start" : "a run"}, clock ${bad}`, () => {
+          const isl = { ...island(pid("p", 3), "cv-unregistered", {}, {}), livenessId: { agent: "p", counter: 9, clock: bad } };
+          const out = apply(backend(base()), {
+            meta: { origin: "p", agent: "p", clock: 2 },
+            ops: [{ op: "splice", deleteIds: [], insert: { after, content: [isl] } }],
+          });
+          const stored = [...out.store.runs()].find((r) => r.kind === "island")!;
+          expect(stored.livenessId).toEqual({ agent: "p", counter: 9 });
+          expect("clock" in stored.livenessId!).toBe(false);
+          expect(() => serialize(out)).not.toThrow();
+        });
+      }
+      test(`${name}, inserted after ${after === "doc-start" ? "doc-start" : "a run"}: a valid clock is kept`, () => {
+        const isl = { ...island(pid("p", 3), "cv-unregistered", {}, {}), livenessId: withClock(pid("p", 9), 6) };
+        const out = apply(backend(base()), {
+          meta: { origin: "p", agent: "p", clock: 2 },
+          ops: [{ op: "splice", deleteIds: [], insert: { after, content: [isl] } }],
+        });
+        expect([...out.store.runs()].find((r) => r.kind === "island")!.livenessId).toEqual({ agent: "p", counter: 9, clock: 6 });
+      });
+    }
+  }
 });

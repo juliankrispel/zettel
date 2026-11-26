@@ -22,3 +22,14 @@ test("identity ignores the clock", () => {
   expect(serializePositionId(withClock(pid("a", 1), 7))).toBe(serializePositionId(pid("a", 1)));
   expect(stampEquals(withClock(pid("a", 1), 7), pid("a", 1))).toBe(false);
 });
+test("withClock is authoritative: the result's clock is exactly validClock(clock)", () => {
+  const carried = { agent: "a", counter: 1, clock: 50 };
+  expect(withClock(carried, 0)).toEqual(pid("a", 1));
+  expect("clock" in withClock(carried, 0)).toBe(false);
+  expect("clock" in withClock({ agent: "a", counter: 1, clock: Infinity }, undefined)).toBe(false);
+  expect(withClock(carried, 7)).toEqual({ agent: "a", counter: 1, clock: 7 });
+  // only the clock key goes: anything else the id carries is kept
+  const extra = { agent: "a", counter: 1, clock: 3, note: "x" };
+  expect(withClock(extra, 0)).toEqual({ agent: "a", counter: 1, note: "x" });
+  expect(carried).toEqual({ agent: "a", counter: 1, clock: 50 }); // never mutated
+});

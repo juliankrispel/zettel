@@ -1,4 +1,4 @@
-import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, validClock, type PositionId, type Stamp } from "./ids.js";
+import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
 import { txnStamp } from "./txn-stamp.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
@@ -182,8 +182,14 @@ export const spliceRunsWith = (
   const contentAtoms: Atom[] = [];
   // Inserted atoms get NO livenessId (creation is not a liveness assertion, so any
   // later delete kills freshly-inserted content regardless of the delete op's id).
+  // An island run's OWN `livenessId` still rides along (`emitRun` spreads the run), so it is passed
+  // back through `withClock` here: a peer-supplied invalid clock on it (Infinity breaks
+  // `serialize`) is dropped, as everywhere else. Every backend places content through this loop.
   for (const r of content)
-    for (let i = 0; i < runLength(r); i++) contentAtoms.push({ id: idOfPositionInRun(r, i), run: r, index: i, deleted: false });
+    for (let i = 0; i < runLength(r); i++) {
+      const atom: Atom = { id: idOfPositionInRun(r, i), run: r, index: i, deleted: false };
+      contentAtoms.push(r.kind !== "text" && r.livenessId !== undefined ? { ...atom, livenessId: withClock(r.livenessId, r.livenessId.clock) } : atom);
+    }
 
   if (after === "doc-start") out.push(...contentAtoms);
   for (const a of atoms) {
