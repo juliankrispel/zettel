@@ -121,43 +121,29 @@ test("a blockquote exports as one", () => {
   expect(collect(d).md).toBe("> said so\n");
 });
 
-test("a figure exports as a markdown image whatever its src path", () => {
-  const figure = (n: number, props: Record<string, string>) => [
-    marker(pid("f", n), "paragraph"),
-    island(pid("f", n + 1), "figure", props),
-  ];
-  const d = doc(
-    ...figure(0, { asset: "https://example.test/x.png", alt: "remote" }),
-    ...figure(2, { asset: "assets/abc.png", alt: "local" }),
-    ...figure(4, {}),
-  );
-  const { blocks, skips, md } = collect(d);
-  expect(blocks).toEqual([
-    { kind: "image", src: "https://example.test/x.png", alt: "remote" },
-    { kind: "image", src: "assets/abc.png", alt: "local" },
-  ]);
-  expect(md).toBe("![remote](https://example.test/x.png)\n\n![local](assets/abc.png)\n");
-  // A figure with no source still has no markdown spelling, and says so.
+const figureDoc = (props: Record<string, string>) =>
+  doc(marker(pid("f", 0), "paragraph"), island(pid("f", 1), "figure", props));
+
+test("a figure with an assets/<64 hex>.png source exports as a markdown image", () => {
+  const src = `assets/${"a".repeat(64)}.png`;
+  const { blocks, skips, md } = collect(figureDoc({ asset: src, alt: "pic" }));
+  expect(blocks).toEqual([{ kind: "image", src, alt: "pic" }]);
+  expect(md).toBe(`![pic](${src})\n`);
+  expect(skips).toEqual([]);
+});
+
+test("a figure with no asset is skipped, not exported", () => {
+  const { blocks, skips } = collect(figureDoc({}));
+  expect(blocks.filter((b) => b.kind === "image")).toEqual([]);
   expect(skips.map((s) => s.code)).toEqual(["island-not-exportable"]);
 });
 
-test.each(["x y.png", "a)b", "a(b", "<x>", "x\ny", "x)\n\n# Heading", "x\ty"])(
-  "a figure whose source a bare destination cannot spell (%j) is skipped, not exported",
+test.each(["https://example.test/x.png", "assets/abc.png", "x.pdf", "x y.png", "a)b", "x)\n\n# Heading"])(
+  "a figure whose source import cannot read back (%j) is skipped, not exported",
   (asset) => {
-    const d = doc(marker(pid("f", 0), "paragraph"), island(pid("f", 1), "figure", { asset, alt: "a" }));
-    const { blocks, skips } = collect(d);
+    const { blocks, skips } = collect(figureDoc({ asset, alt: "a" }));
     expect(blocks.filter((b) => b.kind === "image")).toEqual([]);
     expect(skips.map((s) => s.code)).toEqual(["island-not-exportable"]);
-  },
-);
-
-test.each(["https://example.test/x.png", "assets/abc.png", "x.pdf"])(
-  "a figure whose source is a bare destination (%j) exports as an image",
-  (asset) => {
-    const d = doc(marker(pid("f", 0), "paragraph"), island(pid("f", 1), "figure", { asset, alt: "a" }));
-    const { blocks, skips } = collect(d);
-    expect(blocks).toEqual([{ kind: "image", src: asset, alt: "a" }]);
-    expect(skips).toEqual([]);
   },
 );
 

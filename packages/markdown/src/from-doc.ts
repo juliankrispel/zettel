@@ -109,25 +109,21 @@ const listOf = (doc: Doc, b: { readonly blockType: string; readonly children: re
   }),
 });
 
-// The serializer writes `![alt](src)` unescaped, so a source with whitespace, a control character
-// or a bracket would end the destination early or inject structure: refuse it rather than mangle.
-const isSpellableDestination = (src: string): boolean => src.length > 0 && !/[\s\x00-\x1f\x7f()<>]/.test(src);
-
 const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
   const out: Block[] = [];
   for (const b of nodes) {
     // A shadow container carries no record position (no marker, no offsets), so none of the
     // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
     if (b.kind === "shadow") { out.push(listOf(doc, b, onSkip)); continue; }
-    // Images are figures with an `asset` source, whatever its path. Treat exactly the one-island
-    // paragraph shape as markdown; a figure with no source retains the honest skip path rather
-    // than being guessed into an image.
+    // A figure exports as an image only when its source has the one shape markdown import
+    // (parse.ts IMAGE_RE) reads back, so an exported image always round-trips. Any other source
+    // is skipped and reported, not written as something import cannot read.
     const image = b.inline.length === 1 && b.inline[0]?.kind === "island" && b.inline[0].islandType === "figure"
       ? b.inline[0]
       : null;
     const props = image?.props;
-    const asset = typeof props?.["asset"] === "string" && isSpellableDestination(props["asset"]) ? props["asset"] : null;
-    if (b.blockType === "paragraph" && asset !== null) {
+    const asset = typeof props?.["asset"] === "string" ? props["asset"] : null;
+    if (b.blockType === "paragraph" && asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
       out.push({ kind: "image", src: asset, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
       continue;
     }
