@@ -307,28 +307,53 @@ interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
   readonly selection: Selection;
+  readonly nextMarks?: ReadonlySet<string>;  // set only after a mark is toggled at a cursor
 }
 
 interface Point { readonly block: Block; readonly offset: number }
 
 type Selection =
-  | { kind: "cursor"; block: Block; offset: number; atBlockStart: boolean; atBlockEnd: boolean;
-      marks: ReadonlySet<string> }     // the marks the next typed character will get
+  | { kind: "cursor"; block: Block; offset: number }
   | { kind: "range";
       anchor: Point; focus: Point;     // where it began, and the end the user is moving
-      start: Point; end: Point;        // the same two points in document order
-      blocks: readonly Block[];        // every block the range touches
-      marks: ReadonlySet<string> }     // the marks covering the whole range
+      start: Point; end: Point }       // the same two points in document order
   | { kind: "island"; island: Island };
 
-interface Block { readonly id; type; attrs; parent?: Block; children: readonly Block[]; text; isEmpty; unknown: boolean }
+interface Block {
+  readonly id; type; attrs; parent?: Block; children: readonly Block[];
+  text; length;                        // length counts positions, not characters
+  isEmpty; unknown: boolean;
+}
+
+// Derived. Exported by core as functions, never stored on the state.
+marksAt(state): ReadonlySet<string>      // the marks on here; honours nextMarks at a cursor
+blocksIn(range): readonly Block[]        // blocks whose own text the range touches, in order
+atBlockStart(cursor): boolean
+atBlockEnd(cursor): boolean
 ```
 
-The selection is a tagged union (Julian, 2026-11-26, replacing the earlier `blockAtCursor` and
-`cursorAtStart` fields): a command narrows on `kind` before it can ask about a cursor. There is
-no public notion of "pending" or "armed" marks. `selection.marks` answers "which marks are on
-here": for a range, read from the document; for a cursor, the marks the stored anchors give the
-text at that position, with any toggles made since the cursor arrived applied on top.
+The selection is a tagged union: a command narrows on `kind` before it can ask about a cursor.
+
+**The rule for what is a property (Julian, 2026-11-26):** the state and the selection hold stored
+facts and cheap orderings; anything that reads the document is a function. So a cursor is a block
+and an offset; `start`/`end` stay as properties because they are trivial and nearly every range
+command reads them; and "which marks are on here", "which blocks does this range touch" and "is
+the cursor at the start of its block" are functions. This keeps the selection from growing a
+flag per question, and lets the kit or an app add such questions without touching core.
+
+- `marksAt(state)`: for a range, the marks covering all of the selected text; for a cursor, the
+  marks the stored anchors give the text at that position, replaced by `state.nextMarks` when it
+  is set. This is what a toolbar reads.
+- `blocksIn(range)`: every block whose own text the range touches, in document order. A container
+  with no text of its own is not included (reach it through `parent`); a block with both text
+  and children is included when the range touches its own text. The first and last may be partly
+  selected; `start` and `end` say where. An island inside the range is not a block and is not
+  listed.
+- `atBlockStart`/`atBlockEnd` compare the offset with 0 and with `block.length`. `length` counts
+  positions (an inline object or island takes one), which is why a named function exists: the
+  obvious `text.length` is wrong in a block holding one.
+- A `Block` is a view into one state: the same objects are reachable from the selection and
+  through `parent`/`children`, and none is kept across an edit. `block.id` is the stable identity.
 
 A range carries both views of its two ends: `start`/`end` in document order, which is what most
 commands want, and `anchor`/`focus`, which a command passes back when it returns a new selection
