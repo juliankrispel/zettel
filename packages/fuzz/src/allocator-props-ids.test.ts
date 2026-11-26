@@ -5,8 +5,8 @@
 // finds clocks. Lives in fuzz because it needs both engines and real island types.
 import { describe, expect, test } from "vitest";
 import {
-  doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
-  type Allocator, type Doc, type IslandRun, type PositionId, type Transaction,
+  doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, serialize, spliceAt, text, tx,
+  type Allocator, type Doc, type IslandRun, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
 import { createStore, createTxnLoop } from "@zettel/editor-core";
 import { commentThreadIsland, figureIsland, registerBuiltinIslandsForTest, tableIsland, type CommentProps } from "@zettel/test-islands";
@@ -14,7 +14,7 @@ import { commentThreadIsland, figureIsland, registerBuiltinIslandsForTest, table
 registerBuiltinIslandsForTest();
 
 const P = pid("s", 1);
-const base = (...more: IslandRun[]): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), ...more);
+const base = (...more: Run[]): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), ...more);
 const insertIsland = (isl: IslandRun): Transaction => ({
   meta: { origin: "peer", agent: "peer" },
   ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [isl] } }],
@@ -204,47 +204,110 @@ describe("a malformed island change does not break txn-loop integration", () => 
   });
 });
 
-// A counter is a SAFE integer. `observe` sets `next = counter + 1`, which sticks at 2^53 (2^53 + 1
-// is not representable), so one unsafe id used to make the loop mint the same id twice and make
-// every Store commit throw "transaction consumed no ids". Such an id never moves an allocator.
-describe("an id whose counter is not a safe integer never moves the allocator", () => {
-  const unsafe = 2 ** 53;
-  const poisoned: readonly (readonly [string, Readonly<Record<string, unknown>>])[] = [
-    ["a props id with counter 2^53", { by: { agent: "u", counter: unsafe } }],
-    ["a props id range whose last counter is 2^53", { r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } }],
-  ];
-  const mintTwice = (d: Doc, a: Allocator) => {
-    const [x] = a.alloc(1);
-    return { txn: tx({ origin: "user", agent: "u" }, spliceAt(d, 1, 0, [text(x!, "!")])), extra: x! };
+// An allocator EXHAUSTS rather than steps past the largest safe counter, S. It used to step past
+// it (2^53 + 1 is not representable, so `next++` stuck and the same id was minted forever), and
+// "ignore an id whose counter + 1 is unsafe" was no fix: an ignored id's neighbours are still
+// reachable, so the allocator then re-minted live or claimed ids silently. Now an observed id at
+// or past S for this agent (a range tail included), or a request that would cross S, exhausts
+// the allocator, and every later `alloc` throws: a missing id is refused, never substituted.
+describe("an exhausted allocator refuses; it never re-mints", () => {
+  const S = Number.MAX_SAFE_INTEGER;
+  const NO_IDS = "allocator: agent u has no ids left";
+  const unreg = "allocator-exhaustion-unregistered";
+  const rangeToS = (): IslandRun => island(pid("peer", 1), unreg, { r: { id: { agent: "u", counter: S - 4 }, length: 5 } }, {});
+  const textToS = (): Run => text(pid("u", S - 1), "ab"); // atoms S-1 and S
+  const mintN = (n: number) => (d: Doc, a: Allocator) => {
+    const ids = a.alloc(n);
+    return { txn: tx({ origin: "user", agent: "u" }, spliceAt(d, 1, 0, ids.map((id) => text(id, "!")))), extra: ids };
   };
-  for (const [name, props] of poisoned) {
-    test(`txn-loop, ${name} inserted by a peer: two local commits mint distinct safe ids`, () => {
+  const exhausting: readonly (readonly [string, () => Run])[] = [
+    ["peer text u:(S-1) \"ab\" (atoms S-1, S)", textToS],
+    ["a props range {u:(S-4), length 5} (last counter S)", rangeToS],
+    ["a props id with counter 2^53", () => island(pid("peer", 1), unreg, { by: { agent: "u", counter: 2 ** 53 } }, {})],
+    ["a props range whose tail overflows past S", () => island(pid("peer", 1), unreg, { r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } }, {})],
+  ];
+  for (const [name, make] of exhausting) {
+    test(`txn-loop, ${name} inserted by a peer: alloc refuses and hands out nothing`, () => {
       const loop = createTxnLoop(base(), { agent: "u" });
-      loop.applyExternal(insertIsland(island(pid("peer", 1), "allocator-unsafe-unregistered", props, {})), {});
-      const a = loop.alloc.alloc(1)[0]!;
-      loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(a, "!")])), "edit");
-      const b = loop.alloc.alloc(1)[0]!;
-      loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(b, "?")])), "edit");
-      expect(Number.isSafeInteger(a.counter) && Number.isSafeInteger(b.counter)).toBe(true);
-      expect(b.counter).not.toBe(a.counter);
+      loop.applyExternal({ meta: { origin: "peer", agent: "peer" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [make()] } }] }, {});
+      expect(() => loop.alloc.alloc(2)).toThrow(NO_IDS);
+      expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
     });
-    test(`Store, ${name} in the base: two commits do not throw and mint distinct ids`, () => {
-      const s = createStore(base(island(pid("peer", 1), "allocator-unsafe-unregistered", props, {})), { agent: "u" });
-      let x: PositionId | undefined, y: PositionId | undefined;
-      expect(() => { x = s.commit(1, mintTwice).extra; y = s.commit(2, mintTwice).extra; }).not.toThrow();
-      expect(Number.isSafeInteger(x!.counter)).toBe(true);
-      expect(y!.counter).not.toBe(x!.counter);
+    test(`Store, ${name} in the base: commit refuses, log and doc unchanged`, () => {
+      const s = createStore(base(make()), { agent: "u" });
+      const logBefore = s.logKeys().length;
+      const docBefore = serialize(s.getDoc());
+      expect(() => s.commit(1, mintN(1))).toThrow(NO_IDS);
+      expect(s.logKeys().length).toBe(logBefore);
+      expect(serialize(s.getDoc())).toBe(docBefore);
     });
   }
-  test("txn-loop, a peer's deleteIds naming counter 2^53: two local commits mint distinct safe ids", () => {
+  test("txn-loop, a peer's deleteIds naming u:2^53 exhausts u", () => {
     const loop = createTxnLoop(base(), { agent: "u" });
-    loop.applyExternal({ meta: { origin: "peer", agent: "peer" }, ops: [{ op: "splice", deleteIds: [{ agent: "u", counter: unsafe }], livenessId: pid("peer", 3) }] }, {});
-    const [a, b] = loop.alloc.alloc(2);
-    expect(Number.isSafeInteger(a!.counter)).toBe(true);
-    expect(b!.counter).not.toBe(a!.counter);
+    loop.applyExternal({ meta: { origin: "peer", agent: "peer" }, ops: [{ op: "splice", deleteIds: [{ agent: "u", counter: 2 ** 53 }], livenessId: pid("peer", 3) }] }, {});
+    expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
   });
-  test("propsIds reports no unsafe counter and no range whose last counter is unsafe", () => {
-    expect(propsIds({ a: { agent: "u", counter: unsafe }, b: { agent: "u", counter: 1e300 } })).toEqual([]);
-    expect(propsIds({ r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } })).toEqual([{ agent: "u", counter: 2 ** 52 }]);
+  test("txn-loop: after observing u:(S-2), alloc(4) would cross S, so it refuses whole", () => {
+    const loop = createTxnLoop(base(), { agent: "u" });
+    loop.alloc.observe(pid("u", S - 2));
+    expect(() => loop.alloc.alloc(4)).toThrow(NO_IDS);
+    expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS); // a failed request exhausts
+  });
+  test("txn-loop: after observing u:(S-2), alloc(2) is [S-1, S] and the next alloc refuses", () => {
+    const loop = createTxnLoop(base(), { agent: "u" });
+    loop.alloc.observe(pid("u", S - 2));
+    expect(loop.alloc.alloc(2).map((id) => id.counter)).toEqual([S - 1, S]);
+    expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
+  });
+  test("Store: with u:(S-2) in the base, a commit taking 4 ids refuses whole", () => {
+    const s = createStore(base(text(pid("u", S - 2), "x")), { agent: "u" });
+    expect(() => s.commit(1, mintN(4))).toThrow(NO_IDS);
+    expect(s.logKeys().length).toBe(0);
+    expect(() => s.commit(2, mintN(1))).toThrow(NO_IDS); // a failed request exhausts
+  });
+  test("Store: with u:(S-2) in the base, a commit takes [S-1, S] and the next refuses", () => {
+    const s = createStore(base(text(pid("u", S - 2), "x")), { agent: "u" });
+    expect(s.commit(1, mintN(2)).extra.map((id) => id.counter)).toEqual([S - 1, S]);
+    const logBefore = s.logKeys().length;
+    expect(() => s.commit(2, mintN(1))).toThrow(NO_IDS);
+    expect(s.logKeys().length).toBe(logBefore);
+  });
+  test("Store: undo and redo refuse once exhausted, before anything is logged", () => {
+    const s = createStore(base(text(pid("u", S - 3), "x")), { agent: "u" });
+    s.commit(1, mintN(1)); // takes S-2
+    s.commit(2, mintN(1)); // takes S-1
+    expect(s.undo(3)).not.toBeNull(); // takes S
+    const logBefore = s.logKeys().length;
+    const docBefore = serialize(s.getDoc());
+    expect(() => s.undo(4)).toThrow(NO_IDS);
+    expect(() => s.redo(5)).toThrow(NO_IDS);
+    expect(s.logKeys().length).toBe(logBefore);
+    expect(serialize(s.getDoc())).toBe(docBefore);
+  });
+  test("an id for a DIFFERENT agent at S does not exhaust this agent", () => {
+    const loop = createTxnLoop(base(), { agent: "u" });
+    loop.applyExternal({ meta: { origin: "peer", agent: "peer" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("v", S), "z")] } }] }, {});
+    expect(loop.alloc.alloc(1)[0]!.agent).toBe("u");
+    const s = createStore(base(island(pid("peer", 1), unreg, { by: { agent: "v", counter: S } }, {})), { agent: "u" });
+    expect(s.commit(1, mintN(1)).extra[0]!.agent).toBe("u");
+  });
+  test("txn-loop: the refusal surfaces from a commit and from undo without advancing doc or history", () => {
+    const loop = createTxnLoop(base(), { agent: "u" });
+    loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
+    loop.alloc.observe(pid("u", S));
+    const doc0 = loop.getDoc(), history0 = loop.getHistory();
+    expect(() => loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(loop.alloc.alloc(1)[0]!, "?")])), "edit")).toThrow(NO_IDS);
+    expect(() => loop.undoRedo("undo")).toThrow(NO_IDS);
+    expect(loop.getDoc()).toBe(doc0);
+    expect(loop.getHistory()).toBe(history0);
+  });
+  test("propsIds reports a counter at or past S, and a range tail reaching or passing S, as S", () => {
+    expect(propsIds({ a: { agent: "u", counter: S } })).toEqual([{ agent: "u", counter: S }]);
+    expect(propsIds({ a: { agent: "u", counter: 2 ** 53 }, b: { agent: "u", counter: 1e300 } })).toEqual([{ agent: "u", counter: S }, { agent: "u", counter: S }]);
+    const byCounter = (ids: PositionId[]) => [...ids].sort((x, y) => x.counter - y.counter); // order is unpromised
+    expect(byCounter(propsIds({ r: { id: { agent: "u", counter: S - 4 }, length: 5 } }))).toEqual([{ agent: "u", counter: S - 4 }, { agent: "u", counter: S }]);
+    expect(byCounter(propsIds({ r: { id: { agent: "u", counter: 2 ** 52 }, length: 2 ** 52 + 1 } }))).toEqual([{ agent: "u", counter: 2 ** 52 }, { agent: "u", counter: S }]);
+    // malformed counters are not ids
+    expect(propsIds({ a: { agent: "u", counter: -1 }, b: { agent: "u", counter: 1.5 }, c: { agent: "u", counter: NaN }, d: { agent: "u", counter: "7" } })).toEqual([]);
   });
 });

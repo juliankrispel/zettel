@@ -68,18 +68,50 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
 // gives same-agent chains produced entirely through this allocator's own `alloc`.
 export interface Allocator { readonly agent: AgentId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
 
-// Whether an observed counter may advance an allocator: only when one past it is still a safe
-// integer. Ids arrive from peers, and `next = counter + 1` sticks at 2^53 (2^53 + 1 is not
-// representable), so one unsafe id would make an allocator mint the same id forever. An unsafe
-// counter is not a counter this allocator could ever reach anyway, so ignoring it re-mints nothing.
-export const movesAllocator = (counter: number): boolean => Number.isSafeInteger(counter + 1) && counter >= 0;
+// THE COUNTER CEILING. A counter is a safe integer, so the largest one an allocator can hand out
+// is `MAX_COUNTER`; stepping past it is not representable (`next++` sticks at 2^53 and mints the
+// same id forever). An allocator therefore EXHAUSTS instead: it is exhausted once it has observed
+// an id of its own agent at or past `MAX_COUNTER` (a range tail included, an overflowing one too),
+// or once an `alloc(n)` could not hand out n counters all at or below it. Exhausted, every
+// `alloc` THROWS `noIdsLeft` and hands out nothing (never a partial batch); observation never
+// throws. A missing id is refused, never substituted: IGNORING a too-large id is no fix, because
+// its neighbours stay reachable and the allocator would silently re-mint live or claimed ids.
+//
+// The consequence, stated plainly: a transaction carrying an id with an agent's name and the
+// maximum counter exhausts that agent's ids on every replica that sees it, and the agent can no
+// longer write under that name. This is a documented limit (ids are not authenticated).
+export const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
+// `next` of an exhausted allocator: one past the ceiling (2^53, exactly representable).
+export const EXHAUSTED_COUNTER = MAX_COUNTER + 1;
+export const noIdsLeft = (agent: AgentId): Error => new Error(`allocator: agent ${agent} has no ids left`);
+
+// How an allocator reads a counter that arrived from a peer: a non-negative integer, with any
+// value at or past the ceiling (2^53, 1e300, Infinity) read AS the ceiling, so it exhausts.
+// Malformed counters (negative, fractional, NaN, not a number) are not ids: `undefined`.
+export const readCounter = (c: unknown): number | undefined => {
+  if (typeof c !== "number" || Number.isNaN(c) || c < 0) return undefined;
+  if (c >= MAX_COUNTER) return MAX_COUNTER;
+  return Number.isInteger(c) ? c : undefined;
+};
+
+// Whether `alloc(n)` from `next` must refuse: already exhausted, or the batch would cross the
+// ceiling. `n - 1` first, so the sum cannot round back under it.
+export const allocRefused = (next: number, n: number): boolean =>
+  next > MAX_COUNTER || next + (n - 1) > MAX_COUNTER;
 
 export const createAllocator = (agent: AgentId, start = 0): Allocator => {
   let next = start;
   return {
     agent,
-    alloc: (n) => Array.from({ length: n }, () => pid(agent, next++)),
-    observe: (id) => { if (id.agent === agent && id.counter >= next && movesAllocator(id.counter)) next = id.counter + 1; },
+    alloc: (n) => {
+      if (allocRefused(next, n)) { next = EXHAUSTED_COUNTER; throw noIdsLeft(agent); }
+      return Array.from({ length: n }, () => pid(agent, next++));
+    },
+    observe: (id) => {
+      if (id.agent !== agent) return;
+      const c = readCounter(id.counter);
+      if (c !== undefined && c >= next) next = c + 1;
+    },
   };
 };
 

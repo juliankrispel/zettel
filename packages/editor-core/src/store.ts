@@ -36,9 +36,13 @@ import {
   undo as historyUndo,
   redo as historyRedo,
   topUnitToUndo,
+  allocRefused,
+  EXHAUSTED_COUNTER,
   highClock,
-  movesAllocator,
+  MAX_COUNTER,
+  noIdsLeft,
   propsIds,
+  readCounter,
   recordHint,
   type AgentId,
   type Allocator,
@@ -203,12 +207,25 @@ export interface StoreOptions {
 interface Counting extends Allocator {
   used(): number;
 }
-const counting = (agent: AgentId, start: number): Counting => {
+// The SAME exhaustion rule as the model's `createAllocator` (ids.ts, "THE COUNTER CEILING"): an
+// `alloc` that would cross `MAX_COUNTER`, or any `alloc` once exhausted, throws `noIdsLeft` and hands
+// out nothing; an observed own-agent id at or past the ceiling exhausts. `onExhausted` carries the
+// exhausted state back to the Store, which builds a fresh counting allocator per commit.
+const counting = (agent: AgentId, start: number, onExhausted: () => void): Counting => {
   let next = start;
+  const exhaust = (): void => { next = EXHAUSTED_COUNTER; onExhausted(); };
   return {
     agent,
-    alloc: (n) => Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId)),
-    observe: (id) => { if (id.agent === agent && id.counter >= next && movesAllocator(id.counter)) next = id.counter + 1; },
+    alloc: (n) => {
+      if (allocRefused(next, n)) { exhaust(); throw noIdsLeft(agent); }
+      return Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId));
+    },
+    observe: (id) => {
+      if (id.agent !== agent) return;
+      const c = readCounter(id.counter);
+      if (c === undefined || c < next) return;
+      if (c >= MAX_COUNTER) exhaust(); else next = c + 1;
+    },
     used: () => next - start,
   };
 };
@@ -228,11 +245,13 @@ const counting = (agent: AgentId, start: number): Counting => {
 // `propsIds` over-reports (any `agent`+`counter` object), which a floor tolerates.
 const highestCounter = (doc: Doc, agent: AgentId): number => {
   let hi = -1;
-  // An id whose counter + 1 is not a safe integer never moves the floor (`movesAllocator`).
-  const bump = (c: number) => { if (c > hi && movesAllocator(c)) hi = c; };
+  // Counters are read as the allocator reads them (`readCounter`): one at or past the ceiling reads
+  // as `MAX_COUNTER`, so the floor becomes one past it and the Store starts EXHAUSTED -- every
+  // local write refuses. Malformed counters are not ids and are skipped.
+  const bump = (raw: number) => { const c = readCounter(raw); if (c !== undefined && c > hi) hi = c; };
   const walk = (d: Doc): void => {
     for (const r of d.store.runs()) {
-      if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
+      if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + (r.text.length - 1)); }
       else if (r.id.agent === agent) bump(r.id.counter);
       if (r.kind === "island") {
         for (const id of propsIds(r.props)) { if (id.agent === agent) bump(id.counter); }
@@ -507,6 +526,12 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // the maximum clock therefore stops local writes through the Store; a documented limit.
     if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the doc's clock ${high}`);
   };
+  // EXHAUSTED (ids.ts, "THE COUNTER CEILING"): once this agent's next counter is past
+  // `MAX_COUNTER`, every local commit, undo and redo is refused HERE, before anything is built,
+  // logged or mutated -- never as a later "consumed no ids". `exhausted` is how a per-commit
+  // counting allocator that refused reports it back.
+  const refuseExhausted = (): void => { if (nextCounter > MAX_COUNTER) throw noIdsLeft(agent); };
+  const exhausted = (): void => { nextCounter = EXHAUSTED_COUNTER; };
   const stamp = (txn: Transaction, seq: number): Transaction => {
     if (seq !== 0) return { ...txn, meta: { ...txn.meta, clock: seq } };
     if (txn.meta.clock === undefined) return txn;
@@ -517,8 +542,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const commit = <T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T } => {
     const before = getDoc();
     refuseStaleSeq(seq, before);
+    refuseExhausted();
     const from = nextCounter;
-    const alloc = counting(agent, from);
+    const alloc = counting(agent, from, exhausted);
     const built = build(before, alloc);
     const { extra } = built;
     // Stamped BEFORE history and the log, so the history entry, the logged txn and the replayed
@@ -547,8 +573,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const undoRedo = (kind: "undo" | "redo", seq: number): StoreCommit | { barrier: true } | null => {
     const before = getDoc();
     refuseStaleSeq(seq, before);
+    refuseExhausted();
     const from = nextCounter;
-    const alloc = counting(agent, from);
+    const alloc = counting(agent, from, exhausted);
     const res = kind === "undo" ? historyUndo(history, before, alloc, seq) : historyRedo(history, before, alloc, seq);
     // history.ts signals a no-op by returning the SAME `history` ref -- NOT by doc identity (this is
     // the contract txn-loop.ts's `result.history === before` guard also relies on). Checking
@@ -603,7 +630,11 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     for (const e of entries) {
       const at = insertSorted({ txn: canon(e.txn), order: e.order });
       if (at < lowest) lowest = at;
-      if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
+      if (e.order.agent === agent) {
+        // A range token at or past the ceiling exhausts this agent, like any observed id.
+        const c = readCounter(e.consumed);
+        if (c !== undefined) nextCounter = Math.max(nextCounter, c + 1);
+      }
     }
     // An in-order batch (every entry appended at or after the memo's end) keeps the hint chain and
     // adds one link per entry when the doc is next derived; an out-of-order arrival rewinds and

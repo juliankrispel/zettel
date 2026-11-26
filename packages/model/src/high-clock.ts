@@ -1,5 +1,5 @@
 import type { Doc } from "./doc.js";
-import { clockOf, validClock, type PositionId } from "./ids.js";
+import { clockOf, MAX_COUNTER, readCounter, validClock, type PositionId } from "./ids.js";
 import type { Op } from "./ops.js";
 import type { IslandRun, Run } from "./runs.js";
 
@@ -52,16 +52,21 @@ const propsHigh = (v: unknown): number => {
   return high;
 };
 
-// A counter is a non-negative SAFE integer: an unsafe one would pin an allocator that observes it.
-const isCounter = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-const isIdShaped = (v: unknown): v is PositionId =>
-  isPlainObject(v) && typeof v["agent"] === "string" && isCounter(v["counter"]);
+// An id as the allocator reads one: a string `agent` and a counter `readCounter` accepts (a value
+// at or past `MAX_COUNTER` reads AS it, so an allocator observing it exhausts).
+const idOf = (v: unknown): PositionId | undefined => {
+  if (!isPlainObject(v) || typeof v["agent"] !== "string") return undefined;
+  const counter = readCounter(v["counter"]);
+  return counter === undefined ? undefined : { agent: v["agent"], counter };
+};
 
 // Every position id found in island props, by the same structural walk: any plain object with a
-// string `agent` and a non-negative SAFE integer `counter` is read as an id, and any plain object
-// with an id-shaped `id` and a positive integer `length` whose last counter is still safe (a
-// run-shaped id range, as a comment
-// proposal's `removes`/`inserts` hold) also claims its last counter, `id.counter + length - 1`.
+// string `agent` and a non-negative integer `counter` is read as an id, and any plain object with
+// an id-shaped `id` and an integer `length > 1` (a run-shaped id range, as a comment proposal's
+// `removes`/`inserts` hold) also claims its last counter, `id.counter + (length - 1)`. A counter
+// or a range tail at or past `MAX_COUNTER` (an overflowing tail included) is REPORTED as
+// `MAX_COUNTER`, never dropped, so an allocator observing it exhausts rather than re-minting a
+// neighbour (ids.ts).
 // For the ID ALLOCATOR: the engines floor their next counter above these, so they never re-mint
 // an id an island carries. Never asks a facet, for the reasons `highClock` doesn't (registration
 // order; a facet that throws on malformed peer props). Over-reporting is safe: the allocator only
@@ -69,11 +74,15 @@ const isIdShaped = (v: unknown): v is PositionId =>
 export const propsIds = (props: unknown): PositionId[] => {
   const ids: PositionId[] = [];
   visitPropsObjects(props, (obj) => {
-    if (isIdShaped(obj)) ids.push({ agent: obj.agent, counter: obj.counter });
-    const id = obj["id"], length = obj["length"];
-    // `length - 1` first: `counter + length` can round past 2^53 and back to a safe-looking value.
-    const last = isIdShaped(id) && isCounter(length) && length > 1 ? id.counter + (length - 1) : -1;
-    if (isIdShaped(id) && isCounter(last)) ids.push({ agent: id.agent, counter: last });
+    const self = idOf(obj);
+    if (self !== undefined) ids.push(self);
+    const id = idOf(obj["id"]), length = readCounter(obj["length"]);
+    if (id !== undefined && length !== undefined && length > 1) {
+      // `length - 1` first: `counter + length` can round past 2^53 and back to a safe-looking
+      // value. A sum that is not a safe integer is past the ceiling: report it as the ceiling.
+      const last = id.counter + (length - 1);
+      ids.push({ agent: id.agent, counter: Number.isSafeInteger(last) ? last : MAX_COUNTER });
+    }
   });
   return ids;
 };
