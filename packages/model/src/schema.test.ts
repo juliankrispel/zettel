@@ -39,11 +39,40 @@ test("groups resolve in contains and in root", () => {
   expect(s.data.blocks["box"]!.contains).toEqual(["paragraph", "heading"]);
 });
 
-test("root defaults to every block", () => {
+test("root defaults to every block that declares no default container", () => {
   const s = createSchema({ ...base, use: [defineBlock("paragraph"), defineBlock("box", { text: false })] });
   expect(s.canContain(ROOT, "paragraph")).toBe(true);
   expect(s.canContain(ROOT, "box")).toBe(true);
   expect(s.data.root).toEqual(["paragraph", "box"]);
+});
+
+test("with no root given, a block that declares a default container is not allowed at root", () => {
+  const s = createSchema({ ...base, use: [
+    defineBlock("paragraph"),
+    defineBlock("item", { defaultContainer: "box" }),
+    defineBlock("box", { text: false, contains: ["item"] }),
+  ] });
+  expect(s.canContain(ROOT, "item")).toBe(false);
+  expect(s.canContain(ROOT, "box")).toBe(true);
+  expect(s.canContain(ROOT, "paragraph")).toBe(true);
+  expect(s.data.root).toEqual(["paragraph", "box"]);
+});
+
+test("an explicit root may still allow a block that declares a default container", () => {
+  const s = createSchema({ ...base, root: ["paragraph", "item"], use: [
+    defineBlock("paragraph"),
+    defineBlock("item", { defaultContainer: "box" }),
+    defineBlock("box", { text: false, contains: ["item"] }),
+  ] });
+  expect(s.canContain(ROOT, "item")).toBe(true);
+  expect(s.canContain(ROOT, "box")).toBe(false);
+});
+
+test("with no root given, a text block that declares a default container is refused", () => {
+  expect(() => createSchema({ ...base, use: [
+    defineBlock("paragraph", { defaultContainer: "box" }),
+    defineBlock("box", { text: false, contains: ["paragraph"] }),
+  ] })).toThrow('schema: root does not allow textBlock "paragraph"');
 });
 
 test("a name used as both a group and a block resolves to the block plus the group's members", () => {
@@ -225,6 +254,41 @@ test("a caller-frozen outer object with a mutable inner array still yields froze
   expect(Object.isFrozen(s.data.blocks["paragraph"]!.attrs["tone"])).toBe(true);
   expect(Object.isFrozen(s.data.inlineObjects["obj"]!.props["kind"])).toBe(true);
   expect(Object.isFrozen(s.block("paragraph")!.attrs["tone"])).toBe(true);
+});
+
+test("a definition holds copies: changing the caller's arrays afterwards changes nothing", () => {
+  const contains = ["paragraph"];
+  const tone = ["a", "b"];
+  const attrs: Record<string, string[]> = { tone };
+  const b = defineBlock("box", { contains, attrs });
+  contains.push("ghost");
+  tone.push("c");
+  attrs["extra"] = ["x"];
+  expect(b.contains).toEqual(["paragraph"]);
+  expect(b.attrs).toEqual({ tone: ["a", "b"] });
+  expect(Object.isFrozen(contains) || Object.isFrozen(tone) || Object.isFrozen(attrs)).toBe(false);
+
+  const props: Record<string, string[]> = { kind: ["x"] };
+  const o = defineInlineObject("obj", { props });
+  props["kind"]!.push("y");
+  expect(o.props).toEqual({ kind: ["x"] });
+});
+
+test("a definition is frozen, its contains, attrs and props included", () => {
+  const b = defineBlock("box", { contains: ["paragraph"], attrs: { tone: ["a", "b"] } });
+  const m = defineMark("bold", { expands: true });
+  const o = defineInlineObject("obj", { props: { kind: ["x"] } });
+  expect(Object.isFrozen(b) && Object.isFrozen(b.contains) && Object.isFrozen(b.attrs) && Object.isFrozen(b.attrs["tone"])).toBe(true);
+  expect(Object.isFrozen(m)).toBe(true);
+  expect(Object.isFrozen(o) && Object.isFrozen(o.props) && Object.isFrozen(o.props["kind"])).toBe(true);
+  expect(() => { (b.contains as string[]).push("ghost"); }).toThrow(TypeError);
+  expect(b.contains).toEqual(["paragraph"]);
+});
+
+test("one frozen definition supplied twice is still not a clash", () => {
+  const p = defineBlock("paragraph", { attrs: { tone: "string" } });
+  const s = createSchema({ ...base, use: [p, [p, [p]]] });
+  expect(s.attrNamesOf("paragraph")).toEqual(["tone"]);
 });
 
 test("root is not a valid default container", () => {

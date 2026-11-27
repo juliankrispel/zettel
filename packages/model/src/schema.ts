@@ -18,25 +18,40 @@ export interface InlineObjectDef { readonly kind: "inline-object"; readonly name
 export type Definition = BlockDef | MarkDef | InlineObjectDef;
 export type Definitions = Definition | readonly Definitions[];
 
-export const defineBlock = (name: string, spec: Partial<Omit<BlockDef, "kind" | "name">> = {}): BlockDef => ({
+const deepFreeze = <T>(v: T): T => {
+  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const k of Object.keys(v)) deepFreeze((v as Record<string, unknown>)[k]);
+  }
+  return v;
+};
+
+const copyType = (t: AttrType): AttrType => (typeof t === "string" ? t : [...t]);
+const copyTypes = (r: Readonly<Record<string, AttrType>>): Record<string, AttrType> =>
+  Object.fromEntries(Object.entries(r).map(([k, t]) => [k, copyType(t)]));
+
+// Each `define*` returns plain frozen data built from copies of the caller's arrays and records,
+// so neither a later change to what the caller passed nor a write to the result can change a
+// definition.
+export const defineBlock = (name: string, spec: Partial<Omit<BlockDef, "kind" | "name">> = {}): BlockDef => deepFreeze({
   kind: "block",
   name,
   ...(spec.group !== undefined ? { group: spec.group } : {}),
   text: spec.text ?? true,
-  contains: spec.contains ?? [],
-  attrs: spec.attrs ?? {},
+  contains: [...(spec.contains ?? [])],
+  attrs: copyTypes(spec.attrs ?? {}),
   ...(spec.defaultContainer !== undefined ? { defaultContainer: spec.defaultContainer } : {}),
 });
-export const defineMark = (name: string, spec: { expands: boolean; value?: MarkDef["value"] }): MarkDef => ({
+export const defineMark = (name: string, spec: { expands: boolean; value?: MarkDef["value"] }): MarkDef => deepFreeze({
   kind: "mark",
   name,
   expands: spec.expands,
   ...(spec.value !== undefined ? { value: spec.value } : {}),
 });
-export const defineInlineObject = (name: string, spec: { props?: InlineObjectDef["props"] } = {}): InlineObjectDef => ({
+export const defineInlineObject = (name: string, spec: { props?: InlineObjectDef["props"] } = {}): InlineObjectDef => deepFreeze({
   kind: "inline-object",
   name,
-  props: spec.props ?? {},
+  props: copyTypes(spec.props ?? {}),
 });
 
 // Names the model itself writes; a host vocabulary may not reuse them.
@@ -69,14 +84,6 @@ const EXPANDING: MarkTypeConfig = { startBias: "after" satisfies Bias, endBias: 
 
 const fail = (message: string): never => { throw new Error(`schema: ${message}`); };
 
-const deepFreeze = <T>(v: T): T => {
-  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
-    Object.freeze(v);
-    for (const k of Object.keys(v)) deepFreeze((v as Record<string, unknown>)[k]);
-  }
-  return v;
-};
-
 const flatten = (defs: Definitions, out: Definition[] = []): Definition[] => {
   if (Array.isArray(defs)) for (const d of defs as readonly Definitions[]) flatten(d, out);
   else out.push(defs as Definition);
@@ -89,9 +96,6 @@ const isDefinition = (d: unknown): d is Definition => {
   return typeof name === "string" && (kind === "block" || kind === "mark" || kind === "inline-object");
 };
 
-const copyType = (t: AttrType): AttrType => (typeof t === "string" ? t : [...t]);
-const copyTypes = (r: Readonly<Record<string, AttrType>>): Record<string, AttrType> =>
-  Object.fromEntries(Object.entries(r).map(([k, t]) => [k, copyType(t)]));
 const copyDefinition = (d: Definition): Definition =>
   d.kind === "block" ? { ...d, contains: [...d.contains], attrs: copyTypes(d.attrs) }
   : d.kind === "mark" ? { ...d }
@@ -107,6 +111,12 @@ const record = <V>(): Record<string, V> => Object.create(null) as Record<string,
 
 export const createSchema = (spec: {
   name: string; version: number; textBlock: string;
+  /**
+   * The blocks and groups allowed at the top level. Left out, it is every block that declares
+   * no `defaultContainer`: a block that names a default container belongs inside one, so a stray
+   * block of that type at the top level is wrapped in that container when read. Either way the
+   * top level must allow `textBlock`.
+   */
   root?: readonly string[];
   use: Definitions;
 }): Schema => {
@@ -152,13 +162,10 @@ export const createSchema = (spec: {
     resolved.set(b.name, { ...b, contains });
   }
   const root = spec.root === undefined
-    ? [...blocks.keys()]
+    ? [...blocks.values()].filter((b) => b.defaultContainer === undefined).map((b) => b.name)
     : resolve(spec.root, (x) => fail(`root allows "${x}", which no block or group provides`));
 
   if (!(blocks.get(spec.textBlock)?.text)) fail(`textBlock "${spec.textBlock}" is not a block that holds text`);
-  // The editor places a block of this type at root on its own: an empty doc's first block, a
-  // repaired doc's block, the block leading text before any marker, and a plain split.
-  if (!root.includes(spec.textBlock)) fail(`root does not allow textBlock "${spec.textBlock}"`);
 
   const attrOwners = new Map<string, { owner: string; type: AttrType }>();
   for (const b of resolved.values()) {
@@ -180,6 +187,11 @@ export const createSchema = (spec: {
       fail(`"${b.name}" has default container "${b.defaultContainer}", which cannot contain it`);
     }
   }
+  // The editor places a block of this type at root on its own: an empty doc's first block, a
+  // repaired doc's block, the block leading text before any marker, and a plain split. Checked
+  // after the default containers, so a default container that cannot hold its block is
+  // reported as that, not as the root it leaves out.
+  if (!root.includes(spec.textBlock)) fail(`root does not allow textBlock "${spec.textBlock}"`);
 
   const dataBlocks = record<BlockSpec>();
   for (const b of resolved.values()) {
