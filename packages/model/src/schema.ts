@@ -156,6 +156,9 @@ export const createSchema = (spec: {
     : resolve(spec.root, (x) => fail(`root allows "${x}", which no block or group provides`));
 
   if (!(blocks.get(spec.textBlock)?.text)) fail(`textBlock "${spec.textBlock}" is not a block that holds text`);
+  // The editor places a block of this type at root on its own: an empty doc's first block, a
+  // repaired doc's block, the block leading text before any marker, and a plain split.
+  if (!root.includes(spec.textBlock)) fail(`root does not allow textBlock "${spec.textBlock}"`);
 
   const attrOwners = new Map<string, { owner: string; type: AttrType }>();
   for (const b of resolved.values()) {

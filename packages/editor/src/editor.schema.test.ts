@@ -19,6 +19,14 @@ let editor: Editor | undefined;
 beforeEach(() => { el = document.createElement("div"); document.body.append(el); });
 afterEach(() => { editor?.destroy(); editor = undefined; el.remove(); });
 
+test("with no doc, the editor starts with one block of the schema's text block", () => {
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: defineBlock("line") });
+  editor = createEditor({ schema: lines }).mount(el);
+  const types: string[] = [];
+  for (const r of editor.doc.store.runs()) if (r.kind === "marker" && !r.deleted) types.push(r.markerType);
+  expect(types).toEqual(["line"]);
+});
+
 test("without a schema the paragraph renders inside the blockquote", () => {
   editor = createEditor({ doc: fixture() }).mount(el);
   expect(el.querySelector("blockquote p")?.textContent).toBe("para");

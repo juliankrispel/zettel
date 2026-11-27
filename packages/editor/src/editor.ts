@@ -1,4 +1,4 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, defaultSchema, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -151,7 +151,8 @@ export interface Editor {
 const genAgent = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `agent-${Math.random().toString(36).slice(2)}`;
 
-const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, "paragraph")]), markOps: [], unplaced: new Map() });
+// A doc holding one empty block of the schema's text block type, so there is somewhere to type.
+const emptyDocFor = (agent: string, schema: Schema): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, schema.textBlock)]), markOps: [], unplaced: new Map() });
 
 // One block's identity (its marker's serialized PositionId -- stable across
 // edits, since an edit never changes a live marker's own id), effective
@@ -363,7 +364,8 @@ export const createEditor = (opts?: {
   }
   const agent = opts?.agent ?? genAgent();
   const alloc = opts?.alloc ?? createAllocator(agent, 1);
-  const seed: Doc = opts?.doc ?? emptyDocFor(agent);
+  const { schema = defaultSchema } = opts ?? {};
+  const seed: Doc = opts?.doc ?? emptyDocFor(agent, schema);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
 

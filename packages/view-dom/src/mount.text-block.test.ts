@@ -34,6 +34,21 @@ test("a plain split makes a block of the schema's text block", () => {
   expect(liveMarkerTypes(apply(d, plan!.txn))).toEqual(["line", "line"]);
 });
 
+test("a plain multi-line paste makes its new blocks of the schema's text block", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "line"), text(pid("a", 1), "hello")), { schema: lines });
+  const p = root.querySelector("p")!;
+  const range = document.createRange();
+  range.setStart(p.firstChild!, 5);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
+  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? "\none" : "" } });
+  root.dispatchEvent(event);
+  expect(liveMarkerTypes(handle.getDoc())).toEqual(["line", "line"]);
+  expect(handle.escapes()).toBe(0);
+});
+
 test("a mount over a doc with no block repairs it with the schema's text block", () => {
   handle = mount(root, doc(), { schema: lines });
   expect(liveMarkerTypes(handle.getDoc())).toEqual(["line"]);

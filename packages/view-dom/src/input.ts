@@ -341,7 +341,7 @@ export const planEdit = (
           minted.push(id);
           content.push(intent.sibling
             ? marker(id, intent.sibling.type, {}, intent.sibling.parent)
-            : marker(id, "paragraph"));
+            : marker(id, schema.textBlock));
           inserted += 1;
         }
         // A blank line contributes its boundary marker and no text run -- an empty

@@ -153,6 +153,16 @@ test("throws when textBlock is not a block that holds text", () => {
   expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { text: false })] })).toThrow('schema: textBlock "paragraph" is not a block that holds text');
 });
 
+test("throws when root cannot hold the text block", () => {
+  expect(() => createSchema({ ...base, root: ["box"], use: [defineBlock("paragraph"), defineBlock("box", { contains: ["paragraph"] })] }))
+    .toThrow('schema: root does not allow textBlock "paragraph"');
+});
+
+test("a root that allows the text block through a group builds", () => {
+  const s = createSchema({ ...base, root: ["prose"], use: [defineBlock("paragraph", { group: "prose" }), defineBlock("heading", { group: "prose" })] });
+  expect(s.canContain(ROOT, "paragraph")).toBe(true);
+});
+
 test("throws when an attribute is also a mark", () => {
   expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { attrs: { bold: "string" } }), defineMark("bold", { expands: true })] }))
     .toThrow('schema: attribute "bold" of "paragraph" is also a mark');
