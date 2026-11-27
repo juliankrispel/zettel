@@ -534,7 +534,7 @@ test("blockquote with paragraph children round-trips a caret through container d
 
 test("combined-content (own text AND a nested child block): domPointToOffset degrades to the block's own content-start instead of throwing or mis-splitting domOffset", () => {
   // list-item (own text "own") with a nested list child (list-item "sub") --
-  // CONTAINMENT allows list-item -> [paragraph, list], so a list-item may carry
+  // the schema's nesting rule lets a list-item hold a paragraph or a list, so a list-item may carry
   // both its own inline content and a nested block.
   const d = doc(
     marker(pid("m", 0), "list"),

@@ -59,7 +59,7 @@ test("Shift+Tab outdent of a top-level item that owns a sub-list: item -> root p
   fireTab(true); // Shift+Tab -- outdent "one"
 
   // "one" becomes a root paragraph; its former child sub-list can't live under a
-  // paragraph (CONTAINMENT), so the correction layer promotes it to a TOP-LEVEL
+  // paragraph (the schema's nesting rule), so the correction layer promotes it to a TOP-LEVEL
   // list rendered AFTER the paragraph. "sub-b" de-nests from grandchild to a
   // top-level bullet -- no text lost, a valid coherent forest.
   expect(forestShape(handle.getDoc())).toBe(

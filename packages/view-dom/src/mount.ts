@@ -480,8 +480,11 @@ export const mount = (
     // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
     // therefore untouched by this option's existence.
     capabilities?: MountCapabilities;
-    // The nesting rules this surface reads and edits against: the projector, every island
-    // slot's reading, and each gesture's "may this block hold that one" check all consult it.
+    // The vocabulary this surface reads and edits against. Reading (the projector and every
+    // island slot's reading), the rendering of structure, split, repair, plain paste and mark
+    // edge rules follow this schema. Some key gestures still write the default vocabulary's type
+    // names whatever the schema says: the Enter and Backspace rules, rich paste and block
+    // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
   },

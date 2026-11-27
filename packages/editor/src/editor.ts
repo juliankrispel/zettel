@@ -346,8 +346,11 @@ export const createEditor = (opts?: {
   // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
   // neither this layer nor view-dom learns the question.
   capabilities?: MountCapabilities;
-  // Pass-through to core view-dom `mount`'s own `schema` option: the nesting rules the surface
-  // reads and edits against. Omitted -> `defaultSchema`, unchanged.
+  // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
+  // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
+  // edge rules follow it; some key gestures (the Enter and Backspace rules, rich paste, block
+  // insertion) still write the default vocabulary's type names until those commands move to
+  // the schema. Omitted -> `defaultSchema`, unchanged.
   schema?: Schema;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no

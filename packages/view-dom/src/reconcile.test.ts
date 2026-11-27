@@ -106,8 +106,8 @@ test("reconciling marked inline content: a text edit inside a bold run (same att
 });
 
 test("reconciling marked inline content: a block with BOTH its own inline text and a child block keeps the inline content before the child in document order", () => {
-  // list-item can contain a nested list (see CONTAINMENT in @zettel/projection's
-  // corrections.ts: "list-item": ["paragraph", "list"]) while also carrying its own inline
+  // list-item can contain a nested list (the default schema's nesting rule lets a list-item
+  // hold a paragraph or a list) while also carrying its own inline
   // text -- a block can legitimately have non-empty `inline` AND non-empty `children` at once.
   const d1base = doc(
     marker(pid("a", 0), "list"),
@@ -427,8 +427,8 @@ test("reconcile's OffsetMap orders nested block entries post-order, like render'
 });
 
 test("a container block's blockType change preserves descendant block element identity", () => {
-  // blockquote and list-item can both contain a paragraph child (see CONTAINMENT in
-  // @zettel/projection's corrections.ts), so retagging the container from one to the
+  // blockquote and list-item can both contain a paragraph child (the default schema's
+  // nesting rule), so retagging the container from one to the
   // other while the child is untouched is a reachable case, not a hypothetical one.
   const d1 = doc(
     marker(pid("base", 0), "blockquote"),
@@ -448,8 +448,8 @@ test("a container block's blockType change preserves descendant block element id
   const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(1);
-  // Retagging to `list-item` makes the block root-invalid (CONTAINMENT: root holds no
-  // list-items), so the reading encloses it in a shadow `<ul>`. The container under test
+  // Retagging to `list-item` makes the block root-invalid (the schema's nesting rule:
+  // root holds no list-items), so the reading encloses it in a shadow `<ul>`. The container under test
   // is now one level down; the identity claims below are unchanged by that enclosure,
   // which is exactly what this test is here to check.
   const shadowEl = root.children[0]!;

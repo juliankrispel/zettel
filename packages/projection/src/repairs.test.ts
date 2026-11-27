@@ -62,7 +62,7 @@ test("regression: a tombstoned marker produces no phantom repair", () => {
 
 test("corrections recurses into island slot docs", () => {
   // A table island whose one live cell (r0,c0) holds a blockquote parented under a
-  // list-item — invalid per CONTAINMENT (list-items allow prose/list/code children,
+  // list-item — invalid per the schema's nesting rule (list-items allow prose/list/code children,
   // but not blockquote).
   const cellDoc = doc(
     marker(pid("s", 0), "list-item"),

@@ -382,7 +382,7 @@ test("Backspace-merge of an item that OWNS a child PARAGRAPH reparents the parag
   // No gesture in this slice nests a paragraph under a list-item (Tab always
   // produces a sub-LIST), so this fixture is built DIRECTLY with field-parented
   // markers: a 2-item list ["one","two"], where item2 ("two") owns a child
-  // PARAGRAPH ("kid") -- CONTAINMENT list-item->[paragraph,list] allows this
+  // PARAGRAPH ("kid") -- the schema's nesting rule lets a list-item hold a paragraph, so it allows this
   // shape even though the UI can't produce it via gestures. Counters are
   // spaced 10 apart (not the literal 0..6 run) so each text run's IMPLICIT
   // per-character position ids (startId.counter + 0..len-1 -- text("one") at

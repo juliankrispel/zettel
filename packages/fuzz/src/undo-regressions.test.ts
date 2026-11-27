@@ -29,7 +29,7 @@ const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId
   return undefined;
 };
 // "Promoted to root" in the sense these tests mean it: at the TOP LEVEL of the reading.
-// A root-promoted `list-item` may not LIVE at root (CONTAINMENT), so the reading encloses
+// A root-promoted `list-item` may not LIVE at root (the schema's nesting rule), so the reading encloses
 // it in a shadow container — the block is still root-promoted, and a shadow is a repair,
 // not a parent, so this looks straight through one.
 const isRootChild = (t: ProjTree, id: PositionId): boolean =>

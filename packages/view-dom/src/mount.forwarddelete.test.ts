@@ -168,14 +168,14 @@ test("container-next is a CONTROLLED no-op (deferred): item owns a sub-list", ()
   expect(handle.bailed()).toBe(bailedBefore + 1);
 });
 
-test("blockquote-next is a CONTROLLED no-op (deferred): a container, not a leaf, per CONTAINMENT", () => {
+test("blockquote-next is a CONTROLLED no-op (deferred): a container, not a leaf, per the schema's nesting rule", () => {
   // No gesture in this slice builds a blockquote, so this fixture is built
   // DIRECTLY with field-parented markers: a top-level list [one] followed by a
   // top-level blockquote wrapping a paragraph [two]. Ids are spaced 10 apart so
   // each text run's implicit per-character position ids never collide with a
   // later marker's own id (see the "OWNS a child PARAGRAPH" fixture above for
   // why). Delete at END of "one" (next marker = the blockquote's OWN marker,
-  // a CONTAINER per CONTAINMENT: blockquote -> [paragraph, heading, list], it
+  // a CONTAINER per the schema's nesting rule: a blockquote holds paragraphs, headings and lists, it
   // holds blocks not text) must defer, not reparent "two" onto "one" and
   // silently demolish the blockquote wrapper.
   handle = mount(

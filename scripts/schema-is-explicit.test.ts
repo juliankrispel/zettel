@@ -20,10 +20,11 @@ import { fileURLToPath } from "node:url";
 //      Any other use reaches for the default vocabulary as a value.
 //   2. Every FREE call of a checked name has the identifier `schema` inside its parentheses,
 //      outside any string literal.
-//      A free call is the name not preceded by `.` or an identifier character; a definition
-//      (`function x(`, `const x(`) and a method signature (`x(...): Type` as an interface or
-//      object member) are skipped. An import alias of a checked name (`x as y`) is checked
-//      under the original name.
+//      A free call is the name not preceded by `.` or an identifier character (a spread,
+//      `...x(`, is free); a definition (`function x(`, `const x(`) and a method signature
+//      (`x(...): Type` as an interface or object member) are skipped. An import alias of a
+//      checked name (`x as y`) is checked under the original name. History's `undo` and `redo`
+//      are checked only under their import aliases (see ALIAS_ONLY).
 //
 // KNOWN BLIND SPOTS (a regex, not a parser):
 //   - Rule 2 only asks that the word `schema` occurs in the parentheses. A nested, unrelated
@@ -36,13 +37,27 @@ import { fileURLToPath } from "node:url";
 //     a member signature and is skipped.
 //   - String literals are not parsed: a `//` inside a non-URL string is read as a comment start,
 //     and a checked name's text inside a string is read as a call (a loud false positive).
-//   - The other helpers that default a schema parameter (`corrections`, `fromDoc`, `planEdit`,
-//     `invert`, `undo`/`redo`, `blockInsertionOps`, `inputRuleOps`, ...) are not checked here.
+//   - A function passed as a value (`facet.project(r, project)`) is not a call, so a callback
+//     that should have been the schema-bound one is not seen.
+//   - A bare `undo(`/`redo(` call of history's functions, with no alias, is not seen.
+//   - Helpers that default a schema but have no production call today are left out, because
+//     a checked name with no inspected call fails the count test: `fromDoc`. So are the
+//     helpers not listed in CHECKED (`invertWith`, `diffMarks`, `blockInsertionOps`,
+//     `inputRuleOps`, `readBlockProjection`, `diffReading`, `createStore`, ...).
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const CHECKED = ["project", "projector", "addMark", "removeMark", "createTxnLoop"] as const;
+const CHECKED = [
+  "project", "projector", "addMark", "removeMark", "createTxnLoop",
+  "planEdit", "corrections", "htmlContent", "adjacentCompatibleLists", "mergeListIntoOps",
+  "insertionSiteAt", "invert", "undo", "redo",
+] as const;
 type Checked = typeof CHECKED[number];
+
+// History's `undo` and `redo` share their bare names with the `undo()`/`redo()` methods of the
+// editor and mount handles (whose shorthand definitions read as calls), and production code
+// imports them under an alias. They are checked under their import aliases only.
+const ALIAS_ONLY: ReadonlySet<Checked> = new Set(["undo", "redo"]);
 
 // Calls that take no schema on purpose. Matched by file and by the call text's start.
 const ALLOWED: readonly { file: string; call: string; reason: string }[] = [
@@ -55,6 +70,16 @@ const ALLOWED: readonly { file: string; call: string; reason: string }[] = [
     file: "packages/model/src/marks.ts",
     call: 'addMark(doc, off, off + 1, "parent"',
     reason: "indent writes the model's own parent mark, whose edge rule is fixed under every schema",
+  },
+  {
+    file: "packages/model/src/history.ts",
+    call: "invert(t, base)",
+    reason: "commit reads only whether the inverse is a barrier, and every barrier return in invertWith comes before the schema is used (it reaches only diffMarks)",
+  },
+  {
+    file: "packages/model/src/transaction.ts",
+    call: "invert(${t.meta.origin})",
+    reason: "not a call: the text of the inverse's origin string, inside a template literal",
   },
 ];
 
@@ -112,7 +137,7 @@ interface Finding { readonly where: string; readonly text: string }
 
 const scan = () => {
   const files = sourceFiles();
-  const inspected: Record<Checked, number> = { project: 0, projector: 0, addMark: 0, removeMark: 0, createTxnLoop: 0 };
+  const inspected = Object.fromEntries(CHECKED.map((n) => [n, 0])) as Record<Checked, number>;
   const rule1: Finding[] = [];
   const rule2: Finding[] = [];
   const allowUsed = new Set<number>();
@@ -130,14 +155,15 @@ const scan = () => {
     }
 
     // Rule 2. Aliases first: `import { project as projectPure }` makes `projectPure(` a call of `project`.
-    const names = new Map<string, Checked>(CHECKED.map((n) => [n, n]));
+    const names = new Map<string, Checked>(CHECKED.filter((n) => !ALIAS_ONLY.has(n)).map((n) => [n, n]));
     for (const list of src.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}/g)) {
       for (const a of list[1]!.matchAll(/(?<![\w$])([\w$]+)\s+as\s+([\w$]+)/g)) {
         if ((CHECKED as readonly string[]).includes(a[1]!)) names.set(a[2]!, a[1] as Checked);
       }
     }
     for (const [spelled, name] of names) {
-      for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${spelled.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) {
+      // Free means not after `.` or an identifier character; a spread (`...name(`) is still free.
+      for (const m of src.matchAll(new RegExp(`(?:(?<=\\.\\.\\.)|(?<![\\w$.]))${spelled.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) {
         const before = src.slice(0, m.index);
         if (/\b(?:function|const)\s+$/.test(before)) continue; // a definition
         const open = m.index + m[0].length - 1;

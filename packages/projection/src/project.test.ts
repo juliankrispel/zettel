@@ -80,7 +80,7 @@ test("nests markers under their parent", () => {
 });
 
 // An orphaned block is still re-homed to root — but a `list-item` may not LIVE at root
-// (CONTAINMENT), so the reading encloses it in a shadow container rather than emitting a
+// (the schema's nesting rule), so the reading encloses it in a shadow container rather than emitting a
 // structurally invalid tree. See shadow-containment.test.ts for the full contract.
 test("orphaned parent re-homes the block to root, enclosed so root stays valid", () => {
   const d = doc(marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "x"));
