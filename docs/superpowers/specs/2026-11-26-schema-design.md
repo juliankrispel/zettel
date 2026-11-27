@@ -188,7 +188,9 @@ const schema = createSchema({
 - `createSchema` throws, naming both definitions, on a duplicate name, on `contains` naming a
   group or block nothing provides, and on a `textBlock` that is not a text-holding block.
 - **Root** is a built-in container. `createSchema` takes `root: [...]` (groups or names allowed
-  at the top level), defaulting to every group.
+  at the top level). When `root` is not given it is every block that declares no
+  `defaultContainer` (see the amendment below; this replaced "every group").
+  `createSchema` refuses a schema whose root does not allow its `textBlock`.
 - **Block attributes** are declared per block. They are stored as they are today, as
   non-expanding marks on the block marker. The schema is what makes them non-expanding (fixing
   `lang`) and what puts all of a block's declared attributes on `BlockNode.attrs`, replacing the
@@ -485,6 +487,34 @@ text above in three ways. Each is temporary and ends by phase 4.
    enforces it. The parameter becomes required when the default leaves core in phase 4.
 3. **Writing an undeclared mark is still allowed**, with the expanding rule. Tests write marks
    with arbitrary names. Refusal arrives with the structural operations in phase 3.
+
+Decisions made while building 1a (2026-11-27, Claude's calls unless marked; awaiting Julian's
+confirmation):
+
+4. **Root's default.** When `root` is not given, root is every block that declares no
+   `defaultContainer`. "Every group" left a schema with no groups an empty root, and "every
+   block" made `defaultContainer` do nothing, because a block allowed at root is never wrapped.
+5. **Root must allow the text block.** `createSchema` refuses a schema whose root cannot hold its
+   `textBlock`. An empty document, a repaired document, the block that leads text before any
+   marker, and a plain split all place a text block at root. A schema that keeps all text inside
+   containers cannot be built until the placement of that default block is designed.
+6. **`agent` is renamed `peer`** (Julian: "peer or user sound ok"; `peer` chosen because the
+   value must be unique per writing copy, not per person). Done as its own change after 1a.
+7. **Markdown is kit territory.** Export has no caller in the library and import is reached from
+   `view-dom`. In phase 4 `view-dom` drops the dependency, import becomes a kit paste handler and
+   export a kit function. How an outside block gets a markdown form is not designed.
+
+Known gaps 1a leaves, each owned by a later phase:
+
+- An unknown block renders as a `<p>` with its children inside it (views, phase 2).
+- Enter, Backspace, rich paste and block insertion still write the default vocabulary's type
+  names, and some gestures read `checked` from the document rather than the node (commands,
+  phase 3).
+- Some `createSchema` error messages are rough: a duplicate name does not say which two
+  definitions clash; `contains` given as a string is not refused (before outsiders, phase 2).
+- Provisional parts of the public shape with no consumer yet: `BlockDef.text` beyond the
+  text-block check, `MarkDef.value`, `Schema.isAttr`, `Schema.mark`, `data.inlineObjects`,
+  `Schema.block()` returning resolved `contains`, `markBias` exposing the model's `Bias`.
 
 ## Risks
 
