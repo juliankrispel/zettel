@@ -4,8 +4,8 @@
 //
 // NAMING, so nobody hunts for a block type that does not exist: `ordered-list-item` is a
 // RULE name, not a model block type. The model has one `list-item`, and what makes it
-// ordered is its CONTAINER (`ordered-list` vs `list`) — see CONTAINMENT in
-// packages/projection/src/corrections.ts. The rule reports which container the caller must
+// ordered is its CONTAINER (`ordered-list` vs `list`) — the schema's nesting rules say which
+// containers may hold a `list-item`. The rule reports which container the caller must
 // build; applying it (container marker + indent + turnInto, as one dispatch) is the
 // surface's job.
 export type InputRule =

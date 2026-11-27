@@ -118,11 +118,10 @@ export const inputRuleOps = (
     ops.push(turnInto(doc, markerId, "code", alloc.alloc(1)[0]!));
     if (rule.lang !== undefined) {
       // `lang` rides as a mark over the marker's own position, exactly as `blockType`
-      // and `parent` do — segment.ts reads all three through `attributesAt`. NOTE: no
-      // renderer reads it yet (BlockNode carries no attrs), so today this is written
-      // for the SERIALIZER, which reads the Doc rather than the projection. Recorded
-      // rather than dropped: a fence whose language the author typed and the record
-      // silently forgot is the kind of loss that is invisible until export.
+      // and `parent` do. The reading puts it on the code block's node as `attrs.lang`,
+      // where the serializer reads it; no renderer shows it yet. Recorded rather than
+      // dropped: a fence whose language the author typed and the record silently forgot
+      // is the kind of loss that is invisible until export.
       ops.push(addMark(doc, markerOffset, markerOffset + 1, "lang", alloc.alloc(1)[0]!, rule.lang, undefined, schema));
     }
     return { ops, select: caretAt(0) };

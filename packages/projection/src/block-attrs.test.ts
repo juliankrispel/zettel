@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, type Doc, type PositionId } from "@zettel/model";
+import { addMark, applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, turnInto, type Doc, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import { readBlockProjection } from "./block-reading.js";
@@ -151,6 +151,42 @@ test("one projector, across an edit: a changed attribute reaches the reused tree
   expect(findBlock(t2, O).attrs).toEqual({ start: 9 });
   // o2's text ends in the code marker's chunk, so o2 is rebuilt here; o1 sits wholly outside it.
   expect(findBlock(t2, o1)).toBe(findBlock(t1, o1));
+});
+
+test("one projector, across an edit: a type change changes which attributes are declared", () => {
+  // list > list-item I (checked) ; ordered-list O (start 4) > list-item ; paragraph P. A chunked
+  // store with long text keeps P in a chunk of its own, so its node can be reused.
+  const oi = pid("oi", 0);
+  let d0: Doc = {
+    store: sumTree([
+      marker(L, "list"),
+      marker(I, "list-item", {}, L), text(pid("i", 1), "i".repeat(300)),
+      marker(O, "ordered-list"),
+      marker(oi, "list-item", {}, O), text(pid("oi", 1), "o".repeat(300)),
+      marker(P, "paragraph"), text(pid("p", 1), "p".repeat(300)),
+    ]),
+    markOps: [], unplaced: new Map(),
+  };
+  d0 = setAttr(d0, I, "checked", true);
+  d0 = setAttr(d0, O, "start", 4);
+  const p = projector();
+  const steps: [string, (d: Doc) => Doc, PositionId, Record<string, unknown> | undefined][] = [
+    ["the checked item becomes a paragraph", (d) => applyOp(d, turnInto(d, I, "paragraph", pid("t", 0))), I, undefined],
+    ["the ordered list becomes a list", (d) => applyOp(d, turnInto(d, O, "list", pid("t", 1))), O, undefined],
+    ["the paragraph becomes a list-item again", (d) => applyOp(d, turnInto(d, I, "list-item", pid("t", 2))), I, { checked: true }],
+    ["the list becomes an ordered list again", (d) => applyOp(d, turnInto(d, O, "ordered-list", pid("t", 3))), O, { start: 4 }],
+  ];
+  let d = d0;
+  let prev = p.project(d0);
+  expect(JSON.stringify(prev)).toBe(JSON.stringify(project(d0)));
+  for (const [what, edit, id, attrs] of steps) {
+    d = edit(d);
+    const t = p.project(d);
+    expect(JSON.stringify(t), what).toBe(JSON.stringify(project(d)));
+    expect(findBlock(t, id).attrs, what).toEqual(attrs);
+    expect(findBlock(t, P), what).toBe(findBlock(prev, P)); // the untouched paragraph's node is reused
+    prev = t;
+  }
 });
 
 test("lang written on a code block's marker stays on that marker", () => {

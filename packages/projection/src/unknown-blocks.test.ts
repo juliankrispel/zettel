@@ -182,6 +182,30 @@ test("one projector, across an edit: a parent that becomes unknown takes its chi
   expect(shape(t2)).toEqual([["list", []], ["paragraph", []], ["paragraph", []]]);
 });
 
+test("one projector, across an edit: an unknown child of a known container that becomes a type the container cannot hold moves to root", () => {
+  // blockquote > [widget W, paragraph Q]. The widget is unknown, so it stays in the blockquote;
+  // turned into code, which a blockquote cannot hold, it reads at root.
+  const meta = { origin: "t", agent: "t" } as const;
+  const W = pid("w", 0), Q = pid("q", 0);
+  const d0: Doc = {
+    store: sumTree([
+      marker(A, "blockquote"),
+      marker(W, "widget", {}, A), text(pid("w", 1), "w".repeat(300)),
+      marker(Q, "paragraph", {}, A), text(pid("q", 1), "q".repeat(300)),
+    ]),
+    markOps: [], unplaced: new Map(),
+  };
+  const p = projector();
+  const t0 = p.project(d0);
+  expect(shape(t0)).toEqual([["blockquote", [["widget", []], ["paragraph", []]]]]);
+
+  const d1 = apply(d0, tx(meta, turnInto(d0, W, "code", pid("m", 0))));
+  const t1 = p.project(d1);
+  expect(JSON.stringify(t1)).toBe(JSON.stringify(project(d1)));
+  expect(shape(t1)).toEqual([["blockquote", [["paragraph", []]]], ["code", []]]);
+  expect("unknown" in findBlock(t1, W)).toBe(false);
+});
+
 test("one projector, across an edit: a block that becomes unknown, and one that becomes known", () => {
   // blockquote > [paragraph P, paragraph Q]. A chunked store with long text puts P and Q in
   // different chunks, so retyping P leaves Q's chunk clean and its node can be reused.

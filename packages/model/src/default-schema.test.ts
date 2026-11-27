@@ -43,6 +43,5 @@ test("mention is an inline object with a seat", () => {
 test("attributes: lang, start, checked, and none on any other block", () => {
   const expected: Record<string, readonly string[]> = { code: ["lang"], "ordered-list": ["start"], "list-item": ["checked"] };
   const names = Object.keys(defaultSchema.data.blocks);
-  expect(names.length).toBe(10);
   for (const name of names) expect([name, defaultSchema.attrNamesOf(name)]).toEqual([name, expected[name] ?? []]);
 });

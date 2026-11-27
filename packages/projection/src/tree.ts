@@ -28,8 +28,8 @@ export interface BlockNode {
    */
   readonly unknown?: true;
 }
-// A container the READING synthesizes so the projected tree satisfies CONTAINMENT even
-// when the record does not (e.g. a `list-item` whose `list` parent was tombstoned would
+// A container the READING synthesizes so the projected tree satisfies the schema's nesting
+// rules even when the record does not (e.g. a `list-item` whose `list` parent was tombstoned would
 // otherwise sit at root, where no list-item may live). It corresponds to NO run in the
 // record, so it deliberately has NO id-shaped field: there is no identity to mis-address,
 // which makes wrong-referent use (offsetOf/addMark/handle against a dead marker)

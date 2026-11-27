@@ -91,7 +91,8 @@ test("the declared root vocabulary carries both new types", () => {
   expect(defaultSchema.data.root).toContain("code");
   expect(defaultSchema.data.root).toContain("heading-3");
   expect(defaultSchema.data.blocks["ordered-list"]!.contains).toEqual(["list-item"]);
-  expect(defaultSchema.data.blocks["code"]!.contains).toEqual([]); // a leaf contains no blocks
+  // a leaf contains no blocks
+  for (const type of Object.keys(defaultSchema.data.blocks)) expect([type, defaultSchema.canContain("code", type)]).toEqual([type, false]);
 });
 
 test("a marginalia block is an unknown type: it is not a valid child of root by name", () => {

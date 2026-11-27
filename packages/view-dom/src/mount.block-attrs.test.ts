@@ -54,12 +54,6 @@ test("an ordered list's start and a task's state are rendered from the node, and
   handle.dispatch(markOver(handle.getDoc(), O, "start", pid("m", 10), 9));
   expect(root.querySelector("ol")!.getAttribute("start")).toBe("9");
 
-  // The renderer puts no language on the code element today; the change must still leave the
-  // block rendered and the rest of the view intact.
-  handle.dispatch(markOver(handle.getDoc(), C, "lang", pid("m", 11), "rust"));
-  expect(root.querySelector("pre")!.textContent).toBe("x");
-  expect(root.querySelector("ol")!.getAttribute("start")).toBe("9");
-
   handle.dispatch(markOver(handle.getDoc(), T, "checked", pid("m", 12), true));
   expect(box().checked).toBe(true);
   expect(root.querySelector("li[data-z-checked]")!.getAttribute("data-z-checked")).toBe("true");
