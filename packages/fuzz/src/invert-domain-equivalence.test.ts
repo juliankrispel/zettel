@@ -48,7 +48,7 @@ const dump = (d: Doc): string => {
 };
 
 // Kept in sync with path-invert-differential.test.ts's widened corpus: mark descriptors
-// carry a TYPE (two distinct boolean marks, both DEFAULT_MARK_CONFIG), an ACTION (add vs.
+// carry a TYPE (two distinct boolean marks, both expanding), an ACTION (add vs.
 // remove as a FORWARD op), and a WIDTH (>1, clamped to the cell's live length).
 interface OpDesc {
   readonly cell: 0 | 1;

@@ -82,7 +82,7 @@ export const inputRuleOps = (
     ops.push(spliceAt(doc, close, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
     ops.push(spliceAt(doc, open, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
     ops.push(spliceAt(doc, close + 1, 0, [text(alloc.alloc(1)[0]!, " ")]));
-    ops.push(addMark(doc, open + 1, close, "code", alloc.alloc(1)[0]!, true));
+    ops.push(addMark(doc, open + 1, close, "code", alloc.alloc(1)[0]!, true, undefined, schema));
     const caret = caretOffset - 2 + 1; // two backticks removed, one plain space inserted
     return { ops, select: { lo: caret, hi: caret } };
   }
@@ -123,7 +123,7 @@ export const inputRuleOps = (
       // for the SERIALIZER, which reads the Doc rather than the projection. Recorded
       // rather than dropped: a fence whose language the author typed and the record
       // silently forgot is the kind of loss that is invisible until export.
-      ops.push(addMark(doc, markerOffset, markerOffset + 1, "lang", alloc.alloc(1)[0]!, rule.lang));
+      ops.push(addMark(doc, markerOffset, markerOffset + 1, "lang", alloc.alloc(1)[0]!, rule.lang, undefined, schema));
     }
     return { ops, select: caretAt(0) };
   }
@@ -135,7 +135,7 @@ export const inputRuleOps = (
 
   const checked = rule.blockType === "task-list-item" ? rule.checked ?? false : undefined;
   if (upgradesExistingItem) {
-    if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
+    if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked, undefined, schema));
     return { ops, select: caretAt(0) };
   }
   const family = familyFor(rule.blockType);
@@ -167,7 +167,7 @@ export const inputRuleOps = (
       },
     });
   }
-  if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
+  if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked, undefined, schema));
   for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc, schema));
   return { ops, select: caretAt(neighbors.previous === null ? 1 : 0) };
 };

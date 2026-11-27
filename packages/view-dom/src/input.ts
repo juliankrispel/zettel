@@ -1,4 +1,4 @@
-import { apply, doc as makeDoc, island, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
+import { apply, doc as makeDoc, island, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
 import { htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
@@ -232,6 +232,7 @@ export const planEdit = (
   group: string | undefined,
   spans: readonly Span[] | undefined,
   clock: number,
+  schema: Schema = defaultSchema,
 ): { txn: Transaction; caretAfter: number; selAfter?: { lo: number; hi: number } } | null => {
   const meta = group ? { origin: "user", agent: alloc.agent, undoGroup: group } : { origin: "user", agent: alloc.agent };
   const count = positionCount(doc);
@@ -298,13 +299,13 @@ export const planEdit = (
           ? { list: intent.sibling.parent, ...(replacement || intent.into === undefined ? {} : { join: intent.into }), ...(intent.sibling.checked === undefined ? {} : { checked: intent.sibling.checked }) }
           : undefined;
         const built = intent.html
-          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing)
+          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing, schema)
           : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent, landing);
         // Clipboard HTML that builds no content at all (markup with nothing this editor can place)
         // is not a paste of nothing: the plain text beside it still holds the words. Fall through
         // to the plain path below rather than commit an empty transaction, which the client
         // refuses ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
-        if (built === null || built.content.length === 0) return planEdit(doc, alloc, { kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) }, group, spans, clock);
+        if (built === null || built.content.length === 0) return planEdit(doc, alloc, { kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) }, group, spans, clock, schema);
         // Keep the destination's remaining text in its own block, with its original type.
         if (intent.tail) built.content.push(marker(alloc.alloc(1)[0]!, intent.tail.type, {}, intent.tail.parent));
         const ops = replacement
@@ -314,7 +315,7 @@ export const planEdit = (
             : [spliceAt(doc, lo, del, built.content, undefined, undefined, lid)];
         if (prefix) ops.unshift(prefix);
         const postPaste = apply(doc, tx({ ...meta, clock }, ...ops));
-        const markOps = built.marks.map((mark) => addMark(postPaste, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value));
+        const markOps = built.marks.map((mark) => addMark(postPaste, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
         return { txn: tx(meta, ...ops, ...markOps), caretAfter: insertedAt + built.inserted };
       }
       // ONE splice for the whole paste, however many blocks it spans: the content
@@ -432,8 +433,8 @@ export const planEdit = (
       if (del === 0) return null; // collapsed selection -> no-op, caller bails
       const id = alloc.alloc(1)[0]!;
       const change = intent.action === "add"
-        ? addMark(doc, lo, hi, intent.markType, id, intent.value)
-        : removeMark(doc, lo, hi, intent.markType, id);
+        ? addMark(doc, lo, hi, intent.markType, id, intent.value, undefined, schema)
+        : removeMark(doc, lo, hi, intent.markType, id, undefined, schema);
       // A mark op restores the RANGE it was applied to, not a collapsed
       // caret -- caretAfter is unused by the mark call site but kept
       // populated (as hi, the range's end) so the field stays meaningful if

@@ -230,7 +230,7 @@ const flattenCorrected = (t: ProjTree): CorrectedEntry[] => {
 // build a blockType/parent op spanning EXACTLY the touched marker's own single
 // position, and both types are configured non-expanding ({startBias:"before",
 // endBias:"after"}) — so addMark's start AND end anchors both collapse to that
-// marker's own id (see marks.ts's configFor + anchor.ts's anchorAt). A pure-splice
+// marker's own id (see schema.ts's markBias + anchor.ts's anchorAt). A pure-splice
 // edit carries no mark ops, so there is nothing to localize against — skip.
 export const correctionLocality = (base: Doc, t: Transaction): void => {
   const touched = new Set<string>();

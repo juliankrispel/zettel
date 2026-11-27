@@ -184,11 +184,12 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 // ---------------------------------------------------------------------------
 // Gate 2 -- expansion at a boundary (mark config bias)
 //
-// EMPIRICAL FINDING (see the report): DEFAULT_MARK_CONFIG in marks.ts is
+// EMPIRICAL FINDING (see the report): the expanding edge rule (what the default
+// schema gives bold) is
 // `{ startBias: "after", endBias: "before" }`, which -- per anchorAt/resolveAnchor's
 // actual formulas -- expands at BOTH the start and the end boundary of a bold
-// run, not just the end. This matches marks.ts's own comment ("Default is
-// expanding (bold-like): start binds 'after', end binds 'before'") and the
+// run, not just the end. This matches marks.ts's own comment ("Expanding
+// (bold-like): start binds 'after', end binds 'before'") and the
 // earlier slice2-marks design doc ("bold (expands both edges)"), but
 // contradicts the m3.2a design doc / this task's brief, which both assert the
 // START boundary should NOT be bold. A `link`-config contrast (non-expanding:

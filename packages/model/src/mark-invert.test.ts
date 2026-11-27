@@ -68,7 +68,7 @@ test("remove of a mark: undo restores it", () => {
 });
 
 test("link (non-expanding config) undo restores exact boundaries", () => {
-  // `link` uses configFor's non-expanding bias (startBias:"before", endBias:"after"), unlike the
+  // `link` uses the default schema's non-expanding bias (startBias:"before", endBias:"after"), unlike the
   // default expanding bias used by bold. The base-diff invert (diffMarks, mark-invert.ts) must
   // inherit the TYPE's bias config via addMark/removeMark(..., type, ...) rather than a
   // hardcoded default.

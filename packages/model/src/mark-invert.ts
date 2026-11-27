@@ -7,6 +7,8 @@ import { attributesAt, addMark, removeMark } from "./marks.js";
 import { resolveAnchor } from "./anchor.js";
 import type { Op, MarkChange } from "./ops.js";
 import { docAtPath, type Path } from "./islands.js";
+import type { Schema } from "./schema.js";
+import { defaultSchema } from "./default-schema.js";
 
 const sameMarkValue = (a: unknown, b: unknown): boolean => a === b || (a === undefined && b === undefined);
 const pathKey = (p: Path | undefined): string => (p ? JSON.stringify(p) : "");
@@ -49,7 +51,7 @@ const diffDomainFor = (
 // offsets of [segStart,segEnd) where beforeSlot and DSlot disagree. Anchored in DSlot (final config).
 const emitSegment = (
   beforeSlot: Doc, DSlot: Doc, type: string, segStart: number, segEnd: number,
-  alloc: Allocator, path: Path | undefined, out: Op[],
+  alloc: Allocator, path: Path | undefined, out: Op[], schema: Schema,
 ): void => {
   let runStart = -1;
   let runVal: unknown = undefined;
@@ -57,8 +59,8 @@ const emitSegment = (
     if (runStart < 0) return;
     const id = alloc.alloc(1)[0]!;
     const m = runVal === undefined
-      ? removeMark(DSlot, runStart, end, type, id)
-      : addMark(DSlot, runStart, end, type, id, runVal);
+      ? removeMark(DSlot, runStart, end, type, id, undefined, schema)
+      : addMark(DSlot, runStart, end, type, id, runVal, undefined, schema);
     out.push(path ? { ...m, path } : m);
     runStart = -1;
   };
@@ -75,6 +77,7 @@ const emitSegment = (
 // Whole-transaction base-diff: for each touched (path,type), restore `before`'s marks over `D`.
 export const diffMarks = (
   before: Doc, D: Doc, ops: readonly Op[], alloc: Allocator, mode: "full" | "restricted" = "full",
+  schema: Schema = defaultSchema,
 ): Op[] => {
   const groups = new Map<string, { path: Path | undefined; marks: MarkChange[]; deleteIds: string[][] }>();
   for (const op of ops) {
@@ -99,7 +102,7 @@ export const diffMarks = (
     const types = new Set(marks.map((m) => m.markOp.type));
     for (const type of types)
       for (const [s, e] of diffDomainFor(DSlot, type, marks, revived, mode))
-        emitSegment(beforeSlot, DSlot, type, s, e, alloc, path, out);
+        emitSegment(beforeSlot, DSlot, type, s, e, alloc, path, out, schema);
   }
   return out;
 };

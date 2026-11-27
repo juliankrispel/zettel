@@ -93,8 +93,8 @@ const dump = (d: Doc): string => {
 // (the load-bearing property is the round-trip below; this is just how the transaction
 // gets built). `at` is a raw offset resolved against the cell's CURRENT live length at
 // fold time, so it lands in-range about as often as it's clamped/skipped.
-// Mark descriptors carry a TYPE (two distinct boolean marks — both fall through to
-// marks.ts's DEFAULT_MARK_CONFIG, unlike link/blockType/parent which have non-expanding
+// Mark descriptors carry a TYPE (two distinct boolean marks — both get the default
+// schema's expanding edge rule, unlike link/blockType/parent which have non-expanding
 // bias and non-boolean values), an ACTION (add vs. remove — removeMark as a FORWARD op,
 // not just invert()'s internal neutralizer), and a WIDTH (>1, clamped to the cell's live
 // length at fold time) so per-path mark bursts cover more than a single offset.

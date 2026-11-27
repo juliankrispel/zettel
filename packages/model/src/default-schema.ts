@@ -28,7 +28,11 @@ export const defaultDefinitions: readonly Definition[] = [
   defineMark("strikethrough", { expands: true }),
   defineMark("link", { expands: false, value: "string" }),
   defineMark("code", { expands: false }),
+  // A reference to one block, not a style. Expanding, a mark over an empty block's marker ends
+  // at the doc's end and swallows whatever is appended next; non-expanding keeps both ends on
+  // the marker itself.
   defineMark("in-reply-to", { expands: false }),
+  // A proposal's span: typing at either edge must not grow what the proposal covers.
   defineMark("suggest-insert", { expands: false }),
   defineMark("suggest-delete", { expands: false }),
 

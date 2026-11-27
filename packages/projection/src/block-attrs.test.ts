@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { addMark, applyOp, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, type Doc, type PositionId } from "@zettel/model";
+import { addMark, applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, type Doc, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import { readBlockProjection } from "./block-reading.js";
@@ -151,4 +151,15 @@ test("one projector, across an edit: a changed attribute reaches the reused tree
   expect(findBlock(t2, O).attrs).toEqual({ start: 9 });
   // o2's text ends in the code marker's chunk, so o2 is rebuilt here; o1 sits wholly outside it.
   expect(findBlock(t2, o1)).toBe(findBlock(t1, o1));
+});
+
+test("lang written on a code block's marker stays on that marker", () => {
+  // lang is a block attribute, so typing at the start of the block does not pull the typed text
+  // under the mark: the block keeps its attribute and the text carries none.
+  const base = doc(marker(C, "code"), text(pid("c", 1), "x"));
+  const d = setAttr(base, C, "lang", "ts");
+  const firstTextOffset = 1;
+  const after = applyOp(d, spliceAt(d, firstTextOffset, 0, [text(pid("typed", 0), "Y")]));
+  expect(findBlock(project(after), C).attrs).toEqual({ lang: "ts" });
+  expect(attributesAt(after, firstTextOffset)["lang"]).toBeUndefined();
 });

@@ -39,7 +39,8 @@ test("code is non-expanding at its right edge, so typing after inline code exits
   expect(attributesAt(d, 3)).toEqual({});
 });
 
-import { turnInto, indent, blockTypeAt, parentAt, configFor } from "./marks.js";
+import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";
+import { defaultSchema } from "./default-schema.js";
 import { marker } from "./fixtures.js";
 import { offsetOf } from "./doc.js";
 
@@ -114,9 +115,9 @@ test("suggest-insert and suggest-delete are registered non-expanding (spec §3.1
   // A proposal names a span; a human typing at its edge must not grow it. Same reason
   // `in-reply-to` is pinned: the expanding default would let a mark over an empty span swallow
   // whatever is typed next.
-  expect(configFor("suggest-insert")).toEqual({ startBias: "before", endBias: "after" });
-  expect(configFor("suggest-delete")).toEqual({ startBias: "before", endBias: "after" });
-  expect(configFor("some-unknown-mark")).toEqual({ startBias: "after", endBias: "before" }); // control
+  expect(defaultSchema.markBias("suggest-insert")).toEqual({ startBias: "before", endBias: "after" });
+  expect(defaultSchema.markBias("suggest-delete")).toEqual({ startBias: "before", endBias: "after" });
+  expect(defaultSchema.markBias("some-unknown-mark")).toEqual({ startBias: "after", endBias: "before" }); // control
 });
 
 test("a doc that has actually changed is resolved afresh, not answered from the old one", () => {

@@ -2,6 +2,8 @@ import type { AgentId, Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { apply, invert, compose, type Transaction } from "./transaction.js";
 import { rebase } from "./rebase.js";
+import type { Schema } from "./schema.js";
+import { defaultSchema } from "./default-schema.js";
 
 export type EntryKind = "edit" | "undo" | "redo";
 export interface HistoryEntry {
@@ -109,7 +111,9 @@ const stamped = (t: Transaction, clock: number): Transaction => {
   return { ...t, meta: clock === 0 ? rest : { ...rest, clock } };
 };
 
-export const undo = (h: History, doc: Doc, alloc: Allocator, clock: number): { doc: Doc; history: History } => {
+export const undo = (
+  h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema = defaultSchema,
+): { doc: Doc; history: History } => {
   if (alloc.agent !== h.agent) throw new Error("undo: allocator agent must match history agent");
   // Walk the log-derived frontier: the most-recent LIVE edit unit (NOT the tail), so a second
   // consecutive undo reaches the edit BELOW the just-undone one instead of toggling it back.
@@ -119,7 +123,7 @@ export const undo = (h: History, doc: Doc, alloc: Allocator, clock: number): { d
 
   // Group undo: U = compose(inv(tN, baseN), …, inv(t1, base1)) — reverse order, each vs its OWN base.
   const invs = [...unit].reverse().map((e) => {
-    const r = invert(e.tx, e.base, alloc); // r.barrier already excluded above
+    const r = invert(e.tx, e.base, alloc, schema); // r.barrier already excluded above
     return (r as { barrier: false; tx: Transaction }).tx;
   });
   let U = invs.reduce((acc, x) => (acc ? compose(acc, x) : x));
@@ -139,14 +143,16 @@ export const undo = (h: History, doc: Doc, alloc: Allocator, clock: number): { d
   };
 };
 
-export const redo = (h: History, doc: Doc, alloc: Allocator, clock: number): { doc: Doc; history: History } => {
+export const redo = (
+  h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema = defaultSchema,
+): { doc: Doc; history: History } => {
   if (alloc.agent !== h.agent) throw new Error("redo: allocator agent must match history agent");
   // Log-derived redo frontier: the most-recently-undone-not-redone unit + its undo entry.
   const top = topUnitToRedo(h.log);
   if (!top) return { doc, history: h }; // nothing undone, or a fresh edit cleared redo
   const { unit, undoEntry } = top;
   if (undoEntry.targetUnit === undefined) return { doc, history: h }; // defensive; topUnitToRedo guarantees it
-  const r = invert(undoEntry.tx, undoEntry.base, alloc); // invert the undo one level up = re-apply the edit
+  const r = invert(undoEntry.tx, undoEntry.base, alloc, schema); // invert the undo one level up = re-apply the edit
   if (r.barrier) return { doc, history: h }; // undo entries are always invertible; defensive
   let R = r.tx;
   // RECONCILE the re-applied edit over the currently-LIVE edits strictly after the unit — the

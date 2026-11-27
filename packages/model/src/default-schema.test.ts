@@ -1,14 +1,22 @@
 import { expect, test } from "vitest";
 import { defaultDefinitions, defaultSchema } from "./default-schema.js";
-import { configFor, markConfig } from "./marks.js";
 
-test("mark edge rules match markConfig, except lang", () => {
-  const names = [...Object.keys(markConfig), "bold", "italic", "underline", "strikethrough", "island-retire", "class", "never-declared"];
-  for (const n of names) expect([n, defaultSchema.markBias(n)]).toEqual([n, configFor(n)]);
+// The edge rule each name had in the fixed table the default schema replaced: these nine were
+// non-expanding, and every other name got the expanding default.
+const FIXED = { startBias: "before", endBias: "after" } as const;
+const EXPANDING = { startBias: "after", endBias: "before" } as const;
+const previousRules: Record<string, typeof FIXED | typeof EXPANDING> = {
+  link: FIXED, code: FIXED, blockType: FIXED, parent: FIXED, checked: FIXED, start: FIXED,
+  "in-reply-to": FIXED, "suggest-insert": FIXED, "suggest-delete": FIXED,
+  bold: EXPANDING, italic: EXPANDING, underline: EXPANDING, strikethrough: EXPANDING,
+  "island-retire": EXPANDING, class: EXPANDING, "never-declared": EXPANDING,
+};
+
+test("mark edge rules match the previous fixed table, except lang", () => {
+  for (const [n, rule] of Object.entries(previousRules)) expect([n, defaultSchema.markBias(n)]).toEqual([n, rule]);
 });
 
 test("lang is an attribute, so it no longer expands", () => {
-  expect(configFor("lang")).toEqual({ startBias: "after", endBias: "before" });
   expect(defaultSchema.markBias("lang")).toEqual({ startBias: "before", endBias: "after" });
 });
 

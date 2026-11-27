@@ -5,6 +5,8 @@ import type { Run } from "./runs.js";
 import { carryHighClock } from "./high-clock.js";
 import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
+import type { Schema } from "./schema.js";
+import { defaultSchema } from "./default-schema.js";
 import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
 import { retireIsland } from "./marks.js";
@@ -118,7 +120,10 @@ const invertSplice = (s: Splice, alloc: Allocator): Splice => {
 // (what production `invert` uses) diffs only the union of this transaction's mark-op spans
 // plus revived segments — see mark-invert.ts's diffDomainFor. Exposed as a seam so
 // invert-domain-equivalence.test.ts can build both inverses from identical inputs.
-export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undefined, mode: "full" | "restricted"): Inverted => {
+export const invertWith = (
+  t: Transaction, before: Doc, alloc: Allocator | undefined, mode: "full" | "restricted",
+  schema: Schema = defaultSchema,
+): Inverted => {
   if (!t.ops.every(opInvertible)) return { barrier: true };
   // `states[i]` = the doc immediately BEFORE `t.ops[i]` was applied (states[0] = before,
   // states[t.ops.length] = after) — the forward walk `applyOp` itself would have taken.
@@ -282,12 +287,13 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   const claimedTypes = new Set<string>();
   for (const o of t.ops) if (o.op === "mark" && isClaimed(o)) claimedTypes.add(o.markOp.type);
   for (const o of t.ops) if (o.op === "mark" && !isClaimed(o) && claimedTypes.has(o.markOp.type)) return { barrier: true };
-  const markInvs = diffMarks(before, D, t.ops.filter((o) => !isClaimed(o)), a, mode);
+  const markInvs = diffMarks(before, D, t.ops.filter((o) => !isClaimed(o)), a, mode, schema);
 
   return { barrier: false, tx: { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };
 
-export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted => invertWith(t, before, alloc, "restricted");
+export const invert = (t: Transaction, before: Doc, alloc?: Allocator, schema: Schema = defaultSchema): Inverted =>
+  invertWith(t, before, alloc, "restricted", schema);
 
 export const compose = (a: Transaction, b: Transaction): Transaction => ({
   ops: [...a.ops, ...b.ops],

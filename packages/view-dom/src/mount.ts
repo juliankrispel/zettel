@@ -1728,7 +1728,7 @@ export const mount = (
       // explicit rather than incidental to selectionchange timing.
       if (pendingCaret !== -1) clearPending();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, intent, group, undefined, loop.nextClock());
+      const plan = planEdit(doc, alloc, intent, group, undefined, loop.nextClock(), schema);
       if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -1806,7 +1806,7 @@ export const mount = (
     const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
       const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
-      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi), loop.nextClock()); // no group: commitOps mints its own
+      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi), loop.nextClock(), schema); // no group: commitOps mints its own
       if (!plan) return false;
       return commitOps(plan.txn.ops, plan.caretAfter, range);
     };
@@ -1820,7 +1820,7 @@ export const mount = (
     const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi), loop.nextClock());
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi), loop.nextClock(), schema);
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -1968,7 +1968,7 @@ export const mount = (
       const current = attributesAt(doc, off)["checked"];
       if (typeof current !== "boolean") return;
       const before = resolveRange() ?? caretFallback(doc);
-      dispatch(addMark(doc, off, off + 1, "checked", alloc.alloc(1)[0]!, !current), { select: before });
+      dispatch(addMark(doc, off, off + 1, "checked", alloc.alloc(1)[0]!, !current, undefined, schema), { select: before });
     };
 
     // The caret's current toggle marks, projected from attributesAt (which
@@ -2703,7 +2703,7 @@ export const mount = (
         if (checked !== undefined) {
           const currentInfo = infoForMarker(id, probe);
           if (currentInfo !== null && typeof attributesAt(probe, currentInfo.off)["checked"] !== "boolean") {
-            ops.push(addMark(probe, currentInfo.off, currentInfo.off + 1, "checked", alloc.alloc(1)[0]!, checked));
+            ops.push(addMark(probe, currentInfo.off, currentInfo.off + 1, "checked", alloc.alloc(1)[0]!, checked, undefined, schema));
           }
         }
         if (ops.length === 0) continue;
@@ -3636,7 +3636,7 @@ export const mount = (
       // untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
-      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock());
+      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
@@ -3704,7 +3704,7 @@ export const mount = (
         const postInsert = ctx.getDoc();
         const ops = [];
         for (const mark of TOGGLE_MARKS) {
-          if (pendingMarks[mark]) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true));
+          if (pendingMarks[mark]) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
         }
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op

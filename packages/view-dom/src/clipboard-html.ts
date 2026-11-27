@@ -1,4 +1,4 @@
-import { addMark, apply, doc, island, marker, text, tx, type Allocator, type Doc, type PositionId, type Run } from "@zettel/model";
+import { addMark, apply, defaultSchema, doc, island, marker, text, tx, type Allocator, type Doc, type PositionId, type Run, type Schema } from "@zettel/model";
 
 export interface HtmlPaste {
   readonly source: string;
@@ -154,7 +154,7 @@ class Builder {
   readonly marks: PasteMark[] = [];
   inserted = 0;
 
-  constructor(readonly alloc: Allocator, readonly at: number) {}
+  constructor(readonly alloc: Allocator, readonly at: number, readonly schema: Schema) {}
 
   inline(value: InlineContent): void {
     const start = this.at + this.inserted;
@@ -365,13 +365,13 @@ class Builder {
   }
 
   private slot(nodes: Iterable<Node>): Doc {
-    const nested = new Builder(this.alloc, 0);
+    const nested = new Builder(this.alloc, 0, this.schema);
     const values = [...nodes];
     if (values.some((node) => node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName))) nested.blocks(values);
     else nested.block("paragraph", inlineOf(values));
     let result = doc(...nested.content);
     if (nested.marks.length > 0) {
-      const ops = nested.marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, this.alloc.alloc(1)[0]!, mark.value));
+      const ops = nested.marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, this.alloc.alloc(1)[0]!, mark.value, undefined, this.schema));
       result = apply(result, tx({ origin: "paste", agent: this.alloc.agent }, ...ops));
     }
     return result;
@@ -450,10 +450,13 @@ export interface ListLanding {
   readonly checked?: boolean;
 }
 
-export const htmlContent = (paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId, list?: ListLanding): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
+export const htmlContent = (
+  paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId, list?: ListLanding,
+  schema: Schema = defaultSchema,
+): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;
-  const builder = new Builder(alloc, at);
+  const builder = new Builder(alloc, at, schema);
   if (paste.block && list !== undefined) builder.listBlocks(body.childNodes, list.list, list.join, list.checked);
   else if (paste.block) builder.blocks(body.childNodes, parent);
   else {

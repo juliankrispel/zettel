@@ -112,7 +112,7 @@ export const effectiveOf = (e: MarkerEntry): { type: string; parent: PositionId 
 };
 
 // The claim's anchor, as a marker key. Sound because Task 0 proved every `blockType`/`parent`
-// claim anchors on an ID at both ends: both types are NON-EXPANDING in `markConfig`, so
+// claim anchors on an ID at both ends: every schema makes both types NON-EXPANDING, so
 // `anchorAt` takes the `positionIdAt` branch at each end and both refs land on the marker itself.
 // Attribution is therefore BY POSITION ID and never by resolved offset -- an offset would have to
 // be recomputed against a doc, which is precisely the input `foldTxn` refuses.
