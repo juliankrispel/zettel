@@ -34,6 +34,7 @@ import {
   pid,
   propsIds,
   recordHint,
+  defaultSchema,
   type Allocator,
   type Anchor,
   type Doc,
@@ -42,6 +43,7 @@ import {
   type Op,
   type PositionId,
   type Run,
+  type Schema,
   type SkipSink,
   type Transaction,
 } from "@zettel/model";
@@ -85,6 +87,9 @@ export interface TxnLoop {
   getDoc(): Doc;
   getHistory(): History;
   readonly alloc: Allocator;
+  // The vocabulary this loop edits against: the block a blockless doc is repaired with, and the
+  // mark edge rules undo and redo rebuild marks with. The same object the caller passed in.
+  readonly schema: Schema;
   // Commands IN / undo / redo's shared seam: apply `txn` to the ONE authoritative doc and
   // record it in `History` (`before` -- the doc `txn` was applied to -- is exactly what
   // `History.commit` needs to build the invert). Queues `{ txn, origin }` for `onCommit`'s
@@ -249,9 +254,10 @@ const observeOpIds = (alloc: Allocator, t: Transaction): void => {
 
 export const createTxnLoop = (
   initialDoc: Doc,
-  opts?: { agent?: string; alloc?: Allocator; onSkip?: SkipSink },
+  opts?: { agent?: string; alloc?: Allocator; onSkip?: SkipSink; schema?: Schema },
 ): TxnLoop => {
   let doc = initialDoc;
+  const { schema = defaultSchema } = opts ?? {};
   // The session Allocator. DEFAULT (no `opts.alloc`): a fresh `createAllocator(agent, 1)` -- a
   // distinct agent from the base doc's authors, so its ids never collide with the seed (the
   // long-standing contract; unchanged for every existing consumer). INJECTED (`opts.alloc`): the
@@ -359,7 +365,7 @@ export const createTxnLoop = (
   // nested call's own guard returns immediately.
   const repairBlockless = (): void => {
     if (!hasNoBlocks(doc)) return;
-    const op = spliceAt(doc, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")]);
+    const op = spliceAt(doc, 0, 0, [marker(alloc.alloc(1)[0]!, schema.textBlock)]);
     commit(tx({ origin: "repair-empty-doc", agent: alloc.agent }, op), "dispatch");
   };
 
@@ -415,7 +421,7 @@ export const createTxnLoop = (
     const before = history;
     const beforeDoc = doc;
     const clock = nextClock();
-    const result = kind === "undo" ? historyUndo(history, doc, alloc, clock) : historyRedo(history, doc, alloc, clock);
+    const result = kind === "undo" ? historyUndo(history, doc, alloc, clock, schema) : historyRedo(history, doc, alloc, clock, schema);
     if (result.history === before) return false;
     doc = result.doc;
     history = result.history;
@@ -567,6 +573,7 @@ export const createTxnLoop = (
     getDoc: () => doc,
     getHistory: () => history,
     alloc,
+    schema,
     commit,
     undoRedo,
     nextClock,

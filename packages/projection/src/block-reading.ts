@@ -44,7 +44,8 @@ export const readBlockProjection = (doc: Doc, id: PositionId, opts?: ProjectOpts
   const marker = items[0];
   if (marker?.kind !== "marker") return null;
   const { parent: _parent, ...props } = marker.block;
-  const unknown = isUnknownBlock(props, opts?.schema ?? defaultSchema) ? { unknown: true as const } : {};
+  const { schema = defaultSchema } = opts ?? {};
+  const unknown = isUnknownBlock(props, schema) ? { unknown: true as const } : {};
   return { block: { kind: "block", ...props, ...unknown,
     inline: mergeInline(items.flatMap(item => item.kind === "inline" ? [item.node] : [])), children: [],
   }, width };

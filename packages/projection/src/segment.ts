@@ -136,9 +136,8 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
   const marks = buildMarkIndex(doc);
   // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
   const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
-  const schema = opts?.schema ?? defaultSchema;
-  const slotOpts: ProjectOpts = { schema };
-  const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, slotOpts);
+  const { schema = defaultSchema } = opts ?? {};
+  const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, { schema });
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted === true) {
@@ -275,10 +274,11 @@ export interface AssembledBlock {
 }
 
 // Whether a block node carries `unknown: true`: its type is one the schema does not know. The
-// leading block the reading invents for text before any marker is the reading's own, never
-// another vocabulary's, so it is never flagged. Shared by every block-node builder so they agree.
-export const isUnknownBlock = (b: { readonly id: PositionId; readonly blockType: string }, schema: Schema): boolean =>
-  !schema.knowsBlock(b.blockType) && key(b.id) !== key(IMPLICIT);
+// leading block the reading invents for text before any marker has the schema's text block
+// type, which `createSchema` refuses unless it is a declared block, so that block is never
+// flagged. Shared by every block-node builder so they agree.
+export const isUnknownBlock = (b: { readonly blockType: string }, schema: Schema): boolean =>
+  !schema.knowsBlock(b.blockType);
 
 // Build the forest in document order from an ALREADY-CORRECTED parent map (blockId key
 // -> corrected parent, `resolveParent`'s output per block). Split out from `buildForest`
@@ -403,13 +403,13 @@ export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
 };
 
 // 2. Group inline items into blocks at marker boundaries (falling back to one
-// IMPLICIT paragraph when there's no leading marker), seam-merge each block's
-// inline, correct parents, and build the block forest in document order.
+// IMPLICIT block of the schema's text block type when there's no leading marker), seam-merge
+// each block's inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeResolver | undefined, schema: Schema): ProjTree => {
   type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; attrs?: Readonly<Record<string, unknown>>; removed?: true; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
-    if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
+    if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: schema.textBlock, parent: undefined, inline: [] });
     return raws[raws.length - 1]!;
   };
   for (const item of items) {
@@ -426,7 +426,7 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeRe
     }
     ensure().inline.push(item.node);
   }
-  if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
+  if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: schema.textBlock, parent: undefined, inline: [] });
 
   return buildForest(raws.map((r) => ({
     id: r.id,

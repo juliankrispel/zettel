@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, createSchema, defineBlock, doc, marker, pid, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
+import { apply, createSchema, defineBlock, doc, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import { readBlockProjection } from "./block-reading.js";
@@ -93,15 +93,39 @@ test("unknown blocks are flagged, known ones are not", () => {
 });
 
 test("the leading block the reading invents for text before any marker is never unknown", () => {
-  // A schema with no "paragraph", so the invented leading block's type is one it does not know.
+  // A schema with no "paragraph": the invented leading block takes the schema's text block
+  // type, which the schema knows, while a real "paragraph" marker is one it does not.
   const noParagraph = createSchema({ name: "no-paragraph", version: 1, textBlock: "prose", use: [defineBlock("prose")] });
   const d = doc(text(pid("a", 0), "x"), marker(B, "paragraph"), text(pid("b", 1), "y"));
   const cold = project(d, undefined, { schema: noParagraph });
   const [lead, real] = cold.children;
   expect(lead?.kind).toBe("block");
+  expect(lead?.kind === "block" && lead.blockType).toBe("prose");
   expect("unknown" in lead!).toBe(false);
   expect(real?.kind === "block" && real.unknown).toBe(true); // a real marker of the same type is flagged
   expect(JSON.stringify(projector(noParagraph).project(d))).toBe(JSON.stringify(cold));
+});
+
+test("one projector, across edits: the leading block keeps the schema's text block type", () => {
+  const prose = createSchema({ name: "prose-only", version: 1, textBlock: "prose", use: [defineBlock("prose")] });
+  const meta = { origin: "t", agent: "t" } as const;
+  const d0: Doc = {
+    store: sumTree([text(pid("a", 0), "lead"), marker(B, "prose"), text(pid("b", 1), "s".repeat(300))]),
+    markOps: [], unplaced: new Map(),
+  };
+  const p = projector(prose);
+  const steps: Doc[] = [d0];
+  steps.push(apply(steps[0]!, tx(meta, spliceAt(steps[0]!, 2, 0, [text(pid("e", 0), "!")])))); // type in the leading block
+  steps.push(apply(steps[1]!, tx(meta, spliceAt(steps[1]!, 0, 5, undefined, undefined, undefined, pid("e", 1))))); // empty it
+  for (const [i, d] of steps.entries()) {
+    const warm = p.project(d);
+    expect(JSON.stringify(warm), `step ${i}`).toBe(JSON.stringify(project(d, undefined, { schema: prose })));
+    expect(warm.children[0]?.kind === "block" && warm.children[0].blockType, `step ${i}`).toBe("prose");
+  }
+  // A doc with nothing in it at all still reads as one block of the text block type.
+  for (const empty of [project(doc(), undefined, { schema: prose }), projector(prose).project(doc())]) {
+    expect(empty.children.map((c) => c.kind === "block" && c.blockType)).toEqual(["prose"]);
+  }
 });
 
 test("the incremental projector agrees with the cold projection on all of the above", () => {

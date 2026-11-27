@@ -316,7 +316,6 @@ const fullRecompute = (
 // state, returning a frozen object. A projector is bound to the schema it was created with:
 // every reading it returns, island slots included, corrects nesting against that schema.
 export const projector = (schema: Schema = defaultSchema): Projector => {
-  const schemaOpts = { schema } as const;
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
   // ISLAND SLOT MEMO. Keyed on the slot Doc's OBJECT IDENTITY, which is a sound key precisely
@@ -333,7 +332,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
   const projectSlot = (d: Doc): ProjTree => {
     const hit = slotMemo.get(d);
     if (hit !== undefined) return hit;
-    const tree = projectPure(d, undefined, schemaOpts);
+    const tree = projectPure(d, undefined, { schema });
     slotMemo.set(d, tree);
     return tree;
   };
@@ -996,7 +995,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
       let current: BlockAgg | null = null;
       const openImplicit = (): BlockAgg => {
         if (current) return current;
-        const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], prov: [], dirty: false };
+        const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }, parts: [], prov: [], dirty: false };
         blocksOrder.push(agg);
         current = agg;
         return agg;
@@ -1037,7 +1036,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
         // stale non-empty cache entry for this exact key is still sitting in
         // `blockCache` from before. Recomputing is O(1) here regardless (parts is
         // always empty), so there's no cost to always doing it.
-        blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], prov: [], dirty: true });
+        blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }, parts: [], prov: [], dirty: true });
       }
 
       const nextBlockCache = new Map<string, AssembledBlock>();
@@ -1103,7 +1102,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
         const start = prov.find((p) => p.kind === "piece");
         const rb: RawBlock = start
           ? cache.get(start.chunkId)!.segments.pieces[start.pieceIdx]!.block
-          : { id: IMPLICIT, blockType: "paragraph", parent: undefined }; // leading-only IMPLICIT block
+          : { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }; // leading-only IMPLICIT block
         const ab = Object.freeze({
           id: rb.id,
           blockType: rb.blockType,

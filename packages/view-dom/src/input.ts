@@ -412,12 +412,12 @@ export const planEdit = (
       // Non-empty list-item -> a new SAME-TYPE sibling marker (fields, not
       // marks -- segment.ts reads markerType/parent straight off the run);
       // any other block (no `sibling`, incl. intentOf's bare split output)
-      // -> the original, unchanged plain-paragraph split. Direct child blocks
+      // -> the plain split, whose new block is the schema's text block. Direct child blocks
       // follow the new sibling when `adopt` is present.
       const newMarkerId = alloc.alloc(1)[0]!;
       const newMarker = intent.sibling
         ? marker(newMarkerId, intent.sibling.type, {}, intent.sibling.parent)
-        : marker(newMarkerId, "paragraph");
+        : marker(newMarkerId, schema.textBlock);
       const ops = carved
         ? carvedOps([newMarker])
         : [spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)];

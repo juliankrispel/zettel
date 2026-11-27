@@ -486,7 +486,7 @@ export const mount = (
     schema?: Schema;
   },
 ): MountHandle => {
-  const schema = opts?.schema ?? defaultSchema;
+  const { schema = defaultSchema } = opts ?? {};
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
   // Island types are registered by an explicit `register<Type>Island()` call the CONSUMER
   // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
@@ -501,7 +501,7 @@ export const mount = (
   const loopOpts: { agent: string; alloc?: Allocator; onSkip?: SkipSink } = { agent: opts?.agent ?? "user" };
   if (opts?.alloc !== undefined) loopOpts.alloc = opts.alloc;
   if (opts?.onSkip !== undefined) loopOpts.onSkip = opts.onSkip;
-  const loop: TxnLoop = createTxnLoop(initialDoc, loopOpts);
+  const loop: TxnLoop = createTxnLoop(initialDoc, { ...loopOpts, schema });
   const alloc = loop.alloc;
   // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
   // project() call site below, never memoized here.
@@ -4423,7 +4423,7 @@ export const mount = (
       }
       const selection = { lo: 1, hi: 1 };
       binding.dispatch(
-        spliceAt(current, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")]),
+        spliceAt(current, 0, 0, [marker(alloc.alloc(1)[0]!, schema.textBlock)]),
         { select: selection },
       );
       // Structural island rendering is allowed to replace a host. Resolve the

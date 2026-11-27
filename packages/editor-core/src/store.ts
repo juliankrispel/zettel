@@ -44,12 +44,14 @@ import {
   propsIds,
   readCounter,
   recordHint,
+  defaultSchema,
   type AgentId,
   type Allocator,
   type Doc,
   type History,
   type HintLink,
   type PositionId,
+  type Schema,
   type Transaction,
   type SkipSink,
 } from "@zettel/model";
@@ -101,6 +103,8 @@ export interface StoreCommit {
 
 export interface Store {
   readonly agent: AgentId;
+  // The vocabulary undo and redo rebuild marks with. The same object the caller passed in.
+  readonly schema: Schema;
   // The authoritative doc: canonical-order replay of base + every logged txn. Memoized; every
   // mutation invalidates the memo, so this is O(log size) only on the first read after a change.
   getDoc(): Doc;
@@ -198,6 +202,8 @@ export interface StoreOptions {
   // `loadDoc` is never on that path -- so a sink installed only there would leave every browser
   // surface silent, which is the exact shape row 27 was found in.
   readonly onSkip?: SkipSink;
+  // The vocabulary undo and redo read mark edge rules from. Omitted -> the default schema.
+  readonly schema?: Schema;
 }
 
 // A counting allocator: like the model's base allocator but it reports the counter RANGE a batch
@@ -295,6 +301,7 @@ interface LogEntry { readonly txn: Transaction; readonly order: OrderKey }
 
 export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const agent = opts.agent;
+  const { schema = defaultSchema } = opts;
   // The canonical form every logged txn is stored in, so an author's in-memory txn and a reader's
   // wire txn replay to byte-identical bytes (see StoreOptions.canonicalizeTxn). Applied to the DOC
   // log only; History keeps the raw in-memory txn (invert works over ids, which coalescing never
@@ -574,7 +581,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     refuseExhausted();
     const from = nextCounter;
     const alloc = counting(agent, from, exhausted);
-    const res = kind === "undo" ? historyUndo(history, before, alloc, seq) : historyRedo(history, before, alloc, seq);
+    const res = kind === "undo" ? historyUndo(history, before, alloc, seq, schema) : historyRedo(history, before, alloc, seq, schema);
     // history.ts signals a no-op by returning the SAME `history` ref -- NOT by doc identity (this is
     // the contract txn-loop.ts's `result.history === before` guard also relies on). Checking
     // `res.doc === before` instead would misclassify one real case: an invertible unit whose
@@ -645,5 +652,5 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return true;
   };
 
-  return { agent, getDoc, docAt, logKeys, logTxnAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
+  return { agent, schema, getDoc, docAt, logKeys, logTxnAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
 };
