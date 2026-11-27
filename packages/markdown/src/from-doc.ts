@@ -92,15 +92,22 @@ const checkedOf = (b: BlockNode): boolean | undefined => {
 const listOf = (b: { readonly blockType: string; readonly children: readonly BlockNode[] }, onSkip?: SkipSink): Block => ({
   kind: "list",
   ordered: b.blockType === "ordered-list",
-  items: b.children.map((item): ListItem => {
+  items: b.children.flatMap((item): ListItem[] => {
+    // Only a list-item has a spelling inside a list. Any other child (a type the schema does
+    // not know keeps its place under the list) is skipped and reported like any block type
+    // with no spelling, and its children are not walked.
+    if (item.blockType !== "list-item") {
+      onSkip?.({ code: "no-markdown-spelling", detail: `block type '${item.blockType}'` });
+      return [];
+    }
     const checked = checkedOf(item);
-    return {
+    return [{
       ...(checked === undefined ? {} : { checked }),
       inline: inlineOf(item, onSkip),
       // One level of nesting is the slice's scope; a deeper list simply walks again, and a
       // non-list child of an item (a fence inside a step) exports in place.
       children: blocksOf(item.children, onSkip),
-    };
+    }];
   }),
 });
 

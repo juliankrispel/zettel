@@ -254,6 +254,24 @@ test("an empty CODE block and an empty LIST ITEM are still exported — those me
   expect(l?.kind === "list" && l.items.length).toBe(1);
 });
 
+test("a list's child that is not a list-item is skipped and reported, with its children", () => {
+  // `aside` is a type the schema does not know, so it keeps its place under the list; it has
+  // no markdown spelling there, and the paragraph inside it goes with it.
+  const listId = pid("b", 0), aside = pid("b", 10);
+  const d = doc(
+    marker(listId, "list"),
+    marker(pid("b", 1), "list-item", {}, listId), text(pid("b", 2), "item"),
+    marker(aside, "aside", {}, listId), text(pid("b", 11), "**not an item**"),
+    marker(pid("b", 20), "paragraph", {}, aside), text(pid("b", 21), "inside"),
+  );
+  const { blocks, skips, md } = collect(d);
+  expect(blocks).toHaveLength(1);
+  const [list] = blocks;
+  expect(list?.kind === "list" && list.items.map((i) => i.inline.text)).toEqual(["item"]);
+  expect(skips).toEqual([{ code: "no-markdown-spelling", detail: "block type 'aside'" }]);
+  expect(md).toBe("- item\n");
+});
+
 // --- Shadow containers (containment read-repair) --------------------------------------
 //
 // When a list's container marker is tombstoned, the reading encloses the stranded items in

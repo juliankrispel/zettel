@@ -10,7 +10,9 @@ export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 export const DETAILS_TOGGLE_ATTR = "data-z-details-toggle";
 
 const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "heading-3": "h3", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre", details: "details" };
-export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
+// Own keys only: a block type comes from the doc, and a type named like an Object.prototype
+// key (`constructor`, `toString`, `__proto__`) must get the fallback tag, not a function.
+export const blockTag = (blockType: string): string => (Object.hasOwn(TAGS, blockType) ? TAGS[blockType]! : "p");
 
 export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement => {
   if (b.blockType !== "details") return el;
