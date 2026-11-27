@@ -131,7 +131,7 @@ export interface Projector {
 // block-incremental assembly). `leading` is the inline run before this chunk's
 // first local marker — it CONTINUES whichever block was already open when this
 // chunk started (there may be none, e.g. genuinely the first content in the doc,
-// in which case it seeds the IMPLICIT paragraph; or the chunk may have no marker
+// in which case it seeds the IMPLICIT leading block; or the chunk may have no marker
 // at all, in which case `leading` is the chunk's ENTIRE inline content and
 // `pieces` is empty). Each entry in `pieces` is a marker local to this chunk
 // STARTING a new block, together with that block's inline content up to the next

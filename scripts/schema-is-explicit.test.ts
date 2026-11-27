@@ -18,7 +18,8 @@ import { fileURLToPath } from "node:url";
 //   1. `defaultSchema` appears only as a default (`= defaultSchema` followed by `,` `)` or `}`:
 //      a parameter default or a destructuring default) or inside an import/export brace list.
 //      Any other use reaches for the default vocabulary as a value.
-//   2. Every FREE call of a checked name has the identifier `schema` inside its parentheses.
+//   2. Every FREE call of a checked name has the identifier `schema` inside its parentheses,
+//      outside any string literal.
 //      A free call is the name not preceded by `.` or an identifier character; a definition
 //      (`function x(`, `const x(`) and a method signature (`x(...): Type` as an interface or
 //      object member) are skipped. An import alias of a checked name (`x as y`) is checked
@@ -28,8 +29,11 @@ import { fileURLToPath } from "node:url";
 //   - Rule 2 only asks that the word `schema` occurs in the parentheses. A nested, unrelated
 //     call that passes `schema` (`addMark(doc, 1, 2, "b", id, f(schema))`) satisfies it while
 //     `addMark` itself still takes the default.
-//   - A checked function reached through a variable (`const f = addMark; f(...)`) or a
-//     re-export under another name is not seen.
+//   - A checked function reached through a variable (`const f = addMark; f(...)`), a namespace
+//     import (`m.addMark(...)` reads as a method call), a parenthesised callee, or a re-export
+//     under another name is not seen.
+//   - A call inside a ternary that follows `{`, `;`, `}` or `,` and is followed by `:` reads as
+//     a member signature and is skipped.
 //   - String literals are not parsed: a `//` inside a non-URL string is read as a comment start,
 //     and a checked name's text inside a string is read as a call (a loud false positive).
 //   - The other helpers that default a schema parameter (`corrections`, `fromDoc`, `planEdit`,
@@ -85,6 +89,23 @@ const closeParen = (src: string, open: number): number => {
   throw new Error(`unbalanced parentheses from offset ${open}`);
 };
 
+// `text` with the contents of every string and template literal blanked, so the word `schema`
+// inside a string cannot satisfy rule 2.
+const blankStrings = (text: string): string => {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    out += c;
+    if (c !== '"' && c !== "'" && c !== "`") continue;
+    for (i++; i < text.length && text[i] !== c; i++) {
+      if (text[i] === "\\") { out += " "; i++; }
+      out += text[i] === "\n" ? "\n" : " ";
+    }
+    if (i < text.length) out += c;
+  }
+  return out;
+};
+
 const IMPORT_EXPORT_LIST = /\b(?:import|export)\s+(?:type\s+)?\{[^}]*\}(?:\s*from\s*["'][^"']*["'])?/g;
 
 interface Finding { readonly where: string; readonly text: string }
@@ -124,7 +145,7 @@ const scan = () => {
         if (/^\s*:/.test(src.slice(end)) && /(?:^|[{};,])\s*$/.test(before)) continue; // a member signature
         inspected[name]++;
         const text = src.slice(m.index, end);
-        if (/(?<![\w$])schema(?![\w$])/.test(text.slice(spelled.length))) continue;
+        if (/(?<![\w$])schema(?![\w$])/.test(blankStrings(text.slice(spelled.length)))) continue;
         const allowed = ALLOWED.findIndex((a) => a.file === file && text.startsWith(a.call));
         if (allowed !== -1) { allowUsed.add(allowed); continue; }
         rule2.push({ where: `${file}:${lineOf(src, m.index)}`, text: text.replace(/\s+/g, " ") });

@@ -1924,7 +1924,7 @@ export const mount = (
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
       if (ops.length === 0) return;
       const doc = ctx.getDoc();
-      // A genuinely empty nested slot is projected with an implicit paragraph purely so it
+      // A genuinely empty nested slot is projected with an implicit text block purely so it
       // has a visible host. Its synthetic marker is intentionally absent from the Doc, so
       // neither selection resolution nor caretFallback can address it. A seed dispatch is
       // the one valid operation in that state; its pre-selection is the empty range [0,0).
@@ -4402,7 +4402,7 @@ export const mount = (
       },
     });
     // Compatibility for islands written before an editable slot was persisted. Projection
-    // can paint an implicit empty paragraph, but that paragraph has no model marker, so a DOM
+    // can paint an implicit empty text block, but that block has no model marker, so a DOM
     // range inside it cannot resolve. Materialise the slot on first interaction; subsequent
     // typing then follows the ordinary nested-host path. This is generic for any genuinely
     // empty editable island slot and stays lazy: merely opening a record writes nothing.

@@ -344,7 +344,7 @@ export const createTxnLoop = (
   // THE INVARIANT IS VIEW-SIDE, deliberately. "a doc never has zero blocks" would be wrong
   // under collaboration: a peer can legitimately tombstone the last block in an append-only
   // record, and the model must be able to represent that. What must hold is that a projection
-  // with zero body blocks RENDERS AS ONE EMPTY PARAGRAPH BACKED BY A MINTED BLOCK, so there is
+  // with zero body blocks RENDERS AS ONE EMPTY TEXT BLOCK BACKED BY A MINTED BLOCK, so there is
   // never a DOM position a keystroke can land in that the model does not own. Stated that way
   // round, the multi-seat case comes for free.
   //
