@@ -6,7 +6,7 @@ import type { TextNode } from "./tree.js";
 import { rootBlocks } from "./tree.js";
 
 // Fixture: one paragraph, three text runs by distinct authors; the MIDDLE run
-// ("two") is deleted by agent "B" (its livenessId). Ids are spaced generously so
+// ("two") is deleted by peer "B" (its livenessId). Ids are spaced generously so
 // no run's claimed counter range can alias another's.
 //   text(pid("A",10),"one")   -> A:10,11,12
 //   text(pid("X",20),"two")   -> X:20,21,22   (deleted by B)

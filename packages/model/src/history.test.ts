@@ -16,7 +16,7 @@ import type { EntryKind, HistoryEntry } from "./history.js";
 // undone/redone state are constructed directly rather than by driving undo()/redo().
 const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string; invertible?: boolean }): HistoryEntry => {
   const base: Doc = doc();
-  const t = tx({ origin: "a", agent: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "x")]));
+  const t = tx({ origin: "a", peer: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "x")]));
   return Object.freeze({
     tx: t,
     base,
@@ -43,7 +43,7 @@ test("commit -> undo restores the pre-edit reading; redo re-applies", () => {
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
   const before = d;
-  const t = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
   d = apply(d, t); h = commit(h, t, before);
   expect(materialize(d)).toBe("abc");
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
@@ -58,11 +58,11 @@ test("coalesced-group exactness: one undo pops the whole burst as a unit", () =>
   const alloc = createAllocator("a", 1_000_000);
   const before = d;
 
-  const t1 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
-  const t3 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const t3 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abc");
 
@@ -75,11 +75,11 @@ test("coalesced-group exactness is non-vacuous: distinct groups undo only the la
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", agent: "a", undoGroup: "g1" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a", undoGroup: "g1" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g2" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "g2" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
-  const t3 = tx({ origin: "a", agent: "a", undoGroup: "g3" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const t3 = tx({ origin: "a", peer: "a", undoGroup: "g3" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abc");
 
@@ -109,9 +109,9 @@ test("group-undo composes in REVERSE order: composing forward would leave a stal
   const alloc = createAllocator("a", 1_000_000);
   const before = d;
 
-  const t1 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 0, 4, "align", pid("a", 10), "left"));
+  const t1 = tx({ origin: "a", peer: "a", undoGroup: "g" }, addMark(d, 0, 4, "align", pid("a", 10), "left"));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 1, 3, "align", pid("a", 20), "center"));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "g" }, addMark(d, 1, 3, "align", pid("a", 20), "center"));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(attributesAt(d, 1)["align"]).toBe("center");
 
@@ -127,7 +127,7 @@ test("group-undo shares ONE allocator across entries: no counter-op id collision
   // Per the Task 3 review's critical invariant: `undo` passes ONE shared `alloc` (the
   // caller-supplied session Allocator) into every entry's `invert` call in the group.
   // Minting a FRESH allocator per entry instead — even each seeded from the same starting
-  // counter — would hand out IDENTICAL ids to two different same-agent mark-inversions in
+  // counter — would hand out IDENTICAL ids to two different same-peer mark-inversions in
   // the same group: a real, silent correctness hazard (the LWW winner between them becomes
   // an id-comparison tie / iteration-order artifact, not a deterministic outcome). Assert
   // directly on the produced undo transaction's ops: every mark op's id is pairwise distinct.
@@ -135,14 +135,14 @@ test("group-undo shares ONE allocator across entries: no counter-op id collision
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 0, 2, "bold", pid("a", 10), true));
+  const t1 = tx({ origin: "a", peer: "a", undoGroup: "g" }, addMark(d, 0, 2, "bold", pid("a", 10), true));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 1, 4, "bold", pid("a", 20), true));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "g" }, addMark(d, 1, 4, "bold", pid("a", 20), true));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
 
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
   const undoEntry = h.log[h.log.length - 1]!; // the appended undo entry (redoable stack retired)
-  const markIds = undoEntry.tx.ops.filter((o) => o.op === "mark").map((o) => `${o.markOp.id.agent}:${o.markOp.id.counter}`);
+  const markIds = undoEntry.tx.ops.filter((o) => o.op === "mark").map((o) => `${o.markOp.id.peer}:${o.markOp.id.counter}`);
   expect(markIds.length).toBeGreaterThan(0); // sanity: this scenario does allocate fresh ids
   expect(new Set(markIds).size).toBe(markIds.length); // no collisions
 });
@@ -152,12 +152,12 @@ test("remote-delete-then-undo: no resurrection, no throw", () => {
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "X")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "X")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("X");
 
-  // A remote agent deletes the "X" I just inserted.
-  const remoteDelete = tx({ origin: "remote", agent: "remote" }, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("remote", 900)));
+  // A remote peer deletes the "X" I just inserted.
+  const remoteDelete = tx({ origin: "remote", peer: "remote" }, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("remote", 900)));
   d = apply(d, remoteDelete);
   expect(materialize(d)).toBe("");
 
@@ -174,7 +174,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
@@ -182,7 +182,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   expect(materialize(d)).toBe("ac");
 
   // A remote edit lands on the doc in between the undo and the redo.
-  const remoteInsert = tx({ origin: "remote", agent: "remote" }, spliceAt(d, 2, 0, [text(pid("remote", 0), "Z")]));
+  const remoteInsert = tx({ origin: "remote", peer: "remote" }, spliceAt(d, 2, 0, [text(pid("remote", 0), "Z")]));
   d = apply(d, remoteInsert);
   expect(materialize(d)).toBe("acZ");
 
@@ -237,7 +237,7 @@ test("payoff (pin e): bold survives delete-then-undo — marks anchored to a rev
 
   // Bold "c" alone (offset 2..3). Start anchor binds `after` -> positionIdAt(doc, 1) =
   // id of 'b', which lies INSIDE the soon-to-be-deleted "bc" span (offsets 1..3).
-  const markTx = tx({ origin: "a", agent: "a" }, addMark(d, 2, 3, "bold", pid("a", 10), true));
+  const markTx = tx({ origin: "a", peer: "a" }, addMark(d, 2, 3, "bold", pid("a", 10), true));
   const base1 = d; d = apply(d, markTx); h = commit(h, markTx, base1);
   expect(attributesAt(d, 0)["bold"]).toBeUndefined();
   expect(attributesAt(d, 1)["bold"]).toBeUndefined();
@@ -247,9 +247,9 @@ test("payoff (pin e): bold survives delete-then-undo — marks anchored to a rev
   const preDelete = d; // only "c" is bold — the state undo must exactly restore
 
   // Delete "bc" (offsets 1..3) — this tombstones the id the bold's start anchor is
-  // bound to. Same-agent livenessId so the undo's revive — seeded from the same
-  // agent's allocator per the max+1 guarantee — is certain to outrank it.
-  const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 2, undefined, undefined, undefined, pid("a", 900)));
+  // bound to. Same-peer livenessId so the undo's revive — seeded from the same
+  // peer's allocator per the max+1 guarantee — is certain to outrank it.
+  const delTx = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 2, undefined, undefined, undefined, pid("a", 900)));
   const base2 = d; d = apply(d, delTx); h = commit(h, delTx, base2);
   expect(materialize(d)).toBe("ad");
 
@@ -282,15 +282,15 @@ test("payoff (pin e): bold survives delete-then-undo — marks anchored to a rev
 // redo re-inverts that stored revive via the SAME `invert`. If invertSplice ignores
 // reviveIds, the inverse of that revive is an empty splice → redo is a silent no-op
 // (b stays revived). The livenessId chain must strictly increase (L0<L1<L2) so each
-// step's LWW write outranks the prior, same-agent monotonic.
+// step's LWW write outranks the prior, same-peer monotonic.
 test("redo of an undone deletion re-deletes (invertSplice total over reviveIds)", () => {
   let d: Doc = doc(text(pid("base", 0), "abc"));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  // Delete "b" (offset 1). Same-agent livenessId well below the `alloc` passed to
+  // Delete "b" (offset 1). Same-peer livenessId well below the `alloc` passed to
   // undo/redo below (seeded at 1_000_000) so every undo/redo revive/delete outranks it.
-  const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
+  const delTx = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
   const base1 = d; d = apply(d, delTx); h = commit(h, delTx, base1);
   expect(materialize(d)).toBe("ac");
 
@@ -311,7 +311,7 @@ test("redo of an undone replace reapplies both halves (delete + insert)", () => 
   const alloc = createAllocator("a", 1_000_000);
 
   // Replace "b" with "X": delete offset 1, insert "X" after 'a'.
-  const repTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, [text(pid("a", 0), "X")], undefined, undefined, pid("a", 900)));
+  const repTx = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 1, [text(pid("a", 0), "X")], undefined, undefined, pid("a", 900)));
   const base1 = d; d = apply(d, repTx); h = commit(h, repTx, base1);
   expect(materialize(d)).toBe("aXc");
 
@@ -327,7 +327,7 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
@@ -336,7 +336,7 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   // on the target island's registered facet — but here the island itself doesn't exist, so
   // `invert` can't resolve a pre-op island state to invert against and falls back to a
   // graceful barrier (see transaction.ts's `findIslandRun`/island branch in `invertWith`).
-  const t2 = tx({ origin: "a", agent: "a" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const t2 = tx({ origin: "a", peer: "a" }, addRow(pid("island", 0), pid("row", 0), "start"));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("abc"); // island op was a no-op on this doc's content
 
@@ -356,15 +356,15 @@ test("a barrier entry is its own unit even with a shared undoGroup", () => {
   // Two invertible edits and one barrier (island op) all committed with the SAME
   // defined undoGroup — per spec §D a barrier is uncrossable and always its own
   // unit, so it must NOT coalesce with adjacent same-group edits.
-  const t1 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t1 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 1), "d")]));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 1), "d")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("abcd");
 
-  const t3 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const t3 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, addRow(pid("island", 0), pid("row", 0), "start"));
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abcd"); // island op is a no-op on this doc's content, but IS a barrier
 
@@ -387,11 +387,11 @@ test("tail eviction preserves redo of the head", () => {
   let h = emptyHistory("a", { maxDepth: 2 });
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
-  const t3 = tx({ origin: "a", agent: "a" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const t3 = tx({ origin: "a", peer: "a" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abc");
   expect(h.log.length).toBe(2); // oldest (t1) evicted; only t2, t3 remain
@@ -480,11 +480,11 @@ test("k=1 preservation: on a log of only edit entries, topUnitToUndo matches top
   let d: Doc = doc();
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "g" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
-  const t3 = tx({ origin: "a", agent: "a", undoGroup: "g" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const t3 = tx({ origin: "a", peer: "a", undoGroup: "g" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
 
   expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
@@ -495,9 +495,9 @@ test("k=1 preservation: single-entry (no undoGroup) tail unit matches topUnit", 
   let d: Doc = doc();
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
   const base2 = d; h = commit(h, t2, base2);
 
   expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
@@ -513,10 +513,10 @@ test("multi-level: undo,undo walks back through BOTH edits (no toggle); redo,red
   const before = d; // "" (base)
 
   // E1 and E2 are DISTINCT units (no undoGroup -> synthetic unit-<n>).
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   const afterE1 = d; // "a"
-  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("ab");
 
@@ -543,14 +543,14 @@ test("fresh edit after an undo clears redo (pin 2): undo, commit, redo is a no-o
   let d: Doc = doc();
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
 
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("");
 
   // A fresh edit lands after the undo -> the undone unit is no longer at the redo frontier.
-  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 1), "Z")]));
+  const t2 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 1), "Z")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("Z");
 
@@ -567,9 +567,9 @@ test("commit stamps unitId: the undoGroup when defined, else a fresh synthetic u
   let d: Doc = doc();
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
   const base1 = d; h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, spliceAt(d, 0, 0, [text(pid("a", 1), "b")]));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "g" }, spliceAt(d, 0, 0, [text(pid("a", 1), "b")]));
   h = commit(h, t2, d);
 
   expect(h.log[0]!.unitId).not.toBe("g");

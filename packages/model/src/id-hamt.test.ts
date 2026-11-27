@@ -79,11 +79,11 @@ test("structural sharing: set touches only the root-to-leaf path, siblings are r
 // ── 4. Collision handling ────────────────────────────────────────────────────
 //
 // Two real strings whose 32-bit FNV-1a hash coincides (found offline by brute
-// force over "agent0:<counter>" keys — the same idKey shape sumtree.ts uses —
+// force over "peer0:<counter>" keys — the same idKey shape sumtree.ts uses —
 // against this module's own `fnv1a`, exported as `hashKeyForTest`). Exercises the
 // collision-node path directly rather than only unit-testing it in isolation.
-const COLLIDING_KEY_A = "agent0:232789";
-const COLLIDING_KEY_B = "agent0:429192";
+const COLLIDING_KEY_A = "peer0:318498";
+const COLLIDING_KEY_B = "peer0:1292904";
 
 test("two keys with a genuine FNV-1a hash collision are both stored and resolved correctly", () => {
   expect(hashKeyForTest(COLLIDING_KEY_A)).toBe(hashKeyForTest(COLLIDING_KEY_B));

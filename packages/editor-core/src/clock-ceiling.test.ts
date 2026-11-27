@@ -16,14 +16,14 @@ const H = [pid("m", 1), pid("m", 2), pid("m", 3)] as const; // "hey"
 const base = (): Doc => doc(marker(P0, "paragraph"), text(H[0], "hey"));
 // A peer, "m", deletes "hey" at the ceiling.
 const peerDelete: Transaction = {
-  meta: { origin: "peer", agent: "m", clock: MAX_CLOCK },
+  meta: { origin: "peer", peer: "m", clock: MAX_CLOCK },
   ops: [{ op: "splice", deleteIds: [...H], livenessId: pid("m", 10) }],
 };
 // A peer inserts an unregistered island whose props hold a stamp at the ceiling, clocklessly.
 const peerCeilingIsland: Transaction = {
-  meta: { origin: "peer", agent: "m" },
+  meta: { origin: "peer", peer: "m" },
   ops: [{ op: "splice", deleteIds: [], insert: { after: H[2], content: [
-    island(pid("m", 20), "clock-ceiling-unregistered", { by: { agent: "m", counter: 21, clock: MAX_CLOCK } }, {}),
+    island(pid("m", 20), "clock-ceiling-unregistered", { by: { peer: "m", counter: 21, clock: MAX_CLOCK } }, {}),
   ] } }],
 };
 const ceilings: readonly (readonly [string, Transaction])[] = [
@@ -31,27 +31,27 @@ const ceilings: readonly (readonly [string, Transaction])[] = [
   ["an unregistered island's props holding a MAX_CLOCK stamp", peerCeilingIsland],
 ];
 
-const bang = (d: Doc, a: Allocator) => ({ txn: tx({ origin: "user", agent: "u" }, spliceAt(d, 1, 0, [text(a.alloc(1)[0]!, "!")])), extra: null });
+const bang = (d: Doc, a: Allocator) => ({ txn: tx({ origin: "user", peer: "u" }, spliceAt(d, 1, 0, [text(a.alloc(1)[0]!, "!")])), extra: null });
 
 describe("txn-loop at the ceiling", () => {
   for (const [name, t] of ceilings) {
     test(`after ${name}, nextClock is MAX_CLOCK and a local commit is stamped with it`, () => {
-      const loop = createTxnLoop(base(), { agent: "u" });
+      const loop = createTxnLoop(base(), { peer: "u" });
       loop.applyExternal(t, {});
       expect(loop.nextClock()).toBe(MAX_CLOCK);
-      loop.commit(tx({ origin: "user", agent: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
+      loop.commit(tx({ origin: "user", peer: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
       const log = loop.getHistory().log;
       expect(log[log.length - 1]!.tx.meta.clock).toBe(MAX_CLOCK);
     });
   }
   // Both revives tie with the peer's delete on clock, so the name decides: "z" sorts above "m"
   // and wins; "a" sorts below and loses. That is the name-order fallback, not a bug.
-  for (const [agent, wins] of [["z", true], ["a", false]] as const) {
-    test(`a local revive by "${agent}" ${wins ? "wins" : "loses"} against the peer's ceiling delete`, () => {
-      const loop = createTxnLoop(base(), { agent });
+  for (const [peer, wins] of [["z", true], ["a", false]] as const) {
+    test(`a local revive by "${peer}" ${wins ? "wins" : "loses"} against the peer's ceiling delete`, () => {
+      const loop = createTxnLoop(base(), { peer });
       loop.applyExternal(peerDelete, {});
       expect(H.every((id) => isDeleted(loop.getDoc(), id))).toBe(true);
-      loop.commit(tx({ origin: "user", agent }, revive(loop.getDoc(), [...H], loop.alloc.alloc(1)[0]!)), "edit");
+      loop.commit(tx({ origin: "user", peer }, revive(loop.getDoc(), [...H], loop.alloc.alloc(1)[0]!)), "edit");
       const log = loop.getHistory().log;
       expect(log[log.length - 1]!.tx.meta.clock).toBe(MAX_CLOCK);
       expect(H.every((id) => isDeleted(loop.getDoc(), id))).toBe(!wins);
@@ -59,38 +59,38 @@ describe("txn-loop at the ceiling", () => {
   }
 });
 
-// The replay Store does NOT degrade: its log is ordered by (seq, agent, counter), and a local write
+// The replay Store does NOT degrade: its log is ordered by (seq, peer, counter), and a local write
 // at seq === MAX_CLOCK ties a peer's ceiling write on seq, so the NAME would decide which replays
-// first. A local agent sorting below the peer would be replayed BEFORE the peer write it was built
+// first. A local peer sorting below the peer would be replayed BEFORE the peer write it was built
 // on, and an edit anchored on the peer's atom would be accepted, logged, and silently not in the
 // doc. A loud refusal beats a silent loss: at the ceiling the Store refuses every local write.
 describe("Store at the ceiling", () => {
-  test("a commit anchored on a ceiling peer's atom, by an agent sorting below it, is refused, not silently lost", () => {
+  test("a commit anchored on a ceiling peer's atom, by a peer sorting below it, is refused, not silently lost", () => {
     const M = pid("m", 30);
     const peerInsert: Transaction = {
-      meta: { origin: "peer", agent: "m", clock: MAX_CLOCK },
+      meta: { origin: "peer", peer: "m", clock: MAX_CLOCK },
       ops: [{ op: "splice", deleteIds: [], insert: { after: H[2], content: [text(M, "M")] } }],
     };
-    const s = createStore(base(), { agent: "a" });
-    s.applyExternal([{ txn: peerInsert, order: { seq: MAX_CLOCK, agent: "m", counter: 30 }, consumed: 1 }]);
+    const s = createStore(base(), { peer: "a" });
+    s.applyExternal([{ txn: peerInsert, order: { seq: MAX_CLOCK, peer: "m", counter: 30 }, consumed: 1 }]);
     const logBefore = s.logKeys().length;
     const docBefore = serialize(s.getDoc());
     const afterM = (d: Doc, a: Allocator) =>
-      ({ txn: tx({ origin: "user", agent: "a" }, { op: "splice", deleteIds: [], insert: { after: M, content: [text(a.alloc(1)[0]!, "!")] } }), extra: null });
+      ({ txn: tx({ origin: "user", peer: "a" }, { op: "splice", deleteIds: [], insert: { after: M, content: [text(a.alloc(1)[0]!, "!")] } }), extra: null });
     expect(() => s.commit(MAX_CLOCK, afterM)).toThrow("store: seq 9007199254740991 does not exceed the doc's clock 9007199254740991");
     expect(s.logKeys().length).toBe(logBefore);
     expect(serialize(s.getDoc())).toBe(docBefore);
   });
-  for (const agent of ["a", "z"]) {
+  for (const peer of ["a", "z"]) {
     for (const [name, t] of ceilings) {
-      test(`local agent "${agent}", after ${name}: commit, undo and redo are all refused`, () => {
-        const s = createStore(base(), { agent });
-        const bangAs = (d: Doc, a: Allocator) => ({ txn: tx({ origin: "user", agent }, spliceAt(d, 1, 0, [text(a.alloc(1)[0]!, "!")])), extra: null });
+      test(`local peer "${peer}", after ${name}: commit, undo and redo are all refused`, () => {
+        const s = createStore(base(), { peer });
+        const bangAs = (d: Doc, a: Allocator) => ({ txn: tx({ origin: "user", peer }, spliceAt(d, 1, 0, [text(a.alloc(1)[0]!, "!")])), extra: null });
         // something to undo and something to redo, both written below the ceiling
         s.commit(1, bangAs);
         s.commit(2, bangAs);
         expect(s.undo(3)).not.toBeNull();
-        s.applyExternal([{ txn: t, order: { seq: t.meta.clock ?? 4, agent: "m", counter: 10 }, consumed: 1 }]);
+        s.applyExternal([{ txn: t, order: { seq: t.meta.clock ?? 4, peer: "m", counter: 10 }, consumed: 1 }]);
         const logBefore = s.logKeys().length;
         const stale = "store: seq 9007199254740991 does not exceed the doc's clock 9007199254740991";
         expect(() => s.commit(MAX_CLOCK, bangAs)).toThrow(stale);
@@ -106,11 +106,11 @@ describe("Store at the ceiling", () => {
 
 // Three writers at the ceiling on ONE liveness register: clocks tie, names order them, and every
 // delivery order gives the same bytes.
-test("three transactions at MAX_CLOCK from three agents converge in all six orders", () => {
+test("three transactions at MAX_CLOCK from three peers converge in all six orders", () => {
   const ids: PositionId[] = [...H];
-  const at = (agent: string, del: boolean): Transaction => ({
-    meta: { origin: agent, agent, clock: MAX_CLOCK },
-    ops: [{ op: "splice", deleteIds: del ? ids : [], ...(del ? {} : { reviveIds: ids }), livenessId: pid(agent, 50) }],
+  const at = (peer: string, del: boolean): Transaction => ({
+    meta: { origin: peer, peer, clock: MAX_CLOCK },
+    ops: [{ op: "splice", deleteIds: del ? ids : [], ...(del ? {} : { reviveIds: ids }), livenessId: pid(peer, 50) }],
   });
   const txns = [at("a", true), at("m", false), at("z", true)];
   const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];

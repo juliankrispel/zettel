@@ -7,7 +7,7 @@ import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 // A projector built with a schema reads every edit by that schema's nesting, and its reused
 // tree stays equal to a cold reading with the same schema.
 
-const sameId = (a: PositionId, b: PositionId): boolean => a.agent === b.agent && a.counter === b.counter;
+const sameId = (a: PositionId, b: PositionId): boolean => a.peer === b.peer && a.counter === b.counter;
 const findBlock = (t: ProjTree, id: PositionId): BlockNode => {
   const walk = (c: ChildNode): BlockNode | undefined => {
     if (c.kind === "block" && sameId(c.id, id)) return c;
@@ -15,7 +15,7 @@ const findBlock = (t: ProjTree, id: PositionId): BlockNode => {
     return undefined;
   };
   for (const c of t.children) { const hit = walk(c); if (hit) return hit; }
-  throw new Error(`no block ${id.agent}:${id.counter} in the reading`);
+  throw new Error(`no block ${id.peer}:${id.counter} in the reading`);
 };
 type Shape = [string, Shape[]];
 const shapeOf = (c: ChildNode): Shape => [c.blockType, c.children.map(shapeOf)];
@@ -30,7 +30,7 @@ const headingsOnly = createSchema({
 test("one projector under a custom schema, across edits, equals the cold reading with that schema", () => {
   // blockquote > [paragraph P, heading H, heading K]. A chunked store with long text puts the
   // blocks in different chunks, so an edit in one leaves the others' nodes reusable.
-  const meta = { origin: "t", agent: "t" } as const;
+  const meta = { origin: "t", peer: "t" } as const;
   const A = pid("a", 0), P = pid("p", 0), H = pid("h", 0), K = pid("k", 0);
   const d0: Doc = {
     store: sumTree([

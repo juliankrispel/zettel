@@ -56,7 +56,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 
 // ============================================================================
 // TEST 1 -- SIBLING TYPES ("registry is real"): a table AND a figure as sibling
-// blocks in ONE doc/mount, distinct ids/agents, both interiors editable, no
+// blocks in ONE doc/mount, distinct ids/peers, both interiors editable, no
 // cross-capture between the two bindings.
 // ============================================================================
 
@@ -65,14 +65,14 @@ const ROW0 = pid("row", 0);
 const COL0 = pid("col", 0);
 const FIGURE_ID = pid("fig", 0);
 
-const tableZid = `${TABLE_ID.agent}:${TABLE_ID.counter}`; // "tbl:0"
-const figureZid = `${FIGURE_ID.agent}:${FIGURE_ID.counter}`; // "fig:0"
+const tableZid = `${TABLE_ID.peer}:${TABLE_ID.counter}`; // "tbl:0"
+const figureZid = `${FIGURE_ID.peer}:${FIGURE_ID.counter}`; // "fig:0"
 const cellSlotId = cellKey(ROW0, COL0); // "row:0|col:0"
 
 // A doc with THREE top-level blocks, each needing its own marker per the render rules (an
 // island renders inline within its block, so it needs its own paragraph marker to stay out
 // of any surrounding text run): an outer "OUT" text line, a 1x1 table (cell holds "CELL"),
-// and a figure (caption holds "CAP"). Distinct id-agents ("tbl"/"row"/"col" vs "fig"/"mm"/
+// and a figure (caption holds "CAP"). Distinct id-peers ("tbl"/"row"/"col" vs "fig"/"mm"/
 // "mx"/"cm"/"cx" vs "p"/"o") so nothing collides.
 const siblingDoc = (): Doc => {
   const cellDoc = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CELL"));
@@ -150,7 +150,7 @@ const NROW0 = pid("nrow", 0);
 const NCOL0 = pid("ncol", 0);
 const NFIGURE_ID = pid("nfig", 0);
 
-const nTableZid = `${NTABLE_ID.agent}:${NTABLE_ID.counter}`;
+const nTableZid = `${NTABLE_ID.peer}:${NTABLE_ID.counter}`;
 const nCellSlotId = cellKey(NROW0, NCOL0);
 
 // A 1x1 table whose ONE cell's slot doc CONTAINS a figure island (nested figure-in-a-cell).
@@ -179,7 +179,7 @@ test("nested figure-in-a-cell: table's enumerateHosts filters out the nested fig
   expect(rawFigcaption).toBeTruthy();
   // its data-z-slot leads with the FIGURE's zid, not the table's -- the shape the filter
   // must reject.
-  const figureZidPrefix = `${NFIGURE_ID.agent}:${NFIGURE_ID.counter}|`;
+  const figureZidPrefix = `${NFIGURE_ID.peer}:${NFIGURE_ID.counter}|`;
   expect(rawFigcaption.getAttribute("data-z-slot")).toBe(`${figureZidPrefix}caption`);
 
   // The load-bearing assertion: the table facet's OWN enumerateHosts filters that raw set
@@ -195,9 +195,9 @@ test("nested figure-in-a-cell: table's enumerateHosts filters out the nested fig
 test("CHARACTERIZATION: mount binds the table's own cell but NOT the nested figure's caption this slice (ensureCells walks top-level island runs only -- deferred, not a bug)", () => {
   handle = mount(root, nestedDoc());
 
-  // pathKey format (mount-internal, mirrored here): "<islandAgent>:<islandCounter>|<slotId>"
-  const cellPathKey = `${NTABLE_ID.agent}:${NTABLE_ID.counter}|${nCellSlotId}`;
-  const nestedCaptionPathKey = `${NFIGURE_ID.agent}:${NFIGURE_ID.counter}|caption`;
+  // pathKey format (mount-internal, mirrored here): "<islandPeer>:<islandCounter>|<slotId>"
+  const cellPathKey = `${NTABLE_ID.peer}:${NTABLE_ID.counter}|${nCellSlotId}`;
+  const nestedCaptionPathKey = `${NFIGURE_ID.peer}:${NFIGURE_ID.counter}|caption`;
 
   // Positive control: the table's OWN top-level cell got a live binding.
   expect(handle.debugCell!(cellPathKey)).toBeTruthy();

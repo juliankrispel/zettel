@@ -26,7 +26,7 @@ import type { OffsetMap } from "../render.js";
 // handed in by render.ts (the sole caller). `newOffsetMap` returns a fresh map the root
 // never merges — a cell interior is one opaque inline position in the root's offset space.
 export interface IslandRenderCtx {
-  readonly zid: (id: PositionId) => string; // the `data-z` key format (agent:counter)
+  readonly zid: (id: PositionId) => string; // the `data-z` key format (peer:counter)
   // One projected child subtree → DOM. Accepts a SHADOW as well as a block: an island
   // slot holds a full Doc, so a slot can carry the same containment damage a root doc
   // can, and must be repaired by the same reading.

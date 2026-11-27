@@ -98,5 +98,5 @@ test("a retirement that arrives before the claim it names still suppresses it", 
 test("an empty transaction leaves the state equal to the oracle", () => {
   const d = buildAgedRecord(4);
   const state = recomputeIndex(d);
-  expect(foldTxn(state, tx({ origin: "test", agent: "t" }))).toEqual(recomputeIndex(d));
+  expect(foldTxn(state, tx({ origin: "test", peer: "t" }))).toEqual(recomputeIndex(d));
 });

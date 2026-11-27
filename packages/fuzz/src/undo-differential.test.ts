@@ -8,7 +8,7 @@ import { project } from "@zettel/projection";
 // livenessId yet (never touched by any delete/revive). A fresh delete's LWW write is
 // then guaranteed to win, and History's undo (revive) and redo (delete) each out-rank
 // the prior via the shared session Allocator's monotonically-advancing counter — the
-// design's clean same-agent chain (delete L0 < undo-revive L1 < redo-delete L2).
+// design's clean same-peer chain (delete L0 < undo-revive L1 < redo-delete L2).
 // Deleting an atom that a prior History undo/redo already stamped (≥ the allocator's
 // current counter) would need an id above that stamp, which a low app-level delete id
 // can't provide — that's the unenforced two-counter invariant the verdict documents
@@ -49,8 +49,8 @@ test("undo/redo differential: round-trips restore, projection always well-formed
           const delOff = firstPristineLiveOffset(d);
           const wantDelete = editIsDelete[editIndex++ % editIsDelete.length] === true && delOff >= 0;
           const t = wantDelete
-            ? tx({ origin: "me", agent: "me" }, spliceAt(d, delOff, 1, undefined, undefined, undefined, pid("me", 500_000 + localCounter++)))
-            : tx({ origin: "me", agent: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter++), "x")]));
+            ? tx({ origin: "me", peer: "me" }, spliceAt(d, delOff, 1, undefined, undefined, undefined, pid("me", 500_000 + localCounter++)))
+            : tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter++), "x")]));
           d = apply(d, t); h = commit(h, t, before);
           const postE = JSON.stringify(project(d)); // tree AFTER the edit (delete or insert)
           const preU = JSON.stringify(project(before)); ({ doc: d, history: h } = undo(h, d, alloc, 0)); expect(JSON.stringify(project(d))).toBe(preU); // immediate round-trip
@@ -58,7 +58,7 @@ test("undo/redo differential: round-trips restore, projection always well-formed
         }
         else if (step === "U") ({ doc: d, history: h } = undo(h, d, alloc, 0));
         else if (step === "R") ({ doc: d, history: h } = redo(h, d, alloc, 0));
-        else { d = apply(d, tx({ origin: "peer", agent: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter++), "R")]))); }
+        else { d = apply(d, tx({ origin: "peer", peer: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter++), "R")]))); }
         expect(() => project(d)).not.toThrow(); // totality after every step
       }
     }), { numRuns: 300 });

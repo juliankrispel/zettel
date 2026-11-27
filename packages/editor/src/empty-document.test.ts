@@ -53,14 +53,14 @@ const modelBlocks = (e: Editor) => walkBlocks(e.doc);
 
 // IMPLEMENTED in packages/editor-core's createTxnLoop. NOT in @zettel/editor. The repair must mint a block,
 // `MountHandle` exposes no allocator, and `dispatch` takes caller-minted ops -- so repairing
-// from this layer means a SECOND allocator under one agent, which is the exact collision hazard
+// from this layer means a SECOND allocator under one peer, which is the exact collision hazard
 // a single shared allocator exists to prevent. The session allocator lives in
 // packages/editor-core's createTxnLoop; the invariant belongs there or in view-dom's mount,
 // applied after every commit and at mount time.
 describe("the empty-document invariant", () => {
 
 test("a fresh editor owns exactly one block", () => {
-  editor = createEditor({ agent: "seat" }).mount(el);
+  editor = createEditor({ peer: "seat" }).mount(el);
   expect(modelBlocks(editor)).toHaveLength(1);
 });
 
@@ -74,18 +74,18 @@ test("a fresh editor owns exactly one block", () => {
 const zeroBlockDoc = (): Doc => ({ store: sumTree([]), markOps: [], unplaced: new Map() });
 
 test("mounting a document with zero blocks mints one, so there is always a block to type into", () => {
-  editor = createEditor({ agent: "seat", doc: zeroBlockDoc() }).mount(el);
+  editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   expect(modelBlocks(editor), "no block was minted for an empty projection").toHaveLength(1);
 });
 
 test("text typed into a repaired document is in the model, not only on screen", () => {
-  editor = createEditor({ agent: "seat", doc: zeroBlockDoc() }).mount(el);
+  editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   editor.type("kept");
   expect(materialize(editor.doc), "the typed text never entered the model").toContain("kept");
 });
 
 test("a block feature applies in a repaired document", () => {
-  editor = createEditor({ agent: "seat", doc: zeroBlockDoc() }).mount(el);
+  editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   editor.type("a heading");
   editor.setBlockType("heading");
   const blocks = modelBlocks(editor);
@@ -96,7 +96,7 @@ test("a block feature applies in a repaired document", () => {
 // The minted block must be REAL -- owned by the model, with an id -- not a shadow the DOM shows
 // and the record cannot name. That is the whole difference between this fix and the defect.
 test("the minted block is owned by the model, with a resolvable handle", () => {
-  editor = createEditor({ agent: "seat", doc: zeroBlockDoc() }).mount(el);
+  editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   const blocks = modelBlocks(editor);
   expect(blocks[0]!.key, "the minted block has no handle, so nothing can name it").toBeTruthy();
   expect(editor.resolveBlockHandle(blocks[0]!.key)?.exact).toBe(true);
@@ -112,7 +112,7 @@ test("the minted block is owned by the model, with a resolvable handle", () => {
 // it. If it comes back empty, the repair is in the wrong place entirely.
 test("a commit-routed delete that empties the doc is repaired", async () => {
   const { spliceAt, positionCount, pid } = await import("@zettel/model");
-  editor = createEditor({ agent: "seat" }).mount(el);
+  editor = createEditor({ peer: "seat" }).mount(el);
   editor.type("some content");
   expect(modelBlocks(editor)).toHaveLength(1);
 

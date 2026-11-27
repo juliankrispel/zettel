@@ -18,8 +18,8 @@ const seed = (): Doc => {
   return doc(marker(pid("p", 0), "paragraph"), { ...t, props: props as unknown as typeof t.props });
 };
 
-const write = (agent: string, clock: number, change: Record<string, unknown>): Transaction =>
-  tx({ agent, origin: "test", clock }, { op: "island", islandId: T, change });
+const write = (peer: string, clock: number, change: Record<string, unknown>): Transaction =>
+  tx({ peer, origin: "test", clock }, { op: "island", islandId: T, change });
 
 const propsOf = (d: Doc): TableProps => requireIsland(d, T).island.props as unknown as TableProps;
 
@@ -44,7 +44,7 @@ describe("table liveness registers: clock, then name", () => {
   test("the stored livenessId carries the winning clock", () => {
     const a = write("a", 2, { kind: "setRowLiveness", id: R, deleted: true, livenessId: pid("a", 5) });
     const entry = Object.values(propsOf(apply(seed(), a)).rowLiveness!)[0]!;
-    expect(entry.livenessId).toEqual({ agent: "a", counter: 5, clock: 2 });
+    expect(entry.livenessId).toEqual({ peer: "a", counter: 5, clock: 2 });
   });
 });
 
@@ -60,10 +60,10 @@ describe("table liveness registers: a clock on the change's id is not stored", (
       test(`${kind}: a clockless change whose id carries clock ${bad}`, () => {
         const before = seed();
         expect(highClock(before)).toBe(0);
-        const after = apply(before, tx({ agent: "p", origin: "peer" },
-          { op: "island", islandId: T, change: { kind, id, deleted: true, livenessId: { agent: "p", counter: 5, clock: bad } } }));
+        const after = apply(before, tx({ peer: "p", origin: "peer" },
+          { op: "island", islandId: T, change: { kind, id, deleted: true, livenessId: { peer: "p", counter: 5, clock: bad } } }));
         const entry = Object.values(propsOf(after)[field] as Record<string, { livenessId: PositionId }>)[0]!;
-        expect(entry.livenessId).toEqual({ agent: "p", counter: 5 });
+        expect(entry.livenessId).toEqual({ peer: "p", counter: 5 });
         expect("clock" in entry.livenessId).toBe(false);
         expect(() => serialize(after)).not.toThrow();
         expect(highClock(after)).toBe(highClock(deserialize(serialize(after))));

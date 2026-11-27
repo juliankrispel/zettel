@@ -60,7 +60,7 @@ test("island slots round-trip recursively (zero per-type code)", () => {
 
 test("tombstones + livenessId survive (full-space, no corrections)", () => {
   let d = doc(text(pid("a", 0), "abc"));
-  d = apply(d, tx({ origin: "e", agent: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 9))));
+  d = apply(d, tx({ origin: "e", peer: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 9))));
   const back = deserialize(serialize(d));
   expect([...back.store.runs()].some((r) => r.deleted)).toBe(true); // dead atom preserved
 });
@@ -69,10 +69,10 @@ test("markOps canonicalize by pidCompare but resolve identically (projection-saf
   // build a doc whose markOps append order != pidCompare order, assert re-serialize sorts them
   // and the semantic round-trip is projection-identical.
   const d0 = doc(marker(pid("p", 0), "paragraph"), text(pid("a", 0), "hello"));
-  // append order: a high-agent id ("z") first, a low-agent id ("a") second — pidCompare
-  // sorts by agent then counter, so canonical order is the REVERSE of append order here.
-  const withBold = apply(d0, tx({ origin: "e1", agent: "z" }, addMark(d0, 0, 5, "bold", pid("z", 0))));
-  const d = apply(withBold, tx({ origin: "e2", agent: "a" }, addMark(withBold, 0, 5, "italic", pid("a", 5))));
+  // append order: a high-peer id ("z") first, a low-peer id ("a") second — pidCompare
+  // sorts by peer then counter, so canonical order is the REVERSE of append order here.
+  const withBold = apply(d0, tx({ origin: "e1", peer: "z" }, addMark(d0, 0, 5, "bold", pid("z", 0))));
+  const d = apply(withBold, tx({ origin: "e2", peer: "a" }, addMark(withBold, 0, 5, "italic", pid("a", 5))));
 
   // sanity: append order really does differ from pidCompare order
   expect(d.markOps.map((m) => m.id)).toEqual([pid("z", 0), pid("a", 5)]);
@@ -82,7 +82,7 @@ test("markOps canonicalize by pidCompare but resolve identically (projection-saf
   expect(serialize(deserialize(s))).toBe(s); // byte fixpoint
   expect(sameDoc(deserialize(s), d)).toBe(true); // semantic round-trip (resolves identically regardless of array order)
 
-  const parsed = JSON.parse(s) as { markOps: readonly { id: { agent: string; counter: number } }[] };
+  const parsed = JSON.parse(s) as { markOps: readonly { id: { peer: string; counter: number } }[] };
   const ids = parsed.markOps.map((m) => m.id);
   const sorted = [...ids].sort((a, b) => pidCompare(a, b));
   expect(ids).toEqual(sorted); // serialized markOps are in canonical pidCompare order
@@ -101,13 +101,13 @@ test("unknown run kind is rejected (closed vocabulary)", () => {
 
 test("a text run missing its identity field (startId or text) is rejected", () => {
   const s = serialize(doc(text(pid("a", 0), "x")));
-  const withoutStartId = s.replace('"startId":{"agent":"a","counter":0},', "");
+  const withoutStartId = s.replace('"startId":{"counter":0,"peer":"a"},', "");
   expect(() => deserialize(withoutStartId)).toThrow(/startId|text/i);
 });
 
 test("a marker run missing its identity field (id) is rejected", () => {
   const s = serialize(doc(marker(pid("p", 0), "paragraph")));
-  const withoutId = s.replace('"id":{"agent":"p","counter":0},', "");
+  const withoutId = s.replace('"id":{"counter":0,"peer":"p"},', "");
   expect(() => deserialize(withoutId)).toThrow(/id/i);
 });
 

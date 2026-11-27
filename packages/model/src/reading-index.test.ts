@@ -17,7 +17,7 @@ import type { Doc } from "./doc.js";
 import type { PositionId } from "./ids.js";
 import type { Transaction } from "./transaction.js";
 
-const meta = { origin: "test", agent: "t" } as const;
+const meta = { origin: "test", peer: "t" } as const;
 const twoBlocks = (): Doc => doc(
   marker(pid("t", 1), "paragraph"), text(pid("t", 2), "abc"),
   marker(pid("t", 5), "heading"), text(pid("t", 6), "de"),
@@ -135,7 +135,7 @@ test("a delete that loses the liveness LWW race leaves the marker live", () => {
   const deleted = apply(start, del);
   const revHigh = tx(meta, revive(deleted, [pid("t", 5)], pid("t", 61)));
   const revived = apply(deleted, revHigh);
-  // A STALE delete: same agent, LOWER counter than the revive that currently holds the register.
+  // A STALE delete: same peer, LOWER counter than the revive that currently holds the register.
   const stale = tx(meta, { op: "splice" as const, deleteIds: [pid("t", 5)], livenessId: pid("t", 55) });
   const { doc: d, state } = walk(start, [del, revHigh, stale]);
   expect(d.store.isDeleted(pid("t", 5)), "fixture check: the store refused the stale delete").toBe(false);

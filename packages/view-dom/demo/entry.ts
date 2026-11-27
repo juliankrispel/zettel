@@ -79,12 +79,12 @@ const handle = mount(host as HTMLElement, start, {
 // three-way (DOM / model / caret) agreement check.
 (window as any).__materialize = () => materialize(handle.getDoc());
 
-// Live offset of a PositionId (agent:counter, matching the `data-z` DOM
+// Live offset of a PositionId (peer:counter, matching the `data-z` DOM
 // attribute view-dom writes) in the current doc, or null if not live. The
 // e2e uses this plus a block's `data-z` to independently recompute the
 // expected caret model-offset from window.getSelection(), without reaching
 // into view-dom's internals.
-(window as any).__offsetOf = (agent: string, counter: number) => offsetOf(handle.getDoc(), pid(agent, counter));
+(window as any).__offsetOf = (peer: string, counter: number) => offsetOf(handle.getDoc(), pid(peer, counter));
 
 // Task 6: a toolbar-less format-inspection path -- attributesAt() over the
 // CURRENT doc at a given model offset, for the e2e's "model says bold/italic"

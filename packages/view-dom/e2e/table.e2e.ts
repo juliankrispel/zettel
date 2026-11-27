@@ -6,7 +6,7 @@ import { test, expect, type Page } from "@playwright/test";
 // tests cannot on their own: (pin 4) the undo seam unwinds edits across cell
 // and outer hosts with the caret restored into the OWNING host; (pin 2) a
 // mouse drag from the outer text into a cell does NOT produce a selection
-// spanning both hosts — captured, not interpreted; (pin 6) two agents editing
+// spanning both hosts — captured, not interpreted; (pin 6) two peers editing
 // converge order-independently through the real bundled @zettel/model.
 
 declare global {
@@ -158,7 +158,7 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
 
-test("convergence (pin 6): two agents editing DIFFERENT cells converge order-independently; both editing the SAME cell converge per the slot CRDT", async ({ page }) => {
+test("convergence (pin 6): two peers editing DIFFERENT cells converge order-independently; both editing the SAME cell converge per the slot CRDT", async ({ page }) => {
   await page.goto("/table.html");
   await expect(page.locator(`[data-z-slot="${KEY_A}"]`)).toHaveText("A0");
 

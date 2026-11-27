@@ -65,16 +65,16 @@ type Node = Leaf | Internal;
 // Stub seam for lazy hydration: today a leaf's runs are inline.
 const leafRuns = (leaf: Leaf): readonly Run[] => leaf.runs;
 
-const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
+const idKey = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 const atomOrTextIdAt = (r: Run, i: number): PositionId =>
-  r.kind === "text" ? pid((r as TextRun).startId.agent, (r as TextRun).startId.counter + i) : r.id;
+  r.kind === "text" ? pid((r as TextRun).startId.peer, (r as TextRun).startId.counter + i) : r.id;
 
-// Does this run cover `id`? (agent+counter range for text, id equality for atoms.)
+// Does this run cover `id`? (peer+counter range for text, id equality for atoms.)
 const runContains = (r: Run, id: PositionId): { found: boolean; within: number } => {
   if (r.kind === "text") {
     const t = r as TextRun;
-    if (t.startId.agent === id.agent) {
+    if (t.startId.peer === id.peer) {
       const within = id.counter - t.startId.counter;
       if (within >= 0 && within < t.text.length) return { found: true, within };
     }
@@ -117,7 +117,7 @@ const chunkRuns = (runs: readonly Run[], target: number): Run[][] => {
   for (const r of runs) {
     if (r.kind === "text" && r.text.length > target) {
       for (let off = 0; off < r.text.length; off += target) {
-        norm.push({ ...r, startId: pid(r.startId.agent, r.startId.counter + off), text: r.text.slice(off, off + target) });
+        norm.push({ ...r, startId: pid(r.startId.peer, r.startId.counter + off), text: r.text.slice(off, off + target) });
       }
     } else norm.push(r);
   }
@@ -488,7 +488,7 @@ const splitAtomsAt = (runs: readonly Run[], n: number): [Run[], Run[]] => {
     if (remaining === 0) return [left, runs.slice(i)];
     if (r.kind === "text") {
       left.push({ ...r, text: r.text.slice(0, remaining) });
-      const rightHead: Run = { ...r, startId: pid(r.startId.agent, r.startId.counter + remaining), text: r.text.slice(remaining) };
+      const rightHead: Run = { ...r, startId: pid(r.startId.peer, r.startId.counter + remaining), text: r.text.slice(remaining) };
       return [left, [rightHead, ...runs.slice(i + 1)]];
     }
     throw new Error("splitAtomsAt: cannot split a non-text run mid-atom"); // unreachable: non-text runs are 1 atom
@@ -809,12 +809,12 @@ const tryFastSplice = (
 // function is never reached (see the `??` dispatch in `applySplice`).
 //
 // Documented narrow gap: if inserted content's ids happen to be ID-CONTIGUOUS
-// with an ADJACENT, differently-processed leaf's boundary atom (e.g. same-agent
+// with an ADJACENT, differently-processed leaf's boundary atom (e.g. same-peer
 // content literally continuing a prior run right at a leaf seam), a merge a
 // global recompress WOULD perform is not attempted here — the content-receiving
 // leaf is spliced using only its OWN runs, not a window with its neighbor. No
 // op generator in this repo can trigger this (inserted content always carries a
-// brand-new agent/counter sequence — ops.ts/conformance.ts/spliceAt), so it
+// brand-new peer/counter sequence — ops.ts/conformance.ts/spliceAt), so it
 // cannot show up in the differential/fuzz gates; flagged here rather than
 // silently assumed away. A real editor wanting this merge would need to extend
 // the content-leaf's window the same way the single-leaf path does.
@@ -978,7 +978,7 @@ const tryFastRangeDelete = (
 const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: Built; changed: readonly ChunkId[] } => {
   const { root, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const leaf = idIndex.get(idKey(id));
-  if (!leaf) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
+  if (!leaf) throw new Error(`replaceRun: no run found with id ${id.peer}:${id.counter}`);
 
   const runs = leafRuns(leaf);
   // idIndex maps every position (incl. mid-text-run atoms) to this leaf, so `id` may
@@ -986,19 +986,19 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
   // so a mid-text-run id yields the correct "text run not supported" error (below),
   // not a misleading "no run found".
   const idx = runs.findIndex((r) => {
-    if (r.kind === "text") return r.startId.agent === id.agent && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length;
+    if (r.kind === "text") return r.startId.peer === id.peer && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length;
     return pidEquals(atomOrTextIdAt(r, 0), id);
   });
-  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
+  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.peer}:${id.counter}`);
   const oldRun = runs[idx]!;
   if (oldRun.kind === "text") {
-    throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.agent}:${id.counter}`);
+    throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.peer}:${id.counter}`);
   }
   if (newRun.kind === "text" || runLength(newRun) !== 1) {
     throw new Error(`replaceRun: newRun must be a single-position atom (marker/island/inline-object), not text or multi-position (got ${newRun.kind}, len ${runLength(newRun)})`);
   }
   if (!pidEquals(atomOrTextIdAt(newRun, 0), id)) {
-    throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.agent}:${id.counter})`);
+    throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.peer}:${id.counter})`);
   }
 
   const newRuns = runs.slice();
@@ -1051,7 +1051,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     },
     // Bounded counterpart to `runs()`: O(log n) to the run holding `id` via the id index +
     // leafIndex bridge, then a forward scan from there. `runContains` (above) already carries
-    // the "does this run hold this id" arithmetic (text agent+counter range vs atom equality),
+    // the "does this run hold this id" arithmetic (text peer+counter range vs atom equality),
     // so it's reused here rather than a second `runHolds` duplicating it.
     runsFrom: function* (id) {
       const leaf = idIndex.get(idKey(id));

@@ -63,7 +63,7 @@ export type ParentCorrectionReason = "none" | "orphaned" | "cycle" | "invalid-ne
 export const resolveParentDetailed = (
   block: RawBlock, byId: ReadonlyMap<string, RawBlock>, schema: Schema,
 ): { readonly parent: PositionId | undefined; readonly reason: ParentCorrectionReason } => {
-  const key = (p: PositionId) => `${p.agent}:${p.counter}`;
+  const key = (p: PositionId) => `${p.peer}:${p.counter}`;
   const p = block.parent;
   if (p === undefined) return { parent: undefined, reason: "none" };
   if (!byId.has(key(p))) return { parent: undefined, reason: "orphaned" }; // orphaned -> root

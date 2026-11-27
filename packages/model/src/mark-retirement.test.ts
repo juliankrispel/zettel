@@ -8,8 +8,8 @@ import { apply, invert, tx } from "./transaction.js";
 import { markAuthorOf } from "./attribution.js";
 
 // Retirement by name. A `remove` that names the op id it retires wins regardless of
-// the agent-name ordering pidCompare imposes. These pins are written against the live record's
-// real inversion: `import/html` minted every legacy gloss, and any `cc/...` migration agent
+// the peer-name ordering pidCompare imposes. These pins are written against the live record's
+// real inversion: `import/html` minted every legacy gloss, and any `cc/...` migration peer
 // sorts BELOW it ('c' < 'i'), so a fixture where the retirer outranked the author would pass
 // for the wrong reason and prove nothing.
 
@@ -43,7 +43,7 @@ test("retirement is order-free: every permutation of the same ops resolves ident
     [replacement, original, retire], [replacement, retire, original],
   ];
   for (const ops of perms) {
-    const order = ops.map((o) => `${o.id.agent}:${o.id.counter}`).join(",");
+    const order = ops.map((o) => `${o.id.peer}:${o.id.counter}`).join(",");
     expect(at(ops)["gloss"], `delivery order ${order} must not change the reading`).toBe("handle:1");
   }
 });
@@ -106,7 +106,7 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   expect(attributesAt(withMark, 1)["gloss"], "fixture: the mark is live before retirement").toBe("a slip");
 
   const alloc = createAllocator("cc/undoer", 5000);
-  const retirement = tx({ origin: "retract", agent: "cc/undoer" }, retireMark(original, alloc.alloc(1)[0]!));
+  const retirement = tx({ origin: "retract", peer: "cc/undoer" }, retireMark(original, alloc.alloc(1)[0]!));
   const afterRetire = apply(withMark, retirement);
   expect(attributesAt(afterRetire, 1)["gloss"]).toBeUndefined();
 
@@ -121,7 +121,7 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   // ...by a NEW op, not by the original coming back to life.
   const restorer = undone.markOps.find((op) =>
     op.action === "add" && op.type === "gloss" && op.value === "a slip"
-    && !(op.id.agent === original.id.agent && op.id.counter === original.id.counter));
+    && !(op.id.peer === original.id.peer && op.id.counter === original.id.counter));
   expect(restorer, "a fresh add carries the restored value").toBeTruthy();
   // ...and the retired set never shrinks: the original id is retired forever.
   expect(retiredSet(undone.markOps).has(serializePositionId(original.id))).toBe(true);

@@ -72,7 +72,7 @@ const fireInsertText = (data: string): void => {
 // wrongly report them as absent/paragraph/root.
 const effectiveInfo = (d: Doc, id: PositionId): { type: string; parent: PositionId | "root" } => {
   const off = offsetOf(d, id)!;
-  const run = [...d.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === id.agent && r.id.counter === id.counter) as { markerType: string; parent?: PositionId } | undefined;
+  const run = [...d.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.peer === id.peer && r.id.counter === id.counter) as { markerType: string; parent?: PositionId } | undefined;
   const type = blockTypeAt(d, off) ?? run?.markerType ?? "paragraph";
   const pMark = parentAt(d, off);
   const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
@@ -127,13 +127,13 @@ test("Tab in the second item of a 2-item list indents it under the first (new su
   expect(outerLi.childNodes[0]!.textContent).toBe("a");
 
   // Model: item2's parent is a `list` whose own parent is item1. item2's
-  // real PositionId is read off its rendered data-z key (`${agent}:${counter}`,
+  // real PositionId is read off its rendered data-z key (`${peer}:${counter}`,
   // per segment.ts's key()) rather than assumed -- it was minted by the
   // mount's own allocator via the real toggleList()+Enter gesture, not by
-  // the fixture's "a"/"b" agents.
+  // the fixture's "a"/"b" peers.
   const item2Key = innerLi.getAttribute("data-z")!;
-  const [item2Agent, item2CounterStr] = item2Key.split(":");
-  const item2Id = pid(item2Agent!, Number(item2CounterStr));
+  const [item2Peer, item2CounterStr] = item2Key.split(":");
+  const item2Id = pid(item2Peer!, Number(item2CounterStr));
   const d = handle.getDoc();
   const item2Info = effectiveInfo(d, item2Id);
   expect(item2Info.type).toBe("list-item");
@@ -141,7 +141,7 @@ test("Tab in the second item of a 2-item list indents it under the first (new su
   const subListId = item2Info.parent as PositionId;
   const subListInfo = effectiveInfo(d, subListId);
   expect(subListInfo.type).toBe("list"); // sub-list marker's own type
-  expect(subListInfo.parent).toEqual({ agent: "a", counter: 0 }); // item1's own PositionId
+  expect(subListInfo.parent).toEqual({ peer: "a", counter: 0 }); // item1's own PositionId
 
   // Caret stays in item2 (still shows "b").
   items = root.querySelectorAll("li");
@@ -301,16 +301,16 @@ test("Shift+Tab outdents a nested item to its grandparent list, removing the now
   // Model: item2's effective parent is now the TOP list (item1's own former
   // list marker), not a sub-list under item1.
   const item2Key = outerUl.children[1]!.getAttribute("data-z")!;
-  const [item2Agent, item2CounterStr] = item2Key.split(":");
-  const item2Id = pid(item2Agent!, Number(item2CounterStr));
+  const [item2Peer, item2CounterStr] = item2Key.split(":");
+  const item2Id = pid(item2Peer!, Number(item2CounterStr));
   const d = handle.getDoc();
   const item2Info = effectiveInfo(d, item2Id);
   expect(item2Info.type).toBe("list-item");
   expect(item2Info.parent).not.toBe("root");
 
   const item1Key = outerUl.children[0]!.getAttribute("data-z")!;
-  const [item1Agent, item1CounterStr] = item1Key.split(":");
-  const item1Id = pid(item1Agent!, Number(item1CounterStr));
+  const [item1Peer, item1CounterStr] = item1Key.split(":");
+  const item1Id = pid(item1Peer!, Number(item1CounterStr));
   const item1Info = effectiveInfo(d, item1Id);
   // item2 and item1 share the SAME effective parent list now (siblings).
   expect(item2Info.parent).toEqual(item1Info.parent);

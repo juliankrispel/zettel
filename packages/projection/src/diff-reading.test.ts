@@ -35,7 +35,7 @@ test("an empty change set reads byte-identically to the live projection", () => 
 
 test("only the deletion made by a named write is shown; the other stays invisible", () => {
   const d = twoDeleters();
-  const nodes = inline(diffReading(d, { writes: [{ agent: "alex", from: 100, to: 109 }] }));
+  const nodes = inline(diffReading(d, { writes: [{ peer: "alex", from: 100, to: 109 }] }));
 
   expect(nodes.map((n) => n.text)).toEqual(["one", "two"]); // "three" absent: nik is not in the set
   expect(nodes[1]!.attrs).toEqual({ deleted: true, deletedBy: "alex" });
@@ -45,7 +45,7 @@ test("only the deletion made by a named write is shown; the other stays invisibl
 test("naming both writes shows both removals, in document order", () => {
   const d = twoDeleters();
   const nodes = inline(diffReading(d, {
-    writes: [{ agent: "alex", from: 100, to: 109 }, { agent: "nik", from: 200, to: 209 }],
+    writes: [{ peer: "alex", from: 100, to: 109 }, { peer: "nik", from: 200, to: 209 }],
   }));
 
   expect(nodes.map((n) => n.text)).toEqual(["one", "two", "three"]);
@@ -62,7 +62,7 @@ test("showDeleted stays unscoped and unchanged", () => {
 // reading returns is the same live text, at the same offsets, as the live reading.
 test("shown removals consume no live offset", () => {
   const d = twoDeleters();
-  const nodes = inline(diffReading(d, { writes: [{ agent: "alex", from: 100, to: 109 }] }));
+  const nodes = inline(diffReading(d, { writes: [{ peer: "alex", from: 100, to: 109 }] }));
   expect(nodes.filter((n) => n.attrs["deleted"] !== true).map((n) => n.text).join("")).toBe("one");
   expect(inline(project(d)).map((n) => n.text).join("")).toBe("one");
 });
@@ -76,7 +76,7 @@ test("live text minted by a named write is flagged, character-exactly", () => {
     text(pid("alex", 12), "new"),   // counters 12,13,14 -- inside
     text(pid("alex", 40), "old"),   // counters 40,41,42 -- outside
   );
-  const nodes = inline(diffReading(d, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+  const nodes = inline(diffReading(d, { writes: [{ peer: "alex", from: 12, to: 19 }] }));
 
   expect(nodes.map((n) => n.text)).toEqual(["new", "old"]);
   expect(nodes[0]!.attrs).toEqual({ inserted: true, insertedBy: "alex" });
@@ -85,7 +85,7 @@ test("live text minted by a named write is flagged, character-exactly", () => {
 
 test("a run straddling the boundary splits at the character the write stopped at", () => {
   const d = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 18), "abcd")); // 18,19 in; 20,21 out
-  const nodes = inline(diffReading(d, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+  const nodes = inline(diffReading(d, { writes: [{ peer: "alex", from: 12, to: 19 }] }));
 
   expect(nodes.map((n) => n.text)).toEqual(["ab", "cd"]);
   expect(nodes[0]!.attrs).toEqual({ inserted: true, insertedBy: "alex" });
@@ -107,7 +107,7 @@ test("text inserted and deleted within the same change set is emitted by neither
     deleteIds: [pid("alex", 12), pid("alex", 13), pid("alex", 14), pid("alex", 15)],
     livenessId: pid("alex", 16),
   });
-  const nodes = inline(diffReading(d1, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+  const nodes = inline(diffReading(d1, { writes: [{ peer: "alex", from: 12, to: 19 }] }));
 
   expect(nodes.map((n) => n.text)).toEqual(["kept"]);
   expect(nodes[0]!.attrs).toEqual({});
@@ -123,13 +123,13 @@ test("text a later, unnamed write removed is invisible (known gap, v1)", () => {
     deleteIds: [pid("alex", 12), pid("alex", 13), pid("alex", 14), pid("alex", 15)],
     livenessId: pid("nik", 200),
   });
-  const nodes = inline(diffReading(d1, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+  const nodes = inline(diffReading(d1, { writes: [{ peer: "alex", from: 12, to: 19 }] }));
 
   expect(nodes.map((n) => n.text)).toEqual(["kept"]);
 });
 
 // The rule is about the DELETED run's own birth, not about the set containing the author's name:
-// text this agent wrote in an EARLIER write and removed in a named one is a real removal.
+// text this peer wrote in an EARLIER write and removed in a named one is a real removal.
 test("text written earlier and removed by a named write is still shown", () => {
   const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 5), "old"), text(pid("C", 40), "kept"));
   const d1 = applyOp(d0, {
@@ -137,7 +137,7 @@ test("text written earlier and removed by a named write is still shown", () => {
     deleteIds: [pid("alex", 5), pid("alex", 6), pid("alex", 7)],
     livenessId: pid("alex", 16),
   });
-  const nodes = inline(diffReading(d1, { writes: [{ agent: "alex", from: 12, to: 19 }] }));
+  const nodes = inline(diffReading(d1, { writes: [{ peer: "alex", from: 12, to: 19 }] }));
 
   expect(nodes.map((n) => n.text)).toEqual(["old", "kept"]);
   expect(nodes[0]!.attrs).toEqual({ deleted: true, deletedBy: "alex" });
@@ -164,7 +164,7 @@ test("a block a named write removed keeps its own boundary", () => {
     livenessId: pid("nik", 50),
   });
 
-  const blocks = rootBlocks(diffReading(d1, { writes: [{ agent: "nik", from: 50, to: 59 }] }));
+  const blocks = rootBlocks(diffReading(d1, { writes: [{ peer: "nik", from: 50, to: 59 }] }));
 
   expect(blocks).toHaveLength(2);
   expect(blocks[0]!.inline.map((n) => n.kind === "text" ? n.text : "?")).toEqual(["kept"]);
@@ -185,7 +185,7 @@ test("a block removed by a write outside the set is not resurrected", () => {
     livenessId: pid("alex", 90),
   });
 
-  const blocks = rootBlocks(diffReading(d1, { writes: [{ agent: "nik", from: 50, to: 59 }] }));
+  const blocks = rootBlocks(diffReading(d1, { writes: [{ peer: "nik", from: 50, to: 59 }] }));
 
   expect(blocks).toHaveLength(1);
   expect(JSON.stringify(diffReading(d1, { writes: [] }))).toBe(JSON.stringify(project(d1)));
@@ -210,7 +210,7 @@ test("a removed block is marked as removed; an edited one is not", () => {
     livenessId: pid("nik", 60),
   });
 
-  const blocks = rootBlocks(diffReading(d2, { writes: [{ agent: "nik", from: 50, to: 69 }] }));
+  const blocks = rootBlocks(diffReading(d2, { writes: [{ peer: "nik", from: 50, to: 69 }] }));
 
   expect(blocks[0]!.removed).toBeUndefined();  // every word struck, but the passage is still there
   expect(blocks[1]!.removed).toBe(true);
@@ -237,7 +237,7 @@ test("a block added and removed inside the same change set is not there at all",
   });
 
   const blocks = rootBlocks(diffReading(d2, {
-    writes: [{ agent: "sam", from: 10, to: 19 }, { agent: "alex", from: 60, to: 69 }],
+    writes: [{ peer: "sam", from: 10, to: 19 }, { peer: "alex", from: 60, to: 69 }],
   }));
 
   expect(blocks).toHaveLength(1);

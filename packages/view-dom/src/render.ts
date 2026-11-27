@@ -45,7 +45,7 @@ export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement =
 
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
-export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
+export const zid = (id: PositionId): string => `${id.peer}:${id.counter}`;
 
 // Blocks carry two names for two boundaries: data-z remains the view's compact internal
 // reconciliation key, while id is the canonical handle accepted and emitted by the CLI.
@@ -185,7 +185,7 @@ const taskCheckbox = (el: HTMLElement, checked: boolean): HTMLInputElement => {
 // clipboard-html.ts drops it from pasted HTML. Exported so those files check it without
 // duplicating the literal string.
 export const CARD_PART_ATTR = "data-z-card-part";
-// An agent name → a plain CSS-class slug for `del-author-<slug>` / `ins-author-<slug>` (the
+// A peer name → a plain CSS-class slug for `del-author-<slug>` / `ins-author-<slug>` (the
 // showDeleted reading colours struck text by its deleter): lower-cased, every run of characters
 // outside `[a-z0-9]` becomes `-`, leading/trailing `-` trimmed. Non-string / empty ⇒ undefined ⇒
 // a bare <del> with no colour class. Two known limits: different names can fold to the same

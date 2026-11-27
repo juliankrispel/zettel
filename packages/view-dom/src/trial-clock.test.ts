@@ -15,9 +15,9 @@ import { intentOf, planEdit } from "./input.js";
 import { mount, type MountHandle } from "./mount.js";
 
 test("a paste over text that was deleted and undone anchors its marks on the document the commit produces", () => {
-  const loop = createTxnLoop(doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello world")), { agent: "user" });
+  const loop = createTxnLoop(doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello world")), { peer: "user" });
   // Delete "world" and undo: its liveness register now holds the undo's clocked stamp.
-  loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(loop.getDoc(), 7, 5, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
+  loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 7, 5, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
   loop.undoRedo("undo");
   expect(materialize(loop.getDoc())).toBe(" hello world");
   expect(highClock(loop.getDoc())).toBeGreaterThan(1);
@@ -34,7 +34,7 @@ test("a paste over text that was deleted and undone anchors its marks on the doc
 
   // The oracle: the pasted text applied at the commit's clock, and the bold placed over the "X"
   // there. The planner's mark must be exactly this one.
-  const committedText = apply(before, tx({ origin: "user", agent: "user", clock }, ...splices));
+  const committedText = apply(before, tx({ origin: "user", peer: "user", clock }, ...splices));
   expect(materialize(committedText)).toBe(" hello X");
   const insert = splices.find((op) => op.op === "splice" && op.insert !== undefined);
   if (insert === undefined || insert.op !== "splice") throw new Error("no inserted content");
@@ -82,7 +82,7 @@ test("indenting two items in one batch sees the first item's move, though that i
     marker(A, "list-item", {}, L), text(pid("s", 2), "a"),
     marker(B, "list-item", {}, L), text(pid("s", 4), "b"),
     marker(C, "list-item", {}, L), text(pid("s", 6), "c"),
-  ), { agent: "user" });
+  ), { peer: "user" });
   const flat = 'root\n  list\n    list-item "a"\n    list-item "b"\n    list-item "c"';
   expect(forestShape(handle.getDoc())).toBe(flat);
   const bText = offsetOf(handle.getDoc(), pid("s", 4))!;

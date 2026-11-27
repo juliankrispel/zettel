@@ -3,7 +3,7 @@ import { pid, marker, text, doc, spliceAt, turnInto, indent, tx, compose, apply,
 import { project } from "./project.js";
 import type { ChildNode } from "./tree.js";
 
-const meta = (a: string) => ({ origin: a, agent: a });
+const meta = (a: string) => ({ origin: a, peer: a });
 // Recursive so sibling order/content at any depth is captured (a coarse, top-level-only
 // shape can't distinguish two structurally-identical-but-differently-ordered children).
 const shapeOf = (b: ChildNode): string =>

@@ -7,11 +7,11 @@ import {
 const mkBase = (): Doc => doc(text(pid("t", 0), "abcdef"));
 // A copy no one has read: highClock on it can only walk.
 const cold = (d: Doc): Doc => deserialize(serialize(d));
-const del = (agent: string, counter: number, clock: number, from: number, to: number): Transaction => {
+const del = (peer: string, counter: number, clock: number, from: number, to: number): Transaction => {
   const base = mkBase();
   const ids = [];
   for (let o = from; o < to; o++) ids.push(base.store.positionIdAt(o));
-  return { meta: { origin: "t", agent, clock }, ops: [{ op: "splice", deleteIds: ids, livenessId: pid(agent, counter) }] };
+  return { meta: { origin: "t", peer, clock }, ops: [{ op: "splice", deleteIds: ids, livenessId: pid(peer, counter) }] };
 };
 
 defineIslandModel("hc-inner", {
@@ -30,7 +30,7 @@ describe("highClock", () => {
   });
   test("it sees a mark stamp", () => {
     const base = mkBase();
-    const t = tx({ origin: "t", agent: "a", clock: 7 }, addMark(base, 1, 4, "bold", pid("a", 1), true));
+    const t = tx({ origin: "t", peer: "a", clock: 7 }, addMark(base, 1, 4, "bold", pid("a", 1), true));
     expect(highClock(cold(apply(base, t)))).toBe(7);
   });
   test("it sees a stamp in island props inside a slot inside an island, placed or unplaced", () => {
@@ -75,7 +75,7 @@ describe("highClock", () => {
     const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
     expect(highClock(d0)).toBe(0);
     const ins: Transaction = {
-      meta: { origin: "peer", agent: "peer", clock: 2 },
+      meta: { origin: "peer", peer: "peer", clock: 2 },
       ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [bad] } }],
     };
     expect(() => apply(d0, ins)).not.toThrow();
@@ -85,7 +85,7 @@ describe("highClock", () => {
     const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
     expect(highClock(d0)).toBe(0);
     const isl = island(pid("i", 7), "hc-unregistered-3", { by: withClock(pid("z", 1), 14) }, {});
-    const d1 = apply(d0, { meta: { origin: "t", agent: "a", clock: 1 }, ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [isl] } }] });
+    const d1 = apply(d0, { meta: { origin: "t", peer: "a", clock: 1 }, ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [isl] } }] });
     expect(highClock(d1)).toBe(14);
     expect(highClock(cold(d1))).toBe(14);
   });
@@ -94,9 +94,9 @@ describe("highClock", () => {
   });
   // A pure insert stamps no liveness, so a walk of the result would read 0 while the carried
   // value is the transaction's clock: only a carry (no walk) can answer 5.
-  const insertAt = (agent: string, counter: number, clock: number): Transaction => ({
-    meta: { origin: "t", agent, clock },
-    ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [text(pid(agent, counter), "x")] } }],
+  const insertAt = (peer: string, counter: number, clock: number): Transaction => ({
+    meta: { origin: "t", peer, clock },
+    ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [text(pid(peer, counter), "x")] } }],
   });
   test("apply carries it forward without walking", () => {
     const d0: Doc = doc(text(pid("t", 0), "abcdef"));
@@ -112,16 +112,16 @@ describe("highClock", () => {
     const inner = island(pid("i", 2), "hc-inner", { stamp: withClock(pid("a", 5), 9) }, {});
     const outer = island(pid("i", 3), "hc-outer", {}, { s: doc(marker(pid("i", 1), "paragraph"), inner) });
     const ins: Transaction = {
-      meta: { origin: "t", agent: "a", clock: 2 },
+      meta: { origin: "t", peer: "a", clock: 2 },
       ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [outer] } }],
     };
     const d1 = apply(d0, ins);
     expect(highClock(d1)).toBe(9);
     expect(highClock(d1)).toBe(highClock(cold(d1)));
-    const filed = apply(d0, { meta: { origin: "t", agent: "a", clock: 2 }, ops: [{ op: "island-file", island: outer }] });
+    const filed = apply(d0, { meta: { origin: "t", peer: "a", clock: 2 }, ops: [{ op: "island-file", island: outer }] });
     expect(highClock(filed)).toBe(9);
     const runStamp = { ...text(pid("a", 7), "z"), livenessId: withClock(pid("a", 8), 11) };
-    const d2 = apply(d0, { meta: { origin: "t", agent: "a", clock: 2 }, ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [runStamp] } }] });
+    const d2 = apply(d0, { meta: { origin: "t", peer: "a", clock: 2 }, ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [runStamp] } }] });
     expect(highClock(d2)).toBe(11);
   });
   test("apply does not memoize when the input value is unknown", () => {
@@ -133,7 +133,7 @@ describe("highClock", () => {
   test("an apply that changes nothing keeps the memo intact", () => {
     const d0 = apply(mkBase(), del("a", 1, 3, 0, 1));
     expect(highClock(d0)).toBe(3);
-    expect(apply(d0, { meta: { origin: "t", agent: "a", clock: 50 }, ops: [] })).toBe(d0);
+    expect(apply(d0, { meta: { origin: "t", peer: "a", clock: 50 }, ops: [] })).toBe(d0);
     expect(highClock(d0)).toBe(3);
   });
   // Props arrive from peers, so their depth is theirs to choose: a recursive scan overflowed the
@@ -148,7 +148,7 @@ describe("highClock", () => {
     const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
     expect(highClock(d0)).toBe(0); // known, so `apply` carries — and so scans the inserted island
     const ins: Transaction = {
-      meta: { origin: "peer", agent: "peer" },
+      meta: { origin: "peer", peer: "peer" },
       ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [isl] } }],
     };
     let d1: Doc | undefined;

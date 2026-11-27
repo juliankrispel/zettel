@@ -12,10 +12,10 @@ import { serializePositionId } from "./ids.js";
 // writer's name only on a tie. The mark branch of `applyOp` stamps `meta.clock` onto the op id.
 
 const base: Doc = doc(text(pid("t", 0), "abcdef"));
-const meta = (agent: string, clock: number | undefined) =>
-  clock === undefined ? { origin: "t", agent } : { origin: "t", agent, clock };
-const add = (agent: string, counter: number, clock: number, value: string): Transaction =>
-  tx(meta(agent, clock), addMark(base, 1, 4, "bold", pid(agent, counter), value));
+const meta = (peer: string, clock: number | undefined) =>
+  clock === undefined ? { origin: "t", peer } : { origin: "t", peer, clock };
+const add = (peer: string, counter: number, clock: number, value: string): Transaction =>
+  tx(meta(peer, clock), addMark(base, 1, 4, "bold", pid(peer, counter), value));
 
 describe("marks decided by clock", () => {
   test("the later clock wins a mark, whatever the names", () => {

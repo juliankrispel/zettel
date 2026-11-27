@@ -24,7 +24,7 @@ const ROW = pid("row", 0);
 
 test("a transaction with a single removeRow is no longer a barrier", () => {
   const d = doc(tableIsland(ISLAND, [ROW], []));
-  const t = tx({ origin: "test", agent: "a" }, removeRow(ISLAND, ROW, pid("a", 1)));
+  const t = tx({ origin: "test", peer: "a" }, removeRow(ISLAND, ROW, pid("a", 1)));
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
 });
@@ -33,7 +33,7 @@ test("removeRow -> invert -> apply restores the island's liveness to before", ()
   const before = doc(tableIsland(ISLAND, [ROW], []));
   expect(isRowDead(findTable(before), ROW)).toBe(false);
 
-  const t = tx({ origin: "test", agent: "a" }, removeRow(ISLAND, ROW, pid("a", 1)));
+  const t = tx({ origin: "test", peer: "a" }, removeRow(ISLAND, ROW, pid("a", 1)));
   const after = apply(before, t);
   expect(isRowDead(findTable(after), ROW)).toBe(true);
 
@@ -50,11 +50,11 @@ test("removeRow -> invert -> apply restores the island's liveness to before", ()
 // "remove always inverts to revive" telescoping rule, which would get this wrong).
 test("a redundant remove (already dead) inverts to a no-visible-change restore", () => {
   const base = doc(tableIsland(ISLAND, [ROW], []));
-  const firstRemove = tx({ origin: "test", agent: "a" }, removeRow(ISLAND, ROW, pid("a", 1)));
+  const firstRemove = tx({ origin: "test", peer: "a" }, removeRow(ISLAND, ROW, pid("a", 1)));
   const before = apply(base, firstRemove); // row already dead going into the redundant remove
   expect(isRowDead(findTable(before), ROW)).toBe(true);
 
-  const redundant = tx({ origin: "test", agent: "a" }, removeRow(ISLAND, ROW, pid("a", 2)));
+  const redundant = tx({ origin: "test", peer: "a" }, removeRow(ISLAND, ROW, pid("a", 2)));
   const after = apply(before, redundant);
   expect(isRowDead(findTable(after), ROW)).toBe(true);
 
@@ -80,7 +80,7 @@ test("a path-scoped island op (nested island inside a cell slot) inverts and rou
   const path: Path = [{ islandId: OUTER, slotId }];
 
   const findNested = (d: Doc): IslandRun => {
-    const outer = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table" && r.id.agent === "outer");
+    const outer = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table" && r.id.peer === "outer");
     if (!outer) throw new Error("no outer table island found");
     const cell = outer.slots[slotId];
     if (!cell) throw new Error("no cell slot found");
@@ -94,7 +94,7 @@ test("a path-scoped island op (nested island inside a cell slot) inverts and rou
   );
   expect(isRowDead(findNested(before), NESTED_ROW)).toBe(false);
 
-  const t = tx({ origin: "test", agent: "a" }, removeRow(NESTED, NESTED_ROW, pid("a", 1), path));
+  const t = tx({ origin: "test", peer: "a" }, removeRow(NESTED, NESTED_ROW, pid("a", 1), path));
   const after = apply(before, t);
   expect(isRowDead(findNested(after), NESTED_ROW)).toBe(true);
 

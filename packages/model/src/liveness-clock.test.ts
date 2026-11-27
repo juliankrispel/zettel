@@ -23,18 +23,18 @@ const backends = [
   ["sumTree", sumTree],
 ] as const;
 
-const meta = (agent: string, clock: number | undefined): Transaction["meta"] =>
-  clock === undefined ? { origin: "t", agent } : { origin: "t", agent, clock };
+const meta = (peer: string, clock: number | undefined): Transaction["meta"] =>
+  clock === undefined ? { origin: "t", peer } : { origin: "t", peer, clock };
 
 const splice = (
-  kind: "del" | "rev", id: PositionId, agent: string, counter: number, clock: number | undefined, path?: Path,
+  kind: "del" | "rev", id: PositionId, peer: string, counter: number, clock: number | undefined, path?: Path,
 ): Transaction => ({
-  meta: meta(agent, clock),
+  meta: meta(peer, clock),
   ops: [{
     op: "splice",
     deleteIds: kind === "del" ? [id] : [],
     ...(kind === "rev" ? { reviveIds: [id] } : {}),
-    livenessId: pid(agent, counter),
+    livenessId: pid(peer, counter),
     ...(path !== undefined ? { path } : {}),
   }],
 });
@@ -42,10 +42,10 @@ const splice = (
 describe.each(backends)("text liveness by stamp (%s)", (_name, store) => {
   const mk = (runs: readonly Run[]): Doc => ({ store: store(runs), markOps: [], unplaced: new Map() });
   const base = mk([text(P, "a")]);
-  const del = (agent: string, counter: number, clock: number | undefined): Transaction =>
-    splice("del", P, agent, counter, clock);
-  const rev = (agent: string, counter: number, clock: number | undefined): Transaction =>
-    splice("rev", P, agent, counter, clock);
+  const del = (peer: string, counter: number, clock: number | undefined): Transaction =>
+    splice("del", P, peer, counter, clock);
+  const rev = (peer: string, counter: number, clock: number | undefined): Transaction =>
+    splice("rev", P, peer, counter, clock);
 
   test("a lower-named peer with a later clock deletes over a higher-named stamp", () => {
     const d = apply(apply(base, rev("z", 1, 1)), del("a", 1, 2));

@@ -23,7 +23,7 @@ const SIZES = [8, 80, 800] as const;
 test("an in-order peer transaction costs ONE apply at every record size", () => {
   for (const n of SIZES) {
     const base = buildAgedRecord(n);
-    const store = createStore(base, { agent: "local" });
+    const store = createStore(base, { peer: "local" });
     // 100 in-order peer transactions BEFORE the measured one, and a `getDoc()` to warm the memo,
     // so the measured arrival lands on a NON-EMPTY log. This is load-bearing, not padding: against
     // an EMPTY log, "resume from the memo prefix" and "reset to base and re-derive" both cost
@@ -31,14 +31,14 @@ test("an in-order peer transaction costs ONE apply at every record size", () => 
     // assertion. Verified by injection (task-6-report.md): with the checkpoint/prefix fast path
     // disabled, this same shape costs ~101 applies, not 1.
     for (let i = 0; i < 100; i++) {
-      const t = tx({ origin: "peer", agent: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", i), "x")]));
-      store.applyExternal([{ txn: t, order: { seq: i + 10, agent: "peer", counter: i }, consumed: i }]);
+      const t = tx({ origin: "peer", peer: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", i), "x")]));
+      store.applyExternal([{ txn: t, order: { seq: i + 10, peer: "peer", counter: i }, consumed: i }]);
     }
     store.getDoc();
     const before = store.debugApplyCount();
 
-    const t = tx({ origin: "peer", agent: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", 100), "Z")]));
-    store.applyExternal([{ txn: t, order: { seq: 110, agent: "peer", counter: 100 }, consumed: 100 }]);
+    const t = tx({ origin: "peer", peer: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", 100), "Z")]));
+    store.applyExternal([{ txn: t, order: { seq: 110, peer: "peer", counter: 100 }, consumed: 100 }]);
     store.getDoc();
 
     expect(store.debugApplyCount() - before, `n=${n}: an in-order arrival into a warm 100-entry log must not re-derive`).toBe(1);
@@ -48,17 +48,17 @@ test("an in-order peer transaction costs ONE apply at every record size", () => 
 test("an out-of-order peer transaction costs the window, not the record", () => {
   for (const n of SIZES) {
     const base = buildAgedRecord(n);
-    const store = createStore(base, { agent: "local" });
+    const store = createStore(base, { peer: "local" });
     // 100 in-order peer transactions.
     for (let i = 0; i < 100; i++) {
-      const t = tx({ origin: "peer", agent: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", i), "x")]));
-      store.applyExternal([{ txn: t, order: { seq: i + 10, agent: "peer", counter: i }, consumed: i }]);
+      const t = tx({ origin: "peer", peer: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", i), "x")]));
+      store.applyExternal([{ txn: t, order: { seq: i + 10, peer: "peer", counter: i }, consumed: i }]);
     }
     store.getDoc();
     const before = store.debugApplyCount();
 
-    const s = tx({ origin: "late", agent: "late" }, spliceAt(base, 1, 0, [text(pid("late", 0), "S")]));
-    store.applyExternal([{ txn: s, order: { seq: 105, agent: "late", counter: 0 }, consumed: 0 }]);
+    const s = tx({ origin: "late", peer: "late" }, spliceAt(base, 1, 0, [text(pid("late", 0), "S")]));
+    store.applyExternal([{ txn: s, order: { seq: 105, peer: "late", counter: 0 }, consumed: 0 }]);
     store.getDoc();
 
     const cost = store.debugApplyCount() - before;

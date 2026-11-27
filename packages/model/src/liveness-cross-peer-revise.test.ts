@@ -7,9 +7,9 @@ import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
 import type { Run } from "./runs.js";
 
-// ── Field incident, 2026-08-18: interleaved corruption in a cross-agent revise ─────────────
+// ── Field incident, 2026-08-18: interleaved corruption in a cross-peer revise ─────────────
 //
-// `liveness-register.test.ts` pins the cross-agent asymmetry ONE ATOM AT A TIME, which is why
+// `liveness-register.test.ts` pins the cross-peer asymmetry ONE ATOM AT A TIME, which is why
 // its MIRROR case reads as a curiosity rather than a hazard: a single character that refuses to
 // die is a shrug. This file pins the same rule at the scale the field failure actually had, where
 // it stops being a curiosity.
@@ -33,7 +33,7 @@ const onBoth = (runs: readonly Run[]): Doc[] => [
 ];
 
 // The two seats, named for what the comparator does with them rather than for the incident:
-// `pidCompare` is agent-first, so "advisor/claude" can never outrank "julian" at any counter.
+// `pidCompare` is peer-first, so "advisor/claude" can never outrank "julian" at any counter.
 const LOW = "advisor/claude";
 const HIGH = "julian";
 
@@ -51,7 +51,7 @@ const reviseRun = (
 const OLD_A = pid(LOW, 1), OLD_B = pid(LOW, 5); // "keep" = 1..4, "drop" = 5..8
 const baseRuns: Run[] = [marker(pid(LOW, 0), "paragraph"), text(OLD_A, "keep"), text(OLD_B, "drop")];
 const oldIds = (start: PositionId, n: number): PositionId[] =>
-  Array.from({ length: n }, (_, i) => pid(start.agent, start.counter + i));
+  Array.from({ length: n }, (_, i) => pid(start.peer, start.counter + i));
 
 /**
  * Apply ops to a fresh base on both backends; assert the backends agree; return the block BODY.
@@ -86,7 +86,7 @@ test("baseline: with no prior liveness claim, the revise replaces the block clea
   expect(readAfter(revise(LOW))).toBe("NEW1NEW2");
 });
 
-test("FIELD FAILURE: a higher-agent revive makes the revise interleave old and new text", () => {
+test("FIELD FAILURE: a higher-peer revive makes the revise interleave old and new text", () => {
   // Seat HIGH deletes the block and immediately undoes itself — a no-op to any reader, but the
   // undo stamps every position with a livenessId that LOW can never outrank.
   const watermarked: Op[] = [
@@ -117,7 +117,7 @@ test("the same revise, from a seat that outranks the watermark, replaces the blo
 
 test("the bar is PERMANENT, not a race: no counter LOW can ever mint wins the position", () => {
   // A race is a timing problem, and a timing problem can be retried. This is not one. Because
-  // `pidCompare` compares agent first and counter only as a tiebreak, EVERY counter in LOW's
+  // `pidCompare` compares peer first and counter only as a tiebreak, EVERY counter in LOW's
   // space — including ones it has not spent yet — loses to a single HIGH stamp. Waiting, retrying,
   // or re-reading changes nothing; the seat is barred from that position for the life of the record.
   const stamp = pid(HIGH, 0); // HIGH's *lowest possible* counter, against LOW's highest

@@ -19,7 +19,7 @@ test("delete -> undo -> re-delete (fresh id): the re-delete out-ranks the undo's
   const targetId = pid("base", 2); // the 'e' in "hello" (offset 2)
 
   const b1 = d;
-  const t1 = tx({ origin: "user", agent: "user" }, spliceAt(d, 2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+  const t1 = tx({ origin: "user", peer: "user" }, spliceAt(d, 2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(isDeleted(d, targetId)).toBe(true);
   expect(materialize(d)).toBe(" hllo");
@@ -32,7 +32,7 @@ test("delete -> undo -> re-delete (fresh id): the re-delete out-ranks the undo's
   // undo/redo-minted correction from a high, disjoint seed could never be out-ranked by this).
   const off = offsetOf(d, targetId)!; // live again post-revive, so offset-addressing works
   const b2 = d;
-  const t2 = tx({ origin: "user", agent: "user" }, spliceAt(d, off, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+  const t2 = tx({ origin: "user", peer: "user" }, spliceAt(d, off, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
   d = apply(d, t2); h = commit(h, t2, b2);
   expect(isDeleted(d, targetId), "re-delete after undo must win").toBe(true);
   expect(materialize(d)).toBe(" hllo");
@@ -45,7 +45,7 @@ test("delete -> undo -> redo -> re-delete (fresh id): liveness reflects the LATE
   const targetId = pid("base", 2); // the 'e' in "hello"
 
   const b1 = d;
-  const t1 = tx({ origin: "user", agent: "user" }, spliceAt(d, 2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+  const t1 = tx({ origin: "user", peer: "user" }, spliceAt(d, 2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(isDeleted(d, targetId)).toBe(true);
 
@@ -64,7 +64,7 @@ test("delete -> undo -> redo -> re-delete (fresh id): liveness reflects the LATE
   // strictly out-ranks every prior op that touched this atom, so liveness stays dead.
   const b3 = d;
   const redeleteOp: Splice = { op: "splice", deleteIds: [targetId], livenessId: alloc.alloc(1)[0]! };
-  const t3 = tx({ origin: "user", agent: "user" }, redeleteOp);
+  const t3 = tx({ origin: "user", peer: "user" }, redeleteOp);
   d = apply(d, t3); h = commit(h, t3, b3);
   expect(isDeleted(d, targetId), "the latest op (a fresh re-delete) must decide liveness").toBe(true);
   expect(materialize(d)).toBe(" hllo");
@@ -78,7 +78,7 @@ test("full undo returns to base: delete -> undo restores original content and li
   const targetId = pid("base", 2); // the 'e' in "hello"
 
   const b1 = d;
-  const t1 = tx({ origin: "user", agent: "user" }, spliceAt(d, 2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+  const t1 = tx({ origin: "user", peer: "user" }, spliceAt(d, 2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(materialize(d)).toBe(" hllo");
 

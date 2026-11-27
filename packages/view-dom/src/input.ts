@@ -208,7 +208,7 @@ const checkedMark = (alloc: Allocator, markerId: PositionId, checked: boolean): 
   },
 });
 
-// Pure intent -> transaction planner. The view is itself a CRDT agent: every
+// Pure intent -> transaction planner. The view is itself a CRDT peer: every
 // insert mints fresh PositionIds from `alloc`, and every delete mints a fresh
 // livenessId (spliceAt throws on a delete without one -- see ops.ts). Returns
 // null for anything that can't produce a valid splice (empty no-op replace,
@@ -234,7 +234,7 @@ export const planEdit = (
   clock: number,
   schema: Schema = defaultSchema,
 ): { txn: Transaction; caretAfter: number; selAfter?: { lo: number; hi: number } } | null => {
-  const meta = group ? { origin: "user", agent: alloc.agent, undoGroup: group } : { origin: "user", agent: alloc.agent };
+  const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
   const count = positionCount(doc);
   const { lo, hi } = intent as { lo: number; hi: number };
   if (lo < 0 || hi < lo || hi > count) return null;

@@ -55,7 +55,7 @@ const firstText = (el: HTMLElement): Text => {
 // gate: if it goes red, the fast path is not doing what the rest of this slice assumes, and
 // that failure is worth more than the measurement it sits beside.
 test("a reference-skipped LEAF survives refresh() with its text node intact", () => {
-  handle = mount(root, leafDoc(), { agent: "a" });
+  handle = mount(root, leafDoc(), { peer: "a" });
   const before = firstText(root);
   window.getSelection()!.setBaseAndExtent(before, 2, before, 6);
   handle.refresh();
@@ -76,7 +76,7 @@ test("a reference-skipped LEAF survives refresh() with its text node intact", ()
 // no-op, when the log has not grown); this test's `refresh()` call runs against the mount's own
 // unchanged doc reference, which is exactly that no-op case, not the fresh-doc one.
 test("a reference-skipped CONTAINER survives refresh() with its text node intact and selection undisturbed", () => {
-  handle = mount(root, containerDoc(), { agent: "a" });
+  handle = mount(root, containerDoc(), { peer: "a" });
   const before = firstText(root);
   window.getSelection()!.setBaseAndExtent(before, 1, before, 4);
   handle.refresh();

@@ -18,7 +18,7 @@ const at = (from: number) => ({ from, to: from, path: [] });
 const mounted = () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const editor = createEditor({ agent: "user", doc: seed() });
+  const editor = createEditor({ peer: "user", doc: seed() });
   editor.mount(el);
   return { editor, el };
 };

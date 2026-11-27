@@ -114,7 +114,7 @@ test("foreign-lineage: a second unmemoized store in the same read episode", () =
 
 // Shared fixture: two transactions applied between two readingOf calls -- the co-typing shape.
 const twoStep = () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const before = buildAgedRecord(8);
   const t1 = tx(meta, spliceAt(before, 1, 0, [text(pid("h", 1), "x")]));
   const mid = apply(before, t1);
@@ -146,7 +146,7 @@ test("condition (1) -- an empty chain is REJECTED, not believed", () => {
 // `foreign-lineage` row wrongly claimed would land there instead. It must not: a hint's mere
 // PRESENCE routes to `hint-rejected` before `cold-start`/`foreign-lineage` are even considered.
 test("condition (2), and hint-rejected outranks foreign-lineage/cold-start: a chain whose starting doc was never memoized", () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const neverRead = buildAgedRecord(8); // deliberately NOT primed
   const t = tx(meta, spliceAt(neverRead, 1, 0, [text(pid("h", 1), "z")]));
   const after = apply(neverRead, t);
@@ -197,7 +197,7 @@ test("a hint-less read in between does not evict a still-reachable base from the
 // only in mark log -- and an HONEST chain built from `base` must not be able to verify against
 // `marked`'s memo entry just because the store half matches.
 test("REGRESSION: an honest hint chain is REJECTED against a same-store, different-markOps memo entry, never folded", () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const base = buildAgedRecord(8);
   readingOf(base).blockSpanAt(1); // memoizes (base.store, base.markOps)
 
@@ -241,7 +241,7 @@ test("REGRESSION: an honest hint chain is REJECTED against a same-store, differe
 // reaches `spliced`, but the doc actually being read is `markedSpliced` -- same store as `spliced`,
 // a `turnInto` claim `spliced` never had.
 test("condition (4)'s markOps half: an honest chain must not verify against a same-store, different-markOps PRESENTED doc", () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const base = buildAgedRecord(8);
   readingOf(base).blockSpanAt(1); // prime
 
@@ -268,7 +268,7 @@ test("condition (4)'s markOps half: an honest chain must not verify against a sa
 // really applied to) -- but the JOINT between them is never itself represented, so the chain's own
 // continuity claim (`mid` == `midMarked`) is false: same store, different mark log.
 test("condition (3)'s markOps half: an inter-link joint spanning a dropped mark-only event is REJECTED", () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const base = buildAgedRecord(8);
   readingOf(base).blockSpanAt(1); // prime
 
@@ -303,7 +303,7 @@ test("condition (3)'s markOps half: an inter-link joint spanning a dropped mark-
 // `everComputed === true` case. This one primes INSIDE the same episode first, so `everComputed` is
 // genuinely `true` when the rejected hint is presented.
 test("hint-rejected outranks foreign-lineage even once everComputed is already true in the same episode", () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const primer = buildAgedRecord(8);
   const neverRead = buildAgedRecord(8);
   const t = tx(meta, spliceAt(neverRead, 1, 0, [text(pid("h", 1), "q")]));
@@ -329,7 +329,7 @@ test("hint-rejected outranks foreign-lineage even once everComputed is already t
 // and folds -- a WRONG VALUE, the same failure class as round 1's Critical, in the field that fix
 // never covered.
 test("condition (4)'s store half: a chain with matching markOps (same reference, pure-splice lineage) but the WRONG store is REJECTED", () => {
-  const meta = { origin: "test", agent: "h" } as const;
+  const meta = { origin: "test", peer: "h" } as const;
   const base = buildAgedRecord(8);
   readingOf(base).blockSpanAt(1); // prime
 
@@ -370,7 +370,7 @@ test("condition (4)'s store half: a chain with matching markOps (same reference,
 
 const PEER = "gate/peer";
 const peerEntry = (txn: Transaction, i: number): ExternalEntry =>
-  ({ txn, order: { seq: i + 1, agent: PEER, counter: i }, consumed: i });
+  ({ txn, order: { seq: i + 1, peer: PEER, counter: i }, consumed: i });
 
 // THE COMPOUND-MEMBER GATE. Every non-pending corpus member, generation by generation, through
 // `applyExternal` -- the peer-arrival seam, which is the one a co-typing session drives most.
@@ -385,7 +385,7 @@ test("every corpus shape stays on the fast path through the Store seam, and fold
     const start = buildAgedRecord(8);
     const txns = member.txns(start);
     const steps = member.steps(start);
-    const store = createStore(start, { agent: "gate/seat" });
+    const store = createStore(start, { peer: "gate/seat" });
     readingOf(store.getDoc()).blockSpanAt(1); // prime the memo for the base doc, uncollected
 
     const reasons = collect(() => {
@@ -421,16 +421,16 @@ test("every corpus shape stays on the fast path through the Store seam, and fold
 // what concurrent means; it still applies, because ops anchor on position ids.
 test("two transactions between two reads -- a local dispatch and a concurrent peer arrival -- stay on the fast path", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { agent: "seat/local" });
+  const store = createStore(start, { peer: "seat/local" });
   readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
-  const peerTxn = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 1), "P")]));
+  const peerTxn = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 1), "P")]));
 
   const reasons = collect(() => {
     store.commit(1, (doc, alloc) => ({
-      txn: tx({ origin: "test", agent: "seat/local" }, spliceAt(doc, 1, 0, [text(alloc.alloc(1)[0]!, "L")])),
+      txn: tx({ origin: "test", peer: "seat/local" }, spliceAt(doc, 1, 0, [text(alloc.alloc(1)[0]!, "L")])),
       extra: null,
     }));
-    store.applyExternal([{ txn: peerTxn, order: { seq: 2, agent: PEER, counter: 0 }, consumed: 0 }]);
+    store.applyExternal([{ txn: peerTxn, order: { seq: 2, peer: PEER, counter: 0 }, consumed: 0 }]);
     readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1); // ONE read, after BOTH
   });
 
@@ -448,9 +448,9 @@ test("two transactions between two reads -- a local dispatch and a concurrent pe
 // (which passes NO hint) is the control on the row still existing.
 test("a hinted MARK-ONLY advance folds -- it does not report mark-log-changed", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { agent: "gate/seat" });
+  const store = createStore(start, { peer: "gate/seat" });
   readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
-  const markTxn = tx({ origin: "test", agent: PEER }, turnInto(start, pid("aged", 0), "list-item", pid("m", 1)));
+  const markTxn = tx({ origin: "test", peer: PEER }, turnInto(start, pid("aged", 0), "list-item", pid("m", 1)));
 
   const reasons = collect(() => {
     store.applyExternal([peerEntry(markTxn, 0)]);
@@ -473,11 +473,11 @@ test("a hinted MARK-ONLY advance folds -- it does not report mark-log-changed", 
 // rooted there could verify.
 test("an out-of-order arrival DROPS the chain rather than offering one that cannot verify", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { agent: "gate/seat" });
-  const early = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 10), "E")]));
-  const late = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 20), "L")]));
+  const store = createStore(start, { peer: "gate/seat" });
+  const early = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 10), "E")]));
+  const late = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 20), "L")]));
 
-  store.applyExternal([{ txn: late, order: { seq: 9, agent: PEER, counter: 9 }, consumed: 9 }]);
+  store.applyExternal([{ txn: late, order: { seq: 9, peer: PEER, counter: 9 }, consumed: 9 }]);
   readingOf(store.getDoc()).blockSpanAt(1); // derive + memoize, uncollected
 
   const reasons = collect(() => {
@@ -487,7 +487,7 @@ test("an out-of-order arrival DROPS the chain rather than offering one that cann
     // unrelated doc, so the assertion below is about the reason this test is actually pinning.
     readingOf(buildAgedRecord(2)).blockSpanAt(1);
     // seq 5 sorts BEFORE the seq-9 entry already logged: an insertion in the middle, which rewinds.
-    store.applyExternal([{ txn: early, order: { seq: 5, agent: PEER, counter: 5 }, consumed: 5 }]);
+    store.applyExternal([{ txn: early, order: { seq: 5, peer: PEER, counter: 5 }, consumed: 5 }]);
     readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
   });
 
@@ -501,12 +501,12 @@ test("an out-of-order arrival DROPS the chain rather than offering one that cann
 // out-retain the memo it exists to repair. 65 applies with no drain in between is over the line.
 test("an undrained chain past the retention bound is DROPPED, not retained", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { agent: "gate/seat" });
+  const store = createStore(start, { peer: "gate/seat" });
   readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
   // Text-only versions now preserve the structural memo without a hint; use boundaries here.
   for (let i = 0; i < 65; i++) {
     const doc = store.getDoc(); // derive as we go, so each entry is an in-order append, never a rewind
-    store.applyExternal([peerEntry(tx({ origin: "peer", agent: PEER }, spliceAt(doc, 1, 0, [marker(pid("p", 1000 + i), "paragraph")])), i)]);
+    store.applyExternal([peerEntry(tx({ origin: "peer", peer: PEER }, spliceAt(doc, 1, 0, [marker(pid("p", 1000 + i), "paragraph")])), i)]);
   }
   const reasons = collect(() => {
     readingOf(buildAgedRecord(2)).blockSpanAt(1); // spend the episode's cold-start -- see the test above
@@ -517,7 +517,7 @@ test("an undrained chain past the retention bound is DROPPED, not retained", () 
   // again, from the doc the read above just memoized.
   const next = collect(() => {
     const doc = store.getDoc();
-    store.applyExternal([peerEntry(tx({ origin: "peer", agent: PEER }, spliceAt(doc, 1, 0, [text(pid("p", 2000), "q")])), 100)]);
+    store.applyExternal([peerEntry(tx({ origin: "peer", peer: PEER }, spliceAt(doc, 1, 0, [text(pid("p", 2000), "q")])), 100)]);
     readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
   });
   expect(next, "the Store never recovered after dropping a chain").toEqual([]);
@@ -529,9 +529,9 @@ test("an undrained chain past the retention bound is DROPPED, not retained", () 
 // nothing ever memoized: a `hint-rejected` manufactured purely by argument-evaluation order.
 test("takeHints() before getDoc() is not a trap: the chain still covers the pending applies", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { agent: "gate/seat" });
+  const store = createStore(start, { peer: "gate/seat" });
   readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
-  const t = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 30), "x")]));
+  const t = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 30), "x")]));
   const reasons = collect(() => {
     store.applyExternal([peerEntry(t, 0)]);
     const hint = store.takeHints(); // drained BEFORE the doc is asked for
@@ -581,7 +581,7 @@ test("every corpus shape stays on the fast path through the txn-loop seam too, a
     const start = buildAgedRecord(8);
     const txns = member.txns(start);
     const steps = member.steps(start);
-    const loop = createTxnLoop(start, { agent: "gate/loop" });
+    const loop = createTxnLoop(start, { peer: "gate/loop" });
     readingOf(loop.getDoc()).blockSpanAt(1); // prime the memo for the base doc, uncollected
 
     const reasons = collect(() => {

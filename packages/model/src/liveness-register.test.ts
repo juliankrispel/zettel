@@ -10,8 +10,8 @@ import type { Run } from "./runs.js";
 // ── Task 6: liveness is a convergent LWW register ────────────────────────────
 //
 // Per position, liveness is a last-writer-wins register keyed by the op's
-// `livenessId` stamp under `stampCompare` (the transaction's clock first, then agent, then
-// counter; these transactions are clockless, so agent and counter decide). A delete/revive
+// `livenessId` stamp under `stampCompare` (the transaction's clock first, then peer, then
+// counter; these transactions are clockless, so peer and counter decide). A delete/revive
 // wins a position ONLY when its stamp strictly outranks the position's current livenessId
 // (absent = −∞). The winner is the stampCompare-MAX op over everything that touched the
 // position, so the outcome is independent of application order — that is convergence.
@@ -49,7 +49,7 @@ const resolve = (ops: Op[]): { dead: boolean; read: string } => {
 
 test("delete-newer-than-revive → dead (both application orders converge)", () => {
   const r = pid("op", 1);
-  const d = pid("op", 2); // same agent, higher counter ⇒ d > r
+  const d = pid("op", 2); // same peer, higher counter ⇒ d > r
   const forward = resolve([rev(onBoth(baseRuns)[0]!, [p], r), del([p], d)]);
   const reverse = resolve([del([p], d), rev(onBoth(baseRuns)[0]!, [p], r)]);
   expect(forward.dead).toBe(true);
@@ -66,25 +66,25 @@ test("revive-newer-than-delete → live (both application orders converge)", () 
   expect(reverse).toEqual(forward);
 });
 
-// Cross-agent edge — documents the v1 LWW-not-causal asymmetry. pidCompare is
-// agent-first, so a causally-later delete may WIN or LOSE purely by agent id. The
+// Cross-peer edge — documents the v1 LWW-not-causal asymmetry. pidCompare is
+// peer-first, so a causally-later delete may WIN or LOSE purely by peer id. The
 // counter-first-Lamport escalation would restore causal
-// ordering; v1 deliberately keeps the simpler agent-first tiebreak.
-test("cross-agent: causally-later delete WINS when its agent outranks (z:50 > a:100)", () => {
-  // agent "a" revives p (a:100); agent "z" deletes p CAUSALLY LATER (z:50).
-  // pidCompare(z:50, a:100): agent "z" > "a" ⇒ the delete wins ⇒ p dead.
+// ordering; v1 deliberately keeps the simpler peer-first tiebreak.
+test("cross-peer: causally-later delete WINS when its peer outranks (z:50 > a:100)", () => {
+  // peer "a" revives p (a:100); peer "z" deletes p CAUSALLY LATER (z:50).
+  // pidCompare(z:50, a:100): peer "z" > "a" ⇒ the delete wins ⇒ p dead.
   const forward = resolve([rev(onBoth(baseRuns)[0]!, [p], pid("a", 100)), del([p], pid("z", 50))]);
   const reverse = resolve([del([p], pid("z", 50)), rev(onBoth(baseRuns)[0]!, [p], pid("a", 100))]);
-  expect(forward.dead).toBe(true); // the later delete wins — agent-first, not causal
+  expect(forward.dead).toBe(true); // the later delete wins — peer-first, not causal
   expect(reverse).toEqual(forward);
 });
 
-test("cross-agent MIRROR: causally-later delete LOSES when its agent is outranked (a:200 < z:10)", () => {
-  // agent "z" revives p (z:10); agent "a" deletes p CAUSALLY LATER (a:200).
-  // pidCompare(a:200, z:10): agent "a" < "z" ⇒ the delete loses ⇒ p stays live.
+test("cross-peer MIRROR: causally-later delete LOSES when its peer is outranked (a:200 < z:10)", () => {
+  // peer "z" revives p (z:10); peer "a" deletes p CAUSALLY LATER (a:200).
+  // pidCompare(a:200, z:10): peer "a" < "z" ⇒ the delete loses ⇒ p stays live.
   const forward = resolve([rev(onBoth(baseRuns)[0]!, [p], pid("z", 10)), del([p], pid("a", 200))]);
   const reverse = resolve([del([p], pid("a", 200)), rev(onBoth(baseRuns)[0]!, [p], pid("z", 10))]);
-  expect(forward.dead).toBe(false); // the later delete loses — the earlier revive's agent outranks it
+  expect(forward.dead).toBe(false); // the later delete loses — the earlier revive's peer outranks it
   expect(forward.read).toBe("a");
   expect(reverse).toEqual(forward);
 });
@@ -97,8 +97,8 @@ test("cross-agent MIRROR: causally-later delete LOSES when its agent is outranke
 const fullIds = (d: Doc): string[] => {
   const out: string[] = [];
   for (const r of d.store.runs()) {
-    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(`${r.startId.agent}:${r.startId.counter + i}`);
-    else out.push(`${r.id.agent}:${r.id.counter}`);
+    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(`${r.startId.peer}:${r.startId.counter + i}`);
+    else out.push(`${r.id.peer}:${r.id.counter}`);
   }
   return out.sort();
 };

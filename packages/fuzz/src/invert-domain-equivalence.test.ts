@@ -10,11 +10,11 @@ import { tableIsland, cellKey } from "@zettel/test-islands";
 import { stableStringify } from "./properties.js";
 
 // ---- Helpers below are the SAME shape as path-invert-differential.test.ts's — same seed
-// corpus, same OP_AGENT/UNDO_ALLOC_START scheme, same dump() — so this file's fixtures
+// corpus, same OP_PEER/UNDO_ALLOC_START scheme, same dump() — so this file's fixtures
 // exercise identical transactions to the round-trip differential. See that file's comments
-// for the full rationale (agent-dominance requirement, live-only atom-stream dump, etc.);
+// for the full rationale (peer-dominance requirement, live-only atom-stream dump, etc.);
 // not repeated here.
-const OP_AGENT = "z";
+const OP_PEER = "z";
 const UNDO_ALLOC_START = 1000;
 
 const R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1), T = pid("t", 0);
@@ -37,7 +37,7 @@ const dump = (d: Doc): string => {
       const atoms: string[] = [];
       for (const r of slot.store.runs()) {
         if (r.deleted || r.kind !== "text") continue;
-        for (let i = 0; i < r.text.length; i++) atoms.push(`${r.startId.agent}:${r.startId.counter + i}:${r.text[i]}`);
+        for (let i = 0; i < r.text.length; i++) atoms.push(`${r.startId.peer}:${r.startId.counter + i}:${r.text[i]}`);
       }
       const n = positionCount(slot);
       const attrs: string[] = [];
@@ -72,8 +72,8 @@ const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null 
   const path = CELL_PATHS[d.cell]!;
   const slot = docAtPath(probe, path);
   const n = positionCount(slot);
-  const id = pid(OP_AGENT, i);
-  const apply1 = (op: Op): Doc => apply(probe, tx({ origin: "op", agent: OP_AGENT }, op));
+  const id = pid(OP_PEER, i);
+  const apply1 = (op: Op): Doc => apply(probe, tx({ origin: "op", peer: OP_PEER }, op));
 
   if (d.kind === "insert") {
     const off = d.at % (n + 1);
@@ -115,10 +115,10 @@ test("restricted-domain invert ≡ full-walk invert over the uncapped corpus", (
       }
       if (ops.length === 0) return;
 
-      const t = tx({ origin: "burst", agent: OP_AGENT }, ...ops);
+      const t = tx({ origin: "burst", peer: OP_PEER }, ...ops);
       const after = apply(before, t);
-      const full = invertWith(t, before, createAllocator(OP_AGENT, UNDO_ALLOC_START), "full");
-      const restricted = invertWith(t, before, createAllocator(OP_AGENT, UNDO_ALLOC_START), "restricted");
+      const full = invertWith(t, before, createAllocator(OP_PEER, UNDO_ALLOC_START), "full");
+      const restricted = invertWith(t, before, createAllocator(OP_PEER, UNDO_ALLOC_START), "restricted");
       if (full.barrier !== false || restricted.barrier !== false) throw new Error("unexpected barrier");
 
       const a = dump(apply(after, full.tx)), b = dump(apply(after, restricted.tx));

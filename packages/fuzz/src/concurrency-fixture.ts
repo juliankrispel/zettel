@@ -4,7 +4,7 @@
 // here is scripted interleavings, not a second harness.
 import { apply, doc, marker, pid, spliceAt, text, tx, type Doc, type Transaction } from "@zettel/model";
 
-export interface OrderKey { readonly seq: number; readonly agent: string; readonly counter: number }
+export interface OrderKey { readonly seq: number; readonly peer: string; readonly counter: number }
 export interface Arrival { readonly txn: Transaction; readonly order: OrderKey; readonly consumed: number }
 
 // mulberry32, same deterministic PRNG the store-oracle differential uses -- any failure
@@ -22,7 +22,7 @@ const CHARS = "abcXYZ.";
 export const fixtureBase = (): Doc =>
   doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "the quick brown fox"));
 
-// `base` added 2026-08-04 by `agent/fallback-observability`, EXTENDING this fixture rather than
+// `base` added 2026-08-04 by `peer/fallback-observability`, EXTENDING this fixture rather than
 // birthing a second one -- which is what the header above asks of any second consumer, and what
 // `op-corpus.ts`'s `two-seat-duel` member needed to stop being `pending`. It is optional and
 // defaults to `fixtureBase()`, so both existing callers (`concurrency-fixture.test.ts`,
@@ -54,12 +54,12 @@ export const twoSeatInterleaving = (
     const at = opts.coincident ? 3 : 1 + Math.floor(rand() * 8);
     const c = counter[seat]!;
     const t = tx(
-      { origin: seat, agent: seat },
+      { origin: seat, peer: seat },
       spliceAt(seatDoc[seat]!, at, 0, [text(pid(seat, c), CHARS[Math.floor(rand() * CHARS.length)]!)]),
     );
     seatDoc[seat] = apply(seatDoc[seat]!, t);
     counter[seat] = c + 1;
-    arrivals.push({ txn: t, order: { seq: i + 1, agent: seat, counter: c }, consumed: c });
+    arrivals.push({ txn: t, order: { seq: i + 1, peer: seat, counter: c }, consumed: c });
   }
   return { base, arrivals };
 };
@@ -70,9 +70,9 @@ export const shuffleArrivals = (arrivals: readonly Arrival[], seed: number): Arr
   const rand = rng(seed);
   const queues = new Map<string, Arrival[]>();
   for (const a of arrivals) {
-    const q = queues.get(a.order.agent) ?? [];
+    const q = queues.get(a.order.peer) ?? [];
     q.push(a);
-    queues.set(a.order.agent, q);
+    queues.set(a.order.peer, q);
   }
   const out: Arrival[] = [];
   while (out.length < arrivals.length) {

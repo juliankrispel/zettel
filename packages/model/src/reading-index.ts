@@ -105,7 +105,7 @@ export const effectiveOf = (e: MarkerEntry): { type: string; parent: PositionId 
   return {
     type: typeof t?.value === "string" ? t.value : e.run.type,
     parent: p?.value === "root" ? "root"
-      : p?.value !== null && typeof p?.value === "object" && "agent" in (p.value as object)
+      : p?.value !== null && typeof p?.value === "object" && "peer" in (p.value as object)
         ? p.value as PositionId
         : e.run.parent,
   };

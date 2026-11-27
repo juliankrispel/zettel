@@ -9,28 +9,28 @@ import {
 import { tableIsland, cellKey } from "@zettel/test-islands";
 import { stableStringify } from "./properties.js";
 
-// A single local agent for the whole burst — every op-id (insert content, delete
-// livenessId, mark id) and the transaction's own meta.agent share this one agent, and the
-// undo allocator below is seeded from the SAME agent at a counter strictly above anything
+// A single local peer for the whole burst — every op-id (insert content, delete
+// livenessId, mark id) and the transaction's own meta.peer share this one peer, and the
+// undo allocator below is seeded from the SAME peer at a counter strictly above anything
 // the burst itself allocates. Ids never clash because each op index gets its own counter
 // (0..4); LWW-correctness (both liveness registers AND mark winners resolve ties via
-// pidCompare, which is agent-first — see ops.ts/marks.ts) needs the undoer to *dominate*
-// every op it neutralizes, and pidCompare only guarantees that within one agent's
-// monotonic counter space. A per-op *agent-name* scheme (`op${i}`) was tried first and is
+// pidCompare, which is peer-first — see ops.ts/marks.ts) needs the undoer to *dominate*
+// every op it neutralizes, and pidCompare only guarantees that within one peer's
+// monotonic counter space. A per-op *peer-name* scheme (`op${i}`) was tried first and is
 // exactly what production code does NOT do: mark-invert.ts's own per-op undoAllocator
 // fallback is documented as "only for direct, allocator-less invertMarkOp/invert calls"
 // (mark-invert.test.ts), while the real entry point (`history.ts` undo/redo) requires
-// `alloc.agent === h.agent` and threads one shared, same-agent allocator through invert().
-// Giving each op its own agent silently defeated that guarantee: a later op under a
-// lexicographically-greater synthetic agent (e.g. "op3" > "op0") could out-rank an earlier
-// op's undo even though the undo's counter was numerically higher — a same-agent,
+// `alloc.peer === h.peer` and threads one shared, same-peer allocator through invert().
+// Giving each op its own peer silently defeated that guarantee: a later op under a
+// lexicographically-greater synthetic peer (e.g. "op3" > "op0") could out-rank an earlier
+// op's undo even though the undo's counter was numerically higher — a same-peer,
 // high-seeded allocator (mirroring history.ts) is the only construction pidCompare
 // actually promises dominance for.
-const OP_AGENT = "z";
+const OP_PEER = "z";
 const UNDO_ALLOC_START = 1000; // comfortably above the burst's own 0..4 op counters
 
 // ---- Seed: a 1-row x 2-col table, each cell pre-seeded with a short text run under its
-// own agent (so ids never clash across cells), giving the corpus two DISTINCT cells to
+// own peer (so ids never clash across cells), giving the corpus two DISTINCT cells to
 // address via a Path. ----
 const R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1), T = pid("t", 0);
 const CELL_PATHS: readonly Path[] = [
@@ -79,7 +79,7 @@ const dump = (d: Doc): string => {
       const atoms: string[] = [];
       for (const r of slot.store.runs()) {
         if (r.deleted || r.kind !== "text") continue;
-        for (let i = 0; i < r.text.length; i++) atoms.push(`${r.startId.agent}:${r.startId.counter + i}:${r.text[i]}`);
+        for (let i = 0; i < r.text.length; i++) atoms.push(`${r.startId.peer}:${r.startId.counter + i}:${r.text[i]}`);
       }
       const n = positionCount(slot);
       const attrs: string[] = [];
@@ -123,14 +123,14 @@ const arbOpDesc: fc.Arbitrary<readonly OpDesc[]> = fc.array(arbOpDescRaw, { minL
 // Resolve one descriptor against the running probe doc: fetch the cell's CURRENT slot via
 // docAtPath, build a concrete path-scoped op against it (skipping delete/mark when the
 // cell is empty), and apply it immediately so the NEXT descriptor folds over updated
-// state. Per-descriptor-index COUNTER (same OP_AGENT throughout — see above) so inserted/
+// state. Per-descriptor-index COUNTER (same OP_PEER throughout — see above) so inserted/
 // deleted/marked ids never clash within one multi-op transaction.
 const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null => {
   const path = CELL_PATHS[d.cell]!;
   const slot = docAtPath(probe, path);
   const n = positionCount(slot);
-  const id = pid(OP_AGENT, i);
-  const apply1 = (op: Op): Doc => apply(probe, tx({ origin: "op", agent: OP_AGENT }, op));
+  const id = pid(OP_PEER, i);
+  const apply1 = (op: Op): Doc => apply(probe, tx({ origin: "op", peer: OP_PEER }, op));
 
   if (d.kind === "insert") {
     const off = d.at % (n + 1);
@@ -165,12 +165,12 @@ test("apply(after, invert(t).tx) round-trips to the exact prior doc, over random
       }
       if (ops.length === 0) return; // every descriptor this run happened to be a no-op skip
 
-      const t = tx({ origin: "burst", agent: OP_AGENT }, ...ops);
+      const t = tx({ origin: "burst", peer: OP_PEER }, ...ops);
       const after = apply(before, t);
-      // Explicit same-agent, high-seeded allocator (see OP_AGENT/UNDO_ALLOC_START above) —
+      // Explicit same-peer, high-seeded allocator (see OP_PEER/UNDO_ALLOC_START above) —
       // mirrors history.ts's undo()/redo(), which threads exactly this kind of shared
       // allocator through invert() rather than relying on its allocator-less fallback.
-      const inv = invert(t, before, createAllocator(OP_AGENT, UNDO_ALLOC_START));
+      const inv = invert(t, before, createAllocator(OP_PEER, UNDO_ALLOC_START));
       if (inv.barrier !== false) throw new Error("path-scoped splice+mark transaction was reported as a barrier — the lift failed");
       const restored = apply(after, inv.tx);
 

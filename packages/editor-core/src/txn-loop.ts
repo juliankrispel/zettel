@@ -133,7 +133,7 @@ export interface TxnLoop {
   // not pay hundreds of renders). Adds NO History entry -- per-user undo (the
   // collaborative-undo policy) undoes only the local user's own edits, never a peer's.
   // But bypassing History must NOT bypass the id clock (Pin 1, load-bearing): every op id
-  // integrated here is fed to the allocator's `observe`, bumping its own same-agent
+  // integrated here is fed to the allocator's `observe`, bumping its own same-peer
   // high-water strictly past it -- see `idsInOp`'s doc comment below for why this must
   // include ids nested inside an island's opaque props/change payload, not just an op's
   // own top-level id. Returns false (no hooks called, no doc mutation) for an empty batch
@@ -187,7 +187,7 @@ export interface TxnLoop {
 // know about, minted or referenced -- `alloc.observe` no-ops on a non-advancing id, so
 // over-reporting is harmless):
 //   - `idsInRun`, for a non-text (island) run, additionally scans its `props` STRUCTURALLY for
-//     ids (`propsIds`, @zettel/model: any `agent`+`counter` object, plus an id range's last
+//     ids (`propsIds`, @zettel/model: any `peer`+`counter` object, plus an id range's last
 //     counter) -- never through the type's `idsInProps` facet, which throws on malformed peer
 //     props: that threw out of `applyExternal` AFTER `doc` had advanced, leaving the batch
 //     half-integrated, and a swallowed throw would let the allocator re-mint an id that
@@ -206,7 +206,7 @@ export interface TxnLoop {
 //     needs no doc to resolve the target island's type in, so a change whose island this
 //     loop's doc does not hold yet is covered too.
 const idsInRun = (r: Run): PositionId[] => {
-  if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i));
+  if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.peer, r.startId.counter + i));
   const ids: PositionId[] = [r.id];
   if (r.kind === "island") {
     ids.push(...propsIds(r.props));
@@ -254,24 +254,24 @@ const observeOpIds = (alloc: Allocator, t: Transaction): void => {
 
 export const createTxnLoop = (
   initialDoc: Doc,
-  opts?: { agent?: string; alloc?: Allocator; onSkip?: SkipSink; schema?: Schema },
+  opts?: { peer?: string; alloc?: Allocator; onSkip?: SkipSink; schema?: Schema },
 ): TxnLoop => {
   let doc = initialDoc;
   const { schema = defaultSchema } = opts ?? {};
-  // The session Allocator. DEFAULT (no `opts.alloc`): a fresh `createAllocator(agent, 1)` -- a
-  // distinct agent from the base doc's authors, so its ids never collide with the seed (the
+  // The session Allocator. DEFAULT (no `opts.alloc`): a fresh `createAllocator(peer, 1)` -- a
+  // distinct peer from the base doc's authors, so its ids never collide with the seed (the
   // long-standing contract; unchanged for every existing consumer). INJECTED (`opts.alloc`): the
-  // caller hands in its own Allocator instead -- the seam a consumer needs when the editor's agent
-  // is NOT distinct from the seed doc's own authoring agent (e.g. `@zettel/editor` mounting a
-  // region of a record authored by that SAME agent). The loop NEVER observes the seed doc, so the
-  // default's counter-1 start would collide with any same-agent id already in the seed; an injected
+  // caller hands in its own Allocator instead -- the seam a consumer needs when the editor's peer
+  // is NOT distinct from the seed doc's own authoring peer (e.g. `@zettel/editor` mounting a
+  // region of a record authored by that SAME peer). The loop NEVER observes the seed doc, so the
+  // default's counter-1 start would collide with any same-peer id already in the seed; an injected
   // allocator pre-seeded to the record's high-water (and shared across sibling editors) is how a
   // caller closes that gap -- see @zettel/editor's createEditor `alloc` opt and RegionEditors.
-  const alloc = opts?.alloc ?? createAllocator(opts?.agent ?? "user", 1);
-  // The session's History: the caller is itself the local agent (same id the allocator
+  const alloc = opts?.alloc ?? createAllocator(opts?.peer ?? "user", 1);
+  // The session's History: the caller is itself the local peer (same id the allocator
   // above uses), and every committed edit AND every undo/redo becomes one HistoryEntry --
   // see history.ts. `history` carries NO caret/selection field, ever (Doc/History purity).
-  let history: History = emptyHistory(alloc.agent);
+  let history: History = emptyHistory(alloc.peer);
 
   // Transactions OUT: `onCommit` listeners + the queue every commit site (`commit`,
   // `undoRedo`) pushes onto instead of firing listeners inline. Queueing is what lets a
@@ -351,7 +351,7 @@ export const createTxnLoop = (
   // IT LIVES IN THIS LOOP because the repair must MINT, and this is where the session allocator
   // is. Repairing from @zettel/editor was tried and reverted: MountHandle exposes no allocator
   // and `dispatch` takes caller-minted ops, so that layer would need a SECOND allocator under one
-  // agent -- the collision hazard a single shared allocator exists to prevent, which fails as
+  // peer -- the collision hazard a single shared allocator exists to prevent, which fails as
   // a duplicate-id generator with a latency fuse rather than loudly.
   //
   // The repair is an ORDINARY transaction through this same `commit` -- history, onCommit,
@@ -366,7 +366,7 @@ export const createTxnLoop = (
   const repairBlockless = (): void => {
     if (!hasNoBlocks(doc)) return;
     const op = spliceAt(doc, 0, 0, [marker(alloc.alloc(1)[0]!, schema.textBlock)]);
-    commit(tx({ origin: "repair-empty-doc", agent: alloc.agent }, op), "dispatch");
+    commit(tx({ origin: "repair-empty-doc", peer: alloc.peer }, op), "dispatch");
   };
 
   // THE CLOCK (causal-clock). This loop is one of the two engines allowed to choose a clock, and
@@ -378,7 +378,7 @@ export const createTxnLoop = (
   // `MAX_CLOCK` this cannot advance (one above it would read as 0 and lose to everything clocked).
   // It stamps WITH the ceiling instead: the write ties on clock and the name decides. A peer that
   // writes the maximum clock pins the doc to name order permanently; this is a documented
-  // limit, chosen over refusing writes. A host that replays a log ordered by `(seq, agent,
+  // limit, chosen over refusing writes. A host that replays a log ordered by `(seq, peer,
   // counter)` with seq equal to the clock has the same exposure for this loop's transactions at
   // the ceiling as the Store would (which is why the Store refuses there; see store.ts).
   const nextClock = (): number => Math.min(highClock(doc) + 1, MAX_CLOCK);
@@ -393,11 +393,11 @@ export const createTxnLoop = (
     // Pin 1 symmetry (mount-transaction-seam Task 7 acceptance -- the seam gap the
     // acceptance surfaced): `dispatch` commits CALLER-BUILT ops through this exact seam
     // (origin "dispatch"), with ids the caller minted -- possibly under this allocator's
-    // OWN agent (another session of the same user, or a caller that pre-allocated ids some
+    // OWN peer (another session of the same user, or a caller that pre-allocated ids some
     // other way), but never through THIS allocator's `alloc()`. Without observing them
     // here, this allocator's high-water stays wherever it was, so a LATER native edit
     // (typing, toggleMark, ...) could mint an id that collides with -- or ranks BELOW --
-    // an id the caller already committed under the same agent, silently losing pidCompare
+    // an id the caller already committed under the same peer, silently losing pidCompare
     // dominance, exactly the failure `applyExternal` already guards against
     // for a peer's transaction (see `applyExternal` below and its own doc comment). Fixed
     // the SAME way, and for every origin (not just "dispatch"): observe every op id THIS
@@ -505,10 +505,10 @@ export const createTxnLoop = (
       const beforeThis = doc;
       doc = apply(doc, t, opts?.onSkip);
       recordApplied(beforeThis, t, doc);
-      // Pin 1: advance the shared allocator's own same-agent high-water past every op id
+      // Pin 1: advance the shared allocator's own same-peer high-water past every op id
       // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
-      // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
-      // different agent's id.
+      // dominate (pidCompare) any same-peer op integrated here. `observe` no-ops for a
+      // different peer's id.
       observeOpIds(alloc, t);
     }
     // CONTAINMENT. These two hooks are PRESENTATION: they repaint and they move

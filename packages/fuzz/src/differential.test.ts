@@ -24,7 +24,7 @@ test("the differential harness: ArrayStore vs SumTree is bit-identical on LARGE 
 
 
 // Full FULL-space id enumeration for a run list, tagged with liveness — used below
-// to sample live/tombstoned/cross-agent ids for the id-space immutability check.
+// to sample live/tombstoned/cross-peer ids for the id-space immutability check.
 // (Deleted runs are RETAINED in `runs()` with `.deleted === true`, not removed —
 // see array-store.ts/sumtree.ts — so this single walk covers both live and
 // tombstoned ids without needing to track deletes as the op sequence applies.)
@@ -33,7 +33,7 @@ const idSpaceOf = (runs: readonly Run[]): { id: PositionId; deleted: boolean }[]
   for (const r of runs) {
     if (r.kind === "text") {
       for (let i = 0; i < r.text.length; i++) {
-        out.push({ id: pid(r.startId.agent, r.startId.counter + i), deleted: r.deleted === true });
+        out.push({ id: pid(r.startId.peer, r.startId.counter + i), deleted: r.deleted === true });
       }
     } else {
       out.push({ id: r.id, deleted: r.deleted === true });
@@ -88,17 +88,17 @@ test("immutability: a retained old version is never mutated by later edits", () 
           // `idIndex` (Finding 2's own scope), so a HAMT node mutated in place by a
           // LATER edit could corrupt `offsetOf`/`isDeleted` on this retained
           // version without the snapshot above ever noticing. Sample ~8 ids
-          // spanning live / tombstoned / cross-agent (base uses agent "base";
+          // spanning live / tombstoned / cross-peer (base uses peer "base";
           // inserts use "ins0", "ins1", ... — see specToOp) and snapshot their
           // id-space reads too, to be re-verified after all later edits below.
           const entries = idSpaceOf([...d.store.runs()]);
           const liveIds = entries.filter((e) => !e.deleted).map((e) => e.id);
           const deadIds = entries.filter((e) => e.deleted).map((e) => e.id);
-          const crossAgentIds = entries.filter((e) => e.id.agent !== "base").map((e) => e.id);
+          const crossPeerIds = entries.filter((e) => e.id.peer !== "base").map((e) => e.id);
           const sampleIds = [
             ...spreadSample(liveIds, 3),
             ...spreadSample(deadIds, 3),
-            ...spreadSample(crossAgentIds, 3),
+            ...spreadSample(crossPeerIds, 3),
           ];
           keptIdSnap = sampleIds.map((id) => ({ id, off: d.store.offsetOf(id), del: d.store.isDeleted(id) }));
         }
@@ -299,7 +299,7 @@ test("the differential harness catches a deliberately broken backend (materializ
 const idsOfRuns = (runs: readonly Run[]): PositionId[] => {
   const out: PositionId[] = [];
   for (const r of runs) {
-    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(pid(r.startId.agent, r.startId.counter + i));
+    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(pid(r.startId.peer, r.startId.counter + i));
     else out.push(r.id);
   }
   return out;

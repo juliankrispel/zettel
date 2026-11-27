@@ -36,15 +36,15 @@ test("observeIds advances the allocator past an island-change id whose target is
 
   // Transaction 1 (an earlier arrival in the SAME batch): creates the island. Transaction 2 (a
   // later arrival in the SAME batch): an island-CHANGE against that island, carrying a fresh id
-  // under the SAME agent as the editor's own allocator -- the two-allocators-one-seat shape
-  // (a host's write path and its editor share one agent name) that makes a missed observe a real, same-agent collision
+  // under the SAME peer as the editor's own allocator -- the two-allocators-one-seat shape
+  // (a host's write path and its editor share one peer name) that makes a missed observe a real, same-peer collision
   // hazard, not just a cosmetic gap.
-  const create = tx({ origin: "remote", agent: "julian" }, spliceAt(base, positionCount(base), 0, [island(islandId, TYPE)]));
+  const create = tx({ origin: "remote", peer: "julian" }, spliceAt(base, positionCount(base), 0, [island(islandId, TYPE)]));
   const freshChangeId = pid("julian", 50);
   const changeOp: IslandChange = { op: "island", islandId, change: { id: freshChangeId } };
-  const change = tx({ origin: "remote", agent: "julian" }, changeOp);
+  const change = tx({ origin: "remote", peer: "julian" }, changeOp);
 
-  const loop = createTxnLoop(base, { agent: "julian" });
+  const loop = createTxnLoop(base, { peer: "julian" });
 
   // Fixture check FIRST: the loop's own doc genuinely does not contain the island before
   // `observeIds` runs -- `observeIds` never applies anything, so this stays true throughout.
@@ -58,6 +58,6 @@ test("observeIds advances the allocator past an island-change id whose target is
 
   // THE GATE: the editor's own allocator must have observed `freshChangeId` even though the
   // island it targets was only just created by an EARLIER transaction in this SAME call --
-  // its next same-agent mint must land strictly above it.
+  // its next same-peer mint must land strictly above it.
   expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(freshChangeId.counter);
 });

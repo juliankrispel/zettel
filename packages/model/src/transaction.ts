@@ -1,4 +1,4 @@
-import type { AgentId, PositionId, Allocator } from "./ids.js";
+import type { PeerId, PositionId, Allocator } from "./ids.js";
 import { serializePositionId, validClock } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
@@ -15,7 +15,7 @@ import { findIslandAt } from "./resolve-island.js";
 
 // `clock` is the transaction's Lamport clock. It decides a last-writer-wins race before the
 // writer's name does; absent reads as 0, so a clockless transaction behaves as it always has.
-export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string; readonly clock?: number }
+export interface TxMeta { readonly origin: string; readonly peer: PeerId; readonly undoGroup?: string; readonly clock?: number }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
 
 export type Inverted =
@@ -82,7 +82,7 @@ const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId) =
 // splice op sharing ONE `livenessId` (the type only carries one), which is fine — the
 // liveness register is per-atom, so the same op identity stamping two disjoint atom
 // groups (one deleted, one revived) is exactly what a single LWW-register write means.
-// A delete or revive now REQUIRES that livenessId, allocated from the acting agent's
+// A delete or revive now REQUIRES that livenessId, allocated from the acting peer's
 // allocator (`alloc`) — the SAME allocator instance threaded through by `invert`.
 //
 // Totality over the THREE splice shapes a `Splice` can carry (insert, deleteIds,
@@ -167,9 +167,9 @@ export const invertWith = (
   }
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
-  // t.meta.agent — true for local undo, but the real entry point (history.ts undo/redo)
+  // t.meta.peer — true for local undo, but the real entry point (history.ts undo/redo)
   // threads a shared session allocator instead of hitting this fallback.
-  const a = alloc ?? fallbackAlloc(t.meta.agent);
+  const a = alloc ?? fallbackAlloc(t.meta.peer);
 
   // 1. Invert splices AND island ops, reverse op order (marks contribute nothing here —
   // they're base-diffed against `before`/`D` in step 3 below).
@@ -305,7 +305,7 @@ const idsOf = (runs: readonly Run[]): PositionId[] => {
   for (const r of runs)
     if (r.kind === "text")
       for (let i = 0; i < r.text.length; i++)
-        out.push({ agent: r.startId.agent, counter: r.startId.counter + i });
+        out.push({ peer: r.startId.peer, counter: r.startId.counter + i });
     else
       out.push(r.id);
   return out;

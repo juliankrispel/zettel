@@ -33,7 +33,7 @@ const TABLE_ID = pid("tbl", 0);
 const ROW0 = pid("row", 0);
 const COL0 = pid("col", 0);
 const cellSlotId = cellKey(ROW0, COL0);
-const tableZid = `${TABLE_ID.agent}:${TABLE_ID.counter}`;
+const tableZid = `${TABLE_ID.peer}:${TABLE_ID.counter}`;
 
 const tableDoc = (): Doc => {
   const cellDoc = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CELL"));
@@ -52,7 +52,7 @@ test("deleting a placed island via an external splice: no throw, host cardinalit
   const count = positionCount(before);
   const op = spliceAt(before, count - 1, 1, undefined, undefined, undefined, pid("peer", 999));
 
-  expect(() => handle!.applyExternal(tx({ origin: "remote", agent: "peer" }, op))).not.toThrow();
+  expect(() => handle!.applyExternal(tx({ origin: "remote", peer: "peer" }, op))).not.toThrow();
 
   // Node CARDINALITY, not first-match: both the island shell and its cell host are gone,
   // not just "no longer the first querySelector hit".

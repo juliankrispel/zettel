@@ -13,12 +13,12 @@ import {
 } from "./index.js";
 
 const propsOf = (island: ReturnType<typeof applyTableChange>): TableProps => island.props as unknown as TableProps;
-const cIds = (ids: readonly { agent: string; counter: number }[]): string[] => ids.map((p) => `${p.agent}:${p.counter}`);
+const cIds = (ids: readonly { peer: string; counter: number }[]): string[] => ids.map((p) => `${p.peer}:${p.counter}`);
 
 test("removeRow then reviveRow (higher livenessId) makes the row live again", () => {
   const t = tableIsland(pid("t", 0), [pid("r", 0), pid("r", 1)], [pid("c", 0)]);
   const lidA = pid("a", 1);
-  const lidB = pid("a", 2); // same agent, higher counter -> strictly wins pidCompare
+  const lidB = pid("a", 2); // same peer, higher counter -> strictly wins pidCompare
   expect(pidCompare(lidB, lidA)).toBeGreaterThan(0);
 
   const removed = applyTableChange(t, { kind: "setRowLiveness", id: pid("r", 0), deleted: true, livenessId: lidA }, 0);
@@ -37,7 +37,7 @@ test("removeRow then reviveRow (higher livenessId) makes the row live again", ()
 test("LWW: a lower-livenessId write loses to an existing higher one, regardless of order", () => {
   const base = tableIsland(pid("t", 0), [pid("r", 0), pid("r", 1)], [pid("c", 0)]);
   const lidLow = pid("a", 1);
-  const lidHigh = pid("b", 1); // "b" > "a" agent-first -> lidHigh wins pidCompare over lidLow
+  const lidHigh = pid("b", 1); // "b" > "a" peer-first -> lidHigh wins pidCompare over lidLow
 
   // Order 1: high arrives first (revive), then a stale low-livenessId remove arrives -> loses.
   const highFirst = applyTableChange(base, { kind: "setRowLiveness", id: pid("r", 0), deleted: false, livenessId: lidHigh }, 0);

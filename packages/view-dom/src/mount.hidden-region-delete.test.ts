@@ -4,7 +4,7 @@
 //
 // The record's comment region -- an `aside` marker plus one opaque `comment-thread` island
 // per thread -- is appended at the document's TRUE end (`positionCount`). So is `zettel append`.
-// The moment an agent appended prose after a comment existed, the region was stranded in the
+// The moment a peer appended prose after a comment existed, the region was stranded in the
 // MIDDLE of the body while staying invisible on screen (`showBlock: isBodyBlock`). From then on
 // any selection crossing that seam resolved to one contiguous [lo, hi) and the delete tombstoned
 // the islands along with the prose.
@@ -46,7 +46,7 @@ const atEnd = (): Doc => doc(
 
 const threadAlive = (d: Doc): boolean => {
   for (const r of d.store.runs())
-    if (r.kind === "island" && r.id.agent === "t" && r.id.counter === 0) return r.deleted !== true;
+    if (r.kind === "island" && r.id.peer === "t" && r.id.counter === 0) return r.deleted !== true;
   return false;
 };
 

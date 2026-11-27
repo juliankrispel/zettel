@@ -7,7 +7,7 @@ test("projector matches fresh project on first call and after an edit", () => {
   const p = projector();
   let d = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
-  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 3, 0, [text(pid("a", 0), "X")])));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 3, 0, [text(pid("a", 0), "X")])));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 });
 
@@ -27,7 +27,7 @@ test("a mark op that lands on an untouched chunk is picked up even though the ch
   const p = projector();
   let d: Doc = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
-  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 4, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 1, 4, "bold", pid("a", 0), true)));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 });
 
@@ -37,9 +37,9 @@ test("projector is bit-identical to fresh project on a multi-chunk sumTree doc a
   let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 
-  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 5, 210, "bold", pid("a", 0), true))); // crosses a chunk seam
+  d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 5, 210, "bold", pid("a", 0), true))); // crosses a chunk seam
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 
-  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 });

@@ -9,7 +9,7 @@ import { test, expect, type Page } from "@playwright/test";
 //   1. DOM   -- the block's tag + textContent, read via page.locator.
 //   2. model -- window.__materialize() over window.__editor.getDoc().
 //   3. caret -- window.getSelection() resolved to a model live-offset via
-//      window.__offsetOf(agent, counter) (the block's data-z) + the DOM
+//      window.__offsetOf(peer, counter) (the block's data-z) + the DOM
 //      offset within its (single, merged) text node. This is computed here
 //      in the test from primitives the demo exposes -- it does not call
 //      into view-dom's own internal caret-reading code -- so it is a
@@ -43,7 +43,7 @@ declare global {
       redo(): void;
     };
     __materialize(): string;
-    __offsetOf(agent: string, counter: number): number | null;
+    __offsetOf(peer: string, counter: number): number | null;
     // Task 6: a toolbar-less format-inspection path (see ../demo/entry.ts) --
     // attributesAt() over the current doc at a model offset, exposed so this
     // e2e can read back the mark state a Ctrl/Cmd+B/I gesture writes, without
@@ -67,7 +67,7 @@ declare global {
 const MID_TEXT = "second paragraph, sized to fill exactly one sumTree leaf (64)!!!";
 
 // Resolves the current collapsed selection to a model live-offset, using
-// only the block's `data-z` (agent:counter) + window.__offsetOf, plus the
+// only the block's `data-z` (peer:counter) + window.__offsetOf, plus the
 // DOM offset within whatever node the selection actually landed on. Blocks
 // in this scenario are always flat (no nested blocks) and have at most one
 // merged text node, so a non-text landing node (the block element itself,
@@ -83,9 +83,9 @@ const readModelCaret = (page: Page): Promise<number> =>
     let el: Element | null = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
     while (el && !el.hasAttribute("data-z")) el = el.parentElement;
     if (!el) throw new Error("selection is outside any block");
-    const [agent, counterStr] = el.getAttribute("data-z")!.split(":");
-    const blockStart = window.__offsetOf(agent!, Number(counterStr));
-    if (blockStart === null) throw new Error(`block ${agent}:${counterStr} not live`);
+    const [peer, counterStr] = el.getAttribute("data-z")!.split(":");
+    const blockStart = window.__offsetOf(peer!, Number(counterStr));
+    if (blockStart === null) throw new Error(`block ${peer}:${counterStr} not live`);
     const domOffset =
       node.nodeType === Node.TEXT_NODE ? r.startOffset : r.startOffset === 0 ? 0 : (el.textContent ?? "").length;
     return blockStart + 1 + domOffset;

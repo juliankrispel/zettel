@@ -1,38 +1,38 @@
 import { resolveAnchor } from "./anchor.js";
 import { type Doc } from "./doc.js";
-import { stampCompare, type AgentId, type PositionId } from "./ids.js";
+import { stampCompare, type PeerId, type PositionId } from "./ids.js";
 import { retiredSet, isLiveClaim, type MarkOp } from "./marks.js";
 
-// The address IS the byline: a PositionId's agent is its author, a field read
+// The address IS the byline: a PositionId's peer is its author, a field read
 // that cannot drift (renaming is forbidden). Works on a tombstoned id — the id
 // carries its author regardless of liveness. For a live offset, compose
 // authorOf(positionIdAt(doc, offset)).
-export const authorOf = (id: PositionId): AgentId => id.agent;
+export const authorOf = (id: PositionId): PeerId => id.peer;
 
 // The authorship map of a live-space range [from, to): one segment per MAXIMAL
-// contiguous same-agent span. RLE run boundaries ARE authorship boundaries (a
-// text run's chars share one startId.agent), so this is exact and O(runs).
-export const authorship = (doc: Doc, from: number, to: number): readonly { from: number; to: number; agent: AgentId }[] => {
-  const out: { from: number; to: number; agent: AgentId }[] = [];
+// contiguous same-peer span. RLE run boundaries ARE authorship boundaries (a
+// text run's chars share one startId.peer), so this is exact and O(runs).
+export const authorship = (doc: Doc, from: number, to: number): readonly { from: number; to: number; peer: PeerId }[] => {
+  const out: { from: number; to: number; peer: PeerId }[] = [];
   let off = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted === true) continue; // live space
     const len = r.kind === "text" ? r.text.length : 1;
-    const agent = r.kind === "text" ? r.startId.agent : r.id.agent;
+    const peer = r.kind === "text" ? r.startId.peer : r.id.peer;
     const runFrom = off;
     off += len;
     const segFrom = Math.max(runFrom, from);
     const segTo = Math.min(off, to);
     if (segFrom >= segTo) continue;
     const last = out[out.length - 1];
-    if (last !== undefined && last.agent === agent && last.to === segFrom) last.to = segTo; // coalesce adjacent same-agent
-    else out.push({ from: segFrom, to: segTo, agent });
+    if (last !== undefined && last.peer === peer && last.to === segFrom) last.to = segTo; // coalesce adjacent same-peer
+    else out.push({ from: segFrom, to: segTo, peer });
   }
   return out;
 };
 
 // THE per-offset LWW fold itself (half-open [s,e), winner by stampCompare(op.id) — the clock,
-// then agent, then counter), exposed as the OP rather than
+// then peer, then counter), exposed as the OP rather than
 // a derived field, so a caller that needs the id (not just the value or the author) has one
 // place to get it. `attributesAt` and `markAuthorOf` are both this fold, read differently
 // (attributesAt projects EVERY type's value at once; markAuthorOf projects one type's author);
@@ -54,15 +54,15 @@ export const markOpAt = (doc: Doc, offset: number, markType: string): MarkOp | u
 
 // Who applied the winning mark of `markType` at `offset` (who bolded != who
 // wrote). The IDENTICAL LWW fold as attributesAt (half-open [s,e), winner by
-// stampCompare(op.id) — the clock, then agent, then counter), returning the surviving op's
+// stampCompare(op.id) — the clock, then peer, then counter), returning the surviving op's
 // author iff it's an active `add`.
 // "Identical" includes the retirement clause: a retired claim has no
 // author to credit, and a retirement is not itself a claim. This is the FIFTH
 // reader to honour it, and missing this one
 // would have kept crediting an author for a claim that is no longer live.
-export const markAuthorOf = (doc: Doc, offset: number, markType: string): AgentId | undefined => {
+export const markAuthorOf = (doc: Doc, offset: number, markType: string): PeerId | undefined => {
   const winner = markOpAt(doc, offset, markType);
-  return winner !== undefined && winner.action === "add" ? winner.id.agent : undefined;
+  return winner !== undefined && winner.action === "add" ? winner.id.peer : undefined;
 };
 
 /**
@@ -90,36 +90,36 @@ export const liveClaimsCovering = (
   return out;
 };
 
-// Every position `agent` ADDED (inserted) with counter >= watermark, in doc
+// Every position `peer` ADDED (inserted) with counter >= watermark, in doc
 // order, FULL space (a tombstoned position was still added). Counters are the
-// unified Lamport clock — sparse per agent — so filter by the ACTUAL ids, never
+// unified Lamport clock — sparse per peer — so filter by the ACTUAL ids, never
 // an assumed-dense [watermark, max] range.
-export const addedSince = (doc: Doc, agent: AgentId, watermark: number): readonly PositionId[] => {
+export const addedSince = (doc: Doc, peer: PeerId, watermark: number): readonly PositionId[] => {
   const out: PositionId[] = [];
   for (const r of doc.store.runs()) {
     if (r.kind === "text") {
       for (let i = 0; i < r.text.length; i++) {
         const counter = r.startId.counter + i;
-        if (r.startId.agent === agent && counter >= watermark) out.push({ agent, counter });
+        if (r.startId.peer === peer && counter >= watermark) out.push({ peer, counter });
       }
-    } else if (r.id.agent === agent && r.id.counter >= watermark) {
-      out.push({ agent: r.id.agent, counter: r.id.counter });
+    } else if (r.id.peer === peer && r.id.counter >= watermark) {
+      out.push({ peer: r.id.peer, counter: r.id.counter });
     }
   }
   return out;
 };
 
 // Who tombstoned `id`, off the liveness register: the run owning `id`,
-// if deleted, reports its livenessId.agent (the op that flipped its liveness).
+// if deleted, reports its livenessId.peer (the op that flipped its liveness).
 // undefined for a live position, a never-deleted atom (no livenessId), or a
 // foreign id.
-export const deleterOf = (doc: Doc, id: PositionId): AgentId | undefined => {
+export const deleterOf = (doc: Doc, id: PositionId): PeerId | undefined => {
   for (const r of doc.store.runs()) {
     const owns = r.kind === "text"
-      ? r.startId.agent === id.agent && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length
-      : r.id.agent === id.agent && r.id.counter === id.counter;
+      ? r.startId.peer === id.peer && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length
+      : r.id.peer === id.peer && r.id.counter === id.counter;
     if (!owns) continue;
-    return r.deleted === true && r.livenessId !== undefined ? r.livenessId.agent : undefined;
+    return r.deleted === true && r.livenessId !== undefined ? r.livenessId.peer : undefined;
   }
   return undefined; // foreign id
 };

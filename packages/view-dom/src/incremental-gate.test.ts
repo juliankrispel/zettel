@@ -33,23 +33,23 @@ import { rootBlocks } from "@zettel/projection";
 const BLOCK_COUNT = 40;
 const LEAF = 64; // marker(1 position) + text(63 chars) == sumTree's LEAF_TARGET (see sumtree.ts)
 
-// BLOCK_COUNT flat paragraph blocks on `agentId`, each sized to EXACTLY fill its OWN
+// BLOCK_COUNT flat paragraph blocks on `peerId`, each sized to EXACTLY fill its OWN
 // sumTree leaf (marker + 63-char text = 64 atoms). This is load-bearing, not cosmetic:
 // sumTree dirties per-CHUNK, so unless every block owns a private leaf, editing any one
 // block would dirty a shared leaf and rebuild every block sharing it -- defeating the very
 // reference-stability the O(dirty) gate exists to prove. Mirrors the identical fixture
 // rationale in reconcile.incremental.test.ts and projection-incremental.test.ts.
-const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
+const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) {
-    runs.push(marker(pid(agentId, i * LEAF), "paragraph"));
-    runs.push(text(pid(agentId, i * LEAF + 1), "x".repeat(LEAF - 1)));
+    runs.push(marker(pid(peerId, i * LEAF), "paragraph"));
+    runs.push(text(pid(peerId, i * LEAF + 1), "x".repeat(LEAF - 1)));
   }
   return runs;
 };
 
-const sumTreeDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
-const arrayStoreDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: arrayStore(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
+const sumTreeDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(peerId, n)), markOps: [], unplaced: new Map() });
+const arrayStoreDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: arrayStore(flatRuns(peerId, n)), markOps: [], unplaced: new Map() });
 
 const CHECKED_TASK_COUNT = 40;
 const TASK_TEXT = "x".repeat(LEAF - 2);
@@ -388,7 +388,7 @@ test("Gate 5 -- non-successor full fallback: reconciling an unrelated doc B agai
   const genA = reconcile(root, treeA, undefined);
   expect(genA.touched).toBe(BLOCK_COUNT);
 
-  // doc B: a genuinely unrelated lineage -- fresh agent "other", different block count and
+  // doc B: a genuinely unrelated lineage -- fresh peer "other", different block count and
   // content, projected through the SAME projector session `p` (exercising the projector's
   // own cross-lineage handling, not just the view's reference-miss). None of B's ids overlap
   // A's, so none of its BlockNodes can be reference-equal to A's (asserted below).

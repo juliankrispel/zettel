@@ -9,7 +9,7 @@ import {
 // txA, so the mark rebases through `rebase` alongside the filing (the point of this
 // regression: a mark minted in the SAME transaction as the island-file it anchors must
 // survive a concurrent body edit exactly as the filing itself does).
-// Transaction B = body splice inserting 4 chars at offset 0 by another agent
+// Transaction B = body splice inserting 4 chars at offset 0 by another peer
 // Test: rebase(A, B) preserves A's island-file op (and its mark op), and A-then-B ==
 // B-then-A serialization.
 test("regression 002: unplaced-rebase-convergence", () => {
@@ -45,15 +45,15 @@ test("regression 002: unplaced-rebase-convergence", () => {
   // Transaction A: file the island + add anchor mark (both ops in ONE transaction --
   // the plan's shape: a filing and the mark that anchors it are minted together).
   const txA = tx(
-    { origin: "a", agent: "a" },
+    { origin: "a", peer: "a" },
     { op: "island-file", island },
     { op: "mark", markOp: anchorMark },
   );
 
-  // Transaction B: insert 4 chars at offset 0 by agent "b"
+  // Transaction B: insert 4 chars at offset 0 by peer "b"
   const allocB = createAllocator("b", 0);
   const txB = tx(
-    { origin: "b", agent: "b" },
+    { origin: "b", peer: "b" },
     spliceAt(base, 0, 0, [text(allocB.alloc(2)[0]!, "XXXX")]),
   );
 

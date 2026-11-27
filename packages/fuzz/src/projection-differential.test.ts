@@ -92,7 +92,7 @@ const arbOpSpec = (maxOffset: number, maxSpan: number, maxDel: number, maxIns: n
     }),
   );
 
-// Small base: alternating paragraph markers and short text runs, ids from agent
+// Small base: alternating paragraph markers and short text runs, ids from peer
 // "base" (mirrors differential.test.ts's arbBaseRuns).
 const arbBaseRuns: fc.Arbitrary<Run[]> = fc
   .array(fc.record({ isMarker: fc.boolean(), s: fc.stringMatching(/^[a-z]{0,4}$/) }), { minLength: 0, maxLength: 8 })

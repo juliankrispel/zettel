@@ -9,9 +9,9 @@ const seen: number[] = [];
 test("a facet that ignores the clock still converges, and applyOp passes the clock", () => {
   defineIslandModel(TYPE, {
     applyChange: (isl: IslandRun, change: unknown) => {
-      const c = change as { v: string; id: { agent: string; counter: number } };
+      const c = change as { v: string; id: { peer: string; counter: number } };
       const prev = isl.props["by"] as string | undefined;
-      const key = `${c.id.agent}:${c.id.counter}`;
+      const key = `${c.id.peer}:${c.id.counter}`;
       if (prev !== undefined && prev >= key) return isl;
       return { ...isl, props: { ...isl.props, v: c.v, by: key } };
     },
@@ -19,8 +19,8 @@ test("a facet that ignores the clock still converges, and applyOp passes the clo
   });
   const id = pid("i", 1);
   const seed: Doc = doc(marker(pid("p", 0), "paragraph"), island(id, TYPE, {}, {}));
-  const w = (agent: string, clock: number, v: string) =>
-    tx({ agent, origin: "test", clock }, { op: "island", islandId: id, change: { v, id: pid(agent, 5) } });
+  const w = (peer: string, clock: number, v: string) =>
+    tx({ peer, origin: "test", clock }, { op: "island", islandId: id, change: { v, id: pid(peer, 5) } });
   const z = w("z", 1, "z"), a = w("a", 2, "a");
   const x = apply(apply(seed, z), a), y = apply(apply(seed, a), z);
   expect(requireIsland(x, id).island.props["v"]).toBe(requireIsland(y, id).island.props["v"]);
@@ -33,10 +33,10 @@ test("a facet that ignores the clock still converges, and applyOp passes the clo
   });
   const sid = pid("s", 1);
   apply(doc(marker(pid("p", 0), "paragraph"), island(sid, "clock-spy", {}, {})),
-    tx({ agent: "a", origin: "test", clock: 7 }, { op: "island", islandId: sid, change: {} }),
+    tx({ peer: "a", origin: "test", clock: 7 }, { op: "island", islandId: sid, change: {} }),
   );
   apply(doc(marker(pid("p", 0), "paragraph"), island(sid, "clock-spy", {}, {})),
-    tx({ agent: "a", origin: "test" }, { op: "island", islandId: sid, change: {} }),
+    tx({ peer: "a", origin: "test" }, { op: "island", islandId: sid, change: {} }),
   );
   expect(seen).toEqual([7, 0]);
   expect(getIslandModel("clock-spy")).toBeDefined();

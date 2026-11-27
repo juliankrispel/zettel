@@ -21,9 +21,9 @@ export const findIsland = (doc: Doc, id: PositionId): IslandHit | undefined => {
 
 export class IslandAbsentError extends Error {
   constructor(readonly islandId: PositionId) {
-    // Human-readable `agent@counter` (matches the skip-detail convention in ops.ts)
+    // Human-readable `peer@counter` (matches the skip-detail convention in ops.ts)
     // alongside the canonical serialized token, for anyone grepping logs by either form.
-    super(`island ${islandId.agent}@${islandId.counter} (${serializePositionId(islandId)}) not in doc (placed or unplaced)`);
+    super(`island ${islandId.peer}@${islandId.counter} (${serializePositionId(islandId)}) not in doc (placed or unplaced)`);
   }
 }
 

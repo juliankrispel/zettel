@@ -59,7 +59,7 @@ afterEach(() => {
 test("an island-free keystroke does not open the whole-record runs door to refresh host bindings", () => {
   const base = doc(marker(pid("plain", 0), "paragraph"), text(pid("plain", 1), "hello"));
   const { store, counts } = instrumentSuccessors(base.store);
-  handle = mount(root, { ...base, store }, { agent: "writer" });
+  handle = mount(root, { ...base, store }, { peer: "writer" });
 
   // Prime the same Reading memo entry the input path uses, then isolate the commit/render half.
   readingOf(handle.getDoc());

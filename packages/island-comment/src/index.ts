@@ -13,7 +13,7 @@
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less upstream
 // program (model/projection/fuzz).
 import { arrayStore, defineIslandModel, isLiveClaim, pidEquals, retiredSet, serializePositionId, stampCompare, withClock } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId, Op, IslandReMint, Stamp } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, PeerId, Op, IslandReMint, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -34,17 +34,17 @@ export const COMMENT_MARK = "comment";
 // setResolved op that won it by `stampCompare` (the transaction's clock first, the writer's
 // name only on a tie), so concurrent resolves converge and a later resolve always lands.
 //
-// A reaction is a toggleable claim by an agent about a seat (mutable → LWW
-// register). Register key = (target, claiming agent, emoji). Because the agent is IN the key, two
-// agents' claims are separate registers and never LWW-override each other; only an agent's own
-// toggle history competes with itself. `emoji`/`target`/`agent` are denormalized onto the entry so
+// A reaction is a toggleable claim by a peer about a seat (mutable → LWW
+// register). Register key = (target, claiming peer, emoji). Because the peer is IN the key, two
+// peers' claims are separate registers and never LWW-override each other; only a peer's own
+// toggle history competes with itself. `emoji`/`target`/`peer` are denormalized onto the entry so
 // readers group chips without parsing the opaque key.
 export interface ReactionEntry {
   readonly present: boolean;
   readonly opId: Stamp;
   readonly emoji: string;
   readonly target: PositionId;
-  readonly agent: AgentId;
+  readonly peer: PeerId;
 }
 
 export interface IdRange {
@@ -98,7 +98,7 @@ export const commentThreadIsland = (id: PositionId, body: Doc, props: CommentPro
 
 export const expandIdRanges = (ranges: readonly IdRange[]): PositionId[] => {
   const out: PositionId[] = [];
-  for (const r of ranges) for (let i = 0; i < r.length; i++) out.push({ agent: r.id.agent, counter: r.id.counter + i });
+  for (const r of ranges) for (let i = 0; i < r.length; i++) out.push({ peer: r.id.peer, counter: r.id.counter + i });
   return out;
 };
 
@@ -106,13 +106,13 @@ const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
 // The reaction register's map key. Never parsed back — used only for Map identity — so
-// what correctness needs is INJECTIVITY over distinct (target, agent, emoji) triples, not
+// what correctness needs is INJECTIVITY over distinct (target, peer, emoji) triples, not
 // un-parseability: `target.counter` is numeric and `emoji` trails greedily, so the only
-// collision vector is an agent id literally containing "|" (agent ids are trusted → safe).
-// Target first (as pidKey), then the claiming agent, then the emoji.
-const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
-export const reactionKey = (target: PositionId, agent: AgentId, emoji: string): string =>
-  `${pidKey(target)}|${agent}|${emoji}`;
+// collision vector is a peer id literally containing "|" (peer ids are trusted → safe).
+// Target first (as pidKey), then the claiming peer, then the emoji.
+const pidKey = (id: PositionId): string => `${id.peer}:${id.counter}`;
+export const reactionKey = (target: PositionId, peer: PeerId, emoji: string): string =>
+  `${pidKey(target)}|${peer}|${emoji}`;
 
 // LWW register write (mirrors island-table's writeLiveness): keep the entry whose opId
 // wins stampCompare (clock, then name); a non-winning writer is stale and loses — so the same write twice, or two
@@ -131,7 +131,7 @@ const writeReaction = (
 // LWW register whose winner is the op's stamp by `stampCompare` (the transaction's clock first,
 // the writer's name only on a tie), so applying two concurrent resolves in either order yields
 // byte-identical props and the later write wins.
-// `react` is the same LWW discipline over the (target, agent, emoji)-keyed register.
+// `react` is the same LWW discipline over the (target, peer, emoji)-keyed register.
 // An unknown change is identity (faithful — no throw, no schema rejection), matching the model's
 // discipline.
 const applyComment = (island: IslandRun, change: unknown, clock: number): IslandRun => {
@@ -149,8 +149,8 @@ const applyComment = (island: IslandRun, change: unknown, clock: number): Island
     return { ...island, props: { ...p, proposal: { ...p.proposal, status: c.status, decidedBy: stamp } } };
   }
   if (c.kind === "react") {
-    const key = reactionKey(c.target, c.id.agent, c.emoji);
-    const entry: ReactionEntry = { present: c.value, opId: withClock(c.id, clock), emoji: c.emoji, target: c.target, agent: c.id.agent };
+    const key = reactionKey(c.target, c.id.peer, c.emoji);
+    const entry: ReactionEntry = { present: c.value, opId: withClock(c.id, clock), emoji: c.emoji, target: c.target, peer: c.id.peer };
     return { ...island, props: { ...p, reactions: writeReaction(p.reactions, key, entry) } };
   }
   return island; // unknown change: identity (faithful — no throw)
@@ -194,7 +194,7 @@ const idsInCommentProps = (props: CommentProps): PositionId[] => {
     // learn it exists.
     for (const r of [...props.proposal.removes, ...props.proposal.inserts]) {
       ids.push(r.id);
-      if (r.length > 1) ids.push({ agent: r.id.agent, counter: r.id.counter + r.length - 1 });
+      if (r.length > 1) ids.push({ peer: r.id.peer, counter: r.id.counter + r.length - 1 });
     }
   }
   return ids;
@@ -215,24 +215,24 @@ export const react = (islandId: PositionId, id: PositionId, target: PositionId, 
   change(islandId, { kind: "react", id, target, emoji, value }, path); // touches reactions
 
 // Read model for chips: present reactions on `target`, grouped by emoji. Deterministic order
-// (agents sorted, chips sorted by emoji) so CLI/web output is stable. Consumed by the CLI reader
+// (peers sorted, chips sorted by emoji) so CLI/web output is stable. Consumed by the CLI reader
 // and the rail card.
 export interface ReactionSummary {
   readonly emoji: string;
   readonly count: number;
-  readonly agents: readonly AgentId[];
+  readonly peers: readonly PeerId[];
 }
 
 export const summarizeReactions = (props: CommentProps, target: PositionId): ReactionSummary[] => {
-  const byEmoji = new Map<string, AgentId[]>();
+  const byEmoji = new Map<string, PeerId[]>();
   for (const e of Object.values(props.reactions ?? {})) {
     if (!e.present || !pidEquals(e.target, target)) continue;
-    const agents = byEmoji.get(e.emoji) ?? [];
-    agents.push(e.agent);
-    byEmoji.set(e.emoji, agents);
+    const peers = byEmoji.get(e.emoji) ?? [];
+    peers.push(e.peer);
+    byEmoji.set(e.emoji, peers);
   }
   return [...byEmoji.entries()]
-    .map(([emoji, agents]) => ({ emoji, count: agents.length, agents: [...agents].sort() }))
+    .map(([emoji, peers]) => ({ emoji, count: peers.length, peers: [...peers].sort() }))
     .sort((a, b) => (a.emoji < b.emoji ? -1 : a.emoji > b.emoji ? 1 : 0));
 };
 
@@ -244,7 +244,7 @@ export const summarizeReactions = (props: CommentProps, target: PositionId): Rea
 // fixed "undo" rule, so undoing a REDUNDANT change (same value as before) is a
 // no-visible-change restore, not a spurious flip. The inverse carries a FRESH `id` from
 // `alloc` — never the original op's id. The undo carrying it is stamped with a fresh, higher
-// clock, so it wins `stampCompare` on the clock; the fresh counter settles a same-agent tie at
+// clock, so it wins `stampCompare` on the clock; the fresh counter settles a same-peer tie at
 // equal clocks.
 //
 // `setResolved`'s absent-at-creation state (a fresh thread has no `resolved` key) restores
@@ -252,17 +252,17 @@ export const summarizeReactions = (props: CommentProps, target: PositionId): Rea
 // `resolvedBy` as "no prior writer"; `?? false` here is that same default surfacing on
 // restore).
 //
-// `react` restores the target key's PRIOR `present` value from the SAME (target, agent,
-// emoji)-keyed register `applyComment` writes — reading `c.id.agent`, not `alloc.agent`,
+// `react` restores the target key's PRIOR `present` value from the SAME (target, peer,
+// emoji)-keyed register `applyComment` writes — reading `c.id.peer`, not `alloc.peer`,
 // to look up the key. INVARIANT: you only ever undo your OWN reactions (local History is
-// local-agent-only), so `alloc.agent === c.id.agent`, meaning the inverse's key —
-// `reactionKey(target, freshId.agent, emoji)` — equals the original key; the LWW race
+// local-peer-only), so `alloc.peer === c.id.peer`, meaning the inverse's key —
+// `reactionKey(target, freshId.peer, emoji)` — equals the original key; the LWW race
 // resolves within that one register.
 const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocator): CommentChange => {
   const freshId = alloc.alloc(1)[0]!;
   const p = island.props as CommentProps;
   if (c.kind === "react") {
-    const before = p.reactions?.[reactionKey(c.target, c.id.agent, c.emoji)]?.present ?? false;
+    const before = p.reactions?.[reactionKey(c.target, c.id.peer, c.emoji)]?.present ?? false;
     return { kind: "react", id: freshId, target: c.target, emoji: c.emoji, value: before };
   }
   if (c.kind === "setProposal") {

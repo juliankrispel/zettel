@@ -36,16 +36,16 @@ export interface IslandModelFacet {
   // RESERVED SHAPES IN `props`. Core reads props STRUCTURALLY, through plain objects and arrays,
   // without asking this facet (high-clock.ts): any object with a numeric `clock` field is read as
   // a stamp, so never use a field named `clock` for anything else; and any object with a string
-  // `agent` and a non-negative integer `counter` is read as a position id (and one with such an
+  // `peer` and a non-negative integer `counter` is read as a position id (and one with such an
   // `id` and an integer `length` as an id range claiming `id.counter + (length - 1)`), so the id
   // allocators stay above it; a counter or tail at or past the largest safe integer exhausts the
-  // allocator of that agent (ids.ts, "THE COUNTER CEILING"). Reading too much is safe; a field that looks like none of these is
+  // allocator of that peer (ids.ts, "THE COUNTER CEILING"). Reading too much is safe; a field that looks like none of these is
   // invisible to both scans.
   readonly applyChange: (island: IslandRun, change: unknown, clock: number) => IslandRun;
   readonly fieldTouches: Readonly<Record<string, readonly string[]>>; // op-kind -> props fields it writes (legibility + fuzz metadata)
   // The general invert facet. Given the PRE-op island state (`island`) and the
   // change that was applied to it, return the inverse change (drawing fresh ids from
-  // `alloc` — a same-agent undo must dominate the op it reverses), or `null`
+  // `alloc` — a same-peer undo must dominate the op it reverses), or `null`
   // if this change is genuinely non-invertible. `invert` (transaction.ts) is the ONLY
   // caller and dispatches purely through this facet — no per-island-type branch in core.
   // Absent (or returning null) makes island ops in `invert` a graceful barrier, exactly
@@ -93,7 +93,7 @@ export interface IslandModelFacet {
   // `island` is the PRE-OP value, so a same-transaction edit to the island survives into its
   // second life. Reading both from the pre-op state made the inverse order-dependent: with the
   // anchor retired first, the facet found none and the base-diff resurrected the old handle.
-  // Fresh ids come from `alloc` (a same-agent undo must dominate what it reverses) —
+  // Fresh ids come from `alloc` (a same-peer undo must dominate what it reverses) —
   // never minted ad hoc.
   //
   // Absent (or returning null) makes the retirement a graceful barrier, exactly as an absent

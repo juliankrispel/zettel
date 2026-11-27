@@ -16,7 +16,7 @@ const dump = (d: Doc): string => {
   const atoms: string[] = [];
   for (const r of d.store.runs()) {
     if (r.deleted || r.kind !== "text") continue;
-    for (let i = 0; i < r.text.length; i++) atoms.push(`${r.startId.agent}:${r.startId.counter + i}:${r.text[i]}`);
+    for (let i = 0; i < r.text.length; i++) atoms.push(`${r.startId.peer}:${r.startId.counter + i}:${r.text[i]}`);
   }
   const n = positionCount(d);
   const attrs: string[] = [];
@@ -28,12 +28,12 @@ const dump = (d: Doc): string => {
 const buildBurst = (before: Doc): Transaction => {
   let p = before;
   const ops = [] as Parameters<typeof tx>[1][];
-  const step = (op: Parameters<typeof tx>[1]) => { ops.push(op); p = apply(p, tx({ origin: "op", agent: "z" }, op)); };
+  const step = (op: Parameters<typeof tx>[1]) => { ops.push(op); p = apply(p, tx({ origin: "op", peer: "z" }, op)); };
   step(addMark(p, 1, 2, "bold", pid("z", 0), true));
   step(spliceAt(p, 0, 0, [text(pid("z", 1), "B")], undefined, undefined));
   step(spliceAt(p, 3, 1, undefined, undefined, undefined, pid("z", 2)));
   step(addMark(p, 2, 3, "bold", pid("z", 3), true));
-  return tx({ origin: "burst", agent: "z" }, ...ops);
+  return tx({ origin: "burst", peer: "z" }, ...ops);
 };
 
 const roundTrips = (before: Doc, alloc?: ReturnType<typeof createAllocator>): boolean => {
@@ -66,7 +66,7 @@ test("REGRESSION: multi-mark + delete + revive round-trips (allocator-less fallb
 const ROW = pid("r", 0), COL0 = pid("c", 0), COL1 = pid("c", 1), TABLE = pid("t", 0);
 const CELL0_PATH: Path = [{ islandId: TABLE, slotId: cellKey(ROW, COL0) }];
 
-// 1-row x 2-col table; each cell pre-seeded with text under its own agent (ids never clash
+// 1-row x 2-col table; each cell pre-seeded with text under its own peer (ids never clash
 // across cells). Only cell (ROW, COL0) is touched by the burst below — cell (ROW, COL1) is
 // carried along purely so the multi-slot dump can catch a mis-targeted op leaking sideways.
 const seedTable = (): Doc =>
@@ -93,12 +93,12 @@ const dumpTable = (d: Doc): string => {
 const buildCellBurst = (before: Doc): Transaction => {
   let p = before;
   const ops = [] as Parameters<typeof tx>[1][];
-  const step = (op: Parameters<typeof tx>[1]) => { ops.push(op); p = apply(p, tx({ origin: "op", agent: "z" }, op)); };
+  const step = (op: Parameters<typeof tx>[1]) => { ops.push(op); p = apply(p, tx({ origin: "op", peer: "z" }, op)); };
   const cell = () => docAtPath(p, CELL0_PATH);
   step(addMark(cell(), 1, 2, "bold", pid("z", 0), true, CELL0_PATH));
   step(spliceAt(cell(), 2, 1, undefined, undefined, CELL0_PATH, pid("z", 1)));
   step(addMark(cell(), 1, 2, "bold", pid("z", 2), true, CELL0_PATH));
-  return tx({ origin: "burst", agent: "z" }, ...ops);
+  return tx({ origin: "burst", peer: "z" }, ...ops);
 };
 
 test("REGRESSION: path-scoped multi-mark burst inside a table cell round-trips (per-slot base-diff)", () => {

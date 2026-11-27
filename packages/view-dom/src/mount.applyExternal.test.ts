@@ -68,7 +68,7 @@ const selectAt = (el: Element, loChar: number, hiChar: number = loChar): void =>
 };
 
 test("applyExternal applies the ops and re-renders, fires subscribe but NOT onCommit, and adds no History entry", () => {
-  handle = mount(root, oneBlockDoc("hello"), { agent: "user" });
+  handle = mount(root, oneBlockDoc("hello"), { peer: "user" });
   const before = handle.getDoc();
 
   let commitFired = false;
@@ -77,7 +77,7 @@ test("applyExternal applies the ops and re-renders, fires subscribe but NOT onCo
   handle.subscribe(() => { notifyCount++; });
 
   const remoteTxn: Transaction = tx(
-    { origin: "remote", agent: "peer" },
+    { origin: "remote", peer: "peer" },
     spliceAt(before, positionCount(before), 0, [text(pid("peer", 0), "!")]),
   );
   handle.applyExternal(remoteTxn);
@@ -95,13 +95,13 @@ test("applyExternal applies the ops and re-renders, fires subscribe but NOT onCo
 test("caret preserved: a remote insert strictly before the local caret shifts the restored caret by the insert length", () => {
   // marker at offset 0, "abcdefgh" at offsets 1..8 (positionCount = 9).
   const baseDoc = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
-  handle = mount(root, baseDoc, { agent: "user" });
+  handle = mount(root, baseDoc, { peer: "user" });
   const p = root.querySelector("p")!;
   selectAt(p, 4); // model offset 5 ("abcd|efgh")
 
   const before = handle.getDoc();
   const remoteTxn: Transaction = tx(
-    { origin: "remote", agent: "peer" },
+    { origin: "remote", peer: "peer" },
     spliceAt(before, 2, 0, [text(pid("peer", 0), "XY")]), // strictly before offset 5
   );
   handle.applyExternal(remoteTxn);
@@ -112,11 +112,11 @@ test("caret preserved: a remote insert strictly before the local caret shifts th
 });
 
 test("bulk: applyExternal([t1..tN]) integrates all N in order with exactly ONE reconcile pass", () => {
-  handle = mount(root, oneBlockDoc("hello"), { agent: "user" });
+  handle = mount(root, oneBlockDoc("hello"), { peer: "user" });
   const d0 = handle.getDoc();
-  const t1: Transaction = tx({ origin: "remote", agent: "peer" }, spliceAt(d0, positionCount(d0), 0, [text(pid("peer", 0), "A")]));
+  const t1: Transaction = tx({ origin: "remote", peer: "peer" }, spliceAt(d0, positionCount(d0), 0, [text(pid("peer", 0), "A")]));
   const d1 = apply(d0, t1);
-  const t2: Transaction = tx({ origin: "remote", agent: "peer" }, spliceAt(d1, positionCount(d1), 0, [text(pid("peer", 1), "B")]));
+  const t2: Transaction = tx({ origin: "remote", peer: "peer" }, spliceAt(d1, positionCount(d1), 0, [text(pid("peer", 1), "B")]));
   const d2 = apply(d1, t2);
 
   (reconcile as unknown as ReturnType<typeof vi.fn>).mockClear();
@@ -127,28 +127,28 @@ test("bulk: applyExternal([t1..tN]) integrates all N in order with exactly ONE r
   expect((reconcile as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
 });
 
-test("Pin 1: applyExternal advances the clock so a later local undo's counter-op dominates a same-agent remote op it overlaps", () => {
-  // Both the local mount AND the "remote" transaction below use agent "user" -- the
+test("Pin 1: applyExternal advances the clock so a later local undo's counter-op dominates a same-peer remote op it overlaps", () => {
+  // Both the local mount AND the "remote" transaction below use peer "user" -- the
   // realistic same-user, multiple-device/session scenario Pin 1 protects: absent
   // clock-advance, the two allocators' counters collide/underrank each other, and
-  // the cross-agent LWW asymmetry doesn't apply (same agent -> pure counter compare).
-  handle = mount(root, oneBlockDoc("hello"), { agent: "user" });
+  // the cross-peer LWW asymmetry doesn't apply (same peer -> pure counter compare).
+  handle = mount(root, oneBlockDoc("hello"), { peer: "user" });
   const p = root.querySelector("p")!;
   // Select "ell" (model offsets [2,5), "h|ell|o") and bold it -- one local edit,
-  // one undo unit. The mount's own allocator (agent "user", starts at 1) mints
-  // this mark op's id as {agent:"user", counter:1}.
+  // one undo unit. The mount's own allocator (peer "user", starts at 1) mints
+  // this mark op's id as {peer:"user", counter:1}.
   selectAt(p, 1, 4);
   handle.toggleMark("bold");
   const localMarkId = pid("user", 1);
   expect(materialize(handle.getDoc())).toBe(" hello"); // marks don't change text content
 
-  // A "remote" same-agent transaction (another session of the SAME user) overlapping
+  // A "remote" same-peer transaction (another session of the SAME user) overlapping
   // the just-bolded range, with a counter far ahead of the local allocator's current
   // high-water (1) -- simulating a peer session that has minted many more local ids.
   const remoteMarkId = pid("user", 500);
   const d = handle.getDoc();
   const remoteTxn: Transaction = tx(
-    { origin: "remote", agent: "user" },
+    { origin: "remote", peer: "user" },
     addMark(d, 2, 5, "bold", remoteMarkId, false), // overlapping "ell", bold=false (removed)
   );
   handle.applyExternal(remoteTxn);
@@ -168,7 +168,7 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
 });
 
 test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an island change payload (addRow.id), not just the op's own islandId", () => {
-  // A table already lives in the local doc (islandId + row/col ids all on OTHER agents, so
+  // A table already lives in the local doc (islandId + row/col ids all on OTHER peers, so
   // they never compete with the local "user" allocator's own high-water mark).
   const ISLAND = pid("t", 0);
   const ROW0 = pid("r", 0);
@@ -178,14 +178,14 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
     marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"),
     tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }),
   );
-  handle = mount(root, baseDoc, { agent: "user" }); // local allocator: agent "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user" }); // local allocator: peer "user", starts at 1
 
-  // A same-agent remote op (another session of the SAME user, mirroring the Pin 1 test
+  // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
   // above) whose addRow MINTS a fresh row id at a counter far ahead of the local
-  // allocator's high-water (1). The op's own `islandId` (ISLAND, agent "t") never touches
+  // allocator's high-water (1). The op's own `islandId` (ISLAND, peer "t") never touches
   // the "user" allocator -- only `change.id` does, and `change` is opaque to core.
   const remoteRowId = pid("user", 50);
-  const remoteTxn: Transaction = tx({ origin: "remote", agent: "user" }, addRow(ISLAND, remoteRowId, "start"));
+  const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, addRow(ISLAND, remoteRowId, "start"));
   handle.applyExternal(remoteTxn);
 
   // A LOCAL edit right after: its freshly-minted id comes off the SAME "user" allocator --
@@ -199,17 +199,17 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
   const inserted = captured!.ops.flatMap((op) => (op.op === "splice" && op.insert ? op.insert.content : []));
   expect(inserted.length).toBeGreaterThan(0);
   const mintedId = inserted[0]!.kind === "text" ? inserted[0]!.startId : inserted[0]!.id;
-  expect(mintedId.agent).toBe("user");
+  expect(mintedId.peer).toBe("user");
   expect(pidCompare(mintedId, remoteRowId)).toBeGreaterThan(0);
 });
 
 test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an INSERTED, already-populated island's props + slot Docs, not just its own top-level id", () => {
   const baseDoc = doc(marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"));
-  handle = mount(root, baseDoc, { agent: "user" }); // local allocator: agent "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user" }); // local allocator: peer "user", starts at 1
 
-  // A same-agent remote SPLICE inserting an already-populated table -- every id it carries
+  // A same-peer remote SPLICE inserting an already-populated table -- every id it carries
   // (its own top-level id, its rowIds/colIds, and the ids inside its cell slot Doc) is on
-  // agent "user" at counters ABOVE the local allocator's high-water. The highest of these
+  // peer "user" at counters ABOVE the local allocator's high-water. The highest of these
   // (the cell's marker, counter 64) sits inside a SLOT DOC -- reachable only by recursing
   // through the island's `slots`, not from the island's own `r.id` alone.
   const ISLAND = pid("user", 60);
@@ -222,7 +222,7 @@ test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an 
 
   const before = handle.getDoc();
   const remoteTxn: Transaction = tx(
-    { origin: "remote", agent: "user" },
+    { origin: "remote", peer: "user" },
     spliceAt(before, positionCount(before), 0, [populatedTable]),
   );
   handle.applyExternal(remoteTxn);
@@ -235,7 +235,7 @@ test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an 
   const inserted = captured!.ops.flatMap((op) => (op.op === "splice" && op.insert ? op.insert.content : []));
   expect(inserted.length).toBeGreaterThan(0);
   const mintedId = inserted[0]!.kind === "text" ? inserted[0]!.startId : inserted[0]!.id;
-  expect(mintedId.agent).toBe("user");
+  expect(mintedId.peer).toBe("user");
   // Must dominate EVERY id the inserted island carried, including the one buried inside
   // its slot Doc (cellMarkerId, the highest counter of the five).
   for (const integrated of [ISLAND, ROW0, COL0, cellTextId, cellMarkerId]) {

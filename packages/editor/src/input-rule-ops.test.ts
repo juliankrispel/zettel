@@ -28,7 +28,7 @@ const fire = (trigger: string, typed: string) => {
   if (!rule) throw new Error(`expected ${JSON.stringify(trigger)} + ${typed} to match a rule`);
   const built = inputRuleOps(d, alloc, rule, caretAtEnd(trigger));
   if (!built) throw new Error("expected ops");
-  return { before: d, after: apply(d, tx({ origin: "user", agent: "user" }, ...built.ops)), ops: built.ops, select: built.select };
+  return { before: d, after: apply(d, tx({ origin: "user", peer: "user" }, ...built.ops)), ops: built.ops, select: built.select };
 };
 
 const attemptRule = (before: Doc, trigger: string, blockType: string, typed: string, caretOffset: number) => {
@@ -38,7 +38,7 @@ const attemptRule = (before: Doc, trigger: string, blockType: string, typed: str
   const built = inputRuleOps(before, alloc, rule, caretOffset);
   const after = built === null
     ? null
-    : apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+    : apply(before, tx({ origin: "user", peer: "user" }, ...built.ops));
   return { before, built, after, alloc };
 };
 
@@ -117,7 +117,7 @@ const listSandwich = (family: "bullet" | "ordered" | "task", trigger: string) =>
     marker(rightItem, "list-item", {}, right), text(pid("right-item", 1), "three"),
   );
   if (family === "task") {
-    before = apply(before, tx({ origin: "fixture", agent: "fixture" },
+    before = apply(before, tx({ origin: "fixture", peer: "fixture" },
       addMark(before, offsetOf(before, leftItem)!, offsetOf(before, leftItem)! + 1, "checked", pid("checked", 0), false),
       addMark(before, offsetOf(before, rightItem)!, offsetOf(before, rightItem)! + 1, "checked", pid("checked", 1), false),
     ));
@@ -246,7 +246,7 @@ test("containment reads a parent's effective type after turnInto", () => {
     text(pid("a", 3), "```"),
   );
   const turned = apply(base, tx(
-    { origin: "user", agent: "user" },
+    { origin: "user", peer: "user" },
     turnInto(base, parentId, "blockquote", pid("user", 50)),
   ));
   const { built, alloc } = attemptRule(turned, "```", "paragraph", "Enter", 6);
@@ -328,7 +328,7 @@ test("the trigger text is consumed exactly — no more, no less", () => {
   const alloc = createAllocator("user", 100);
   const rule = matchInputRule("42.", "paragraph", " ", false)!;
   const built = inputRuleOps(d, alloc, rule, 4)!; // caret sits right after "42."
-  const after = apply(d, tx({ origin: "user", agent: "user" }, ...built.ops));
+  const after = apply(d, tx({ origin: "user", peer: "user" }, ...built.ops));
   const item = project(after).children[0]!.children[0]!;
   expect(item.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("keep me");
 });
@@ -369,7 +369,7 @@ test("blockSpanAt reports the block's EFFECTIVE type after turnInto, not its mar
   const markerId = pid("a", 0);
   let d = doc(marker(markerId, "paragraph"), text(pid("a", 1), "hi"));
   const alloc = createAllocator("user", 100);
-  d = apply(d, tx({ origin: "user", agent: "user" }, turnInto(d, markerId, "heading", alloc.alloc(1)[0]!)));
+  d = apply(d, tx({ origin: "user", peer: "user" }, turnInto(d, markerId, "heading", alloc.alloc(1)[0]!)));
   // The marker run itself is still structurally "paragraph" -- only a blockType MARK op
   // says "heading". blockSpanAt must resolve through the mark, not the marker.
   const span = readingOf(d).blockSpanAt(2);
@@ -430,7 +430,7 @@ test("REGRESSION (0803837): checklist on a turnInto-converted list item adds ONE
   // the checklist rule the way the surface would on the next typed space.
   const contentStart = dash.select.lo;
   const alloc = createAllocator("user", 200);
-  const typed = apply(dash.after, tx({ origin: "user", agent: "user" },
+  const typed = apply(dash.after, tx({ origin: "user", peer: "user" },
     spliceAt(dash.after, contentStart, 0, [text(alloc.alloc(1)[0]!, "[ ]")]),
   ));
   const rule = matchInputRule("[ ]", "list-item", " ", false)!;
@@ -441,7 +441,7 @@ test("REGRESSION (0803837): checklist on a turnInto-converted list item adds ONE
   expect(built.ops.map((op) => op.op)).toEqual(["splice", "mark"]);
   expect(built.ops[1]).toMatchObject({ op: "mark", markOp: { type: "checked", action: "add", value: false } });
 
-  const after = apply(typed, tx({ origin: "user", agent: "user" }, ...built.ops));
+  const after = apply(typed, tx({ origin: "user", peer: "user" }, ...built.ops));
   const tree = project(after);
   expect(tree.children).toHaveLength(1); // still ONE top-level list -- not a second, orphaning one
   expect(tree.children[0]!.children).toHaveLength(1); // still ONE item in it

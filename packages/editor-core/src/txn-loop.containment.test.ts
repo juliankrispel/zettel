@@ -12,11 +12,11 @@ const throwing = () => { throw new Error("caret restore blew up"); };
 
 test("a throwing restoreCaret does not abort applyExternal, and IS reported", () => {
   const skips: Skip[] = [];
-  const loop = createTxnLoop(base, { agent: "obs", onSkip: (s) => skips.push(s) });
+  const loop = createTxnLoop(base, { peer: "obs", onSkip: (s) => skips.push(s) });
   let painted = 0;
 
   const ok = loop.applyExternal(
-    tx({ origin: "user", agent: "peer" }, spliceAt(base, 0, 0, [text(pid("peer", 0), "X")])),
+    tx({ origin: "user", peer: "peer" }, spliceAt(base, 0, 0, [text(pid("peer", 0), "X")])),
     {
       snapshotCaret: () => ({ lo: anchorAt(base, 0, "before"), hi: anchorAt(base, 0, "before") }),
       afterApply: () => { painted += 1; },
@@ -33,9 +33,9 @@ test("a throwing restoreCaret does not abort applyExternal, and IS reported", ()
 
 test("a throwing afterApply is contained too, and the doc still integrates", () => {
   const skips: Skip[] = [];
-  const loop = createTxnLoop(base, { agent: "obs", onSkip: (s) => skips.push(s) });
+  const loop = createTxnLoop(base, { peer: "obs", onSkip: (s) => skips.push(s) });
   const ok = loop.applyExternal(
-    tx({ origin: "user", agent: "peer" }, spliceAt(base, 0, 0, [text(pid("peer", 0), "Y")])),
+    tx({ origin: "user", peer: "peer" }, spliceAt(base, 0, 0, [text(pid("peer", 0), "Y")])),
     { afterApply: throwing },
   );
   expect(ok).toBe(true);
@@ -46,7 +46,7 @@ test("a throwing afterApply is contained too, and the doc still integrates", () 
 // THE BOUNDARY. Containment must not creep down into the doc mutation: a transaction that cannot
 // apply is a correctness failure, and swallowing it would turn this fix into the bug it fixes.
 test("a throw from the APPLY itself is NOT contained", () => {
-  const loop = createTxnLoop(base, { agent: "obs", onSkip: () => {} });
-  const forged = { ops: [{ op: "splice", deleteIds: [pid("a", 1)] }], meta: { origin: "user", agent: "peer" } } as never;
+  const loop = createTxnLoop(base, { peer: "obs", onSkip: () => {} });
+  const forged = { ops: [{ op: "splice", deleteIds: [pid("a", 1)] }], meta: { origin: "user", peer: "peer" } } as never;
   expect(() => loop.applyExternal(forged, {})).toThrow(/livenessId/);
 });

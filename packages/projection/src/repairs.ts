@@ -4,7 +4,7 @@ import { segment } from "./segment.js";
 import { getIslandProjection } from "./island-registry.js";
 
 export interface Repair { readonly reason: string; readonly markerId: PositionId; readonly tx: Transaction }
-const key = (p: PositionId) => `${p.agent}:${p.counter}`;
+const key = (p: PositionId) => `${p.peer}:${p.counter}`;
 
 export const corrections = (doc: Doc, schema: Schema = defaultSchema): Repair[] => {
   // marker items from the shared segmentation pass, in document order, with effective type/parent already resolved
@@ -17,7 +17,7 @@ export const corrections = (doc: Doc, schema: Schema = defaultSchema): Repair[] 
     const corrected = resolveParent(b, byId, schema);
     if (corrected === undefined) {
       const reason = !byId.has(key(b.parent)) ? "orphaned-parent" : cycleOrInvalid(b, byId);
-      out.push({ reason, markerId: b.id, tx: tx({ origin: "$repair", agent: "$repair" }, indent(doc, b.id, corrected ?? "root", pid("$repair", n++))) });
+      out.push({ reason, markerId: b.id, tx: tx({ origin: "$repair", peer: "$repair" }, indent(doc, b.id, corrected ?? "root", pid("$repair", n++))) });
     }
   }
   out.push(...islandRepairs(doc, schema));

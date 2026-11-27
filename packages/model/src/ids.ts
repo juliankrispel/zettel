@@ -1,13 +1,13 @@
-export type AgentId = string;
-export interface PositionId { readonly agent: AgentId; readonly counter: number }
+export type PeerId = string;
+export interface PositionId { readonly peer: PeerId; readonly counter: number }
 
-export const pid = (agent: AgentId, counter: number): PositionId => ({ agent, counter });
+export const pid = (peer: PeerId, counter: number): PositionId => ({ peer, counter });
 
 export const pidEquals = (a: PositionId, b: PositionId): boolean =>
-  a.agent === b.agent && a.counter === b.counter;
+  a.peer === b.peer && a.counter === b.counter;
 
 export const pidCompare = (a: PositionId, b: PositionId): number =>
-  a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : a.counter - b.counter;
+  a.peer < b.peer ? -1 : a.peer > b.peer ? 1 : a.counter - b.counter;
 
 // A stamp is a position id carrying a Lamport clock. The clock decides a
 // last-writer-wins race before the writer's name does; identity (`pidEquals`,
@@ -54,36 +54,36 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
 
 // `observe`: bump this allocator's own
 // high-water mark past `id`'s counter WITHOUT minting anything -- a no-op when
-// `id.agent` differs from this allocator's own `agent` (this allocator only ever
-// mints ids under its own agent, so an id under a DIFFERENT agent can never
-// collide with, or need to outrank via same-agent counter comparison, anything
-// this allocator will later hand out; a cross-agent LWW race is decided by the clock,
-// and by agent name only on a tie, never by counter -- see `stampCompare`). For a
-// MATCHING agent, `observe` guarantees every id `alloc(n)` mints AFTER this call has
+// `id.peer` differs from this allocator's own `peer` (this allocator only ever
+// mints ids under its own peer, so an id under a DIFFERENT peer can never
+// collide with, or need to outrank via same-peer counter comparison, anything
+// this allocator will later hand out; a cross-peer LWW race is decided by the clock,
+// and by peer name only on a tie, never by counter -- see `stampCompare`). For a
+// MATCHING peer, `observe` guarantees every id `alloc(n)` mints AFTER this call has
 // counter > `id.counter` -- i.e. it strictly outranks `id` whenever the clocks tie (the
 // counter is the last tiebreak). This is what lets `applyExternal` (a peer's
 // transaction integrated OUTSIDE the local History/allocator's own increment path)
-// keep a later local `undo`'s counter-ops dominating a same-agent remote op it
+// keep a later local `undo`'s counter-ops dominating a same-peer remote op it
 // neutralizes, exactly mirroring the "solo exactness" guarantee already
-// given to same-agent chains produced entirely through this allocator's own `alloc`.
-export interface Allocator { readonly agent: AgentId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
+// given to same-peer chains produced entirely through this allocator's own `alloc`.
+export interface Allocator { readonly peer: PeerId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
 
 // THE COUNTER CEILING. A counter is a safe integer, so the largest one an allocator can hand out
 // is `MAX_COUNTER`; stepping past it is not representable (`next++` sticks at 2^53 and mints the
 // same id forever). An allocator therefore EXHAUSTS instead: it is exhausted once it has observed
-// an id of its own agent at or past `MAX_COUNTER` (a range tail included, an overflowing one too),
+// an id of its own peer at or past `MAX_COUNTER` (a range tail included, an overflowing one too),
 // or once an `alloc(n)` could not hand out n counters all at or below it. Exhausted, every
 // `alloc` THROWS `noIdsLeft` and hands out nothing (never a partial batch); observation never
 // throws. A missing id is refused, never substituted: IGNORING a too-large id is no fix, because
 // its neighbours stay reachable and the allocator would silently re-mint live or claimed ids.
 //
-// The consequence, stated plainly: a transaction carrying an id with an agent's name and the
-// maximum counter exhausts that agent's ids on every replica that sees it, and the agent can no
+// The consequence, stated plainly: a transaction carrying an id with a peer's name and the
+// maximum counter exhausts that peer's ids on every replica that sees it, and the peer can no
 // longer write under that name. This is a documented limit (ids are not authenticated).
 export const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
 // `next` of an exhausted allocator: one past the ceiling (2^53, exactly representable).
 export const EXHAUSTED_COUNTER = MAX_COUNTER + 1;
-export const noIdsLeft = (agent: AgentId): Error => new Error(`allocator: agent ${agent} has no ids left`);
+export const noIdsLeft = (peer: PeerId): Error => new Error(`allocator: peer ${peer} has no ids left`);
 
 // How an allocator reads a counter that arrived from a peer: a non-negative integer, with any
 // value at or past the ceiling (2^53, 1e300, Infinity) read AS the ceiling, so it exhausts.
@@ -99,16 +99,16 @@ export const readCounter = (c: unknown): number | undefined => {
 export const allocRefused = (next: number, n: number): boolean =>
   next > MAX_COUNTER || next + (n - 1) > MAX_COUNTER;
 
-export const createAllocator = (agent: AgentId, start = 0): Allocator => {
+export const createAllocator = (peer: PeerId, start = 0): Allocator => {
   let next = start;
   return {
-    agent,
+    peer,
     alloc: (n) => {
-      if (allocRefused(next, n)) { next = EXHAUSTED_COUNTER; throw noIdsLeft(agent); }
-      return Array.from({ length: n }, () => pid(agent, next++));
+      if (allocRefused(next, n)) { next = EXHAUSTED_COUNTER; throw noIdsLeft(peer); }
+      return Array.from({ length: n }, () => pid(peer, next++));
     },
     observe: (id) => {
-      if (id.agent !== agent) return;
+      if (id.peer !== peer) return;
       const c = readCounter(id.counter);
       if (c !== undefined && c >= next) next = c + 1;
     },
@@ -125,13 +125,13 @@ declare function btoa(data: string): string;
 declare function atob(data: string): string;
 
 // URL-safe, CANONICAL serialization of a PositionId. Format:
-// `${counter}.${base64urlUnpadded(utf8(agent))}`. Canonical so token
+// `${counter}.${base64urlUnpadded(utf8(peer))}`. Canonical so token
 // string-equality === id equality (tokens are map keys: backlink indexes,
 // anchor caches). Digit-start identifies this format; non-digit-start tokens
 // are reserved for future formats (version dispatch, no prefix today).
 // Memoized because serializePositionId is on the keypress path: resolving marks
 // over a large record serializes tens of thousands of ids drawn from a handful of
-// agents (see ids.test.ts). Keys are agent strings the caller's document already
+// peers (see ids.test.ts). Keys are peer strings the caller's document already
 // holds -- every PositionId carries one -- so the map is bounded by data already
 // resident, never by call count. Only the encode is cached: serializePositionId's
 // validation still runs per call, so rejection behaviour is unchanged.
@@ -141,7 +141,7 @@ const toBase64Url = (s: string): string => {
   if (hit !== undefined) return hit;
   const bytes = new TextEncoder().encode(s);
   let bin = "";
-  const CHUNK = 0x8000; // chunk fromCharCode to avoid arg-count limits on large agents
+  const CHUNK = 0x8000; // chunk fromCharCode to avoid arg-count limits on large peers
   for (let i = 0; i < bytes.length; i += CHUNK) {
     bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
@@ -184,10 +184,10 @@ const hasLoneSurrogate = (s: string): boolean => {
 };
 
 export const serializePositionId = (id: PositionId): string => {
-  if (id.agent.length === 0) throw new Error("serializePositionId: empty agent id is invalid");
+  if (id.peer.length === 0) throw new Error("serializePositionId: empty peer id is invalid");
   if (!Number.isInteger(id.counter) || id.counter < 0 || id.counter > Number.MAX_SAFE_INTEGER) throw new Error(`serializePositionId: counter must be a non-negative safe integer, got ${id.counter}`);
-  if (hasLoneSurrogate(id.agent)) throw new Error("serializePositionId: agent id must be well-formed Unicode (no unpaired surrogates)");
-  return `${id.counter}.${toBase64Url(id.agent)}`; // String(counter) is canonical decimal (no leading zeros)
+  if (hasLoneSurrogate(id.peer)) throw new Error("serializePositionId: peer id must be well-formed Unicode (no unpaired surrogates)");
+  return `${id.counter}.${toBase64Url(id.peer)}`; // String(counter) is canonical decimal (no leading zeros)
 };
 
 export const parsePositionId = (token: string): PositionId => {
@@ -195,12 +195,12 @@ export const parsePositionId = (token: string): PositionId => {
   const dot = token.indexOf("."); // split on the FIRST dot; base64url never contains "."
   if (dot === -1) throw new Error(`parsePositionId: missing separator in ${JSON.stringify(token)}`);
   const counterStr = token.slice(0, dot);
-  const agentB64 = token.slice(dot + 1);
+  const peerB64 = token.slice(dot + 1);
   if (!/^(0|[1-9][0-9]*)$/.test(counterStr)) throw new Error(`parsePositionId: non-canonical counter ${JSON.stringify(counterStr)}`);
   // Shape alone isn't enough: Number(counterStr) rounds lossily above 2^53-1, so e.g.
   // "9007199254740992" and "9007199254740993" would both parse to the same counter --
   // a collision that breaks token<->id canonicality, mirroring the
-  // toBase64Url(agent) !== agentB64 re-encode check below for the agent segment. The
+  // toBase64Url(peer) !== peerB64 re-encode check below for the peer segment. The
   // round-trip check alone is NOT sufficient: 2^53 itself (9007199254740992) is evenly
   // representable as a double, so it round-trips through String(Number(_)) despite being
   // > MAX_SAFE_INTEGER -- parsing it would then hand back a counter that
@@ -208,10 +208,10 @@ export const parsePositionId = (token: string): PositionId => {
   // serialize(parse(t)) === t for that token. The explicit magnitude check closes that gap.
   const counterNum = Number(counterStr);
   if (String(counterNum) !== counterStr || counterNum > Number.MAX_SAFE_INTEGER) throw new Error(`parsePositionId: counter out of safe-integer range: ${counterStr}`);
-  if (agentB64.length === 0) throw new Error("parsePositionId: empty agent segment");
-  if (!/^[A-Za-z0-9_-]+$/.test(agentB64)) throw new Error(`parsePositionId: invalid base64url in agent segment`);
-  const agent = fromBase64Url(agentB64);
-  if (agent.length === 0) throw new Error("parsePositionId: empty agent id is invalid");
-  if (toBase64Url(agent) !== agentB64) throw new Error("parsePositionId: non-canonical base64url (padding/encoding)");
-  return { agent, counter: counterNum };
+  if (peerB64.length === 0) throw new Error("parsePositionId: empty peer segment");
+  if (!/^[A-Za-z0-9_-]+$/.test(peerB64)) throw new Error(`parsePositionId: invalid base64url in peer segment`);
+  const peer = fromBase64Url(peerB64);
+  if (peer.length === 0) throw new Error("parsePositionId: empty peer id is invalid");
+  if (toBase64Url(peer) !== peerB64) throw new Error("parsePositionId: non-canonical base64url (padding/encoding)");
+  return { peer, counter: counterNum };
 };

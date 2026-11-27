@@ -76,13 +76,13 @@ const rebaseDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
 
 const fingerprint = (d: Doc): string => `${materialize(d)}::${stableStringify(project(d))}`;
 
-// Per-agent order preserved, cross-agent concurrent ops in any interleaving. For a set
-// of txns each from a distinct agent (the concurrent-pair/triple families), all
+// Per-peer order preserved, cross-peer concurrent ops in any interleaving. For a set
+// of txns each from a distinct peer (the concurrent-pair/triple families), all
 // permutations are causal. Returns every causal-order-respecting delivery order.
 export const causalOrders = (txns: readonly Transaction[]): Transaction[][] => {
-  // group by agent, preserve within-agent order, interleave groups (all interleavings)
+  // group by peer, preserve within-peer order, interleave groups (all interleavings)
   const groups = new Map<string, Transaction[]>();
-  for (const t of txns) { const g = groups.get(t.meta.agent) ?? []; g.push(t); groups.set(t.meta.agent, g); }
+  for (const t of txns) { const g = groups.get(t.meta.peer) ?? []; g.push(t); groups.set(t.meta.peer, g); }
   const lists = [...groups.values()];
   const out: Transaction[][] = [];
   const weave = (acc: Transaction[], rest: Transaction[][]): void => {

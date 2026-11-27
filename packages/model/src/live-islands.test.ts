@@ -7,12 +7,12 @@ import {
 import type { IslandRun, Run } from "./runs.js";
 import { debugSetReadingFallbackSinkForTest, islandReadingOf, readingOf } from "./reading.js";
 
-const paragraphRuns = (agent: string, blocks: number): Run[] => {
+const paragraphRuns = (peer: string, blocks: number): Run[] => {
   const runs: Run[] = [];
   for (let i = 0; i < blocks; i++) {
     const base = i * 100;
-    runs.push(marker(pid(agent, base), "paragraph"));
-    runs.push(text(pid(agent, base + 1), "x".repeat(63)));
+    runs.push(marker(pid(peer, base), "paragraph"));
+    runs.push(text(pid(peer, base + 1), "x".repeat(63)));
   }
   return runs;
 };

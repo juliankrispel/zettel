@@ -173,7 +173,7 @@ test("Reading exposes no unbounded door in its RETURN VALUES either", () => {
 
 test("blockInfo: a blockType mark beats the marker run's own type", () => {
   let d = twoBlocks();
-  d = apply(d, tx({ origin: "test", agent: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
+  d = apply(d, tx({ origin: "test", peer: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
   expect(readingOf(d).blockInfo(pid("t", 1))?.type).toBe("list-item");
 });
 
@@ -211,7 +211,7 @@ test("blockInfo returns null for a known-but-deleted marker id", () => {
 // call whose null branch is one more place to get the type wrong.
 test("blockSpan: effectiveType is mark-resolved where structuralType is the run's own", () => {
   let d = twoBlocks();
-  d = apply(d, tx({ origin: "test", agent: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
+  d = apply(d, tx({ origin: "test", peer: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
   const span = readingOf(d).blockSpan(pid("t", 1));
   expect(span?.structuralType).toBe("paragraph"); // the marker run, untouched by the mark
   expect(span?.effectiveType).toBe("list-item");  // mark space, which is what a caller means
@@ -224,7 +224,7 @@ test("blockSpan: effectiveType is mark-resolved where structuralType is the run'
 // one call after all.
 test("blockSpanAt carries effectiveType too -- the path row 3 actually uses", () => {
   let d = twoBlocks();
-  d = apply(d, tx({ origin: "test", agent: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
+  d = apply(d, tx({ origin: "test", peer: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
   const span = readingOf(d).blockSpanAt(2);
   expect(span?.structuralType).toBe("paragraph");
   expect(span?.effectiveType).toBe("list-item");
@@ -234,7 +234,7 @@ test("blockSpanAt carries effectiveType too -- the path row 3 actually uses", ()
 
 test("hasChildren: true for a parent with one child, false for a leaf", () => {
   let d = twoBlocks();
-  d = apply(d, tx({ origin: "test", agent: "t" }, indent(d, pid("t", 5), pid("t", 1), pid("t", 21))));
+  d = apply(d, tx({ origin: "test", peer: "t" }, indent(d, pid("t", 5), pid("t", 1), pid("t", 21))));
   const r = readingOf(d);
   expect(r.hasChildren(pid("t", 1))).toBe(true);
   expect(r.hasChildren(pid("t", 5))).toBe(false);

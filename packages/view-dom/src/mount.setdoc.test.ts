@@ -26,12 +26,12 @@ const selectAt = (el: Element, charOffset: number): void => {
 };
 
 test("setDoc shows the new document, pings subscribers, and echoes nothing", () => {
-  handle = mount(root, base, { agent: "local" });
+  handle = mount(root, base, { peer: "local" });
   let commits = 0, changes = 0;
   handle.onCommit(() => { commits++; });
   handle.subscribe(() => { changes++; });
 
-  const next = apply(base, tx({ origin: "peer", agent: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+  const next = apply(base, tx({ origin: "peer", peer: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
   handle.setDoc(next);
 
   expect(materialize(handle.getDoc())).toBe(materialize(next));
@@ -40,9 +40,9 @@ test("setDoc shows the new document, pings subscribers, and echoes nothing", () 
 });
 
 test("setDoc preserves the local caret across the swap", () => {
-  handle = mount(root, base, { agent: "local" });
+  handle = mount(root, base, { peer: "local" });
   selectAt(root.querySelector("p")!, 4); // model offset 5
-  const next = apply(base, tx({ origin: "peer", agent: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+  const next = apply(base, tx({ origin: "peer", peer: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
 
   handle.setDoc(next);
 
@@ -52,8 +52,8 @@ test("setDoc preserves the local caret across the swap", () => {
 });
 
 test("setDoc adds no undo unit", () => {
-  handle = mount(root, base, { agent: "local" });
-  const next = apply(base, tx({ origin: "peer", agent: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+  handle = mount(root, base, { peer: "local" });
+  const next = apply(base, tx({ origin: "peer", peer: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
   handle.setDoc(next);
   const after = handle.getDoc();
   handle.undo();

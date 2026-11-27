@@ -34,7 +34,7 @@ const counting = (d: Doc): { doc: Doc; runs: () => number } => {
 const bodyWithMarks = (): Doc => {
   let b = doc(marker(pid("bm", 0), "paragraph"), text(pid("bt", 0), "a long comment body".repeat(20)));
   for (let i = 0; i < 8; i++) {
-    b = apply(b, tx({ origin: "t", agent: "a" }, addMark(b, 1 + i, 40 + i, `m${i}`, pid("bmk", i), true)));
+    b = apply(b, tx({ origin: "t", peer: "a" }, addMark(b, 1 + i, 40 + i, `m${i}`, pid("bmk", i), true)));
   }
   return b;
 };
@@ -54,7 +54,7 @@ test("resolving a thread does NOT re-project the untouched comment body", () => 
 
   // The user action: flip `resolved` on the thread. This touches island PROPS only — the body
   // slot doc comes through `apply` reference-identical.
-  const next = apply(d, tx({ origin: "resolve", agent: "a" }, setResolved(pid("c", 0), pid("a", 99), true)));
+  const next = apply(d, tx({ origin: "resolve", peer: "a" }, setResolved(pid("c", 0), pid("a", 99), true)));
   const island = [...next.store.runs()].find((r) => r.kind === "island");
   expect(island && (island as { slots: Record<string, Doc> }).slots["body"], "premise: the body slot doc must survive a props-only change unchanged")
     .toBe(body);
@@ -73,7 +73,7 @@ test("an island whose body DID change projects the new content, not the cached s
   const p = projector();
   p.project(doc(marker(pid("m", 0), "paragraph"), commentThreadIsland(pid("c", 0), body)));
 
-  const changedBody = apply(body, tx({ origin: "reply", agent: "a" }, addMark(body, 0, 5, "freshmark", pid("bmk", 99), true)));
+  const changedBody = apply(body, tx({ origin: "reply", peer: "a" }, addMark(body, 0, 5, "freshmark", pid("bmk", 99), true)));
   expect(changedBody, "premise: a real body edit yields a new Doc object").not.toBe(body);
 
   const tree = p.project(doc(marker(pid("m", 0), "paragraph"), commentThreadIsland(pid("c", 0), changedBody)));

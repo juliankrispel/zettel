@@ -4,7 +4,7 @@ import { doc, marker, inlineObject, pid } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 
-// A MENTION CHIP PRINTS THE WHOLE AGENT NAME. It used to print the first segment only, so
+// A MENTION CHIP PRINTS THE WHOLE PEER NAME. It used to print the first segment only, so
 // `cc/perf` painted as `@cc` -- which read as the name being stripped although the object held
 // the full name all along. The title and data-seat stay.
 test("a mention chip paints the full seat, with the seat in title and data-seat", () => {

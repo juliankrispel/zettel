@@ -27,7 +27,7 @@ import { projector, debugSetFallbackSinkForTest } from "@zettel/projection";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 
-const meta = { origin: "t", agent: "a" } as const;
+const meta = { origin: "t", peer: "a" } as const;
 
 // ── Fixtures, and the leaf arithmetic that decides what they can prove ─────────
 //

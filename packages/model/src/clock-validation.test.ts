@@ -8,13 +8,13 @@ import {
 
 const P = pid("s", 1);
 const base = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"));
-const del = (agent: string, clock: number | undefined): Transaction => ({
-  meta: { origin: "t", agent, ...(clock === undefined ? {} : { clock }) },
-  ops: [{ op: "splice", deleteIds: [P], livenessId: pid(agent, 1) }],
+const del = (peer: string, clock: number | undefined): Transaction => ({
+  meta: { origin: "t", peer, ...(clock === undefined ? {} : { clock }) },
+  ops: [{ op: "splice", deleteIds: [P], livenessId: pid(peer, 1) }],
 });
-const rev = (agent: string, clock: number | undefined): Transaction => ({
-  meta: { origin: "t", agent, ...(clock === undefined ? {} : { clock }) },
-  ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: pid(agent, 2) }],
+const rev = (peer: string, clock: number | undefined): Transaction => ({
+  meta: { origin: "t", peer, ...(clock === undefined ? {} : { clock }) },
+  ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: pid(peer, 2) }],
 });
 const permutations = <T>(xs: readonly T[]): T[][] =>
   xs.length <= 1 ? [[...xs]] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
@@ -30,7 +30,7 @@ describe("validClock", () => {
   });
   test("clockOf and withClock go through it", () => {
     for (const bad of INVALID) {
-      expect(clockOf({ agent: "a", counter: 1, clock: bad })).toBe(0);
+      expect(clockOf({ peer: "a", counter: 1, clock: bad })).toBe(0);
       expect("clock" in withClock(pid("a", 1), bad)).toBe(false);
     }
   });
@@ -64,7 +64,7 @@ describe("an invalid transaction clock reads as 0 and is never stored", () => {
   });
 
   test("an invalid clock in island props does not reach highClock", () => {
-    const isl = island(pid("i", 1), "cv-unregistered", { by: { agent: "z", counter: 1, clock: NaN }, n: { clock: 2 ** 53 } }, {});
+    const isl = island(pid("i", 1), "cv-unregistered", { by: { peer: "z", counter: 1, clock: NaN }, n: { clock: 2 ** 53 } }, {});
     expect(highClock(doc(marker(pid("p", 0), "paragraph"), isl))).toBe(0);
   });
 });
@@ -81,13 +81,13 @@ describe("an inserted island's own livenessId never stores an invalid clock", ()
     for (const after of ["doc-start", P] as const) {
       for (const bad of [Infinity, NaN, -3, 2 ** 53]) {
         test(`${name}, inserted after ${after === "doc-start" ? "doc-start" : "a run"}, clock ${bad}`, () => {
-          const isl = { ...island(pid("p", 3), "cv-unregistered", {}, {}), livenessId: { agent: "p", counter: 9, clock: bad } };
+          const isl = { ...island(pid("p", 3), "cv-unregistered", {}, {}), livenessId: { peer: "p", counter: 9, clock: bad } };
           const out = apply(backend(base()), {
-            meta: { origin: "p", agent: "p", clock: 2 },
+            meta: { origin: "p", peer: "p", clock: 2 },
             ops: [{ op: "splice", deleteIds: [], insert: { after, content: [isl] } }],
           });
           const stored = [...out.store.runs()].find((r) => r.kind === "island")!;
-          expect(stored.livenessId).toEqual({ agent: "p", counter: 9 });
+          expect(stored.livenessId).toEqual({ peer: "p", counter: 9 });
           expect("clock" in stored.livenessId!).toBe(false);
           expect(() => serialize(out)).not.toThrow();
         });
@@ -95,10 +95,10 @@ describe("an inserted island's own livenessId never stores an invalid clock", ()
       test(`${name}, inserted after ${after === "doc-start" ? "doc-start" : "a run"}: a valid clock is kept`, () => {
         const isl = { ...island(pid("p", 3), "cv-unregistered", {}, {}), livenessId: withClock(pid("p", 9), 6) };
         const out = apply(backend(base()), {
-          meta: { origin: "p", agent: "p", clock: 2 },
+          meta: { origin: "p", peer: "p", clock: 2 },
           ops: [{ op: "splice", deleteIds: [], insert: { after, content: [isl] } }],
         });
-        expect([...out.store.runs()].find((r) => r.kind === "island")!.livenessId).toEqual({ agent: "p", counter: 9, clock: 6 });
+        expect([...out.store.runs()].find((r) => r.kind === "island")!.livenessId).toEqual({ peer: "p", counter: 9, clock: 6 });
       });
     }
   }

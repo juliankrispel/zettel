@@ -45,7 +45,7 @@ const fixture = (): Doc => {
 const box = (): HTMLInputElement => root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
 
 test("an ordered list's start and a task's state are rendered from the node, and follow a dispatched change", () => {
-  handle = mount(root, fixture(), { agent: "user" });
+  handle = mount(root, fixture(), { peer: "user" });
   const ol = root.querySelector("ol")!;
   expect(ol.getAttribute("start")).toBe("4");
   expect(box().checked).toBe(false);

@@ -25,7 +25,7 @@ import type { RunStore, Chunk, ChunkId } from "./store.js";
 const runContains = (r: Run, id: PositionId): { found: boolean; within?: number } => {
   if (r.kind === "text") {
     const t = r as TextRun;
-    if (t.startId.agent === id.agent) {
+    if (t.startId.peer === id.peer) {
       const within = id.counter - t.startId.counter;
       if (within >= 0 && within < t.text.length) return { found: true, within };
     }
@@ -40,7 +40,7 @@ const runContains = (r: Run, id: PositionId): { found: boolean; within?: number 
 const atomOrTextIdAt = (r: Run, i: number): PositionId => {
   if (r.kind === "text") {
     const t = r as TextRun;
-    return pid(t.startId.agent, t.startId.counter + i);
+    return pid(t.startId.peer, t.startId.counter + i);
   }
   return r.id;
 };
@@ -61,7 +61,7 @@ const positionIdAt = (runs: readonly Run[], offset: number): PositionId => {
 const offsetOf = (runs: readonly Run[], id: PositionId): number | null => {
   let acc = 0;
   for (const r of runs) {
-    const here = runContains(r, id); // does this run cover `id`? (agent+counter range for text, id equality for atoms)
+    const here = runContains(r, id); // does this run cover `id`? (peer+counter range for text, id equality for atoms)
     if (here.found) {
       if (r.deleted) return acc; // collapse point: live count before the dead id
       return r.kind === "text" ? acc + (here.within ?? 0) : acc; // live position's own offset
@@ -98,19 +98,19 @@ const replaceRun = (runs: readonly Run[], id: PositionId, newRun: Run): Run[] =>
   // Match by containment (not position 0) so a mid-text-run id yields the "text run
   // not supported" error, matching sumTree (the differential checks throw-parity).
   const idx = runs.findIndex((r) => {
-    if (r.kind === "text") return r.startId.agent === id.agent && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length;
+    if (r.kind === "text") return r.startId.peer === id.peer && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length;
     return pidEquals(atomOrTextIdAt(r, 0), id);
   });
-  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
+  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.peer}:${id.counter}`);
   const oldRun = runs[idx]!;
   if (oldRun.kind === "text") {
-    throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.agent}:${id.counter}`);
+    throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.peer}:${id.counter}`);
   }
   if (newRun.kind === "text" || runLength(newRun) !== 1) {
     throw new Error(`replaceRun: newRun must be a single-position atom (marker/island/inline-object), not text or multi-position (got ${newRun.kind}, len ${runLength(newRun)})`);
   }
   if (!pidEquals(atomOrTextIdAt(newRun, 0), id)) {
-    throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.agent}:${id.counter})`);
+    throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.peer}:${id.counter})`);
   }
   const next = runs.slice();
   next[idx] = newRun;

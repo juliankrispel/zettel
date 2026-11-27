@@ -21,7 +21,7 @@ test("an ordered-list block mounts as <ol>, not the <p> fallback", () => {
   );
   const root = document.createElement("div");
   document.body.appendChild(root);
-  const h = mount(root, d, { agent: "v" });
+  const h = mount(root, d, { peer: "v" });
   try {
     expect(root.querySelectorAll("ol").length).toBe(1);
     expect(root.querySelectorAll("ul").length).toBe(0);
@@ -58,7 +58,7 @@ test("a code block mounts as <pre> and keeps its interior newlines (shape A)", (
   const d = doc(marker(pid("a", 0), "code", { lang: "ts" }), text(pid("a", 1), "a\nb"));
   const root = document.createElement("div");
   document.body.appendChild(root);
-  const h = mount(root, d, { agent: "v" });
+  const h = mount(root, d, { peer: "v" });
   try {
     expect(root.querySelectorAll("pre").length).toBe(1);
     expect(root.querySelectorAll("p").length).toBe(0);

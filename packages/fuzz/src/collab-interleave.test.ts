@@ -4,7 +4,7 @@
 // coincident-insert-anchor family (Bucket-2, delivery-order.ts's own divergence class) --
 // where "a remote edit doesn't invalidate local inverses" is earned or lost. Reuses the
 // delivery-order harness (packages/fuzz/src/delivery-order.ts): `causalOrders` enumerates
-// every causal-order-respecting delivery (per-agent order preserved, cross-agent free), and
+// every causal-order-respecting delivery (per-peer order preserved, cross-peer free), and
 // `deliveryOrderFree` checks raw delivery agrees with itself across every such order AND with
 // rebase-delivery. See
 // docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pin 2).
@@ -26,7 +26,7 @@ const idsInOp = (op: Op): PositionId[] => {
     if (op.reviveIds) ids.push(...op.reviveIds);
     if (op.livenessId) ids.push(op.livenessId);
     if (op.insert) for (const r of op.insert.content) {
-      if (r.kind === "text") for (let i = 0; i < r.text.length; i++) ids.push(pid(r.startId.agent, r.startId.counter + i));
+      if (r.kind === "text") for (let i = 0; i < r.text.length; i++) ids.push(pid(r.startId.peer, r.startId.counter + i));
       else ids.push(r.id);
     }
   } else if (op.op === "mark") {
@@ -44,7 +44,7 @@ const applyExternalSim = (d: Doc, alloc: Allocator, t: Transaction): Doc => {
 };
 
 // Build [localEdit, remoteEdit, undoTx] the REAL way -- commit `localEdit` to a fresh
-// History for agent "a", simulate the remote's arrival via applyExternalSim (apply +
+// History for peer "a", simulate the remote's arrival via applyExternalSim (apply +
 // observe, exactly what applyExternal does) BEFORE computing the undo, so `undoTx` is what a
 // real MountHandle session would actually produce after `local edit -> remote applyExternal
 // -> local undo`. This is a REALISTIC (low-seed) allocator throughout -- unlike
@@ -53,10 +53,10 @@ const applyExternalSim = (d: Doc, alloc: Allocator, t: Transaction): Doc => {
 const buildInterleaveTriple = (
   base: Doc, localEdit: Transaction, remoteEdit: Transaction,
 ): [Transaction, Transaction, Transaction] => {
-  const agent = localEdit.meta.agent;
+  const peer = localEdit.meta.peer;
   const afterLocal = apply(base, localEdit);
-  const h = commit(emptyHistory(agent), localEdit, base);
-  const alloc = createAllocator(agent, 1);
+  const h = commit(emptyHistory(peer), localEdit, base);
+  const alloc = createAllocator(peer, 1);
   const afterRemote = applyExternalSim(afterLocal, alloc, remoteEdit); // Pin 1: apply + observe
   const { history: h2 } = undo(h, afterRemote, alloc, 0);
   const undoTx = h2.log[h2.log.length - 1]!.tx;
@@ -70,10 +70,10 @@ const buildInterleaveTriple = (
 const buildRedoQuad = (
   base: Doc, localEdit: Transaction, remoteEdit: Transaction,
 ): [Transaction, Transaction, Transaction, Transaction] => {
-  const agent = localEdit.meta.agent;
+  const peer = localEdit.meta.peer;
   const afterLocal = apply(base, localEdit);
-  const h = commit(emptyHistory(agent), localEdit, base);
-  const alloc = createAllocator(agent, 1);
+  const h = commit(emptyHistory(peer), localEdit, base);
+  const alloc = createAllocator(peer, 1);
   const { doc: afterUndo, history: h2 } = undo(h, afterLocal, alloc, 0);
   const undoTx = h2.log[h2.log.length - 1]!.tx;
   const afterRemote = applyExternalSim(afterUndo, alloc, remoteEdit); // remote arrives between undo and redo
@@ -150,12 +150,12 @@ test("PIN 2 (redo cycle): local edit -> local undo -> remote applyExternal -> lo
 // uses for tie-breaking (rebase.ts's insertOrdered) -- converges both orders identically.
 test("PIN 2 redo-of-coincident-insert (NAMED, characterization): RAW delivery inherits the pre-existing coincident-anchor tie-break gap through revive-in-place; REBASE delivery resolves it", () => {
   const base: Doc = doc(marker(pid("base", 0), "paragraph"));
-  const localEdit: Transaction = tx({ origin: "a", agent: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "A")]));
-  const remoteEdit: Transaction = tx({ origin: "b", agent: "b" }, spliceAt(base, 0, 0, [text(pid("b", 0), "B")]));
+  const localEdit: Transaction = tx({ origin: "a", peer: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "A")]));
+  const remoteEdit: Transaction = tx({ origin: "b", peer: "b" }, spliceAt(base, 0, 0, [text(pid("b", 0), "B")]));
   expect(sharesCoincidentInsertAnchor(localEdit, remoteEdit), "sanity: both insert after doc-start").toBe(true);
 
   const quad = buildRedoQuad(base, localEdit, remoteEdit);
-  const orders = causalOrders(quad); // per-agent ("a": local/undo/redo) order preserved; "b" (remote) free
+  const orders = causalOrders(quad); // per-peer ("a": local/undo/redo) order preserved; "b" (remote) free
 
   // RAW delivery (the applyExternal mechanism itself -- "the seam applies what it is given
   // in the order given"): order-DEPENDENT, inheriting the pre-existing gap -- NOT
@@ -201,8 +201,8 @@ test("PIN 2 redo-of-coincident-insert (NAMED, characterization): RAW delivery in
 const arbCoincidentInsertPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> => {
   const n = positionCount(base);
   return fc.record({ at: fc.integer({ min: 0, max: n }) }).map(({ at }): [Transaction, Transaction] => [
-    tx({ origin: "a", agent: "a" }, spliceAt(base, at, 0, [text(pid("a", 0), "LLL")])),
-    tx({ origin: "b", agent: "b" }, spliceAt(base, at, 0, [text(pid("b", 0), "RRR")])),
+    tx({ origin: "a", peer: "a" }, spliceAt(base, at, 0, [text(pid("a", 0), "LLL")])),
+    tx({ origin: "b", peer: "b" }, spliceAt(base, at, 0, [text(pid("b", 0), "RRR")])),
   ]);
 };
 

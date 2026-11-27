@@ -169,7 +169,7 @@ export const blockTypeAt = (doc: Doc, markerOffset: number): string | undefined 
 export const parentAt = (doc: Doc, markerOffset: number): PositionId | "root" | undefined => {
   const v = attributesAt(doc, markerOffset)["parent"];
   if (v === "root") return "root";
-  if (v && typeof v === "object" && "agent" in (v as object)) return v as PositionId;
+  if (v && typeof v === "object" && "peer" in (v as object)) return v as PositionId;
   return undefined;
 };
 

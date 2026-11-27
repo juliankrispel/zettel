@@ -3,19 +3,19 @@ import fc from "fast-check";
 
 import { apply, rebase, serialize, type Doc, type Transaction } from "@zettel/model";
 import {
-  arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMultiAgentBase, arbCrossPair,
+  arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMultiPeerBase, arbCrossPair,
   arbMarkerBase, arbMarkerPair,
 } from "./arbitraries.js";
 
-// THE SERIALIZED-BYTES DECISION POINT. Two agents concurrently edit the
-// SAME base; apply+rebase in BOTH orders (the standard two-agent convergence harness used
+// THE SERIALIZED-BYTES DECISION POINT. Two peers concurrently edit the
+// SAME base; apply+rebase in BOTH orders (the standard two-peer convergence harness used
 // throughout this package — see properties.ts's `convergence`/`tableConvergence` and
 // table-spans-differential.test.ts's `bothOrders`) produces two Docs KNOWN to converge
 // (materialize/project identical — that's proven by the existing convergence suites this
 // task reuses, not re-proven here). This gate asks a STRICTER question: do they serialize
 // to IDENTICAL BYTES? Convergence guarantees atoms and values, not run-list boundaries — if
 // RLE run fragmentation heals non-identically across replicas (e.g. one order leaves a
-// cross-agent insert as two adjacent same-agent runs while the other order merges them),
+// cross-peer insert as two adjacent same-peer runs while the other order merges them),
 // `serialize` would emit different bytes for semantically-identical docs, breaking the
 // digest-comparison story.
 const bothOrders = (base: Doc, t1: Transaction, t2: Transaction): [Doc, Doc] => [
@@ -43,14 +43,14 @@ test("converged replicas serialize byte-identically: splice+mark concurrent pair
   );
 });
 
-// Corpus 2: cross-agent interleaved inserts — ids from different agents land adjacent in
+// Corpus 2: cross-peer interleaved inserts — ids from different peers land adjacent in
 // document order, which is exactly the shape most likely to produce different RUN
-// BOUNDARIES (not different atoms) depending on delivery/rebase order: whichever agent's
+// BOUNDARIES (not different atoms) depending on delivery/rebase order: whichever peer's
 // insert lands "between" the other's runs first determines how the run list chunks.
-test("converged replicas serialize byte-identically: cross-agent interleaved edits", () => {
+test("converged replicas serialize byte-identically: cross-peer interleaved edits", () => {
   fc.assert(
     fc.property(
-      arbMultiAgentBase.chain((base) => fc.tuple(fc.constant(base), arbCrossPair(base))),
+      arbMultiPeerBase.chain((base) => fc.tuple(fc.constant(base), arbCrossPair(base))),
       ([base, [t1, t2]]) => assertByteIdentical(base, t1, t2),
     ),
     { numRuns: 3000 },

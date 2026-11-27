@@ -7,8 +7,8 @@ import { render } from "./render.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { rootBlocks } from "@zettel/projection";
 
-// Fixture: two paragraph blocks, "ab" and "cd". Ids spaced by agent (base
-// doc uses agent "a") so the allocator's "user" agent never collides.
+// Fixture: two paragraph blocks, "ab" and "cd". Ids spaced by peer (base
+// doc uses peer "a") so the allocator's "user" peer never collides.
 //   live offsets: 0=marker(block1) 1='a' 2='b' 3=marker(block2) 4='c' 5='d'
 const twoBlockDoc = () =>
   doc(

@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { apply, rebase, serialize, deserialize, type Doc, type Run, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 import {
-  arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMultiAgentBase, arbCrossPair,
+  arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMultiPeerBase, arbCrossPair,
   arbMarkerBase, arbMarkerPair,
 } from "./arbitraries.js";
 import { stableStringify } from "./properties.js";
@@ -29,7 +29,7 @@ const atomsOf = (runs: readonly Run[]): Record<string, unknown>[] =>
     if (r.kind !== "text") return [withoutSlots(r)];
     const rest = withoutSlots(r);
     return Array.from({ length: r.text.length }, (_, i) => ({
-      ...rest, text: r.text[i], startId: { agent: r.startId.agent, counter: r.startId.counter + i },
+      ...rest, text: r.text[i], startId: { peer: r.startId.peer, counter: r.startId.counter + i },
     }));
   });
 
@@ -74,7 +74,7 @@ const assertRoundTrip = (d: Doc): void => {
 };
 
 // Corpus 1: flat splice+mark bursts. Draws a base doc, a concurrent pair of edits from two
-// agents, composes them sequentially (apply t1, then t2 rebased over t1) so the resulting
+// peers, composes them sequentially (apply t1, then t2 rebased over t1) so the resulting
 // doc carries real edit history — tombstones, live/dead runs, and mark ops — not just a
 // pristine base.
 test("round-trip: semantic identity + byte fixpoint over splice+mark bursts", () => {
@@ -89,13 +89,13 @@ test("round-trip: semantic identity + byte fixpoint over splice+mark bursts", ()
   );
 });
 
-// Corpus 2: cross-agent splices with ids from different agents adjacent in document
-// order — the shape most likely to fragment RLE runs (each agent's insert is its own
+// Corpus 2: cross-peer splices with ids from different peers adjacent in document
+// order — the shape most likely to fragment RLE runs (each peer's insert is its own
 // run, interleaved with the others).
-test("round-trip: semantic identity + byte fixpoint over cross-agent interleaved edits", () => {
+test("round-trip: semantic identity + byte fixpoint over cross-peer interleaved edits", () => {
   fc.assert(
     fc.property(
-      arbMultiAgentBase.chain((base) => fc.tuple(fc.constant(base), arbCrossPair(base))),
+      arbMultiPeerBase.chain((base) => fc.tuple(fc.constant(base), arbCrossPair(base))),
       ([base, [t1, t2]]) => {
         assertRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
       },

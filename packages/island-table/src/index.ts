@@ -98,10 +98,10 @@ export type TableChange =
 
 const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean => (list ?? []).some((p) => pidEquals(p, id));
 
-// `pidKey` is the register's map key (same `agent:counter` shape as `pk`, kept as a separate
+// `pidKey` is the register's map key (same `peer:counter` shape as `pk`, kept as a separate
 // name since it's the register-specific seam other facets — e.g. Task 2's invertChange — will
 // use to look up an id's current liveness entry).
-export const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
+export const pidKey = (id: PositionId): string => `${id.peer}:${id.counter}`;
 
 // LWW register write: keep the entry whose livenessId stamp wins `stampCompare` (clock,
 // then name); a writer whose stamp does NOT strictly win the existing entry is stale and loses — so applying the same
@@ -157,8 +157,8 @@ export const applyTableChange = (island: IslandRun, c: TableChange, clock: numbe
   if (c.kind === "addColumn") return { ...island, props: { ...p, colIds: insertOrdered(p.colIds, c.id, c.after) } };
   // mergeCells = APPEND, then SORT BY ID: overlaps between concurrent merges resolve on READ
   // (Task 2), so both survive -- but the STORED array still needs a canonical order. Sort merges
-  // by id here: two agents merging DIFFERENT regions otherwise produce [A,B] vs [B,A] across
-  // rebase orders, and project() (which forwards props verbatim) would diverge cross-agent even
+  // by id here: two peers merging DIFFERENT regions otherwise produce [A,B] vs [B,A] across
+  // rebase orders, and project() (which forwards props verbatim) would diverge cross-peer even
   // though resolveMerges re-sorts survivors so the live view converges. resolveMerges is
   // order-indifferent, so the sort is invisible downstream.
   if (c.kind === "mergeCells") {
@@ -246,12 +246,12 @@ export const unmergeCells = (islandId: PositionId, id: PositionId, livenessId: P
 export const reviveMerge = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setMergeLiveness", id, deleted: false, livenessId }, path); // touches mergeLiveness
 
 // --- The table's slot/liveness helpers (moved here from core `model/islands.ts` in Task 3,
-// so MODEL names no table concept). `pk` is the `agent:counter` id format; `cellKey`
+// so MODEL names no table concept). `pk` is the `peer:counter` id format; `cellKey`
 // composes a slot id from a (rowId, colId) pair; liveRowIds/liveColIds filter the full
 // id-lists by the dead-set. Consumed by the projection + view facets below and re-exported
 // (via @zettel/test-islands) to the upstream tests/fuzz that author table fixtures.
 const emptyCellDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
-const pk = (p: PositionId): string => `${p.agent}:${p.counter}`;
+const pk = (p: PositionId): string => `${p.peer}:${p.counter}`;
 export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
 
 // Filters `all` down to the ids the register (falling back to the legacy list) says are live —
@@ -290,8 +290,8 @@ export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { con
 //   readers mean everywhere else (register entry, falling back to the legacy list).
 // Every write's inverse carries a FRESH `livenessId` from `alloc` — never the original
 // op's id. The undo that carries it is stamped with a fresh, higher clock, so it wins
-// `stampCompare` on the clock; the fresh counter (`alloc` is seeded past the acting agent's
-// high-water by the caller, e.g. History) settles a same-agent tie at equal clocks. All six `TableChange` kinds are handled: this never returns
+// `stampCompare` on the clock; the fresh counter (`alloc` is seeded past the acting peer's
+// high-water by the caller, e.g. History) settles a same-peer tie at equal clocks. All six `TableChange` kinds are handled: this never returns
 // null (the table facet has no non-invertible change).
 export const invertTableChange = (island: IslandRun, c: TableChange, alloc: Allocator): TableChange => {
   const freshId = (): PositionId => alloc.alloc(1)[0]!;
@@ -539,7 +539,7 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 // A merged visual `<td>` may expose several descendant slot hosts. The same strict key parser
 // binds each one to its original cell document; foreign nested-island hosts remain rejected.
 const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
-  const islandZid = `${islandId.agent}:${islandId.counter}`;
+  const islandZid = `${islandId.peer}:${islandId.counter}`;
   const out: { host: HTMLElement; slotPath: Path }[] = [];
   for (const td of islandEl.querySelectorAll<HTMLElement>("[data-z-slot]")) {
     const key = td.getAttribute("data-z-slot");

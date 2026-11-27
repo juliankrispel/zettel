@@ -45,7 +45,7 @@ test("killer regression: removeRow -> undo -> removeRow converges DEAD on every 
   // Local sequence, via the REAL engine (commit + undo), exactly mirroring how a user's
   // remove -> ctrl-z -> remove would actually be produced.
   const b1 = d;
-  const t1 = tx({ origin: "a", agent: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
+  const t1 = tx({ origin: "a", peer: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
   d = apply(d, t1); h = commit(h, t1, b1);
   expect(isRowDead(findTable(d), ROW)).toBe(true);
 
@@ -54,7 +54,7 @@ test("killer regression: removeRow -> undo -> removeRow converges DEAD on every 
   expect(isRowDead(findTable(d), ROW)).toBe(false);
 
   const b3 = d;
-  const t3 = tx({ origin: "a", agent: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
+  const t3 = tx({ origin: "a", peer: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
   d = apply(d, t3); h = commit(h, t3, b3);
   expect(isRowDead(findTable(d), ROW), "the local sequential replay must end DEAD").toBe(true);
 
@@ -73,15 +73,15 @@ test("killer regression: removeRow -> undo -> removeRow converges DEAD on every 
 });
 
 // Property-based widening: the same shape (removeRow -> undo -> removeRow, real engine), but
-// across many random row ids and both agents that could plausibly race the second remove
-// against the undo (the local user's own agent, continuing their edit; or a different agent,
+// across many random row ids and both peers that could plausibly race the second remove
+// against the undo (the local user's own peer, continuing their edit; or a different peer,
 // unaware the row was just revived) — every delivery order must still converge to DEAD.
-test("killer regression (property): removeRow -> undo -> removeRow converges DEAD across random rows/agents and every delivery order", () => {
+test("killer regression (property): removeRow -> undo -> removeRow converges DEAD across random rows/peers and every delivery order", () => {
   fc.assert(
     fc.property(
       fc.integer({ min: 0, max: 999 }), // row id counter (a fresh row each draw)
-      fc.constantFrom("a", "b"), // the agent performing the SECOND removeRow
-      (rowCounter, secondAgent) => {
+      fc.constantFrom("a", "b"), // the peer performing the SECOND removeRow
+      (rowCounter, secondPeer) => {
         const ISLAND: PositionId = pid("t", 0);
         const ROW: PositionId = pid("row", rowCounter);
         const base: Doc = doc(tableIsland(ISLAND, [ROW], []));
@@ -91,29 +91,29 @@ test("killer regression (property): removeRow -> undo -> removeRow converges DEA
         const alloc = createAllocator("a", 1_000_000);
 
         const b1 = d;
-        const t1 = tx({ origin: "a", agent: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
+        const t1 = tx({ origin: "a", peer: "a" }, removeRow(ISLAND, ROW, alloc.alloc(1)[0]!));
         d = apply(d, t1); h = commit(h, t1, b1);
 
         ({ doc: d, history: h } = undo(h, d, alloc, 0));
         const t2: Transaction = h.log[h.log.length - 1]!.tx;
 
-        // The second remove: same alloc if the SAME agent continues locally (dominance via the
-        // counter tie-break); agent "b" (which pidCompare's agent-first comparator ALWAYS ranks
-        // above "a", any counter) if a different agent races it concurrently. Both are
+        // The second remove: same alloc if the SAME peer continues locally (dominance via the
+        // counter tie-break); peer "b" (which pidCompare's peer-first comparator ALWAYS ranks
+        // above "a", any counter) if a different peer races it concurrently. Both are
         // guaranteed-dominance regimes by construction — this gate is about the register
         // correctly propagating a dominating write, NOT about the separate, already-documented
-        // cross-agent agent-sort asymmetry (a causally-later write whose agent sorts
+        // cross-peer peer-sort asymmetry (a causally-later write whose peer sorts
         // BELOW the incumbent's can lose) — that asymmetry lives in
         // model/src/liveness-register.test.ts and fuzz/src/delivery-order.test.ts and is
         // deliberately out of scope here.
-        const secondAlloc = secondAgent === "a" ? alloc : createAllocator(secondAgent, 2_000_000);
-        const t3 = tx({ origin: secondAgent, agent: secondAgent }, removeRow(ISLAND, ROW, secondAlloc.alloc(1)[0]!));
+        const secondAlloc = secondPeer === "a" ? alloc : createAllocator(secondPeer, 2_000_000);
+        const t3 = tx({ origin: secondPeer, peer: secondPeer }, removeRow(ISLAND, ROW, secondAlloc.alloc(1)[0]!));
 
         for (const order of permutations3([t1, t2, t3] as const)) {
           const replica = order.reduce((acc, t) => apply(acc, t), base);
           if (!isRowDead(findTable(replica), ROW)) {
             throw new Error(
-              `row ${rowCounter} (2nd remove by ${secondAgent}): delivery order [${order.map((t) => t.meta.origin).join(",")}] did not converge to DEAD`,
+              `row ${rowCounter} (2nd remove by ${secondPeer}): delivery order [${order.map((t) => t.meta.origin).join(",")}] did not converge to DEAD`,
             );
           }
         }

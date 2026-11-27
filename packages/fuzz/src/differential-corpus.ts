@@ -9,7 +9,7 @@ import { pid, text, marker, liveLength, type Run, type RunStore } from "@zettel/
 import { type SpliceSpec } from "./conformance.js";
 
 // A random base run-list: alternating paragraph markers and short text runs, ids
-// allocated from agent "base". May be empty — the harness must handle that too.
+// allocated from peer "base". May be empty — the harness must handle that too.
 export const arbBaseRuns: fc.Arbitrary<Run[]> = fc
   .array(fc.record({ isMarker: fc.boolean(), s: fc.stringMatching(/^[a-z]{0,4}$/) }), { minLength: 0, maxLength: 6 })
   .map((parts) => {

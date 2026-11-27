@@ -40,7 +40,7 @@ const twoCellTableDoc = (): Doc => {
   return doc(marker(pid("p", 0), "paragraph"), t);
 };
 
-const cellDataZ = (rowCol: string): string => `${ISLAND.agent}:${ISLAND.counter}|${rowCol}`;
+const cellDataZ = (rowCol: string): string => `${ISLAND.peer}:${ISLAND.counter}|${rowCol}`;
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

@@ -156,7 +156,7 @@ const boxes = (): (boolean | null)[] => [...root.querySelectorAll("li")].map((li
 test("several lines pasted into a todo become unchecked todos", () => {
   // apple is checked, banana is not: the pasted lines take a fresh, unchecked box either way.
   let d = todoList();
-  d = apply(d, tx({ origin: "fixture", agent: "m" },
+  d = apply(d, tx({ origin: "fixture", peer: "m" },
     addMark(d, 1, 2, "checked", pid("m", 0), true),
     addMark(d, 7, 8, "checked", pid("m", 1), false)));
   handle = mount(root, d);
@@ -193,7 +193,7 @@ test("copied todos keep their state even when the copy began inside an item's te
 
 test("a rendered todo writes its state where a copy can see it", () => {
   let d = todoList();
-  d = apply(d, tx({ origin: "fixture", agent: "m" }, addMark(d, 1, 2, "checked", pid("m", 0), true)));
+  d = apply(d, tx({ origin: "fixture", peer: "m" }, addMark(d, 1, 2, "checked", pid("m", 0), true)));
   handle = mount(root, d);
   const li = root.querySelector("li")!;
   expect(li.getAttribute("data-z-checked")).toBe("true");

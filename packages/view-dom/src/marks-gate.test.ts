@@ -260,11 +260,11 @@ const LEAF = 64; // marker(1) + text(63) == sumTree's LEAF_TARGET -- one private
 // Mirrors incremental-gate.test.ts's flatRuns/sumTreeDoc fixture convention:
 // BLOCK_COUNT flat paragraph blocks, each sized to exactly fill its own
 // sumTree leaf, so a single block's edit dirties only that block's chunk.
-const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
+const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) {
-    runs.push(marker(pid(agentId, i * LEAF), "paragraph"));
-    runs.push(text(pid(agentId, i * LEAF + 1), "x".repeat(LEAF - 1)));
+    runs.push(marker(pid(peerId, i * LEAF), "paragraph"));
+    runs.push(text(pid(peerId, i * LEAF + 1), "x".repeat(LEAF - 1)));
   }
   return runs;
 };

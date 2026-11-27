@@ -24,7 +24,7 @@ const countingDoc = (d: Doc): { doc: Doc; walks: () => number } => {
 
 const fixture = (): Doc => doc(marker(pid("m", 0), "paragraph"), text(pid("alex", 12), "hello world"));
 const writes = (k: number): ChangeSet =>
-  ({ writes: Array.from({ length: k }, (_, i) => ({ agent: `seat${i}`, from: i * 10, to: i * 10 + 9 })) });
+  ({ writes: Array.from({ length: k }, (_, i) => ({ peer: `seat${i}`, from: i * 10, to: i * 10 + 9 })) });
 
 test("the walk does not grow with the number of writes named", () => {
   const counts = [1, 64, 1024].map((k) => {
@@ -53,9 +53,9 @@ test("the same doc and the same change set are read once", () => {
 test("a different change set is read afresh", () => {
   const c = countingDoc(fixture());
 
-  diffReading(c.doc, { writes: [{ agent: "alex", from: 12, to: 19 }] });
+  diffReading(c.doc, { writes: [{ peer: "alex", from: 12, to: 19 }] });
   const after = c.walks();
-  diffReading(c.doc, { writes: [{ agent: "alex", from: 12, to: 20 }] });
+  diffReading(c.doc, { writes: [{ peer: "alex", from: 12, to: 20 }] });
 
   expect(c.walks()).toBeGreaterThan(after);
 });

@@ -22,7 +22,7 @@ const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId
   for (const c of t.children) {
     // A shadow has no id of its own; recurse straight through it to the real blocks.
     if (c.kind === "shadow") { const f = findNode(c, id); if (f) return f; continue; }
-    if (c.id.agent === id.agent && c.id.counter === id.counter) return c;
+    if (c.id.peer === id.peer && c.id.counter === id.counter) return c;
     const f = findNode(c, id);
     if (f) return f;
   }
@@ -35,8 +35,8 @@ const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId
 const isRootChild = (t: ProjTree, id: PositionId): boolean =>
   t.children.some((c) =>
     c.kind === "shadow"
-      ? c.children.some((b) => b.id.agent === id.agent && b.id.counter === id.counter)
-      : c.id.agent === id.agent && c.id.counter === id.counter);
+      ? c.children.some((b) => b.id.peer === id.peer && b.id.counter === id.counter)
+      : c.id.peer === id.peer && c.id.counter === id.counter);
 
 test("adoption-flip: undoing an indent that adopts an unparented marker B under A leaves C's subtree === (untouched by a concurrent edit near C)", () => {
   const A = pid("blk", 0), B = pid("blk", 1), C = pid("blk", 2);
@@ -57,28 +57,28 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
   eq(p.project(d), project(d)); // cold start warms the caches
   expect(isRootChild(project(d), B)).toBe(true); // B starts unparented (at root)
 
-  // The local edit: agent "me" adopts B under A via indent — this is the
-  // orphan-adoption the regression undoes. The op id's AGENT must be "me" (same as
-  // the acting/History agent): pidCompare is agent-name-first, so undo's
-  // same-agent-LWW-dominance guarantee — here driven by the explicit shared `alloc`
+  // The local edit: peer "me" adopts B under A via indent — this is the
+  // orphan-adoption the regression undoes. The op id's PEER must be "me" (same as
+  // the acting/History peer): pidCompare is peer-name-first, so undo's
+  // same-peer-LWW-dominance guarantee — here driven by the explicit shared `alloc`
   // (createAllocator("me", 1_000_000), seeded far past any op counter in this test)
-  // passed into History.undo below — only outranks an op sharing this agent's name;
+  // passed into History.undo below — only outranks an op sharing this peer's name;
   // a differently-NAMED id (even an unrelated mnemonic string) can outrank "me" on
-  // agent-lexicographic order alone, regardless of counter/recency.
+  // peer-lexicographic order alone, regardless of counter/recency.
   let h = emptyHistory("me");
   const alloc = createAllocator("me", 1_000_000);
-  const adoptTx = tx({ origin: "me", agent: "me" }, indent(d, B, A, pid("me", 20)));
+  const adoptTx = tx({ origin: "me", peer: "me" }, indent(d, B, A, pid("me", 20)));
   const beforeAdopt = d;
   d = apply(d, adoptTx);
   h = commit(h, adoptTx, beforeAdopt);
   const treeAfterAdopt = p.project(d);
   eq(treeAfterAdopt, project(d));
   expect(isRootChild(treeAfterAdopt, B)).toBe(false); // B now nested under A
-  expect(findNode(treeAfterAdopt, A)!.children.some((c) => c.id.agent === B.agent && c.id.counter === B.counter)).toBe(true);
+  expect(findNode(treeAfterAdopt, A)!.children.some((c) => c.id.peer === B.peer && c.id.counter === B.counter)).toBe(true);
 
-  // A concurrent, UNRELATED edit near C — from a different agent, never committed
+  // A concurrent, UNRELATED edit near C — from a different peer, never committed
   // to "me"'s History (simulating a remote peer's op arriving in between).
-  const remoteTx = tx({ origin: "peer", agent: "peer" }, turnInto(d, C, "heading", pid("peer", 0)));
+  const remoteTx = tx({ origin: "peer", peer: "peer" }, turnInto(d, C, "heading", pid("peer", 0)));
   d = apply(d, remoteTx);
   const treeBoth = p.project(d);
   eq(treeBoth, project(d));
@@ -95,7 +95,7 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
 
   // B's neighbourhood: reparented back to root (the adoption is undone).
   expect(isRootChild(treeAfterUndo, B)).toBe(true);
-  expect(findNode(treeAfterUndo, A)!.children.some((c) => c.id.agent === B.agent && c.id.counter === B.counter)).toBe(false);
+  expect(findNode(treeAfterUndo, A)!.children.some((c) => c.id.peer === B.peer && c.id.counter === B.counter)).toBe(false);
   // A/B elsewhere unmoved: their own blockType/inline is untouched by the undo.
   expect(findNode(treeAfterUndo, A)!.blockType).toBe("list");
   expect(findNode(treeAfterUndo, B)!.blockType).toBe("list-item");
@@ -118,7 +118,7 @@ test("mark-expansion-boundary: undoing an insert at an expanding mark's end boun
   // `after`, end binds `before` — the config that makes an insert exactly at the
   // end boundary get absorbed into the mark.
   const boldChange = addMark(d, 1, 4, "bold", pid("a", 10), true);
-  const boldTx = tx({ origin: "me", agent: "me" }, boldChange);
+  const boldTx = tx({ origin: "me", peer: "me" }, boldChange);
   d = apply(d, boldTx);
   const preS = resolveAnchor(d, boldChange.markOp.start);
   const preE = resolveAnchor(d, boldChange.markOp.end);
@@ -127,7 +127,7 @@ test("mark-expansion-boundary: undoing an insert at an expanding mark's end boun
 
   // Insert one char AT the mark's end boundary (offset 4, immediately after 'd').
   // Expanding config absorbs it into the mark: the new char reads bold too.
-  const insTx = tx({ origin: "me", agent: "me" }, spliceAt(d, 4, 0, [text(pid("me", 0), "X")]));
+  const insTx = tx({ origin: "me", peer: "me" }, spliceAt(d, 4, 0, [text(pid("me", 0), "X")]));
   const beforeInsert = d;
   d = apply(d, insTx);
   h = commit(h, insTx, beforeInsert);

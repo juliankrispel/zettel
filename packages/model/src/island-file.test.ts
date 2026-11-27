@@ -2,11 +2,11 @@ import { describe, test, expect } from "vitest";
 import { emptyDoc, apply, serializePositionId, pid, type Skip } from "./index.js";
 import type { IslandRun } from "./runs.js";
 
-const island = (agent: string, counter: number): IslandRun => ({
-  kind: "island", id: pid(agent, counter), islandType: "comment-thread", props: {},
+const island = (peer: string, counter: number): IslandRun => ({
+  kind: "island", id: pid(peer, counter), islandType: "comment-thread", props: {},
   slots: { body: emptyDoc() },
 });
-const meta = { origin: "test", agent: "t" };
+const meta = { origin: "test", peer: "t" };
 
 describe("island-file (spec §1.2)", () => {
   test("applying island-file puts the island in doc.unplaced under its serialized id", () => {

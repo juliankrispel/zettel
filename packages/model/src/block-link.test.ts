@@ -15,11 +15,11 @@ import { resolveBlock } from "./block-link.js";
 //   {position, exact:false} -> the block WAS here and died (merge/delete);
 //                              position is the collapse point.
 //   null                    -> the id was NEVER in this doc (foreign/unknown).
-// Fixtures use SPACED ids (agent "u", counters spaced by >=10) so a marker id
+// Fixtures use SPACED ids (peer "u", counters spaced by >=10) so a marker id
 // never collides with an adjacent text run's claimed counter range (a text
-// run `text(pid(agent,N), s)` claims counters N..N+s.length-1).
+// run `text(pid(peer,N), s)` claims counters N..N+s.length-1).
 
-const meta = (agent = "u") => ({ origin: agent, agent });
+const meta = (peer = "u") => ({ origin: peer, peer });
 
 test("text-edit-elsewhere: position tracks the insert width, handle id unchanged", () => {
   const P1 = pid("u", 0);
@@ -144,17 +144,17 @@ test("paste: a fresh-id copy of the block's subtree; original stays exact, copy 
   expect(resolveBlock(pasted, P1copy)).toEqual({ position: 4, exact: true });
 });
 
-test("concurrent: a second agent's rebased-in ops don't disturb the local handle's resolution (agent-scoped ids)", () => {
+test("concurrent: a second peer's rebased-in ops don't disturb the local handle's resolution (peer-scoped ids)", () => {
   const base = doc(text(pid("base", 0), "XY"));
   const P_loc = pid("loc", 0);
-  // Local agent "loc" inserts a new block (marker + "hi") at doc-end.
+  // Local peer "loc" inserts a new block (marker + "hi") at doc-end.
   const t1: Transaction = tx(
-    { origin: "loc", agent: "loc" },
+    { origin: "loc", peer: "loc" },
     spliceAt(base, 2, 0, [marker(P_loc, "paragraph"), text(pid("loc", 10), "hi")]),
   );
-  // Remote agent "rem" concurrently inserts unrelated text at doc-start.
+  // Remote peer "rem" concurrently inserts unrelated text at doc-start.
   const t2: Transaction = tx(
-    { origin: "rem", agent: "rem" },
+    { origin: "rem", peer: "rem" },
     spliceAt(base, 0, 0, [text(pid("rem", 0), "Z")]),
   );
 
@@ -163,9 +163,9 @@ test("concurrent: a second agent's rebased-in ops don't disturb the local handle
   // Convergence: both merge orders land on the same document...
   expect(materialize(orderA)).toBe(materialize(orderB));
   // ...and the LOCAL handle resolves IDENTICALLY in both orders — the
-  // "rem" agent's concurrent, unrelated insert (which shifts P_loc's offset
+  // "rem" peer's concurrent, unrelated insert (which shifts P_loc's offset
   // by the same +1 in both orders) never disturbs P_loc's own identity or
-  // exactness. Agent-scoped ids: "rem" can never mint a colliding id.
+  // exactness. Peer-scoped ids: "rem" can never mint a colliding id.
   expect(resolveBlock(orderA, P_loc)).toEqual(resolveBlock(orderB, P_loc));
   expect(resolveBlock(orderA, P_loc)).toEqual({ position: 3, exact: true });
 });

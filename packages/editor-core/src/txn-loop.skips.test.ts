@@ -31,9 +31,9 @@ test("the live editor's replay (applyExternal) reports a peer's model-level skip
   expect(islandOp.islandId).toEqual(pid("julian", 20));
 
   const skips: Skip[] = [];
-  const loop = createTxnLoop(base, { agent: "obs", onSkip: (s) => skips.push(s) });
+  const loop = createTxnLoop(base, { peer: "obs", onSkip: (s) => skips.push(s) });
 
-  const ok = loop.applyExternal(tx({ origin: "user", agent: "julian" }, islandOp), {});
+  const ok = loop.applyExternal(tx({ origin: "user", peer: "julian" }, islandOp), {});
 
   expect(ok).toBe(true);
   expect(materialize(loop.getDoc())).toBe(materialize(base)); // the unregistered op is a no-op

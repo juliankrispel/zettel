@@ -20,17 +20,17 @@ const listen = (loop: ReturnType<typeof createTxnLoop>): Transaction[] => {
 
 // A clockless local insert of "!" at `offset`, built the way the view builds one.
 const insertBang = (loop: ReturnType<typeof createTxnLoop>, offset: number): Transaction =>
-  tx({ origin: "user", agent: loop.alloc.agent }, spliceAt(loop.getDoc(), offset, 0, [text(loop.alloc.alloc(1)[0]!, "!")]));
+  tx({ origin: "user", peer: loop.alloc.peer }, spliceAt(loop.getDoc(), offset, 0, [text(loop.alloc.alloc(1)[0]!, "!")]));
 
 // A peer's bold over "hello" at `clock`. A mark op's id is a stamp, so the clock lands in the
 // document's high-water mark however the document is read (a bare insert carries no register,
 // so a cold `highClock` walk would not see its clock).
 const peerBold = (d: Doc, clock: number): Transaction =>
-  tx({ origin: "peer", agent: "peer", clock }, addMark(d, 1, 6, "bold", pid("peer", 0), true));
+  tx({ origin: "peer", peer: "peer", clock }, addMark(d, 1, 6, "bold", pid("peer", 0), true));
 
 describe("txn-loop chooses the clock", () => {
   test("each local commit is stamped one past the document's clock", () => {
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const seen = listen(loop);
     expect(loop.nextClock()).toBe(1);
     loop.commit(insertBang(loop, 1), "edit");
@@ -45,7 +45,7 @@ describe("txn-loop chooses the clock", () => {
   });
 
   test("after applyExternal at clock 10 the next local commit is 11", () => {
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const seen = listen(loop);
     loop.applyExternal(peerBold(loop.getDoc(), 10), {});
     expect(loop.nextClock()).toBe(11);
@@ -57,9 +57,9 @@ describe("txn-loop chooses the clock", () => {
   test("an insert-only peer transaction at clock 10 still puts the next local commit at 11", () => {
     // An insert leaves no stamp a cold walk of the document could find; the clock reaches the
     // high-water mark only because the loop's document lineage is memoized from construction.
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const seen = listen(loop);
-    const peer = tx({ origin: "peer", agent: "peer", clock: 10 }, spliceAt(loop.getDoc(), 1, 0, [text(pid("peer", 0), "P")]));
+    const peer = tx({ origin: "peer", peer: "peer", clock: 10 }, spliceAt(loop.getDoc(), 1, 0, [text(pid("peer", 0), "P")]));
     loop.applyExternal(peer, {});
     loop.commit(insertBang(loop, 1), "edit");
     loop.drainCommits();
@@ -67,7 +67,7 @@ describe("txn-loop chooses the clock", () => {
   });
 
   test("after setDoc to a document whose highClock is 20 the next local commit is 21", () => {
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const seen = listen(loop);
     const base = seed();
     const derived = apply(base, peerBold(base, 20));
@@ -83,22 +83,22 @@ describe("txn-loop chooses the clock", () => {
     // "user" sorts below "zz-peer", so by name alone the local delete would lose. The peer's
     // revive put a clock-5 stamp on the position's liveness register; the local delete is stamped
     // 6, and the clock decides.
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const P = pid("seed", 1); // the "h" of "hello world"
     const revive: Transaction = {
-      meta: { origin: "peer", agent: "zz-peer", clock: 5 },
+      meta: { origin: "peer", peer: "zz-peer", clock: 5 },
       ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: pid("zz-peer", 0) }],
     };
     loop.applyExternal(revive, {});
     expect(isDeleted(loop.getDoc(), P)).toBe(false);
     const d = loop.getDoc();
-    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(d, 1, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(d, 1, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
     expect(isDeleted(loop.getDoc(), P)).toBe(true);
     expect(materialize(loop.getDoc())).toBe(" ello world");
   });
 
   test("undo is stamped past everything applied since the edit", () => {
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const seen = listen(loop);
     loop.commit(insertBang(loop, 1), "edit"); // clock 1
     loop.applyExternal(peerBold(loop.getDoc(), 7), {});
@@ -113,14 +113,14 @@ describe("txn-loop chooses the clock", () => {
     // Asserts that undoing a delete of bolded text, with every step clocked by the loop, revives
     // exactly the deleted span, that the revived span reads bold again through the original bold
     // mark (the text after it stays unbolded), and that the undo adds no mark op to do so.
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     const bold = addMark(loop.getDoc(), 1, 6, "bold", loop.alloc.alloc(1)[0]!, true);
-    loop.commit(tx({ origin: "user", agent: "user" }, bold), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, bold), "edit");
     expect(attributesAt(loop.getDoc(), 2).bold).toBe(true);
     const markOpsBeforeDelete = loop.getDoc().markOps.length;
 
     const d = loop.getDoc();
-    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(d, 1, 5, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(d, 1, 5, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
     expect(materialize(loop.getDoc())).toBe("  world");
 
     expect(loop.undoRedo("undo")).toBe(true);
@@ -134,14 +134,14 @@ describe("txn-loop chooses the clock", () => {
 describe("txn-loop under an invalid peer clock", () => {
   const P = pid("seed", 1);
   const peerRevive = (clock: number): Transaction => ({
-    meta: { origin: "peer", agent: "zz-peer", clock },
+    meta: { origin: "peer", peer: "zz-peer", clock },
     ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: pid("zz-peer", 0) }],
   });
   const localDelete = (loop: ReturnType<typeof createTxnLoop>): void =>
-    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(loop.getDoc(), 1, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 1, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
 
   test.each([2 ** 53, Infinity, NaN, -4, 1.5])("a peer clock of %s reads as 0, so the next local write still advances and lands", (bad) => {
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     loop.applyExternal(peerRevive(bad), {});
     expect(loop.nextClock()).toBe(1);
     localDelete(loop);
@@ -150,7 +150,7 @@ describe("txn-loop under an invalid peer clock", () => {
   });
 
   test("known limit: a peer stamp at MAX_SAFE_INTEGER leaves no clock above it, so name order decides", () => {
-    const loop = createTxnLoop(seed(), { agent: "user" });
+    const loop = createTxnLoop(seed(), { peer: "user" });
     loop.applyExternal(peerRevive(Number.MAX_SAFE_INTEGER), {});
     expect(highClock(loop.getDoc())).toBe(Number.MAX_SAFE_INTEGER);
     // One above is not a safe integer: the commit's clock reads as 0, and "user" loses to "zz-peer".

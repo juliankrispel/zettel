@@ -307,12 +307,12 @@ test("doc-purity: getDoc() is structurally just {store, markOps, unplaced} -- no
 test("doc-purity: a HistoryEntry produced by @zettel/model's commit() (the exact function mount.ts calls) carries no caret field", () => {
   const d0 = oneBlockDoc();
   const h0 = emptyHistory("user");
-  const t = tx({ origin: "user", agent: "user", undoGroup: "group-0" }, spliceAt(d0, 1, 0, [text(pid("user", 100), "a")]));
+  const t = tx({ origin: "user", peer: "user", undoGroup: "group-0" }, spliceAt(d0, 1, 0, [text(pid("user", 100), "a")]));
   const h1 = commit(h0, t, d0);
   const entry = h1.log[h1.log.length - 1]!;
   expect(Object.keys(entry).sort()).toEqual(["base", "invertible", "kind", "tx", "undoGroup", "unitId"]);
-  // The transaction's own meta carries only origin/agent/undoGroup -- no lo/hi/caret.
-  expect(Object.keys(t.meta).sort()).toEqual(["agent", "origin", "undoGroup"]);
+  // The transaction's own meta carries only origin/peer/undoGroup -- no lo/hi/caret.
+  expect(Object.keys(t.meta).sort()).toEqual(["origin", "peer", "undoGroup"]);
 });
 
 // ---------------------------------------------------------------------------

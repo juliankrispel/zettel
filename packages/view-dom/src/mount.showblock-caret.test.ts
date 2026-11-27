@@ -64,7 +64,7 @@ const liveCaretOffset = (h: MountHandle): number => {
 // A peer appending a whole hidden block (marker + its text) at the doc's end -- exactly what
 // a host's comment command produces for a surface whose showBlock rejects the aside type.
 const appendHiddenBlock = (base: Doc, counter: number, body: string): Transaction => tx(
-  { origin: "remote", agent: "peer" },
+  { origin: "remote", peer: "peer" },
   spliceAt(base, positionCount(base), 0, [
     marker(pid("peer", counter), "aside"),
     text(pid("peer", counter + 1), body),
@@ -72,7 +72,7 @@ const appendHiddenBlock = (base: Doc, counter: number, body: string): Transactio
 );
 
 test("an external append into a showBlock-hidden region, with the caret at the visible end, integrates and still fires subscribe", () => {
-  handle = mount(root, bodyOnly, { agent: "user", showBlock: isBody });
+  handle = mount(root, bodyOnly, { peer: "user", showBlock: isBody });
   const p = root.querySelector("p")!;
   caretAtEndOf(p);
   // The caret IS the doc end: 'hello' occupies offsets 1..5 behind its marker at 0, so the
@@ -99,7 +99,7 @@ test("an external append into a showBlock-hidden region, with the caret at the v
 });
 
 test("the restored caret lands on the last VISIBLE position, not the model's doc end", () => {
-  handle = mount(root, bodyOnly, { agent: "user", showBlock: isBody });
+  handle = mount(root, bodyOnly, { peer: "user", showBlock: isBody });
   caretAtEndOf(root.querySelector("p")!);
 
   handle.applyExternal(appendHiddenBlock(handle.getDoc(), 0, "a comment"));
@@ -123,7 +123,7 @@ test("a caret that is already addressable is left exactly alone -- the clamp fir
     marker(pid("m", 0), "aside"), text(pid("m", 1), "note"),
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
   );
-  handle = mount(root, mixed, { agent: "user", showBlock: isBody });
+  handle = mount(root, mixed, { peer: "user", showBlock: isBody });
   expect(root.textContent).toBe("helloworld");
 
   const first = root.querySelectorAll("p")[0]!;
@@ -141,7 +141,7 @@ test("a caret that is already addressable is left exactly alone -- the clamp fir
   // A peer's insert INSIDE the hidden region, strictly after the caret: the caret's anchored
   // character does not move, so neither does the caret.
   const d = handle.getDoc();
-  handle.applyExternal(tx({ origin: "remote", agent: "peer" }, spliceAt(d, 10, 0, [text(pid("peer", 0), "XY")])));
+  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 10, 0, [text(pid("peer", 0), "XY")])));
 
   expect(notified).toBe(1);
   expect(liveCaretOffset(handle)).toBe(3);
@@ -153,7 +153,7 @@ test("with no showBlock filter installed the caret still follows the model to th
   // model offset is renderable by construction, offsetToDomPoint keeps its strictness, and a
   // doc-end caret follows a peer's append exactly as it did before -- byte-identical
   // behaviour to the pre-fix path.
-  handle = mount(root, bodyOnly, { agent: "user" });
+  handle = mount(root, bodyOnly, { peer: "user" });
   caretAtEndOf(root.querySelector("p")!);
   expect(liveCaretOffset(handle)).toBe(6);
 
@@ -161,7 +161,7 @@ test("with no showBlock filter installed the caret still follows the model to th
   handle.subscribe(() => { notified++; });
   const d = handle.getDoc();
   handle.applyExternal(tx(
-    { origin: "remote", agent: "peer" },
+    { origin: "remote", peer: "peer" },
     spliceAt(d, positionCount(d), 0, [text(pid("peer", 0), " there")]),
   ));
 
@@ -176,7 +176,7 @@ test("with no filter, an offset the view cannot address stays a loud throw rathe
   // view's are the SAME space, so an offset outside it is a genuine defect. Clamping it would
   // convert that defect into a caret quietly landing somewhere plausible -- the exact
   // silence-at-a-boundary failure this whole fix exists to remove, reintroduced one layer up.
-  handle = mount(root, bodyOnly, { agent: "user" });
+  handle = mount(root, bodyOnly, { peer: "user" });
   caretAtEndOf(root.querySelector("p")!);
   const snap = handle.debugSnapshotCaretAsAnchor();
   expect(snap).not.toBeNull();
@@ -187,7 +187,7 @@ test("with no filter, an offset the view cannot address stays a loud throw rathe
   // addresses only [1,6].
   const d = handle.getDoc();
   const ahead: Doc = apply(d, tx(
-    { origin: "remote", agent: "peer" },
+    { origin: "remote", peer: "peer" },
     spliceAt(d, positionCount(d), 0, [text(pid("peer", 0), " there")]),
   ));
 

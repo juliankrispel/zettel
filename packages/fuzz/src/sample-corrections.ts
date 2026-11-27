@@ -18,7 +18,7 @@ import type { Doc, PositionId } from "@zettel/model";
 import { project, corrections } from "@zettel/projection";
 import type { BlockNode, ChildNode, ProjTree } from "@zettel/projection";
 
-const idStr = (p: PositionId): string => `${p.agent}:${p.counter}`;
+const idStr = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 const inlineText = (b: BlockNode): string => b.inline.map((i) => (i.kind === "text" ? i.text : `<${i.kind}>`)).join("");
 
@@ -64,7 +64,7 @@ section("empty-document: never had any content", doc());
 
 {
   const withContent = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "gone"));
-  const allDeleted = apply(withContent, tx({ origin: "t", agent: "t" }, spliceAt(withContent, 0, 5, undefined, undefined, undefined, pid("t", 900))));
+  const allDeleted = apply(withContent, tx({ origin: "t", peer: "t" }, spliceAt(withContent, 0, 5, undefined, undefined, undefined, pid("t", 900))));
   section("empty-document: had content, all of it deleted (tombstoned)", allDeleted);
 }
 
@@ -83,7 +83,7 @@ section(
     marker(pid("a", 1), "list-item", {}, pid("a", 0)),
     text(pid("a", 2), "child"),
   );
-  const listDeleted = apply(base, tx({ origin: "t", agent: "t" }, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("t", 900)))); // delete the "list" marker itself
+  const listDeleted = apply(base, tx({ origin: "t", peer: "t" }, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("t", 900)))); // delete the "list" marker itself
   section(
     "orphaned-parent: parent WAS valid but was later deleted (tombstoned) -- child re-homes to root",
     listDeleted,
@@ -172,11 +172,11 @@ section(
 
 {
   const base = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));
-  const t1 = tx({ origin: "alice", agent: "alice" }, turnInto(base, pid("a", 0), "heading", pid("alice", 5)));
-  const t2 = tx({ origin: "bob", agent: "bob" }, turnInto(base, pid("a", 0), "blockquote", pid("bob", 3)));
+  const t1 = tx({ origin: "alice", peer: "alice" }, turnInto(base, pid("a", 0), "heading", pid("alice", 5)));
+  const t2 = tx({ origin: "bob", peer: "bob" }, turnInto(base, pid("a", 0), "blockquote", pid("bob", 3)));
   const orderAB = apply(apply(base, t1), t2);
   const orderBA = apply(apply(base, t2), t1);
-  section("concurrent block-property edit: two agents concurrently turnInto() the same marker to different types (order alice-then-bob)", orderAB);
+  section("concurrent block-property edit: two peers concurrently turnInto() the same marker to different types (order alice-then-bob)", orderAB);
   section("concurrent block-property edit: SAME as above, order bob-then-alice -- must converge to the identical result", orderBA);
 }
 
@@ -186,10 +186,10 @@ section(
     marker(pid("a", 2), "blockquote"),
     marker(pid("a", 3), "paragraph"), text(pid("a", 4), "p"),
   );
-  const t1 = tx({ origin: "alice", agent: "alice" }, indent(base, pid("a", 3), pid("a", 1), pid("alice", 9)));
-  const t2 = tx({ origin: "bob", agent: "bob" }, indent(base, pid("a", 3), pid("a", 2), pid("bob", 2)));
+  const t1 = tx({ origin: "alice", peer: "alice" }, indent(base, pid("a", 3), pid("a", 1), pid("alice", 9)));
+  const t2 = tx({ origin: "bob", peer: "bob" }, indent(base, pid("a", 3), pid("a", 2), pid("bob", 2)));
   const orderAB = apply(apply(base, t1), t2);
-  section("concurrent block-property edit: two agents concurrently indent() the same marker under two different (both valid) parents", orderAB);
+  section("concurrent block-property edit: two peers concurrently indent() the same marker under two different (both valid) parents", orderAB);
 }
 
 // ---------------------------------------------------------------------------
@@ -199,13 +199,13 @@ section(
 {
   let d: Doc = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
   // bold covers "ell" (doc offsets 2..5 = chars at text-index 1..4)
-  d = apply(d, tx({ origin: "t", agent: "t" }, addMark(d, 2, 5, "bold", pid("t", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "t" }, addMark(d, 2, 5, "bold", pid("t", 0), true)));
   section("deleted-then-reanchored (before): bold mark spans \"ell\" inside \"hello\"", d);
   // delete "ell" entirely -- both mark endpoints land on tombstoned positions
-  d = apply(d, tx({ origin: "t2", agent: "t2" }, spliceAt(d, 2, 3, undefined, undefined, undefined, pid("t2", 900))));
+  d = apply(d, tx({ origin: "t2", peer: "t2" }, spliceAt(d, 2, 3, undefined, undefined, undefined, pid("t2", 900))));
   section("deleted-then-reanchored (after delete): the bolded span is deleted -- mark collapses to an exact empty point, doesn't corrupt neighbours", d);
   // insert new text right at the collapse point
-  d = apply(d, tx({ origin: "t3", agent: "t3" }, spliceAt(d, 2, 0, [text(pid("t3", 0), "XYZ")])));
+  d = apply(d, tx({ origin: "t3", peer: "t3" }, spliceAt(d, 2, 0, [text(pid("t3", 0), "XYZ")])));
   section("deleted-then-reanchored (after reinsert): new text at the tombstone's collapse point -- inherits the (expanding) bold mark", d);
 }
 
@@ -215,7 +215,7 @@ section(
 
 {
   const d0 = doc(marker(pid("a", 0), "list-item", {}, pid("ghost", 9)), text(pid("a", 1), "x"));
-  const d = apply(d0, tx({ origin: "t", agent: "t" }, spliceAt(d0, 0, 1, undefined, undefined, undefined, pid("t", 900)))); // delete the orphaned marker itself
+  const d = apply(d0, tx({ origin: "t", peer: "t" }, spliceAt(d0, 0, 1, undefined, undefined, undefined, pid("t", 900)))); // delete the orphaned marker itself
   section(
     "corrections() (fixed in Slice 5): a deleted (tombstoned) marker produces NO phantom repair",
     d,
@@ -232,8 +232,8 @@ section(
     marker(pid("a", 7), "heading"),
     text(pid("a", 8), "y"),
   );
-  d = apply(d, tx({ origin: "t", agent: "t" }, spliceAt(d, 2, 5, undefined, undefined, undefined, pid("t", 900)))); // tombstone the filler
-  d = apply(d, tx({ origin: "t2", agent: "t2" }, indent(d, pid("a", 7), pid("a", 1), pid("t2", 0))));
+  d = apply(d, tx({ origin: "t", peer: "t" }, spliceAt(d, 2, 5, undefined, undefined, undefined, pid("t", 900)))); // tombstone the filler
+  d = apply(d, tx({ origin: "t2", peer: "t2" }, indent(d, pid("a", 7), pid("a", 1), pid("t2", 0))));
   section(
     "corrections() (fixed in Slice 5): invalid-nesting behind a tombstone is now correctly reported (repairs.ts skips dead runs)",
     d,

@@ -1,4 +1,4 @@
-import type { AgentId, Allocator } from "./ids.js";
+import type { PeerId, Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { apply, invert, compose, type Transaction } from "./transaction.js";
 import { rebase } from "./rebase.js";
@@ -21,12 +21,12 @@ export interface HistoryEntry {
 }
 export interface History {
   readonly log: readonly HistoryEntry[];       // local edits + committed undos/redos, oldest→newest (append-only)
-  readonly agent: AgentId;
+  readonly peer: PeerId;
   readonly maxDepth: number;
   readonly nextUnit: number;                    // monotonic id source for synthetic unitIds (pure)
 }
-export const emptyHistory = (agent: AgentId, opts?: { maxDepth?: number }): History =>
-  Object.freeze({ log: [], agent, maxDepth: opts?.maxDepth ?? 100, nextUnit: 0 });
+export const emptyHistory = (peer: PeerId, opts?: { maxDepth?: number }): History =>
+  Object.freeze({ log: [], peer, maxDepth: opts?.maxDepth ?? 100, nextUnit: 0 });
 
 // Drop oldest entries past maxDepth, releasing their `base` snapshots for GC. Never
 // touches the head (where redo eligibility lives), never reorders.
@@ -114,7 +114,7 @@ const stamped = (t: Transaction, clock: number): Transaction => {
 export const undo = (
   h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema = defaultSchema,
 ): { doc: Doc; history: History } => {
-  if (alloc.agent !== h.agent) throw new Error("undo: allocator agent must match history agent");
+  if (alloc.peer !== h.peer) throw new Error("undo: allocator peer must match history peer");
   // Walk the log-derived frontier: the most-recent LIVE edit unit (NOT the tail), so a second
   // consecutive undo reaches the edit BELOW the just-undone one instead of toggling it back.
   const unit = topUnitToUndo(h.log);
@@ -146,7 +146,7 @@ export const undo = (
 export const redo = (
   h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema = defaultSchema,
 ): { doc: Doc; history: History } => {
-  if (alloc.agent !== h.agent) throw new Error("redo: allocator agent must match history agent");
+  if (alloc.peer !== h.peer) throw new Error("redo: allocator peer must match history peer");
   // Log-derived redo frontier: the most-recently-undone-not-redone unit + its undo entry.
   const top = topUnitToRedo(h.log);
   if (!top) return { doc, history: h }; // nothing undone, or a fresh edit cleared redo

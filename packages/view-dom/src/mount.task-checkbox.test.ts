@@ -30,7 +30,7 @@ const fixture = (): Doc => {
 const box = (): HTMLInputElement => root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
 
 test("a reused task item's box is put back to the item's state on the next render", () => {
-  handle = mount(root, fixture(), { agent: "user" });
+  handle = mount(root, fixture(), { peer: "user" });
   expect(box().checked).toBe(false);
   const li = root.querySelector("li")!;
 

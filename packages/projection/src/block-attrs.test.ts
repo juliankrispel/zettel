@@ -8,7 +8,7 @@ import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 // A block's declared attributes are read from marks over its marker and land on the node as
 // `attrs`. Only names the block's type declares are surfaced; values are passed through as stored.
 
-const sameId = (a: PositionId, b: PositionId): boolean => a.agent === b.agent && a.counter === b.counter;
+const sameId = (a: PositionId, b: PositionId): boolean => a.peer === b.peer && a.counter === b.counter;
 const findBlock = (t: ProjTree, id: PositionId): BlockNode => {
   const walk = (c: ChildNode): BlockNode | undefined => {
     if (c.kind === "block" && sameId(c.id, id)) return c;
@@ -16,7 +16,7 @@ const findBlock = (t: ProjTree, id: PositionId): BlockNode => {
     return undefined;
   };
   for (const c of t.children) { const hit = walk(c); if (hit) return hit; }
-  throw new Error(`no block ${id.agent}:${id.counter} in the reading`);
+  throw new Error(`no block ${id.peer}:${id.counter} in the reading`);
 };
 
 // Set mark `name` = `value` over the marker of block `id`.

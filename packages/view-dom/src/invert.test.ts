@@ -2,13 +2,13 @@ import { describe, test, expect } from "vitest";
 import { doc, marker, text, pid, pidEquals, materialize, positionIdAt, tx, apply, type Doc, type Allocator } from "@zettel/model";
 import { invertBlockText } from "./invert.js";
 
-// A counting allocator under a distinct agent, so inserted ids are unique and
+// A counting allocator under a distinct peer, so inserted ids are unique and
 // tombstone-safe -- the same shape mount's own allocator provides.
-const allocFor = (agent: string): Allocator => {
+const allocFor = (peer: string): Allocator => {
   let n = 100;
   return {
-    agent,
-    alloc: (count: number) => { const out = []; for (let i = 0; i < count; i++) out.push(pid(agent, n++)); return out; },
+    peer,
+    alloc: (count: number) => { const out = []; for (let i = 0; i < count; i++) out.push(pid(peer, n++)); return out; },
     observe: () => {},
   };
 };
@@ -17,7 +17,7 @@ const allocFor = (agent: string): Allocator => {
 const oneBlock = (body: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), body));
 
 const applyOps = (d: Doc, ops: ReturnType<typeof invertBlockText>): Doc =>
-  ops === null ? d : apply(d, tx({ origin: "user", agent: "ime" }, ...ops));
+  ops === null ? d : apply(d, tx({ origin: "user", peer: "ime" }, ...ops));
 
 describe("invertBlockText", () => {
   test("identical text is a no-op (null), not an empty transaction", () => {

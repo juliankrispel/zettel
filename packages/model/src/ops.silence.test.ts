@@ -81,7 +81,7 @@ test("a path step naming an absent island reports island-absent", () => {
 // the smallest fixture that can tell the truth here.
 test("apply reports once PER OP, not once per transaction", () => {
   const { skips, sink } = collect();
-  const t = tx({ origin: "test", agent: "a" }, unregisteredType, targetAbsent);
+  const t = tx({ origin: "test", peer: "a" }, unregisteredType, targetAbsent);
   expect(t.ops).toHaveLength(2); // prove the fixture before the property
   apply(base, t, sink);
   expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type", "island-absent"]);
@@ -93,7 +93,7 @@ test("apply reports once PER OP, not once per transaction", () => {
 // both halves of that — it is the gate for a footgun that has no other symptom.
 test("apply threads the caller's sink, never reduce's index argument", () => {
   const { skips, sink } = collect();
-  const t = tx({ origin: "test", agent: "a" }, unregisteredType, unregisteredType);
+  const t = tx({ origin: "test", peer: "a" }, unregisteredType, unregisteredType);
   expect(() => apply(base, t, sink)).not.toThrow();
   expect(skips).toHaveLength(2);
 });

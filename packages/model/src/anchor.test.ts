@@ -40,7 +40,7 @@ test("bias diverges after an insert at the anchor point", () => {
   const d = doc(text(pid("a", 0), "ab")); // a:0='a', a:1='b'
   const aBefore = anchorAt(d, 1, "before"); // binds right neighbour a:1
   const aAfter = anchorAt(d, 1, "after");   // binds left neighbour a:0
-  const d2 = apply(d, tx({ origin: "x", agent: "x" }, spliceAt(d, 1, 0, [text(pid("x", 0), "X")])));
+  const d2 = apply(d, tx({ origin: "x", peer: "x" }, spliceAt(d, 1, 0, [text(pid("x", 0), "X")])));
   // "aXb": a:0@0, x:0@1, a:1@2
   expect(resolveAnchor(d2, aBefore)).toBe(2); // stayed right of X (before b)
   expect(resolveAnchor(d2, aAfter)).toBe(1);  // stayed left of X (after a)

@@ -8,7 +8,7 @@ import { serialize, deserialize } from "./serialize.js";
 // that state, produce identical documents — every character matching by id, liveness and order —
 // in different bytes, because adjacent text runs coalesce differently. Two things already compare
 // those bytes: a host's reading token, whose refusal tells the user to "read
-// again", and a host's receipt digest, which is the replica identity agents are told to
+// again", and a host's receipt digest, which is the replica identity peers are told to
 // quote. A check whose remedy is "read again" must never be able to fail on a correct read.
 
 const runsOf = (json: string) => (JSON.parse(json) as { runs: { kind: string; text?: string }[] }).runs;
@@ -30,7 +30,7 @@ test("adjacent text runs with equal attrs and contiguous ids serialize as one ru
 });
 
 test("a NON-contiguous pair is never merged, however alike", () => {
-  // Same attrs, same agent, but a gap in the id space: these are different characters and
+  // Same attrs, same peer, but a gap in the id space: these are different characters and
   // merging them would invent a span that never existed.
   const gapped = doc(
     marker(pid("a", 0), "paragraph"),
@@ -40,7 +40,7 @@ test("a NON-contiguous pair is never merged, however alike", () => {
   expect(runsOf(serialize(gapped)).filter((r) => r.kind === "text")).toHaveLength(2);
 });
 
-test("runs from different agents are never merged", () => {
+test("runs from different peers are never merged", () => {
   const twoSeats = doc(
     marker(pid("a", 0), "paragraph"),
     text(pid("a", 1), "Hello"),

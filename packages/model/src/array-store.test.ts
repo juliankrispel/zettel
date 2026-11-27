@@ -118,8 +118,8 @@ test.each([
   const islandAfter = runsAfter.find((r) => r.kind === "island");
   expect(islandAfter).toEqual(updated);
   // other runs unchanged
-  expect(runsAfter.find((r) => r.kind === "text" && r.startId.agent === "a" && r.startId.counter === 0)).toEqual(text(pid("a", 0), "ab"));
-  expect(runsAfter.find((r) => r.kind === "text" && r.startId.agent === "a" && r.startId.counter === 3)).toEqual(text(pid("a", 3), "cd"));
+  expect(runsAfter.find((r) => r.kind === "text" && r.startId.peer === "a" && r.startId.counter === 0)).toEqual(text(pid("a", 0), "ab"));
+  expect(runsAfter.find((r) => r.kind === "text" && r.startId.peer === "a" && r.startId.counter === 3)).toEqual(text(pid("a", 3), "cd"));
 
   // position count unchanged (live and full)
   expect(s2.liveLength()).toBe(s.liveLength());

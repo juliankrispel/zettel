@@ -5,7 +5,7 @@ import { test, expect } from "@playwright/test";
 // #editor. Deleting text in the live editor makes it reappear struck-through, coloured
 // by its DELETER, in the panel — while the live editor's own DOM stays free of <del>.
 // The seeded doc's trailing blockquote is "Local wrote this. Remote wrote this."; the
-// LOCAL agent is "user" (mount()'s default), so text it deletes is del-author-user.
+// LOCAL peer is "user" (mount()'s default), so text it deletes is del-author-user.
 
 declare global {
   interface Window {
@@ -34,7 +34,7 @@ test("deleting live text surfaces it struck-through & deleter-coloured in the re
   await page.keyboard.press("Delete");
 
   // the panel now shows the deleted "Local" struck-through, coloured by the local
-  // agent "user" (del-author-user). Poll — the panel re-renders on the doc subscribe.
+  // peer "user" (del-author-user). Poll — the panel re-renders on the doc subscribe.
   const struck = panel.locator("del.del-author-user");
   await expect.poll(() => struck.count()).toBeGreaterThan(0);
   await expect.poll(() => struck.first().evaluate((el) => el.textContent)).toBe("Local");

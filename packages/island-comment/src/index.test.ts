@@ -161,7 +161,7 @@ describe("comment-thread island — proposal prop (spec §3.8)", () => {
 
   test("idsInProps reports decidedBy and the first AND LAST id of every range (finding G)", () => {
     const i = commentThreadIsland(pid("c", 0), doc(), { proposal: { ...open, decidedBy: pid("julian", 9) } });
-    const ids = getIslandModel("comment-thread")!.idsInProps!(i.props).map((p) => `${p.agent}.${p.counter}`);
+    const ids = getIslandModel("comment-thread")!.idsInProps!(i.props).map((p) => `${p.peer}.${p.counter}`);
     // removes: { id: julian.5, length: 3 } -> julian.5 .. julian.7; inserts: { id: cc/x.10, length: 4 } -> cc/x.10 .. cc/x.13.
     expect(ids).toEqual(expect.arrayContaining(["julian.9", "julian.5", "julian.7", "cc/x.10", "cc/x.13"]));
   });

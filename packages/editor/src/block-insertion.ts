@@ -89,7 +89,7 @@ export const blockInsertionOps = (
     // compatibility focus handler would materialise it in a second transaction.
     const cells = { [firstCell]: createDoc(marker(alloc.alloc(1)[0]!, "paragraph")) };
     ops.push(spliceAt(doc, current.offset, 0, [tableIsland(island, rows, columns, cells)]));
-    const islandKey = `${island.agent}:${island.counter}`;
+    const islandKey = `${island.peer}:${island.counter}`;
     return {
       ops, select: { lo: current.offset, hi: current.offset },
       focus: { island: islandKey, slot: `${islandKey}|${firstCell}` },

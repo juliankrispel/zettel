@@ -6,10 +6,10 @@ import {
 import { arrayStore } from "./array-store.js";
 import type { IslandRun } from "./runs.js";
 
-const isl = (agent: string, c: number): IslandRun => ({
-  kind: "island", id: pid(agent, c), islandType: "comment-thread", props: {}, slots: { body: emptyDoc() },
+const isl = (peer: string, c: number): IslandRun => ({
+  kind: "island", id: pid(peer, c), islandType: "comment-thread", props: {}, slots: { body: emptyDoc() },
 });
-const meta = { origin: "test", agent: "t" };
+const meta = { origin: "test", peer: "t" };
 const placedDoc = (i: IslandRun) => ({ store: arrayStore([i]), markOps: [], unplaced: new Map() });
 const unplacedDoc = (i: IslandRun) => apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: i }] });
 

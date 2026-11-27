@@ -10,16 +10,16 @@ const seed = (): Doc => doc(marker(pid("seed", 0), "paragraph"), text(pid("seed"
 // One peer insert of a single character at offset 0, built against `base` -- the same shape
 // store.test.ts's own `ext` helper uses. Each entry adds exactly one character, so the document
 // after k entries is 1 + k characters long, whatever order the concurrent inserts interleave in.
-const ext = (base: Doc, agent: string, key: OrderKey): ExternalEntry => ({
-  txn: tx({ origin: "insert", agent }, spliceAt(base, 0, 0, [text(pid(agent, key.counter), "x")])),
+const ext = (base: Doc, peer: string, key: OrderKey): ExternalEntry => ({
+  txn: tx({ origin: "insert", peer }, spliceAt(base, 0, 0, [text(pid(peer, key.counter), "x")])),
   order: key,
   consumed: key.counter,
 });
 
 const storeOf = (n: number) => {
   const base = seed();
-  const store = createStore(base, { agent: "local" });
-  store.applyExternal(Array.from({ length: n }, (_, i) => ext(base, "peer", { seq: i + 1, agent: "peer", counter: i + 1 })));
+  const store = createStore(base, { peer: "local" });
+  store.applyExternal(Array.from({ length: n }, (_, i) => ext(base, "peer", { seq: i + 1, peer: "peer", counter: i + 1 })));
   return store;
 };
 
@@ -142,10 +142,10 @@ const islandOp: IslandChange =
 
 test("a scrub reports no skips, because the live derivation already did", () => {
   const seen: unknown[] = [];
-  const store = createStore(islandBase(), { agent: "obs", onSkip: (s) => seen.push(s) });
+  const store = createStore(islandBase(), { peer: "obs", onSkip: (s) => seen.push(s) });
   store.applyExternal([{
-    txn: tx({ origin: "user", agent: "julian" }, islandOp),
-    order: { seq: 1, agent: "julian", counter: 10 },
+    txn: tx({ origin: "user", peer: "julian" }, islandOp),
+    order: { seq: 1, peer: "julian", counter: 10 },
     consumed: 10,
   }]);
   store.getDoc();
@@ -166,8 +166,8 @@ test("a scrub reports no skips, because the live derivation already did", () => 
 // only if the log is genuinely canonically ordered.
 test("logKeys returns one key per log entry, in canonical order -- not arrival order", () => {
   const base = seed();
-  const store = createStore(base, { agent: "local" });
-  store.applyExternal([3, 2, 1].map((n) => ext(base, "peer", { seq: n, agent: "peer", counter: n })));
+  const store = createStore(base, { peer: "local" });
+  store.applyExternal([3, 2, 1].map((n) => ext(base, "peer", { seq: n, peer: "peer", counter: n })));
   const keys = store.logKeys();
   expect(keys.length).toBe(3);
   expect(keys.map((k) => k.seq)).toEqual([1, 2, 3]);

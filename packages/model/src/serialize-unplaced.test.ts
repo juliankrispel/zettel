@@ -26,13 +26,13 @@ test("a doc carrying an unplaced island round-trips at v2, canonically (serializ
   // Body slot carries a real inline mark, so the recursive docBody/runToSer machinery that
   // handles a PLACED island's slots is proven to handle an UNPLACED island's slots identically.
   let body = doc(marker(pid("r", 0), "paragraph"), text(pid("r", 1), "nice point"));
-  body = apply(body, tx({ origin: "e", agent: "r" }, addMark(body, 0, 4, "bold", pid("r", 20), true)));
+  body = apply(body, tx({ origin: "e", peer: "r" }, addMark(body, 0, 4, "bold", pid("r", 20), true)));
   const thread = island(pid("julian", 10), "comment-thread", { resolved: false }, { body });
 
   const base = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hello world"));
   const withThread = apply(
     base,
-    tx({ origin: "comment", agent: "julian" }, { op: "island-file", island: thread } as Op),
+    tx({ origin: "comment", peer: "julian" }, { op: "island-file", island: thread } as Op),
   );
   expect(withThread.unplaced.size).toBe(1);
 

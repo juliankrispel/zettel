@@ -9,7 +9,7 @@ import { registerTableIsland, tableIsland, cellKey } from "@zettel/island-table"
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
 // cannot perturb the pre-existing playground e2e suites (the show-deleted
 // lesson). It mounts a FIXED 2x2 table fixture whose four cells are authored by
-// DISTINCT agents (so two-agent convergence is a real reconciliation, not a
+// DISTINCT peers (so two-peer convergence is a real reconciliation, not a
 // no-op), plus a top-level "outer" text block so the undo seam can cross a cell
 // host -> the outer text -> another cell host. See ../e2e/table.e2e.ts.
 
@@ -21,7 +21,7 @@ const C0 = pid("col", 0);
 const C1 = pid("col", 1);
 
 // Every cell is a self-contained slot doc: a paragraph marker + one text run.
-// The text run's agent (its PositionId's agent) is DISTINCT per cell, so the
+// The text run's peer (its PositionId's peer) is DISTINCT per cell, so the
 // seed content is genuinely multi-author.
 const cell = (markerId: ReturnType<typeof pid>, textId: ReturnType<typeof pid>, s: string): Doc =>
   doc(marker(markerId, "paragraph"), text(textId, s));
@@ -65,20 +65,20 @@ const dumpDoc = (d: Doc): string => {
 };
 
 // Build a path-prefixed transaction that inserts `ch` at the END of a cell's
-// current text, authored by `agent`. This is exactly the shape a live cell
+// current text, authored by `peer`. This is exactly the shape a live cell
 // binding commits (a splice built against the slot doc, then path-prefixed onto
 // the outer doc — see mount.ts's makeCellBinding), just authored by an
-// arbitrary agent so two agents' edits can be reconciled.
-const cellInsertTxn = (outer: Doc, slotId: SlotId, agent: string, counter: number, ch: string): Transaction => {
+// arbitrary peer so two peers' edits can be reconciled.
+const cellInsertTxn = (outer: Doc, slotId: SlotId, peer: string, counter: number, ch: string): Transaction => {
   const slot = docAtPath(outer, [{ islandId: ISLAND, slotId }]);
   const at = positionCount(slot); // append at the slot's live end
-  const op = spliceAt(slot, at, 0, [text(pid(agent, counter), ch)], undefined, [{ islandId: ISLAND, slotId }]);
-  return tx({ origin: "user", agent }, op);
+  const op = spliceAt(slot, at, 0, [text(pid(peer, counter), ch)], undefined, [{ islandId: ISLAND, slotId }]);
+  return tx({ origin: "user", peer }, op);
 };
 
 // The convergence property (pin 6), computed over the REAL bundled @zettel/model
-// in the browser. Two agents edit the seed: a LOCAL agent ("user") and a REMOTE
-// agent ("remote"). `sameCell` decides whether they touch the same slot (cell A,
+// in the browser. Two peers edit the seed: a LOCAL peer ("user") and a REMOTE
+// peer ("remote"). `sameCell` decides whether they touch the same slot (cell A,
 // converging per the slot CRDT) or different slots (cell A vs cell B,
 // independent). `localFirst` picks the apply order; each order rebases the
 // second transaction over the first. A convergent system returns the SAME dump
@@ -114,8 +114,8 @@ const converge = (sameCell: boolean, localFirst: boolean): string => {
   undo: () => handle.undo(),
 };
 
-// pin 6 hook: apply a second agent's transaction under the two apply orders and
+// pin 6 hook: apply a second peer's transaction under the two apply orders and
 // return the convergent dump. Named `__apply` per the brief; it applies a remote
-// agent's cell edit alongside the local one and yields the reconciled state.
+// peer's cell edit alongside the local one and yields the reconciled state.
 (window as unknown as { __apply: (sameCell: boolean, localFirst: boolean) => string }).__apply =
   (sameCell, localFirst) => converge(sameCell, localFirst);

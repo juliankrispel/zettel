@@ -14,31 +14,31 @@ const countingEncoders = (body: () => void): number => {
 
 // KEYPRESS gate. blockMarks resolves marks per LIVE OFFSET, so a single
 // classify() on the roadmap record serializes ~20k position ids across a
-// handful of agents. Encoding the agent once per call made toBase64Url 53% of
-// a 1.9s keydown. The agent->token map is pure and its key space is the record's
-// agent set (5 on that record), so one encode per DISTINCT agent is the bar.
-test("serializePositionId encodes each distinct agent once, however many ids carry it", () => {
-  const agent = "gate/encode-once";
+// handful of peers. Encoding the peer once per call made toBase64Url 53% of
+// a 1.9s keydown. The peer->token map is pure and its key space is the record's
+// peer set (5 on that record), so one encode per DISTINCT peer is the bar.
+test("serializePositionId encodes each distinct peer once, however many ids carry it", () => {
+  const peer = "gate/encode-once";
   const built = countingEncoders(() => {
-    for (let i = 0; i < 100; i++) serializePositionId(pid(agent, i));
+    for (let i = 0; i < 100; i++) serializePositionId(pid(peer, i));
   });
   expect(built).toBe(1);
 });
 
-test("memoizing the agent encode keeps distinct agents distinct and round-tripping", () => {
-  const agents = ["gate/a", "gate/b", "gate/ünïcode", "gate/a"]; // repeat proves a cache hit returns the same token
-  const tokens = agents.map((a, i) => serializePositionId(pid(a, i)));
-  expect(new Set(tokens.map((t) => t.split(".")[1])).size).toBe(3); // 4 ids, 3 distinct agents
-  for (const [i, token] of tokens.entries()) expect(parsePositionId(token)).toEqual(pid(agents[i]!, i));
+test("memoizing the peer encode keeps distinct peers distinct and round-tripping", () => {
+  const peers = ["gate/a", "gate/b", "gate/ünïcode", "gate/a"]; // repeat proves a cache hit returns the same token
+  const tokens = peers.map((a, i) => serializePositionId(pid(a, i)));
+  expect(new Set(tokens.map((t) => t.split(".")[1])).size).toBe(3); // 4 ids, 3 distinct peers
+  for (const [i, token] of tokens.entries()) expect(parsePositionId(token)).toEqual(pid(peers[i]!, i));
 });
 
-test("pidEquals compares agent and counter", () => {
+test("pidEquals compares peer and counter", () => {
   expect(pidEquals(pid("a", 1), pid("a", 1))).toBe(true);
   expect(pidEquals(pid("a", 1), pid("a", 2))).toBe(false);
   expect(pidEquals(pid("a", 1), pid("b", 1))).toBe(false);
 });
 
-test("pidCompare is a total order: agent then counter", () => {
+test("pidCompare is a total order: peer then counter", () => {
   expect(pidCompare(pid("a", 5), pid("a", 6))).toBeLessThan(0);
   expect(pidCompare(pid("a", 9), pid("b", 0))).toBeLessThan(0);
   expect(pidCompare(pid("b", 0), pid("a", 9))).toBeGreaterThan(0);
@@ -51,13 +51,13 @@ test("allocator hands out sequential ids", () => {
   expect(alloc.alloc(2)).toEqual([pid("a", 3), pid("a", 4)]);
 });
 
-test("observe bumps the high-water mark past a same-agent id, so subsequent alloc()s strictly dominate it", () => {
+test("observe bumps the high-water mark past a same-peer id, so subsequent alloc()s strictly dominate it", () => {
   const alloc = createAllocator("a", 1);
   alloc.observe(pid("a", 500));
   expect(alloc.alloc(1)).toEqual([pid("a", 501)]);
 });
 
-test("observe is a no-op for a lower-or-equal same-agent counter (never rewinds)", () => {
+test("observe is a no-op for a lower-or-equal same-peer counter (never rewinds)", () => {
   const alloc = createAllocator("a", 1);
   alloc.alloc(10); // next is now 11
   alloc.observe(pid("a", 3)); // strictly behind -- must not rewind
@@ -65,7 +65,7 @@ test("observe is a no-op for a lower-or-equal same-agent counter (never rewinds)
   expect(alloc.alloc(1)).toEqual([pid("a", 11)]);
 });
 
-test("observe is a no-op for a different agent (this allocator only ever mints under its own agent)", () => {
+test("observe is a no-op for a different peer (this allocator only ever mints under its own peer)", () => {
   const alloc = createAllocator("a", 1);
   alloc.observe(pid("peer", 9_999));
   expect(alloc.alloc(1)).toEqual([pid("a", 1)]);

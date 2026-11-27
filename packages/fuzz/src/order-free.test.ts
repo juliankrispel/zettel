@@ -7,7 +7,7 @@ import { createStore } from "@zettel/editor-core";
 import { twoSeatInterleaving, shuffleArrivals } from "./concurrency-fixture.js";
 
 const materializeUnder = (base: Parameters<typeof createStore>[0], arrivals: ReturnType<typeof shuffleArrivals>) => {
-  const store = createStore(base, { agent: "reader" });
+  const store = createStore(base, { peer: "reader" });
   // One entry at a time, exactly as the wire delivers them.
   for (const a of arrivals) store.applyExternal([a]);
   return materialize(store.getDoc());

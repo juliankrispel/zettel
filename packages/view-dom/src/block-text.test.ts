@@ -72,7 +72,7 @@ describe("blockModelTextOf", () => {
   // deleted MARKER), so the differential gate below exercises every liveness/boundary branch
   // this function shares with reading.ts's `spanFrom`, not just a synthetic single-block
   // happy path. Counters are spaced generously per run (not packed tight) so text-run ranges
-  // (agent+counter) can never accidentally overlap a neighbour's id.
+  // (peer+counter) can never accidentally overlap a neighbour's id.
   const A0 = pid("a", 0); // block A's own marker
   const A1 = pid("a", 10); // text "ab" (len 2)
   const A3 = pid("a", 20); // island (len 1)

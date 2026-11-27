@@ -128,7 +128,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
         for (let o = lo; o < hi; o++) if (attributesAt(d, o)[spec.markType] !== true) { full = false; break; }
         const id = alloc.alloc(1)[0]!;
         const change = full ? removeMark(d, lo, hi, spec.markType, id) : addMark(d, lo, hi, spec.markType, id, true);
-        const meta = spec.namedSingleton ? { origin: "me", agent: "me", undoGroup: `single-${uid}` } : { origin: "me", agent: "me" };
+        const meta = spec.namedSingleton ? { origin: "me", peer: "me", undoGroup: `single-${uid}` } : { origin: "me", peer: "me" };
         const before = d;
         const t = tx(meta, change);
         d = apply(d, t);
@@ -140,7 +140,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
           const before = d;
           const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
           const ch = spec.chars[e % spec.chars.length]!;
-          const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
+          const meta = group !== undefined ? { origin: "me", peer: "me", undoGroup: group } : { origin: "me", peer: "me" };
           const t = tx(meta, spliceAt(d, off, 0, [text(alloc.alloc(1)[0]!, ch)]));
           d = apply(d, t);
           h = commit(h, t, before);
@@ -248,7 +248,7 @@ test("fresh mark toggle right after undo out-ranks the undo's correction (the id
           for (let o = lo; o < hi; o++) if (attributesAt(d, o)[spec.markType] !== true) { full = false; break; }
           const id = alloc.alloc(1)[0]!;
           const change = full ? removeMark(d, lo, hi, spec.markType, id) : addMark(d, lo, hi, spec.markType, id, true);
-          const meta = spec.namedSingleton ? { origin: "me", agent: "me", undoGroup: `single-${uid}` } : { origin: "me", agent: "me" };
+          const meta = spec.namedSingleton ? { origin: "me", peer: "me", undoGroup: `single-${uid}` } : { origin: "me", peer: "me" };
           const before = d;
           const t = tx(meta, change);
           d = apply(d, t); h = commit(h, t, before);
@@ -259,7 +259,7 @@ test("fresh mark toggle right after undo out-ranks the undo's correction (the id
             const before = d;
             const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
             const ch = spec.chars[e % spec.chars.length]!;
-            const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
+            const meta = group !== undefined ? { origin: "me", peer: "me", undoGroup: group } : { origin: "me", peer: "me" };
             const t = tx(meta, spliceAt(d, off, 0, [text(alloc.alloc(1)[0]!, ch)]));
             d = apply(d, t); h = commit(h, t, before);
           }
@@ -283,7 +283,7 @@ test("fresh mark toggle right after undo out-ranks the undo's correction (the id
       const freshId = alloc.alloc(1)[0]!; // minted strictly AFTER the undo(s) above, from the same shared allocator
       const change = full ? removeMark(d, lo, hi, toggle.markType, freshId) : addMark(d, lo, hi, toggle.markType, freshId, true);
       const before = d;
-      const t = tx({ origin: "me", agent: "me" }, change);
+      const t = tx({ origin: "me", peer: "me" }, change);
       d = apply(d, t); h = commit(h, t, before);
 
       // THE ASSERTION: the fresh toggle actually took effect everywhere in its range. This is
@@ -299,7 +299,7 @@ test("fresh mark toggle right after undo out-ranks the undo's correction (the id
 });
 
 // ── Property 4: interleaved remote (undo-in-company) ────────────────────────────────────────
-// Remote edits (a DIFFERENT agent's transactions, applied directly to the doc and never
+// Remote edits (a DIFFERENT peer's transactions, applied directly to the doc and never
 // committed to the local History) land between local units. The undo walk must revert ONLY
 // the local units; remote content must survive every step. NOTE: this is deliberately a
 // substring-survival assertion, not exact-doc equality against a captured prefix snapshot —
@@ -324,15 +324,15 @@ test("interleaved remote (undo-in-company): the undo walk reverts only local uni
       for (const hasRemote of hasRemoteAfter) {
         const marker = `LOCAL${localCounter}`;
         const before = d;
-        const t = tx({ origin: "me", agent: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter), marker)]));
+        const t = tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter), marker)]));
         d = apply(d, t); h = commit(h, t, before);
         localMarkers.push(marker);
-        localCounter += marker.length; // ids for this agent's NEXT insert must not overlap this run
+        localCounter += marker.length; // ids for this peer's NEXT insert must not overlap this run
 
         if (hasRemote) {
           const rmarker = `REMOTE${remoteCounter}`;
-          const rt = tx({ origin: "peer", agent: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter), rmarker)]));
-          d = apply(d, rt); // remote: applied directly, never committed (History is local-agent only)
+          const rt = tx({ origin: "peer", peer: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter), rmarker)]));
+          d = apply(d, rt); // remote: applied directly, never committed (History is local-peer only)
           remoteMarkers.push(rmarker);
           remoteCounter += rmarker.length;
         }
@@ -366,7 +366,7 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
       let idc = 0;
       const insertOne = (ch: string) => {
         const before = d;
-        const t = tx({ origin: "me", agent: "me" }, spliceAt(d, 0, 0, [text(pid("me", idc++), ch)]));
+        const t = tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", idc++), ch)]));
         d = apply(d, t); h = commit(h, t, before);
       };
 
@@ -374,7 +374,7 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
       const preBarrier = d;
 
       const barrierBefore = d;
-      const barrierTx = tx({ origin: "me", agent: "me" }, addRow(pid("noisland", 0), pid("row", idc++), "start"));
+      const barrierTx = tx({ origin: "me", peer: "me" }, addRow(pid("noisland", 0), pid("row", idc++), "start"));
       d = apply(d, barrierTx); h = commit(h, barrierTx, barrierBefore);
       expect(snap(d)).toBe(snap(preBarrier)); // barrier is a content no-op on this doc (island doesn't exist)
 
@@ -413,7 +413,7 @@ test("eviction: undoing past a partly-evicted history (low maxDepth) is a bounde
       let idc = 0;
       for (let i = 0; i < totalUnits; i++) {
         const before = d;
-        const t = tx({ origin: "me", agent: "me" }, spliceAt(d, 0, 0, [text(pid("me", idc++), "x")]));
+        const t = tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", idc++), "x")]));
         d = apply(d, t); h = commit(h, t, before);
       }
       expect(h.log.length).toBeLessThanOrEqual(maxDepth); // eviction happened (tail-only)

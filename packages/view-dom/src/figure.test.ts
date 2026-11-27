@@ -26,7 +26,7 @@ const uploadedFigureDoc = () => doc(
   island(FIG, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Architecture map" }, {}),
 );
 
-const FIG_ZID = `${FIG.agent}:${FIG.counter}`; // "f:0"
+const FIG_ZID = `${FIG.peer}:${FIG.counter}`; // "f:0"
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

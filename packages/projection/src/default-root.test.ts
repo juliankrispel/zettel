@@ -28,7 +28,7 @@ test("with no root given, a stray block whose type names a default container rea
 });
 
 test("one projector, across edits: the stray block stays wrapped, and a block turned into one is wrapped", () => {
-  const meta = { origin: "t", agent: "t" } as const;
+  const meta = { origin: "t", peer: "t" } as const;
   const p = projector(boxed);
   const d0 = stray();
   const d1 = apply(d0, tx(meta, spliceAt(d0, 4, 0, [text(pid("e", 0), "y")]))); // type in the item

@@ -5,7 +5,7 @@ import { test, expect } from "@playwright/test";
 // paint-decorations slice shipped (../src/mount.ts's `opts.decorations`), proven end to
 // end in a real Chromium. The playground's decorator (../demo/playground.ts,
 // `authorDecorationsProvider`) maps `authorship()` segments -> a small deterministic
-// agent -> class map ("user" -> "author-a", the LOCAL agent mount() stamps on typed
+// peer -> class map ("user" -> "author-a", the LOCAL peer mount() stamps on typed
 // text by default; "collab" -> "author-b", a seeded stand-in remote co-author) and is
 // composed with the existing keyword-highlight decorator (Task 5, ../e2e/decoration.e2e.ts)
 // into the ONE provider `mount()` accepts.
@@ -13,12 +13,12 @@ import { test, expect } from "@playwright/test";
 // The playground's starter doc (see ../demo/playground.ts) now ends with a trailing
 // block (deliberately a <blockquote>, not a <p> -- see playground.ts's comment on why:
 // several ../e2e/list.e2e.ts scenarios assert exactly ONE <p> exists) seeded from TWO
-// agents:
+// peers:
 //   <blockquote data-z="base:200">
 //     <span class="author-a">Local wrote this. </span><span class="author-b">Remote wrote this.</span>
 //   </blockquote>
-// Everything else (block 0's paragraph, the 3-item list) is authored by agent "base",
-// which the demo's agent->class map intentionally leaves UNCOLORED -- so this e2e can
+// Everything else (block 0's paragraph, the 3-item list) is authored by peer "base",
+// which the demo's peer->class map intentionally leaves UNCOLORED -- so this e2e can
 // assert those blocks carry zero author-* spans as a control.
 
 declare global {
@@ -30,7 +30,7 @@ declare global {
   }
 }
 
-test('per-author coloring: text authored by different agents renders in different-colored <span class="author-*">s, the RIGHT agent\'s class on the RIGHT text, everything else stays uncolored', async ({
+test('per-author coloring: text authored by different peers renders in different-colored <span class="author-*">s, the RIGHT peer\'s class on the RIGHT text, everything else stays uncolored', async ({
   page,
 }) => {
   await page.goto("/playground.html");
@@ -42,7 +42,7 @@ test('per-author coloring: text authored by different agents renders in differen
   await expect(host.locator(".author-a")).toHaveCount(1);
   await expect(host.locator(".author-b")).toHaveCount(1);
 
-  // --- the RIGHT agent's class wraps the RIGHT text: "user"-authored text (author-a)
+  // --- the RIGHT peer's class wraps the RIGHT text: "user"-authored text (author-a)
   // is exactly "Local wrote this. ", "collab"-authored text (author-b) is exactly
   // "Remote wrote this." -- not just "two classes exist somewhere". textContent (not
   // innerText) so no browser whitespace-collapsing masks a wrong boundary. ---
@@ -55,8 +55,8 @@ test('per-author coloring: text authored by different agents renders in differen
   // nothing un-decorated slipped in between ---
   await expect.poll(() => authorPara.evaluate((el) => el.textContent)).toBe("Local wrote this. Remote wrote this.");
 
-  // --- control: block 0 (agent "base", not in the demo's agent->class map) and the
-  // list (also agent "base") carry NO author-* spans -- the coloring is scoped to the
+  // --- control: block 0 (peer "base", not in the demo's peer->class map) and the
+  // list (also peer "base") carry NO author-* spans -- the coloring is scoped to the
   // two-author paragraph, not a blanket "color everything" overlay ---
   const block0 = host.locator("[data-z]").first();
   await expect(block0.locator(".author-a, .author-b")).toHaveCount(0);
@@ -67,7 +67,7 @@ test('per-author coloring: text authored by different agents renders in differen
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
-test("per-author coloring: typing as the local agent colors the NEW text in that agent's own author-a class, adjacent to (not merged with) the existing author-b span, 0 escapes", async ({
+test("per-author coloring: typing as the local peer colors the NEW text in that peer's own author-a class, adjacent to (not merged with) the existing author-b span, 0 escapes", async ({
   page,
 }) => {
   await page.goto("/playground.html");
@@ -80,7 +80,7 @@ test("per-author coloring: typing as the local agent colors the NEW text in that
 
   // --- place a real, deterministic collapsed caret at the END of the paragraph (the
   // same click-then-End technique ../e2e/decoration.e2e.ts and ../e2e/toolbar.e2e.ts
-  // use), then type as the LOCAL agent ---
+  // use), then type as the LOCAL peer ---
   await authorPara.click();
   await page.keyboard.press("End");
   await page.keyboard.type(" more text");

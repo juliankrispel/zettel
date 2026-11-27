@@ -13,10 +13,10 @@ const C = pid("c", 1);
 test("an island type registered after the engine is built still lifts nextClock above its stamps", () => {
   // A stored document: a thread a higher-named peer resolved at clock 9.
   const thread = commentThreadIsland(C, doc(), { resolved: true, resolvedBy: withClock(pid("zz", 1), 9) });
-  const loop = createTxnLoop(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi"), thread), { agent: "aa" });
+  const loop = createTxnLoop(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi"), thread), { peer: "aa" });
   registerCommentIsland();
   expect(loop.nextClock()).toBeGreaterThan(9);
-  loop.commit(tx({ origin: "user", agent: "aa" }, setResolved(C, loop.alloc.alloc(1)[0]!, false)), "edit");
+  loop.commit(tx({ origin: "user", peer: "aa" }, setResolved(C, loop.alloc.alloc(1)[0]!, false)), "edit");
   expect((findIsland(loop.getDoc(), C)!.island.props as CommentProps).resolved).toBe(false);
 });
 
@@ -24,12 +24,12 @@ const malformed = () => island(pid("peer", 1), "comment-thread", { proposal: {} 
 
 test("a peer island with malformed props does not make Store.getDoc throw", () => {
   registerCommentIsland();
-  const s = createStore(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi")), { agent: "u" });
+  const s = createStore(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi")), { peer: "u" });
   const ins: Transaction = {
-    meta: { origin: "peer", agent: "peer" },
+    meta: { origin: "peer", peer: "peer" },
     ops: [{ op: "splice", deleteIds: [], insert: { after: pid("p", 1), content: [malformed()] } }],
   };
-  expect(s.applyExternal([{ txn: ins, order: { seq: 1, agent: "peer", counter: 1 }, consumed: 1 }])).toBe(true);
+  expect(s.applyExternal([{ txn: ins, order: { seq: 1, peer: "peer", counter: 1 }, consumed: 1 }])).toBe(true);
   expect(() => s.getDoc()).not.toThrow();
   expect(findIsland(s.getDoc(), pid("peer", 1))).toBeDefined();
 });
@@ -37,6 +37,6 @@ test("a peer island with malformed props does not make Store.getDoc throw", () =
 test("a seed holding an island with malformed props does not make createTxnLoop throw", () => {
   registerCommentIsland();
   const seed = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi"), malformed());
-  expect(() => createTxnLoop(seed, { agent: "u" })).not.toThrow();
-  expect(createTxnLoop(seed, { agent: "u" }).nextClock()).toBe(1);
+  expect(() => createTxnLoop(seed, { peer: "u" })).not.toThrow();
+  expect(createTxnLoop(seed, { peer: "u" }).nextClock()).toBe(1);
 });

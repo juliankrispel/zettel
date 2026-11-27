@@ -5,7 +5,7 @@ import type { Op, Splice } from "./ops.js";
 import type { Transaction } from "./transaction.js";
 import type { Path } from "./islands.js";
 
-const key = (p: PositionId) => `${p.agent}:${p.counter}`;
+const key = (p: PositionId) => `${p.peer}:${p.counter}`;
 
 const samePath = (a?: Path, b?: Path): boolean => {
   const x = a ?? [];
@@ -19,7 +19,7 @@ const firstId = (content: readonly Run[]): PositionId => {
 };
 const lastId = (content: readonly Run[]): PositionId => {
   const r = content[content.length - 1]!;
-  return r.kind === "text" ? { agent: r.startId.agent, counter: r.startId.counter + r.text.length - 1 } : r.id;
+  return r.kind === "text" ? { peer: r.startId.peer, counter: r.startId.counter + r.text.length - 1 } : r.id;
 };
 
 const anchorEq = (a: AnchorRef, b: AnchorRef): boolean =>
@@ -65,7 +65,7 @@ const rebaseSplice = (s: Splice, over: Splice): Splice => {
   return s.path ? { ...base, path: s.path } : base;
 };
 
-// `rebase` IS a sibling-order rule -- two agents inserting at the same anchor converge
+// `rebase` IS a sibling-order rule -- two peers inserting at the same anchor converge
 // order-independently under it, pinned by
 // `packages/fuzz/src/regressions/001-coincident-insert-tiebreak.test.ts`.
 //

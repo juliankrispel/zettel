@@ -10,10 +10,10 @@ import { registerFigureIsland } from "@zettel/island-figure";
 registerFigureIsland();
 
 // Fixture A: two sibling leaf blocks, each with a single text run.
-// Ids are spaced out (agent "a", gaps of >=20) so no text run's counter range
+// Ids are spaced out (peer "a", gaps of >=20) so no text run's counter range
 // ever overlaps a later run's id -- see selection: run ids that fall inside an
 // earlier text run's [startId, startId+len) window resolve via offsetOf's
-// agent+counter arithmetic to a position INSIDE that earlier run, not to the
+// peer+counter arithmetic to a position INSIDE that earlier run, not to the
 // run that actually owns the id. render.test.ts's fixtures use tight ids
 // (fine there, since render.ts never calls offsetOf) but selection.ts's
 // domPointToOffset/offsetToDomPoint go through offsetOf, so colliding ids
@@ -407,7 +407,7 @@ test("domPointToOffset still descends (not throws) for a caret addressed against
 });
 
 // --- Nested-block selection: container-addressed child-descent (task 1 of the
-// m3.1c-nested-selection slice). Ids gapped by >=20 within each agent, following
+// m3.1c-nested-selection slice). Ids gapped by >=20 within each peer, following
 // this file's established convention (see twoBlockDoc's comment above), so no
 // text run's counter range ever collides with a later marker's own id.
 const threeItemListDoc = () =>

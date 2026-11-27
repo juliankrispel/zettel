@@ -6,7 +6,7 @@ import {
 } from "@zettel/model";
 
 // The retirement convergence gate: "random interleavings of add /
-// id-remove / re-add across agents converge to identical docs regardless of delivery order; a
+// id-remove / re-add across peers converge to identical docs regardless of delivery order; a
 // retired op stays retired under every order."
 //
 // Written as a self-contained property rather than bolted onto arbConcurrentPair, because that
@@ -15,7 +15,7 @@ import {
 // runs before this file replaced that approach. A generator that never generates the case is
 // worse than no generator: the suite goes green and reads like coverage.
 
-const AGENTS = ["aaa", "import/html", "cc/migrate", "zzz"] as const; // spans the pidCompare range
+const PEERS = ["aaa", "import/html", "cc/migrate", "zzz"] as const; // spans the pidCompare range
 const base = doc(text(pid("base", 0), "abcdefgh"));
 const N = positionCount(base);
 
@@ -23,7 +23,7 @@ const N = positionCount(base);
 // drawn against this pool by index, so every retirement names an op that really exists.
 const arbPool = fc.array(
   fc.record({
-    agent: fc.constantFrom(...AGENTS),
+    peer: fc.constantFrom(...PEERS),
     counter: fc.nat({ max: 50 }),
     from: fc.nat({ max: N }),
     span: fc.nat({ max: N }),
@@ -33,9 +33,9 @@ const arbPool = fc.array(
   }),
   { minLength: 1, maxLength: 6 },
 ).map((specs) =>
-  specs.map(({ agent, counter, from, span, type, keyRemove, value }, i): MarkOp => {
+  specs.map(({ peer, counter, from, span, type, keyRemove, value }, i): MarkOp => {
     const lo = Math.min(from, N), hi = Math.min(from + span, N);
-    const id = pid(agent, counter * 10 + i); // unique per entry, agent-spread for pidCompare
+    const id = pid(peer, counter * 10 + i); // unique per entry, peer-spread for pidCompare
     return keyRemove
       ? removeMark(base, Math.min(lo, hi), Math.max(lo, hi), type, id).markOp
       : addMark(base, Math.min(lo, hi), Math.max(lo, hi), type, id, value).markOp;
@@ -44,11 +44,11 @@ const arbPool = fc.array(
 
 // The pool plus a set of retirements naming ops IN that pool (by index, so always valid).
 const arbOps = arbPool.chain((pool) =>
-  fc.array(fc.record({ idx: fc.nat({ max: pool.length - 1 }), agent: fc.constantFrom(...AGENTS), counter: fc.nat({ max: 50 }) }),
+  fc.array(fc.record({ idx: fc.nat({ max: pool.length - 1 }), peer: fc.constantFrom(...PEERS), counter: fc.nat({ max: 50 }) }),
     { maxLength: 4 })
     .map((rets) => [
       ...pool,
-      ...rets.map(({ idx, agent, counter }, i) => retireMark(pool[idx]!, pid(agent, 900 + counter * 10 + i)).markOp),
+      ...rets.map(({ idx, peer, counter }, i) => retireMark(pool[idx]!, pid(peer, 900 + counter * 10 + i)).markOp),
     ]),
 );
 
@@ -66,10 +66,10 @@ test("fixture: the generator really does produce retirements that name real ops"
     if (retired.size > 0) withRetirements++;
     totalRetirements += retired.size;
     // every retirement must name an op that is actually present in the pool
-    const ids = new Set(ops.map((o) => `${o.id.agent}|${o.id.counter}`));
+    const ids = new Set(ops.map((o) => `${o.id.peer}|${o.id.counter}`));
     for (const op of ops) {
       if (op.action === "remove" && op.target !== undefined) {
-        expect(ids.has(`${op.target.agent}|${op.target.counter}`)).toBe(true);
+        expect(ids.has(`${op.target.peer}|${op.target.counter}`)).toBe(true);
       }
     }
     return true;
@@ -103,7 +103,7 @@ test("convergence: every delivery order of the same op set yields the identical 
 // something else (which is exactly what a key-form remove does, and what retirement must not).
 const isRetirementOf = (r: MarkOp, o: MarkOp): boolean =>
   r.action === "remove" && r.target !== undefined
-  && r.target.agent === o.id.agent && r.target.counter === o.id.counter;
+  && r.target.peer === o.id.peer && r.target.counter === o.id.counter;
 
 test("retiring an op by name is indistinguishable from it never having been written", () => {
   fc.assert(fc.property(arbOps, (ops) => {

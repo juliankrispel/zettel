@@ -23,7 +23,7 @@ const oneByOneTableDoc = () => {
   const t = tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell });
   return doc(marker(pid("p", 0), "paragraph"), t);
 };
-const cellDataZ = `${ISLAND.agent}:${ISLAND.counter}|${cellKey(ROW0, COL0)}`;
+const cellDataZ = `${ISLAND.peer}:${ISLAND.counter}|${cellKey(ROW0, COL0)}`;
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

@@ -189,8 +189,8 @@ test("resolveMerges: deterministic — repeated calls on the same props are iden
 // project()+render() (the same pipeline mount.ts drives) and inspects the resulting DOM.
 
 const ISLAND = pid("t", 0);
-const cellDoc = (txt: string, agent: string): ReturnType<typeof doc> =>
-  doc(marker(pid(`${agent}m`, 0), "paragraph"), text(pid(`${agent}x`, 0), txt));
+const cellDoc = (txt: string, peer: string): ReturnType<typeof doc> =>
+  doc(marker(pid(`${peer}m`, 0), "paragraph"), text(pid(`${peer}x`, 0), txt));
 
 // A table island wrapped in a top-level doc, ready for project()+render().
 const wrap = (island: ReturnType<typeof applyTableChange>) => doc(marker(pid("p", 0), "paragraph"), island);
@@ -212,7 +212,7 @@ test("renderTable: a 1x2 merge renders one spanning cell with both source docume
   expect(tds[0]!.getAttribute("colspan")).toBe("2");
   expect(tds[0]!.getAttribute("rowspan")).toBeNull(); // rowSpan 1 -> attribute omitted
   expect(tds[0]!.textContent).toBe("AB");
-  expect(tds[0]!.getAttribute("data-z-table-cell")).toBe(`${ISLAND.agent}:${ISLAND.counter}|${cellKey(r0, c0)}`);
+  expect(tds[0]!.getAttribute("data-z-table-cell")).toBe(`${ISLAND.peer}:${ISLAND.counter}|${cellKey(r0, c0)}`);
   expect(tds[0]!.querySelectorAll(":scope > [data-z-slot]")).toHaveLength(2);
 });
 

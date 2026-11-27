@@ -32,15 +32,15 @@ import { rootBlocks } from "@zettel/projection";
 // block can never spill dirtiness onto its neighbors' chunks.
 const LEAF = 64;
 const BLOCK_COUNT = 6;
-const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
+const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) {
-    runs.push(marker(pid(agentId, i * LEAF), "paragraph"));
-    runs.push(text(pid(agentId, i * LEAF + 1), "x".repeat(LEAF - 1)));
+    runs.push(marker(pid(peerId, i * LEAF), "paragraph"));
+    runs.push(text(pid(peerId, i * LEAF + 1), "x".repeat(LEAF - 1)));
   }
   return runs;
 };
-const flatDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
+const flatDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(peerId, n)), markOps: [], unplaced: new Map() });
 
 test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flows through changedChunks into the projector's dirty set", () => {
   const doc1 = flatDoc();
@@ -63,7 +63,7 @@ test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flo
   // or its later undo (a revive, which only flips a liveness bit -- see history.ts).
   const alloc = createAllocator("edit", 1000);
   const lid = alloc.alloc(1)[0]!;
-  const editTx = tx({ origin: "user", agent: "user" }, spliceAt(doc1, editOffset, 1, undefined, undefined, undefined, lid));
+  const editTx = tx({ origin: "user", peer: "user" }, spliceAt(doc1, editOffset, 1, undefined, undefined, undefined, lid));
   const base1 = doc1;
   const doc2 = apply(doc1, editTx);
   h = commit(h, editTx, base1);
@@ -128,7 +128,7 @@ test("Step 2 -- caret in a clean block survives an edit-then-undo in a DIFFERENT
   const editOffset = EDIT_BLOCK * LEAF + 30;
   const alloc = createAllocator("edit", 1000);
   const lid = alloc.alloc(1)[0]!;
-  const editTx = tx({ origin: "user", agent: "user" }, spliceAt(doc1, editOffset, 1, undefined, undefined, undefined, lid));
+  const editTx = tx({ origin: "user", peer: "user" }, spliceAt(doc1, editOffset, 1, undefined, undefined, undefined, lid));
   const base1 = doc1;
   const doc2 = apply(doc1, editTx);
   h = commit(h, editTx, base1);

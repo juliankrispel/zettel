@@ -67,8 +67,8 @@ const leafOfLiveOffset = (store: RunStore, offset: number): number => {
   const chunks = [...store.chunks()];
   return chunks.findIndex((c) => c.runs.some((r) =>
     r.kind === "text"
-      ? r.startId.agent === id.agent && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length
-      : r.id.agent === id.agent && r.id.counter === id.counter));
+      ? r.startId.peer === id.peer && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length
+      : r.id.peer === id.peer && r.id.counter === id.counter));
 };
 
 // ONE leaf with room. marker(1) + 4 × text(8) = 33 positions ⇒ 31 free, more than any corpus
@@ -414,7 +414,7 @@ test("a zero-run leaf can only exist alone: neither construction nor any edit ca
   // Half 2: editing. Tombstone the entire document and confirm every leaf still holds runs.
   const store = seamDoc().store;
   const everyId = [...store.runs()].flatMap((r) =>
-    r.kind === "text" ? Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i)) : [r.id]);
+    r.kind === "text" ? Array.from({ length: r.text.length }, (_, i) => pid(r.startId.peer, r.startId.counter + i)) : [r.id]);
   expect(everyId.length, "fixture check: the whole document is being deleted").toBe(store.fullLength());
 
   // The zero-run check comes FIRST deliberately: an edit that removed atoms would also collapse

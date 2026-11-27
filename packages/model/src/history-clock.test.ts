@@ -12,12 +12,12 @@ import { marker, materialize, positionCount, spliceAt } from "./index.js";
 // wins a last-writer-wins race by being the later write, not by its author's name.
 
 const P = pid("t", 0); // the contested position
-const meta = (agent: string, clock: number): Transaction["meta"] =>
-  clock === 0 ? { origin: "t", agent } : { origin: "t", agent, clock };
+const meta = (peer: string, clock: number): Transaction["meta"] =>
+  clock === 0 ? { origin: "t", peer } : { origin: "t", peer, clock };
 const lastEntry = (h: History) => h.log[h.log.length - 1]!;
 
-const splice = (kind: "del" | "rev", agent: string, livenessId: PositionId, clock: number): Transaction => ({
-  meta: meta(agent, clock),
+const splice = (kind: "del" | "rev", peer: string, livenessId: PositionId, clock: number): Transaction => ({
+  meta: meta(peer, clock),
   ops: [{
     op: "splice",
     deleteIds: kind === "del" ? [P] : [],

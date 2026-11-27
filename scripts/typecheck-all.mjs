@@ -26,7 +26,7 @@ import { spawnSync } from "node:child_process";
 // --filter` triggers pnpm's own dependency-state check first, which in a worktree can try to
 // reinstall and abort with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY` in a non-interactive
 // shell -- exiting with output that looks like nothing ran rather than a typecheck result. Direct
-// `tsc -p` has none of that ceremony and is exactly what this repo's own AGENTS.md-documented
+// `tsc -p` has none of that ceremony and is exactly what this repo's own PEERS.md-documented
 // verification commands already use.
 const TARGETS = [
   { label: "root (packages/*)", args: ["tsc", "-b", "tsconfig.json"] },

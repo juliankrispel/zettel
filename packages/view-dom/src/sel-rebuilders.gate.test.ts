@@ -223,7 +223,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
 ];
 
 const checkRow = (drive: (h: MountHandle) => void, site: string): void => {
-  handle = mount(root, baseDoc(), { agent: "a", decorations: () => remote });
+  handle = mount(root, baseDoc(), { peer: "a", decorations: () => remote });
   selectBackward(2, 6);
   expect(isBackward(), "fixture did not start backward").toBe(true);
   drive(handle);
@@ -254,7 +254,7 @@ describe("refresh() write redundancy (B2b, Task 8) -- NOT a direction defect", (
   // both lose it and re-create the exact mis-filing review round 2's Important 2 already fixed
   // once (see the file banner) -- a write-redundancy claim is not a direction claim.
   test("mount.ts refresh() restore path -- conditional write leaves an untouched Range alone", () => {
-    handle = mount(root, baseDoc(), { agent: "a" });
+    handle = mount(root, baseDoc(), { peer: "a" });
     selectBackward(2, 6);
     const s = window.getSelection()!;
     const rangeBefore = s.getRangeAt(0);

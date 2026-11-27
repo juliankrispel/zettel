@@ -11,7 +11,7 @@ import { stableStringify } from "./properties.js";
 
 registerBuiltinIslandsForTest(); // table structural ops (mergeCells/unmergeCells/addRow/...) apply through the model facet
 
-const pk = (p: PositionId): string => `${p.agent}:${p.counter}`;
+const pk = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 const findTableIsland = (d: Doc): IslandRun => {
   const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table");
@@ -99,7 +99,7 @@ const bothOrders = (base: Doc, ta: Transaction, tb: Transaction): [Doc, Doc] => 
   apply(apply(base, tb), rebase(ta, tb)),
 ];
 
-// TEST 1 -- MERGE CONVERGENCE (layout AND notes). A concurrent pair of table ops from agents
+// TEST 1 -- MERGE CONVERGENCE (layout AND notes). A concurrent pair of table ops from peers
 // a/b, applied+rebased BOTH orders, must resolve to an IDENTICAL {merges, covered, notes}
 // reading -- the notes are part of the deterministic reading (pin 1), not incidental detail.
 test("resolveMerges converges (layout AND notes) under concurrent table-op pairs, both rebase orders", () => {

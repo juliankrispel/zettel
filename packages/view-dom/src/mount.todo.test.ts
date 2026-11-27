@@ -35,7 +35,7 @@ test("clicking a task-list checkbox commits checked state as a marker mark", () 
     text(pid("a", 2), "open"),
   );
   d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), false));
-  handle = mount(root, d, { agent: "user" });
+  handle = mount(root, d, { peer: "user" });
 
   const box = root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
   expect(box.checked).toBe(false);
@@ -164,7 +164,7 @@ test("Enter at the end of a todo item creates another (unchecked) todo item, not
     text(pid("a", 2), "done"),
   );
   d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), true));
-  handle = mount(root, d, { agent: "user" });
+  handle = mount(root, d, { peer: "user" });
   caretAtEndOf(root.querySelector("li")!);
   fireEnter();
 
@@ -190,7 +190,7 @@ test("Enter in a plain bullet item still creates a plain bullet (no checked mark
     marker(itemId, "list-item", {}, listId),
     text(pid("a", 2), "plain"),
   );
-  handle = mount(root, d, { agent: "user" });
+  handle = mount(root, d, { peer: "user" });
   caretAtEndOf(root.querySelector("li")!);
   fireEnter();
   const after = handle.getDoc();
@@ -208,7 +208,7 @@ test("Enter on the new empty todo item exits the list into a plain paragraph", (
     text(pid("a", 2), "task"),
   );
   d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), false));
-  handle = mount(root, d, { agent: "user" });
+  handle = mount(root, d, { peer: "user" });
   caretAtEndOf(root.querySelector("li")!);
   fireEnter();
   fireEnter();

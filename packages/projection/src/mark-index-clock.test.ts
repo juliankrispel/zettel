@@ -3,8 +3,8 @@ import { pid, text, doc, addMark, tx, apply, attributesAt, positionCount, type D
 import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
 
 const base: Doc = doc(text(pid("t", 0), "abcdef"));
-const add = (agent: string, clock: number, value: string) =>
-  tx({ origin: "t", agent, clock }, addMark(base, 1, 4, "bold", pid(agent, 1), value));
+const add = (peer: string, clock: number, value: string) =>
+  tx({ origin: "t", peer, clock }, addMark(base, 1, 4, "bold", pid(peer, 1), value));
 
 test("the projection's mark index reports the clock winner, in both paths", () => {
   let d = apply(base, add("z", 1, "high"));

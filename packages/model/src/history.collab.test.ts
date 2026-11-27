@@ -1,5 +1,5 @@
 // Collaborative-undo convergence gates (mount-transaction-seam, Task 5, pins 1-3):
-// per-user undo must stay convergent when a remote (peer or same-agent-other-session)
+// per-user undo must stay convergent when a remote (peer or same-peer-other-session)
 // transaction interleaves with local edits. `MountHandle.applyExternal` is exercised at the
 // DOM layer in packages/view-dom/src/mount.applyExternal.test.ts; THIS file pins the same
 // contract at the model layer, driving `History` + `apply`/`undo`/`redo` directly and
@@ -25,7 +25,7 @@ const idsInOp = (op: Op): PositionId[] => {
     if (op.reviveIds) ids.push(...op.reviveIds);
     if (op.livenessId) ids.push(op.livenessId);
     if (op.insert) for (const r of op.insert.content) {
-      if (r.kind === "text") for (let i = 0; i < r.text.length; i++) ids.push(pid(r.startId.agent, r.startId.counter + i));
+      if (r.kind === "text") for (let i = 0; i < r.text.length; i++) ids.push(pid(r.startId.peer, r.startId.counter + i));
       else ids.push(r.id);
     }
   } else if (op.op === "mark") {
@@ -47,9 +47,9 @@ const applyExternalSim = (d: Doc, alloc: Allocator, t: Transaction): Doc => {
 
 // --- Pin 1 — clock dominance -----------------------------------------------------------
 
-test("PIN 1 (clock dominance): a local mark edit, then a same-agent remote applyExternal, then local undo -- the undo's counter-op dominates the remote op it overlaps (LWW winner is the undo)", () => {
-  // Same-agent scenario Pin 1 protects: another session/device of the SAME collaborator
-  // writes a same-agent txn AFTER the local one, with a counter far ahead of the local
+test("PIN 1 (clock dominance): a local mark edit, then a same-peer remote applyExternal, then local undo -- the undo's counter-op dominates the remote op it overlaps (LWW winner is the undo)", () => {
+  // Same-peer scenario Pin 1 protects: another session/device of the SAME collaborator
+  // writes a same-peer txn AFTER the local one, with a counter far ahead of the local
   // allocator's current high-water (as a real peer session's own allocator would have
   // minted many more ids by then). Absent applyExternal's clock-advance (`alloc.observe`),
   // the local allocator's own counter would still sit at its pre-remote high-water, so a
@@ -63,16 +63,16 @@ test("PIN 1 (clock dominance): a local mark edit, then a same-agent remote apply
   // local edit: bold "ell" (offsets 1..4, "h|ell|o")
   const localMarkId = alloc.alloc(1)[0]!; // pid("user", 1)
   const b1 = d;
-  const t1: Transaction = tx({ origin: "user", agent: "user" }, addMark(d, 1, 4, "bold", localMarkId, true));
+  const t1: Transaction = tx({ origin: "user", peer: "user" }, addMark(d, 1, 4, "bold", localMarkId, true));
   d = apply(d, t1);
   h = commit(h, t1, b1);
   expect(attributesAt(d, 2).bold).toBe(true);
 
-  // remote arrival: same agent "user" (another session), OVERLAPPING range, a counter
+  // remote arrival: same peer "user" (another session), OVERLAPPING range, a counter
   // (500) far ahead of the local allocator's current high-water (2) -- mirrors the
   // equivalent Pin 1 gate in mount.applyExternal.test.ts.
   const remoteMarkId = pid("user", 500);
-  const remoteTxn: Transaction = tx({ origin: "remote", agent: "user" }, addMark(d, 1, 4, "bold", remoteMarkId)); // remove (no value)
+  const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, addMark(d, 1, 4, "bold", remoteMarkId)); // remove (no value)
   d = applyExternalSim(d, alloc, remoteTxn); // apply + alloc.observe -- exactly what applyExternal does
 
   // local undo
@@ -92,16 +92,16 @@ test("PIN 1 (clock dominance): a local mark edit, then a same-agent remote apply
 
 // PIN 3 (undo-over-remote-marks, NAMED): the answer to "I hit undo and their highlight
 // vanished/survived" -- both outcomes are correct, depending on OVERLAP and on pidCompare's
-// agent-name-first LWW ordering, not on causal recency. This test pins the EXACT
-// outcome for one concrete, deliberately chosen pair of agent names so the behavior is a
+// peer-name-first LWW ordering, not on causal recency. This test pins the EXACT
+// outcome for one concrete, deliberately chosen pair of peer names so the behavior is a
 // spec line, not a debugging session:
 //   - OUTSIDE the local edit's own span: the remote mark is untouched by undo (survives).
-//   - INSIDE the overlap: undo's fresh counter-op (agent "user") pidCompare-dominates the
-//     remote op (agent "peer" < "user") -- so here the remote highlight VANISHES, overwritten
+//   - INSIDE the overlap: undo's fresh counter-op (peer "user") pidCompare-dominates the
+//     remote op (peer "peer" < "user") -- so here the remote highlight VANISHES, overwritten
 //     by the local undo, even though the remote edit was itself unrelated to what's being
-//     undone. Swap the agent names ("peer" > "user") and the remote mark would instead
-//     SURVIVE the overlap -- this is genuinely agent-name-ordered LWW, not a bug.
-test("PIN 3 (undo-over-remote-marks, NAMED): local undo restores its own base over the OVERLAP -- a same-type remote mark VANISHES there (pidCompare orders agent 'user' after 'peer') but SURVIVES outside the local edit's span", () => {
+//     undone. Swap the peer names ("peer" > "user") and the remote mark would instead
+//     SURVIVE the overlap -- this is genuinely peer-name-ordered LWW, not a bug.
+test("PIN 3 (undo-over-remote-marks, NAMED): local undo restores its own base over the OVERLAP -- a same-type remote mark VANISHES there (pidCompare orders peer 'user' after 'peer') but SURVIVES outside the local edit's span", () => {
   const base = doc(text(pid("base", 0), "abcdefghij")); // offsets 0..9
   let d = base;
   let h = emptyHistory("user");
@@ -110,7 +110,7 @@ test("PIN 3 (undo-over-remote-marks, NAMED): local undo restores its own base ov
   // local mark edit: bold offsets [2,6) ("cdef")
   const b1 = d;
   const localId = alloc.alloc(1)[0]!;
-  const t1: Transaction = tx({ origin: "user", agent: "user" }, addMark(d, 2, 6, "bold", localId, true));
+  const t1: Transaction = tx({ origin: "user", peer: "user" }, addMark(d, 2, 6, "bold", localId, true));
   d = apply(d, t1);
   h = commit(h, t1, b1);
   expect(attributesAt(d, 3).bold).toBe(true);
@@ -120,7 +120,7 @@ test("PIN 3 (undo-over-remote-marks, NAMED): local undo restores its own base ov
   // Bold offsets [4,8) ("efgh"): overlaps the local edit's [2,6) at [4,6), and extends past
   // it at [6,8), which the local edit (and so the undo's restore domain) never touches.
   const remoteId = pid("peer", 1);
-  const remoteTxn: Transaction = tx({ origin: "remote", agent: "peer" }, addMark(d, 4, 8, "bold", remoteId, true));
+  const remoteTxn: Transaction = tx({ origin: "remote", peer: "peer" }, addMark(d, 4, 8, "bold", remoteId, true));
   d = applyExternalSim(d, alloc, remoteTxn);
   expect(attributesAt(d, 7).bold, "sanity: remote's own write took effect pre-undo").toBe(true);
 
@@ -131,8 +131,8 @@ test("PIN 3 (undo-over-remote-marks, NAMED): local undo restores its own base ov
   expect(attributesAt(d2, 2).bold, "pure-local zone restores base").toBeUndefined();
   expect(attributesAt(d2, 3).bold, "pure-local zone restores base").toBeUndefined();
 
-  // OVERLAP zone [4,6): undo's fresh counter-op (agent "user") outranks the remote op
-  // (agent "peer") by pidCompare -- the remote highlight VANISHES here.
+  // OVERLAP zone [4,6): undo's fresh counter-op (peer "user") outranks the remote op
+  // (peer "peer") by pidCompare -- the remote highlight VANISHES here.
   expect(attributesAt(d2, 4).bold, "remote's mark in the OVERLAP is overwritten by the dominating undo").toBeUndefined();
   expect(attributesAt(d2, 5).bold, "remote's mark in the OVERLAP is overwritten by the dominating undo").toBeUndefined();
 

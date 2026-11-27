@@ -136,11 +136,11 @@ test("two-seat-duel really involves TWO seats, not one seat twice", () => {
   const member = OP_CORPUS.find((m) => m.name === "two-seat-duel");
   if (!member) throw new Error('no corpus member named "two-seat-duel"');
   const final = member.apply(fixture());
-  const agents = new Set<string>();
+  const peers = new Set<string>();
   for (const run of final.store.runs()) {
-    if (run.kind === "text") agents.add(run.startId.agent);
+    if (run.kind === "text") peers.add(run.startId.peer);
   }
-  expect([...agents].filter((a) => a.startsWith("seat-")).sort(), "both seats must have landed content").toEqual(["seat-a", "seat-b"]);
+  expect([...peers].filter((a) => a.startsWith("seat-")).sort(), "both seats must have landed content").toEqual(["seat-a", "seat-b"]);
 });
 
 // Finding 1 (Task 9 review round 1): a batch pin can only discriminate the guard it claims to

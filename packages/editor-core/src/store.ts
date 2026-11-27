@@ -9,7 +9,7 @@
 // for the DOM mount (a single local seat; coincident-anchor *order* under
 // raw delivery is accepted as undecided). It is WRONG for the collaboration client, whose first measured
 // claim is convergence bit-identical to an oracle: the model's `apply` is NOT order-free to
-// byte identity (two agents inserting at the same offset yield "BA" vs "AB" depending on
+// byte identity (two peers inserting at the same offset yield "BA" vs "AB" depending on
 // order), so applying peers in arrival order would let two replicas that saw the same txn SET
 // diverge. This Store instead derives its doc by CANONICAL-ORDER REPLAY -- sort the whole txn
 // log by a caller-supplied causal key, reduce `apply` from the base -- exactly `doc-dir.ts`'s
@@ -18,7 +18,7 @@
 // `OrderKey` the caller stamps, it never invents a clock -- and that contract is stated here at
 // the boundary, not silently absorbed.)
 
-// What the Store owns: the immutable `base` Doc, a causal-ordered txn `log`, the local-agent
+// What the Store owns: the immutable `base` Doc, a causal-ordered txn `log`, the local-peer
 // `History` (for undo/redo), and the id clock. What it does NOT own: the wire (serialization,
 // filenames, the Lamport `seq` that FILLS the OrderKey, transport, dedup) -- those stay in the
 // collaboration client (`@zettel/collaboration`), which drives this Store. The doc is derived by
@@ -45,7 +45,7 @@ import {
   readCounter,
   recordHint,
   defaultSchema,
-  type AgentId,
+  type PeerId,
   type Allocator,
   type Doc,
   type History,
@@ -59,32 +59,32 @@ import { type CommitListener, type CommitOrigin } from "./txn-loop.js";
 
 // The caller-supplied causal sort key for a txn in the log (Pin 4). The Store sorts the log by
 // this key and replays, so two replicas that stamped the same keys onto the same txns converge
-// byte-identically. Mirrors `doc-dir.ts`'s replay order EXACTLY -- (seq, agent, from-counter) --
+// byte-identically. Mirrors `doc-dir.ts`'s replay order EXACTLY -- (seq, peer, from-counter) --
 // which is why the Store's derived doc is bit-identical to `loadDoc`'s over any history (the
 // oracle differential in @zettel/collaboration's store-oracle.test.ts pins this). `seq` is a Lamport-style logical clock
 // the collaboration client stamps (strictly above every seq it had integrated when it produced
 // the batch); the Store treats it as an opaque primary rank and never advances it.
 //
 // PROTOCOL PRECONDITION (the caller's, per Pin 4): the key must be UNIQUE per distinct
-// transaction across all replicas. `compareOrder` returns 0 on a full (seq, agent, counter) tie,
+// transaction across all replicas. `compareOrder` returns 0 on a full (seq, peer, counter) tie,
 // so `sort`'s stability then resolves it by local push order -- deterministic within one Store,
 // but NOT across replicas. Two distinct txns sharing a key would let replicas that received them
 // in different arrival order diverge -- the one thing canonical replay exists to prevent. The
-// collaboration client satisfies this because one agent's Lamport `seq` is strictly monotonic and
-// different agents never share `agent`; a caller running two sessions under ONE agent must keep
+// collaboration client satisfies this because one peer's Lamport `seq` is strictly monotonic and
+// different peers never share `peer`; a caller running two sessions under ONE peer must keep
 // their seq/counter allocation disjoint.
 export interface OrderKey {
   readonly seq: number;
-  readonly agent: string;
+  readonly peer: string;
   readonly counter: number; // the batch's first counter (numeric -- avoids "10" < "5" string misorder)
 }
 
 // A peer's transaction plus the causal key to file it under in the log, and the last counter its
-// batch consumed under `order.agent` — the range token's END. The Store advances its id clock from
-// `consumed` (never a walk of the replayed doc), so it clears EVERY counter a same-agent batch spent
+// batch consumed under `order.peer` — the range token's END. The Store advances its id clock from
+// `consumed` (never a walk of the replayed doc), so it clears EVERY counter a same-peer batch spent
 // — livenessIds on tombstones and register-claim ids included, which a doc walk cannot see. The wire
 // caller reads this straight off the envelope's `range` (`<from>-<to>`), the append-only ledger of
-// spent names; a same-agent reload therefore never re-sells a counter an earlier op already consumed.
+// spent names; a same-peer reload therefore never re-sells a counter an earlier op already consumed.
 export interface ExternalEntry {
   readonly txn: Transaction;
   readonly order: OrderKey;
@@ -102,7 +102,7 @@ export interface StoreCommit {
 }
 
 export interface Store {
-  readonly agent: AgentId;
+  readonly peer: PeerId;
   // The vocabulary undo and redo rebuild marks with. The same object the caller passed in.
   readonly schema: Schema;
   // The authoritative doc: canonical-order replay of base + every logged txn. Memoized; every
@@ -140,7 +140,7 @@ export interface Store {
   // per-verb closure (it receives the current doc + a counting allocator and returns the txn plus
   // any extra it wants threaded back, e.g. a comment handle). Throws if `build` consumed no ids.
   commit<T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T };
-  // Whole-editor undo/redo of THIS agent's own edits (local-agent-only History). Undo
+  // Whole-editor undo/redo of THIS peer's own edits (local-peer-only History). Undo
   // is a broadcast, not a rewind: it emits the reconciled inverse as a fresh logged+returned txn
   // (the caller posts it to the wire like any other). `{ barrier: true }` when the top unit can't
   // be inverted; `null` when there's nothing to undo/redo. `seq` fills the emitted txn's OrderKey.
@@ -184,11 +184,11 @@ export interface Store {
 }
 
 export interface StoreOptions {
-  readonly agent: AgentId;
+  readonly peer: PeerId;
   // Canonicalize a transaction to the exact form the WIRE round-trips it into, BEFORE it enters
   // the replay log. Default: identity. Why this exists (and why it is a pure `Transaction ->
   // Transaction`, keeping editor-core's single @zettel/model dependency): the model's `apply`
-  // coalesces adjacent same-agent text runs in a way that is *provenance-sensitive* -- an
+  // coalesces adjacent same-peer text runs in a way that is *provenance-sensitive* -- an
   // in-memory transaction fresh off a command builder and the SAME transaction after a
   // serialize/deserialize round-trip can apply to byte-distinct (but text-identical) docs. A
   // replica that AUTHORED an edit (in-memory txn) would then serialize to different bytes than a
@@ -207,7 +207,7 @@ export interface StoreOptions {
 }
 
 // A counting allocator: like the model's base allocator but it reports the counter RANGE a batch
-// consumed, so the wire can name the txn file (`<agent>.<from>-<to>.json`) and stamp its envelope
+// consumed, so the wire can name the txn file (`<peer>.<from>-<to>.json`) and stamp its envelope
 // range. Same shape the prototype has always used; it lives here now because the Store owns id
 // allocation for local edits.
 interface Counting extends Allocator {
@@ -215,19 +215,19 @@ interface Counting extends Allocator {
 }
 // The SAME exhaustion rule as the model's `createAllocator` (ids.ts, "THE COUNTER CEILING"): an
 // `alloc` that would cross `MAX_COUNTER`, or any `alloc` once exhausted, throws `noIdsLeft` and hands
-// out nothing; an observed own-agent id at or past the ceiling exhausts. `onExhausted` carries the
+// out nothing; an observed own-peer id at or past the ceiling exhausts. `onExhausted` carries the
 // exhausted state back to the Store, which builds a fresh counting allocator per commit.
-const counting = (agent: AgentId, start: number, onExhausted: () => void): Counting => {
+const counting = (peer: PeerId, start: number, onExhausted: () => void): Counting => {
   let next = start;
   const exhaust = (): void => { next = EXHAUSTED_COUNTER; onExhausted(); };
   return {
-    agent,
+    peer,
     alloc: (n) => {
-      if (allocRefused(next, n)) { exhaust(); throw noIdsLeft(agent); }
-      return Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId));
+      if (allocRefused(next, n)) { exhaust(); throw noIdsLeft(peer); }
+      return Array.from({ length: n }, () => ({ peer, counter: next++ } satisfies PositionId));
     },
     observe: (id) => {
-      if (id.agent !== agent) return;
+      if (id.peer !== peer) return;
       const c = readCounter(id.counter);
       if (c === undefined || c < next) return;
       if (c >= MAX_COUNTER) exhaust(); else next = c + 1;
@@ -236,20 +236,20 @@ const counting = (agent: AgentId, start: number, onExhausted: () => void): Count
   };
 };
 
-// The highest counter `agent` has used ANYWHERE in `base` (top-level runs, markOps, recursively
+// The highest counter `peer` has used ANYWHERE in `base` (top-level runs, markOps, recursively
 // every island slot, and every id found in island PROPS by `propsIds`' structural scan), or -1 if
 // none. Used ONLY to floor the id clock at construction from the immutable base: every counter the
-// agent spends AFTER base flows through a range token instead (local commits by `from + used`, peer
+// peer spends AFTER base flows through a range token instead (local commits by `from + used`, peer
 // batches by `ExternalEntry.consumed`), which is complete where this walk is not (it cannot see a
 // livenessId or a claim id that a *txn* minted). The base scan is sound because base is the shared
-// starting doc, not a txn set, and -- by the fresh-counter-space model -- holds none of THIS agent's
+// starting doc, not a txn set, and -- by the fresh-counter-space model -- holds none of THIS peer's
 // ids at all; a walk of it therefore floors correctly and is never the reload-storm surface. (Still
 // a doc walk, hence the props scan and the single-@zettel/model-dep note.) The props scan is
 // structural, never an island facet's `idsInProps`: a facet throws on malformed props, which made
 // `createStore` throw on such a base, and a facet answers only once its type is registered. A
 // swallowed facet failure is no fix either -- it would let this floor miss an id that exists.
-// `propsIds` over-reports (any `agent`+`counter` object), which a floor tolerates.
-const highestCounter = (doc: Doc, agent: AgentId): number => {
+// `propsIds` over-reports (any `peer`+`counter` object), which a floor tolerates.
+const highestCounter = (doc: Doc, peer: PeerId): number => {
   let hi = -1;
   // Counters are read as the allocator reads them (`readCounter`): one at or past the ceiling reads
   // as `MAX_COUNTER`, so the floor becomes one past it and the Store starts EXHAUSTED -- every
@@ -257,28 +257,28 @@ const highestCounter = (doc: Doc, agent: AgentId): number => {
   const bump = (raw: number) => { const c = readCounter(raw); if (c !== undefined && c > hi) hi = c; };
   const walk = (d: Doc): void => {
     for (const r of d.store.runs()) {
-      if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + (r.text.length - 1)); }
-      else if (r.id.agent === agent) bump(r.id.counter);
+      if (r.kind === "text") { if (r.startId.peer === peer) bump(r.startId.counter + (r.text.length - 1)); }
+      else if (r.id.peer === peer) bump(r.id.counter);
       if (r.kind === "island") {
-        for (const id of propsIds(r.props)) { if (id.agent === agent) bump(id.counter); }
+        for (const id of propsIds(r.props)) { if (id.peer === peer) bump(id.counter); }
         for (const slot of Object.values(r.slots)) walk(slot);
       }
     }
-    for (const op of d.markOps) if (op.id.agent === agent) bump(op.id.counter);
+    for (const op of d.markOps) if (op.id.peer === peer) bump(op.id.counter);
   };
   walk(doc);
   return hi;
 };
 
 // The total order the log replays in: primary Lamport `seq` (so a reply always replays AFTER the
-// comment that created its thread -- causal consistency), then agent, then the batch's first
+// comment that created its thread -- causal consistency), then peer, then the batch's first
 // counter. A pure function of the keys, so every replica converges regardless of arrival order.
 // IDENTICAL to doc-dir.ts's `orderKey`, by contract (the oracle differential proves it).
 /**
  * THE CANONICAL REPLAY ORDER, and the only definition of it.
  *
  * Lamport `seq` first, so a reply always replays after the comment that created its thread; then
- * agent; then the batch's FIRST counter, numerically — a string compare would put "10-" before
+ * peer; then the batch's FIRST counter, numerically — a string compare would put "10-" before
  * "5-", which is row 171's bug in a different costume. A pure function of the transaction set, so
  * every replica converges regardless of arrival order.
  *
@@ -294,13 +294,13 @@ const highestCounter = (doc: Doc, agent: AgentId): number => {
  */
 export const compareOrder = (a: OrderKey, b: OrderKey): number =>
   a.seq !== b.seq ? a.seq - b.seq
-    : a.agent < b.agent ? -1 : a.agent > b.agent ? 1
+    : a.peer < b.peer ? -1 : a.peer > b.peer ? 1
       : a.counter - b.counter;
 
 interface LogEntry { readonly txn: Transaction; readonly order: OrderKey }
 
 export const createStore = (base: Doc, opts: StoreOptions): Store => {
-  const agent = opts.agent;
+  const peer = opts.peer;
   const { schema = defaultSchema } = opts;
   // The canonical form every logged txn is stored in, so an author's in-memory txn and a reader's
   // wire txn replay to byte-identical bytes (see StoreOptions.canonicalizeTxn). Applied to the DOC
@@ -343,11 +343,11 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return i;
   };
 
-  // History is INCREMENTAL and local-agent-only -- never rebuilt from replay (see the module doc
+  // History is INCREMENTAL and local-peer-only -- never rebuilt from replay (see the module doc
   // comment). Every id allocation (including undo/redo's inverse ops) goes through a fresh
-  // `counting(agent, from)` per mutation, which also satisfies `historyUndo`/`historyRedo`'s
-  // allocator-agent-match assertion, so no separate history allocator is kept here.
-  let history: History = emptyHistory(agent);
+  // `counting(peer, from)` per mutation, which also satisfies `historyUndo`/`historyRedo`'s
+  // allocator-peer-match assertion, so no separate history allocator is kept here.
+  let history: History = emptyHistory(peer);
 
   // Memoized replay doc. `docMemo` is the doc after the FIRST `memoCount` entries of the (sorted)
   // log. When an entry lands at index >= memoCount the memo is still a valid prefix -- so the doc
@@ -498,13 +498,13 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // counter an earlier op already spent (a redo's liveness id a prior undo used; the reload double-
   // sell that put (julian,376)/(julian,458) in the record twice), and same-id liveness writes cancel
   // (the "!" never revives). So we advance by `from + used` after every local mutation, and by a
-  // same-agent external batch's `consumed` range end when it is integrated (applyExternal below) --
+  // same-peer external batch's `consumed` range end when it is integrated (applyExternal below) --
   // the one place a foreign id can outrank our counter. The SEED is the only doc read here, and only
   // of the immutable `base`: base carries no range tokens (it is the shared starting doc, not a txn
-  // set) and -- by the fresh-counter-space model (CLAUDE.md: each agent starts at 0, authors only its
-  // own txns) -- holds none of THIS agent's ids anyway, so a one-time base scan floors correctly and
-  // is not the reload-storm surface. Every counter this agent actually spends flows through a range.
-  let nextCounter = highestCounter(base, agent) + 1;
+  // set) and -- by the fresh-counter-space model (CLAUDE.md: each peer starts at 0, authors only its
+  // own txns) -- holds none of THIS peer's ids anyway, so a one-time base scan floors correctly and
+  // is not the reload-storm surface. Every counter this peer actually spends flows through a range.
+  let nextCounter = highestCounter(base, peer) + 1;
 
   // THE CLOCK (causal-clock). The Store never invents one: a local commit/undo/redo's `seq` IS its
   // clock, written into `meta.clock` (absent at seq 0, the clockless case). The one thing the Store
@@ -524,18 +524,18 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     const high = highClock(doc);
     // AT THE CEILING (`MAX_CLOCK`) no seq exceeds the doc's clock, so the Store refuses EVERY local
     // commit, undo and redo, deliberately. Accepting `seq === MAX_CLOCK` would be wrong: the log's
-    // order key `(seq, agent, counter)` would tie on seq with the peer's ceiling write, so the NAME
-    // would order the two, and a local agent sorting below the peer would replay BEFORE the peer
+    // order key `(seq, peer, counter)` would tie on seq with the peer's ceiling write, so the NAME
+    // would order the two, and a local peer sorting below the peer would replay BEFORE the peer
     // write it was built on -- an insert anchored on the peer's atom silently dropped, accepted
     // and logged but absent from the doc. A loud refusal beats a silent loss. A peer that writes
     // the maximum clock therefore stops local writes through the Store; a documented limit.
     if (high > 0 && seq <= high) throw new Error(`store: seq ${seq} does not exceed the doc's clock ${high}`);
   };
-  // EXHAUSTED (ids.ts, "THE COUNTER CEILING"): once this agent's next counter is past
+  // EXHAUSTED (ids.ts, "THE COUNTER CEILING"): once this peer's next counter is past
   // `MAX_COUNTER`, every local commit, undo and redo is refused HERE, before anything is built,
   // logged or mutated -- never as a later "consumed no ids". `exhausted` is how a per-commit
   // counting allocator that refused reports it back.
-  const refuseExhausted = (): void => { if (nextCounter > MAX_COUNTER) throw noIdsLeft(agent); };
+  const refuseExhausted = (): void => { if (nextCounter > MAX_COUNTER) throw noIdsLeft(peer); };
   const exhausted = (): void => { nextCounter = EXHAUSTED_COUNTER; };
   const stamp = (txn: Transaction, seq: number): Transaction => {
     if (seq !== 0) return { ...txn, meta: { ...txn.meta, clock: seq } };
@@ -549,7 +549,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     refuseStaleSeq(seq, before);
     refuseExhausted();
     const from = nextCounter;
-    const alloc = counting(agent, from, exhausted);
+    const alloc = counting(peer, from, exhausted);
     const built = build(before, alloc);
     const { extra } = built;
     // Stamped BEFORE history and the log, so the history entry, the logged txn and the replayed
@@ -563,7 +563,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // History keeps the RAW in-memory txn (invert anchors on ids); the DOC log keeps the CANON form.
     history = historyCommit(history, txn, before);
     const ctxn = canon(txn);
-    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
+    const at = insertSorted({ txn: ctxn, order: { seq, peer, counter: from } });
     nextCounter = from + used;
     // The Reading hint for THIS txn is recorded by the replay loop when the doc is next derived
     // (see `hints`), not here: a local commit ranks last and is an in-order append, so
@@ -580,7 +580,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     refuseStaleSeq(seq, before);
     refuseExhausted();
     const from = nextCounter;
-    const alloc = counting(agent, from, exhausted);
+    const alloc = counting(peer, from, exhausted);
     const res = kind === "undo" ? historyUndo(history, before, alloc, seq, schema) : historyRedo(history, before, alloc, seq, schema);
     // history.ts signals a no-op by returning the SAME `history` ref -- NOT by doc identity (this is
     // the contract txn-loop.ts's `result.history === before` guard also relies on). Checking
@@ -606,7 +606,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // 0-id inverse burns its `from` and cannot collide with the next local commit's id range/filename.
     const used = alloc.used();
     const ctxn = canon(txn);
-    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
+    const at = insertSorted({ txn: ctxn, order: { seq, peer, counter: from } });
     nextCounter = from + Math.max(used, 1);
     // Same as `commit`: the emitted inverse is an ordinary logged txn, so it joins the hint chain
     // through the replay loop. An undo is not exempt from the fold -- it is a txn like any other.
@@ -624,19 +624,19 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // idempotent for the collaboration client -- but it keeps the invariant "every logged txn is
     // canon" true no matter how a caller obtained the entry.
     // Clock-advance across the seam (Pin 1) from the RANGE TOKENS, not a doc walk: a
-    // same-agent batch (another session under our agent, or -- the common case -- our OWN txns being
+    // same-peer batch (another session under our peer, or -- the common case -- our OWN txns being
     // replayed on reload) could carry an id that outranks our monotonic counter; jump past its
     // `consumed` range end so a later local edit's ids still dominate. This clears EVERY counter the
     // batch spent -- splice livenessIds and register-claim ids included -- because the range end is
     // the counting allocator's own `from + used - 1`, the authoritative ledger the doc walk could not
-    // reconstruct (the reload double-sell that closed here). Other agents' counters live in a
-    // disjoint space and never threaten ours, so only same-agent entries advance the clock.
+    // reconstruct (the reload double-sell that closed here). Other peers' counters live in a
+    // disjoint space and never threaten ours, so only same-peer entries advance the clock.
     let lowest = log.length;
     for (const e of entries) {
       const at = insertSorted({ txn: canon(e.txn), order: e.order });
       if (at < lowest) lowest = at;
-      if (e.order.agent === agent) {
-        // A range token at or past the ceiling exhausts this agent, like any observed id.
+      if (e.order.peer === peer) {
+        // A range token at or past the ceiling exhausts this peer, like any observed id.
         const c = readCounter(e.consumed);
         if (c !== undefined) nextCounter = Math.max(nextCounter, c + 1);
       }
@@ -652,5 +652,5 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return true;
   };
 
-  return { agent, schema, getDoc, docAt, logKeys, logTxnAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
+  return { peer, schema, getDoc, docAt, logKeys, logTxnAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
 };

@@ -50,15 +50,15 @@ const BLOCK_COUNT = 7;
 // makes materialize assertions self-checking (a wrong prefix/suffix boundary shows up
 // as the wrong LETTER, not just the wrong length) without hardcoding magic strings.
 const charFor = (i: number): string => String.fromCharCode(97 + i);
-const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
+const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) {
-    runs.push(marker(pid(agentId, i * LEAF), "paragraph"));
-    runs.push(text(pid(agentId, i * LEAF + 1), charFor(i).repeat(LEAF - 1)));
+    runs.push(marker(pid(peerId, i * LEAF), "paragraph"));
+    runs.push(text(pid(peerId, i * LEAF + 1), charFor(i).repeat(LEAF - 1)));
   }
   return runs;
 };
-const flatDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
+const flatDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(peerId, n)), markOps: [], unplaced: new Map() });
 const blockText = (i: number): string => " " + charFor(i).repeat(LEAF - 1); // marker (literal space) + this block's text
 
 // The cross-block span shared by Gates 1 & 2: starts mid-block-2's text (block 2's OWN

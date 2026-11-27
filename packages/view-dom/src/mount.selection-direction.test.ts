@@ -30,21 +30,21 @@ const textNode = (): Text => {
 };
 
 test("a BACKWARD selection is reported as backward", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 5, t, 2); // anchor right, focus left
   expect(handle.selectionOffsets()).toEqual({ from: 3, to: 6, backward: true });
 });
 
 test("a FORWARD selection is reported without the flag", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 2, t, 5);
   expect(handle.selectionOffsets()).toEqual({ from: 3, to: 6 });
 });
 
 test("a COLLAPSED caret is never backward", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 4, t, 4);
   expect(handle.selectionOffsets()).toEqual({ from: 5, to: 5 });
@@ -59,7 +59,7 @@ test("a COLLAPSED caret is never backward", () => {
 // with whether writeSelection itself preserves direction. Driving writeSelection directly
 // isolates exactly the seam Task 4 owns.
 test("a BACKWARD Sel round-trips through writeSelection backward", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 5, t, 2); // anchor right, focus left
   const read = handle.selectionOffsets();
@@ -72,7 +72,7 @@ test("a BACKWARD Sel round-trips through writeSelection backward", () => {
 });
 
 test("a Sel with NO flag writes forward", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   window.getSelection()!.removeAllRanges();
   handle.debugWriteSelection({ lo: 3, hi: 6 });
   const s = window.getSelection()!;
@@ -92,7 +92,7 @@ test("a Sel with NO flag writes forward", () => {
 // the selection this test is about to snapshot means going through `dispatch(spliceAt(...))`,
 // the same primitive mount.caret-anchor.test.ts uses for its three-row gate.
 test("direction survives a snapshot/restore across an edit (Pin 2)", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 5, t, 2); // anchor right, focus left: BACKWARD over "cde"
   const snap = handle.debugSnapshotCaretAsAnchor()!;
@@ -113,7 +113,7 @@ test("direction survives a snapshot/restore across an edit (Pin 2)", () => {
 });
 
 test("a forward snapshot restores forward", () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 2, t, 5);
   const snap = handle.debugSnapshotCaretAsAnchor()!;

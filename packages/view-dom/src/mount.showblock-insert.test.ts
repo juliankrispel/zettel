@@ -56,7 +56,7 @@ const liveCaretOffset = (h: MountHandle): number => {
 };
 
 // One rendered block and one the filter hides — a hidden-block host shape in miniature.
-// Distinct agent letters per run (as mount.showblock-caret.test.ts's own `mixed` fixture does):
+// Distinct peer letters per run (as mount.showblock-caret.test.ts's own `mixed` fixture does):
 // `text(startId, s)` allocates one id per CHARACTER starting at `startId.counter`, so
 // `text(pid("a",1),"hello")` already consumes a:1..a:5 -- reusing "a" with a low counter for
 // the next run (as the brief's own literal `pid("a", 2)` does) collides with "hello"'s own
@@ -69,21 +69,21 @@ const mixed: Doc = doc(
 test("fixture: the hidden block really is beyond the rendered space", () => {
   // Prove the fixture before the property: if `mixed` rendered entirely, the fallback offset
   // would be addressable and every assertion below would pass for the wrong reason.
-  handle = mount(root, mixed, { agent: "a", showBlock: isBody });
+  handle = mount(root, mixed, { peer: "a", showBlock: isBody });
   expect(root.textContent).toContain("hello");
   expect(root.textContent).not.toContain("a thread nobody rendered");
   expect(positionCount(handle.getDoc())).toBeGreaterThan(materialize(handle.getDoc()).indexOf("a thread"));
 });
 
 test("with a view filter and no selection, insertText REFUSES by name", () => {
-  handle = mount(root, mixed, { agent: "a", showBlock: isBody });
+  handle = mount(root, mixed, { peer: "a", showBlock: isBody });
   expect(() => handle!.insertText("X")).toThrow(/no resolvable selection.*filtered subset/i);
   // And it refuses BEFORE committing: the document is untouched.
   expect(materialize(handle.getDoc())).not.toContain("X");
 });
 
 test("with NO view filter, the doc-end fallback still inserts — the fix is not a regression", () => {
-  handle = mount(root, mixed, { agent: "a" });
+  handle = mount(root, mixed, { peer: "a" });
   handle.insertText("X");
   expect(materialize(handle.getDoc())).toContain("X");
 });
@@ -95,7 +95,7 @@ test("with NO view filter, the doc-end fallback still inserts — the fix is not
 // all, because a caller dispatching a structural op has no way to "set a selection first" the
 // way a typist does.
 test("with a view filter and no selection, dispatch CLAMPS to the nearest addressable offset — a caret guess, not content", () => {
-  handle = mount(root, mixed, { agent: "a", showBlock: isBody });
+  handle = mount(root, mixed, { peer: "a", showBlock: isBody });
 
   // Read off the last addressable offset via the SAME infra the caret tests use (caret-at-end +
   // debugResolveDomPoint), then clear the selection again -- this is "no resolvable selection",

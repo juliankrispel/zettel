@@ -119,7 +119,7 @@ test("in-slot edit keeps the outer sumTree store multi-chunk (no collapse)", () 
   const afterChunks = [...after.store.chunks()];
   expect(afterChunks.length).toBe(beforeChunks.length); // no collapse to 1 chunk
 
-  const isIslandChunk = (c: Chunk): boolean => c.runs.some((r) => r.kind === "island" && (r as IslandRun).id.agent === islandId.agent && (r as IslandRun).id.counter === islandId.counter);
+  const isIslandChunk = (c: Chunk): boolean => c.runs.some((r) => r.kind === "island" && (r as IslandRun).id.peer === islandId.peer && (r as IslandRun).id.counter === islandId.counter);
   const beforeIslandChunk = beforeChunks.find(isIslandChunk)!;
   const afterIslandChunk = afterChunks.find(isIslandChunk)!;
   expect(afterIslandChunk.id).toBe(beforeIslandChunk.id);

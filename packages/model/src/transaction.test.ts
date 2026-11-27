@@ -9,7 +9,7 @@ import { addRow, tableIsland, isRowDead, registerBuiltinIslandsForTest } from "@
 
 registerBuiltinIslandsForTest();
 
-const meta = { origin: "test", agent: "a" };
+const meta = { origin: "test", peer: "a" };
 
 // Inline id-uniqueness check (mirrors @zettel/fuzz's `idUniqueness`, but model tests
 // cannot depend on @zettel/fuzz — fuzz depends on model, so the reverse edge would be
@@ -21,10 +21,10 @@ const assertIdUniqueness = (d: Doc): void => {
   for (const r of d.store.runs()) {
     if (r.kind === "text")
       for (let i = 0; i < r.text.length; i++) {
-        const k = `${r.startId.agent}:${r.startId.counter + i}`;
+        const k = `${r.startId.peer}:${r.startId.counter + i}`;
         seen.set(k, (seen.get(k) ?? 0) + 1);
       }
-    else seen.set(`${r.id.agent}:${r.id.counter}`, (seen.get(`${r.id.agent}:${r.id.counter}`) ?? 0) + 1);
+    else seen.set(`${r.id.peer}:${r.id.counter}`, (seen.get(`${r.id.peer}:${r.id.counter}`) ?? 0) + 1);
   }
   const dupes = [...seen.entries()].filter(([, n]) => n > 1).map(([k, n]) => `${k}×${n}`);
   expect(dupes, `id-uniqueness violated: ${dupes.join(", ")}`).toEqual([]);
@@ -47,11 +47,11 @@ test("invert undoes an insert", () => {
 
 test("invert undoes a delete", () => {
   const d = doc(text(pid("a", 0), "abc"));
-  // livenessId agent matches the tx's own agent ("a") so the undo's revive — seeded from
-  // the SAME agent's allocator, per the "same-agent chains stay exact via max+1 seeding"
-  // guarantee (spec addendum) — is guaranteed to outrank this delete's id. A cross-agent
-  // sentinel (e.g. an unrelated "del" agent) would trip the DOCUMENTED, not-fixed-here
-  // cross-agent LWW asymmetry (pidCompare is agent-first) and is exercised separately.
+  // livenessId peer matches the tx's own peer ("a") so the undo's revive — seeded from
+  // the SAME peer's allocator, per the "same-peer chains stay exact via max+1 seeding"
+  // guarantee (spec addendum) — is guaranteed to outrank this delete's id. A cross-peer
+  // sentinel (e.g. an unrelated "del" peer) would trip the DOCUMENTED, not-fixed-here
+  // cross-peer LWW asymmetry (pidCompare is peer-first) and is exercised separately.
   const t = tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
   const after = apply(d, t);
   const inv = invert(t, d);
@@ -69,8 +69,8 @@ test("invert undoes a delete", () => {
 // there is only ONE atom at base:2 (flipped live in place), so "X" is spliced once.
 test("regression: undo of a delete revives in place — no id-reusing duplicate (was ajvXeaX)", () => {
   const d = doc(text(pid("base", 0), "ajvea"));
-  // Same-agent livenessId (matches meta.agent "a") so the undo's revive — seeded from the
-  // same agent's allocator per the max+1 guarantee — outranks this delete's id.
+  // Same-peer livenessId (matches meta.peer "a") so the undo's revive — seeded from the
+  // same peer's allocator per the max+1 guarantee — outranks this delete's id.
   const delTx = tx(meta, spliceAt(d, 2, 3, undefined, undefined, undefined, pid("a", 900))); // delete "vea"
   const afterDelete = apply(d, delTx);
   expect(materialize(afterDelete)).toBe("aj");
@@ -105,7 +105,7 @@ test("compose equals sequential application", () => {
 // the row (a grow-only set can't un-add — see invertTableChange's comment in island-table).
 test("invert of an island op (addRow) is invertible once its type is registered — undo hides the added row", () => {
   const d = doc(tableIsland(pid("i", 0), [], []));
-  const t = tx({ origin: "a", agent: "a" }, addRow(pid("i", 0), pid("a", 1), "start"));
+  const t = tx({ origin: "a", peer: "a" }, addRow(pid("i", 0), pid("a", 1), "start"));
   const after = apply(d, t);
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
@@ -119,7 +119,7 @@ test("invert of an island op (addRow) is invertible once its type is registered 
 test("invert of a path-scoped splice is invertible — the inverse carries the same path", () => {
   const d = doc(island(pid("i", 0), "figure", {}, { body: doc(text(pid("b", 0), "x")) }));
   const path = [{ islandId: pid("i", 0), slotId: "body" }];
-  const t = tx({ origin: "a", agent: "a" }, { ...spliceAt(doc(text(pid("b", 0), "x")), 1, 0, [text(pid("a", 0), "Y")]), path });
+  const t = tx({ origin: "a", peer: "a" }, { ...spliceAt(doc(text(pid("b", 0), "x")), 1, 0, [text(pid("a", 0), "Y")]), path });
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
   if (inv.barrier === false) {
@@ -133,7 +133,7 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
 // invertible island (table) op together both succeed, so the whole transaction inverts.
 test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {
   const d = doc(text(pid("base", 0), "ab"), tableIsland(pid("i", 0), [], []));
-  const t = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]), addRow(pid("i", 0), pid("a", 1), "start"));
+  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]), addRow(pid("i", 0), pid("a", 1), "start"));
   const after = apply(d, t);
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);

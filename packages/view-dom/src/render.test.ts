@@ -402,9 +402,9 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
   const cells = table.querySelectorAll("td");
   expect(cells.length).toBe(2);
   expect(cells[0]!.getAttribute("contenteditable")).toBe("true");
-  expect(cells[0]!.getAttribute("data-z-slot")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C0)}`);
+  expect(cells[0]!.getAttribute("data-z-slot")).toBe(`${T.peer}:${T.counter}|${cellKey(R, C0)}`);
   expect(cells[0]!.textContent).toBe("A");
-  expect(cells[1]!.getAttribute("data-z-slot")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C1)}`);
+  expect(cells[1]!.getAttribute("data-z-slot")).toBe(`${T.peer}:${T.counter}|${cellKey(R, C1)}`);
   expect(cells[1]!.textContent).toBe("B");
 });
 
@@ -433,7 +433,7 @@ test("enumerateHosts cross-capture filter: a foreign island's nested host (same 
   expect(hosts.length).toBe(2); // only the table's own two cells
   for (const { host } of hosts) {
     expect(host.tagName).toBe("TD");
-    expect(host.getAttribute("data-z-slot")!.startsWith(`${T.agent}:${T.counter}|`)).toBe(true);
+    expect(host.getAttribute("data-z-slot")!.startsWith(`${T.peer}:${T.counter}|`)).toBe(true);
   }
 });
 
@@ -514,7 +514,7 @@ const changedTree = (): ProjTree => ({
   ],
 });
 
-test("an inserted TextNode renders inside <ins>, coloured by the agent that added it", () => {
+test("an inserted TextNode renders inside <ins>, coloured by the peer that added it", () => {
   const { root } = render(doc(), changedTree());
 
   const ins = root.querySelector("ins.ins-author-nik");
@@ -545,12 +545,12 @@ test.each([
   ["-a.b:c-", "del-author-a-b-c"], // leading/trailing runs are trimmed
   ["é", ""], // no ASCII letter or digit: a bare <del>, no author class
   ["", ""], // an empty name: a bare <del>, no author class
-])("the author class is the agent name's plain slug (%j -> %j)", (agent, expected) => {
+])("the author class is the peer name's plain slug (%j -> %j)", (peer, expected) => {
   const { root } = render(doc(), {
     kind: "root",
     children: [{
       kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
-      inline: [{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: agent } }],
+      inline: [{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: peer } }],
     }],
   });
   const dels = root.querySelectorAll("del");
@@ -576,7 +576,7 @@ test("a removed block is named on the element, so a surface can show it as gone"
 test("a list item with leftover question attributes renders as an ordinary list item", () => {
   // `kind`/`status`/`recommended`/`chosen` are ordinary marks in a record; core view-dom gives
   // them no meaning. Shape: list > item > nested list > two items.
-  // Markers on agent "s"; each text run on its own agent, so no text id collides with a marker.
+  // Markers on peer "s"; each text run on its own peer, so no text id collides with a marker.
   const item = pid("s", 1), first = pid("s", 3), second = pid("s", 4);
   const plain = doc(
     marker(pid("s", 0), "list"),

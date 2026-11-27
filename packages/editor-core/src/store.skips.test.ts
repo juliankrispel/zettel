@@ -20,10 +20,10 @@ const islandOp: IslandChange =
 
 test("the browser replay engine reports a skip too, not only loadDoc", () => {
   const skips: Skip[] = [];
-  const store = createStore(base, { agent: "obs", onSkip: (s) => skips.push(s) });
+  const store = createStore(base, { peer: "obs", onSkip: (s) => skips.push(s) });
   store.applyExternal([{
-    txn: tx({ origin: "user", agent: "julian" }, islandOp),
-    order: { seq: 1, agent: "julian", counter: 10 },
+    txn: tx({ origin: "user", peer: "julian" }, islandOp),
+    order: { seq: 1, peer: "julian", counter: 10 },
     consumed: 10,
   }]);
   store.getDoc(); // the replay is memoized and lazy — nothing happens until the doc is asked for

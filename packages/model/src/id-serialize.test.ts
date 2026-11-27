@@ -2,16 +2,16 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import { serializePositionId, parsePositionId, pidEquals, type PositionId } from "./ids.js";
 
-// Hostile agent strings: unicode, ".", ":", emoji, whitespace, empty (invalid),
-// and a multi-kilobyte agent (exercises the chunked fromCharCode path).
-const hostileAgent = fc.oneof(
+// Hostile peer strings: unicode, ".", ":", emoji, whitespace, empty (invalid),
+// and a multi-kilobyte peer (exercises the chunked fromCharCode path).
+const hostilePeer = fc.oneof(
   fc.string(),
   fc.constantFrom("a.b", "a:b", "  ", "\n\t", "😀🚀", "über", "a/b+c=d", "."),
   fc.string({ minLength: 3000, maxLength: 5000 }), // multi-KB
 );
-const arbId = fc.record({ agent: hostileAgent.filter((s) => s.length > 0), counter: fc.nat() });
+const arbId = fc.record({ peer: hostilePeer.filter((s) => s.length > 0), counter: fc.nat() });
 
-test("round-trip: parse(serialize(id)) deep-equals id, over hostile agents", () => {
+test("round-trip: parse(serialize(id)) deep-equals id, over hostile peers", () => {
   fc.assert(fc.property(arbId, (id: PositionId) => {
     expect(pidEquals(parsePositionId(serializePositionId(id)), id)).toBe(true);
   }), { numRuns: 2000 });
@@ -31,19 +31,19 @@ test("token equality mirrors id equality (map-key contract)", () => {
   }), { numRuns: 2000 });
 });
 
-test("serialize rejects an empty agent and a non-integer/negative counter", () => {
-  expect(() => serializePositionId({ agent: "", counter: 1 })).toThrow();
-  expect(() => serializePositionId({ agent: "a", counter: -1 })).toThrow();
-  expect(() => serializePositionId({ agent: "a", counter: 1.5 })).toThrow();
+test("serialize rejects an empty peer and a non-integer/negative counter", () => {
+  expect(() => serializePositionId({ peer: "", counter: 1 })).toThrow();
+  expect(() => serializePositionId({ peer: "a", counter: -1 })).toThrow();
+  expect(() => serializePositionId({ peer: "a", counter: 1.5 })).toThrow();
 });
 
-test("parse rejects reserved (non-digit-start), leading-zero counter, missing dot, empty agent, non-canonical base64", () => {
-  const good = serializePositionId({ agent: "user", counter: 42 });
+test("parse rejects reserved (non-digit-start), leading-zero counter, missing dot, empty peer, non-canonical base64", () => {
+  const good = serializePositionId({ peer: "user", counter: 42 });
   expect(() => parsePositionId("z" + good)).toThrow();      // non-digit start = reserved future format
   expect(() => parsePositionId("042.dXNlcg")).toThrow();    // leading-zero counter
   expect(() => parsePositionId("42dXNlcg")).toThrow();       // no dot
-  const emptyAgentTok = "1." + ""; // "1."
-  expect(() => parsePositionId(emptyAgentTok)).toThrow();    // empty agent
+  const emptyPeerTok = "1." + ""; // "1."
+  expect(() => parsePositionId(emptyPeerTok)).toThrow();    // empty peer
   // padded base64 is non-canonical (serialize emits unpadded):
   expect(() => parsePositionId("42.dXNlcg==")).toThrow();
 });
@@ -51,26 +51,26 @@ test("parse rejects reserved (non-digit-start), leading-zero counter, missing do
 test("serialize rejects lone (unpaired) UTF-16 surrogates rather than silently colliding", () => {
   // TextEncoder.encode maps every lone surrogate to the same U+FFFD replacement bytes,
   // so without this guard "\uD800", "\uDC00", "\uDFFF" would all serialize to the same
-  // token despite being distinct agents -- a silent map-key collision. Each must throw.
-  expect(() => serializePositionId({ agent: "\uD800", counter: 1 })).toThrow(/surrogate/i);
-  expect(() => serializePositionId({ agent: "\uDC00", counter: 1 })).toThrow(/surrogate/i);
-  expect(() => serializePositionId({ agent: "\uDFFF", counter: 1 })).toThrow(/surrogate/i);
+  // token despite being distinct peers -- a silent map-key collision. Each must throw.
+  expect(() => serializePositionId({ peer: "\uD800", counter: 1 })).toThrow(/surrogate/i);
+  expect(() => serializePositionId({ peer: "\uDC00", counter: 1 })).toThrow(/surrogate/i);
+  expect(() => serializePositionId({ peer: "\uDFFF", counter: 1 })).toThrow(/surrogate/i);
 });
 
-test("serialize does not over-reject a valid surrogate pair (emoji agent round-trips)", () => {
-  const id = { agent: "😀", counter: 7 }; // U+1F600, a valid high+low surrogate pair
+test("serialize does not over-reject a valid surrogate pair (emoji peer round-trips)", () => {
+  const id = { peer: "😀", counter: 7 }; // U+1F600, a valid high+low surrogate pair
   const t = serializePositionId(id);
   expect(pidEquals(parsePositionId(t), id)).toBe(true);
 });
 
-test("large agent exercises the chunked fromCharCode path (crosses V8's ~131k spread-arg limit)", () => {
+test("large peer exercises the chunked fromCharCode path (crosses V8's ~131k spread-arg limit)", () => {
   const big = "a".repeat(200_000); // 200K ASCII bytes > CHUNK-spread-limit threshold
-  const id = { agent: big, counter: 7 };
+  const id = { peer: big, counter: 7 };
   expect(pidEquals(parsePositionId(serializePositionId(id)), id)).toBe(true);
 });
 
 test("digit-start canonical token round-trips a known value", () => {
-  const id = { agent: "user-a1b2", counter: 42 };
+  const id = { peer: "user-a1b2", counter: 42 };
   const t = serializePositionId(id);
   expect(/^[0-9]/.test(t)).toBe(true);   // digit-start = this format
   expect(t.includes(".")).toBe(true);
@@ -81,23 +81,23 @@ test("parse rejects counters beyond Number.MAX_SAFE_INTEGER rather than silently
   // Number(counterStr) rounds lossily above 2^53-1: "9007199254740992" (2^53) and
   // "9007199254740993" (2^53+1) would otherwise both parse to counter 9007199254740992 --
   // two distinct tokens colliding on one id, violating serialize(parse(t)) === t.
-  const agentB64 = serializePositionId({ agent: "a", counter: 0 }).split(".")[1];
-  expect(() => parsePositionId(`9007199254740992.${agentB64}`)).toThrow();
-  expect(() => parsePositionId(`9007199254740993.${agentB64}`)).toThrow();
+  const peerB64 = serializePositionId({ peer: "a", counter: 0 }).split(".")[1];
+  expect(() => parsePositionId(`9007199254740992.${peerB64}`)).toThrow();
+  expect(() => parsePositionId(`9007199254740993.${peerB64}`)).toThrow();
 });
 
 test("large counters do not collide on parse: each is rejected independently, not merged into one id", () => {
-  const agentB64 = serializePositionId({ agent: "a", counter: 0 }).split(".")[1];
+  const peerB64 = serializePositionId({ peer: "a", counter: 0 }).split(".")[1];
   let firstResult: PositionId | undefined;
   let firstThrew = false;
   try {
-    firstResult = parsePositionId(`9007199254740992.${agentB64}`);
+    firstResult = parsePositionId(`9007199254740992.${peerB64}`);
   } catch {
     firstThrew = true;
   }
   let secondThrew = false;
   try {
-    parsePositionId(`9007199254740993.${agentB64}`);
+    parsePositionId(`9007199254740993.${peerB64}`);
   } catch {
     secondThrew = true;
   }
@@ -108,11 +108,11 @@ test("large counters do not collide on parse: each is rejected independently, no
 });
 
 test("serialize rejects a counter above Number.MAX_SAFE_INTEGER", () => {
-  expect(() => serializePositionId({ agent: "a", counter: Number.MAX_SAFE_INTEGER + 1 })).toThrow();
+  expect(() => serializePositionId({ peer: "a", counter: Number.MAX_SAFE_INTEGER + 1 })).toThrow();
 });
 
 test("serialize/parse round-trip Number.MAX_SAFE_INTEGER itself (a valid safe integer boundary)", () => {
-  const id = { agent: "a", counter: Number.MAX_SAFE_INTEGER };
+  const id = { peer: "a", counter: Number.MAX_SAFE_INTEGER };
   const t = serializePositionId(id);
   expect(pidEquals(parsePositionId(t), id)).toBe(true);
   expect(serializePositionId(parsePositionId(t))).toBe(t);

@@ -12,13 +12,13 @@ import { createStore, type ExternalEntry } from "./store.js";
 const seed = (): Doc => doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "hello world"));
 
 const bang = (d: Doc, alloc: Allocator) => ({
-  txn: tx({ origin: "insert", agent: alloc.agent }, spliceAt(d, 1, 0, [text(alloc.alloc(1)[0]!, "!")])),
+  txn: tx({ origin: "insert", peer: alloc.peer }, spliceAt(d, 1, 0, [text(alloc.alloc(1)[0]!, "!")])),
   extra: null,
 });
 
 describe("store stamps seq as the clock", () => {
   test("commit(seq) writes seq as the transaction's clock", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const r = s.commit(4, bang);
     expect(r.txn.meta.clock).toBe(4);
     expect(s.logTxnAt(0)!.meta.clock).toBe(4);
@@ -31,7 +31,7 @@ describe("store stamps seq as the clock", () => {
   });
 
   test("commit refuses a seq that does not exceed the document's clock", () => {
-    const store = createStore(seed(), { agent: "julian" });
+    const store = createStore(seed(), { peer: "julian" });
     store.commit(3, bang);
     expect(() => store.commit(3, bang)).toThrow("store: seq 3 does not exceed the doc's clock 3");
     expect(() => store.commit(2, bang)).toThrow("store: seq 2 does not exceed the doc's clock 3");
@@ -43,11 +43,11 @@ describe("store stamps seq as the clock", () => {
   });
 
   test("an insert-only peer at clock 7 makes seq 7 refused on a fresh store", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const base = seed();
     s.applyExternal([{
-      txn: tx({ origin: "insert", agent: "peer", clock: 7 }, spliceAt(base, 1, 0, [text(pid("peer", 0), "P")])),
-      order: { seq: 7, agent: "peer", counter: 0 },
+      txn: tx({ origin: "insert", peer: "peer", clock: 7 }, spliceAt(base, 1, 0, [text(pid("peer", 0), "P")])),
+      order: { seq: 7, peer: "peer", counter: 0 },
       consumed: 0,
     }]);
     expect(() => s.commit(7, bang)).toThrow("store: seq 7 does not exceed the doc's clock 7");
@@ -55,11 +55,11 @@ describe("store stamps seq as the clock", () => {
   });
 
   test("a late peer arrival that rewinds the replay does not lower the clock", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const base = seed();
     const peer = (seq: number, counter: number): ExternalEntry => ({
-      txn: tx({ origin: "insert", agent: "peer", clock: seq }, spliceAt(base, 1, 0, [text(pid("peer", counter), "P")])),
-      order: { seq, agent: "peer", counter },
+      txn: tx({ origin: "insert", peer: "peer", clock: seq }, spliceAt(base, 1, 0, [text(pid("peer", counter), "P")])),
+      order: { seq, peer: "peer", counter },
       consumed: counter,
     });
     s.applyExternal([peer(2, 0)]);
@@ -69,7 +69,7 @@ describe("store stamps seq as the clock", () => {
   });
 
   test("a seq of 0 on a clockless document is accepted and stays clockless", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const r = s.commit(0, bang);
     expect("clock" in r.txn.meta).toBe(false);
     const u = s.undo(0) as { txn: Transaction };
@@ -79,11 +79,11 @@ describe("store stamps seq as the clock", () => {
   });
 
   test("a peer transaction with no clock is replayed at clock zero even with a seq", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const base = seed();
     const entry: ExternalEntry = {
-      txn: tx({ origin: "insert", agent: "peer" }, spliceAt(base, 1, 0, [text(pid("peer", 0), "P")])),
-      order: { seq: 9, agent: "peer", counter: 0 },
+      txn: tx({ origin: "insert", peer: "peer" }, spliceAt(base, 1, 0, [text(pid("peer", 0), "P")])),
+      order: { seq: 9, peer: "peer", counter: 0 },
       consumed: 0,
     };
     s.applyExternal([entry]);
@@ -93,14 +93,14 @@ describe("store stamps seq as the clock", () => {
   });
 
   test("a canonicalizer that rebuilds meta cannot drop the clock", () => {
-    const rebuild = (t: Transaction): Transaction => ({ ops: t.ops, meta: { origin: t.meta.origin, agent: t.meta.agent } });
-    const s = createStore(seed(), { agent: "julian", canonicalizeTxn: rebuild });
+    const rebuild = (t: Transaction): Transaction => ({ ops: t.ops, meta: { origin: t.meta.origin, peer: t.meta.peer } });
+    const s = createStore(seed(), { peer: "julian", canonicalizeTxn: rebuild });
     expect(s.commit(2, bang).txn.meta.clock).toBe(2);
     expect(s.logTxnAt(0)!.meta.clock).toBe(2);
     const base = seed();
     s.applyExternal([{
-      txn: tx({ origin: "insert", agent: "peer", clock: 7 }, spliceAt(base, 1, 0, [text(pid("peer", 0), "P")])),
-      order: { seq: 7, agent: "peer", counter: 0 },
+      txn: tx({ origin: "insert", peer: "peer", clock: 7 }, spliceAt(base, 1, 0, [text(pid("peer", 0), "P")])),
+      order: { seq: 7, peer: "peer", counter: 0 },
       consumed: 0,
     }]);
     expect(s.logTxnAt(1)!.meta.clock).toBe(7);
@@ -112,24 +112,24 @@ describe("store stamps seq as the clock", () => {
     // "h" at seq 1; "aa" (lower name) revives it at seq 2. By name alone "zz" would win and the "h"
     // would stay dead; by clock "aa" wins and it is live -- on both replicas, whatever arrived first.
     const P = pid("seed", 1);
-    const zz = createStore(seed(), { agent: "zz" });
+    const zz = createStore(seed(), { peer: "zz" });
     const del = zz.commit(1, (d, alloc) => ({
-      txn: tx({ origin: "delete", agent: "zz" }, spliceAt(d, 1, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
+      txn: tx({ origin: "delete", peer: "zz" }, spliceAt(d, 1, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
       extra: null,
     }));
-    const aa = createStore(seed(), { agent: "aa" });
-    aa.applyExternal([{ txn: del.txn, order: { seq: 1, agent: "zz", counter: del.from }, consumed: del.from + del.used - 1 }]);
+    const aa = createStore(seed(), { peer: "aa" });
+    aa.applyExternal([{ txn: del.txn, order: { seq: 1, peer: "zz", counter: del.from }, consumed: del.from + del.used - 1 }]);
     const rev = aa.commit(2, (_d, alloc) => ({
-      txn: { meta: { origin: "revive", agent: "aa" }, ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: alloc.alloc(1)[0]! }] },
+      txn: { meta: { origin: "revive", peer: "aa" }, ops: [{ op: "splice", deleteIds: [], reviveIds: [P], livenessId: alloc.alloc(1)[0]! }] },
       extra: null,
     }));
     expect(rev.txn.meta.clock).toBe(2);
 
-    const delEntry: ExternalEntry = { txn: del.txn, order: { seq: 1, agent: "zz", counter: del.from }, consumed: del.from + del.used - 1 };
-    const revEntry: ExternalEntry = { txn: rev.txn, order: { seq: 2, agent: "aa", counter: rev.from }, consumed: rev.from + rev.used - 1 };
+    const delEntry: ExternalEntry = { txn: del.txn, order: { seq: 1, peer: "zz", counter: del.from }, consumed: del.from + del.used - 1 };
+    const revEntry: ExternalEntry = { txn: rev.txn, order: { seq: 2, peer: "aa", counter: rev.from }, consumed: rev.from + rev.used - 1 };
 
-    const forward = createStore(seed(), { agent: "obs" }); forward.applyExternal([delEntry]); forward.applyExternal([revEntry]);
-    const reverse = createStore(seed(), { agent: "obs" }); reverse.applyExternal([revEntry]); reverse.applyExternal([delEntry]);
+    const forward = createStore(seed(), { peer: "obs" }); forward.applyExternal([delEntry]); forward.applyExternal([revEntry]);
+    const reverse = createStore(seed(), { peer: "obs" }); reverse.applyExternal([revEntry]); reverse.applyExternal([delEntry]);
     expect(serialize(forward.getDoc())).toBe(serialize(reverse.getDoc()));
     expect(serialize(aa.getDoc())).toBe(serialize(forward.getDoc()));
     expect(isDeleted(forward.getDoc(), P)).toBe(false);
@@ -139,7 +139,7 @@ describe("store stamps seq as the clock", () => {
 
 describe("store refuses a seq that is not a clock", () => {
   test.each([-1, 1.5, NaN, Infinity, 2 ** 53])("commit, undo and redo refuse seq %s before touching anything", (bad) => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     s.commit(1, bang);
     const before = serialize(s.getDoc());
     let built = 0;

@@ -66,7 +66,7 @@ const textNode = (): Text => {
 // it. Proven to discriminate by reverting mount.ts's conditional restore and watching this row
 // go red (task-8-report.md, Fix round 1 section).
 test("a clean refresh() writes no selection -- the restore is conditional", async () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 2, t, 6);
   await new Promise((r) => setTimeout(r, 0)); // let the setup's own async settle before spying
@@ -100,7 +100,7 @@ test("a clean refresh() writes no selection -- the restore is conditional", asyn
 // offsets through the same seam production reads, and reports `backward` explicitly.
 test("Pin 2: a BACKWARD selection survives a DISTURBING refresh() (a presence-decoration repaint)", async () => {
   let remote: readonly Decoration[] = [];
-  handle = mount(root, baseDoc(), { agent: "a", decorations: () => remote });
+  handle = mount(root, baseDoc(), { peer: "a", decorations: () => remote });
   const t = textNode();
   // marker at model offset 0, "abcdefgh" at 1..8 -- so DOM offset k in the single text node is
   // model offset k+1. Anchor at the RIGHT end: model [3,7) held backward.
@@ -128,7 +128,7 @@ test("Pin 2: a BACKWARD selection survives a DISTURBING refresh() (a presence-de
 // shape: `client.doc` UNCHANGED (same reference, nothing new arrived), which is what
 // `handle.getDoc()` reused as the argument reproduces here.
 test("a clean setDoc() -- an UNCHANGED doc, the presence-repaint shape -- writes no selection", async () => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 2, t, 6);
   await new Promise((r) => setTimeout(r, 0));
@@ -144,11 +144,11 @@ test("a clean setDoc() -- an UNCHANGED doc, the presence-repaint shape -- writes
 // `setDoc` (the clean test above never reaches it).
 test("a BACKWARD selection survives a setDoc() that genuinely changes the doc elsewhere", () => {
   const d0 = twoBlockDoc();
-  handle = mount(root, d0, { agent: "a" });
+  handle = mount(root, d0, { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 6, t, 2);
   const end = positionCount(d0);
-  const next = apply(d0, tx({ origin: "remote", agent: "r" }, spliceAt(d0, end, 0, [text(pid("r", 0), "X")])));
+  const next = apply(d0, tx({ origin: "remote", peer: "r" }, spliceAt(d0, end, 0, [text(pid("r", 0), "X")])));
   handle.setDoc(next);
   const s = window.getSelection()!;
   // On lo/hi this is indistinguishable from a pass. Only anchor-vs-focus can see the defect.

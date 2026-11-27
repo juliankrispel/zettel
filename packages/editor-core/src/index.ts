@@ -6,7 +6,7 @@
 //                       `applyExternal`). Extracted here from @zettel/view-dom by a file move
 //                       (the scheduled headless-core slice), so `mount.ts` calls IN.
 //   - `store.ts`     -- the headless REPLAY Store the collaboration client drives: base + a
-//                       causal-ordered txn log + local-agent History, deriving its doc by
+//                       causal-ordered txn log + local-peer History, deriving its doc by
 //                       canonical-order replay (bit-identical convergence, coincident anchors
 //                       included -- the property client-core's gates rest on). Same
 //                       dispatch/onCommit/applyExternal shape as the mount seam.

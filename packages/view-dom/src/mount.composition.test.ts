@@ -41,20 +41,20 @@ const putCaret = (node: Node, at: number): void => {
   s.addRange(r);
 };
 
-// Task 5 fixture: a fresh single-paragraph mount, own host/agent -- distinct from the
-// module-level `root`/`handle` (agent "v") so the authorship test below can tell "this
-// mount's agent" apart from a composition-specific stand-in. No such helper existed
+// Task 5 fixture: a fresh single-paragraph mount, own host/peer -- distinct from the
+// module-level `root`/`handle` (peer "v") so the authorship test below can tell "this
+// mount's peer" apart from a composition-specific stand-in. No such helper existed
 // before Task 5; named to match the scenario the brief itself describes.
 const mountOneParaWith = (str: string): { host: HTMLElement; handle: MountHandle } => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const d = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), str));
-  return { host, handle: mount(host, d, { agent: "a" }) };
+  return { host, handle: mount(host, d, { peer: "a" }) };
 };
 
 // Sanity: composing() is false by default.
 test("mount exposes composition state, initially not composing", () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   // MountHandle.compositionState is test-only surface added in Task 2.
   expect(handle.compositionState?.composing()).toBe(false);
 });
@@ -63,12 +63,12 @@ test("mount exposes composition state, initially not composing", () => {
 // compositionend is BUFFERED (does not immediately mutate the doc), then
 // applied on compositionend.
 test("applyExternal mid-composition buffers, then applies at compositionend", () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const before = materialize(handle.getDoc());
   root.dispatchEvent(new Event("compositionstart"));
-  // Build a remote insert at the end of block-2 ("two" -> "twoX"), agent "r".
+  // Build a remote insert at the end of block-2 ("two" -> "twoX"), peer "r".
   const remote = tx(
-    { origin: "remote", agent: "r" },
+    { origin: "remote", peer: "r" },
     spliceAt(handle.getDoc(), 8, 0, [text(pid("r", 0), "X")]),
   );
   handle.applyExternal(remote);
@@ -88,9 +88,9 @@ test("applyExternal mid-composition buffers, then applies at compositionend", ()
 // A applyExternal call OUTSIDE any composition window applies immediately
 // (regression: the gate must not swallow non-composed remote txns).
 test("applyExternal outside composition applies immediately", () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const remote = tx(
-    { origin: "remote", agent: "r" },
+    { origin: "remote", peer: "r" },
     spliceAt(handle.getDoc(), 8, 0, [text(pid("r", 0), "X")]),
   );
   handle.applyExternal(remote);
@@ -105,7 +105,7 @@ test("G-A1: composed text lands in the model as one transaction, one undo unit",
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));
   const root2 = document.createElement("div");
   document.body.appendChild(root2);
-  const h = mount(root2, d, { agent: "v" });
+  const h = mount(root2, d, { peer: "v" });
   try {
     const para = root2.querySelector("p")!;
     // caret between the two chars
@@ -147,7 +147,7 @@ test("G-A2: an ordinary keystroke after compositionend lands in the RIGHT block"
   );
   const root2 = document.createElement("div");
   document.body.appendChild(root2);
-  const h = mount(root2, d, { agent: "v" });
+  const h = mount(root2, d, { peer: "v" });
   try {
     // Compose in block-1 ("one"), then type in block-1 again, then verify
     // the "!" landed in block-1, not block-2 -- the exact drift the pre-fix
@@ -181,7 +181,7 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
   );
   const root2 = document.createElement("div");
   document.body.appendChild(root2);
-  const h = mount(root2, d, { agent: "v" });
+  const h = mount(root2, d, { peer: "v" });
   try {
     // Compose in block-1
     const p0 = root2.querySelectorAll("p")[0]!;
@@ -192,7 +192,7 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
 
     // Remote arrives mid-composition: append "X" to block-2 ("two" -> "twoX")
     const remote = tx(
-      { origin: "remote", agent: "r" },
+      { origin: "remote", peer: "r" },
       spliceAt(h.getDoc(), 8, 0, [text(pid("r", 0), "X")]),
     );
     h.applyExternal(remote);
@@ -222,7 +222,7 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
 // never incremented, or if escapes were still incremented for a mutation made
 // while gate.composing() is true, this test fails.
 test("composition-window mutations are counted separately from escapes", () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
 
   p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -270,7 +270,7 @@ test("composition-window mutations are counted separately from escapes", () => {
 // pre-fix-round-4 code before implementing the fix (see task-5-report.md's "Fix round 4" --
 // same byte-identical stomp signature fix round 3's own measurement recorded).
 test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoint, is declined -- nothing committed, crossBlockDeclines() counts it, the other block's DOM is left for the next reconcile rather than stomped by this commit", async () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
   const p1 = root.querySelectorAll("p")[1]!;
   const before = materialize(handle.getDoc());
@@ -312,7 +312,7 @@ test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoi
 // with a size of 1 instead of 2 and therefore invisible to anyone checking only for the
 // multi-block symptom.
 test("a composition that dirtied exactly ONE block, but NOT the caret's resolved block, is also declined -- not silently no-op'd with every counter reading 0", () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
   const p1 = root.querySelectorAll("p")[1]!;
   const before = materialize(handle.getDoc());
@@ -340,7 +340,7 @@ test("a composition that dirtied exactly ONE block, but NOT the caret's resolved
 // accumulated -- throwing away exactly the evidence fix round 4's Critical fix exists to
 // preserve, reached through a narrower door than the original microtask-checkpoint bug.
 test("a DUPLICATE compositionstart mid-composition does not wipe the cross-block accumulator", async () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
   const p1 = root.querySelectorAll("p")[1]!;
   const before = materialize(handle.getDoc());
@@ -377,7 +377,7 @@ test("a DUPLICATE compositionstart mid-composition does not wipe the cross-block
 // alternative outcome being tested against -- only "stale false decline" vs. "correct no-op"
 // are in play.
 test("a stray compositionend does not re-decline on an earlier session's stale leftover accumulator state", () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
   const p1 = root.querySelectorAll("p")[1]!;
   const before = materialize(handle.getDoc());
@@ -419,7 +419,7 @@ test("a stray compositionend does not re-decline on an earlier session's stale l
 // that remembered block2 from the earlier microtask can supply the second block and trigger
 // the decline; nothing else in this function can.
 test("the RUNNING ACCUMULATOR specifically (not the companion guard, not the final drain alone) is what catches a composition that dirties the OTHER block first, then the caret's own block last, across a microtask checkpoint", async () => {
-  handle = mount(root, twoParas(), { agent: "v" });
+  handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
   const p1 = root.querySelectorAll("p")[1]!;
   const before = materialize(handle.getDoc());
@@ -625,14 +625,14 @@ test("the composed edit is ONE transaction, ONE undo unit, authored by this moun
 
 // Pin 2 of the spec requires all THREE properties asserted, not just undo depth.
 // Authorship is the one that silently rots: a composed edit stamped with the wrong
-// agent still reads correctly and still undoes in one step.
+// peer still reads correctly and still undoes in one step.
 //
 // `lastTransactionOf`/`countTransactionsSince` (as sketched in the task brief) do not
 // exist anywhere in this codebase. `MountHandle.onCommit` (mount.oncommit.test.ts) is
 // the existing route into committed-transaction history -- reused here rather than
 // adding a second one.
-test("the composed edit is stamped with this mount's agent, not a composition-specific one", () => {
-  const { host, handle: h } = mountOneParaWith("Say helo"); // fixture mounts with agent "a"
+test("the composed edit is stamped with this mount's peer, not a composition-specific one", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo"); // fixture mounts with peer "a"
   try {
     const p = host.querySelectorAll("p")[0]!;
     const committed: Transaction[] = [];
@@ -646,7 +646,7 @@ test("the composed edit is stamped with this mount's agent, not a composition-sp
     // ONE transaction for the whole net effect, however many hunks it took.
     expect(committed).toHaveLength(1);
     const last = committed[0]!;
-    expect(last.meta.agent).toBe("a");
+    expect(last.meta.peer).toBe("a");
     expect(last.meta.origin).toBe("user");
   } finally {
     h.destroy();
@@ -687,7 +687,7 @@ test("composition after an inline island in the same block: a REPLACING composit
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const h = mount(host, d, { agent: "a" });
+  const h = mount(host, d, { peer: "a" });
   try {
     const p0 = host.querySelector("p")!;
     // DOM: text "ab", island placeholder "￼", text "c" -- three sibling inline nodes.
@@ -741,7 +741,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const h = mount(host, d, { agent: "a" });
+  const h = mount(host, d, { peer: "a" });
   try {
     // The OUTER paragraph is the first <p> in document order (the table's own cell <p> is
     // nested inside it, encountered later in a pre-order query) -- confirmed by structure,

@@ -306,7 +306,7 @@ test("Enter mid-fence does not exit it just because the fence's LAST line is emp
     text(pid("a", 1), "ab\n"),
     marker(pid("a", 500), "paragraph"),
     text(pid("a", 501), "after"),
-  ), { agent: "v" });
+  ), { peer: "v" });
 
   // Offset 2: between "a" and "b", nowhere near the empty last line.
   const pre = root.querySelector("pre");

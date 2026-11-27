@@ -19,7 +19,7 @@ const flatTypes = (t: ProjTree): string[] => {
   t.children.forEach(walk);
   return out;
 };
-const sameId = (a: PositionId, b: PositionId): boolean => a.agent === b.agent && a.counter === b.counter;
+const sameId = (a: PositionId, b: PositionId): boolean => a.peer === b.peer && a.counter === b.counter;
 const findBlock = (t: ProjTree, id: PositionId): BlockNode => {
   const walk = (c: ChildNode): BlockNode | undefined => {
     if (c.kind === "block" && sameId(c.id, id)) return c;
@@ -27,7 +27,7 @@ const findBlock = (t: ProjTree, id: PositionId): BlockNode => {
     return undefined;
   };
   for (const c of t.children) { const hit = walk(c); if (hit) return hit; }
-  throw new Error(`no block ${id.agent}:${id.counter} in the reading`);
+  throw new Error(`no block ${id.peer}:${id.counter} in the reading`);
 };
 
 const A = pid("a", 0), B = pid("b", 0), C = pid("c", 0), D = pid("d", 0);
@@ -108,7 +108,7 @@ test("the leading block the reading invents for text before any marker is never 
 
 test("one projector, across edits: the leading block keeps the schema's text block type", () => {
   const prose = createSchema({ name: "prose-only", version: 1, textBlock: "prose", use: [defineBlock("prose")] });
-  const meta = { origin: "t", agent: "t" } as const;
+  const meta = { origin: "t", peer: "t" } as const;
   const d0: Doc = {
     store: sumTree([text(pid("a", 0), "lead"), marker(B, "prose"), text(pid("b", 1), "s".repeat(300))]),
     markOps: [], unplaced: new Map(),
@@ -158,7 +158,7 @@ test("a block can be read alone, and keeps the flag", () => {
 
 test("one projector, across an edit: a parent that becomes unknown takes its children in, and gives them back", () => {
   // list > [paragraph P, paragraph Q]: a list holds only list-items, so both read at root.
-  const meta = { origin: "t", agent: "t" } as const;
+  const meta = { origin: "t", peer: "t" } as const;
   const P = pid("p", 0), Q = pid("q", 0);
   const d0: Doc = {
     store: sumTree([
@@ -185,7 +185,7 @@ test("one projector, across an edit: a parent that becomes unknown takes its chi
 test("one projector, across an edit: an unknown child of a known container that becomes a type the container cannot hold moves to root", () => {
   // blockquote > [widget W, paragraph Q]. The widget is unknown, so it stays in the blockquote;
   // turned into code, which a blockquote cannot hold, it reads at root.
-  const meta = { origin: "t", agent: "t" } as const;
+  const meta = { origin: "t", peer: "t" } as const;
   const W = pid("w", 0), Q = pid("q", 0);
   const d0: Doc = {
     store: sumTree([
@@ -209,7 +209,7 @@ test("one projector, across an edit: an unknown child of a known container that 
 test("one projector, across an edit: a block that becomes unknown, and one that becomes known", () => {
   // blockquote > [paragraph P, paragraph Q]. A chunked store with long text puts P and Q in
   // different chunks, so retyping P leaves Q's chunk clean and its node can be reused.
-  const meta = { origin: "t", agent: "t" } as const;
+  const meta = { origin: "t", peer: "t" } as const;
   const P = pid("p", 0), Q = pid("q", 0);
   const d0: Doc = {
     store: sumTree([

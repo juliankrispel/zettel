@@ -62,7 +62,7 @@ const selectAt = (el: Element, loChar: number, hiChar: number = loChar): void =>
 test("caret preserved: a remote cursor frame repainting decorations leaves the local caret where it was", () => {
   // marker at offset 0, "abcdefgh" at offsets 1..8.
   let remote: readonly Decoration[] = [];
-  handle = mount(root, oneBlockDoc("abcdefgh"), { agent: "user", decorations: () => remote });
+  handle = mount(root, oneBlockDoc("abcdefgh"), { peer: "user", decorations: () => remote });
   const p = root.querySelector("p")!;
   selectAt(p, 4); // model offset 5 ("abcd|efgh")
 
@@ -78,7 +78,7 @@ test("caret preserved: a remote cursor frame repainting decorations leaves the l
 
 test("caret preserved: a remote selection frame clearing again leaves the local caret where it was", () => {
   let remote: readonly Decoration[] = [{ from: 2, to: 4, className: "remote-selection" }];
-  handle = mount(root, oneBlockDoc("abcdefgh"), { agent: "user", decorations: () => remote });
+  handle = mount(root, oneBlockDoc("abcdefgh"), { peer: "user", decorations: () => remote });
   const p = root.querySelector("p")!;
   selectAt(p, 4);
 
@@ -93,7 +93,7 @@ test("caret preserved: a remote selection frame clearing again leaves the local 
 
 test("range selection preserved: a presence repaint under a live non-collapsed selection keeps both edges", () => {
   let remote: readonly Decoration[] = [];
-  handle = mount(root, oneBlockDoc("abcdefgh"), { agent: "user", decorations: () => remote });
+  handle = mount(root, oneBlockDoc("abcdefgh"), { peer: "user", decorations: () => remote });
   const p = root.querySelector("p")!;
   selectAt(p, 3, 6); // model offsets 4..7 ("abc[def]gh")
 
@@ -108,7 +108,7 @@ test("range selection preserved: a presence repaint under a live non-collapsed s
 
 test("a presence repaint with no local selection does not manufacture one", () => {
   let remote: readonly Decoration[] = [];
-  handle = mount(root, oneBlockDoc("abcdefgh"), { agent: "user", decorations: () => remote });
+  handle = mount(root, oneBlockDoc("abcdefgh"), { peer: "user", decorations: () => remote });
   window.getSelection()!.removeAllRanges();
 
   remote = [{ from: 2, to: 4, className: "remote-selection" }];

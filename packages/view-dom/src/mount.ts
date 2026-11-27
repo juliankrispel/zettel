@@ -226,13 +226,13 @@ export interface MountHandle {
   // `Ctrl+Z` undoes the local user's own edits, never a peer's. But bypassing History must
   // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here is fed to
   // the session allocator's `observe` (packages/model/src/ids.ts), bumping its own
-  // same-agent high-water strictly past it. Without this, a LATER local `undo`'s freshly
-  // minted counter-op could come back UNDER a same-agent remote op's counter it needs to
+  // same-peer high-water strictly past it. Without this, a LATER local `undo`'s freshly
+  // minted counter-op could come back UNDER a same-peer remote op's counter it needs to
   // neutralize, silently losing the tiebreak when the clocks are equal (`stampCompare`: clock,
-  // then agent name, then counter) -- "bypass" would silently mean "forget". `observe` is a
-  // no-op for a DIFFERENT agent's id (this allocator only ever mints under its own agent; a
-  // cross-agent race is decided by the clock and then the agent name, never by counter, so a
-  // different agent's counter never needs advancing here).
+  // then peer name, then counter) -- "bypass" would silently mean "forget". `observe` is a
+  // no-op for a DIFFERENT peer's id (this allocator only ever mints under its own peer; a
+  // cross-peer race is decided by the clock and then the peer name, never by counter, so a
+  // different peer's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   // Show an ALREADY-INTEGRATED document. The Store is the only materializer; this
   // surface's job is to display its transitions, not to fold transactions of its own. Adds no
@@ -439,7 +439,7 @@ export const mount = (
   rootEl: HTMLElement,
   initialDoc: Doc,
   opts?: {
-    agent?: string;
+    peer?: string;
     promptFor?: (current: string | undefined) => string | null;
     // Paint-decoration provider (editor's per-block tokenize memo, Task 4):
     // called with the CURRENT `doc` on every `p.project(doc, ...)` call below
@@ -448,12 +448,12 @@ export const mount = (
     // byte-identical to pre-Task-4 behavior (project.ts's own guarantee).
     decorations?: (doc: Doc) => readonly Decoration[];
     // Session Allocator injection (pass-through to createTxnLoop's own `alloc` opt -- see
-    // txn-loop.ts). Omitted -> the loop builds its own `createAllocator(agent, 1)`, byte-
+    // txn-loop.ts). Omitted -> the loop builds its own `createAllocator(peer, 1)`, byte-
     // identical to prior behavior. Supplied -> the loop uses THIS allocator, so a consumer
-    // mounting over a seed doc authored by the SAME agent (and/or several sibling mounts)
+    // mounting over a seed doc authored by the SAME peer (and/or several sibling mounts)
     // can share one high-water-seeded counter space and avoid colliding with ids already in
     // the seed. The loop never observes the seed, so this is the ONLY way to make the
-    // allocator start above the seed's own same-agent counters.
+    // allocator start above the seed's own same-peer counters.
     alloc?: Allocator;
     // Skip-sink pass-through (Task 5b; to createTxnLoop's own `onSkip` opt -- see
     // txn-loop.ts). Omitted -> silent, byte-identical to prior behavior. Supplied -> reports
@@ -501,7 +501,7 @@ export const mount = (
   // txn-loop.purity.test.ts. `doc`/`history` are no longer mutable locals here; every read
   // goes through `loop.getDoc()`/`loop.getHistory()` so there is exactly one authoritative
   // copy, owned by the loop.
-  const loopOpts: { agent: string; alloc?: Allocator; onSkip?: SkipSink } = { agent: opts?.agent ?? "user" };
+  const loopOpts: { peer: string; alloc?: Allocator; onSkip?: SkipSink } = { peer: opts?.peer ?? "user" };
   if (opts?.alloc !== undefined) loopOpts.alloc = opts.alloc;
   if (opts?.onSkip !== undefined) loopOpts.onSkip = opts.onSkip;
   const loop: TxnLoop = createTxnLoop(initialDoc, { ...loopOpts, schema });
@@ -1058,7 +1058,7 @@ export const mount = (
     };
 
     const renderedIsland = (id: PositionId): HTMLElement | null => {
-      const key = `${id.agent}:${id.counter}`;
+      const key = `${id.peer}:${id.counter}`;
       return [...hostEl.querySelectorAll<HTMLElement>("[data-z-island]")]
         .find((candidate) => candidate.getAttribute("data-z-island") === key) ?? null;
     };
@@ -1193,7 +1193,7 @@ export const mount = (
     // as ONE transaction at the loop's clock, so every probe step must resolve registers at that
     // same clock or a later root's lookups see a different document than the commit produces.
     const advanceProbe = (probe: Doc, ops: readonly Op[]): Doc => {
-      const txn = tx({ origin: "probe", agent: alloc.agent, clock: loop.nextClock() }, ...ops);
+      const txn = tx({ origin: "probe", peer: alloc.peer, clock: loop.nextClock() }, ...ops);
       const next = apply(probe, txn);
       pendingHints.push(recordHint(probe, txn, next));
       return next;
@@ -1236,15 +1236,15 @@ export const mount = (
     // in the doc).
     /**
      * The live block a rendered element's `data-z` names, or null when the model no longer holds
-     * it. `zid` is `${agent}:${counter}` (render.ts) and a counter is a number, so the last colon is
-     * the only separator there can be, even when an agent name itself contains ':'.
+     * it. `zid` is `${peer}:${counter}` (render.ts) and a counter is a number, so the last colon is
+     * the only separator there can be, even when a peer name itself contains ':'.
      */
     const markerOfZid = (key: string): BlockInfo | null => {
       const at = key.lastIndexOf(":");
       if (at <= 0) return null;
       const counter = Number(key.slice(at + 1));
       if (!Number.isSafeInteger(counter) || counter < 0) return null;
-      return infoForMarker({ agent: key.slice(0, at), counter });
+      return infoForMarker({ peer: key.slice(0, at), counter });
     };
 
     const blockInfo = (caretOffset: number): BlockInfo | null => {
@@ -1783,7 +1783,7 @@ export const mount = (
       if (ops.length === 0) return false;
       const beforeDoc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user" as const, agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user" as const, peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "edit");
       syncDom();
@@ -1846,7 +1846,7 @@ export const mount = (
     ): void => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, spliceAt(doc, block.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       ctx.commit(txn, "edit");
       syncDom();
@@ -1933,7 +1933,7 @@ export const mount = (
       // the one valid operation in that state; its pre-selection is the empty range [0,0).
       const before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : resolveRange() ?? caretFallback(doc);
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "dispatch");
       syncDom();
@@ -2307,7 +2307,7 @@ export const mount = (
       const bi = blockInfo(r.lo);
       if (bi === null) return;
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       let ops: Op[];
       let caretShift = 0;
       if (bi.type === "list-item") {
@@ -2407,7 +2407,7 @@ export const mount = (
       }
       if (allOps.length === 0) return; // already this type -- no-op, no empty tx
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...allOps);
       ctx.commit(txn, "edit");
       syncDom();
@@ -2541,7 +2541,7 @@ export const mount = (
       const doc = ctx.getDoc();
       const items: { id: PositionId; off: number }[] = [];
       const seen = new Set<string>();
-      const key = (id: PositionId): string => `${id.agent}:${id.counter}`;
+      const key = (id: PositionId): string => `${id.peer}:${id.counter}`;
       const addIfListItem = (markerId: PositionId | null): void => {
         if (markerId === null || seen.has(key(markerId))) return;
         const info = infoForMarker(markerId, doc);
@@ -2582,7 +2582,7 @@ export const mount = (
       const doc = ctx.getDoc();
       const items: { id: PositionId; off: number }[] = [];
       const seen = new Set<string>();
-      const key = (id: PositionId): string => `${id.agent}:${id.counter}`;
+      const key = (id: PositionId): string => `${id.peer}:${id.counter}`;
       const add = (markerId: PositionId | null): void => {
         if (markerId === null || seen.has(key(markerId))) return;
         const info = infoForMarker(markerId, doc);
@@ -2641,7 +2641,7 @@ export const mount = (
         roots = blocks.map((block) => childUnder(block, parent));
       }
       const parentType = parent === "root" ? "root" : infoForMarker(parent, doc)?.type;
-      const unique = [...new Map((roots as BlockInfo[]).map((root) => [`${root.markerId.agent}:${root.markerId.counter}`, root])).values()];
+      const unique = [...new Map((roots as BlockInfo[]).map((root) => [`${root.markerId.peer}:${root.markerId.counter}`, root])).values()];
       if (parentType === undefined || !schema.canContain(parentType, "details") || unique.some((info) => !schema.canContain("details", info.type))) {
         bailed++;
         return;
@@ -2715,7 +2715,7 @@ export const mount = (
       }
       if (allOps.length === 0) return;
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...allOps);
       ctx.commit(txn, "edit");
       syncDom();
@@ -2776,7 +2776,7 @@ export const mount = (
       }
       if (moved === 0) { bailed++; return; }
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...allOps);
       ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
@@ -2836,7 +2836,7 @@ export const mount = (
       }
       if (moved === 0) { bailed++; return; }
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...allOps);
       ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
@@ -2870,7 +2870,7 @@ export const mount = (
     const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
@@ -2891,7 +2891,7 @@ export const mount = (
     const mergeWithChildren = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }, kids: PositionId[], host: PositionId): void => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
       ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       const txn = tx(meta, ...ops);
@@ -2913,7 +2913,7 @@ export const mount = (
     const mergeForward = (x: { markerId: PositionId }, y: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const kids = childBlocksOf(y.markerId);
       const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
       ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
@@ -3703,7 +3703,7 @@ export const mount = (
       // run at the wrong offset. A pending-active insert that fails this check
       // falls into the else-if below, which ends the pending intent instead.
       if (pendingMarks !== null && intent.kind === "replace" && hi === lo && plan.caretAfter > lo && lo === pendingExpectedCaret) {
-        const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+        const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
         const postInsert = ctx.getDoc();
         const ops = [];
         for (const mark of TOGGLE_MARKS) {
@@ -4315,7 +4315,7 @@ export const mount = (
   // this is `<islandZid>|<slotId>` = `<islandZid>|<rowZid>|<colZid>` -- byte-identical to
   // the table facet's own host-attribute value, so `debugCell(key)` keeps its existing key
   // contract without mount ever naming that attribute.
-  const pathKey = (prefix: Path): string => prefix.map((s) => `${s.islandId.agent}:${s.islandId.counter}|${s.slotId}`).join("/");
+  const pathKey = (prefix: Path): string => prefix.map((s) => `${s.islandId.peer}:${s.islandId.counter}|${s.slotId}`).join("/");
 
   // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
   // session projector against the current decorations, commit/applyHistory via
@@ -4459,7 +4459,7 @@ export const mount = (
     for (const run of islandReadingOf(loop.getDoc()).topLevelIslands()) {
       const facet = getIslandView(run.islandType);
       if (facet?.binding === undefined) continue;
-      const islandEl = rootEl.querySelector<HTMLElement>(`[data-z-island="${run.id.agent}:${run.id.counter}"]`);
+      const islandEl = rootEl.querySelector<HTMLElement>(`[data-z-island="${run.id.peer}:${run.id.counter}"]`);
       if (islandEl === null) continue;
       for (const { host, slotPath } of facet.binding.enumerateHosts(islandEl, run.id)) {
         out.push({ key: pathKey(slotPath), host, prefix: slotPath });

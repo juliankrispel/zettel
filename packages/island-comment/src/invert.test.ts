@@ -23,7 +23,7 @@ const resolvedOf = (d: Doc): boolean | undefined => (findThread(d).props as Comm
 
 test("a transaction with a single setResolved is no longer a barrier", () => {
   const d = doc(commentThreadIsland(THREAD, doc()));
-  const t = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 1), true));
+  const t = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 1), true));
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
 });
@@ -36,7 +36,7 @@ test("setResolved -> invert -> apply restores resolved to before's (absent -> de
   const before = doc(commentThreadIsland(THREAD, doc()));
   expect(resolvedOf(before)).toBeUndefined();
 
-  const t = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 1), true));
+  const t = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 1), true));
   const after = apply(before, t);
   expect(resolvedOf(after)).toBe(true);
 
@@ -48,11 +48,11 @@ test("setResolved -> invert -> apply restores resolved to before's (absent -> de
 
 test("setResolved(false) -> setResolved(true) -> invert -> apply restores resolved to false (the prior value)", () => {
   const base = doc(commentThreadIsland(THREAD, doc()));
-  const firstResolve = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 1), false));
+  const firstResolve = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 1), false));
   const before = apply(base, firstResolve);
   expect(resolvedOf(before)).toBe(false);
 
-  const t = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 2), true));
+  const t = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 2), true));
   const after = apply(before, t);
   expect(resolvedOf(after)).toBe(true);
 
@@ -67,11 +67,11 @@ test("setResolved(false) -> setResolved(true) -> invert -> apply restores resolv
 // op's value. Mirrors island-table's redundant-remove regression test.
 test("a redundant setResolved (same value) inverts to a no-visible-change restore", () => {
   const base = doc(commentThreadIsland(THREAD, doc()));
-  const firstResolve = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 1), true));
+  const firstResolve = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 1), true));
   const before = apply(base, firstResolve);
   expect(resolvedOf(before)).toBe(true);
 
-  const redundant = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 2), true));
+  const redundant = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 2), true));
   const after = apply(before, redundant);
   expect(resolvedOf(after)).toBe(true);
 
@@ -102,7 +102,7 @@ test("undo -> redo round-trips a setResolved exactly via History", () => {
   const alloc = createAllocator("a", 1_000_000);
   const before = d;
 
-  const t = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 1), true));
+  const t = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 1), true));
   d = apply(d, t);
   h = commit(h, t, before);
   expect(resolvedOf(d)).toBe(true);
@@ -121,7 +121,7 @@ test("setProposal -> invert -> apply restores the prior status (open), with a fr
   const before = doc(commentThreadIsland(THREAD, doc(), { proposal: open }));
   expect(proposalStatusOf(before)).toBe("open");
 
-  const t = tx({ origin: "test", agent: "a" }, setProposal(THREAD, pid("a", 1), "accepted"));
+  const t = tx({ origin: "test", peer: "a" }, setProposal(THREAD, pid("a", 1), "accepted"));
   const after = apply(before, t);
   expect(proposalStatusOf(after)).toBe("accepted");
 
@@ -138,7 +138,7 @@ test("setProposal -> invert -> apply restores the prior status (open), with a fr
 test("G1: scope survives every change kind and every inverse", () => {
   const SCOPED = pid("s", 0);
   const scopeOf = (d: Doc): unknown => {
-    const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.id.agent === "s");
+    const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.id.peer === "s");
     return (isl!.props as CommentProps).scope;
   };
   const base = doc(commentThreadIsland(SCOPED, doc(), { scope: "record" }));
@@ -148,7 +148,7 @@ test("G1: scope survives every change kind and every inverse", () => {
     setProposal(SCOPED, pid("a", 3), "accepted"), // identity on a non-proposal; scope must still ride through
   ];
   for (const change of changes) {
-    const t = tx({ origin: "test", agent: "a" }, change);
+    const t = tx({ origin: "test", peer: "a" }, change);
     const after = apply(base, t);
     expect(scopeOf(after), `after ${JSON.stringify(change)}`).toBe("record");
     const inv = invert(t, base, createAllocator("a", 100));

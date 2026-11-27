@@ -101,7 +101,7 @@ const fireBeforeInputAt = (node: Node, charOffset: number, inputType: string, da
 };
 
 test("§1.1 clean-intent: insertText appends at the caret, no composition involved", () => {
-  handle = mount(root, gOneBlockDoc("Say "), { agent: "v" });
+  handle = mount(root, gOneBlockDoc("Say "), { peer: "v" });
   const textNode = root.querySelector("p")!.firstChild!;
   fireBeforeInputAt(textNode, 4, "insertText", "hi"); // caret at the end of "Say "
   expect(materialize(handle.getDoc())).toBe(" Say hi");
@@ -109,7 +109,7 @@ test("§1.1 clean-intent: insertText appends at the caret, no composition involv
 });
 
 test("§1.2 clean-intent: Backspace (deleteContentBackward) at the end removes one character", () => {
-  handle = mount(root, gOneBlockDoc("Say hi"), { agent: "v" });
+  handle = mount(root, gOneBlockDoc("Say hi"), { peer: "v" });
   const textNode = root.querySelector("p")!.firstChild!;
   fireBeforeInputAt(textNode, 6, "deleteContentBackward"); // caret after "Say hi"
   expect(materialize(handle.getDoc())).toBe(" Say h");
@@ -117,7 +117,7 @@ test("§1.2 clean-intent: Backspace (deleteContentBackward) at the end removes o
 });
 
 test("§1.3 clean-intent: forward-delete (deleteContentForward) at position 0 removes the first character", () => {
-  handle = mount(root, gOneBlockDoc("Say h"), { agent: "v" });
+  handle = mount(root, gOneBlockDoc("Say h"), { peer: "v" });
   const textNode = root.querySelector("p")!.firstChild!;
   fireBeforeInputAt(textNode, 0, "deleteContentForward");
   expect(materialize(handle.getDoc())).toBe(" ay h");
@@ -125,7 +125,7 @@ test("§1.3 clean-intent: forward-delete (deleteContentForward) at position 0 re
 });
 
 test("§1.4/§1.5 clean-intent: Enter (insertParagraph) splits the block into two", () => {
-  handle = mount(root, gOneBlockDoc("ay h"), { agent: "v" });
+  handle = mount(root, gOneBlockDoc("ay h"), { peer: "v" });
   const textNode = root.querySelector("p")!.firstChild!;
   fireBeforeInputAt(textNode, 2, "insertParagraph"); // caret between "ay" and " h"
   // Two markers now (the original leading one plus the new split point): "ay" + marker-space
@@ -145,7 +145,7 @@ test("§1.6 clean-intent: Backspace at the start of the SECOND block merges it b
   // keydown Backspace handler explicitly falls through for a non-list block: "non-list
   // without the void boundary -> unchanged", so this exercises onInput's plain
   // deleteContentBackward, same as §1.2).
-  handle = mount(root, gTwoBlockDoc("ay", " h"), { agent: "v" });
+  handle = mount(root, gTwoBlockDoc("ay", " h"), { peer: "v" });
   const secondTextNode = root.querySelectorAll("p")[1]!.firstChild!;
   fireBeforeInputAt(secondTextNode, 0, "deleteContentBackward");
   expect(root.querySelectorAll("p")).toHaveLength(1);
@@ -163,7 +163,7 @@ const mountOneParaWith = (str: string): { host: HTMLElement; handle: MountHandle
   const host = document.createElement("div");
   document.body.appendChild(host);
   const d = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), str));
-  return { host, handle: mount(host, d, { agent: "a" }) };
+  return { host, handle: mount(host, d, { peer: "a" }) };
 };
 
 const mountTwoParaWith = (a: string, b: string): { host: HTMLElement; handle: MountHandle } => {
@@ -173,7 +173,7 @@ const mountTwoParaWith = (a: string, b: string): { host: HTMLElement; handle: Mo
     marker(pid("t", 0), "paragraph"), text(pid("t", 1), a),
     marker(pid("t", 10), "paragraph"), text(pid("t", 11), b),
   );
-  return { host, handle: mount(host, d, { agent: "a" }) };
+  return { host, handle: mount(host, d, { peer: "a" }) };
 };
 
 // §2a: the Android Gboard composition ACID TEST, ported as a NET-EFFECT case. The archive
@@ -253,7 +253,7 @@ const applyIntent = (d: Doc, intent: NaiveIntent): Doc =>
   apply(
     d,
     tx(
-      { origin: "user", agent: "naive" },
+      { origin: "user", peer: "naive" },
       spliceAt(d, intent.lo, intent.hi - intent.lo, [text(pid("naive", 0), intent.text)]),
     ),
   );

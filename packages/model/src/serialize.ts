@@ -39,10 +39,10 @@ interface DocBody {
  *
  * That matters because two things compare these bytes — a host's reading
  * token, whose refusal tells a person to "read again", and a host's receipt digest, the replica
- * identity agents are told to quote. A check whose remedy is "read
+ * identity peers are told to quote. A check whose remedy is "read
  * again" must never be able to fail on a correct read.
  *
- * Merged only when: both are text, the same agent, the second starts exactly where the first ends,
+ * Merged only when: both are text, the same peer, the second starts exactly where the first ends,
  * and EVERYTHING else about the run is equal. "Everything else" is compared by canonicalizing the
  * run with `startId` and `text` removed, rather than by listing fields — so a field added to
  * `TextRun` later is included automatically instead of being silently ignored here.
@@ -55,7 +55,7 @@ const restOf = (r: Run): string => {
 };
 const mergeable = (a: Run, b: Run): boolean =>
   a.kind === "text" && b.kind === "text"
-  && a.startId.agent === b.startId.agent
+  && a.startId.peer === b.startId.peer
   && a.startId.counter + a.text.length === b.startId.counter
   && restOf(a) === restOf(b);
 

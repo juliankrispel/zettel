@@ -29,13 +29,13 @@ const seed = (type: string): Doc => doc(marker(pid("seed", 0), type), text(pid("
 
 describe("createTxnLoop takes a schema", () => {
   test("a doc left with no block is repaired with the schema's text block", () => {
-    const loop = createTxnLoop(doc(marker(pid("seed", 0), "line")), { agent: "user", schema: lineSchema });
-    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(loop.getDoc(), 0, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
+    const loop = createTxnLoop(doc(marker(pid("seed", 0), "line")), { peer: "user", schema: lineSchema });
+    loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 0, 1, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
     expect(liveMarkerTypes(loop.getDoc())).toEqual(["line"]);
   });
 
   test("a seed that arrives with no block is repaired with the schema's text block", () => {
-    const loop = createTxnLoop(doc(), { agent: "user", schema: lineSchema });
+    const loop = createTxnLoop(doc(), { peer: "user", schema: lineSchema });
     expect(liveMarkerTypes(loop.getDoc())).toEqual(["line"]);
   });
 
@@ -48,26 +48,26 @@ describe("createTxnLoop takes a schema", () => {
   });
 
   test("redo rebuilds a mark with the loop's edge rule: typing at its end does not grow it", () => {
-    const loop = createTxnLoop(seed("paragraph"), { agent: "user", schema: pinSchema });
+    const loop = createTxnLoop(seed("paragraph"), { peer: "user", schema: pinSchema });
     const pin = addMark(loop.getDoc(), 1, 6, "pin", loop.alloc.alloc(1)[0]!, true, undefined, pinSchema);
-    loop.commit(tx({ origin: "user", agent: "user" }, pin), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, pin), "edit");
     expect(loop.undoRedo("undo")).toBe(true);
     expect(attributesAt(loop.getDoc(), 1).pin).toBeUndefined();
     expect(loop.undoRedo("redo")).toBe(true);
     expect(attributesAt(loop.getDoc(), 5).pin).toBe(true);
-    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(loop.getDoc(), 6, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 6, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
     expect(attributesAt(loop.getDoc(), 6).pin).toBeUndefined();
   });
 
   test("undo rebuilds a removed mark with the loop's edge rule: typing at its end does not grow it", () => {
-    const loop = createTxnLoop(seed("paragraph"), { agent: "user", schema: pinSchema });
+    const loop = createTxnLoop(seed("paragraph"), { peer: "user", schema: pinSchema });
     const pin = addMark(loop.getDoc(), 1, 6, "pin", loop.alloc.alloc(1)[0]!, true, undefined, pinSchema);
-    loop.commit(tx({ origin: "user", agent: "user" }, pin), "edit");
-    loop.commit(tx({ origin: "user", agent: "user" }, removeMark(loop.getDoc(), 1, 6, "pin", loop.alloc.alloc(1)[0]!, undefined, pinSchema)), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, pin), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, removeMark(loop.getDoc(), 1, 6, "pin", loop.alloc.alloc(1)[0]!, undefined, pinSchema)), "edit");
     expect(attributesAt(loop.getDoc(), 1).pin).toBeUndefined();
     expect(loop.undoRedo("undo")).toBe(true);
     expect(attributesAt(loop.getDoc(), 5).pin).toBe(true);
-    loop.commit(tx({ origin: "user", agent: "user" }, spliceAt(loop.getDoc(), 6, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
+    loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 6, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
     expect(attributesAt(loop.getDoc(), 6).pin).toBeUndefined();
   });
 });
@@ -77,29 +77,29 @@ describe("createStore takes a schema", () => {
 
   test("the store exposes its schema", () => {
     const s: Schema = pinSchema;
-    expect(createStore(seed("paragraph"), { agent: "user", schema: s }).schema).toBe(s);
-    expect(createStore(seed("paragraph"), { agent: "user" }).schema).toBe(defaultSchema);
+    expect(createStore(seed("paragraph"), { peer: "user", schema: s }).schema).toBe(s);
+    expect(createStore(seed("paragraph"), { peer: "user" }).schema).toBe(defaultSchema);
   });
 
   test("redo rebuilds a mark with the store's edge rule: typing at its end does not grow it", () => {
-    const s = createStore(seed("paragraph"), { agent: "user", schema: pinSchema });
-    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "user", agent: "user" }, addMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, true, undefined, pinSchema)), extra: null }));
+    const s = createStore(seed("paragraph"), { peer: "user", schema: pinSchema });
+    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, addMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, true, undefined, pinSchema)), extra: null }));
     mustCommit(s.undo(2));
     expect(attributesAt(s.getDoc(), 1).pin).toBeUndefined();
     mustCommit(s.redo(3));
     expect(attributesAt(s.getDoc(), 5).pin).toBe(true);
-    s.commit(4, (d, alloc) => ({ txn: tx({ origin: "user", agent: "user" }, spliceAt(d, 6, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
+    s.commit(4, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, spliceAt(d, 6, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
     expect(attributesAt(s.getDoc(), 6).pin).toBeUndefined();
   });
 
   test("undo rebuilds a removed mark with the store's edge rule: typing at its end does not grow it", () => {
-    const s = createStore(seed("paragraph"), { agent: "user", schema: pinSchema });
-    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "user", agent: "user" }, addMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, true, undefined, pinSchema)), extra: null }));
-    s.commit(2, (d, alloc) => ({ txn: tx({ origin: "user", agent: "user" }, removeMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, undefined, pinSchema)), extra: null }));
+    const s = createStore(seed("paragraph"), { peer: "user", schema: pinSchema });
+    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, addMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, true, undefined, pinSchema)), extra: null }));
+    s.commit(2, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, removeMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, undefined, pinSchema)), extra: null }));
     expect(attributesAt(s.getDoc(), 1).pin).toBeUndefined();
     mustCommit(s.undo(3));
     expect(attributesAt(s.getDoc(), 5).pin).toBe(true);
-    s.commit(4, (d, alloc) => ({ txn: tx({ origin: "user", agent: "user" }, spliceAt(d, 6, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
+    s.commit(4, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, spliceAt(d, 6, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
     expect(attributesAt(s.getDoc(), 6).pin).toBeUndefined();
   });
 });

@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { doc, text, pid, positionIdAt } from "@zettel/model";
 import {
   arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMarkerBase, arbMarkerPair,
-  arbMultiAgentBase, arbCrossPair, arbCoincidentInsertTriple, arbTableStressPair,
+  arbMultiPeerBase, arbCrossPair, arbCoincidentInsertTriple, arbTableStressPair,
 } from "./arbitraries.js";
 import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
@@ -63,13 +63,13 @@ test("marker/correction properties hold over concurrent block-property edits", (
   );
 });
 
-// Slice 5 Task 5: broadened cross-agent fuzz at scale. Tombstones (Task 3) make the "BA"
-// cross-agent re-anchor divergence converge — this verifies that holds over a much larger
-// sample of multi-agent, deletion-heavy interleavings, not just the one regression case.
-test("cross-agent convergence holds over multi-agent deletion-heavy pairs", () => {
+// Slice 5 Task 5: broadened cross-peer fuzz at scale. Tombstones (Task 3) make the "BA"
+// cross-peer re-anchor divergence converge — this verifies that holds over a much larger
+// sample of multi-peer, deletion-heavy interleavings, not just the one regression case.
+test("cross-peer convergence holds over multi-peer deletion-heavy pairs", () => {
   fc.assert(
     fc.property(
-      arbMultiAgentBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
+      arbMultiPeerBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
       ({ base, pair: [t1, t2] }) => {
         convergence(base, t1, t2);
         anchorStability(base, t1, t2);
@@ -81,7 +81,7 @@ test("cross-agent convergence holds over multi-agent deletion-heavy pairs", () =
 });
 
 // Convergence alone only asserts application orders AGREE; it says nothing about whether they
-// agree on something SENSIBLE. This forces three agents to insert distinct multi-char blocks at
+// agree on something SENSIBLE. This forces three peers to insert distinct multi-char blocks at
 // the exact same anchor and asserts each block lands as a contiguous, unshredded substring
 // (Fugue's "maximal non-interleaving") across multiple interleaving orders.
 test("coincident multi-char inserts stay contiguous (non-interleaving), three-way", () => {
@@ -98,10 +98,10 @@ test("coincident multi-char inserts stay contiguous (non-interleaving), three-wa
 // shared position (random livenessIds) + a revive (random third id) must converge on
 // materialize AND id-uniqueness across BOTH rebase orders, regardless of id ordering. The
 // interesting cases are where the revive id sits BETWEEN the two delete ids (the exact
-// divergence the fix closes), which random agent/counter ids hit densely.
+// divergence the fix closes), which random peer/counter ids hit densely.
 test("concurrent delete/revive of a shared position converges through rebase (register LWW-max)", () => {
-  const arbId = fc.record({ agent: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
-    .map(({ agent, counter }) => pid(agent, counter));
+  const arbId = fc.record({ peer: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
+    .map(({ peer, counter }) => pid(peer, counter));
   fc.assert(
     fc.property(arbId, arbId, arbId, (delId1, delId2, reviveId) => {
       const base = doc(text(pid("base", 0), "a"));
@@ -114,7 +114,7 @@ test("concurrent delete/revive of a shared position converges through rebase (re
 // islands.ts's insertOrdered/removeId still filter row/col id-lists with no tombstone (a known
 // divergence risk). This forces the two highest-risk shapes — concurrent
 // same-anchor addRow/addColumn, and concurrent remove-row/insert-after-that-row — and checks
-// the id-list still converges cross-agent at scale.
+// the id-list still converges cross-peer at scale.
 test("table row/column id-list converges under concurrent same-anchor structural edits", () => {
   fc.assert(
     fc.property(

@@ -28,18 +28,18 @@ test("Probe 1 — the thirty lines: type, bold, undo, bold, serialize, reload, c
   expect(attributesAt(e2.doc, 2)["bold"]).toBe(true); // paragraph marker at 0, "hello" at 1..5 -> 2 is inside; adjust if offset semantics differ
 });
 
-test("createEditor defaults: empty paragraph, and two instances get DIFFERENT agents", () => {
+test("createEditor defaults: empty paragraph, and two instances get DIFFERENT peers", () => {
   const a = createEditor(); a.mount(el);
   expect(el.querySelector("p")).not.toBeNull();
   expect(el.textContent).toBe("");
   const b = createEditor();
-  // agents differ -> no id collision on merge; expose via a stable accessor or the seed doc's first run
-  expect(a.agent).not.toBe(b.agent);
+  // peers differ -> no id collision on merge; expose via a stable accessor or the seed doc's first run
+  expect(a.peer).not.toBe(b.peer);
 });
 
-test("opts.agent overrides deterministically", () => {
-  const e = createEditor({ agent: "fixed-agent" });
-  expect(e.agent).toBe("fixed-agent");
+test("opts.peer overrides deterministically", () => {
+  const e = createEditor({ peer: "fixed-peer" });
+  expect(e.peer).toBe("fixed-peer");
 });
 
 test("editing before mount throws a clear error", () => {
@@ -86,7 +86,7 @@ test("Editor.applyExternal integrates a peer's transaction, re-renders, but adds
   let commitFired = false;
   e.onCommit(() => { commitFired = true; });
   const remoteTxn: Transaction = tx(
-    { origin: "remote", agent: "peer" },
+    { origin: "remote", peer: "peer" },
     spliceAt(e.doc, positionCount(e.doc), 0, [text(pid("peer", 0), " world")]),
   );
   e.applyExternal(remoteTxn);

@@ -2,7 +2,7 @@ import { test } from "vitest";
 import fc from "fast-check";
 import {
   arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMarkerBase, arbMarkerPair,
-  arbMultiAgentBase, arbCrossPair, arbCoincidentInsertTriple, arbTableStressPair,
+  arbMultiPeerBase, arbCrossPair, arbCoincidentInsertTriple, arbTableStressPair,
 } from "./arbitraries.js";
 import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
@@ -72,10 +72,10 @@ t("exhaustive: marker/correction projection totality + determinism at 100k", () 
   );
 }, TIMEOUT_MS);
 
-t("exhaustive: cross-agent convergence over multi-agent deletion-heavy pairs at 100k", () => {
+t("exhaustive: cross-peer convergence over multi-peer deletion-heavy pairs at 100k", () => {
   fc.assert(
     fc.property(
-      arbMultiAgentBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
+      arbMultiPeerBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
       ({ base, pair: [t1, t2] }) => {
         convergence(base, t1, t2);
         anchorStability(base, t1, t2);
@@ -95,7 +95,7 @@ t("exhaustive: coincident multi-char inserts stay non-interleaving, three-way, a
   );
 }, TIMEOUT_MS);
 
-// CRITICAL: the real test of whether the table id-list diverges cross-agent — filter-based
+// CRITICAL: the real test of whether the table id-list diverges cross-peer — filter-based
 // insertOrdered/removeId at 50x the sample size of the default suite's 2k run.
 t("exhaustive: table row/column id-list convergence under structural stress at 100k", () => {
   fc.assert(

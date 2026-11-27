@@ -52,7 +52,7 @@ test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a co
 
   // ONE transaction batch, both register families touched together.
   const t = tx(
-    { origin: "test", agent: "a" },
+    { origin: "test", peer: "a" },
     removeRow(TABLE, ROW, pid("a", 1)),
     setResolved(THREAD, pid("a", 2), true),
   );
@@ -80,7 +80,7 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
   const before = d;
 
   const t = tx(
-    { origin: "test", agent: "a" },
+    { origin: "test", peer: "a" },
     removeRow(TABLE, ROW, pid("a", 1)),
     setResolved(THREAD, pid("a", 2), true),
   );
@@ -107,12 +107,12 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
 // now exercised TOGETHER in one batch.
 test("composite group-undo (pin 8): each half restores to its OWN prior (non-default) value, not a naive flip", () => {
   const seedBase: Doc = doc(tableIsland(TABLE, [ROW], []), commentThreadIsland(THREAD, doc()));
-  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first), so every
+  // Seed peer "0" sorts BELOW "a" (pidCompare is peer-first), so every
   // subsequent "a"-authored register write below is GUARANTEED to dominate the seed's,
   // regardless of counter — this test is about base-diff restoring the correct PRIOR
-  // value, not about the separate (already-characterized) cross-agent agent-sort race.
+  // value, not about the separate (already-characterized) cross-peer peer-sort race.
   const seed = tx(
-    { origin: "seed", agent: "0" },
+    { origin: "seed", peer: "0" },
     removeRow(TABLE, ROW, pid("0", 1)), // row starts dead
     setResolved(THREAD, pid("0", 2), true), // thread starts resolved
   );
@@ -125,7 +125,7 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   // A composite batch that REVIVES the row and UNRESOLVES the thread — the opposite direction.
   const before = d;
   const t = tx(
-    { origin: "test", agent: "a" },
+    { origin: "test", peer: "a" },
     reviveRow(TABLE, ROW, pid("a", 10)),
     setResolved(THREAD, pid("a", 11), false),
   );
@@ -183,7 +183,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   // Unit 1: a plain text edit (no island involved) — insert "X" at the start.
   {
     const before = d;
-    const t = tx({ origin: "test", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 1), "X")]));
+    const t = tx({ origin: "test", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 1), "X")]));
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
@@ -192,7 +192,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   // Unit 2: an island op ALONE — removeRow (table half of the composite pair, on its own).
   {
     const before = d;
-    const t = tx({ origin: "test", agent: "a" }, removeRow(TABLE, ROW, pid("a", 2)));
+    const t = tx({ origin: "test", peer: "a" }, removeRow(TABLE, ROW, pid("a", 2)));
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
@@ -201,7 +201,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   // Unit 3: a mark op ALONE — bold over the "X" inserted in unit 1.
   {
     const before = d;
-    const t = tx({ origin: "test", agent: "a" }, addMark(d, 0, 1, "bold", pid("a", 3), true));
+    const t = tx({ origin: "test", peer: "a" }, addMark(d, 0, 1, "bold", pid("a", 3), true));
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
@@ -210,7 +210,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   // Unit 4: an island op ALONE — setResolved (comment half, on its own).
   {
     const before = d;
-    const t = tx({ origin: "test", agent: "a" }, setResolved(THREAD, pid("a", 4), true));
+    const t = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 4), true));
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
@@ -221,7 +221,7 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   {
     const before = d;
     const t = tx(
-      { origin: "test", agent: "a" },
+      { origin: "test", peer: "a" },
       spliceAt(d, positionCount(d), 0, [text(pid("a", 5), "Y")]),
       setResolved(THREAD, pid("a", 6), false),
     );

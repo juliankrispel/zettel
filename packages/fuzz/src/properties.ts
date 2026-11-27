@@ -25,9 +25,9 @@ const applyInOrder = (base: Doc, order: Transaction[]): Doc => {
 };
 
 // Fugue's "maximal non-interleaving": convergence alone only asserts every application order
-// AGREES; it does not assert they agree on something SENSIBLE. Two-or-more agents concurrently
+// AGREES; it does not assert they agree on something SENSIBLE. Two-or-more peers concurrently
 // inserting distinct multi-char blocks at the SAME anchor could converge to shredded garbage
-// ("HWeolrllod") while still satisfying convergence. This asserts each agent's block survives
+// ("HWeolrllod") while still satisfying convergence. This asserts each peer's block survives
 // as a contiguous substring, in multiple interleaving orders, and that those orders converge.
 export const nonInterleaving = (base: Doc, t1: Transaction, t2: Transaction, t3: Transaction): void => {
   const applyAll = (order: Transaction[]): string => materialize(applyInOrder(base, order));
@@ -124,8 +124,8 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
   const grid = (d: Doc) => {
     const isl = [...d.store.runs()].find((r) => r.kind === "island" && r.islandType === "table");
     if (!isl || isl.kind !== "island") return "no-table";
-    const { rowIds, colIds } = isl.props as unknown as { rowIds: { agent: string; counter: number }[]; colIds: { agent: string; counter: number }[] };
-    return `${rowIds.map((p) => `${p.agent}:${p.counter}`).join(",")}|${colIds.map((p) => `${p.agent}:${p.counter}`).join(",")}|${tableCells(isl).length}`;
+    const { rowIds, colIds } = isl.props as unknown as { rowIds: { peer: string; counter: number }[]; colIds: { peer: string; counter: number }[] };
+    return `${rowIds.map((p) => `${p.peer}:${p.counter}`).join(",")}|${colIds.map((p) => `${p.peer}:${p.counter}`).join(",")}|${tableCells(isl).length}`;
   };
   const left = apply(apply(base, t1), rebase(t2, t1));
   const right = apply(apply(base, t2), rebase(t1, t2));
@@ -178,7 +178,7 @@ export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transactio
 // can ripple further, but only by walking declared `parent` edges — so the declared
 // chain below, followed with a cycle guard, is exactly the set of ids an edit would
 // have to touch to legitimately move B's corrected parent).
-const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
+const idKey = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 // The raw (uncorrected) declared parent of a live marker: a "parent" mark-op
 // override if one applies at its offset, else the marker run's own `.parent`
@@ -187,7 +187,7 @@ const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
 // there, mirroring how `segment`/`resolveParentDetailed` treat it as unreachable).
 const rawParentOf = (doc: Doc, id: PositionId): PositionId | undefined => {
   for (const r of doc.store.runs()) {
-    if (r.kind !== "marker" || r.deleted || r.id.agent !== id.agent || r.id.counter !== id.counter) continue;
+    if (r.kind !== "marker" || r.deleted || r.id.peer !== id.peer || r.id.counter !== id.counter) continue;
     const off = offsetOf(doc, id);
     const parentAttr = off === null ? undefined : attributesAt(doc, off)["parent"];
     return parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
@@ -273,11 +273,11 @@ const collectIds = (doc: Doc, seen: Map<string, number>): void => {
   for (const r of doc.store.runs()) {
     if (r.kind === "text") {
       for (let i = 0; i < r.text.length; i++) {
-        const k = `${r.startId.agent}:${r.startId.counter + i}`;
+        const k = `${r.startId.peer}:${r.startId.counter + i}`;
         seen.set(k, (seen.get(k) ?? 0) + 1);
       }
     } else {
-      const k = `${r.id.agent}:${r.id.counter}`;
+      const k = `${r.id.peer}:${r.id.counter}`;
       seen.set(k, (seen.get(k) ?? 0) + 1);
       if (r.kind === "island") for (const slot of Object.values(r.slots)) collectIds(slot, seen);
     }
@@ -318,8 +318,8 @@ export const reviveRegisterConvergence = (
 ): void => {
   // An absent clock leaves the meta key out entirely (exactOptionalPropertyTypes), so the default
   // builds exactly the clockless transactions this property always built.
-  const meta = (agent: string, clock: number | undefined) =>
-    clock === undefined ? { origin: agent, agent } : { origin: agent, agent, clock };
+  const meta = (peer: string, clock: number | undefined) =>
+    clock === undefined ? { origin: peer, peer } : { origin: peer, peer, clock };
   const t1 = tx(meta("a", clocks[0]), spliceAt(base, 0, 1, undefined, undefined, undefined, delId1));
   const t2 = tx(meta("b", clocks[1]), spliceAt(base, 0, 1, undefined, undefined, undefined, delId2));
   const t3 = tx(meta("c", clocks[2]), revive(base, [p], reviveId));
@@ -337,13 +337,13 @@ export const reviveRegisterConvergence = (
 // liveness (delete / revive), the link and bold marks (add / remove), table row and column
 // liveness, and a comment thread's resolved flag. `causal` is a set of register writes
 // over targets that already exist in `base` (so every delivery order is causally valid), carrying
-// strictly increasing clocks in causal order, and ending with the lowest-named agent's write to
+// strictly increasing clocks in causal order, and ending with the lowest-named peer's write to
 // every target at `max clock + 1`. `delivery` is the same transactions in an arbitrary order.
 //
 // Asserts (a) the delivered replica serializes byte-identically to the causal one, and (b) every
-// probe reads its expected value on the delivered replica — the lowest-named agent's final write,
+// probe reads its expected value on the delivered replica — the lowest-named peer's final write,
 // and, where a register exposes it, that write's own stamp as the winner. Under a name-first
-// comparison the lowest-named agent loses to any other agent that touched the target, so (b) is
+// comparison the lowest-named peer loses to any other peer that touched the target, so (b) is
 // exactly what a clock-blind register breaks.
 export interface RegisterProbe {
   readonly name: string;
@@ -369,7 +369,7 @@ export const clockReachability = (
   for (const p of probes) {
     const got = stableStringify(p.read(delivered));
     const want = stableStringify(p.expected);
-    if (got !== want) throw new Error(`clock-reachability: ${p.name} reads ${got}, the lowest-named agent's final write is ${want}`);
+    if (got !== want) throw new Error(`clock-reachability: ${p.name} reads ${got}, the lowest-named peer's final write is ${want}`);
   }
 };
 

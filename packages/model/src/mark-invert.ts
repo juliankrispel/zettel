@@ -13,12 +13,12 @@ import { defaultSchema } from "./default-schema.js";
 const sameMarkValue = (a: unknown, b: unknown): boolean => a === b || (a === undefined && b === undefined);
 const pathKey = (p: Path | undefined): string => (p ? JSON.stringify(p) : "");
 
-// Fallback allocator when no shared allocator is threaded in (direct invert/test calls). Same-agent,
+// Fallback allocator when no shared allocator is threaded in (direct invert/test calls). Same-peer,
 // fixed high seed (2M) — mirrors the splice fallback's high seed, and is enough to dominate as long
-// as this agent hasn't already burned 2M counters (true for tests / small direct calls). This is the
+// as this peer hasn't already burned 2M counters (true for tests / small direct calls). This is the
 // allocator-less path only: real undo/redo (history.ts) thread a dominating shared session allocator
 // through invert() instead of relying on this fallback.
-export const fallbackAlloc = (agent: string): Allocator => createAllocator(agent, 2_000_000);
+export const fallbackAlloc = (peer: string): Allocator => createAllocator(peer, 2_000_000);
 
 // Merge/sort [start,end) ranges into disjoint ascending segments.
 const mergeRanges = (ranges: readonly [number, number][]): [number, number][] => {
@@ -89,8 +89,8 @@ export const diffMarks = (
     if (!g) { g = { path, marks: [], deleteIds: [] }; groups.set(key, g); }
     if (op.op === "mark") g.marks.push(op as MarkChange);
     else if (op.op === "splice" && (op as { deleteIds?: unknown }).deleteIds) {
-      const ids = (op as unknown as { deleteIds: { agent: string; counter: number }[] }).deleteIds;
-      g.deleteIds.push(ids.map((i) => `${i.agent}:${i.counter}`));
+      const ids = (op as unknown as { deleteIds: { peer: string; counter: number }[] }).deleteIds;
+      g.deleteIds.push(ids.map((i) => `${i.peer}:${i.counter}`));
     }
   }
   const out: Op[] = [];
@@ -116,7 +116,7 @@ const revivedSegments = (DSlot: Doc, _path: Path | undefined, deletedIds: readon
   for (const r of DSlot.store.runs()) {
     if (r.deleted || r.kind !== "text") { if (!r.deleted) o += runLength(r); continue; }
     for (let i = 0; i < r.text.length; i++, o++) {
-      const id = `${r.startId.agent}:${r.startId.counter + i}`;
+      const id = `${r.startId.peer}:${r.startId.counter + i}`;
       if (want.has(id)) segs.push([o, o + 1]);
     }
   }

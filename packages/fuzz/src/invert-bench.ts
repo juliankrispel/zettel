@@ -40,7 +40,7 @@ const mulberry32 = (seed: number): (() => number) => {
   };
 };
 
-const AGENT = "bench";
+const PEER = "bench";
 
 // ── timing: N inversions of the SAME (before, transaction) pair, report the median ──
 // invert() is pure (never mutates `before`), so re-running it N times against identical
@@ -75,8 +75,8 @@ const runSmallTxnLargeDoc = (docSize: number, spanLen: number, iters: number, wa
   const end = start + spanLen;
   const markId = pid("mk", 0);
   const boldOn: Op = addMark(before, start, end, "bold", markId, true);
-  const t: Transaction = tx({ origin: "bench", agent: AGENT }, boldOn);
-  const alloc = createAllocator(AGENT, 1_000_000);
+  const t: Transaction = tx({ origin: "bench", peer: PEER }, boldOn);
+  const alloc = createAllocator(PEER, 1_000_000);
 
   const ms = medianMs(() => {
     const inv = invert(t, before, alloc);
@@ -111,7 +111,7 @@ const buildHeavyMarkTxn = (
       ops.push(op);
     }
   }
-  return tx({ origin: "bench", agent: AGENT }, ...ops);
+  return tx({ origin: "bench", peer: PEER }, ...ops);
 };
 
 const runHeavyMarksTxn = (
@@ -120,7 +120,7 @@ const runHeavyMarksTxn = (
   const before: Doc = { store: sumTree([text(pid("base", 0), "x".repeat(docSize))]), markOps: [], unplaced: new Map() };
   const rnd = mulberry32(0xC0FFEE);
   const t = buildHeavyMarkTxn(before, opsPerType, spanLen, rnd);
-  const alloc = createAllocator(AGENT, 1_000_000);
+  const alloc = createAllocator(PEER, 1_000_000);
 
   const ms = medianMs(() => {
     const inv = invert(t, before, alloc);

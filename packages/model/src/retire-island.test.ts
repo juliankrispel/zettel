@@ -18,7 +18,7 @@ describe("island retirement rides markOps (spec §1.3)", () => {
     const a = retireIsland(islandId, pid("advisor/claude", 1)).markOp;
     const b = retireIsland(islandId, pid("julian", 1)).markOp;
     expect(retiredSet([a, b])).toEqual(retiredSet([b, a, a]));
-    expect(retirerOf([a, b], key)!.id.agent).toBe("julian"); // name prints; BOTH retirements effective
+    expect(retirerOf([a, b], key)!.id.peer).toBe("julian"); // name prints; BOTH retirements effective
     // a fold over a grow-only log has nothing to gate reachability with — the set is identical either way
   });
 });

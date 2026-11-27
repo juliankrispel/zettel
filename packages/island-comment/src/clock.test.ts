@@ -9,8 +9,8 @@ registerCommentIsland();
 const ID = pid("c", 0);
 const open: ProposalProps = { status: "open", removes: [{ id: pid("julian", 5), length: 3 }], inserts: [{ id: pid("cc/x", 10), length: 4 }] };
 const seed = (): Doc => doc(marker(pid("p", 0), "paragraph"), commentThreadIsland(ID, doc(), { proposal: open }));
-const write = (agent: string, clock: number, change: Record<string, unknown>): Transaction =>
-  tx({ agent, origin: "test", clock }, { op: "island", islandId: ID, change });
+const write = (peer: string, clock: number, change: Record<string, unknown>): Transaction =>
+  tx({ peer, origin: "test", clock }, { op: "island", islandId: ID, change });
 const propsOf = (d: Doc): CommentProps => requireIsland(d, ID).island.props as CommentProps;
 const bothOrders = (z: Transaction, a: Transaction): [Doc, Doc] => [apply(apply(seed(), z), a), apply(apply(seed(), a), z)];
 
@@ -21,7 +21,7 @@ describe("comment registers: clock, then name", () => {
       write("a", 2, { kind: "setResolved", id: pid("a", 5), value: false }));
     expect(propsOf(x).resolved).toBe(false);
     expect(propsOf(y).resolved).toBe(false);
-    expect(propsOf(x).resolvedBy).toEqual({ agent: "a", counter: 5, clock: 2 });
+    expect(propsOf(x).resolvedBy).toEqual({ peer: "a", counter: 5, clock: 2 });
     expect(serialize(x)).toEqual(serialize(y));
   });
   test("proposal decision", () => {
@@ -30,11 +30,11 @@ describe("comment registers: clock, then name", () => {
       write("a", 2, { kind: "setProposal", id: pid("a", 5), status: "accepted" }));
     expect(propsOf(x).proposal!.status).toBe("accepted");
     expect(propsOf(y).proposal!.status).toBe("accepted");
-    expect(propsOf(x).proposal!.decidedBy).toEqual({ agent: "a", counter: 5, clock: 2 });
+    expect(propsOf(x).proposal!.decidedBy).toEqual({ peer: "a", counter: 5, clock: 2 });
     expect(serialize(x)).toEqual(serialize(y));
   });
   test("reaction", () => {
-    // Same (target, agent, emoji) key requires one agent, so both writes come from `a`; the
+    // Same (target, peer, emoji) key requires one peer, so both writes come from `a`; the
     // second has the LOWER counter but the later clock, and must win.
     const target = pid("r", 1);
     const [x, y] = bothOrders(
@@ -43,7 +43,7 @@ describe("comment registers: clock, then name", () => {
     for (const d of [x, y]) {
       const e = Object.values(propsOf(d).reactions!)[0]!;
       expect(e.present).toBe(false);
-      expect(e.opId).toEqual({ agent: "a", counter: 5, clock: 2 });
+      expect(e.opId).toEqual({ peer: "a", counter: 5, clock: 2 });
     }
     expect(serialize(x)).toEqual(serialize(y));
   });
@@ -63,10 +63,10 @@ describe("comment registers: a clock on the change's id is not stored", () => {
       test(`${kind}: a clockless change whose id carries clock ${bad}`, () => {
         const before = seed();
         expect(highClock(before)).toBe(0);
-        const after = apply(before, tx({ agent: "p", origin: "peer" },
-          { op: "island", islandId: ID, change: change({ agent: "p", counter: 5, clock: bad }) }));
+        const after = apply(before, tx({ peer: "p", origin: "peer" },
+          { op: "island", islandId: ID, change: change({ peer: "p", counter: 5, clock: bad }) }));
         const stamp = stored(propsOf(after))!;
-        expect(stamp).toEqual({ agent: "p", counter: 5 });
+        expect(stamp).toEqual({ peer: "p", counter: 5 });
         expect("clock" in stamp).toBe(false);
         expect(() => serialize(after)).not.toThrow();
         expect(highClock(after)).toBe(highClock(deserialize(serialize(after))));

@@ -16,46 +16,46 @@ const readText = (d: Doc) => materialize(d);
 
 // A peer insert built against `base`, wrapped as an ExternalEntry with a caller-stamped OrderKey.
 // `consumed` is the batch's range end — the text run occupies `s.length` counters from key.counter.
-const ext = (base: Doc, agent: string, offset: number, s: string, key: OrderKey): ExternalEntry => ({
-  txn: tx({ origin: "insert", agent }, spliceAt(base, offset, 0, [text(pid(agent, key.counter), s)])),
+const ext = (base: Doc, peer: string, offset: number, s: string, key: OrderKey): ExternalEntry => ({
+  txn: tx({ origin: "insert", peer }, spliceAt(base, offset, 0, [text(pid(peer, key.counter), s)])),
   order: key,
   consumed: key.counter + s.length - 1,
 });
 
 describe("headless replay Store", () => {
   test("a local commit advances the doc and reports the id range it consumed", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const r = s.commit(1, (d, alloc) => ({
-      txn: tx({ origin: "insert", agent: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])),
+      txn: tx({ origin: "insert", peer: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])),
       extra: null,
     }));
     expect(readText(s.getDoc())).toBe(" Hello worl!d"); // seed materializes with a leading marker-space; offset 11 sits before "d"
     expect(r.used).toBe(1);
     expect(r.from).toBe(0); // "julian" has no ids in the seed -> starts at highestCounter(-1)+1 = 0
-    expect(r.txn.meta.agent).toBe("julian");
+    expect(r.txn.meta.peer).toBe("julian");
   });
 
   test("CONVERGENCE: coincident-anchor peers replay byte-identically regardless of arrival order", () => {
-    // Two agents insert at the SAME offset -- the Bucket-2 class where raw arrival-order `apply`
+    // Two peers insert at the SAME offset -- the Bucket-2 class where raw arrival-order `apply`
     // diverges ("AB" vs "BA"). The Store sorts by OrderKey before replay, so both orders converge.
     const base = seed();
-    const a = ext(base, "advisor", 6, "A", { seq: 1, agent: "advisor", counter: 0 });
-    const b = ext(base, "julian", 6, "B", { seq: 1, agent: "julian", counter: 0 });
+    const a = ext(base, "advisor", 6, "A", { seq: 1, peer: "advisor", counter: 0 });
+    const b = ext(base, "julian", 6, "B", { seq: 1, peer: "julian", counter: 0 });
 
-    const forward = createStore(seed(), { agent: "obs" }); forward.applyExternal([a, b]);
-    const reverse = createStore(seed(), { agent: "obs" }); reverse.applyExternal([b, a]);
+    const forward = createStore(seed(), { peer: "obs" }); forward.applyExternal([a, b]);
+    const reverse = createStore(seed(), { peer: "obs" }); reverse.applyExternal([b, a]);
     expect(serialize(forward.getDoc())).toBe(serialize(reverse.getDoc()));
 
     // And integrating one-at-a-time (multi-batch) converges with the all-at-once batch.
-    const split = createStore(seed(), { agent: "obs" });
+    const split = createStore(seed(), { peer: "obs" });
     split.applyExternal([b]); split.applyExternal([a]);
     expect(serialize(split.getDoc())).toBe(serialize(forward.getDoc()));
   });
 
   test("undo emits the reconciled inverse as a fresh txn and reverts the reading exactly", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const before = readText(s.getDoc());
-    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", agent: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
+    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", peer: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
     expect(readText(s.getDoc())).toContain("!");
     const u = s.undo(2);
     expect(u).not.toBeNull();
@@ -69,21 +69,21 @@ describe("headless replay Store", () => {
   });
 
   test("nothing to undo/redo returns null (never throws)", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     expect(s.undo(1)).toBeNull();
     expect(s.redo(1)).toBeNull();
   });
 
   test("onCommit fires for local edit/undo/redo only; subscribe fires for external too", () => {
-    const s = createStore(seed(), { agent: "julian" });
+    const s = createStore(seed(), { peer: "julian" });
     const commits: string[] = [];
     const changes: string[] = [];
     s.onCommit((_txn, meta) => commits.push(meta.origin));
     s.subscribe(() => changes.push("change"));
 
-    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", agent: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
+    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", peer: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
     s.undo(2);
-    s.applyExternal([ext(seed(), "advisor", 0, "X", { seq: 3, agent: "advisor", counter: 0 })]);
+    s.applyExternal([ext(seed(), "advisor", 0, "X", { seq: 3, peer: "advisor", counter: 0 })]);
 
     expect(commits).toEqual(["edit", "undo"]); // NOT the applyExternal (no echo)
     expect(changes.length).toBe(3); // commit + undo + applyExternal all repaint
@@ -94,19 +94,19 @@ describe("headless replay Store", () => {
     // identical bytes required. julian edits, advisor edits concurrently, julian integrates the
     // remote, then julian undoes -- and a replica that saw the same txn set in a different local/
     // remote split must land on the same bytes.
-    const julian = createStore(seed(), { agent: "julian" });
-    const advisor = createStore(seed(), { agent: "advisor" });
+    const julian = createStore(seed(), { peer: "julian" });
+    const advisor = createStore(seed(), { peer: "advisor" });
 
-    const jEdit = julian.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", agent: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
-    const aEdit = advisor.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", agent: "advisor" }, spliceAt(d, 0, 0, [text(alloc.alloc(1)[0]!, "X")])), extra: null }));
+    const jEdit = julian.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", peer: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
+    const aEdit = advisor.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", peer: "advisor" }, spliceAt(d, 0, 0, [text(alloc.alloc(1)[0]!, "X")])), extra: null }));
 
-    const jEntry: ExternalEntry = { txn: jEdit.txn, order: { seq: 1, agent: "julian", counter: jEdit.from }, consumed: jEdit.from + jEdit.used - 1 };
-    const aEntry: ExternalEntry = { txn: aEdit.txn, order: { seq: 1, agent: "advisor", counter: aEdit.from }, consumed: aEdit.from + aEdit.used - 1 };
+    const jEntry: ExternalEntry = { txn: jEdit.txn, order: { seq: 1, peer: "julian", counter: jEdit.from }, consumed: jEdit.from + jEdit.used - 1 };
+    const aEntry: ExternalEntry = { txn: aEdit.txn, order: { seq: 1, peer: "advisor", counter: aEdit.from }, consumed: aEdit.from + aEdit.used - 1 };
 
     julian.applyExternal([aEntry]); // remote lands between julian's edit and his undo
     const u = julian.undo(2)!;
     const uc = u as { txn: Transaction; from: number; used: number };
-    const uEntry: ExternalEntry = { txn: uc.txn, order: { seq: 2, agent: "julian", counter: uc.from }, consumed: uc.from + Math.max(uc.used, 1) - 1 };
+    const uEntry: ExternalEntry = { txn: uc.txn, order: { seq: 2, peer: "julian", counter: uc.from }, consumed: uc.from + Math.max(uc.used, 1) - 1 };
 
     advisor.applyExternal([jEntry, uEntry]); // advisor receives julian's edit + its undo
 

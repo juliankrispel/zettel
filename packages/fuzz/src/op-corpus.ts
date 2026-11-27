@@ -185,8 +185,8 @@ import {
 // The two-seat concurrency fixture, imported by name rather than reimplemented -- see `two-seat-duel` below.
 import { shuffleArrivals, twoSeatInterleaving } from "./concurrency-fixture.js";
 
-const meta = { origin: "corpus", agent: "corpus/seat" } as const;
-const id = (n: number) => ({ agent: "corpus/seat", counter: 800_000 + n });
+const meta = { origin: "corpus", peer: "corpus/seat" } as const;
+const id = (n: number) => ({ peer: "corpus/seat", counter: 800_000 + n });
 
 /**
  * One member's edit, authored ONCE: the transactions, and the documents they produce, in the same
@@ -313,7 +313,7 @@ const firstLiveMarkerOf = (d: Doc): PositionId => {
 };
 
 // gen1: claim A (`list-item`) on the first marker. gen2: claim B (`heading`), which OUTRANKS A by
-// pidCompare -- same agent, higher counter. gen3: a retirement NAMING B, after which the
+// pidCompare -- same peer, higher counter. gen3: a retirement NAMING B, after which the
 // effective block type must fall back to A. That fallback is impossible from a winner-only index
 // state, which is exactly what this member exists to falsify.
 const retirePromotesRunnerUpEdit = (d: Doc): Generations => {
@@ -468,7 +468,7 @@ const RAW_CORPUS: readonly RawMember[] = [
   },
   {
     // WAS `pending` UNTIL 2026-08-04. The declaration read: "The two-seat concurrency fixture is
-    // owned by another branch (`agent/editor-derives-from-store`). Declared here so the gap is
+    // owned by another branch (`peer/editor-derives-from-store`). Declared here so the gap is
     // visible; DO NOT build a second one. When that branch lands, replace `pending` with real
     // `steps` that call THEIR fixture by name." That branch landed; this is that replacement, and
     // no second fixture was built. `concurrency-fixture.ts` is theirs, imported by name.

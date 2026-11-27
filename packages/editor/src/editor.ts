@@ -12,7 +12,7 @@ export type TokenRange = { readonly from: number; readonly to: number; readonly 
 export type Tokenize = (text: string) => readonly TokenRange[];
 
 export interface Editor {
-  readonly agent: string;
+  readonly peer: string;
   readonly doc: Doc;
   mount(el: HTMLElement): Editor;
   type(text: string): void;
@@ -71,7 +71,7 @@ export interface Editor {
   // MountHandle.applyExternal -- integrates a peer's transaction(s) into the
   // local doc: applies the ops, re-renders once, preserves the local caret,
   // advances the id clock (so a later local undo still dominates an
-  // overlapping same-agent remote op), and adds NO History entry (no local
+  // overlapping same-peer remote op), and adds NO History entry (no local
   // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
@@ -148,11 +148,11 @@ export interface Editor {
   escapes(): number;
 }
 
-const genAgent = (): string =>
-  (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `agent-${Math.random().toString(36).slice(2)}`;
+const genPeer = (): string =>
+  (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
-const emptyDocFor = (agent: string, schema: Schema): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, schema.textBlock)]), markOps: [], unplaced: new Map() });
+const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [], unplaced: new Map() });
 
 // One block's identity (its marker's serialized PositionId -- stable across
 // edits, since an edit never changes a live marker's own id), effective
@@ -293,20 +293,20 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
   return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
 };
 
-// Create an editor. `opts.agent` defaults to a fresh opaque id (so two editors,
+// Create an editor. `opts.peer` defaults to a fresh opaque id (so two editors,
 // and a reloaded editor over a saved doc, never collide ids). WARNING: when
-// loading a saved doc via `opts.doc`, do NOT also pass an `opts.agent` equal to
-// that doc's own authoring agent -- the new session's allocator starts at
-// counter 1 under `agent` and would collide with the loaded doc's existing
-// counters. The default (omit `opts.agent` on reload -> fresh id) is always
-// safe; only explicit reuse of the loaded doc's agent is the footgun. `opts.alloc`
-// is the ESCAPE HATCH for the one case that MUST reuse the doc's own agent: pass an
-// Allocator pre-seeded to the seed doc's high-water counter for that agent (and shared
-// across sibling editors) and the allocator starts ABOVE every existing same-agent id
-// instead of at counter 1 -- so `{ agent: recordAgent, doc: subDoc, alloc }` is safe
-// where `{ agent: recordAgent, doc: subDoc }` alone is the collision footgun above.
+// loading a saved doc via `opts.doc`, do NOT also pass an `opts.peer` equal to
+// that doc's own authoring peer -- the new session's allocator starts at
+// counter 1 under `peer` and would collide with the loaded doc's existing
+// counters. The default (omit `opts.peer` on reload -> fresh id) is always
+// safe; only explicit reuse of the loaded doc's peer is the footgun. `opts.alloc`
+// is the ESCAPE HATCH for the one case that MUST reuse the doc's own peer: pass an
+// Allocator pre-seeded to the seed doc's high-water counter for that peer (and shared
+// across sibling editors) and the allocator starts ABOVE every existing same-peer id
+// instead of at counter 1 -- so `{ peer: recordPeer, doc: subDoc, alloc }` is safe
+// where `{ peer: recordPeer, doc: subDoc }` alone is the collision footgun above.
 export const createEditor = (opts?: {
-  agent?: string;
+  peer?: string;
   doc?: Doc;
   // How the link gesture (Cmd/Ctrl+K, bound inside view-dom's mount) asks for a URL.
   // Forwarded rather than left to mount's `window.prompt` default because a native
@@ -314,8 +314,8 @@ export const createEditor = (opts?: {
   // seam a surface replaces it through, without either of them reaching into mount.
   promptFor?: (current: string | undefined) => string | null;
   // Injected session Allocator, threaded to view-dom `mount`'s `alloc` opt -> createTxnLoop's
-  // `alloc` (see txn-loop.ts). Omitted -> the loop's own `createAllocator(agent, 1)` (default,
-  // unchanged). The ONLY safe way to reuse the seed doc's own authoring agent -- see the WARNING
+  // `alloc` (see txn-loop.ts). Omitted -> the loop's own `createAllocator(peer, 1)` (default,
+  // unchanged). The ONLY safe way to reuse the seed doc's own authoring peer -- see the WARNING
   // above.
   alloc?: Allocator;
   // Skip-sink pass-through (Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
@@ -365,10 +365,10 @@ export const createEditor = (opts?: {
     registerFigureIsland();
     registerFileIsland();
   }
-  const agent = opts?.agent ?? genAgent();
-  const alloc = opts?.alloc ?? createAllocator(agent, 1);
+  const peer = opts?.peer ?? genPeer();
+  const alloc = opts?.alloc ?? createAllocator(peer, 1);
   const { schema = defaultSchema } = opts ?? {};
-  const seed: Doc = opts?.doc ?? emptyDocFor(agent, schema);
+  const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
 
@@ -431,7 +431,7 @@ export const createEditor = (opts?: {
   };
 
   const editor: Editor = {
-    get agent() { return agent; },
+    get peer() { return peer; },
     get doc() { return handle ? handle.getDoc() : seed; },
     mount(el) {
       // Concatenate the tokenizer-driven decorations with the caller's pass-through (if
@@ -442,7 +442,7 @@ export const createEditor = (opts?: {
         ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
         : decorationsProvider;
       const mountOpts: {
-        agent: string;
+        peer: string;
         decorations: (doc: Doc) => readonly Decoration[];
         alloc?: Allocator;
         showBlock?: (blockType: string) => boolean;
@@ -450,7 +450,7 @@ export const createEditor = (opts?: {
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
         schema?: Schema;
-      } = { agent, decorations };
+      } = { peer, decorations };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;

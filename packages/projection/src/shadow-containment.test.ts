@@ -30,7 +30,7 @@ const violations = (tree: ProjTree): string[] => {
 // Tombstone `ids` in `d` — the gesture that strands children (a `zettel revise`
 // against a container handle deletes exactly the marker position).
 const tombstone = (d: Parameters<typeof project>[0], ...ids: PositionId[]) =>
-  apply(d, { ops: [{ op: "splice", deleteIds: ids, livenessId: pid("t", 900) }], meta: { origin: "t", agent: "t" } });
+  apply(d, { ops: [{ op: "splice", deleteIds: ids, livenessId: pid("t", 900) }], meta: { origin: "t", peer: "t" } });
 
 // ---------------------------------------------------------------------------
 // The four-case table. Cases 2-4 are the ones that killed the two designs that

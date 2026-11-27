@@ -372,7 +372,7 @@ class Builder {
     let result = doc(...nested.content);
     if (nested.marks.length > 0) {
       const ops = nested.marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, this.alloc.alloc(1)[0]!, mark.value, undefined, this.schema));
-      result = apply(result, tx({ origin: "paste", agent: this.alloc.agent }, ...ops));
+      result = apply(result, tx({ origin: "paste", peer: this.alloc.peer }, ...ops));
     }
     return result;
   }
@@ -420,7 +420,7 @@ class Builder {
     const colIds = Array.from({ length: width }, () => this.alloc.alloc(1)[0]!);
     const slots: Record<string, Doc> = {};
     const merges: { id: PositionId; anchorRow: PositionId; anchorCol: PositionId; rows: PositionId[]; cols: PositionId[] }[] = [];
-    const key = (r: number, c: number): string => `${rowIds[r]!.agent}:${rowIds[r]!.counter}|${colIds[c]!.agent}:${colIds[c]!.counter}`;
+    const key = (r: number, c: number): string => `${rowIds[r]!.peer}:${rowIds[r]!.counter}|${colIds[c]!.peer}:${colIds[c]!.counter}`;
     for (const cell of placed) {
       const internal = [...cell.el.querySelectorAll(":scope > [data-z-slot]")];
       if (internal.length > 0) {

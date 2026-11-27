@@ -45,7 +45,7 @@ export interface IslandFile {
 export type Op = Splice | MarkChange | IslandChange | IslandFile;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
-  r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
+  r.kind === "text" ? pid(r.startId.peer, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 // `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`); a splice stamps it onto
@@ -72,7 +72,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
   if (path.length > 0) {
     const [step, ...rest] = path;
     const hit = findIsland(doc, step!.islandId);
-    if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.agent}@${step!.islandId.counter}, not in doc`);
+    if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.peer}@${step!.islandId.counter}, not in doc`);
     const isl = hit.island;
     const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [], unplaced: new Map() };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
@@ -94,7 +94,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
 
   if (op.op === "island") {
     const hit = findIsland(doc, op.islandId);
-    if (hit === undefined) return skip("island-absent", `op targets island ${op.islandId.agent}@${op.islandId.counter}, not in doc`);
+    if (hit === undefined) return skip("island-absent", `op targets island ${op.islandId.peer}@${op.islandId.counter}, not in doc`);
     const facet = getIslandModel(hit.island.islandType);
     if (!facet) return skip("unregistered-island-type", hit.island.islandType);
     const updatedIsland = facet.applyChange(hit.island, op.change, validClock(clock));
@@ -225,7 +225,7 @@ export const debugResetLivenessKeyCount = (): void => {
 
 const key = (p: PositionId): string => {
   livenessKeyCount++;
-  return `${p.agent}:${p.counter}`;
+  return `${p.peer}:${p.counter}`;
 };
 
 // Two runs share an LWW identity only when their stamps match INCLUDING the clock.
@@ -249,7 +249,7 @@ const recompress = (atoms: Atom[]): Run[] => {
     // resurrected span must not merge into a neighbor with a different LWW identity.
     if (last && last.kind === "text" && (last.deleted === true) === a.deleted && last.attrs === a.run.attrs &&
         livenessEq(last.livenessId, a.livenessId) &&
-        last.startId.agent === a.id.agent && last.startId.counter + last.text.length === a.id.counter) {
+        last.startId.peer === a.id.peer && last.startId.counter + last.text.length === a.id.counter) {
       runs[runs.length - 1] = { ...last, text: last.text + ch };
     } else {
       const base = { kind: "text" as const, startId: a.id, text: ch, attrs: a.run.attrs };

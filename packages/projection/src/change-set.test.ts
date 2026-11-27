@@ -3,15 +3,15 @@ import { pid } from "@zettel/model";
 import { membershipOf, serializeChangeSet } from "./change-set.js";
 
 test("a counter inside a named write is in the set; its neighbours are not", () => {
-  const has = membershipOf({ writes: [{ agent: "alex", from: 12, to: 19 }] });
+  const has = membershipOf({ writes: [{ peer: "alex", from: 12, to: 19 }] });
   expect(has(pid("alex", 11))).toBe(false);
   expect(has(pid("alex", 12))).toBe(true);  // `from` is inclusive
   expect(has(pid("alex", 19))).toBe(true);  // `to` is inclusive -- rangeEnd's own semantics
   expect(has(pid("alex", 20))).toBe(false);
 });
 
-test("the agent is part of the identity: same counters, different seat, not in the set", () => {
-  const has = membershipOf({ writes: [{ agent: "alex", from: 12, to: 19 }] });
+test("the peer is part of the identity: same counters, different seat, not in the set", () => {
+  const has = membershipOf({ writes: [{ peer: "alex", from: 12, to: 19 }] });
   expect(has(pid("nik", 15))).toBe(false);
 });
 
@@ -23,9 +23,9 @@ test("an empty set contains nothing", () => {
 // Writes arrive in directory order, which is neither sorted nor disjoint.
 test("unsorted, overlapping and adjacent ranges answer the same as one merged range", () => {
   const has = membershipOf({ writes: [
-    { agent: "alex", from: 30, to: 39 },
-    { agent: "alex", from: 12, to: 19 },
-    { agent: "alex", from: 20, to: 29 }, // adjacent to both
+    { peer: "alex", from: 30, to: 39 },
+    { peer: "alex", from: 12, to: 19 },
+    { peer: "alex", from: 20, to: 29 }, // adjacent to both
   ] });
   for (let c = 12; c <= 39; c++) expect(has(pid("alex", c)), `counter ${c}`).toBe(true);
   expect(has(pid("alex", 11))).toBe(false);
@@ -37,8 +37,8 @@ test("unsorted, overlapping and adjacent ranges answer the same as one merged ra
 // genuine gap between them stay two.
 test("a gap between two writes is not merged away", () => {
   const has = membershipOf({ writes: [
-    { agent: "alex", from: 12, to: 19 },
-    { agent: "alex", from: 30, to: 39 },
+    { peer: "alex", from: 12, to: 19 },
+    { peer: "alex", from: 30, to: 39 },
   ] });
   expect(has(pid("alex", 19))).toBe(true);
   expect(has(pid("alex", 20))).toBe(false);
@@ -47,13 +47,13 @@ test("a gap between two writes is not merged away", () => {
 });
 
 test("serialization is order-independent, so the memo key is stable", () => {
-  const a = { writes: [{ agent: "alex", from: 12, to: 19 }, { agent: "nik", from: 4, to: 4 }] };
-  const b = { writes: [{ agent: "nik", from: 4, to: 4 }, { agent: "alex", from: 12, to: 19 }] };
+  const a = { writes: [{ peer: "alex", from: 12, to: 19 }, { peer: "nik", from: 4, to: 4 }] };
+  const b = { writes: [{ peer: "nik", from: 4, to: 4 }, { peer: "alex", from: 12, to: 19 }] };
   expect(serializeChangeSet(a)).toBe(serializeChangeSet(b));
 });
 
 // Two DIFFERENT sets must not share a key, or the memo in Task 5 serves one reading for both.
 test("different sets serialize differently", () => {
-  expect(serializeChangeSet({ writes: [{ agent: "alex", from: 12, to: 19 }] }))
-    .not.toBe(serializeChangeSet({ writes: [{ agent: "alex", from: 12, to: 20 }] }));
+  expect(serializeChangeSet({ writes: [{ peer: "alex", from: 12, to: 19 }] }))
+    .not.toBe(serializeChangeSet({ writes: [{ peer: "alex", from: 12, to: 20 }] }));
 });

@@ -37,7 +37,7 @@ export const stableStringify = (v: unknown): string => {
   return JSON.stringify(v);
 };
 
-const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
+const idKey = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 // One position's identity + content + liveness, atom-granular (a text run's i-th char is its own
 // atom). Comparing at THIS grain sidesteps Run-OBJECT grouping entirely, which is a
@@ -49,13 +49,13 @@ const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
 // no promise about where exactly that leading edge falls, since that's a property of each
 // backend's own history-dependent Run grouping, not of the id or the content.
 interface Atom { readonly id: PositionId; readonly fp: string }
-const sameId = (a: PositionId, b: PositionId): boolean => a.agent === b.agent && a.counter === b.counter;
+const sameId = (a: PositionId, b: PositionId): boolean => a.peer === b.peer && a.counter === b.counter;
 const flattenAtoms = (runs: readonly Run[]): Atom[] => {
   const out: Atom[] = [];
   for (const r of runs) {
     if (r.kind === "text") {
       for (let i = 0; i < r.text.length; i++) {
-        const id = pid(r.startId.agent, r.startId.counter + i);
+        const id = pid(r.startId.peer, r.startId.counter + i);
         out.push({ id, fp: `text:${idKey(id)}:${r.text[i]}:${r.deleted ?? false}` });
       }
     } else {
@@ -138,7 +138,7 @@ const checkRunsFromAgree = (docA: Doc, docB: Doc, id: PositionId, key: string, s
 const idsOf = (runs: readonly Run[]): PositionId[] => {
   const out: PositionId[] = [];
   for (const r of runs) {
-    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(pid(r.startId.agent, r.startId.counter + i));
+    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(pid(r.startId.peer, r.startId.counter + i));
     else out.push(r.id);
   }
   return out;
@@ -155,8 +155,8 @@ const deadIdsOf = (doc: Doc): PositionId[] =>
 
 export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op => {
   // Revive branch: resurrect up to `reviveCount` currently-tombstoned ids. The
-  // livenessId uses agent "rev…" which sorts AFTER "del…"/"ins…"/"base" under
-  // pidCompare (agent-first), so a revive always outranks the delete that killed the
+  // livenessId uses peer "rev…" which sorts AFTER "del…"/"ins…"/"base" under
+  // pidCompare (peer-first), so a revive always outranks the delete that killed the
   // span and genuinely flips it back live — a real non-monotone liveness transition.
   if (spec.reviveCount && spec.reviveCount > 0) {
     const dead = deadIdsOf(planDoc);
@@ -170,7 +170,7 @@ export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op =>
   const offset = n === 0 ? 0 : ((spec.at % (n + 1)) + (n + 1)) % (n + 1);
   const del = Math.max(0, Math.min(spec.del, n - offset));
   const content = spec.insText.length ? [text(pid(`ins${opIndex}`, 0), spec.insText)] : undefined;
-  // livenessId for the delete: agent "del<opIndex>" (unique per step), so concurrent/
+  // livenessId for the delete: peer "del<opIndex>" (unique per step), so concurrent/
   // repeated deletes are distinguishable and every delete outranks a fresh insert (−∞).
   return spliceAt(planDoc, offset, del, content, undefined, undefined, pid(`del${opIndex}`, 0));
 };
@@ -210,7 +210,7 @@ const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId
 
   // Cover the summary-guided reads too (positionIdAt / blockAt) — otherwise a backend's
   // O(log n) descent is never exercised by the differential gate.
-  const pidKey = (p: PositionId | null) => (p === null ? "∅" : `${p.agent}:${p.counter}`);
+  const pidKey = (p: PositionId | null) => (p === null ? "∅" : `${p.peer}:${p.counter}`);
   for (let o = 0; o < cA; o++) {
     const a = pidKey(positionIdAt(docA, o)), b = pidKey(positionIdAt(docB, o));
     if (a !== b) diff(`positionIdAt(${o})`, step, a, b);

@@ -21,7 +21,7 @@ import { createTxnLoop } from "./txn-loop.js";
 // exactly the same clock-advance obligation an INSERTED, already-populated island run gets via
 // `idsInRun`'s recursion into its slots. Without it, a peer's island-file integrates the
 // island into `doc.unplaced` just fine (that's ops.ts, untouched here) but the ids inside its
-// slots are never observed -- so this editor's OWN next same-agent mint can land at or under a
+// slots are never observed -- so this editor's OWN next same-peer mint can land at or under a
 // counter the peer already used, a silent duplicate PositionId in an append-only record.
 //
 // A distinct island type registered nowhere else in the repo: the island registry is
@@ -42,9 +42,9 @@ test("G12: applyExternal observes ids inside an unplaced island's slots (no doub
   const bodySlot = doc(marker(pid("peer", 0), "paragraph"), text(pid("peer", 5), "x"));
   const isl = island(islandId, TYPE, {}, { body: bodySlot });
   const op: IslandFile = { op: "island-file", island: isl };
-  const t = tx({ origin: "remote", agent: "peer" }, op);
+  const t = tx({ origin: "remote", peer: "peer" }, op);
 
-  const loop = createTxnLoop(emptyDoc(), { agent: "peer" });
+  const loop = createTxnLoop(emptyDoc(), { peer: "peer" });
 
   // Fixture check first: the loop's own doc genuinely has no unplaced islands yet.
   expect(loop.getDoc().unplaced.size).toBe(0);
@@ -55,7 +55,7 @@ test("G12: applyExternal observes ids inside an unplaced island's slots (no doub
   expect(loop.getDoc().unplaced.get(serializePositionId(islandId))).toEqual(isl);
 
   // THE GATE: the editor's own allocator must have observed the slot's text-run id
-  // (peer@5) -- its next same-agent mint must land strictly above it.
+  // (peer@5) -- its next same-peer mint must land strictly above it.
   expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(5);
 });
 
@@ -66,13 +66,13 @@ test("an island op targeting an UNPLACED island reports the facet's idsInChange 
   // facet's idsInChange ids still get observed.
   const islandId = pid("peer", 20);
   const isl = island(islandId, TYPE, {}, {});
-  const addTx = tx({ origin: "remote", agent: "peer" }, { op: "island-file", island: isl } satisfies IslandFile);
+  const addTx = tx({ origin: "remote", peer: "peer" }, { op: "island-file", island: isl } satisfies IslandFile);
 
   const changeId = pid("peer", 99);
   const changeOp: IslandChange = { op: "island", islandId, change: { id: changeId } };
-  const changeTx = tx({ origin: "remote", agent: "peer" }, changeOp);
+  const changeTx = tx({ origin: "remote", peer: "peer" }, changeOp);
 
-  const loop = createTxnLoop(emptyDoc(), { agent: "peer" });
+  const loop = createTxnLoop(emptyDoc(), { peer: "peer" });
   const ok = loop.applyExternal([addTx, changeTx], {});
 
   expect(ok).toBe(true);

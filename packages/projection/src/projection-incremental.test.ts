@@ -12,7 +12,7 @@ import { rootBlocks } from "./tree.js";
 // rebuilt, and — for the turnInto trap — that the rebuild reads CURRENT chunk data.
 
 const eq = (a: unknown, b: unknown): void => expect(JSON.stringify(a)).toBe(JSON.stringify(b));
-const meta = { origin: "t", agent: "a" } as const;
+const meta = { origin: "t", peer: "a" } as const;
 // A backspace keystroke — delete one live char. A delete only TOMBSTONES the
 // position (the leaf's FULL length, which counts tombstones toward LEAF_TARGET, is
 // unchanged), so the store never splits/merges a leaf: the chunk-id set is stable
@@ -166,7 +166,7 @@ const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId
   for (const c of t.children) {
     // A shadow has no id of its own; recurse straight through it to the real blocks.
     if (c.kind === "shadow") { const f = findNode(c, id); if (f) return f; continue; }
-    if (c.id.agent === id.agent && c.id.counter === id.counter) return c;
+    if (c.id.peer === id.peer && c.id.counter === id.counter) return c;
     const f = findNode(c, id);
     if (f) return f;
   }
@@ -179,8 +179,8 @@ const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId
 const isRootChild = (t: ProjTree, id: PositionId): boolean =>
   t.children.some((c) =>
     c.kind === "shadow"
-      ? c.children.some((b) => b.id.agent === id.agent && b.id.counter === id.counter)
-      : c.id.agent === id.agent && c.id.counter === id.counter);
+      ? c.children.some((b) => b.id.peer === id.peer && b.id.counter === id.counter)
+      : c.id.peer === id.peer && c.id.counter === id.counter);
 // marker+text runs, one block per entry — 60-char text keeps each block ~61 positions
 // so SumTree (LEAF_TARGET=64) packs ~one block per leaf/chunk. That per-block chunk
 // separation is what makes clean blocks' AssembledBlocks reference-stable (Task 4),
@@ -480,7 +480,7 @@ test("route-C turnInto on a parent WITH children, containment HOLDS ⇒ fast AND
   expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast path (S subtree skipped)
   const pNode = findNode(tree1, P)!;
   expect(pNode.blockType).toBe("list-item"); // retyped node carries the new type
-  expect(pNode.children.some((ch) => ch.id.agent === C.agent && ch.id.counter === C.counter)).toBe(true); // C still hangs off P
+  expect(pNode.children.some((ch) => ch.id.peer === C.peer && ch.id.counter === C.counter)).toBe(true); // C still hangs off P
   expect(isRootChild(tree1, C)).toBe(false);
   expect(findNode(tree1, C)).toBe(cBefore); // C's clean node reused by reference (only fast path can)
 });
@@ -590,7 +590,7 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   // Same fixture shape as the leaf-turnInto route-C test above: BQ(blockquote) >
   // T(paragraph) is the target chain; S0(list) > S1(list-item) > S2(paragraph) is
   // an untouched sibling subtree, each block filling its own 64-position leaf.
-  const meta = { origin: "t", agent: "a" } as const;
+  const meta = { origin: "t", peer: "a" } as const;
   const runs = mkRuns([
     { id: BQ, type: "blockquote", tid: pid("bqt", 0), txt: "q".repeat(63) },
     { id: T, type: "paragraph", tid: pid("tt", 0), txt: "t".repeat(63) },
@@ -611,7 +611,7 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   const totalBlocks = runs.length / 2; // 5
   const depthBQtoT = 2; // BQ > T
 
-  // paragraph → heading on T, via a real History (agent "a") so the undo below
+  // paragraph → heading on T, via a real History (peer "a") so the undo below
   // produces the engine's actual counter-op, not a hand-rolled inverse.
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);

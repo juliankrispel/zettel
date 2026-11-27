@@ -28,7 +28,7 @@ interface WidthChange { readonly kind: "setWidth"; readonly width: number | null
 const widthChange = (change: unknown): WidthChange | null => {
   const c = change as Partial<WidthChange> | null;
   return c?.kind === "setWidth" && (c.width === null || isImageWidth(c.width))
-    && typeof c.id?.agent === "string" && Number.isSafeInteger(c.id.counter) && c.id.counter >= 0
+    && typeof c.id?.peer === "string" && Number.isSafeInteger(c.id.counter) && c.id.counter >= 0
     ? c as WidthChange : null;
 };
 
@@ -231,7 +231,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 // to THIS island's — a table's 3-part `<tableZid>|<rowZid>|<colZid>` value never matches,
 // and another figure's caption is rejected by the leading-zid check.
 const enumerateFigureHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
-  const islandZid = `${islandId.agent}:${islandId.counter}`;
+  const islandZid = `${islandId.peer}:${islandId.counter}`;
   const out: { host: HTMLElement; slotPath: Path }[] = [];
   for (const el of islandEl.querySelectorAll<HTMLElement>("[data-z-slot]")) {
     const key = el.getAttribute("data-z-slot");

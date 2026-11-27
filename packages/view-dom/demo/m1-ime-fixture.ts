@@ -9,7 +9,7 @@ import { mount } from "../src/index.js";
 // deliberately minimal: two paragraphs, one hook surface.
 //
 // Doc shape and PositionIds match mount.composition.test.ts's `twoParas()`
-// fixture exactly (agent "a", pid(a,0)/pid(a,1) for block 1's marker/text,
+// fixture exactly (peer "a", pid(a,0)/pid(a,1) for block 1's marker/text,
 // pid(a,4)/pid(a,5) for block 2's) -- same jsdom pins this e2e is meant to
 // re-confirm in a real browser, so there is no reason for the doc shape to
 // drift from the unit test it upgrades.
@@ -26,7 +26,7 @@ const host = document.getElementById("editor")!;
 // position in agreement, including at a block's trailing edge.
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
-const handle = mount(host as HTMLElement, start, { agent: "a" });
+const handle = mount(host as HTMLElement, start, { peer: "a" });
 
 // The e2e's hooks: materialize() for the model-side read-back, escapes() --
 // mount.ts's "DOM mutations that slipped past our preventDefault control"

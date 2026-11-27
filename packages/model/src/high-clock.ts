@@ -52,16 +52,16 @@ const propsHigh = (v: unknown): number => {
   return high;
 };
 
-// An id as the allocator reads one: a string `agent` and a counter `readCounter` accepts (a value
+// An id as the allocator reads one: a string `peer` and a counter `readCounter` accepts (a value
 // at or past `MAX_COUNTER` reads AS it, so an allocator observing it exhausts).
 const idOf = (v: unknown): PositionId | undefined => {
-  if (!isPlainObject(v) || typeof v["agent"] !== "string") return undefined;
+  if (!isPlainObject(v) || typeof v["peer"] !== "string") return undefined;
   const counter = readCounter(v["counter"]);
-  return counter === undefined ? undefined : { agent: v["agent"], counter };
+  return counter === undefined ? undefined : { peer: v["peer"], counter };
 };
 
 // Every position id found in island props, by the same structural walk: any plain object with a
-// string `agent` and a non-negative integer `counter` is read as an id, and any plain object with
+// string `peer` and a non-negative integer `counter` is read as an id, and any plain object with
 // an id-shaped `id` and an integer `length > 1` (a run-shaped id range, as a comment proposal's
 // `removes`/`inserts` hold) also claims its last counter, `id.counter + (length - 1)`. A counter
 // or a range tail at or past `MAX_COUNTER` (an overflowing tail included) is REPORTED as
@@ -70,7 +70,7 @@ const idOf = (v: unknown): PositionId | undefined => {
 // For the ID ALLOCATOR: the engines floor their next counter above these, so they never re-mint
 // an id an island carries. Never asks a facet, for the reasons `highClock` doesn't (registration
 // order; a facet that throws on malformed peer props). Over-reporting is safe: the allocator only
-// has to stay above every id present. Ids come back as `{ agent, counter }`, in no promised order.
+// has to stay above every id present. Ids come back as `{ peer, counter }`, in no promised order.
 export const propsIds = (props: unknown): PositionId[] => {
   const ids: PositionId[] = [];
   visitPropsObjects(props, (obj) => {
@@ -83,7 +83,7 @@ export const propsIds = (props: unknown): PositionId[] => {
       // `readCounter` caps `length` at the ceiling, so a capped length means the true tail is
       // past the ceiling whatever the start (from counter 0 the sum would read `MAX_COUNTER - 1`).
       const last = id.counter + (length - 1);
-      ids.push({ agent: id.agent, counter: length < MAX_COUNTER && Number.isSafeInteger(last) ? last : MAX_COUNTER });
+      ids.push({ peer: id.peer, counter: length < MAX_COUNTER && Number.isSafeInteger(last) ? last : MAX_COUNTER });
     }
   });
   return ids;

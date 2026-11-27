@@ -105,7 +105,7 @@ afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 // render path's own.
 let peerCounter = 0;
 const peerEditAt = (d: Doc, blockIndex: number): Transaction =>
-  tx({ origin: "peer", agent: "peer" },
+  tx({ origin: "peer", peer: "peer" },
     spliceAt(d, blockOffset(blockIndex) + 1, 1, undefined, undefined, undefined, pid("peer", peerCounter++)));
 
 // A scene: a Store over an aged record, a mount showing it, and the counters zeroed after the
@@ -116,8 +116,8 @@ const peerEditAt = (d: Doc, blockIndex: number): Transaction =>
 // a host's boundary render exists to guarantee. What it does NOT restore is lineage.
 const scene = (n: number) => {
   const base = agedRecord(n);
-  const store = createStore(base, { agent: "local" });
-  const h = mount(root, store.getDoc(), { agent: "local" });
+  const store = createStore(base, { peer: "local" });
+  const h = mount(root, store.getDoc(), { peer: "local" });
   handle = h;
   let seq = 100;
   const localTxns: Transaction[] = [];
@@ -130,7 +130,7 @@ const scene = (n: number) => {
     // running total -- so each helper reads it straight after the pass it is measuring.
     peerArrives(blockIndex: number): number {
       const t = peerEditAt(store.getDoc(), blockIndex);
-      store.applyExternal([{ txn: t, order: { seq: seq++, agent: "peer", counter: peerCounter }, consumed: peerCounter }]);
+      store.applyExternal([{ txn: t, order: { seq: seq++, peer: "peer", counter: peerCounter }, consumed: peerCounter }]);
       h.setDoc(store.getDoc());
       return h.touched();
     },
@@ -145,8 +145,8 @@ const scene = (n: number) => {
       const tB = peerEditAt(before, blockIndexB);
       const cB = peerCounter;
       store.applyExternal([
-        { txn: tA, order: { seq: seq++, agent: "peerA", counter: cA }, consumed: cA },
-        { txn: tB, order: { seq: seq++, agent: "peerB", counter: cB }, consumed: cB },
+        { txn: tA, order: { seq: seq++, peer: "peerA", counter: cA }, consumed: cA },
+        { txn: tB, order: { seq: seq++, peer: "peerB", counter: cB }, consumed: cB },
       ]);
       h.setDoc(store.getDoc());
       return h.touched();
@@ -160,12 +160,12 @@ const scene = (n: number) => {
       const before = store.getDoc();
       const tFirst = peerEditAt(before, blockIndexFirst);
       const cFirst = peerCounter;
-      store.applyExternal([{ txn: tFirst, order: { seq: seq++, agent: "peerA", counter: cFirst }, consumed: cFirst }]);
+      store.applyExternal([{ txn: tFirst, order: { seq: seq++, peer: "peerA", counter: cFirst }, consumed: cFirst }]);
       h.setDoc(store.getDoc());
 
       const tLate = peerEditAt(before, blockIndexLate);
       const cLate = peerCounter;
-      store.applyExternal([{ txn: tLate, order: { seq: 1, agent: "peerLate", counter: cLate }, consumed: cLate }]);
+      store.applyExternal([{ txn: tLate, order: { seq: 1, peer: "peerLate", counter: cLate }, consumed: cLate }]);
       h.setDoc(store.getDoc());
       return h.touched();
     },
@@ -175,7 +175,7 @@ const scene = (n: number) => {
     },
     flushLocal(): void {
       for (const txn of localTxns.splice(0)) {
-        store.applyExternal([{ txn, order: { seq: seq++, agent: "local", counter: 900_000 }, consumed: 900_000 }]);
+        store.applyExternal([{ txn, order: { seq: seq++, peer: "local", counter: 900_000 }, consumed: 900_000 }]);
       }
     },
   };

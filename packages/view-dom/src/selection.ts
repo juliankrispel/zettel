@@ -8,7 +8,7 @@ type BlockEntry = OffsetMapEntry;
 // (and, for a container, its first child block) starts immediately after.
 const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
   const m = offsetOf(doc, markerId);
-  if (m === null) throw new Error(`block marker ${markerId.agent}:${markerId.counter} not in doc`);
+  if (m === null) throw new Error(`block marker ${markerId.peer}:${markerId.counter} not in doc`);
   return m + 1;
 };
 

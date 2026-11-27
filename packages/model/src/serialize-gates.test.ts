@@ -36,7 +36,7 @@ test("registry-independence: an unregistered island type round-trips losslessly 
 
 test("table with spans + tombstoned rows + a bold cell round-trips (nested markOps canonicalized)", () => {
   let cell = doc(text(pid("c", 0), "bold me"));
-  cell = apply(cell, tx({ origin: "e", agent: "c" }, addMark(cell, 0, 4, "bold", pid("c", 5), true)));
+  cell = apply(cell, tx({ origin: "e", peer: "c" }, addMark(cell, 0, 4, "bold", pid("c", 5), true)));
   const props = {
     rowIds: [pid("r", 0), pid("r", 1)],
     colIds: [pid("k", 0)],
@@ -64,7 +64,7 @@ test("inline-object round-trips with JSON-plain props", () => {
 
 test("canonical idempotence pins byte behaviour for cross-runtime-risky values (float, non-ASCII, nested bold)", () => {
   let cell = doc(text(pid("c", 0), "bold me"));
-  cell = apply(cell, tx({ origin: "e", agent: "c" }, addMark(cell, 0, 4, "bold", pid("c", 5), true)));
+  cell = apply(cell, tx({ origin: "e", peer: "c" }, addMark(cell, 0, 4, "bold", pid("c", 5), true)));
   const label = "café — résumé 日本語";
   const d = doc(island(pid("w", 0), "image", { aspectRatio: 1.7777777, label }, { cell }));
   const s = serialize(d);
@@ -91,7 +91,7 @@ test("island props with a Date throw (fail-loud, no silent-lossy record)", () =>
 test("tombstone with a livenessId byte-fixpoints and the livenessId survives on the rehydrated run", () => {
   let d = doc(text(pid("a", 0), "abc"));
   const livenessId = pid("a", 9);
-  d = apply(d, tx({ origin: "e", agent: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, livenessId)));
+  d = apply(d, tx({ origin: "e", peer: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, livenessId)));
   const s = serialize(d);
   expect(serialize(deserialize(s))).toBe(s); // byte fixpoint
   const back = deserialize(s);
@@ -125,10 +125,10 @@ test("legacy deletedRows + register rowLiveness coexist on DIFFERENT rows: seria
   const ROW_B = pid("r", 1); // dead via the CURRENT rowLiveness register
   const ROW_C = pid("r", 2); // live — neither representation touches it
   const COL = pid("k", 0);
-  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first), so the "a"-authored
+  // Seed peer "0" sorts BELOW "a" (pidCompare is peer-first), so the "a"-authored
   // revive below is GUARANTEED to dominate the seed's register entry regardless of counter —
   // this test is about the legacy+register COEXISTENCE round-trip, not the separate
-  // (already-characterized) cross-agent agent-sort race.
+  // (already-characterized) cross-peer peer-sort race.
   const seedLivenessId = pid("0", 9);
 
   const base = tableIsland(TABLE, [ROW_A, ROW_B, ROW_C], [COL]);
@@ -165,7 +165,7 @@ test("legacy deletedRows + register rowLiveness coexist on DIFFERENT rows: seria
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
   const beforeRevive = d;
-  const t = tx({ origin: "test", agent: "a" }, reviveRow(TABLE, ROW_B, pid("a", 100)));
+  const t = tx({ origin: "test", peer: "a" }, reviveRow(TABLE, ROW_B, pid("a", 100)));
   d = apply(d, t);
   h = commit(h, t, beforeRevive);
   expect(isRowDead(findTable(d), ROW_B)).toBe(false);

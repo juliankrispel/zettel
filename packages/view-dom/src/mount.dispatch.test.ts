@@ -112,7 +112,7 @@ const COL0 = pid("c", 0);
 const COL1 = pid("c", 1);
 const MERGE_ID = pid("merge", 0);
 
-const cellDataZ = (rowCol: string): string => `${ISLAND.agent}:${ISLAND.counter}|${rowCol}`;
+const cellDataZ = (rowCol: string): string => `${ISLAND.peer}:${ISLAND.counter}|${rowCol}`;
 
 // A 1x2 table: cell (r0,c0) holds "AA", cell (r0,c1) holds "BB" -- mirrors
 // mount.table.test.ts's twoCellTableDoc, minimal enough to merge the two cols.
@@ -271,20 +271,20 @@ test("dispatch(unmergeCells(...)) after a live merge restores BOTH cells as edit
 // `applyExternal` already advances the shared allocator's high-water past every id it
 // integrates (mount.applyExternal.test.ts's own "Pin 1" test); `dispatch` commits
 // CALLER-BUILT ops through the same commit -> history -> render -> selection loop, but
-// with ids the CALLER minted -- possibly under mount's OWN agent (another session of the
+// with ids the CALLER minted -- possibly under mount's OWN peer (another session of the
 // same user, or a caller that pre-allocated ids some other way). If dispatch never
 // observes those ids, a LATER native edit (typing, toggleMark, ...) mints its own id
 // straight off the allocator's untouched high-water, which can rank BELOW an id the
-// caller already committed under the same agent -- silently losing pidCompare dominance
-// for any future same-agent LWW comparison. This is the RED case: a
+// caller already committed under the same peer -- silently losing pidCompare dominance
+// for any future same-peer LWW comparison. This is the RED case: a
 // dispatched op whose id counter is far ABOVE the allocator's current high-water, then a
 // native edit right after -- the native edit's freshly-minted id must come out STRICTLY
 // GREATER than the dispatched id's counter.
-test("dispatch observes the ids in the ops it commits: a later native edit's id strictly dominates a same-agent dispatched id", () => {
-  handle = mount(root, oneBlockDoc("hello"), { agent: "user" }); // allocator starts at counter 1
+test("dispatch observes the ids in the ops it commits: a later native edit's id strictly dominates a same-peer dispatched id", () => {
+  handle = mount(root, oneBlockDoc("hello"), { peer: "user" }); // allocator starts at counter 1
   const before = handle.getDoc();
 
-  // A caller-built splice under the SAME agent as mount ("user"), with a counter far
+  // A caller-built splice under the SAME peer as mount ("user"), with a counter far
   // ahead of the allocator's untouched high-water -- simulating another session of the
   // same user, or a caller that minted this id some other way.
   const dispatchedId: PositionId = pid("user", 500);
@@ -307,12 +307,12 @@ test("dispatch observes the ids in the ops it commits: a later native edit's id 
   // insert) -- locate "Y"'s OWN id within the run rather than assuming it's the run's
   // startId.
   const yIndex = inserted!.text.indexOf("Y");
-  // The load-bearing assertion: the native edit's id must be under the SAME agent (both
+  // The load-bearing assertion: the native edit's id must be under the SAME peer (both
   // mount and the dispatched op used "user") and STRICTLY dominate (greater counter than)
   // the dispatched id it followed -- not just "different". Absent the fix, the allocator's
   // high-water was never advanced by dispatch, so this mints at counter 1 (or wherever the
   // allocator's untouched sequence was), well UNDER 500 -- a collision at the pidCompare
   // dominance level, exactly what Pin 1 (applyExternal's own guarantee) protects against.
-  expect(inserted!.startId.agent).toBe("user");
+  expect(inserted!.startId.peer).toBe("user");
   expect(inserted!.startId.counter + yIndex).toBeGreaterThan(dispatchedId.counter);
 });

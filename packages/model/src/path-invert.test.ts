@@ -31,7 +31,7 @@ test("apply(invert(cell insert)) returns the doc to its exact prior state", () =
   const before = tableDoc();
   // insert "X" at slot-offset 2 (end of "AB") inside the cell, path-scoped to the outer doc
   const op = { ...spliceAt(docAtPath(before, cellPath), 2, 0, [text(pid("me", 0), "X")]), path: cellPath };
-  const t = tx({ origin: "type", agent: "me" }, op);
+  const t = tx({ origin: "type", peer: "me" }, op);
   const after = apply(before, t);
   // sanity: the cell now reads "ABX"
   const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
@@ -55,7 +55,7 @@ test("a path-scoped MARK op inverts along the path and round-trips (bold on cell
   // produces a different — wrong — offset instead of coincidentally landing on the same
   // sentinel value in both docs.
   const op = { ...addMark(slot, 1, 2, "bold", pid("me", 0), true), path: cellPath }; // bold "B" in the cell
-  const t = tx({ origin: "bold", agent: "me" }, op);
+  const t = tx({ origin: "bold", peer: "me" }, op);
   const after = apply(before, t);
   // the cell's offset 1 ("B") is now bold
   const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
@@ -75,7 +75,7 @@ test("a delete inside a cell inverts to a revive (round-trips)", () => {
   const slot = docAtPath(before, cellPath);
   // delete 'A' — deleteCount > 0 requires an explicit livenessId (spliceAt throws otherwise)
   const op = { ...spliceAt(slot, 0, 1, undefined, undefined, undefined, pid("del", 0)), path: cellPath };
-  const t = tx({ origin: "del", agent: "me" }, op);
+  const t = tx({ origin: "del", peer: "me" }, op);
   const after = apply(before, t);
   const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
   expect([...cellAt(islAfter as never, rowId, colId).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("B");

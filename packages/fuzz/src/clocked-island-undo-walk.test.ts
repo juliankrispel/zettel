@@ -11,5 +11,5 @@ vi.mock("@zettel/model", async (importOriginal) => {
 await import("./island-undo-walk.test.js");
 
 test("the re-run is clocked: tx stamps a clock", () => {
-  expect(tx({ origin: "t", agent: "a" }).meta.clock).toBeGreaterThan(0);
+  expect(tx({ origin: "t", peer: "a" }).meta.clock).toBeGreaterThan(0);
 });

@@ -1,7 +1,7 @@
 // The Task 1 convergence gate for the axis/merge LWW liveness registers: concurrent
-// register writes (remove/revive/add/merge) from >=2 agents must converge on an IDENTICAL
+// register writes (remove/revive/add/merge) from >=2 peers must converge on an IDENTICAL
 // liveRowIds/liveColIds/resolveMerges reading regardless of delivery order — including races
-// where BOTH agents write the SAME row/col/merge id (one removes, the other revives), which is
+// where BOTH peers write the SAME row/col/merge id (one removes, the other revives), which is
 // the shape the register (as opposed to the old monotonic tombstone list) exists to resolve.
 // Harness style mirrors table-spans-differential.test.ts (same registerBuiltinIslandsForTest +
 // bothOrders + fast-check property shape); this gate is deliberately SEPARATE from that file
@@ -28,7 +28,7 @@ const SEED_MERGE: PositionId = pid("seed", 1);
 // (so the base goes through the same apply() path the concurrent ops below do).
 const baseDoc: Doc = apply(
   doc(tableIsland(ISLAND, [...ROWS], [...COLS])),
-  tx({ origin: "seed", agent: "seed" }, mergeCells(ISLAND, SEED_MERGE, ROWS[0], COLS[0], [ROWS[0], ROWS[1]], [COLS[0]])),
+  tx({ origin: "seed", peer: "seed" }, mergeCells(ISLAND, SEED_MERGE, ROWS[0], COLS[0], [ROWS[0], ROWS[1]], [COLS[0]])),
 );
 
 const findTable = (d: Doc): IslandRun => {
@@ -37,21 +37,21 @@ const findTable = (d: Doc): IslandRun => {
   return isl;
 };
 
-// One agent's liveness-touching op. Row/col remove-vs-revive both draw from the SAME small id
-// set (weighted up relative to add/merge) so two agents concurrently racing on the SAME id is
+// One peer's liveness-touching op. Row/col remove-vs-revive both draw from the SAME small id
+// set (weighted up relative to add/merge) so two peers concurrently racing on the SAME id is
 // reliably reached across the corpus, not left to luck; unmerge/revive always target the ONE
 // seeded merge id for the same reason.
-const arbLivenessOp = (agent: string, counterBase: number): fc.Arbitrary<Transaction> => {
-  const lid = (n: number): PositionId => pid(agent, counterBase + n);
+const arbLivenessOp = (peer: string, counterBase: number): fc.Arbitrary<Transaction> => {
+  const lid = (n: number): PositionId => pid(peer, counterBase + n);
   return fc.oneof(
-    { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx({ origin: agent, agent }, removeRow(ISLAND, id, lid(0)))) },
-    { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx({ origin: agent, agent }, reviveRow(ISLAND, id, lid(1)))) },
-    { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx({ origin: agent, agent }, removeColumn(ISLAND, id, lid(2)))) },
-    { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx({ origin: agent, agent }, reviveColumn(ISLAND, id, lid(3)))) },
-    { weight: 2, arbitrary: fc.constant(tx({ origin: agent, agent }, unmergeCells(ISLAND, SEED_MERGE, lid(4)))) },
-    { weight: 2, arbitrary: fc.constant(tx({ origin: agent, agent }, reviveMerge(ISLAND, SEED_MERGE, lid(5)))) },
-    { weight: 1, arbitrary: fc.constant(tx({ origin: agent, agent }, addRow(ISLAND, pid(`${agent}z`, 0), ROWS[1]))) },
-    { weight: 1, arbitrary: fc.constant(tx({ origin: agent, agent }, addColumn(ISLAND, pid(`${agent}z`, 1), COLS[1]))) },
+    { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx({ origin: peer, peer }, removeRow(ISLAND, id, lid(0)))) },
+    { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx({ origin: peer, peer }, reviveRow(ISLAND, id, lid(1)))) },
+    { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx({ origin: peer, peer }, removeColumn(ISLAND, id, lid(2)))) },
+    { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx({ origin: peer, peer }, reviveColumn(ISLAND, id, lid(3)))) },
+    { weight: 2, arbitrary: fc.constant(tx({ origin: peer, peer }, unmergeCells(ISLAND, SEED_MERGE, lid(4)))) },
+    { weight: 2, arbitrary: fc.constant(tx({ origin: peer, peer }, reviveMerge(ISLAND, SEED_MERGE, lid(5)))) },
+    { weight: 1, arbitrary: fc.constant(tx({ origin: peer, peer }, addRow(ISLAND, pid(`${peer}z`, 0), ROWS[1]))) },
+    { weight: 1, arbitrary: fc.constant(tx({ origin: peer, peer }, addColumn(ISLAND, pid(`${peer}z`, 1), COLS[1]))) },
   );
 };
 
@@ -67,8 +67,8 @@ const reading = (island: IslandRun): string => {
   const props = island.props as unknown as TableProps;
   const { merges, covered, notes } = resolveMerges(props);
   return stableStringify({
-    liveRows: liveRowIds(island).map((p) => `${p.agent}:${p.counter}`),
-    liveCols: liveColIds(island).map((p) => `${p.agent}:${p.counter}`),
+    liveRows: liveRowIds(island).map((p) => `${p.peer}:${p.counter}`),
+    liveCols: liveColIds(island).map((p) => `${p.peer}:${p.counter}`),
     merges,
     covered: [...covered].sort(),
     notes,

@@ -58,7 +58,7 @@ export const tmpDirFor = (t: Teardownable, prefix: string): string => {
  * A maker whose directories are all removed when the FILE finishes.
  *
  * For files that call `mkdtempSync` inline with a different prefix each time —
- * `agent-supervisor.test.ts` has twenty such sites, the most of any file here. Migrating those to
+ * `peer-supervisor.test.ts` has twenty such sites, the most of any file here. Migrating those to
  * `tmpDirFor` would mean threading `t` through every test signature in the file: a large mechanical
  * diff for a smaller win, and mechanical diffs are how this repo has previously introduced defects
  * nobody was looking for. This way the migration is one wrapping per call site and no signature

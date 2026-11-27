@@ -8,7 +8,7 @@ const withTombstones = (): Doc => {
   let d: Doc = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
   const alloc = createAllocator("a", 100);
   let h = emptyHistory("a");
-  const t = tx({ origin: "user", agent: "a", undoGroup: "g" }, spliceAt(d, 6, 0, [text(pid("ins", 0), " world")]));
+  const t = tx({ origin: "user", peer: "a", undoGroup: "g" }, spliceAt(d, 6, 0, [text(pid("ins", 0), " world")]));
   const before = d; d = apply(d, t); h = commit(h, t, before);
   const u = undo(h, d, alloc, 0); return u.doc; // " world" now tombstoned
 };
@@ -18,7 +18,7 @@ test("round-trip preserves materialize, project, and run count (tombstones inclu
   expect([...d.store.runs()].some((r) => r.deleted)).toBe(true); // precondition: a tombstone exists
   const d2 = deserialize(serialize(d));
   expect(materialize(d2)).toBe(materialize(d));
-  expect(JSON.stringify(project(d2))).toBe(JSON.stringify(project(d)));
+  expect(project(d2)).toEqual(project(d)); // not JSON text: a parsed id lists its keys in stored (sorted) order
   expect([...d2.store.runs()].length).toBe([...d.store.runs()].length);
 });
 

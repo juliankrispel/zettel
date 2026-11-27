@@ -6,9 +6,9 @@ registerFigureIsland();
 test("width writes converge, undo restores automatic sizing, and clocks expose the write", () => {
   const id = pid("image", 1);
   const seed = doc(marker(pid("image", 0), "paragraph"), island(id, "figure", {}, {}));
-  const a = tx({ agent: "a", origin: "test" }, { op: "island", islandId: id,
+  const a = tx({ peer: "a", origin: "test" }, { op: "island", islandId: id,
     change: { kind: "setWidth", width: 320, id: pid("a", 5) } });
-  const b = tx({ agent: "b", origin: "test" }, { op: "island", islandId: id,
+  const b = tx({ peer: "b", origin: "test" }, { op: "island", islandId: id,
     change: { kind: "setWidth", width: 240, id: pid("b", 5) } });
   const props = (d: typeof seed) => requireIsland(d, id).island.props;
   expect(props(apply(apply(seed, a), b))).toEqual(props(apply(apply(seed, b), a)));

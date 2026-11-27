@@ -20,8 +20,8 @@ export interface Segmentation {
   readonly items: readonly SegItem[];
 }
 
-export const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
-export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
+export const IMPLICIT = { peer: "$implicit", counter: 0 } as const;
+export const key = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 // A paint decoration overlays a computed `class` attr onto the covered text offsets
 // at render time, WITHOUT touching the record (doc/markOps are never mutated). Half-open
@@ -144,7 +144,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // showDeleted READING: surface a deleted TEXT run at its document position,
       // one node per char (assembleForest's mergeInline coalesces adjacent equal
       // ones), carrying ONLY {deleted, deletedBy}. deletedBy is the run's livenessId
-      // agent (the deleter) — never a live-space mark fold, since a
+      // peer (the deleter) — never a live-space mark fold, since a
       // tombstone has no live offset (its marks are a named deferral). Deleted
       // markers/islands/inline-objects stay fully skipped (v1 = text).
       // A DIFF READING shows a tombstone when a change set names the write that REMOVED it --
@@ -164,7 +164,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
         && inSet(r.livenessId) && !bornHere;
       if ((opts?.showDeleted === true || named) && r.kind === "text") {
         for (const ch of r.text) {
-          items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
+          items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.peer } } });
         }
       }
       // A WHOLE BLOCK SOMEBODY REMOVED KEEPS ITS OWN BOUNDARY (owner's ruling, 2026-09-24).
@@ -231,8 +231,8 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       // into one node afterwards, so this costs nothing and the split lands exactly where the
       // write stopped.
       const flagged = opts?.changes !== undefined
-        && inSet({ agent: r.startId.agent, counter: r.startId.counter + i })
-        ? { ...a, inserted: true, insertedBy: r.startId.agent }
+        && inSet({ peer: r.startId.peer, counter: r.startId.counter + i })
+        ? { ...a, inserted: true, insertedBy: r.startId.peer }
         : a;
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: flagged } });
     }
@@ -397,7 +397,7 @@ export const buildForest = (blocks: readonly AssembledBlock[], deadTypeOf: DeadT
 // declared parent is absent from the live set.
 export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
   for (const r of doc.store.runsFrom(id)) {
-    return r.kind === "marker" && r.id.agent === id.agent && r.id.counter === id.counter ? r.markerType : undefined;
+    return r.kind === "marker" && r.id.peer === id.peer && r.id.counter === id.counter ? r.markerType : undefined;
   }
   return undefined;
 };

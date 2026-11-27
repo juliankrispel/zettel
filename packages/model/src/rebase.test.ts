@@ -7,7 +7,7 @@ import { apply, tx, type Transaction } from "./transaction.js";
 import { rebase } from "./rebase.js";
 import { addMark, removeMark, attributesAt } from "./marks.js";
 
-const meta = (agent: string) => ({ origin: agent, agent });
+const meta = (peer: string) => ({ origin: peer, peer });
 
 // convergence oracle: both orders must land on the same string
 const converges = (base: ReturnType<typeof doc>, t1: Transaction, t2: Transaction) => {
@@ -24,11 +24,11 @@ test("disjoint splices converge", () => {
   expect(converges(base, t1, t2)).toBe("XhelloY");
 });
 
-test("coincident inserts converge and order by agent tiebreak", () => {
+test("coincident inserts converge and order by peer tiebreak", () => {
   const base = doc(text(pid("base", 0), "ab"));
   const t1 = tx(meta("a"), spliceAt(base, 1, 0, [text(pid("a", 0), "1")]));
   const t2 = tx(meta("b"), spliceAt(base, 1, 0, [text(pid("b", 0), "2")]));
-  expect(converges(base, t1, t2)).toBe("a12b"); // agent 'a' < 'b'
+  expect(converges(base, t1, t2)).toBe("a12b"); // peer 'a' < 'b'
 });
 
 test("insert into a concurrently deleted range survives", () => {
@@ -56,7 +56,7 @@ test("overlapping deletes remove the intersection once", () => {
 test("concurrent deletes + intermediate revive: liveness register converges through rebase", () => {
   const base = doc(text(pid("base", 0), "a"));
   const p = pid("base", 0);
-  // pidCompare is agent-primary: pid("m",0) < pid("p",0) < pid("q",0).
+  // pidCompare is peer-primary: pid("m",0) < pid("p",0) < pid("q",0).
   const t1 = tx(meta("a"), spliceAt(base, 0, 1, undefined, undefined, undefined, pid("m", 0))); // delete p, L1
   const t2 = tx(meta("b"), spliceAt(base, 0, 1, undefined, undefined, undefined, pid("q", 0))); // delete p, L2 (> L1)
   const t3 = tx(meta("c"), revive(base, [p], pid("p", 0))); // revive p, L_R (L1 < L_R < L2)
@@ -89,7 +89,7 @@ test("concurrent addMark + splice converge and the mark survives the splice", ()
 
 test("concurrent add vs remove of the same mark converge (LWW)", () => {
   const base = doc(text(pid("base", 0), "abcd"));
-  // pidCompare is agent-primary, so removeMark(b:0) actually wins the LWW fold over
+  // pidCompare is peer-primary, so removeMark(b:0) actually wins the LWW fold over
   // addMark(a:9); the test asserts only that both rebase orders agree, not which wins.
   const t1 = tx(meta("a"), addMark(base, 0, 4, "bold", pid("a", 9), true));
   const t2 = tx(meta("b"), removeMark(base, 0, 4, "bold", pid("b", 0)));

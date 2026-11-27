@@ -37,7 +37,7 @@ export const registerFileIsland = (): void => {
     render: node => {
       const card = document.createElement("div");
       card.className = "file-element";
-      card.dataset["zIsland"] = `${node.id.agent}:${node.id.counter}`;
+      card.dataset["zIsland"] = `${node.id.peer}:${node.id.counter}`;
       card.contentEditable = "false";
       card.tabIndex = 0;
       card.innerHTML = fileCardHtml(node.props);

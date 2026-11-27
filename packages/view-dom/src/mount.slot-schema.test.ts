@@ -36,7 +36,7 @@ beforeEach(() => { root = document.createElement("div"); document.body.appendChi
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
 const cellHost = (): HTMLElement => {
-  const td = root.querySelector<HTMLElement>(`[data-z-slot="${ISLAND.agent}:${ISLAND.counter}|${CELL}"]`);
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${ISLAND.peer}:${ISLAND.counter}|${CELL}"]`);
   if (!td) throw new Error("expected the cell host");
   return td;
 };

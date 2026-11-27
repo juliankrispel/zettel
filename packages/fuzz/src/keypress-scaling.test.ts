@@ -10,7 +10,7 @@ import { pid, text, apply, tx, spliceAt, type Doc } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { buildAgedRecord, agedRecordBlockOffset } from "./aged-record.js";
 
-const meta = { origin: "t", agent: "a" } as const;
+const meta = { origin: "t", peer: "a" } as const;
 const backspace = (d: Doc, offset: number): Doc =>
   apply(d, tx(meta, spliceAt(d, offset, 1, undefined, undefined, undefined, pid("del", offset))));
 

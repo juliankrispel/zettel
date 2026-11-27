@@ -46,7 +46,7 @@ const fixture = (chars: number, marks: number): Doc => {
     // thread actually has (author/timestamp/code marks layered over the whole body).
     const from = 1 + Math.floor((i / marks) * (chars / 2));
     const to = chars - Math.floor((i / marks) * (chars / 4));
-    d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, from, to, `m${i}`, pid("a", i), true)));
+    d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, from, to, `m${i}`, pid("a", i), true)));
   }
   return d;
 };

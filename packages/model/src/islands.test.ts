@@ -39,7 +39,7 @@ test("an op whose island was deleted is a no-op", () => {
   expect(applyOp(d, op)).toEqual(d); // dropped
 });
 
-const meta = (a: string) => ({ origin: a, agent: a });
+const meta = (a: string) => ({ origin: a, peer: a });
 const bodyOf = (d: any) => materialize(([...d.store.runs()].find((r: any) => r.kind === "island")).slots.body);
 
 test("concurrent edits in the SAME slot converge", () => {
@@ -91,21 +91,21 @@ test("concurrent add-row + delete-column converge (acid test)", () => {
   expect(grid(left)).toEqual({ rows: [0, 1], cols: [0], cells: 2 }); // 2 rows x 1 col
 });
 
-// Slice 5 regression: id-list cross-agent re-anchoring (mirror of the sequence tombstone fix).
+// Slice 5 regression: id-list cross-peer re-anchoring (mirror of the sequence tombstone fix).
 // removeRow(middle) concurrent with addRow-after-that-middle diverged before id-list tombstones.
 test("regression: concurrent remove-row(middle) + add-row-after-it converge", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
   const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("m", 0), pid("x", 1)));
   const t2 = tx(meta("y"), addRow(pid("t", 0), pid("z", 0), pid("m", 0)));
-  const full = (d: any) => ([...d.store.runs()][0].props.rowIds as any[]).map((p) => `${p.agent}${p.counter}`).join(",");
-  const live = (d: any) => liveRowIds([...d.store.runs()][0]).map((p) => `${p.agent}${p.counter}`).join(",");
+  const full = (d: any) => ([...d.store.runs()][0].props.rowIds as any[]).map((p) => `${p.peer}${p.counter}`).join(",");
+  const live = (d: any) => liveRowIds([...d.store.runs()][0]).map((p) => `${p.peer}${p.counter}`).join(",");
   const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
   expect(full(L)).toBe(full(R));
   expect(live(L)).toBe(live(R));
   expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
 });
 
-// Slice 5 regression: two agents removing DIFFERENT rows write DIFFERENT keys
+// Slice 5 regression: two peers removing DIFFERENT rows write DIFFERENT keys
 // into the rowLiveness register, so both entries survive regardless of delivery order (object
 // key order carries no meaning — canonicalJson sorts keys on serialize, and equality here is
 // structural) -- the axis-register analogue of the old "dead-set converges" regression.
@@ -116,5 +116,5 @@ test("regression: concurrent remove of different rows converges the liveness reg
   const reg = (d: any) => [...d.store.runs()][0].props.rowLiveness;
   const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
   expect(reg(L)).toEqual(reg(R)); // structural equality -> object key insertion order doesn't matter
-  expect(liveRowIds([...L.store.runs()][0] as any).map((p) => `${p.agent}${p.counter}`)).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
+  expect(liveRowIds([...L.store.runs()][0] as any).map((p) => `${p.peer}${p.counter}`)).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
 });

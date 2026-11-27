@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { apply, rebase, deleterOf, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import type { TextNode } from "@zettel/projection";
-import { arbMultiAgentBase, arbCrossPair } from "./arbitraries.js";
+import { arbMultiPeerBase, arbCrossPair } from "./arbitraries.js";
 
 // INDEPENDENT oracle: walk the doc's FULL-space runs and list every deleted text
 // char with its own PositionId, in document order. (deleterOf does an independent
@@ -15,7 +15,7 @@ const oracleDeletedChars = (d: Doc): { ch: string; id: PositionId }[] => {
   for (const r of d.store.runs()) {
     if (r.kind === "text" && r.deleted === true) {
       for (let i = 0; i < r.text.length; i++) {
-        out.push({ ch: r.text[i]!, id: { agent: r.startId.agent, counter: r.startId.counter + i } });
+        out.push({ ch: r.text[i]!, id: { peer: r.startId.peer, counter: r.startId.counter + i } });
       }
     }
   }
@@ -66,13 +66,13 @@ const checkShowDeletedDifferential = (d: Doc): void => {
   }
 };
 
-// Deletion-heavy multi-agent corpus (arbCrossPair: range-delete + insert-after, agents
-// "s"/"t", over a 3-agent base), merged both rebase orders — the shape most likely to
+// Deletion-heavy multi-peer corpus (arbCrossPair: range-delete + insert-after, peers
+// "s"/"t", over a 3-peer base), merged both rebase orders — the shape most likely to
 // interleave tombstoned spans from different deleters between surviving live positions.
 test("showDeleted deletedBy ⇔ deleterOf, and live content is preserved, over deletion-heavy merged docs", () => {
   fc.assert(
     fc.property(
-      arbMultiAgentBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
+      arbMultiPeerBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
       ({ base, pair: [t1, t2] }) => {
         checkShowDeletedDifferential(base);
         checkShowDeletedDifferential(apply(apply(base, t1), rebase(t2, t1)));

@@ -10,7 +10,7 @@ import {
 } from "@zettel/model";
 import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import {
-  arbBaseDoc, arbConcurrentPair, arbMultiAgentBase, arbCrossPair, arbIslandBase, arbIslandPair,
+  arbBaseDoc, arbConcurrentPair, arbMultiPeerBase, arbCrossPair, arbIslandBase, arbIslandPair,
   arbClock, arbClockedPair, arbClockReachability, clockReachabilityBase,
 } from "./arbitraries.js";
 import {
@@ -28,22 +28,22 @@ const bytesConverge = (base: Doc, t1: Transaction, t2: Transaction): void => {
   if (l !== r) throw new Error(`clocked replicas serialized to DIFFERENT bytes:\n  L=${l}\n  R=${r}`);
 };
 
-test("clockReachability: the lowest-named agent's later write stands on text liveness, link/bold marks, table row/column liveness and comment resolved, in every delivery order", () => {
+test("clockReachability: the lowest-named peer's later write stands on text liveness, link/bold marks, table row/column liveness and comment resolved, in every delivery order", () => {
   fc.assert(
     fc.property(arbClockReachability, (s) => clockReachability(clockReachabilityBase, s.causal, s.delivery, s.probes)),
     { numRuns: 1000 },
   );
 });
 
-// Non-vacuity: the property only bites when some OTHER agent wrote a target before the lowest
-// agent's final write (otherwise a name-first comparison would pass too), and when the agent
+// Non-vacuity: the property only bites when some OTHER peer wrote a target before the lowest
+// peer's final write (otherwise a name-first comparison would pass too), and when the peer
 // names really are arbitrary. Measured over a fixed-seed sample, not assumed.
-test("clockReachability's corpus reaches contested targets and awkward agent names", () => {
+test("clockReachability's corpus reaches contested targets and awkward peer names", () => {
   const sample = fc.sample(arbClockReachability, { numRuns: 500, seed: 20261125 });
-  const contested = sample.filter((s) => s.causal.some((t) => t.meta.agent !== s.lowest)).length;
-  const prefix = sample.filter((s) => s.agents.some((a) => a !== s.lowest && a.startsWith(s.lowest))).length;
+  const contested = sample.filter((s) => s.causal.some((t) => t.meta.peer !== s.lowest)).length;
+  const prefix = sample.filter((s) => s.peers.some((a) => a !== s.lowest && a.startsWith(s.lowest))).length;
   // Upper case sorts below lower case under `<` ("Z" < "a"), the ordering a human would not guess.
-  const mixedCase = sample.filter((s) => /^[A-Z]/.test(s.lowest) && s.agents.some((a) => /^[a-z]/.test(a))).length;
+  const mixedCase = sample.filter((s) => /^[A-Z]/.test(s.lowest) && s.peers.some((a) => /^[a-z]/.test(a))).length;
   const delivered = sample.filter((s) => s.delivery.some((t, i) => t !== s.causal[i])).length;
   expect(contested / sample.length).toBeGreaterThan(0.5);
   expect(prefix).toBeGreaterThan(0);
@@ -53,10 +53,10 @@ test("clockReachability's corpus reaches contested targets and awkward agent nam
 
 // A pinned instance: "a" sorts below "b", so under a name-first comparison b's delete would beat
 // a's later revive forever. With the clock, a's revive (clock 2) stands in both orders.
-test("clockReachability pins: a lower-named agent revives what a higher-named agent deleted", () => {
+test("clockReachability pins: a lower-named peer revives what a higher-named peer deleted", () => {
   const base: Doc = doc(text(pid("base", 0), "x"));
-  const t1: Transaction = tx({ origin: "b", agent: "b", clock: 1 }, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("b", 0)));
-  const t2: Transaction = tx({ origin: "a", agent: "a", clock: 2 }, revive(base, [pid("base", 0)], pid("a", 0)));
+  const t1: Transaction = tx({ origin: "b", peer: "b", clock: 1 }, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("b", 0)));
+  const t2: Transaction = tx({ origin: "a", peer: "a", clock: 2 }, revive(base, [pid("base", 0)], pid("a", 0)));
   const probes = [{ name: "base:0 deleted", read: (d: Doc) => isDeleted(d, pid("base", 0)), expected: false }];
   clockReachability(base, [t1, t2], [t1, t2], probes);
   clockReachability(base, [t1, t2], [t2, t1], probes);
@@ -82,10 +82,10 @@ test("clocked: convergence, mark convergence and the serialize round-trip hold o
   );
 });
 
-test("clocked: convergence and the serialize round-trip hold over multi-agent deletion-heavy pairs", () => {
+test("clocked: convergence and the serialize round-trip hold over multi-peer deletion-heavy pairs", () => {
   fc.assert(
     fc.property(
-      arbMultiAgentBase.chain((base) => arbClockedPair(arbCrossPair(base)).map((pair) => ({ base, pair }))),
+      arbMultiPeerBase.chain((base) => arbClockedPair(arbCrossPair(base)).map((pair) => ({ base, pair }))),
       ({ base, pair: [t1, t2] }) => {
         convergence(base, t1, t2);
         bytesConverge(base, t1, t2);
@@ -114,8 +114,8 @@ test("clocked: nested/table convergence and the serialize round-trip hold over i
 });
 
 test("clocked: concurrent delete/revive of a shared position converges through rebase", () => {
-  const arbId = fc.record({ agent: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
-    .map(({ agent, counter }) => pid(agent, counter));
+  const arbId = fc.record({ peer: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
+    .map(({ peer, counter }) => pid(peer, counter));
   fc.assert(
     fc.property(arbId, arbId, arbId, arbClock, arbClock, arbClock, (delId1, delId2, reviveId, c1, c2, c3) => {
       const base = doc(text(pid("base", 0), "a"));

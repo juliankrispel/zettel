@@ -8,16 +8,16 @@ import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js"
 
 test("mark index attrsAt == attributesAt at every offset (overlapping marks)", () => {
   let d = doc(text(pid("b", 0), "abcdef"));
-  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
-  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
   const idx = buildMarkIndex(d);
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
 
 test("overlap returns only marks whose resolved [s,e) intersects [lo,hi)", () => {
   let d = doc(text(pid("b", 0), "abcdef"));
-  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
-  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
   const idx = buildMarkIndex(d);
 
   // bold: [1,5), italic: [3,6)
@@ -42,8 +42,8 @@ test("overlap returns only marks whose resolved [s,e) intersects [lo,hi)", () =>
 test("attrsAt matches attributesAt when two mark ops share the same id (LWW tie -> first-in-markOps wins)", () => {
   let d = doc(text(pid("base", 0), "abcdefghij"));
   const dupId = pid("m1", 4);
-  d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 2, 3, "link", dupId, "x")));
-  d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 1, 3, "link", dupId, true)));
+  d = apply(d, tx({ origin: "m1", peer: "m1" }, addMark(d, 2, 3, "link", dupId, "x")));
+  d = apply(d, tx({ origin: "m1", peer: "m1" }, addMark(d, 1, 3, "link", dupId, true)));
   const idx = buildMarkIndex(d);
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
@@ -55,16 +55,16 @@ test("attrsAt matches attributesAt when two mark ops share the same id (LWW tie 
 
 test("position-indexed: attrsAt == attributesAt at every offset (overlapping marks)", () => {
   let d = doc(text(pid("b", 0), "abcdef"));
-  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
-  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
   const idx = createPositionIndexedMarkIndex(d);
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
 
 test("position-indexed: overlap returns only marks whose resolved [s,e) intersects [lo,hi)", () => {
   let d = doc(text(pid("b", 0), "abcdef"));
-  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
-  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", peer: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
   const idx = createPositionIndexedMarkIndex(d);
 
   // bold: [1,5), italic: [3,6)
@@ -85,15 +85,15 @@ test("position-indexed: overlap returns only marks whose resolved [s,e) intersec
 // structure: `overlap()` gathers candidates in coarse document-order (via
 // `orderKey`/`offsetOf`), NOT doc.markOps order, so if it failed to restore
 // markOps order (its `seq`-sort) before `foldAttrsAt` folds, this would pick the
-// WRONG winner on the id tie. A property test built only from fc.nat/agent-string
+// WRONG winner on the id tie. A property test built only from fc.nat/peer-string
 // ids essentially never produces a genuine duplicate id by chance, so this
 // explicit case is the only thing that actually exercises the fold-order
 // contract end to end.
 test("position-indexed: attrsAt matches attributesAt when two mark ops share the same id (LWW tie -> first-in-markOps wins)", () => {
   let d = doc(text(pid("base", 0), "abcdefghij"));
   const dupId = pid("m1", 4);
-  d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 2, 3, "link", dupId, "x")));
-  d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 1, 3, "link", dupId, true)));
+  d = apply(d, tx({ origin: "m1", peer: "m1" }, addMark(d, 2, 3, "link", dupId, "x")));
+  d = apply(d, tx({ origin: "m1", peer: "m1" }, addMark(d, 1, 3, "link", dupId, true)));
   const idx = createPositionIndexedMarkIndex(d);
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
@@ -117,7 +117,7 @@ const arbBaseDoc: fc.Arbitrary<Doc> = fc
 const MARK_TYPES = ["bold", "italic", "link"] as const;
 
 const arbMarkSpec = fc.record({
-  agent: fc.constantFrom("m1", "m2", "m3"),
+  peer: fc.constantFrom("m1", "m2", "m3"),
   counter: fc.nat({ max: 20 }),
   from: fc.nat({ max: 20 }),
   span: fc.nat({ max: 6 }), // 0 allowed -> coincident from===to (empty range) and coincident boundaries with other specs
@@ -136,11 +136,11 @@ test("property: attrsAt(o) deep-equals attributesAt(d,o) for all offsets over ra
         const a = Math.min(s.from, n);
         const b = Math.min(s.from + s.span, n);
         const lo = Math.min(a, b), hi = Math.max(a, b);
-        const id = pid(s.agent, s.counter);
+        const id = pid(s.peer, s.counter);
         const change = s.remove
           ? removeMark(d, lo, hi, s.type, id)
           : addMark(d, lo, hi, s.type, id, s.value);
-        d = apply(d, tx({ origin: s.agent, agent: s.agent }, change));
+        d = apply(d, tx({ origin: s.peer, peer: s.peer }, change));
       }
       const idx = buildMarkIndex(d);
       for (let o = 0; o < positionCount(d); o++) {
@@ -330,7 +330,7 @@ test("overlap: resolved-value inversion inside an orderKey tie group (after/befo
   //     Appended AFTER ma, so within the shared orderKey tie it sits at the HIGHER byStart index.
   d = applyOp(d, addMark(d, 1, 4, "link", pid("mb", 0), true));  idx.addOps(d, d.markOps.slice(-1));
   // PRECONDITIONS (self-validating — assert the inversion actually exists, else the doc needs adjusting):
-  const ma = d.markOps.find((o) => o.id.agent === "ma")!, mb = d.markOps.find((o) => o.id.agent === "mb")!;
+  const ma = d.markOps.find((o) => o.id.peer === "ma")!, mb = d.markOps.find((o) => o.id.peer === "mb")!;
   expect(ma.start.ref).toEqual(mb.start.ref); // SAME anchor ref ⇒ identical orderKey ⇒ one tie group
   expect(resolveAnchor(d, ma.start)).toBeGreaterThan(resolveAnchor(d, mb.start)); // …but resolved starts INVERTED (after/before bias)
   // Assert overlap is EXACT at every offset via the oracle. At offset 1, mb=link[1,4) must appear;
