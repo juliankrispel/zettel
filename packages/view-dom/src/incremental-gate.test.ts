@@ -313,7 +313,7 @@ test("Gate 3 -- split (interior block): inserting a paragraph marker mid-block t
 
   const SPLIT_BLOCK = 15;
   const splitOffset = SPLIT_BLOCK * LEAF + 30; // an Enter-split caret well inside block 15's text
-  const newMarkerId = pid("split", 0);
+  const newMarkerId = pid("split", 5000);
   const doc2 = applyOp(doc1, spliceAt(doc1, splitOffset, 0, [marker(newMarkerId, "paragraph")]));
 
   const tree2 = p.project(doc2);
@@ -345,7 +345,7 @@ test("Gate 3b -- split at the FIRST block (no preceding block to conservatively 
 
   const SPLIT_BLOCK = 0; // no `current` block open before the dirty chunk -- the ripple has nothing to hit
   const splitOffset = SPLIT_BLOCK * LEAF + 30;
-  const newMarkerId = pid("split", 0);
+  const newMarkerId = pid("split", 5000);
   const doc2 = applyOp(doc1, spliceAt(doc1, splitOffset, 0, [marker(newMarkerId, "paragraph")]));
 
   const tree2 = p.project(doc2);

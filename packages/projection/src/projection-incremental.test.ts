@@ -90,7 +90,7 @@ test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ 
 
   // Insert text at offset 0, before the marker: the chunk's `leading` flips
   // empty→non-empty, seeding an IMPLICIT block ahead of the marker's block.
-  d = apply(d, tx(meta, spliceAt(d, 0, 0, [text(pid("a", 0), "Z")])));
+  d = apply(d, tx(meta, spliceAt(d, 0, 0, [text(pid("a", 6), "Z")])));
   eq(p.project(d), project(d));
   expect(p.lastStructureDirty()).toBe(true); // leadingEmpty flipped → shape change → fallback
   expect(p.assembledBlocks().length).toBe(2);

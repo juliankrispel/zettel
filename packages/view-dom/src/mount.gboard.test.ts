@@ -254,7 +254,7 @@ const applyIntent = (d: Doc, intent: NaiveIntent): Doc =>
     d,
     tx(
       { origin: "user", peer: "naive" },
-      spliceAt(d, intent.lo, intent.hi - intent.lo, [text(pid("naive", 0), intent.text)]),
+      spliceAt(d, intent.lo, intent.hi - intent.lo, [text(pid("naive", 100), intent.text)]),
     ),
   );
 

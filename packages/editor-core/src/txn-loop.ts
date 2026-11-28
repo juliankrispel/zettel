@@ -252,6 +252,22 @@ const observeOpIds = (alloc: Allocator, t: Transaction): void => {
   for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
 };
 
+// A text run's ids ascend, so its last id stands for all of them.
+const observeRun = (alloc: Allocator, r: Run): void => {
+  if (r.livenessId) alloc.observe(r.livenessId);
+  if (r.kind === "text") return alloc.observe(pid(r.startId.peer, r.startId.counter + r.text.length - 1));
+  alloc.observe(r.id);
+  if (r.kind !== "island") return;
+  for (const id of propsIds(r.props)) alloc.observe(id);
+  for (const slot of Object.values(r.slots)) observeDoc(alloc, slot);
+};
+
+const observeDoc = (alloc: Allocator, d: Doc): void => {
+  for (const r of d.store.runs()) observeRun(alloc, r);
+  for (const r of d.unplaced.values()) observeRun(alloc, r);
+  for (const m of d.markOps) alloc.observe(m.id);
+};
+
 export const createTxnLoop = (
   initialDoc: Doc,
   opts?: { peer?: string; alloc?: Allocator; onSkip?: SkipSink; schema?: Schema },
@@ -263,11 +279,10 @@ export const createTxnLoop = (
   // long-standing contract; unchanged for every existing consumer). INJECTED (`opts.alloc`): the
   // caller hands in its own Allocator instead -- the seam a consumer needs when the editor's peer
   // is NOT distinct from the seed doc's own authoring peer (e.g. `@zettel/editor` mounting a
-  // region of a record authored by that SAME peer). The loop NEVER observes the seed doc, so the
-  // default's counter-1 start would collide with any same-peer id already in the seed; an injected
-  // allocator pre-seeded to the record's high-water (and shared across sibling editors) is how a
-  // caller closes that gap -- see @zettel/editor's createEditor `alloc` opt and RegionEditors.
+  // region of a record authored by that SAME peer). Either way the allocator observes the seed
+  // doc, so this loop's ids outrank every id in it and its inserts sort as causally later.
   const alloc = opts?.alloc ?? createAllocator(opts?.peer ?? "user", 1);
+  observeDoc(alloc, initialDoc);
   // The session's History: the caller is itself the local peer (same id the allocator
   // above uses), and every committed edit AND every undo/redo becomes one HistoryEntry --
   // see history.ts. `history` carries NO caret/selection field, ever (Doc/History purity).

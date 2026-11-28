@@ -1,7 +1,8 @@
-import { pid, pidEquals, serializePositionId, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
+import { pid, pidEquals, rankCompare, serializePositionId, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
 import { txnStamp } from "./txn-stamp.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
+import type { RunStore } from "./store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
@@ -50,8 +51,61 @@ const idOfPositionInRun = (r: Run, i: number): PositionId =>
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 // `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`); a splice stamps it onto
 // its `livenessId` so the liveness register compares clock first, name second.
-export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc =>
-  carryReadings(doc, applyOpUncached(doc, op, onSkip, clock), op);
+export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc => {
+  const placed = op.op === "splice" && !op.path?.length ? placeSplice(doc, op, onSkip) : op;
+  return placed === undefined ? doc : carryReadings(doc, applyOpUncached(doc, placed, onSkip, clock), placed);
+};
+
+const at = (id: PositionId): string => `${id.peer}@${id.counter}`;
+
+// The splice as it will apply, or undefined when it is refused. Placement is resolved here,
+// not in the store, so a sibling longer than one store leaf is stepped over whole, and
+// `carryReadings` sees the anchor actually used.
+const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefined => {
+  const report = (code: Skip["code"], detail: string): void => onSkip?.({ code, detail });
+  let first: PositionId | undefined;
+  let last: PositionId | undefined;
+  for (const r of op.insert?.content ?? []) {
+    if (runLength(r) === 0) continue;
+    const id = idOfPositionInRun(r, 0);
+    if (last !== undefined && rankCompare(id, last) <= 0) {
+      report("insert-ids-not-ascending", `${at(id)} does not outrank ${at(last)}`);
+      return undefined;
+    }
+    first ??= id;
+    last = idOfPositionInRun(r, runLength(r) - 1);
+  }
+  const targets = [...op.deleteIds, ...(op.reviveIds ?? [])];
+  const absent = targets.filter((id) => doc.store.offsetOf(id) === null).length;
+  if (absent > 0) report("target-absent", `${absent} of ${targets.length} delete/revive ids not in doc`);
+  if (first === undefined) return op;
+  const after = effectiveAfter(doc.store, op.insert!.after, first);
+  if (after === undefined) {
+    report("anchor-absent", `insert after ${at(op.insert!.after as PositionId)}, not in doc`);
+    const { insert: _, ...rest } = op;
+    return targets.length > 0 ? rest : undefined;
+  }
+  return after === op.insert!.after ? op : { ...op, insert: { ...op.insert!, after } };
+};
+
+// Steps past the atoms after `after` that outrank `first`: concurrent siblings at this anchor,
+// and their descendants, sort before the new content. Undefined when `after` is not in the store.
+const effectiveAfter = (store: RunStore, after: InsertRef, first: PositionId): InsertRef | undefined => {
+  let eff = after;
+  let found = after === "doc-start";
+  for (const r of after === "doc-start" ? store.runs() : store.runsFrom(after)) {
+    let i = 0;
+    if (!found) {
+      found = true;
+      i = r.kind === "text" ? (after as PositionId).counter - r.startId.counter + 1 : 1;
+    }
+    if (i >= runLength(r)) continue;
+    // Ids ascend within a text run, so its first remaining atom ranks lowest.
+    if (rankCompare(idOfPositionInRun(r, i), first) <= 0) return eff;
+    eff = idOfPositionInRun(r, runLength(r) - 1);
+  }
+  return found ? eff : undefined;
+};
 
 const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc => {
   const skip = (code: Skip["code"], detail: string): Doc => {

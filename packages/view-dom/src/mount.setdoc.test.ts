@@ -42,7 +42,7 @@ test("setDoc shows the new document, pings subscribers, and echoes nothing", () 
 test("setDoc preserves the local caret across the swap", () => {
   handle = mount(root, base, { peer: "local" });
   selectAt(root.querySelector("p")!, 4); // model offset 5
-  const next = apply(base, tx({ origin: "peer", peer: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+  const next = apply(base, tx({ origin: "peer", peer: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 10), "XY")])));
 
   handle.setDoc(next);
 

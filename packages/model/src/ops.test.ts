@@ -15,7 +15,7 @@ import type { IslandRun } from "./runs.js";
 
 test("insert splits a text run and preserves ids", () => {
   const d = doc(text(pid("a", 0), "ac"));
-  const op = spliceAt(d, 1, 0, [text(pid("b", 0), "b")]);
+  const op = spliceAt(d, 1, 0, [text(pid("b", 2), "b")]);
   expect(materialize(applyOp(d, op))).toBe("abc");
 });
 
@@ -48,7 +48,7 @@ test("splice preserves existing markOps", () => {
     op: "mark",
     markOp: { id: pid("a", 3), type: "bold", action: "add", start: anchorAt(base, 0, "after"), end: anchorAt(base, 3, "before") },
   });
-  const d2 = applyOp(withMark, spliceAt(withMark, 1, 0, [text(pid("b", 0), "X")]));
+  const d2 = applyOp(withMark, spliceAt(withMark, 1, 0, [text(pid("b", 4), "X")]));
   expect(d2.markOps).toHaveLength(1);
   expect(materialize(d2)).toBe("aXbc");
 });
@@ -113,7 +113,7 @@ test("in-slot edit keeps the outer sumTree store multi-chunk (no collapse)", () 
   expect(beforeChunks.length).toBeGreaterThan(1); // sanity: genuinely multi-chunk
 
   const path: Path = [{ islandId, slotId: "body" }];
-  const op = { ...spliceAt(inner, 1, 0, [text(pid("c", 0), "Q")]), path };
+  const op = { ...spliceAt(inner, 1, 0, [text(pid("c", 3), "Q")]), path };
   const after = applyOp(before, op);
 
   const afterChunks = [...after.store.chunks()];

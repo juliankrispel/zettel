@@ -43,7 +43,7 @@ test("commit -> undo restores the pre-edit reading; redo re-applies", () => {
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
   const before = d;
-  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "b")]));
   d = apply(d, t); h = commit(h, t, before);
   expect(materialize(d)).toBe("abc");
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
@@ -174,7 +174,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
@@ -182,7 +182,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   expect(materialize(d)).toBe("ac");
 
   // A remote edit lands on the doc in between the undo and the redo.
-  const remoteInsert = tx({ origin: "remote", peer: "remote" }, spliceAt(d, 2, 0, [text(pid("remote", 0), "Z")]));
+  const remoteInsert = tx({ origin: "remote", peer: "remote" }, spliceAt(d, 2, 0, [text(pid("remote", 3), "Z")]));
   d = apply(d, remoteInsert);
   expect(materialize(d)).toBe("acZ");
 
@@ -311,7 +311,7 @@ test("redo of an undone replace reapplies both halves (delete + insert)", () => 
   const alloc = createAllocator("a", 1_000_000);
 
   // Replace "b" with "X": delete offset 1, insert "X" after 'a'.
-  const repTx = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 1, [text(pid("a", 0), "X")], undefined, undefined, pid("a", 900)));
+  const repTx = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 1, [text(pid("a", 3), "X")], undefined, undefined, pid("a", 900)));
   const base1 = d; d = apply(d, repTx); h = commit(h, repTx, base1);
   expect(materialize(d)).toBe("aXc");
 
@@ -327,7 +327,7 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
@@ -356,11 +356,11 @@ test("a barrier entry is its own unit even with a shared undoGroup", () => {
   // Two invertible edits and one barrier (island op) all committed with the SAME
   // defined undoGroup — per spec §D a barrier is uncrossable and always its own
   // unit, so it must NOT coalesce with adjacent same-group edits.
-  const t1 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const t1 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 2), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
-  const t2 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 1), "d")]));
+  const t2 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 3), "d")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("abcd");
 

@@ -182,7 +182,7 @@ test("G-11: one unspellable mark reports ONCE, not once per run", () => {
 test("export is the CURRENT text: a pending suggest-insert is dropped and reported, a suggest-delete stays (spec §4)", () => {
   let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "the quick brown fox"));
   // Insert "slow " after "quick": creates "the quickslow  brown fox" with "slow " in a new text node
-  d = applyOp(d, { op: "splice", deleteIds: [], insert: { after: pid("a", 9), content: [text(pid("bot", 0), "slow ")] } });
+  d = applyOp(d, { op: "splice", deleteIds: [], insert: { after: pid("a", 9), content: [text(pid("bot", 20), "slow ")] } });
   // Now mark "quick" for deletion and "slow " for insertion as a proposal
   d = applyOp(d, addMark(d, 5, 10, "suggest-delete", pid("bot", 50), "bot.99"));
   d = applyOp(d, addMark(d, 10, 15, "suggest-insert", pid("bot", 51), "bot.99"));

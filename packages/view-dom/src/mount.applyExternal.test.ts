@@ -102,7 +102,7 @@ test("caret preserved: a remote insert strictly before the local caret shifts th
   const before = handle.getDoc();
   const remoteTxn: Transaction = tx(
     { origin: "remote", peer: "peer" },
-    spliceAt(before, 2, 0, [text(pid("peer", 0), "XY")]), // strictly before offset 5
+    spliceAt(before, 2, 0, [text(pid("peer", 10), "XY")]), // strictly before offset 5
   );
   handle.applyExternal(remoteTxn);
 

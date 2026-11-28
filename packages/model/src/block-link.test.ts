@@ -34,7 +34,7 @@ test("text-edit-elsewhere: position tracks the insert width, handle id unchanged
   expect(resolveBlock(d, P2)).toEqual({ position: 4, exact: true });
 
   // Insert "XY" into P1's block (offset 1), well away from P2's marker.
-  const d2 = apply(d, tx(meta(), spliceAt(d, 1, 0, [text(pid("v", 0), "XY")])));
+  const d2 = apply(d, tx(meta(), spliceAt(d, 1, 0, [text(pid("v", 50), "XY")])));
   expect(materialize(d2)).toBe(" XYone two");
   // P2 shifted right by exactly the insert width (2); same id, still exact.
   expect(resolveBlock(d2, P2)).toEqual({ position: 6, exact: true });

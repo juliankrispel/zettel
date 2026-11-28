@@ -32,7 +32,7 @@ const assertIdUniqueness = (d: Doc): void => {
 
 test("apply runs ops left to right", () => {
   const d = doc(text(pid("a", 0), "ac"));
-  const t = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 0), "b")]));
+  const t = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 2), "b")]));
   expect(materialize(apply(d, t))).toBe("abc");
 });
 
@@ -83,7 +83,7 @@ test("regression: undo of a delete revives in place — no id-reusing duplicate 
   // Insert "X" at offset 3 (right after the revived "v", before "e") — its anchor is
   // "the position after offset 2", i.e. the revived "v" atom itself (base:2), the id
   // the bug double-matched.
-  const insertTx = tx(meta, spliceAt(undone, 3, 0, [text(pid("x", 0), "X")]));
+  const insertTx = tx(meta, spliceAt(undone, 3, 0, [text(pid("x", 901), "X")]));
   const withX = apply(undone, insertTx);
   expect(materialize(withX)).toBe("ajvXea"); // single X, not "ajvXeaX"
   assertIdUniqueness(withX);

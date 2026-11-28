@@ -220,7 +220,7 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
   // The type-over: ONE splice, delete [a,b) + insert "X" -- exactly planEdit's "replace"
   // shape, exactly what a real type-over-a-selection gesture produces.
   let h = emptyHistory("user");
-  const editAlloc = createAllocator("user", 1);
+  const editAlloc = createAllocator("user", UNDO_BLOCK_COUNT * LEAF); // above every id in doc0
   const plan = planEdit(doc1, editAlloc, { kind: "replace", lo: a, hi: b, text: "X" }, undefined, undefined, 0);
   expect(plan).not.toBeNull();
   const preEditDoc = doc1;

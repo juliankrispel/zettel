@@ -74,7 +74,7 @@ test("row (a) before: insert strictly before the caret shifts the restored caret
 
   // Insert 2 chars at model offset 2 (< 5, strictly before the caret).
   const before = handle.getDoc();
-  const op = spliceAt(before, 2, 0, [text(pid("ins", 0), "XY")]);
+  const op = spliceAt(before, 2, 0, [text(pid("ins", 10), "XY")]);
   handle.dispatch(op);
   const after = handle.getDoc();
 

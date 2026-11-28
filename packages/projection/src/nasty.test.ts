@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, marker, text, doc, spliceAt, turnInto, indent, tx, compose, apply, rebase, type Transaction } from "@zettel/model";
+import { pid, marker, text, doc, spliceAt, turnInto, indent, tx, apply, type Transaction } from "@zettel/model";
 import { project } from "./project.js";
 import type { ChildNode } from "./tree.js";
 
@@ -15,17 +15,9 @@ const shapeOf = (b: ChildNode): string =>
   (b.children.length ? `{${b.children.map(shapeOf).join(",")}}` : "");
 const shape = (d: ReturnType<typeof doc>) => project(d).children.map(shapeOf).join(",");
 
-// Apply concurrent txs (all from `base`) in `order`, rebasing each over the composed prefix already applied.
-const applyAll = (base: ReturnType<typeof doc>, order: Transaction[]): ReturnType<typeof doc> => {
-  let d = base;
-  const applied: Transaction[] = [];
-  for (const t of order) {
-    const rebased = applied.length ? rebase(t, applied.reduce((acc, a) => compose(acc, a))) : t;
-    d = apply(d, rebased);
-    applied.push(rebased);
-  }
-  return d;
-};
+// Apply concurrent txs (all from `base`) in `order`; plain `apply` orders coincident inserts itself.
+const applyAll = (base: ReturnType<typeof doc>, order: Transaction[]): ReturnType<typeof doc> =>
+  order.reduce((d, t) => apply(d, t), base);
 
 test("concurrent indent + turn-into + two conflicting splits converge to the same projected tree", () => {
   const base = doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "x"));
@@ -34,8 +26,8 @@ test("concurrent indent + turn-into + two conflicting splits converge to the sam
   // Each split's new list-item carries distinguishing inline text ("c"/"d") so that a
   // tiebreak-order regression is actually observable in `shape` — two structurally
   // identical siblings swapping places would otherwise be invisible to the assertion.
-  const t3 = tx(meta("c"), spliceAt(base, 3, 0, [marker(pid("c", 0), "list-item", {}, pid("a", 0)), text(pid("c", 1), "c")])); // split at end
-  const t4 = tx(meta("d"), spliceAt(base, 3, 0, [marker(pid("d", 0), "list-item", {}, pid("a", 0)), text(pid("d", 1), "d")])); // ALSO at end -> coincident with t3, forces rebaseSplice
+  const t3 = tx(meta("c"), spliceAt(base, 3, 0, [marker(pid("c", 3), "list-item", {}, pid("a", 0)), text(pid("c", 4), "c")])); // split at end
+  const t4 = tx(meta("d"), spliceAt(base, 3, 0, [marker(pid("d", 3), "list-item", {}, pid("a", 0)), text(pid("d", 4), "d")])); // ALSO at end -> coincident with t3
   const orderA = applyAll(base, [t1, t2, t3, t4]);
   const orderB = applyAll(base, [t4, t3, t2, t1]);
   expect(() => project(orderA)).not.toThrow();

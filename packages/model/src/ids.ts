@@ -9,6 +9,11 @@ export const pidEquals = (a: PositionId, b: PositionId): boolean =>
 export const pidCompare = (a: PositionId, b: PositionId): number =>
   a.peer < b.peer ? -1 : a.peer > b.peer ? 1 : a.counter - b.counter;
 
+// Counter first, then peer. Allocators mint above every counter they have seen, so a higher
+// rank is never causally before a lower one; this orders concurrent inserts at one anchor.
+export const rankCompare = (a: PositionId, b: PositionId): number =>
+  a.counter - b.counter || (a.peer < b.peer ? -1 : a.peer > b.peer ? 1 : 0);
+
 // A stamp is a position id carrying a Lamport clock. The clock decides a
 // last-writer-wins race before the writer's name does; identity (`pidEquals`,
 // `serializePositionId`) ignores it. A clock of 0 is the same as no clock, so the
@@ -52,34 +57,24 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
     ? a === b
     : pidEquals(a, b) && clockOf(a) === clockOf(b);
 
-// `observe`: bump this allocator's own
-// high-water mark past `id`'s counter WITHOUT minting anything -- a no-op when
-// `id.peer` differs from this allocator's own `peer` (this allocator only ever
-// mints ids under its own peer, so an id under a DIFFERENT peer can never
-// collide with, or need to outrank via same-peer counter comparison, anything
-// this allocator will later hand out; a cross-peer LWW race is decided by the clock,
-// and by peer name only on a tie, never by counter -- see `stampCompare`). For a
-// MATCHING peer, `observe` guarantees every id `alloc(n)` mints AFTER this call has
-// counter > `id.counter` -- i.e. it strictly outranks `id` whenever the clocks tie (the
-// counter is the last tiebreak). This is what lets `applyExternal` (a peer's
-// transaction integrated OUTSIDE the local History/allocator's own increment path)
-// keep a later local `undo`'s counter-ops dominating a same-peer remote op it
-// neutralizes, exactly mirroring the "solo exactness" guarantee already
-// given to same-peer chains produced entirely through this allocator's own `alloc`.
+// `observe`: bump this allocator's high-water mark past `id`'s counter WITHOUT minting anything,
+// whatever peer `id` belongs to. Every id `alloc(n)` mints after this call has counter >
+// `id.counter`, so it outranks `id` by `rankCompare` (the insert order) and, for a same-peer id,
+// by `pidCompare` when clocks tie.
 export interface Allocator { readonly peer: PeerId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
 
 // THE COUNTER CEILING. A counter is a safe integer, so the largest one an allocator can hand out
 // is `MAX_COUNTER`; stepping past it is not representable (`next++` sticks at 2^53 and mints the
 // same id forever). An allocator therefore EXHAUSTS instead: it is exhausted once it has observed
-// an id of its own peer at or past `MAX_COUNTER` (a range tail included, an overflowing one too),
+// an id at or past `MAX_COUNTER` (a range tail included, an overflowing one too),
 // or once an `alloc(n)` could not hand out n counters all at or below it. Exhausted, every
 // `alloc` THROWS `noIdsLeft` and hands out nothing (never a partial batch); observation never
 // throws. A missing id is refused, never substituted: IGNORING a too-large id is no fix, because
 // its neighbours stay reachable and the allocator would silently re-mint live or claimed ids.
 //
-// The consequence, stated plainly: a transaction carrying an id with a peer's name and the
-// maximum counter exhausts that peer's ids on every replica that sees it, and the peer can no
-// longer write under that name. This is a documented limit (ids are not authenticated).
+// The consequence, stated plainly: a transaction carrying an id with the maximum counter
+// exhausts every allocator that sees it, and those peers can no longer write. This is a
+// documented limit (ids are not authenticated).
 export const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
 // `next` of an exhausted allocator: one past the ceiling (2^53, exactly representable).
 export const EXHAUSTED_COUNTER = MAX_COUNTER + 1;
@@ -108,7 +103,6 @@ export const createAllocator = (peer: PeerId, start = 0): Allocator => {
       return Array.from({ length: n }, () => pid(peer, next++));
     },
     observe: (id) => {
-      if (id.peer !== peer) return;
       const c = readCounter(id.counter);
       if (c !== undefined && c >= next) next = c + 1;
     },

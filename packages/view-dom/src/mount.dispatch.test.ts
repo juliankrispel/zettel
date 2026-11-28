@@ -62,7 +62,7 @@ test("dispatch of a text (splice) op edits the doc and renders the DOM", () => {
   const p = root.querySelector("p")!;
   selectIn(p, 2); // caret between "he" and "llo" -- offset 3 in doc terms (marker + 2 chars)
 
-  handle.dispatch(spliceAt(handle.getDoc(), 3, 0, [text(pid("ins", 0), "XY")]));
+  handle.dispatch(spliceAt(handle.getDoc(), 3, 0, [text(pid("ins", 10), "XY")]));
 
   // materialize includes the paragraph marker's own " " (doc.ts's materialize: a marker
   // run renders as a literal space) -- " heXYllo", not "heXYllo".
@@ -89,11 +89,11 @@ test("dispatch accepts an array of ops as ONE compound transaction / ONE undo un
   const before = materialize(handle.getDoc());
 
   handle.dispatch([
-    spliceAt(handle.getDoc(), 1, 0, [text(pid("ins1", 0), "A")]), // -> "Ahello"
+    spliceAt(handle.getDoc(), 1, 0, [text(pid("ins1", 10), "A")]), // -> "Ahello"
   ]);
   const mid = handle.getDoc();
   handle.dispatch([
-    spliceAt(mid, positionCount(mid), 0, [text(pid("ins2", 0), "B")]), // append "B" at doc end
+    spliceAt(mid, positionCount(mid), 0, [text(pid("ins2", 11), "B")]), // append "B" at doc end
   ]);
   expect(materialize(handle.getDoc())).toBe(" AhelloB");
 

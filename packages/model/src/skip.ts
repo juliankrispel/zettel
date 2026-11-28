@@ -37,7 +37,15 @@ export type SkipCode =
   // An island-file naming an id the collection already holds. Ids are minted once (one
   // allocator counter space per peer; a post-retirement second life mints a FRESH id), so a
   // duplicate is redelivery or hostility — either way the first value stands and we say so.
-  | "island-file-duplicate";
+  | "island-file-duplicate"
+  // A splice whose inserted ids do not ascend by `rankCompare`. A concurrent insert at the same
+  // anchor could land inside it, so the whole op is refused.
+  | "insert-ids-not-ascending"
+  // A splice inserting after an id the doc does not hold. Nothing is inserted; its deletes and
+  // revives still apply.
+  | "anchor-absent"
+  // A splice deleting or reviving ids the doc does not hold. The ids it does hold still apply.
+  | "target-absent";
 
 export interface Skip {
   readonly code: SkipCode;

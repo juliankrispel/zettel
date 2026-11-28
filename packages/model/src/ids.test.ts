@@ -65,8 +65,8 @@ test("observe is a no-op for a lower-or-equal same-peer counter (never rewinds)"
   expect(alloc.alloc(1)).toEqual([pid("a", 11)]);
 });
 
-test("observe is a no-op for a different peer (this allocator only ever mints under its own peer)", () => {
+test("observe raises the counter past a different peer's id, so this allocator's ids outrank it", () => {
   const alloc = createAllocator("a", 1);
   alloc.observe(pid("peer", 9_999));
-  expect(alloc.alloc(1)).toEqual([pid("a", 1)]);
+  expect(alloc.alloc(1)).toEqual([pid("a", 10_000)]);
 });
