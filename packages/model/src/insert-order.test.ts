@@ -104,6 +104,34 @@ for (const [name, make] of backends) {
     expect(skips.map((s) => s.code)).toEqual(["anchor-absent"]);
   });
 
+  test(`an absent anchor drops the insert and keeps the op's deletes (${name})`, () => {
+    const base = make([text(pid("m", 0), "xy")]);
+    const skips: Skip[] = [];
+    const op = insert("a", pid("z", 9), [text(pid("a", 5), "A")], { deleteIds: [pid("m", 0)], livenessId: pid("a", 6) });
+    const out = apply(base, op, (s) => skips.push(s));
+    expect(materialize(out)).toBe("y");
+    expect(skips.map((s) => s.code)).toEqual(["anchor-absent"]);
+  });
+
+  test(`an absent anchor inside a slot is reported (${name})`, () => {
+    const base = make([text(pid("m", 0), "x"), island(pid("m", 1), "figure", {}, { body: doc(text(pid("m", 2), "ab")) })]);
+    const skips: Skip[] = [];
+    const op = insert("a", pid("z", 9), [text(pid("a", 5), "A")], { path: [{ islandId: pid("m", 1), slotId: "body" }] });
+    const out = apply(base, op, (s) => skips.push(s));
+    expect(serialize(out)).toBe(serialize(base));
+    expect(skips.map((s) => s.code)).toEqual(["anchor-absent"]);
+  });
+
+  test(`a revive of an absent id is reported and the present id revives (${name})`, () => {
+    const deleted = apply(make([text(pid("m", 0), "xy")]), tx({ origin: "a", peer: "a" }, { op: "splice", deleteIds: [pid("m", 0)], livenessId: pid("a", 5) }));
+    expect(materialize(deleted)).toBe("y");
+    const skips: Skip[] = [];
+    const revive = tx({ origin: "a", peer: "a" }, { op: "splice", deleteIds: [], reviveIds: [pid("z", 9), pid("m", 0)], livenessId: pid("a", 6) });
+    const out = apply(deleted, revive, (s) => skips.push(s));
+    expect(materialize(out)).toBe("xy");
+    expect(skips.map((s) => s.code)).toEqual(["target-absent"]);
+  });
+
   test(`a delete of an absent id is reported (${name})`, () => {
     const base = make([text(pid("m", 0), "xy")]);
     const skips: Skip[] = [];

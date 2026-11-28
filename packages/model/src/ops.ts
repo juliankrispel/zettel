@@ -76,7 +76,7 @@ const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefine
     last = idOfPositionInRun(r, runLength(r) - 1);
   }
   const targets = [...op.deleteIds, ...(op.reviveIds ?? [])];
-  const absent = targets.filter((id) => doc.store.offsetOf(id) === null).length;
+  const absent = onSkip ? targets.filter((id) => doc.store.offsetOf(id) === null).length : 0;
   if (absent > 0) report("target-absent", `${absent} of ${targets.length} delete/revive ids not in doc`);
   if (first === undefined) return op;
   const after = effectiveAfter(doc.store, op.insert!.after, first);
