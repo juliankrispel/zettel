@@ -284,8 +284,24 @@ core: islands with no position (`doc.unplaced`, `op: "island-file"`), re-minting
 (`reMint`), island retirement (`retireIsland`, the reserved `island-retire` mark, and the
 re-mint arm of `invert`), and the undo barriers that exist for them. A search found no other
 real user of any of these; the rest is plumbing in serialize, the clock walk, the txn loop
-and every place a document is constructed. `@zettel/test-islands` and two tests outside the
-package import it and are edited too. Retirement of a mark by name is a separate mechanism
+and every place a document is constructed. Only `@zettel/test-islands` imports the package, but five
+tests and one fuzz generator use the comment island through it as "a second island type";
+they move to a small test-only island (inventory of 2026-11-28).
+
+Calls made for step 0, each beyond the list above and each removable only because step 0
+leaves it with one value or no caller:
+
+- A record with format version 2 (the version that carried islands with no position) is
+  refused on load, instead of loading with those islands silently dropped.
+- `IslandHit.placement` goes: it would have one value.
+- `opInvertible` goes: it would be true for every operation.
+- `"island-retire"` leaves the reserved mark names.
+- `retirerMap` and `retirerOf` go: no caller outside one deleted test.
+- An id-form remove that names an island now inverts to nothing. Nothing in the repository
+  writes one.
+- Kept: the id-range shape `propsIds` scans for in island props (`high-clock.ts`). Its only
+  producer was the comment proposal, but it is a documented shape for any facet and step 2
+  removes the facet scan anyway. Retirement of a mark by name is a separate mechanism
 and is not touched here (see "Decided by Julian", 3).
 
 **Step 1. Island views passed to `mount`.** `views` option, `ctx.slot`, the render context
@@ -303,9 +319,10 @@ Views come before the model change because the table's new view needs to read a 
 list, and the render context cannot reach a slot today.
 
 Model and projection after steps 0 and 2: an estimated 170 to 210 code lines out and 60 to
-115 in, so 55 to 145 fewer, plus the 208-line thread package. Tests: about 26 files are
-rewritten because a per-type operation or a registry is their subject; four of them (the
-thread package's) are deleted outright. Tables are also built from today's `props` shape
+115 in, so 55 to 145 fewer, plus the thread package (371 source lines with comments). Tests: about 26 files are
+rewritten because a per-type operation or a registry is their subject; in step 0, nine are
+deleted outright (the thread package's four and five whose subject is a removed mechanism),
+two are split and five move to the test-only island. Tables are also built from today's `props` shape
 outside the table package: block insertion in `@zettel/editor`, HTML paste in `view-dom`,
 the fuzz generators and one benchmark. Each changes in step 2.
 
