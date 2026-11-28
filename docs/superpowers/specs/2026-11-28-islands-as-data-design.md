@@ -1,0 +1,383 @@
+# Islands as data (schema phase 1b)
+
+Status: draft for Julian, 2026-11-28. Nothing here is built.
+
+## Intent
+
+An island is a thing in a document with its own editable regions: a table's cells, a figure's
+caption. Today each island type ships code that runs inside `apply`, inside undo and inside the
+reading (a "model facet" and a "projection facet"), found through two global registries. An
+outside developer who wants a new island type has to write a small merge engine.
+
+After this work an island type is described, not programmed. Core applies, inverts and reads
+every island with the two operations it already has, `splice` and `mark`. The island package
+keeps only what is truly its own: how it is drawn, and its commands, which are ordinary splices
+and marks.
+
+Why now: phase 1 of the schema design ends with "island model and projection facets come from
+the schema; the two registries go". This replaces that sentence with a stronger one: there are
+no facets. It also removes the schema design's one admitted flaw, that island code made the
+schema "not purely data" and forced peers to agree on a code version.
+
+Julian chose this direction on 2026-11-28 ("B seems like the best direction right?", then "lets
+go"), with comment threads leaving the repository first.
+
+## Terms
+
+- **Carrier**: the island's one position in the text of a block. Unchanged from today
+  (`IslandRun`).
+- **Slot**: a small document of its own that hangs off the carrier under a string key.
+  Unchanged from today. Edits inside it are addressed by a path.
+- **Attribute**: a value on the carrier that can change after birth, for example a figure's
+  width.
+- **Birth data**: values set when the carrier is inserted and never changed, for example a
+  figure's asset. Today's `props`.
+
+## Goals
+
+1. `apply`, `invert`, `project` and the incremental projector call no per-type code for any
+   island. The model and projection island registries, `op: "island"` and `IslandChange` are
+   removed.
+2. Tables, figures and file cards work as before for the user: typing in a cell, adding and
+   removing rows and columns, resizing a figure, undo and redo of each, and two peers doing
+   these concurrently.
+3. Two peers adding a row after the same row get the same order, and a new row lands next to
+   its anchor. (Today's table code puts a lower-sorting id at the end of the table; run and
+   confirmed on 2026-11-27.)
+4. An outside developer adds an island type with editable regions by writing a definition and
+   a view. No reducer, no inverse, no id walker, no projection function.
+5. Less code in core and in the island packages than today, measured.
+
+## Non-goals
+
+- Changing what an island is in the document. The carrier stays one position inside a block's
+  text, and slots stay separate documents addressed by path. Making an island a block of its
+  own was investigated and is not done: it needs a caret position before and after a block
+  that has no text, which this code has no precedent for.
+- Putting cells into the main sequence as nested blocks ("approach C"). Investigated on
+  2026-11-27: not smaller, needs new reader rules, and about 45 editing sites lose the
+  isolation they get today from a slot being a whole document.
+- Block views and mark views passed in. That is schema phase 2.
+- Comment threads. They leave the repository in step 0 and come back later, outside core, as
+  a test of the finished API.
+- The known gaps around islands that exist today and are not caused by facets: no arrow-key
+  entry or exit of a region, every cell reconciled on every commit, nested islands not bound
+  for editing, the Playwright suites never run.
+
+## Anti-goals
+
+- A new operation kind. If something cannot be said with `splice` and `mark`, it is not in
+  this design.
+- New rules in core that only a table needs.
+- A change in what the user sees when typing in a cell or a caption.
+- Silent loss: an edit addressed to a slot or attribute core does not know is still stored and
+  still converges, as unknown blocks and marks are today.
+
+## Constraints
+
+- Old records need not load (Julian, 2026-11-26).
+- `@zettel/model` imports no other `@zettel/*` package.
+- A local commit throws when `apply` refuses or trims its splice (merged 2026-11-28). Every
+  command below must build transactions that pass: ids from the loop's allocator, anchors and
+  delete targets present in the doc they address.
+- The investigations this design rests on were read-only and made at commit `90ccce6`, before
+  the insert-order merge. Figures from them are estimates. The plan's first task re-measures.
+
+## Approaches
+
+Three were on the table (page: https://claude.ai/artifact/GpqEGTuh1esSv1QRtB4KRj).
+
+- **A. Facets on the schema.** Today's per-type code, found through the schema object instead
+  of a global. Smallest change. The outside developer still writes a merge engine, which
+  Julian named as the thing a framework should spare them.
+- **B. Today's islands with the per-type code removed (chosen).** Carrier and slots as today;
+  everything that changes is a splice or a mark.
+- **C. One tree.** Cells become nested blocks in the main sequence. Removes paths and slots,
+  but see Non-goals.
+
+B was held up by one thing: concurrent inserts did not converge in plain `apply`, so two peers
+adding a row could disagree. That is fixed in core as of `c180017`, and the rule runs inside
+slots (`insert-order.test.ts`, "two inserts at the same anchor inside a slot converge").
+
+Two shapes of B were investigated. This design is the **atom-carrier** one. The view
+investigation mostly costed a block-carrier variant; only its atom-variant figures apply here.
+
+## How it works
+
+### What stays exactly as it is
+
+The carrier run, slots as documents, path-addressed splices and marks, lazy creation of a slot
+on first write, inversion along a path, and how a region is edited once it is bound (one
+binding per region, about 200 lines in the mount). A text edit inside a cell is applied and
+inverted by core today with no facet; that does not change.
+
+What does change in the view is when an island's element is rebuilt and how a view reaches its
+slots. See "Views".
+
+### The one new rule in core: attributes on a carrier are marks
+
+A value that changes after birth is written as a `mark` over the carrier's one position, and
+read as "last writer wins" by the existing mark fold (clock first, then peer name).
+
+- Core surfaces these on the island's node as `attrs`, next to the birth data.
+- The reading is: the winning mark if there is one, else the birth value of the same name.
+  Block type and parent already work this way (a value on the run that a mark overrides).
+- An attribute mark uses the fixed edge rule, so it stays on the carrier and never spreads to
+  the text typed next to it. Block attributes already do this; an island's declared attribute
+  names join the same list.
+- Clearing an attribute is removing the mark, never writing `null` (a `null` mark value reads
+  as `true` today).
+- An attribute survives the carrier being deleted and revived.
+
+An island type is declared so core knows its attribute names:
+
+```ts
+const figure = defineIsland("figure", { attrs: { width: "number" } });
+```
+
+That is the whole definition. It is data. It is a fourth kind of schema definition, beside
+block, mark and inline object, with the same checks block attributes get (a name cannot also
+be a mark; one name has one type).
+
+The rule is one sentence but touches five places: the definition kind; the edge rule for the
+declared names; an `attrs` field on the island's node; and both readers, which fold the marks
+at the carrier's position and keep only the declared names (a bold or a link that spans the
+carrier covers its position too, and is not an attribute).
+
+Island definitions are exported by the island packages. `@zettel/model`'s built-in default
+schema names no island, as the schema design requires, so a host composes them in;
+`createEditor` does this where it registers the built-in islands today. A mark's anchors are
+fixed when it is written, by the writer's schema. So a peer whose schema lacks the definition
+still stores and forwards a width mark correctly; it only does not show it. The writer always
+has the definition, because the command that writes the mark ships in the same package.
+
+### What core does with slots: nothing new
+
+Core projects every stored slot under its key, as its fallback for an unregistered island type
+already does. No slot is declared. A slot is read under the document's root rule, as today.
+
+The schema design promised a per-slot root rule (`slots: { caption: { contains: [...] } }`).
+This design does not build it, because nothing shipped needs it. It can be added later without
+changing anything here.
+
+### Table
+
+| Today (per-type code) | After (core) |
+|---|---|
+| Row and column order: id lists in `props`, merged by `insertOrdered` | Two slots, `rows` and `columns`. A row is one block in the `rows` slot. Adding a row is a splice into that slot, ordered by core's rule. |
+| Row and column removal: three hand-written last-writer-wins registers | Deleting or reviving that block. The register is core's own. |
+| Undo of each: `invertChange` | Core's splice inverse, carried along the path. |
+| Cell text | Unchanged: slot keyed `row|column`, created on first write. |
+| Grid for the view: built by the projection facet | The table's view asks for the live blocks of `rows` and `columns` (`ctx.blocks`, see "Views") and places a cell for each pair. An unwritten cell is an empty region, seeded on first focus as today. |
+
+A new table is inserted with its `rows` and `columns` slots already filled, inside the carrier
+run, as the first cell is today. Later rows are path splices into the slot.
+
+The `rows` and `columns` slots are ordinary documents. Nobody types in them, because the view
+never makes them editable. A peer that writes text into one, or nests one row under another,
+changes nothing: `ctx.blocks` reads the stored block markers that are live, in order, and
+nothing else. It does not read the projection, which shows an empty slot as one implicit
+block. This is why no "a slot may forbid text" rule is needed, and schema amendment item 5
+("root must allow the text block") can stay as written.
+
+Cells of a removed row stay stored and are still projected. The view does not show them. That
+is wasted work in proportion to removed rows; a rule to skip them would be a table-shaped rule
+in core, so it is left out.
+
+### Figure and file card
+
+- Figure: `width` is an attribute. `asset` and `alt` are birth data. `caption` and `media`
+  are slots, as today. Resize becomes one `addMark`; undo is core's mark inverse. A drag
+  already commits once, on release. Resizing with the arrow keys writes one mark per key
+  press, and marks are a log that only grows; whether to batch that is left to the builder.
+- File card: birth data only, no slots, no attributes. Its model facet is already the identity.
+
+### Merged cells
+
+Today 91 lines in the table package (71 of them a resolver that runs at read time) plus a
+third liveness register. Two ways forward; Julian decides (see Open for Julian):
+
+- **Drop for now (recommended).** The simple table is the test of this design. Merges come
+  back later as a third slot, `merges`, one block per merge with its four fields as attribute
+  marks; the resolver returns unchanged, in the package. Dropping also changes paste: a
+  pasted HTML table with `rowspan` or `colspan` comes in as a plain grid, because the paste
+  code in `view-dom` builds merges today.
+- **Keep.** Build the `merges` slot now. About 100 to 110 lines stay in the table package.
+
+### Views
+
+Today a view author writes two halves that must agree by hand: `render` creates each editable
+region and invents a `data-z-slot` value; `enumerateHosts` finds those elements again and
+parses the value back into a path. Then the type is registered in a third global registry.
+
+After: views are passed to `mount`, and the render context places a region in one call.
+
+```ts
+const calloutView = {
+  render: (node, ctx) => {
+    const el = document.createElement("aside");
+    ctx.slot("title", el.appendChild(document.createElement("header")));
+    ctx.slot("body", el.appendChild(document.createElement("div")));
+    return el;
+  },
+};
+mount(el, { schema, views: { callout: calloutView } });
+```
+
+`ctx.slot` makes the element editable, paints the slot, and hands the element and its path to
+the mount. The view registry and both `enumerateHosts` functions go.
+
+A view reaches a slot in one of two ways:
+
+- `ctx.slot(key, element)`: the slot is an editable region.
+- `ctx.blocks(key)`: the slot is a list. It returns the ids of the slot's live blocks, in
+  order. The table calls it for `rows` and `columns`.
+
+**When an island's element is rebuilt.** Today core reuses the element while `props` is
+unchanged, and every structural change (a new row, a new width) changes `props`. After this
+design neither does: a new row changes a slot, a new width adds a mark. So the rule becomes:
+the element is rebuilt when the island's birth data or attributes change, or when a slot the
+view read with `ctx.blocks` changes. A slot bound with `ctx.slot` never causes a rebuild, so
+typing in a cell does not redraw the table, as today. The rule names no type.
+
+The render context is a module-level constant today and gives a view no way to reach a slot's
+contents. It becomes a value per mount.
+
+### What an outside developer writes
+
+For an island with two editable regions (code lines; "today" measured on the figure package,
+the rest estimated):
+
+| | Model and projection code | View code | Total |
+|---|---|---|---|
+| Today | about 30: reducer, inverse, projection facet, registration | about 35: render, host discovery, registration | 60 to 70 |
+| After step 1 (views) | about 30 | about 12 | about 45 |
+| After step 2 (no facets) | 1: the definition | about 12 | about 15 |
+
+The phase-5 bar (a `callout` block and a `highlight` mark from outside) does not need islands
+at all: that callout is a container block. This work is for the next thing an outsider tries,
+a type with separate editable regions.
+
+### Smaller fixes that ride along
+
+- **Slot keys are looked up on plain objects.** A slot named `__proto__` or `constructor` is
+  found on the prototype, and the path walk would then read a store off it. Read, not run.
+  Keys become own-property lookups. First a failing test.
+- **The host-gone guard in the mount** (`hostDocOr`) catches a region whose island vanished.
+  The only way to reach it today is a facet's `applyChange` dropping a slot. With facets gone
+  no operation removes a slot or an island (a deleted carrier is a tombstone and still
+  resolves; checked by reading), so the guard and its two tests are deleted in the step that
+  removes `op: "island"`. The `island-absent` skip for a path naming an island that has not
+  arrived stays.
+- **Undo of "insert an island and mark inside it" throws.** The mark inverse looks the slot up
+  in the document before the transaction, where the island does not exist yet
+  (`diffMarks` in `mark-invert.ts`; confirmed by reading). History runs that inverse on every
+  commit, after the document has already advanced, so today such a transaction leaves the
+  loop half-committed. Fix: an island absent before the transaction means there is nothing to
+  restore. First a failing test.
+
+## Steps
+
+Each is planned, reviewed and merged on its own with the suite green.
+
+**Step 0. Comment threads out.** Delete `@zettel/island-comment` and what only it uses in
+core: islands with no position (`doc.unplaced`, `op: "island-file"`), re-minting on undo
+(`reMint`), island retirement (`retireIsland`, the reserved `island-retire` mark, and the
+re-mint arm of `invert`), and the undo barriers that exist for them. A search found no other
+real user of any of these; the rest is plumbing in serialize, the clock walk, the txn loop
+and every place a document is constructed. `@zettel/test-islands` and two tests outside the
+package import it and are edited too. Retirement of a mark by name is a separate mechanism
+and is not touched here (see Open for Julian, 3).
+
+**Step 1. Island views passed to `mount`.** `views` option, `ctx.slot`, the render context
+per mount, the view registry and both `enumerateHosts` removed. The model and projection
+facets are untouched in this step, so it is a pure view change and every existing island test
+keeps its meaning. Estimated 35 to 90 lines new in the mount, about 70 out.
+
+**Step 2. No per-type code in the model or the reading.** The attribute rule; `ctx.blocks`
+and the rebuild rule; table, figure and file card rewritten onto them; `op: "island"`,
+`IslandChange`, both registries and the facet call sites removed; undo no longer has a
+"cannot invert" case, so History's probe for it goes. Estimated 60 to 115 lines added in
+core. Table package 256 lines to about 55 to 80 without merges; figure 199 to about 130.
+
+Views come before the model change because the table's new view needs to read a slot as a
+list, and the render context cannot reach a slot today.
+
+Model and projection after steps 0 and 2: an estimated 170 to 210 code lines out and 60 to
+115 in, so 55 to 145 fewer, plus the 208-line thread package. Tests: about 26 files are
+rewritten because a per-type operation or a registry is their subject; four of them (the
+thread package's) are deleted outright. Tables are also built from today's `props` shape
+outside the table package: block insertion in `@zettel/editor`, HTML paste in `view-dom`,
+the fuzz generators and one benchmark. Each changes in step 2.
+
+## Evidence, and what is not established
+
+Established by reading the code at `90ccce6` (two written investigations, not re-run since):
+every table, figure and file operation maps onto `splice` or `mark`; path edits and their
+inverses are core today; the page builds `op: "island"` in one place (`resizeImage`).
+
+Established by running: the ordering rule converges inside a slot (`c180017`); today's
+`insertOrdered` misplaces a lower-sorting row.
+
+Not run. Each becomes the first failing test of the plan task that depends on it:
+
+- An attribute read from a mark over a carrier's position, with the fixed edge rule, surviving
+  delete and revive of the carrier, and not appearing on text typed next to the carrier.
+- Clearing an attribute by removing the mark.
+- Two peers making the first write to the same missing slot end with one slot.
+- A slot keyed `__proto__`.
+- `invert` of a transaction that inserts a carrier and also marks inside one of its slots.
+- `ctx.blocks` on an empty slot, on a slot whose every block is deleted, and on a slot a peer
+  wrote text into: zero, zero, and only the blocks.
+- Adding a row redraws the table; typing in a cell does not.
+- Anything in a browser. The Playwright suites have never run in this repository.
+
+A reviewer checked this design against the code on 2026-11-28 by reading. Its findings are
+folded in above: the rebuild rule, `ctx.blocks`, the step order, the paste effect of dropping
+merges, and the undo throw all come from it.
+
+## What this changes in the schema design
+
+`docs/superpowers/specs/2026-11-26-schema-design.md` gets one amendment pointing here: the
+"Islands" section's `model:` and `projection:` facets, amendment item 1's description of 1b,
+and the risk "islands make the schema not purely data" are replaced by this document. Julian's
+statement of 2026-11-27 that the reading is a tree, recorded only on the unmerged branch
+`schema-phase-1b`, is carried into the same amendment, and that branch can then be deleted.
+
+## Left to the builder
+
+- Names: `defineIsland`, `attrs`, `ctx.slot`, the two slot keys.
+- Which block type a row is (the schema's text block, or a type the table package declares).
+- Whether the attribute fold lives in the shared reading code or in both readers.
+- How tests that build islands are regrouped.
+- The order of work inside step 1, so long as the suite is green at each commit.
+
+## Decisions taken on Julian's go-ahead
+
+Each can be reversed before step 1 starts.
+
+1. Atom carrier, not block carrier.
+2. Birth data stays on the run; only what changes is a mark. The alternative, every value a
+   mark, lets a peer overwrite one field of a tuple (a file's asset without its name) and
+   needs a mark per value in every insert.
+3. No per-slot root rule and no declared slots.
+4. Cells of removed rows are still projected.
+5. The host-gone guard is deleted.
+6. Island views passed to `mount` are part of this work, and come first. The schema design
+   put all views in phase 2; block and mark views stay there.
+7. A view reads a list-like slot through `ctx.blocks`, and that read is what makes the
+   element rebuild. The alternative, a key function each view supplies, is more code per type.
+8. A peer whose schema lacks an island's definition stores and forwards its attribute marks
+   but does not show them.
+
+## Open for Julian
+
+1. **Merged cells: drop for now, or keep?** Recommended: drop. It removes about 91 lines and a
+   third liveness register from the table package, and pasted tables lose their spans until
+   merges return.
+2. **Delete the `schema-phase-1b` branch** once its one sentence is carried over?
+   Recommended: yes.
+3. **Retirement of a mark by name has no writer in this repository** outside tests and one
+   fuzz helper; only its readers run. It is the mechanism for changing a mark's value that
+   the mark rule was built around. Not part of this work. Recommended: leave it, and decide
+   it with the other audit items.
