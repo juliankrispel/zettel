@@ -44,6 +44,7 @@ import {
   type PositionId,
   type Run,
   type Schema,
+  type SkipCode,
   type SkipSink,
   type Transaction,
 } from "@zettel/model";
@@ -268,6 +269,8 @@ const observeDoc = (alloc: Allocator, d: Doc): void => {
   for (const m of d.markOps) alloc.observe(m.id);
 };
 
+const REFUSALS: ReadonlySet<SkipCode> = new Set(["insert-ids-not-ascending", "anchor-absent", "target-absent"]);
+
 export const createTxnLoop = (
   initialDoc: Doc,
   opts?: { peer?: string; alloc?: Allocator; onSkip?: SkipSink; schema?: Schema },
@@ -403,7 +406,12 @@ export const createTxnLoop = (
     // stamped object, never the clockless one the caller built.
     const txn: Transaction = { ...handed, meta: { ...handed.meta, clock: nextClock() } };
     const before = doc; // History.commit wants the doc the transaction was applied to
-    doc = apply(doc, txn);
+    // A caller-built transaction holds the whole doc, so a refused or trimmed splice is a bug in it:
+    // throw inside apply, before doc, history or the allocator move. Other skips go to the host's sink.
+    doc = apply(doc, txn, (skip) => {
+      if (REFUSALS.has(skip.code)) throw new Error(`commit refused: ${skip.code}: ${skip.detail}`);
+      opts?.onSkip?.(skip);
+    });
     recordApplied(before, txn, doc);
     // Pin 1 symmetry (mount-transaction-seam Task 7 acceptance -- the seam gap the
     // acceptance surfaced): `dispatch` commits CALLER-BUILT ops through this exact seam
