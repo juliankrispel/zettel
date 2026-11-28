@@ -499,7 +499,8 @@ confirmation):
    marker, and a plain split all place a text block at root. A schema that keeps all text inside
    containers cannot be built until the placement of that default block is designed.
 6. **`agent` is renamed `peer`** (Julian: "peer or user sound ok"; `peer` chosen because the
-   value must be unique per writing copy, not per person). Done as its own change after 1a.
+   value must be unique per writing copy, not per person). Done as its own change after 1a
+   and merged to `main` on 2026-11-27 (`90ccce6`).
 7. **Markdown is kit territory.** Export has no caller in the library and import is reached from
    `view-dom`. In phase 4 `view-dom` drops the dependency, import becomes a kit paste handler and
    export a kit function. How an outside block gets a markdown form is not designed.

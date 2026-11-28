@@ -27,6 +27,9 @@ advances past everything it has seen. Names only break exact ties.
 
 - Changing how concurrent inserts at the same spot are ordered. That is already decided by
   replay order.
+  **Amended 2026-11-27:** this turned out to be true only for a host that uses the replay
+  store, and no code in this repo does. `2026-11-27-insert-order-design.md` moves the
+  ordering into the insert itself and makes position counters rank across peers.
 - Removing retirement by name for marks (`MarkOp.target`). It stays; it is still the
   clearest way to replace one specific claim.
 - Garbage-collecting tombstones, reviving the dormant `rebase` path, or any wire/transport
@@ -62,7 +65,7 @@ stores or forwards a register's id carries the clock for free, so far fewer site
 none can forget it.
 
 This is the same ordering as `compareOrder` in `packages/editor-core/src/store.ts`
-(`seq`, then agent, then counter). The collaboration client's Lamport `seq` and this clock
+(`seq`, then peer, then counter). The collaboration client's Lamport `seq` and this clock
 are meant to be the same number.
 
 **Where the clock is recorded.** `apply(doc, tx)` passes `tx.meta.clock` down to each op,
@@ -139,7 +142,7 @@ the original transaction's `meta`, so an inverse would inherit the old clock and
 transaction they produce. History stores transactions as stamped. `invertWith` replays ops
 hypothetically to work out what to counter; those replays run at each original
 transaction's own clock, otherwise a mark that really won reads as lost and the undo emits
-nothing. The existing same-agent counter dominance stays as the tie-break within one clock.
+nothing. The existing same-peer counter dominance stays as the tie-break within one clock.
 
 **Probes.** `view-dom` plans an edit by applying a trial transaction (`input.ts`,
 `mount.ts`). A trial delete applied at clock `0` can lose and shift every later offset, so
