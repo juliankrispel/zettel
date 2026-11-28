@@ -505,6 +505,16 @@ confirmation):
    `view-dom`. In phase 4 `view-dom` drops the dependency, import becomes a kit paste handler and
    export a kit function. How an outside block gets a markdown form is not designed.
 
+8. **The reading is a tree** (Julian, 2026-11-27: "it is probably reasonable to assume that the
+   reading is a tree"). `Block.parent` and `Block.children` in the command API may rely on it.
+   Things that cut across blocks (comments, suggestions, selections) stay ranges over the flat
+   sequence, not tree nodes.
+9. **Phase 1b is replaced** (Julian, 2026-11-28) by
+   `docs/superpowers/specs/2026-11-28-islands-as-data-design.md`. Islands get no facets at all:
+   the "Islands" section's `model:` and `projection:` parts, item 1's description of 1b, and
+   the risk "islands make the schema not purely data" no longer apply. Island views passed to
+   `mount` move from phase 2 into that work; block and mark views stay in phase 2.
+
 Known gaps 1a leaves, each owned by a later phase:
 
 - An unknown block renders as a `<p>` with its children inside it (views, phase 2).

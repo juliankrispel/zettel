@@ -1,6 +1,6 @@
 # Islands as data (schema phase 1b)
 
-Status: draft for Julian, 2026-11-28. Nothing here is built.
+Status: approved 2026-11-28 (see "Decided by Julian" at the end). Nothing here is built yet.
 
 ## Intent
 
@@ -194,15 +194,14 @@ in core, so it is left out.
 
 ### Merged cells
 
-Today 91 lines in the table package (71 of them a resolver that runs at read time) plus a
-third liveness register. Two ways forward; Julian decides (see Open for Julian):
+Dropped for now (Julian, 2026-11-28). Today they are 91 lines in the table package (71 of
+them a resolver that runs at read time) plus a third liveness register. All of it goes in
+step 2, with its tests and the `spans` demo. Paste changes with it: a pasted HTML table with
+`rowspan` or `colspan` comes in as a plain grid, because the paste code in `view-dom` builds
+merges today.
 
-- **Drop for now (recommended).** The simple table is the test of this design. Merges come
-  back later as a third slot, `merges`, one block per merge with its four fields as attribute
-  marks; the resolver returns unchanged, in the package. Dropping also changes paste: a
-  pasted HTML table with `rowspan` or `colspan` comes in as a plain grid, because the paste
-  code in `view-dom` builds merges today.
-- **Keep.** Build the `merges` slot now. About 100 to 110 lines stay in the table package.
+If merges return, they are a third slot, `merges`, one block per merge with its four fields
+as attribute marks, and the resolver comes back unchanged in the package.
 
 ### Views
 
@@ -287,7 +286,7 @@ re-mint arm of `invert`), and the undo barriers that exist for them. A search fo
 real user of any of these; the rest is plumbing in serialize, the clock walk, the txn loop
 and every place a document is constructed. `@zettel/test-islands` and two tests outside the
 package import it and are edited too. Retirement of a mark by name is a separate mechanism
-and is not touched here (see Open for Julian, 3).
+and is not touched here (see "Decided by Julian", 3).
 
 **Step 1. Island views passed to `mount`.** `views` option, `ctx.slot`, the render context
 per mount, the view registry and both `enumerateHosts` removed. The model and projection
@@ -370,14 +369,19 @@ Each can be reversed before step 1 starts.
 8. A peer whose schema lacks an island's definition stores and forwards its attribute marks
    but does not show them.
 
-## Open for Julian
+## Decided by Julian (2026-11-28)
 
-1. **Merged cells: drop for now, or keep?** Recommended: drop. It removes about 91 lines and a
-   third liveness register from the table package, and pasted tables lose their spans until
-   merges return.
-2. **Delete the `schema-phase-1b` branch** once its one sentence is carried over?
-   Recommended: yes.
-3. **Retirement of a mark by name has no writer in this repository** outside tests and one
-   fuzz helper; only its readers run. It is the mechanism for changing a mark's value that
-   the mark rule was built around. Not part of this work. Recommended: leave it, and decide
-   it with the other audit items.
+1. **Merged cells are dropped for now.**
+2. **The `schema-phase-1b` branch is deleted**; its one sentence is carried into the schema
+   design.
+3. **Retirement of a mark by name: "drop it then if there isn't an obvious use case."** There
+   is one, so it stays, and only island retirement goes in step 0. The case: several marks of
+   one type over overlapping text that must be removable one at a time, which is what
+   comments, suggestions and any other annotation need. An ordinary remove covers a range and
+   hides every mark of that type under it; retirement removes exactly the one it names. It
+   has no writer in the repository once threads leave, so this is a call about the framework's
+   users, and Julian can still overrule it.
+
+## Status
+
+Approved by Julian's answers above on 2026-11-28. Each step gets its own plan.
