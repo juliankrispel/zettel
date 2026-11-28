@@ -1,9 +1,7 @@
 // `takeHints()` promises every txn this loop applied since the last drain, in apply order. These
 // gate the `undoRedo` and `applyExternal` records; `commit`'s is gated by reading-probe-chain.test.ts.
 //
-// This is the same standard Task 9's own report set in finding 5, where `readingFor`'s
-// terminal-identity guard was caught ungated and closed. Each test below states which line it
-// guards; each was proven by deleting that line.
+// Each test below states which line it guards; each was proven by deleting that line.
 //
 // COUNTED, NEVER TIMED. The container observed is the reading layer's fallback sink -- the door
 // every `recomputeIndex` must leave through (`indexFor` reports before it calls the oracle, and a

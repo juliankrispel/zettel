@@ -4330,9 +4330,9 @@ export const mount = (
   // calls `getDoc()` again. But that protection is an emergent property of single-level
   // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces.
   // A nested island can vanish: a parent's `applyChange` may drop the slot holding it
-  // (mount.host-gone.test.ts). The browser
-  // surface may not throw on a keypress or a routine reconcile -- the parent reconcile is
-  // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
+  // (mount.host-gone.test.ts). The browser surface may not throw on a keypress or a routine
+  // reconcile -- the parent reconcile is often mid-flight tearing this host down anyway --
+  // so the named state is "defunct, render
   // nothing new", never a silently-empty substitute doc (which would be exactly the bug
   // `docAtPath`'s own refusal exists to end, reintroduced one layer up). Catches ONLY
   // `IslandAbsentError`; anything else is a real bug and must stay loud. ANNOUNCED (spec §2),

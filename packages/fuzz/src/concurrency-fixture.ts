@@ -3,8 +3,8 @@
 import { apply, doc, marker, pid, spliceAt, text, tx, type Doc, type Transaction } from "@zettel/model";
 import { counterAbove } from "./arbitraries.js";
 
-export interface OrderKey { readonly seq: number; readonly peer: string; readonly counter: number }
-export interface Arrival { readonly txn: Transaction; readonly order: OrderKey; readonly consumed: number }
+export interface OrderKey { readonly peer: string; readonly counter: number }
+export interface Arrival { readonly txn: Transaction; readonly order: OrderKey }
 
 // mulberry32 -- any failure reproduces from its seed, and no Math.random ever enters a gate.
 const rng = (seed: number) => () => {
@@ -47,7 +47,7 @@ export const twoSeatInterleaving = (
     );
     seatDoc[seat] = apply(seatDoc[seat]!, t);
     counter[seat] = c + 1;
-    arrivals.push({ txn: t, order: { seq: i + 1, peer: seat, counter: c }, consumed: c });
+    arrivals.push({ txn: t, order: { peer: seat, counter: c } });
   }
   return { base, arrivals };
 };

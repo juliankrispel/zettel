@@ -169,6 +169,7 @@ export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op =>
   const n = positionCount(planDoc);
   const offset = n === 0 ? 0 : ((spec.at % (n + 1)) + (n + 1)) % (n + 1);
   const del = Math.max(0, Math.min(spec.del, n - offset));
+  // Insert ids are spaced 1,000 apart so each op outranks the last; an insert must stay under 1,000 characters.
   const content = spec.insText.length ? [text(pid(`ins${opIndex}`, 1_000_000 + opIndex * 1_000), spec.insText)] : undefined;
   // livenessId for the delete: peer "del<opIndex>" (unique per step), so concurrent/
   // repeated deletes are distinguishable and every delete outranks a fresh insert (−∞).

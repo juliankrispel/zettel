@@ -59,7 +59,7 @@ The riskiest assumption is that *marker-hierarchy + corrections stays coherent u
 - Implement the model in pure TS: sequence interface over a naive array-of-runs store first (correctness before the sum-tree), runs/markers/islands/inline objects, anchors, the three op families, transactions with inversion and composition.
 - Implement splice-over-splice rebasing (both directions, with bias rules).
 - Implement the projection engine (non-incremental is fine at M0) with a small correction rule set: orphaned parents, invalid nesting, empty-document, marker-inside-island-slot rules.
-- **Fuzz harness**: generate random documents; generate random concurrent transaction pairs/triples; apply in both orders (rebase path) and, later, via merge (CRDT path); assert (a) convergence, (b) projection totality (never throws), (c) invariant checks (island slot integrity, anchor resolution), (d) dump minimized counterexamples. Property-testing style (fast-check is a good fit).
+- **Fuzz harness**: generate random documents; generate random concurrent transaction pairs/triples; apply in both orders and, later, via merge (CRDT path); assert (a) convergence, (b) projection totality (never throws), (c) invariant checks (island slot integrity, anchor resolution), (d) dump minimized counterexamples. Property-testing style (fast-check is a good fit).
 - Nasty cases as named regression tests: concurrent indent + turn-into + split at same boundary; concurrent add-row + delete-column on a table island; mark expansion at run boundaries; splice deleting a marker whose children's parent refs dangle.
 
 **Exit criteria:** 100k fuzz iterations clean; a written verdict on whether corrections produce *reasonable* (human-sampled) results, not just renderable ones.

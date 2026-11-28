@@ -76,8 +76,8 @@ export interface Allocator { readonly peer: PeerId; alloc(n: number): PositionId
 // documented limit (ids are not authenticated).
 export const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
 // `next` of an exhausted allocator: one past the ceiling (2^53, exactly representable).
-export const EXHAUSTED_COUNTER = MAX_COUNTER + 1;
-export const noIdsLeft = (peer: PeerId): Error => new Error(`allocator: peer ${peer} has no ids left`);
+const EXHAUSTED_COUNTER = MAX_COUNTER + 1;
+const noIdsLeft = (peer: PeerId): Error => new Error(`allocator: peer ${peer} has no ids left`);
 
 // How an allocator reads a counter that arrived from a peer: a non-negative integer, with any
 // value at or past the ceiling (2^53, 1e300, Infinity) read AS the ceiling, so it exhausts.
@@ -90,7 +90,7 @@ export const readCounter = (c: unknown): number | undefined => {
 
 // Whether `alloc(n)` from `next` must refuse: already exhausted, or the batch would cross the
 // ceiling. `n - 1` first, so the sum cannot round back under it.
-export const allocRefused = (next: number, n: number): boolean =>
+const allocRefused = (next: number, n: number): boolean =>
   next > MAX_COUNTER || next + (n - 1) > MAX_COUNTER;
 
 export const createAllocator = (peer: PeerId, start = 0): Allocator => {

@@ -15,7 +15,7 @@ import type { IslandRun, Run } from "./runs.js";
 // answer), and a facet that throws on malformed peer props would throw here, inside `apply`.
 // Over-reporting is safe: the value only has to be at least every clock present. The same walker
 // (`visitPropsObjects`) backs `propsIds` below, which finds the position ids props carry for the
-// engines' id allocators: one walker, two readings of what it visits.
+// id allocator: one walker, two readings of what it visits.
 //
 // A deliberate whole-document walk, memoized per Doc value; `apply` carries the memo forward so
 // the walk is paid once, not once per transaction. A carried value also includes the clocks of
@@ -67,7 +67,7 @@ const idOf = (v: unknown): PositionId | undefined => {
 // or a range tail at or past `MAX_COUNTER` (an overflowing tail included) is REPORTED as
 // `MAX_COUNTER`, never dropped, so an allocator observing it exhausts rather than re-minting a
 // neighbour (ids.ts).
-// For the ID ALLOCATOR: the engines floor their next counter above these, so they never re-mint
+// For the ID ALLOCATOR: the txn loop floors its next counter above these, so it never re-mints
 // an id an island carries. Never asks a facet, for the reasons `highClock` doesn't (registration
 // order; a facet that throws on malformed peer props). Over-reporting is safe: the allocator only
 // has to stay above every id present. Ids come back as `{ peer, counter }`, in no promised order.

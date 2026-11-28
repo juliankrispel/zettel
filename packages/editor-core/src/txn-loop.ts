@@ -362,10 +362,10 @@ export const createTxnLoop = (
     commit(tx({ origin: "repair-empty-doc", peer: alloc.peer }, op), "dispatch");
   };
 
-  // THE CLOCK (causal-clock). This loop is one of the two engines allowed to choose a clock, and
-  // it chooses one past everything the doc holds. `highClock` is memoized and carried forward by
-  // `apply` -- including the clock of an insert-only transaction, which leaves no stamp a cold walk
-  // could find -- so the lineage is warmed once below, at construction.
+  // THE CLOCK (causal-clock). This loop chooses the clock for local writes: one past everything
+  // the doc holds. `highClock` is memoized and carried forward by `apply` -- including the clock of
+  // an insert-only transaction, which leaves no stamp a cold walk could find -- so the lineage is
+  // warmed once below, at construction.
   //
   // AT THE CEILING: a clock is a safe integer (`validClock`), so once `highClock(doc)` is
   // `MAX_CLOCK` this cannot advance (one above it would read as 0 and lose to everything clocked).

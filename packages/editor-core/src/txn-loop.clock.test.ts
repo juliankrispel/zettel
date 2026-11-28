@@ -1,6 +1,5 @@
-// The txn-loop is one of the two engines allowed to CHOOSE a Lamport clock (causal-clock Task 7).
-// Every local transaction -- edit, dispatch, undo, redo -- is stamped one past the document's
-// high-water mark (`highClock`), so a local write outranks every stamp the user has already seen,
+// The txn-loop chooses the Lamport clock: every local transaction -- edit, dispatch, undo, redo --
+// is stamped one past the document's high-water mark (`highClock`), so a local write outranks every stamp the user has already seen,
 // whoever wrote it and whatever their name sorts as.
 import { describe, expect, test } from "vitest";
 import {
