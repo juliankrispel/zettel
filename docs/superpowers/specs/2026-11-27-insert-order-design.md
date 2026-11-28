@@ -97,14 +97,22 @@ before the sync client (step 5).
   name that have both seen counter `M` would both mint `M + 1`. Sibling editors that share
   a name share one allocator object, as `createEditor`'s `alloc` option already allows. A
   host that wants two independent sessions gives them two names. `fallbackAlloc` in
-  `mark-invert.ts` is a second same-name allocator, but it only mints ids for mark
-  operations in direct `invert` calls, never for inserted content, so it is left alone.
+  `mark-invert.ts` is a second same-name allocator, reached whenever `invert` gets no
+  allocator. It mints mark, liveness, island retirement and facet ids, but never sequence
+  content (`invertSplice` never inserts), so it is left alone.
 
 ### What `apply` refuses
 
-- **Insert content whose ids do not ascend.** The op is skipped and reported through the
-  existing skip sink, as other skips are today: per op, not per transaction. The check
-  reads only the op, so every peer refuses the same ops.
+- **Insert content whose ids do not ascend.** The whole op is skipped, its deletes
+  included, and reported through the existing skip sink, as other skips are today: per op,
+  not per transaction. The check reads only the op, so every peer refuses the same ops.
+
+Two more cases trim an op rather than refuse it, and are reported the same way:
+
+- **`anchor-absent`**: the insert's anchor is not in the doc. The insert is dropped; the
+  op's deletes and revives still apply.
+- **`target-absent`**: some delete or revive ids are not in the doc. The ids that are
+  present apply; the skip reports how many were absent.
 
 An earlier draft had two more refusals. Both are dropped:
 
@@ -140,6 +148,14 @@ tests were classified. 59 had ids written by hand in tests or test helpers and w
 corrected, 50 are about concurrent inserts, and 41 belong to code this work deletes. None
 came from library code.
 
+### For hosts
+
+- A local commit (`dispatch`, `insertText`, any command) can throw `commit refused`; it is all or nothing.
+- Inserted ids come from the loop's allocator. A hand-written `Allocator` must observe every peer's ids.
+- To load a different doc, destroy the editor and mount again; `setDoc` is gone.
+- A lower-ranked concurrent typist's text can land inside another peer's newly typed block: placement, not divergence.
+- Delivery buffering and duplicate suppression belong to the sync client.
+
 ### The counter ceiling: an accepted limit
 
 Counters now rise together across peers, so one id near the largest counter, from any
@@ -169,7 +185,8 @@ with the fuzz package's existing delivery helper.
 
 Nothing about history is given up.
 
-- Undo and redo live in `createTxnLoop` and are untouched.
+- Undo and redo behave as before. `reconcileOverLive` is removed from `history.ts`; it
+  never changed a result.
 - Deleted text stays in the document, with the stamp of the peer that deleted it.
 - A document at an earlier point is plain `apply` over a subset of the transactions. A
   point in history is a set of transactions closed under "arrived after what it names",
@@ -278,8 +295,8 @@ removed line is classed by its trimmed text: blank, comment (starts with `//`, `
 - Removed whole: `store.ts` (264 code lines) and `rebase.ts` (52), as estimated. Also removed:
   `reconcileOverLive` and its helper in `history.ts`, and `setDoc` on the txn loop, the mount
   and `@zettel/editor`.
-- Tests: 1,286 code lines removed and 574 added across the branch. The suite went from 267
-  files and 2,029 tests to 257 files and 1,956 tests, all passing apart from 6 skipped.
+- Tests: 1,286 code lines removed and 574 added across the branch. The suite went from
+  1,981 tests on `main` to 258 files and 1,968 tests after the final fix wave, 6 of them skipped.
 - `setDoc` went. Its only purpose was showing the Store's doc, and nothing outside its own
   tests called it.
 
