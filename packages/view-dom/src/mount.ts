@@ -191,6 +191,7 @@ export interface MountHandle {
   // This is what retires the spans demo's destroy()+remount(apply(...))
   // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
+  // A transaction `apply` would refuse or trim throws `commit refused` and changes nothing.
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   /** Commit a caller-built op against the outer document even while a nested island slot owns focus. */
   dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
@@ -437,13 +438,8 @@ export const mount = (
     // post-edit state. Omitted -> `p.project(doc)` with no decorations arg,
     // byte-identical to pre-Task-4 behavior (project.ts's own guarantee).
     decorations?: (doc: Doc) => readonly Decoration[];
-    // Session Allocator injection (pass-through to createTxnLoop's own `alloc` opt -- see
-    // txn-loop.ts). Omitted -> the loop builds its own `createAllocator(peer, 1)`, byte-
-    // identical to prior behavior. Supplied -> the loop uses THIS allocator, so a consumer
-    // mounting over a seed doc authored by the SAME peer (and/or several sibling mounts)
-    // can share one high-water-seeded counter space and avoid colliding with ids already in
-    // the seed. The loop never observes the seed, so this is the ONLY way to make the
-    // allocator start above the seed's own same-peer counters.
+    // The loop observes its starting doc into whichever allocator it holds. Pass one only to share
+    // it between sibling editors under one peer name; inserted ids must come from it.
     alloc?: Allocator;
     // Skip-sink pass-through (Task 5b; to createTxnLoop's own `onSkip` opt -- see
     // txn-loop.ts). Omitted -> silent, byte-identical to prior behavior. Supplied -> reports

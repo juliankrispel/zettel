@@ -288,18 +288,7 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
   return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
 };
 
-// Create an editor. `opts.peer` defaults to a fresh opaque id (so two editors,
-// and a reloaded editor over a saved doc, never collide ids). WARNING: when
-// loading a saved doc via `opts.doc`, do NOT also pass an `opts.peer` equal to
-// that doc's own authoring peer -- the new session's allocator starts at
-// counter 1 under `peer` and would collide with the loaded doc's existing
-// counters. The default (omit `opts.peer` on reload -> fresh id) is always
-// safe; only explicit reuse of the loaded doc's peer is the footgun. `opts.alloc`
-// is the ESCAPE HATCH for the one case that MUST reuse the doc's own peer: pass an
-// Allocator pre-seeded to the seed doc's high-water counter for that peer (and shared
-// across sibling editors) and the allocator starts ABOVE every existing same-peer id
-// instead of at counter 1 -- so `{ peer: recordPeer, doc: subDoc, alloc }` is safe
-// where `{ peer: recordPeer, doc: subDoc }` alone is the collision footgun above.
+// Create an editor. `opts.peer` defaults to a fresh opaque id.
 export const createEditor = (opts?: {
   peer?: string;
   doc?: Doc;
@@ -308,10 +297,8 @@ export const createEditor = (opts?: {
   // dialog is stock browser chrome on a page that has none elsewhere — this is the
   // seam a surface replaces it through, without either of them reaching into mount.
   promptFor?: (current: string | undefined) => string | null;
-  // Injected session Allocator, threaded to view-dom `mount`'s `alloc` opt -> createTxnLoop's
-  // `alloc` (see txn-loop.ts). Omitted -> the loop's own `createAllocator(peer, 1)` (default,
-  // unchanged). The ONLY safe way to reuse the seed doc's own authoring peer -- see the WARNING
-  // above.
+  // The loop observes its starting doc into whichever allocator it holds. Pass one only to share
+  // it between sibling editors under one peer name; inserted ids must come from it.
   alloc?: Allocator;
   // Skip-sink pass-through (Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
   // createTxnLoop's `onSkip` (see txn-loop.ts). Omitted -> silent, byte-identical to prior
