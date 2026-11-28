@@ -490,7 +490,7 @@ const RAW_CORPUS: readonly RawMember[] = [
     // WHAT THE SHAPE IS. Two seats each edit against THEIR OWN view (base plus only their own
     // prior edits), which is what makes these genuinely concurrent rather than sequential, and
     // `coincident: true` aims both at the SAME offset -- the shape that produced the `" heBAllo"`
-    // vs `" heABllo"` divergence the replay Store exists to prevent. `shuffleArrivals` then delivers them in a
+    // vs `" heABllo"` divergence that `apply`'s insert ordering prevents. `shuffleArrivals` then delivers them in a
     // CAUSAL permutation: each seat's own transactions keep their relative order, cross-seat
     // interleaving is free. So every generation here is one peer transaction landing on the
     // previous generation, which is exactly what a gate that classifies generation by generation

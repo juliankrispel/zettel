@@ -9,7 +9,7 @@
 // model, so the text is gone at save time even though the author can see it on screen.
 //
 // Raw DOM text the model never sees is a SECOND SOURCE OF DOCUMENT TRUTH, which is precisely
-// what the rule "the editor derives from the Store" exists to forbid.
+// what the rule "the editor derives from the model" exists to forbid.
 //
 // THE INVARIANT IS STATED VIEW-SIDE, deliberately. "A document never has zero blocks" would be
 // wrong under collaboration -- a peer can legitimately tombstone the last block in an

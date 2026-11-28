@@ -8,7 +8,6 @@ import { tableIsland, addRow, removeRow, removeColumn, registerBuiltinIslandsFor
 
 registerBuiltinIslandsForTest();
 import { tx, apply } from "./transaction.js";
-import { rebase } from "./rebase.js";
 
 test("splice inserts around an island without disturbing it", () => {
   const d = doc(text(pid("a", 0), "x"), island(pid("a", 1), "figure"), text(pid("a", 2), "y"));
@@ -48,8 +47,8 @@ test("concurrent edits in the SAME slot converge", () => {
   const slot = ([...base.store.runs()][0] as any).slots.body;
   const t1 = tx(meta("a"), { ...spliceAt(slot, 0, 0, [text(pid("a", 1), "X")]), path: p });
   const t2 = tx(meta("b"), { ...spliceAt(slot, 4, 0, [text(pid("b", 1), "Y")]), path: p });
-  const left = apply(apply(base, t1), rebase(t2, t1));
-  const right = apply(apply(base, t2), rebase(t1, t2));
+  const left = apply(apply(base, t1), t2);
+  const right = apply(apply(base, t2), t1);
   expect(bodyOf(left)).toBe(bodyOf(right));
   expect(bodyOf(left)).toBe("XabcdY");
 });
@@ -58,8 +57,8 @@ test("edits in DIFFERENT slots converge and don't interfere", () => {
   const base = doc(island(pid("a", 0), "cols", {}, { l: doc(text(pid("l", 0), "L")), r: doc(text(pid("r", 0), "R")) }));
   const t1 = tx(meta("a"), { ...spliceAt(doc(text(pid("l", 0), "L")), 1, 0, [text(pid("a", 1), "1")]), path: [{ islandId: pid("a", 0), slotId: "l" }] });
   const t2 = tx(meta("b"), { ...spliceAt(doc(text(pid("r", 0), "R")), 1, 0, [text(pid("b", 1), "2")]), path: [{ islandId: pid("a", 0), slotId: "r" }] });
-  const left = apply(apply(base, t1), rebase(t2, t1));
-  const right = apply(apply(base, t2), rebase(t1, t2));
+  const left = apply(apply(base, t1), t2);
+  const right = apply(apply(base, t2), t1);
   const slots = (d: any) => { const s = ([...d.store.runs()][0] as any).slots; return [materialize(s.l), materialize(s.r)]; };
   expect(slots(left)).toEqual(slots(right));
   expect(slots(left)).toEqual(["L1", "R2"]);
@@ -81,8 +80,8 @@ test("concurrent add-row + delete-column converge (acid test)", () => {
   }));
   const t1 = tx(meta("a"), addRow(pid("t", 0), pid("r", 1), pid("r", 0)));           // add row r1 after r0
   const t2 = tx(meta("b"), removeColumn(pid("t", 0), pid("c", 1), pid("b", 1)));     // delete col c1
-  const left = apply(apply(base, t1), rebase(t2, t1));
-  const right = apply(apply(base, t2), rebase(t1, t2));
+  const left = apply(apply(base, t1), t2);
+  const right = apply(apply(base, t2), t1);
   const grid = (d: any) => {
     const isl = [...d.store.runs()][0];
     return { rows: liveRowIds(isl).map((p) => p.counter), cols: liveColIds(isl).map((p) => p.counter), cells: tableCells(isl).length };
@@ -99,7 +98,7 @@ test("regression: concurrent remove-row(middle) + add-row-after-it converge", ()
   const t2 = tx(meta("y"), addRow(pid("t", 0), pid("z", 0), pid("m", 0)));
   const full = (d: any) => ([...d.store.runs()][0].props.rowIds as any[]).map((p) => `${p.peer}${p.counter}`).join(",");
   const live = (d: any) => liveRowIds([...d.store.runs()][0]).map((p) => `${p.peer}${p.counter}`).join(",");
-  const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
+  const L = apply(apply(base, t1), t2), R = apply(apply(base, t2), t1);
   expect(full(L)).toBe(full(R));
   expect(live(L)).toBe(live(R));
   expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
@@ -114,7 +113,7 @@ test("regression: concurrent remove of different rows converges the liveness reg
   const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("a", 0), pid("x", 1)));
   const t2 = tx(meta("y"), removeRow(pid("t", 0), pid("n", 0), pid("y", 1)));
   const reg = (d: any) => [...d.store.runs()][0].props.rowLiveness;
-  const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
+  const L = apply(apply(base, t1), t2), R = apply(apply(base, t2), t1);
   expect(reg(L)).toEqual(reg(R)); // structural equality -> object key insertion order doesn't matter
   expect(liveRowIds([...L.store.runs()][0] as any).map((p) => `${p.peer}${p.counter}`)).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
 });

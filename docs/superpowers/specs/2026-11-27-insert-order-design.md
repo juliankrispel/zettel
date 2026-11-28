@@ -259,3 +259,39 @@ recommended answer and can still be changed.
 If the first task finds that more than a small share of the existing tests change
 behaviour under ranked counters, work stops there and the number goes to Julian before
 anything else is built.
+
+## What was built
+
+Measured with `git diff main` over `packages/*/src`, before the final commit. Each added or
+removed line is classed by its trimmed text: blank, comment (starts with `//`, `/*`, `*` or
+`*/`), or code (everything else, including code with a trailing comment).
+
+| Non-test source, whole branch | Code added | Code removed | Comment added | Comment removed |
+|---|---|---|---|---|
+| Library packages | 79 | 370 | 74 | 576 |
+| `@zettel/fuzz` helpers (test infrastructure, ships nothing) | 50 | 91 | 33 | 47 |
+
+- Library net: 291 code lines fewer. Of the 79 added, 48 are in `ops.ts` (the rule, the
+  comparator and the refusals), 20 in `txn-loop.ts` (seeding the allocator and the commit
+  refusal), 4 in `skip.ts`, 2 in `ids.ts`, and 5 are rewrites in `history.ts` and `mount.ts`.
+  This sits at the top of the 45 to 80 estimated above.
+- Removed whole: `store.ts` (264 code lines) and `rebase.ts` (52), as estimated. Also removed:
+  `reconcileOverLive` and its helper in `history.ts`, and `setDoc` on the txn loop, the mount
+  and `@zettel/editor`.
+- Tests: 1,286 code lines removed and 574 added across the branch. The suite went from 267
+  files and 2,029 tests to 257 files and 1,956 tests, all passing apart from 6 skipped.
+- `setDoc` went. Its only purpose was showing the Store's doc, and nothing outside its own
+  tests called it.
+
+What turned out different from the text above:
+
+- `rebase` had more users than the table lists. Nine test files, the fuzz playground and the
+  table demo used it as their convergence harness. They now apply both transactions in both
+  orders.
+- Removing `setDoc` reached further than its two test files. It was public on `MountHandle`
+  and `Editor`, and six tests in four other files used it.
+- The mount's host-gone guard (`hostDocOr` in `mount.ts`) was tested only through `setDoc`:
+  a doc swap was the one way to make an island vanish. `apply` never removes an island, so
+  the guard is now untested and may be unreachable.
+- Seeding the allocator from its starting doc had no test until the Store's "id in the base"
+  tests were moved onto `createTxnLoop`. Those tests now pin it.

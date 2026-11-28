@@ -1,18 +1,16 @@
 import { expect, test } from "vitest";
 import {
-  pid, text, doc, marker, spliceAt, tx, apply, rebase, serialize, anchorAt,
+  pid, text, doc, marker, spliceAt, tx, apply, serialize, anchorAt,
   createAllocator, resolveAnchor, type MarkOp, type IslandRun,
 } from "@zettel/model";
 
 // Captures: filing an unplaced island + concurrent body splice must converge.
 // Transaction A = filing (island-file op + anchor mark over [1,6)) -- BOTH ops live in
-// txA, so the mark rebases through `rebase` alongside the filing (the point of this
-// regression: a mark minted in the SAME transaction as the island-file it anchors must
-// survive a concurrent body edit exactly as the filing itself does).
+// txA: a mark minted in the SAME transaction as the island-file it anchors must
+// survive a concurrent body edit exactly as the filing itself does.
 // Transaction B = body splice inserting 4 chars at offset 0 by another peer
-// Test: rebase(A, B) preserves A's island-file op (and its mark op), and A-then-B ==
-// B-then-A serialization.
-test("regression 002: unplaced-rebase-convergence", () => {
+// Test: A-then-B == B-then-A serialization.
+test("regression 002: unplaced-filing-convergence", () => {
   // Base doc: "hello world" (positions 1-5 = "hello", 7-11 = "world")
   const base = doc(
     marker(pid("a", 0), "paragraph"),
@@ -56,15 +54,6 @@ test("regression 002: unplaced-rebase-convergence", () => {
     { origin: "b", peer: "b" },
     spliceAt(base, 0, 0, [text(allocB.alloc(2)[0]!, "XXXX")]),
   );
-
-  // Test (a): rebase(A, B) returns A's island-file op AND its mark op unchanged --
-  // both rebase trivially against a splice (rebase.ts: "mark/island/island-file ops
-  // rebase trivially"), because a mark's anchor is position-id-addressed, not
-  // offset-addressed.
-  const rebased = rebase(txA, txB);
-  expect(rebased.ops.length).toBe(2);
-  expect(rebased.ops[0]).toEqual(txA.ops[0]);
-  expect(rebased.ops[1]).toEqual(txA.ops[1]);
 
   // Test (b): apply A-then-B and B-then-A from base, serialize must match
   const dAB = apply(apply(base, txA), txB);

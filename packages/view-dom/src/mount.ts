@@ -224,20 +224,10 @@ export interface MountHandle {
   //
   // Adds NO History entry -- per-user undo (the collaborative-undo policy):
   // `Ctrl+Z` undoes the local user's own edits, never a peer's. But bypassing History must
-  // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here is fed to
-  // the session allocator's `observe` (packages/model/src/ids.ts), bumping its own
-  // same-peer high-water strictly past it. Without this, a LATER local `undo`'s freshly
-  // minted counter-op could come back UNDER a same-peer remote op's counter it needs to
-  // neutralize, silently losing the tiebreak when the clocks are equal (`stampCompare`: clock,
-  // then peer name, then counter) -- "bypass" would silently mean "forget". `observe` is a
-  // no-op for a DIFFERENT peer's id (this allocator only ever mints under its own peer; a
-  // cross-peer race is decided by the clock and then the peer name, never by counter, so a
-  // different peer's counter never needs advancing here).
+  // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here, from any peer,
+  // is fed to the session allocator's `observe` (packages/model/src/ids.ts), so the next local
+  // id outranks it and a later local insert sorts as causally later.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
-  // Show an ALREADY-INTEGRATED document. The Store is the only materializer; this
-  // surface's job is to display its transitions, not to fold transactions of its own. Adds no
-  // History entry, fires `subscribe` but never `onCommit`, and preserves the local caret.
-  setDoc(doc: Doc): void;
   // Advance the id clock past every id these transactions
   // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
   // flush-safe boundary; clock correctness may not be deferred with it.
@@ -3659,7 +3649,7 @@ export const mount = (
         // saw it. A commit-routed delete that empties the doc IS repaired; this path is how the
         // browser gets there without one (packages/editor/src/empty-document.test.ts).
         //
-        // The rule: the editor derives from the Store, so the DOM is a PROJECTION and
+        // The rule: the editor derives from the model, so the DOM is a PROJECTION and
         // never an author. Refusing a genuine boundary no-op costs nothing -- the browser default
         // would have done nothing there too.
         e.preventDefault();
@@ -4343,8 +4333,7 @@ export const mount = (
   // invoked, so a vanished top-level island drops its cell binding before `.update()` ever
   // calls `getDoc()` again. But that protection is an emergent property of single-level
   // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces --
-  // a facet whose host discovery names a DIFFERENT (e.g. nested/unplaced) island, or a
-  // `setDoc` landing between a binding's construction and its next `.update()`, can
+  // a facet whose host discovery names a DIFFERENT (e.g. nested/unplaced) island can
   // still reach a `prefix` whose island genuinely is not in the current doc. The browser
   // surface may not throw on a keypress or a routine reconcile -- the parent reconcile is
   // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
@@ -4575,10 +4564,7 @@ export const mount = (
     }
   };
 
-  // CONDITIONAL RESTORE, shared by `refresh` and `setDoc` below (Task 9 fix round 1: `setDoc`
-  // was restoring UNCONDITIONALLY -- the exact defect `refresh`'s own restore was fixed for,
-  // Task 8/task-8-report.md -- which reopened it for any `setDoc` caller, including a presence
-  // repaint that disturbs nothing). A reconcile removes and re-appends a block's inline nodes
+  // CONDITIONAL RESTORE, for `refresh` below. A reconcile removes and re-appends a block's inline nodes
   // whenever its inline shape changes, which collapses any live Range anchored inside them, so
   // a restore is still needed when a reconcile genuinely moved the caret -- but writing on
   // EVERY call fires a spurious `selectionchange` that a host's presence publisher listens
@@ -4602,7 +4588,6 @@ export const mount = (
   const restoreCaretIfDisturbed = (
     snap: { lo: Anchor; hi: Anchor; backward?: boolean },
     docAfter: Doc,
-    label: "refresh" | "setDoc",
   ): void => {
     try {
       const want = { lo: resolveAnchor(docAfter, snap.lo), hi: resolveAnchor(docAfter, snap.hi) };
@@ -4614,7 +4599,7 @@ export const mount = (
     } catch (e) {
       opts?.onSkip?.({
         code: "hook-threw",
-        detail: `${label} restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
+        detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
       });
     }
   };
@@ -4738,40 +4723,21 @@ export const mount = (
     // and remote cursor/selection presence frames repaint decorations on every peer
     // keystroke, so without this a peer merely MOVING THEIR CURSOR through the paragraph you
     // are typing in drops your caret. `refresh` doesn't change the doc, so the anchors
-    // re-resolve to the offsets they were taken at; `setDoc` DOES (it is how a peer
-    // transaction reaches the screen), so its anchors can legitimately resolve somewhere new
-    // -- `restoreCaretIfDisturbed` (above) handles both: it restores only when the live
-    // selection no longer matches where the snapshot resolves, in EITHER case.
+    // re-resolve to the offsets they were taken at, and `restoreCaretIfDisturbed` (above)
+    // writes only when the live selection no longer matches them.
     //
     // Contained and reported -- the same rule the applyExternal hooks
     // follow: failing to put a caret back is survivable, provided it is said. A silent
     // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
     //
-    // WHAT `applyExternal` DOES NOT SHARE (final review, Minor 4). Only TWO of the three write
-    // paths restore conditionally: `refresh` and `setDoc` (both via `restoreCaretIfDisturbed`).
-    // `applyExternalNow` above still restores UNCONDITIONALLY, through `loop.applyExternal`'s own
-    // `restoreCaret` hook. Task 9's ruling was that the invariant belongs to the write path
-    // rather than to each caller, and this is the caller that has not been folded in. It is
-    // defensible and is deliberately left: `applyExternalNow` only ever runs when a real
-    // transaction is being applied, so the reconcile HAS changed the doc and a restore is the
-    // expected case, not a spurious write -- and a host's repaint loop, the one that made
-    // unconditional writes expensive (POST -> echo -> repaint -> write -> POST), reaches the
-    // editor through `setDoc`, never through this path. If a third caller of the shared helper
-    // ever appears, or `applyExternal` becomes echo-reachable, fold it in rather than reasoning
-    // about it again.
+    // `applyExternalNow` above restores UNCONDITIONALLY, through `loop.applyExternal`'s own
+    // `restoreCaret` hook: it only runs when a real transaction changed the doc, so a restore is
+    // the expected case there, not a spurious write.
     refresh: () => loop.runExclusive(() => {
       const snap = rootBinding.debugSnapshotCaretAsAnchor();
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) restoreCaretIfDisturbed(snap, loop.getDoc(), "refresh");
-      notify();
-    }),
-    setDoc: (next) => loop.runExclusive(() => {
-      const snap = rootBinding.debugSnapshotCaretAsAnchor();
-      loop.setDoc(next);
-      rootBinding.update();
-      refreshCellLayer();
-      if (snap !== null) restoreCaretIfDisturbed(snap, next, "setDoc");
+      if (snap !== null) restoreCaretIfDisturbed(snap, loop.getDoc());
       notify();
     }),
     // The `alloc.observe` half of `applyExternal`, with no

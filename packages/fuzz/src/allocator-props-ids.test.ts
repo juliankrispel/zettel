@@ -1,14 +1,13 @@
-// The id allocator's floor must not depend on an island facet. Both engines used to ask each
-// island type's `idsInProps` for the ids its props carry, so a facet that throws on malformed peer
-// props made `createStore` throw and made `loop.applyExternal` throw AFTER the loop's doc had
-// advanced. They now scan props structurally (`propsIds`, @zettel/model), the way `highClock`
-// finds clocks. Lives in fuzz because it needs both engines and real island types.
+// The id allocator's floor must not depend on an island facet. A facet that throws on malformed
+// peer props would make `loop.applyExternal` throw AFTER the loop's doc had advanced, so the loop
+// scans props structurally (`propsIds`, @zettel/model), the way `highClock` finds clocks, both in
+// its seed doc and in what it integrates. Lives in fuzz because it needs real island types.
 import { describe, expect, test } from "vitest";
 import {
-  createAllocator, doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, serialize, spliceAt, text, tx,
-  type Allocator, type Doc, type IslandRun, type PositionId, type Run, type Transaction,
+  createAllocator, doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
+  type Doc, type IslandRun, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
-import { createStore, createTxnLoop } from "@zettel/editor-core";
+import { createTxnLoop } from "@zettel/editor-core";
 import { commentThreadIsland, figureIsland, registerBuiltinIslandsForTest, tableIsland, type CommentProps } from "@zettel/test-islands";
 
 registerBuiltinIslandsForTest();
@@ -23,20 +22,14 @@ const insertIsland = (isl: IslandRun): Transaction => ({
 // ("props.proposal.removes is not iterable").
 const malformed = (): IslandRun => island(pid("peer", 1), "comment-thread", { proposal: {} }, {});
 
-// A local commit that mints one id, returned so the test can read its counter.
-const bang = (d: Doc, a: { alloc(n: number): PositionId[] }) => {
-  const id = a.alloc(1)[0]!;
-  return { txn: tx({ origin: "user", peer: "u" }, spliceAt(d, 1, 0, [text(id, "!")])), extra: id };
-};
-
-describe("malformed island props do not break the engines", () => {
+describe("malformed island props do not break the loop", () => {
   test("the facet really does throw on these props", () => {
     expect(() => getIslandModel("comment-thread")!.idsInProps!(malformed().props)).toThrow(/not iterable/);
   });
-  test("createStore on a base holding the malformed thread does not throw", () => {
-    const s = createStore(base(malformed()), { peer: "u" });
-    expect(findIsland(s.getDoc(), pid("peer", 1))).toBeDefined();
-    expect(s.commit(1, bang).extra.peer).toBe("u");
+  test("createTxnLoop on a base holding the malformed thread does not throw", () => {
+    const loop = createTxnLoop(base(malformed()), { peer: "u" });
+    expect(findIsland(loop.getDoc(), pid("peer", 1))).toBeDefined();
+    expect(loop.alloc.alloc(1)[0]!.peer).toBe("u");
   });
   test("loop.applyExternal of a transaction inserting it does not throw and leaves the loop consistent", () => {
     const loop = createTxnLoop(base(), { peer: "u" });
@@ -72,9 +65,9 @@ const cases: readonly (readonly [string, () => IslandRun])[] = [
 
 describe("an id only inside island props is never re-minted", () => {
   for (const [name, make] of cases) {
-    test(`Store, ${name} in the base`, () => {
-      const s = createStore(base(make()), { peer: "u" });
-      expect(s.commit(1, bang).extra.counter).toBeGreaterThan(40);
+    test(`txn-loop, ${name} in the seed`, () => {
+      const loop = createTxnLoop(base(make()), { peer: "u" });
+      expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(40);
     });
     test(`txn-loop, ${name} inserted by a peer`, () => {
       const loop = createTxnLoop(base(), { peer: "u" });
@@ -91,8 +84,8 @@ describe("a proposal range's last counter is never re-minted", () => {
     proposal: { status: "open", removes: [], inserts: [{ id: pid("u", 5), length: 4 }] },
   } satisfies CommentProps as Readonly<Record<string, unknown>>, {});
   for (const type of ["comment-thread", "allocator-props-ids-unregistered-proposal"]) {
-    test(`Store, ${type}`, () => {
-      expect(createStore(base(proposal(type)), { peer: "u" }).commit(1, bang).extra.counter).toBeGreaterThan(8);
+    test(`txn-loop, ${type} in the seed`, () => {
+      expect(createTxnLoop(base(proposal(type)), { peer: "u" }).alloc.alloc(1)[0]!.counter).toBeGreaterThan(8);
     });
     test(`txn-loop, ${type}`, () => {
       const loop = createTxnLoop(base(), { peer: "u" });
@@ -216,10 +209,6 @@ describe("an exhausted allocator refuses; it never re-mints", () => {
   const unreg = "allocator-exhaustion-unregistered";
   const rangeToS = (): IslandRun => island(pid("peer", 1), unreg, { r: { id: { peer: "u", counter: S - 4 }, length: 5 } }, {});
   const textToS = (): Run => text(pid("u", S - 1), "ab"); // atoms S-1 and S
-  const mintN = (n: number) => (d: Doc, a: Allocator) => {
-    const ids = a.alloc(n);
-    return { txn: tx({ origin: "user", peer: "u" }, spliceAt(d, 1, 0, ids.map((id) => text(id, "!")))), extra: ids };
-  };
   const exhausting: readonly (readonly [string, () => Run])[] = [
     ["peer text u:(S-1) \"ab\" (atoms S-1, S)", textToS],
     ["a props range {u:(S-4), length 5} (last counter S)", rangeToS],
@@ -233,13 +222,9 @@ describe("an exhausted allocator refuses; it never re-mints", () => {
       expect(() => loop.alloc.alloc(2)).toThrow(NO_IDS);
       expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
     });
-    test(`Store, ${name} in the base: commit refuses, log and doc unchanged`, () => {
-      const s = createStore(base(make()), { peer: "u" });
-      const logBefore = s.logKeys().length;
-      const docBefore = serialize(s.getDoc());
-      expect(() => s.commit(1, mintN(1))).toThrow(NO_IDS);
-      expect(s.logKeys().length).toBe(logBefore);
-      expect(serialize(s.getDoc())).toBe(docBefore);
+    test(`txn-loop, ${name} in the seed: alloc refuses and hands out nothing`, () => {
+      const loop = createTxnLoop(base(make()), { peer: "u" });
+      expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
     });
   }
   test("txn-loop, a peer's deleteIds naming u:2^53 exhausts u", () => {
@@ -258,31 +243,6 @@ describe("an exhausted allocator refuses; it never re-mints", () => {
     loop.alloc.observe(pid("u", S - 2));
     expect(loop.alloc.alloc(2).map((id) => id.counter)).toEqual([S - 1, S]);
     expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
-  });
-  test("Store: with u:(S-2) in the base, a commit taking 4 ids refuses whole", () => {
-    const s = createStore(base(text(pid("u", S - 2), "x")), { peer: "u" });
-    expect(() => s.commit(1, mintN(4))).toThrow(NO_IDS);
-    expect(s.logKeys().length).toBe(0);
-    expect(() => s.commit(2, mintN(1))).toThrow(NO_IDS); // a failed request exhausts
-  });
-  test("Store: with u:(S-2) in the base, a commit takes [S-1, S] and the next refuses", () => {
-    const s = createStore(base(text(pid("u", S - 2), "x")), { peer: "u" });
-    expect(s.commit(1, mintN(2)).extra.map((id) => id.counter)).toEqual([S - 1, S]);
-    const logBefore = s.logKeys().length;
-    expect(() => s.commit(2, mintN(1))).toThrow(NO_IDS);
-    expect(s.logKeys().length).toBe(logBefore);
-  });
-  test("Store: undo and redo refuse once exhausted, before anything is logged", () => {
-    const s = createStore(base(text(pid("u", S - 3), "x")), { peer: "u" });
-    s.commit(1, mintN(1)); // takes S-2
-    s.commit(2, mintN(1)); // takes S-1
-    expect(s.undo(3)).not.toBeNull(); // takes S
-    const logBefore = s.logKeys().length;
-    const docBefore = serialize(s.getDoc());
-    expect(() => s.undo(4)).toThrow(NO_IDS);
-    expect(() => s.redo(5)).toThrow(NO_IDS);
-    expect(s.logKeys().length).toBe(logBefore);
-    expect(serialize(s.getDoc())).toBe(docBefore);
   });
   // Counters rise together across peers, so this is an accepted limit, not a defended one.
   test("an id at the largest counter from any peer leaves every allocator with no ids left", () => {

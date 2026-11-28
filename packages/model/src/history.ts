@@ -1,7 +1,6 @@
 import type { PeerId, Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { apply, invert, compose, type Transaction } from "./transaction.js";
-import { rebase } from "./rebase.js";
 import type { Schema } from "./schema.js";
 import { defaultSchema } from "./default-schema.js";
 
@@ -65,45 +64,8 @@ export const topUnit = (log: readonly HistoryEntry[]): HistoryEntry[] => {
   return unit;
 };
 
-// Entries strictly AFTER a unit in the log, by reference-identity of the unit's LAST entry.
-// The unit entries are the very objects held in `log` (topUnitToUndo/topUnitToRedo return
-// references), so `lastIndexOf` locates the unit's tail exactly. In the append-only model
-// the unit is NEVER spliced out, so this reference is always present.
-const entriesStrictlyAfter = (
-  log: readonly HistoryEntry[],
-  unitEntries: readonly HistoryEntry[],
-): readonly HistoryEntry[] => {
-  const last = unitEntries[unitEntries.length - 1];
-  if (last === undefined) return [];
-  const idx = log.lastIndexOf(last);
-  return idx < 0 ? [] : log.slice(idx + 1);
-};
-
-// RECONCILE-over-live (the multi-level extension of the undo slice's outcome-2). U is the
-// composed inverse of the target unit; rebase it over the entries strictly after that unit
-// that are `kind:"edit"` AND whose unit is CURRENTLY LIVE (net-undone === 0). An already-undone
-// intervening edit's effect is NOT in the current doc, so rebasing U over it would OVER-rebase —
-// it must be excluded.
-//
-// DORMANT under the current API: for SEQUENTIAL undo/redo (this slice), `afterLive` is provably
-// ALWAYS empty → this is the identity. Reason: `undo` targets `topUnitToUndo` = the MOST-RECENT
-// live edit unit, so no live edit can follow it; `redo` targets the latest undo whose successor
-// has no edit. So the `rebase` branch never fires and is unexercised by the walk fuzz (verified:
-// instrumenting it warns zero times across the whole undo suite). It is the pre-built machinery
-// for the DEFERRED *selective* (non-contiguous) undo case — undoing an older unit while newer
-// units stay live → `afterLive` non-empty. That path is NOT validated by this slice; the
-// selective-undo slice owns proving it. Kept (not stripped) per the undo slice's "free for later"
-// design, with this honesty note so the dormancy is explicit, not silently trusted.
-const reconcileOverLive = (h: History, unitEntries: readonly HistoryEntry[], U: Transaction): Transaction => {
-  const net = netUndone(h.log);
-  const afterLive = entriesStrictlyAfter(h.log, unitEntries).filter(
-    (e) => e.kind === "edit" && (net.get(e.unitId) ?? 0) === 0,
-  );
-  return afterLive.reduce((acc, e) => rebase(acc, e.tx), U);
-};
-
 // An undo or redo is a FRESH write: it is stamped with the clock its caller chose, so it wins a
-// last-writer-wins race by being the later write. `invert`/`compose`/`rebase` copy the ORIGINAL
+// last-writer-wins race by being the later write. `invert`/`compose` copy the ORIGINAL
 // transaction's meta (clock included), so the restamp happens here, once, on the transaction
 // that is both applied and stored. Clock 0 leaves the key absent, as for any clockless write.
 const stamped = (t: Transaction, clock: number): Transaction => {
@@ -126,10 +88,7 @@ export const undo = (
     const r = invert(e.tx, e.base, alloc, schema); // r.barrier already excluded above
     return (r as { barrier: false; tx: Transaction }).tx;
   });
-  let U = invs.reduce((acc, x) => (acc ? compose(acc, x) : x));
-
-  // RECONCILE over the currently-LIVE edits strictly after the unit (multi-level outcome-2).
-  U = stamped(reconcileOverLive(h, unit, U), clock);
+  const U = stamped(invs.reduce((acc, x) => (acc ? compose(acc, x) : x)), clock);
 
   const preUndoDoc = doc;
   const doc2 = apply(doc, U);
@@ -150,14 +109,11 @@ export const redo = (
   // Log-derived redo frontier: the most-recently-undone-not-redone unit + its undo entry.
   const top = topUnitToRedo(h.log);
   if (!top) return { doc, history: h }; // nothing undone, or a fresh edit cleared redo
-  const { unit, undoEntry } = top;
+  const { undoEntry } = top;
   if (undoEntry.targetUnit === undefined) return { doc, history: h }; // defensive; topUnitToRedo guarantees it
   const r = invert(undoEntry.tx, undoEntry.base, alloc, schema); // invert the undo one level up = re-apply the edit
   if (r.barrier) return { doc, history: h }; // undo entries are always invertible; defensive
-  let R = r.tx;
-  // RECONCILE the re-applied edit over the currently-LIVE edits strictly after the unit — the
-  // symmetric counterpart to undo's reconcile.
-  R = stamped(reconcileOverLive(h, unit, R), clock);
+  const R = stamped(r.tx, clock);
   const doc2 = apply(doc, R);
   // APPEND a "redo"-kind entry stamping targetUnit = the restored unit's id (net += -1 for it).
   const redoEntry: HistoryEntry = Object.freeze({ tx: R, base: doc, undoGroup: undefined, kind: "redo" as const, invertible: true, unitId: `unit-${h.nextUnit}`, targetUnit: undoEntry.targetUnit });

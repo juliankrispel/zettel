@@ -238,7 +238,7 @@ export const invertWith = (
         // the PRE-OP one so a same-transaction edit to the thread survives into its second life;
         // but the ANCHOR the facet looks up is a live claim only in the transaction's overall
         // pre-doc. `buildRetractThread` happens to emit [retireIsland, retireMark], which makes
-        // them equal — swap those two ops (a peer's builder, a rebase, a hand-written txn) and
+        // them equal — swap those two ops (a peer's builder, a hand-written txn) and
         // `states[i]` has the anchor already retired, so the facet found none, claimed nothing,
         // and left the base-diff to restore the OLD handle: a resurrection with no barrier and a
         // cardinality of exactly one. Order-independence is not an optimisation here, it is the

@@ -7,16 +7,15 @@
 // textual gate catches a literal DOM identifier or import creeping back in).
 //
 // WHY this gate exists, not just a code-review note: the whole point of editor-core is that it
-// is DOM-FREE -- the transaction loop (commit -> history -> clock -> notify) and the headless
-// replay Store both trade only in `@zettel/model` values (`Transaction`/`Op`/`Doc`). The only
-// thing standing between "documented follow-up" and "the DOM mount and the headless client
-// genuinely share one core" is whether every IMPLEMENTATION file matches those DOM-free
+// is DOM-FREE -- the transaction loop (commit -> history -> clock -> notify) trades only in
+// `@zettel/model` values (`Transaction`/`Op`/`Doc`). The only thing standing between
+// "documented follow-up" and "the DOM mount and a headless host genuinely share one core" is whether every IMPLEMENTATION file matches those DOM-free
 // signatures. A single stray `HTMLElement` parameter or an `import ... from "@zettel/view-dom"`
 // reintroduces exactly the coupling the headless-core slice exists to remove, silently, the
 // next time someone edits a file here under time pressure. This test makes that regression
 // fail CI instead of surfacing three slices later. It scans the package's whole `src/`
-// (excluding this test and any other `*.test.ts`), so it covers txn-loop.ts, store.ts, and
-// any module added later.
+// (excluding this test and any other `*.test.ts`), so it covers txn-loop.ts and any module
+// added later.
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

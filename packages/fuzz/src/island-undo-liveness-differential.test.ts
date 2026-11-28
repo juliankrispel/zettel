@@ -4,8 +4,7 @@
 // packages/fuzz/src/delivery-order.test.ts's dup-regression, which this file mirrors at the
 // row-liveness-register level). `removeRow -> undo -> removeRow` must converge on DEAD —
 // every replica, every delivery order — because island ops carry NO structural dependency
-// beyond their own island existing (ops.ts's `applyOp`/rebase.ts's "island ops rebase
-// trivially"), so a remote replica can legitimately receive the three real engine-produced
+// beyond their own island existing (ops.ts's `applyOp`), so a remote replica can legitimately receive the three real engine-produced
 // transactions in ANY interleaving, not just the order the local user produced them in.
 // Without a required, freshly-allocated, dominating `livenessId` on every write (the register
 // model), the undo's revive and the second remove would have no way to be
@@ -62,7 +61,7 @@ test("killer regression: removeRow -> undo -> removeRow converges DEAD on every 
   // this locally) receiving [t1, t2, t3] must land on the SAME (dead) reading regardless of
   // which of the 6 orderings it happens to receive them in. Island ops have no positional
   // dependency beyond their island existing (already true of `base`), so every ordering here
-  // is a legitimate delivery — no buffering/rebase needed, `apply` alone suffices.
+  // is a legitimate delivery — no buffering needed, `apply` alone suffices.
   for (const order of permutations3([t1, t2, t3] as const)) {
     const replica = order.reduce((acc, t) => apply(acc, t), base);
     expect(

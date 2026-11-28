@@ -1,9 +1,9 @@
 // `highClock` is independent of the island registry: island props are scanned structurally, so
 // neither WHEN a type is registered nor a facet that throws on malformed props can change or break
-// what an engine mints next. Lives in fuzz because it needs both engines and a real island type.
+// what the loop mints next. Lives in fuzz because it needs the loop and a real island type.
 import { expect, test } from "vitest";
-import { doc, findIsland, island, marker, pid, text, tx, withClock, type Transaction } from "@zettel/model";
-import { createStore, createTxnLoop } from "@zettel/editor-core";
+import { doc, findIsland, island, marker, pid, text, tx, withClock } from "@zettel/model";
+import { createTxnLoop } from "@zettel/editor-core";
 import { commentThreadIsland, registerCommentIsland, setResolved, type CommentProps } from "@zettel/test-islands";
 
 const C = pid("c", 1);
@@ -21,18 +21,6 @@ test("an island type registered after the engine is built still lifts nextClock 
 });
 
 const malformed = () => island(pid("peer", 1), "comment-thread", { proposal: {} }, {});
-
-test("a peer island with malformed props does not make Store.getDoc throw", () => {
-  registerCommentIsland();
-  const s = createStore(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi")), { peer: "u" });
-  const ins: Transaction = {
-    meta: { origin: "peer", peer: "peer" },
-    ops: [{ op: "splice", deleteIds: [], insert: { after: pid("p", 1), content: [malformed()] } }],
-  };
-  expect(s.applyExternal([{ txn: ins, order: { seq: 1, peer: "peer", counter: 1 }, consumed: 1 }])).toBe(true);
-  expect(() => s.getDoc()).not.toThrow();
-  expect(findIsland(s.getDoc(), pid("peer", 1))).toBeDefined();
-});
 
 test("a seed holding an island with malformed props does not make createTxnLoop throw", () => {
   registerCommentIsland();

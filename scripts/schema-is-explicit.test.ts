@@ -43,7 +43,7 @@ import { fileURLToPath } from "node:url";
 //   - Helpers that default a schema but have no production call today are left out, because
 //     a checked name with no inspected call fails the count test: `fromDoc`. So are the
 //     helpers not listed in CHECKED (`invertWith`, `diffMarks`, `blockInsertionOps`,
-//     `inputRuleOps`, `readBlockProjection`, `diffReading`, `createStore`, ...).
+//     `inputRuleOps`, `readBlockProjection`, `diffReading`, ...).
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

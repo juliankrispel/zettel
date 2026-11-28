@@ -66,13 +66,12 @@ describe("txn-loop chooses the clock", () => {
     expect(seen.map((t) => t.meta.clock)).toEqual([11]);
   });
 
-  test("after setDoc to a document whose highClock is 20 the next local commit is 21", () => {
-    const loop = createTxnLoop(seed(), { peer: "user" });
-    const seen = listen(loop);
+  test("on a seed whose highClock is 20 the first local commit is 21", () => {
     const base = seed();
     const derived = apply(base, peerBold(base, 20));
     expect(highClock(derived)).toBe(20);
-    loop.setDoc(derived);
+    const loop = createTxnLoop(derived, { peer: "user" });
+    const seen = listen(loop);
     expect(loop.nextClock()).toBe(21);
     loop.commit(insertBang(loop, 1), "edit");
     loop.drainCommits();

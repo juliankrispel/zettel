@@ -10,8 +10,8 @@ const stableStringify = (v: unknown): string => {
   return JSON.stringify(v);
 };
 
-// The position ids a transaction DEPENDS ON existing before it can be delivered raw
-// (no rebase): every splice `insert.after` (unless "doc-start"), every `deleteIds` and
+// The position ids a transaction DEPENDS ON existing before it can be delivered raw:
+// every splice `insert.after` (unless "doc-start"), every `deleteIds` and
 // `reviveIds` id, and any path island id. Mark ops depend on nothing positional (anchors
 // resolve against tombstones). This is the causal dependency set.
 export const deps = (t: Transaction): (PositionId | "doc-start")[] => {
@@ -29,7 +29,7 @@ export const deps = (t: Transaction): (PositionId | "doc-start")[] => {
 const present = (doc: Doc, id: PositionId | "doc-start"): boolean =>
   id === "doc-start" || offsetOf(doc, id) !== null;
 
-// Raw delivery: apply each transaction's ops with NO rebase, in `order`, buffering any
+// Raw delivery: apply each transaction's ops as written, in `order`, buffering any
 // transaction whose deps aren't yet present, looping to a fixpoint (Yjs-style
 // buffer-until-integrable). Throws only if a dep is never satisfiable (a non-causal order).
 export const rawDeliver = (base: Doc, order: readonly Transaction[]): Doc => {

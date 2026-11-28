@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, rebase, authorship, authorOf, positionIdAt, positionCount, type Doc } from "@zettel/model";
+import { apply, authorship, authorOf, positionIdAt, positionCount, type Doc } from "@zettel/model";
 import { arbMultiPeerBase, arbConcurrentPair, arbCrossPair } from "./arbitraries.js";
 
 // The differential + structure assertions (PIN 2, design spec): `authorship`'s RLE
@@ -58,10 +58,10 @@ test("authorship(range) differential holds over the multi-peer base corpus", () 
 });
 
 // Corpus 2: a multi-peer base further mutated by a concurrent edit pair from two MORE
-// peers ("a"/"b" via arbConcurrentPair, applied+rebased both orders) — widens the corpus
+// peers ("a"/"b" via arbConcurrentPair, applied in both orders) — widens the corpus
 // past static interleaving to genuinely CRDT-merged docs, where inserts/deletes/mark ops
 // from up to 5 distinct peers can land adjacent to each other at a run boundary.
-test("authorship(range) differential holds after concurrent splice/mark edits are merged (both rebase orders)", () => {
+test("authorship(range) differential holds after concurrent splice/mark edits are merged (both delivery orders)", () => {
   fc.assert(
     fc.property(
       arbMultiPeerBase.chain((base) => arbConcurrentPair(base).map((pair) => ({ base, pair }))),
@@ -69,8 +69,8 @@ test("authorship(range) differential holds after concurrent splice/mark edits ar
         checkAuthorshipDifferential(base);
         checkAuthorshipDifferential(apply(base, t1));
         checkAuthorshipDifferential(apply(base, t2));
-        checkAuthorshipDifferential(apply(apply(base, t1), rebase(t2, t1)));
-        checkAuthorshipDifferential(apply(apply(base, t2), rebase(t1, t2)));
+        checkAuthorshipDifferential(apply(apply(base, t1), t2));
+        checkAuthorshipDifferential(apply(apply(base, t2), t1));
       },
     ),
     { numRuns: 2000 },
@@ -81,13 +81,13 @@ test("authorship(range) differential holds after concurrent splice/mark edits ar
 // existing-position), from peers "s"/"t" — this is the shape most likely to leave a
 // SHORT run right at a boundary (a single surviving live position between two tombstoned
 // spans from other peers), the exact case an off-by-one in the RLE walk would miss.
-test("authorship(range) differential holds after deletion-heavy cross-peer edits are merged (both rebase orders)", () => {
+test("authorship(range) differential holds after deletion-heavy cross-peer edits are merged (both delivery orders)", () => {
   fc.assert(
     fc.property(
       arbMultiPeerBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
       ({ base, pair: [t1, t2] }) => {
-        checkAuthorshipDifferential(apply(apply(base, t1), rebase(t2, t1)));
-        checkAuthorshipDifferential(apply(apply(base, t2), rebase(t1, t2)));
+        checkAuthorshipDifferential(apply(apply(base, t1), t2));
+        checkAuthorshipDifferential(apply(apply(base, t2), t1));
       },
     ),
     { numRuns: 2000 },

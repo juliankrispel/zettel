@@ -71,10 +71,8 @@ test("a reference-skipped LEAF survives refresh() with its text node intact", ()
 // and does NOT disturb the live selection. That is a real invariant worth pinning, not a guess:
 // no follow-up board row was opened (spec section 9's "Step 0 result"), so there is no reason to
 // expect this number to move under later work. Pinned here as the SAME-DOC-REFERENCE case
-// specifically -- Task 9 later found that a FRESH content-identical doc DOES disturb setDoc's
-// reconcile (the Store's memoized getDoc() only returns the identical object, hence a true
-// no-op, when the log has not grown); this test's `refresh()` call runs against the mount's own
-// unchanged doc reference, which is exactly that no-op case, not the fresh-doc one.
+// specifically -- a FRESH content-identical doc DOES disturb the reconcile; this test's
+// `refresh()` call runs against the mount's own unchanged doc reference, not a fresh one.
 test("a reference-skipped CONTAINER survives refresh() with its text node intact and selection undisturbed", () => {
   handle = mount(root, containerDoc(), { peer: "a" });
   const before = firstText(root);

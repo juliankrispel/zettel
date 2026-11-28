@@ -11,9 +11,8 @@ import { createTxnLoop } from "./txn-loop.js";
 // island an EARLIER transaction in the SAME batch just created, used to resolve against a doc
 // that (from this walk's point of view) does not have the island yet. `islandTypeAt` then
 // can't find a facet, `idsInChange` never runs, and the change's own freshly-minted id is
-// never observed -- PERMANENTLY: unlike the Store's own allocator (which self-heals on its
-// next full replay), this editor's `seatAllocator` never re-walks a transaction after the
-// fact (`setDoc` is a bare doc-replace, not an id-observing integration).
+// never observed -- PERMANENTLY: this editor's `seatAllocator` never re-walks a transaction
+// after the fact.
 //
 // A distinct island type registered nowhere else in the repo: the island registry is
 // module-global, so reusing another suite's name would make this test's result depend on file

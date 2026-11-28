@@ -75,11 +75,6 @@ export interface Editor {
   // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
-  // Re-exposes MountHandle.setDoc -- show an ALREADY-INTEGRATED document instead of
-  // folding a transaction of its own. Adds no History entry, fires `subscribe` but never
-  // `onCommit`, and preserves the local caret. See mount.ts's setDoc doc comment for the full
-  // contract.
-  setDoc(doc: Doc): void;
   // Re-exposes MountHandle.observeIds -- advance the id
   // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
   // `opts.resolveAgainst` is deprecated and ignored (see txn-loop.ts's `observeIds`): ids in a
@@ -511,7 +506,6 @@ export const createEditor = (opts?: {
     dispatchRoot(op, opts) { need().dispatchRoot(op, opts); },
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
-    setDoc(next) { need().setDoc(next); },
     observeIds(txn, opts) { need().observeIds(txn, opts); },
     isComposing() { return need().isComposing(); },
     subscribe(listener) { return need().subscribe(listener); },

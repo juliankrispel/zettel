@@ -26,8 +26,7 @@ export type Stamp = PositionId & { readonly clock?: number };
 // invalid clock ranks as no clock everywhere, and a stamp written through `withClock` never
 // stores one.
 // The highest clock there is: the largest safe integer. At this ceiling editor-core's txn-loop
-// stamps its writes WITH it, so they tie on clock and the writer's name decides (`nextClock`),
-// while the replay Store refuses local writes (its stale-seq refusal says why).
+// stamps its writes WITH it, so they tie on clock and the writer's name decides (`nextClock`).
 export const MAX_CLOCK = Number.MAX_SAFE_INTEGER;
 
 export const validClock = (n: unknown): number =>

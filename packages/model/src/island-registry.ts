@@ -22,8 +22,8 @@ export interface IslandReMint {
 // The MODEL facet of an island type: how an `op:"island"` structural change is
 // reduced against the island run (the convergent apply), plus declared field-
 // touches (op-kind -> the `props` fields it writes). The field-touch table is
-// metadata for LEGIBILITY + fuzz generators — NOT per-type rebase code: island
-// ops rebase trivially and convergence lives in `applyChange` itself.
+// metadata for LEGIBILITY + fuzz generators — NOT per-type merge code: convergence
+// lives in `applyChange` itself.
 export interface IslandModelFacet {
   // `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`, already validated: a
   // non-negative safe integer, 0 for a clockless transaction). A register this facet keeps in
@@ -66,9 +66,9 @@ export interface IslandModelFacet {
   // over-reporting is harmless and under-reporting is the bug this hook exists to close.
   // Both are optional and default to "no ids" — an island type that doesn't implement
   // them just contributes nothing extra to the scan (today's pre-hook behavior).
-  // NEITHER hook has a caller in the engines any more: a facet that throws on malformed peer
-  // input (props, or a change payload its `applyChange` tolerated) threw out of `createStore` and
-  // out of `applyExternal` after the doc had advanced, so both engines find ids STRUCTURALLY with
+  // NEITHER hook has a caller in the engine: a facet that throws on malformed peer input (props,
+  // or a change payload its `applyChange` tolerated) would throw out of `applyExternal` after the
+  // doc had advanced, so the engine finds ids STRUCTURALLY with
   // `propsIds` (high-clock.ts), over props and over change payloads alike, as `highClock` finds
   // clocks. A type need not implement either hook for its ids or its stamps to count.
   readonly idsInChange?: (change: unknown) => readonly PositionId[];

@@ -9,7 +9,7 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, rebase, pid, doc, tx, type Doc, type IslandRun, type PositionId, type Transaction } from "@zettel/model";
+import { apply, pid, doc, tx, type Doc, type IslandRun, type PositionId, type Transaction } from "@zettel/model";
 import {
   registerBuiltinIslandsForTest, tableIsland, mergeCells,
   addRow, addColumn, removeRow, reviveRow, removeColumn, reviveColumn, unmergeCells, reviveMerge,
@@ -59,8 +59,8 @@ const arbLivenessPair: fc.Arbitrary<[Transaction, Transaction]> =
   fc.tuple(arbLivenessOp("a", 100), arbLivenessOp("b", 200));
 
 const bothOrders = (base: Doc, ta: Transaction, tb: Transaction): [Doc, Doc] => [
-  apply(apply(base, ta), rebase(tb, ta)),
-  apply(apply(base, tb), rebase(ta, tb)),
+  apply(apply(base, ta), tb),
+  apply(apply(base, tb), ta),
 ];
 
 const reading = (island: IslandRun): string => {
@@ -82,7 +82,7 @@ test("concurrent liveness register writes (remove/revive/add/merge) converge ide
       const L = reading(findTable(left));
       const R = reading(findTable(right));
       if (L !== R) {
-        throw new Error(`liveness register diverged across rebase orders:\n L=${L}\n R=${R}`);
+        throw new Error(`liveness register diverged across delivery orders:\n L=${L}\n R=${R}`);
       }
     }),
     { numRuns: 2000 },

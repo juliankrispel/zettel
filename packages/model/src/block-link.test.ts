@@ -5,7 +5,6 @@ import { materialize, offsetOf, isDeleted, positionCount } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { turnInto } from "./marks.js";
-import { rebase } from "./rebase.js";
 import { resolveBlock } from "./block-link.js";
 
 // Edit-matrix guarantee tests for resolveBlock — the PERMANENT model contract
@@ -144,7 +143,7 @@ test("paste: a fresh-id copy of the block's subtree; original stays exact, copy 
   expect(resolveBlock(pasted, P1copy)).toEqual({ position: 4, exact: true });
 });
 
-test("concurrent: a second peer's rebased-in ops don't disturb the local handle's resolution (peer-scoped ids)", () => {
+test("concurrent: a second peer's ops don't disturb the local handle's resolution (peer-scoped ids)", () => {
   const base = doc(text(pid("base", 0), "XY"));
   const P_loc = pid("loc", 0);
   // Local peer "loc" inserts a new block (marker + "hi") at doc-end.
@@ -158,8 +157,8 @@ test("concurrent: a second peer's rebased-in ops don't disturb the local handle'
     spliceAt(base, 0, 0, [text(pid("rem", 0), "Z")]),
   );
 
-  const orderA = apply(apply(base, t1), rebase(t2, t1));
-  const orderB = apply(apply(base, t2), rebase(t1, t2));
+  const orderA = apply(apply(base, t1), t2);
+  const orderB = apply(apply(base, t2), t1);
   // Convergence: both merge orders land on the same document...
   expect(materialize(orderA)).toBe(materialize(orderB));
   // ...and the LOCAL handle resolves IDENTICALLY in both orders — the

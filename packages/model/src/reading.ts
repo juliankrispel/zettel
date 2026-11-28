@@ -257,7 +257,7 @@ export interface HintLink {
 // It is narrowed two ways instead, and neither is "the seams must be honest":
 //
 //  1. THIS IS THE ONLY FUNCTION IN THE REPO THAT BUILDS A `HintLink`. No caller assembles a link
-//     literal -- not the Store, not the mount's probe chain, not the tests. Enforced by a
+//     literal -- not the txn loop, not the mount's probe chain, not the tests. Enforced by a
 //     grep-gate (`reading-hint-sites.test.ts`) that fails on a second construction site anywhere
 //     under `packages/`, and that proves itself by injection rather than by reasoning.
 //     "Every seam records honestly" is an N-site discipline that decays as N grows; "the one
@@ -380,12 +380,10 @@ let everComputed = false;
 //                        reading-fallback.test.ts's "hint-rejected outranks foreign-lineage/cold-
 //                        start" control, added because this row drifted from the code once already
 //                        with no control catching it. Task 9 wired every seam that applies a txn
-//                        (`editor-core`'s replay Store, its `txn-loop`, and the mount's probe
-//                        chain), so this row now means what its name says: a store nobody offered a
-//                        chain for. It is still REACHED in three honest situations -- a probe
-//                        document, an out-of-order arrival whose replay rewound (the chain is
-//                        dropped, deliberately, rather than offered and rejected), and `setDoc`'s
-//                        wholesale doc replacement -- deliberately the SAME name
+//                        (`editor-core`'s `txn-loop` and the mount's probe chain), so this row
+//                        now means what its name says: a store nobody offered a chain for. It is
+//                        still REACHED in two honest situations -- a probe document, and a chain
+//                        dropped past its retention bound -- deliberately the SAME name
 //                        a host's thread reader reports for the multi-step store advance named in
 //                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
 //                        straggler or a two-entry integrate advancing the store more than one

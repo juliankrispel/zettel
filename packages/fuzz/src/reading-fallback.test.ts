@@ -19,9 +19,9 @@ import { test, expect } from "vitest";
 import {
   readingOf, recordHint, debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector,
   recomputeIndex, pid, text, marker, spliceAt, apply, tx, turnInto,
-  type Doc, type HintLink, type Transaction,
+  type Doc, type HintLink,
 } from "@zettel/model";
-import { createStore, createTxnLoop, type ExternalEntry } from "@zettel/editor-core";
+import { createTxnLoop } from "@zettel/editor-core";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 
@@ -357,10 +357,9 @@ test("condition (4)'s store half: a chain with matching markOps (same reference,
 // ── TASK 9: THE SEAMS ACTUALLY EMIT CHAINS ──────────────────────────────────────────────────────
 //
 // Everything above this line hands `readingOf` a chain the TEST built. These drive the real seam --
-// `@zettel/editor-core`'s replay Store -- and assert that what it emits is enough to keep a read
-// off the recompute path. The Store is the seam because it is where `apply` is called: its
-// `commit`/`undo`/`redo`/`applyExternal` log a txn and invalidate, and the replay loop that
-// actually applies it records both endpoints there, at the only moment both are in hand.
+// `@zettel/editor-core`'s txn loop -- and assert that what it emits is enough to keep a read off
+// the recompute path. The loop records each link where it calls `apply`, the only moment both
+// endpoints are in hand.
 //
 // WHAT THIS CAN AND CANNOT PROVE. It cannot prove any INDIVIDUAL link is honest -- nothing can, at
 // read time, without applying the txn, which is the cost the hint exists to avoid (see
@@ -369,8 +368,6 @@ test("condition (4)'s store half: a chain with matching markOps (same reference,
 // oracle at every generation means a systematically dishonest seam diverges here, in CI.
 
 const PEER = "gate/peer";
-const peerEntry = (txn: Transaction, i: number): ExternalEntry =>
-  ({ txn, order: { seq: i + 1, peer: PEER, counter: i }, consumed: i });
 
 // THE COMPOUND-MEMBER GATE. Every non-pending corpus member, generation by generation, through
 // `applyExternal` -- the peer-arrival seam, which is the one a co-typing session drives most.
@@ -379,20 +376,20 @@ const peerEntry = (txn: Transaction, i: number): ExternalEntry =>
 // alone is satisfiable by a broken implementation -- a seam that emitted nothing would keep the
 // second and lose the first; a seam that folded the wrong txn would keep the first and lose the
 // second.
-test("every corpus shape stays on the fast path through the Store seam, and folds to the oracle", () => {
+test("every corpus shape stays on the fast path through the txn-loop seam one transaction at a time, and folds to the oracle", () => {
   for (const member of OP_CORPUS) {
     if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
     const start = buildAgedRecord(8);
     const txns = member.txns(start);
     const steps = member.steps(start);
-    const store = createStore(start, { peer: "gate/seat" });
-    readingOf(store.getDoc()).blockSpanAt(1); // prime the memo for the base doc, uncollected
+    const loop = createTxnLoop(start, { peer: "gate/seat" });
+    readingOf(loop.getDoc()).blockSpanAt(1); // prime the memo for the base doc, uncollected
 
     const reasons = collect(() => {
       for (const [i, txn] of txns.entries()) {
-        store.applyExternal([peerEntry(txn, i)]);
-        const doc = store.getDoc();
-        const reading = readingOf(doc, store.takeHints());
+        loop.applyExternal(txn, {});
+        const doc = loop.getDoc();
+        const reading = readingOf(doc, loop.takeHints());
         // Touch the Reading, so the gate fails if `readingOf` ever stops consulting the memo
         // eagerly and starts deferring the work to a method.
         reading.blockSpanAt(1);
@@ -404,7 +401,7 @@ test("every corpus shape stays on the fast path through the Store seam, and fold
         // would make the fold trivially right about a doc nothing happened to.
         expect(
           doc.store.liveLength(),
-          `corpus shape "${member.name}" generation ${i + 1}: the Store's replay diverged from steps()`,
+          `corpus shape "${member.name}" generation ${i + 1}: the loop's doc diverged from steps()`,
         ).toBe(steps[i]!.store.liveLength());
         expect(doc.store.fullLength()).toBe(steps[i]!.store.fullLength());
       }
@@ -421,21 +418,19 @@ test("every corpus shape stays on the fast path through the Store seam, and fold
 // what concurrent means; it still applies, because ops anchor on position ids.
 test("two transactions between two reads -- a local dispatch and a concurrent peer arrival -- stay on the fast path", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { peer: "seat/local" });
-  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  const loop = createTxnLoop(start, { peer: "seat/local" });
+  readingOf(loop.getDoc()).blockSpanAt(1); // prime, uncollected
   const peerTxn = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 1), "P")]));
 
   const reasons = collect(() => {
-    store.commit(1, (doc, alloc) => ({
-      txn: tx({ origin: "test", peer: "seat/local" }, spliceAt(doc, 1, 0, [text(alloc.alloc(1)[0]!, "L")])),
-      extra: null,
-    }));
-    store.applyExternal([{ txn: peerTxn, order: { seq: 2, peer: PEER, counter: 0 }, consumed: 0 }]);
-    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1); // ONE read, after BOTH
+    const local = spliceAt(loop.getDoc(), 1, 0, [text(loop.alloc.alloc(1)[0]!, "L")]);
+    loop.commit(tx({ origin: "test", peer: "seat/local" }, local), "dispatch");
+    loop.applyExternal(peerTxn, {});
+    readingOf(loop.getDoc(), loop.takeHints()).blockSpanAt(1); // ONE read, after BOTH
   });
 
   expect(reasons, "a two-link chain from two different seams was not folded").toEqual([]);
-  const doc = store.getDoc();
+  const doc = loop.getDoc();
   expect(debugMemoStateForTest(doc)).toEqual(recomputeIndex(doc));
 });
 
@@ -448,103 +443,58 @@ test("two transactions between two reads -- a local dispatch and a concurrent pe
 // (which passes NO hint) is the control on the row still existing.
 test("a hinted MARK-ONLY advance folds -- it does not report mark-log-changed", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { peer: "gate/seat" });
-  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  const loop = createTxnLoop(start, { peer: "gate/seat" });
+  readingOf(loop.getDoc()).blockSpanAt(1); // prime, uncollected
   const markTxn = tx({ origin: "test", peer: PEER }, turnInto(start, pid("aged", 0), "list-item", pid("m", 1)));
 
   const reasons = collect(() => {
-    store.applyExternal([peerEntry(markTxn, 0)]);
-    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+    loop.applyExternal(markTxn, {});
+    readingOf(loop.getDoc(), loop.takeHints()).blockSpanAt(1);
   });
 
   expect(reasons, "a mark-only advance with a verifiable chain was not folded").toEqual([]);
-  const doc = store.getDoc();
+  const doc = loop.getDoc();
   expect(doc.store, "fixture check: turnInto never touches the store").toBe(start.store);
   expect(debugMemoStateForTest(doc)).toEqual(recomputeIndex(doc));
 });
 
-// THE DROP RULES, both of them -- "a hint, not a log". Each asserts `foreign-lineage`, NOT
-// `hint-rejected`: dropping means the Store offers NOTHING, and the read is then honestly a read
-// of a doc nobody has a chain for. Reporting `hint-rejected` there would send a triager after a
-// seam bug that does not exist (that row's own note says to chase the seam).
-
-// DROP 1: an OUT-OF-ORDER arrival. The Store rewinds its replay to a checkpoint at or before the
-// insertion index, so every apply that follows starts from a doc no reader ever read -- no chain
-// rooted there could verify.
-test("an out-of-order arrival DROPS the chain rather than offering one that cannot verify", () => {
-  const start = buildAgedRecord(8);
-  const store = createStore(start, { peer: "gate/seat" });
-  const early = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 10), "E")]));
-  const late = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 20), "L")]));
-
-  store.applyExternal([{ txn: late, order: { seq: 9, peer: PEER, counter: 9 }, consumed: 9 }]);
-  readingOf(store.getDoc()).blockSpanAt(1); // derive + memoize, uncollected
-
-  const reasons = collect(() => {
-    // `debugSetReadingFallbackSinkForTest` resets `everComputed` on every call, so an episode's
-    // FIRST miss is always `cold-start` regardless of what the process has already computed (see
-    // the `foreign-lineage` positive control above, which spends it the same way). Spend it on an
-    // unrelated doc, so the assertion below is about the reason this test is actually pinning.
-    readingOf(buildAgedRecord(2)).blockSpanAt(1);
-    // seq 5 sorts BEFORE the seq-9 entry already logged: an insertion in the middle, which rewinds.
-    store.applyExternal([{ txn: early, order: { seq: 5, peer: PEER, counter: 5 }, consumed: 5 }]);
-    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
-  });
-
-  expect(reasons).toEqual(["cold-start", "foreign-lineage"]);
-  const doc = store.getDoc();
-  expect(debugMemoStateForTest(doc)).toEqual(recomputeIndex(doc));
-});
-
-// DROP 2: a chain nobody drained, past the retention bound. Each link pins a `Doc`; the Store
-// already accepts one retained `Doc` per 64 log entries for its checkpoints, and a hint may not
+// THE DROP RULE -- "a hint, not a log". It asserts `foreign-lineage`, NOT `hint-rejected`:
+// dropping means the loop offers NOTHING, and the read is then honestly a read of a doc nobody
+// has a chain for. Reporting `hint-rejected` there would send a triager after a seam bug that
+// does not exist (that row's own note says to chase the seam).
+//
+// A chain nobody drained, past the retention bound: each link pins a `Doc`, and a hint may not
 // out-retain the memo it exists to repair. 65 applies with no drain in between is over the line.
 test("an undrained chain past the retention bound is DROPPED, not retained", () => {
   const start = buildAgedRecord(8);
-  const store = createStore(start, { peer: "gate/seat" });
-  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  const loop = createTxnLoop(start, { peer: "gate/seat" });
+  readingOf(loop.getDoc()).blockSpanAt(1); // prime, uncollected
   // Text-only versions now preserve the structural memo without a hint; use boundaries here.
   for (let i = 0; i < 65; i++) {
-    const doc = store.getDoc(); // derive as we go, so each entry is an in-order append, never a rewind
-    store.applyExternal([peerEntry(tx({ origin: "peer", peer: PEER }, spliceAt(doc, 1, 0, [marker(pid("p", 1000 + i), "paragraph")])), i)]);
+    loop.applyExternal(tx({ origin: "peer", peer: PEER }, spliceAt(loop.getDoc(), 1, 0, [marker(pid("p", 1000 + i), "paragraph")])), {});
   }
   const reasons = collect(() => {
-    readingOf(buildAgedRecord(2)).blockSpanAt(1); // spend the episode's cold-start -- see the test above
-    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+    // `debugSetReadingFallbackSinkForTest` resets `everComputed` on every call, so an episode's
+    // FIRST miss is always `cold-start`; spend it on an unrelated doc so the assertion is about
+    // the reason this test pins.
+    readingOf(buildAgedRecord(2)).blockSpanAt(1);
+    readingOf(loop.getDoc(), loop.takeHints()).blockSpanAt(1);
   });
   expect(reasons, "65 unconsumed links were still being offered").toEqual(["cold-start", "foreign-lineage"]);
   // And the chain really was cleared rather than merely refused once: the NEXT advance is hintable
   // again, from the doc the read above just memoized.
   const next = collect(() => {
-    const doc = store.getDoc();
-    store.applyExternal([peerEntry(tx({ origin: "peer", peer: PEER }, spliceAt(doc, 1, 0, [text(pid("p", 2000), "q")])), 100)]);
-    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+    loop.applyExternal(tx({ origin: "peer", peer: PEER }, spliceAt(loop.getDoc(), 1, 0, [text(pid("p", 2000), "q")])), {});
+    readingOf(loop.getDoc(), loop.takeHints()).blockSpanAt(1);
   });
-  expect(next, "the Store never recovered after dropping a chain").toEqual([]);
+  expect(next, "the loop never recovered after dropping a chain").toEqual([]);
 });
 
-// `takeHints` DERIVES FIRST, so the chain it returns always ends at the doc `getDoc()` returns --
-// whichever order a caller calls the two in. Without that, a caller who drained BEFORE deriving
-// would take an empty chain and strand the real links for a later read whose `before` endpoint
-// nothing ever memoized: a `hint-rejected` manufactured purely by argument-evaluation order.
-test("takeHints() before getDoc() is not a trap: the chain still covers the pending applies", () => {
-  const start = buildAgedRecord(8);
-  const store = createStore(start, { peer: "gate/seat" });
-  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
-  const t = tx({ origin: "peer", peer: PEER }, spliceAt(start, 1, 0, [text(pid("p", 30), "x")]));
-  const reasons = collect(() => {
-    store.applyExternal([peerEntry(t, 0)]);
-    const hint = store.takeHints(); // drained BEFORE the doc is asked for
-    readingOf(store.getDoc(), hint).blockSpanAt(1);
-  });
-  expect(reasons).toEqual([]);
-});
-
-// ── THE SECOND SEAM'S COMPOUND GATE, and the measurement that forced it ────────────────────────
+// ── THE BATCH SHAPE OF THE COMPOUND GATE, and the measurement that forced it ────────────────────
 //
-// The gate above drives the replay Store. `txn-loop.ts` is the OTHER seam that applies txns -- the
-// one the DOM mount and a host's input rules commit through -- and until this test nothing drove
-// a corpus shape through it. Task 9's report claimed the two-transaction fixture in
+// The gate above delivers one transaction per call. `txn-loop.ts` -- the seam the DOM mount and a
+// host's input rules commit through -- also takes a batch, and until this test nothing drove a
+// whole corpus member through it at once. Task 9's report claimed the two-transaction fixture in
 // `txn-loop.hints.test.ts` ruled out a "record once outside the loop" implementation. IT DOES NOT,
 // and the correction is worth more than the claim was: a reviewer installed exactly that slip
 // (`recordApplied(beforeBatch, txns[last], doc)` after the loop -- honest ENDPOINTS for the whole
@@ -563,7 +513,7 @@ test("takeHints() before getDoc() is not a trap: the chain still covers the pend
 // WHY THE WHOLE BATCH IN ONE `applyExternal` CALL: this is the ONLY delivery shape that can
 // discriminate the slip. Deliver a member's transactions one per call and "the last transaction of
 // the batch" IS "the transaction", so the slipped implementation records exactly what the correct
-// one records. The Store gate above covers the per-generation shape; this covers the batch.
+// one records. The gate above covers the per-generation shape; this covers the batch.
 //
 // AND WHY THE CORPUS NEEDED ITS MARK-AND-MARKER MEMBERS: the four splice-only members above agree
 // with the oracle even when links are skipped, because a pure text splice moves no marker and no
@@ -575,7 +525,7 @@ test("takeHints() before getDoc() is not a trap: the chain still covers the pend
 // SINGLE-transaction seam that records some other transaction entirely. There is no structural
 // asymmetry to exploit there, and read-time verification is barred from applying the txn to check.
 // That case is held by `recordHint` being the one audited construction site, and by nothing else.
-test("every corpus shape stays on the fast path through the txn-loop seam too, and folds to the oracle", () => {
+test("every corpus shape stays on the fast path through the txn-loop seam in one batch, and folds to the oracle", () => {
   for (const member of OP_CORPUS) {
     if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
     const start = buildAgedRecord(8);

@@ -1,13 +1,12 @@
-// The two engines read their block and mark vocabulary from the schema they are given: the loop
-// repairs a blockless doc with the schema's text block, and both engines' undo/redo rebuild a
-// mark with the schema's edge rule rather than the default one.
+// The loop reads its block and mark vocabulary from the schema it is given: it repairs a
+// blockless doc with the schema's text block, and undo/redo rebuild a mark with the schema's
+// edge rule rather than the default one.
 import { describe, expect, test } from "vitest";
 import {
   addMark, removeMark, attributesAt, createSchema, defaultSchema, defineBlock, defineMark, doc, marker, pid,
-  spliceAt, text, tx, type Doc, type Schema,
+  spliceAt, text, tx, type Doc,
 } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
-import { createStore } from "./store.js";
 
 const lineSchema = createSchema({ name: "t", version: 1, textBlock: "line", use: defineBlock("line") });
 
@@ -69,37 +68,5 @@ describe("createTxnLoop takes a schema", () => {
     expect(attributesAt(loop.getDoc(), 5).pin).toBe(true);
     loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 6, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
     expect(attributesAt(loop.getDoc(), 6).pin).toBeUndefined();
-  });
-});
-
-describe("createStore takes a schema", () => {
-  const mustCommit = (r: unknown): void => { expect(r).not.toBeNull(); expect(r).not.toHaveProperty("barrier"); };
-
-  test("the store exposes its schema", () => {
-    const s: Schema = pinSchema;
-    expect(createStore(seed("paragraph"), { peer: "user", schema: s }).schema).toBe(s);
-    expect(createStore(seed("paragraph"), { peer: "user" }).schema).toBe(defaultSchema);
-  });
-
-  test("redo rebuilds a mark with the store's edge rule: typing at its end does not grow it", () => {
-    const s = createStore(seed("paragraph"), { peer: "user", schema: pinSchema });
-    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, addMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, true, undefined, pinSchema)), extra: null }));
-    mustCommit(s.undo(2));
-    expect(attributesAt(s.getDoc(), 1).pin).toBeUndefined();
-    mustCommit(s.redo(3));
-    expect(attributesAt(s.getDoc(), 5).pin).toBe(true);
-    s.commit(4, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, spliceAt(d, 6, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
-    expect(attributesAt(s.getDoc(), 6).pin).toBeUndefined();
-  });
-
-  test("undo rebuilds a removed mark with the store's edge rule: typing at its end does not grow it", () => {
-    const s = createStore(seed("paragraph"), { peer: "user", schema: pinSchema });
-    s.commit(1, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, addMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, true, undefined, pinSchema)), extra: null }));
-    s.commit(2, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, removeMark(d, 1, 6, "pin", alloc.alloc(1)[0]!, undefined, pinSchema)), extra: null }));
-    expect(attributesAt(s.getDoc(), 1).pin).toBeUndefined();
-    mustCommit(s.undo(3));
-    expect(attributesAt(s.getDoc(), 5).pin).toBe(true);
-    s.commit(4, (d, alloc) => ({ txn: tx({ origin: "user", peer: "user" }, spliceAt(d, 6, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
-    expect(attributesAt(s.getDoc(), 6).pin).toBeUndefined();
   });
 });

@@ -2,7 +2,7 @@
 // specifically threading UNDO-PRODUCED register writes through the delivery-order differential.
 //
 // `table-liveness-convergence.test.ts` (Task 1) already proves concurrent register writes
-// converge under both rebase-delivery orders when EVERY write is directly authored (raw
+// converge under both delivery orders when EVERY write is directly authored (raw
 // removeRow/reviveRow/addRow ops built straight from an arbitrary). What that file does NOT
 // exercise: a write minted by the REAL undo engine (History's `undo`, via
 // `getIslandModel("table").invertChange` — a FRESH, allocator-sourced livenessId, not a

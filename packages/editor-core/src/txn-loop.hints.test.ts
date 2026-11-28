@@ -1,17 +1,11 @@
-// THE THREE UNGATED SITES IN THE LAYER THAT PUBLISHES THE CONTRACT (Task 9, fix round 1).
+// THE UNGATED SITES IN THE LAYER THAT PUBLISHES THE CONTRACT (Task 9, fix round 1).
 //
-// `takeHints()` is a PUBLIC `TxnLoop` method. Its doc comment promises three things: every txn
-// this loop applied since the last drain, in apply order; and nothing at all across a `setDoc`.
-// Task 9 shipped `commit`'s half properly gated (deleting its `recordApplied` reddens 4/4 of
-// `packages/view-dom/src/reading-probe-chain.test.ts`) and the other three sites NOT gated -- the
-// full 1,573-test suite stayed green with each of `undoRedo`'s record, `applyExternal`'s record and
-// `setDoc`'s drop deleted.
-//
-// THE THIRD IS THE ONE THAT MATTERS, and it is a contract defect rather than a coverage gap. Until
-// this file existed, the `setDoc` promise was kept only by `mount.ts`'s `readingFor` terminal
-// check -- A DIFFERENT LAYER'S GUARD. Any future consumer that reads the documented contract and
-// trusts it would fold a chain describing a doc this loop never produced. A promise a caller can
-// read must be held by the layer that makes it.
+// `takeHints()` is a PUBLIC `TxnLoop` method. Its doc comment promises every txn this loop
+// applied since the last drain, in apply order. Task 9 shipped `commit`'s half properly gated
+// (deleting its `recordApplied` reddens 4/4 of `packages/view-dom/src/reading-probe-chain.test.ts`)
+// and the other sites NOT gated -- the full suite stayed green with `undoRedo`'s record or
+// `applyExternal`'s record deleted. A promise a caller can read must be held by the layer that
+// makes it.
 //
 // This is the same standard Task 9's own report set in finding 5, where `readingFor`'s
 // terminal-identity guard was caught ungated and closed. Each test below states which line it
@@ -40,16 +34,8 @@ const collect = (fn: () => void): readonly string[] => {
   return c.all().map((f) => f.reason);
 };
 
-// `debugSetReadingFallbackSinkForTest` resets `everComputed` to false on entry, so an episode's
-// FIRST miss always reports `cold-start` no matter what the process has already computed. A test
-// that means to pin `foreign-lineage` has to spend that first miss deliberately, on a doc it does
-// not care about -- the same shape `reading-fallback.test.ts`'s own positive control uses.
-const spendColdStart = (): void => { readingOf(doc(marker(pid("cs", 0), "paragraph"), text(pid("cs", 1), "x"))).blockAt(1); };
-
 // A read of the loop's doc, carrying whatever the loop says it applied. This is the exact call a
-// consumer of `takeHints()` makes; `getDoc()` is evaluated first (left to right), which is the
-// order the Store's own `takeHints` had to defend with an internal derive and this loop does not
-// need to, because its doc is never lazy.
+// consumer of `takeHints()` makes.
 const readWithHints = (loop: ReturnType<typeof createTxnLoop>): void => {
   readingOf(loop.getDoc(), loop.takeHints()).blockSpanAt(1);
 };
@@ -158,47 +144,4 @@ test("a peer batch through applyExternal hands EVERY transaction to the next rea
     readWithHints(loop);
   });
   expect(reasons, "a peer batch's transactions never reached the next read").toEqual([]);
-});
-
-// GUARDS `setDoc`'s `hints = null` -- THE CONTRACT DEFECT, not merely a coverage gap. `setDoc`
-// replaces the doc with one the Store derived; no sequence of txns THIS loop applied
-// describes that jump, so the chain must be dropped. Deleting the line makes this test report
-// `hint-rejected` instead of `foreign-lineage` -- and `hint-rejected`'s triage note says to chase
-// a seam bug, which is exactly the wrong place to send a reader when the honest answer is "nobody
-// has a chain for this doc".
-//
-// What this guard buys is DIAGNOSTIC HONESTY, and that is the whole of the claim -- an earlier
-// version of this comment reached for a stronger one ("a `setDoc` that installed a doc a pending
-// link already names would verify") and it does not hold: `sameDoc` requires a reference-identical
-// `.store`, so any chain that verifies against the installed doc is a chain that genuinely IS
-// correct for it. There is no corruption behind this line. There is a triager sent to the wrong
-// place, every time a surface reads after a `setDoc`, which is often enough to be worth a
-// line of code.
-test("a setDoc DROPS the chain rather than offering one for a doc this loop never produced", () => {
-  const loop = createTxnLoop(base(), { peer: "u" });
-  const d0 = loop.getDoc();
-  readingOf(d0).blockSpanAt(1); // prime, uncollected
-  loop.commit(tx({ origin: "test", peer: "u" }, spliceAt(d0, 1, 0, [text(pid("u", 1), "Z")])), "edit");
-
-  // A doc from somewhere else entirely -- what the Store hands in.
-  const elsewhere = doc(marker(pid("store", 0), "paragraph"), text(pid("store", 1), "derived"));
-
-  const reasons = collect(() => {
-    spendColdStart();
-    loop.setDoc(elsewhere);
-    readWithHints(loop);
-  });
-  expect(
-    reasons,
-    "a chain describing the pre-setDoc doc was offered for the doc setDoc installed",
-  ).toEqual(["cold-start", "foreign-lineage"]);
-
-  // And the drop is not permanent: the next txn this loop applies is hintable again, from the doc
-  // the read above just memoized. A `hints = null` that never recovered would trade one defect for
-  // a quieter one.
-  const next = collect(() => {
-    loop.commit(tx({ origin: "test", peer: "u" }, spliceAt(loop.getDoc(), 1, 0, [text(pid("u", 5), "Q")])), "edit");
-    readWithHints(loop);
-  });
-  expect(next, "the loop never recovered after dropping a chain").toEqual([]);
 });

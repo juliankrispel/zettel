@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, rebase, serialize, deserialize, type Doc, type Run, type Transaction } from "@zettel/model";
+import { apply, serialize, deserialize, type Doc, type Run, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 import {
   arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMultiPeerBase, arbCrossPair,
@@ -74,7 +74,7 @@ const assertRoundTrip = (d: Doc): void => {
 };
 
 // Corpus 1: flat splice+mark bursts. Draws a base doc, a concurrent pair of edits from two
-// peers, composes them sequentially (apply t1, then t2 rebased over t1) so the resulting
+// peers, composes them sequentially (apply t1, then t2) so the resulting
 // doc carries real edit history — tombstones, live/dead runs, and mark ops — not just a
 // pristine base.
 test("round-trip: semantic identity + byte fixpoint over splice+mark bursts", () => {
@@ -82,7 +82,7 @@ test("round-trip: semantic identity + byte fixpoint over splice+mark bursts", ()
     fc.property(
       arbBaseDoc.chain((base) => fc.tuple(fc.constant(base), arbConcurrentPair(base))),
       ([base, [t1, t2]]) => {
-        assertRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
+        assertRoundTrip(apply(apply(base, t1), t2));
       },
     ),
     { numRuns: 3000 },
@@ -97,7 +97,7 @@ test("round-trip: semantic identity + byte fixpoint over cross-peer interleaved 
     fc.property(
       arbMultiPeerBase.chain((base) => fc.tuple(fc.constant(base), arbCrossPair(base))),
       ([base, [t1, t2]]) => {
-        assertRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
+        assertRoundTrip(apply(apply(base, t1), t2));
       },
     ),
     { numRuns: 2000 },
@@ -112,7 +112,7 @@ test("round-trip: semantic identity + byte fixpoint over marker/block edits", ()
     fc.property(
       arbMarkerBase.chain((base) => fc.tuple(fc.constant(base), arbMarkerPair(base))),
       ([base, [t1, t2]]) => {
-        assertRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
+        assertRoundTrip(apply(apply(base, t1), t2));
       },
     ),
     { numRuns: 2000 },
@@ -127,7 +127,7 @@ test("round-trip: semantic identity + byte fixpoint over island/table docs", () 
     fc.property(
       arbIslandBase.chain((base) => fc.tuple(fc.constant(base), arbIslandPair(base))),
       ([base, [t1, t2]]: [Doc, [Transaction, Transaction]]) => {
-        assertRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
+        assertRoundTrip(apply(apply(base, t1), t2));
       },
     ),
     { numRuns: 1000 },
@@ -135,7 +135,7 @@ test("round-trip: semantic identity + byte fixpoint over island/table docs", () 
 });
 
 // Non-vacuity: the base docs themselves (no edits) and the raw post-single-edit docs
-// round-trip too — not just the rebased-composition shape above.
+// round-trip too — not just the two-edit composition shape above.
 test("round-trip: base docs and single-edit docs also round-trip (non-vacuity)", () => {
   fc.assert(
     fc.property(

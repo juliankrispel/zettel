@@ -150,8 +150,7 @@ test("the recompute count does NOT grow with the number of roots the batch moves
 
 // ── THE KEYSTROKE SEAM (`txn-loop.ts`), which is a DIFFERENT seam from the probe loop ──────────
 //
-// The mount commits through `txn-loop.ts`, not through the replay Store, so until that loop
-// recorded its own endpoints every keystroke's first read landed on a store the Reading memo had
+// The mount commits through `txn-loop.ts`, so until that loop recorded its own endpoints every keystroke's first read landed on a store the Reading memo had
 // never seen and paid a full `recomputeIndex` walk -- EVERY keystroke, not just the first.
 //
 // Measured on `quoteLedRecord(512)` with a harness that wraps successor stores recursively (the

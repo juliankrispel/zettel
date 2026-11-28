@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, rebase, type Doc, type IslandRun, type PositionId, type SlotId, type Transaction } from "@zettel/model";
+import { apply, type Doc, type IslandRun, type PositionId, type SlotId, type Transaction } from "@zettel/model";
 import {
   registerBuiltinIslandsForTest, resolveMerges, liveRowIds, liveColIds, cellKey,
   type TableProps,
@@ -95,14 +95,14 @@ const checkTilingInvariant = (island: IslandRun, reading: ReturnType<typeof reso
 };
 
 const bothOrders = (base: Doc, ta: Transaction, tb: Transaction): [Doc, Doc] => [
-  apply(apply(base, ta), rebase(tb, ta)),
-  apply(apply(base, tb), rebase(ta, tb)),
+  apply(apply(base, ta), tb),
+  apply(apply(base, tb), ta),
 ];
 
 // TEST 1 -- MERGE CONVERGENCE (layout AND notes). A concurrent pair of table ops from peers
-// a/b, applied+rebased BOTH orders, must resolve to an IDENTICAL {merges, covered, notes}
+// a/b, applied in BOTH orders, must resolve to an IDENTICAL {merges, covered, notes}
 // reading -- the notes are part of the deterministic reading (pin 1), not incidental detail.
-test("resolveMerges converges (layout AND notes) under concurrent table-op pairs, both rebase orders", () => {
+test("resolveMerges converges (layout AND notes) under concurrent table-op pairs, both delivery orders", () => {
   fc.assert(
     fc.property(
       arbTableSpansBase.chain((base) => arbTableSpansPair.map((pair) => ({ base, pair }))),
@@ -111,7 +111,7 @@ test("resolveMerges converges (layout AND notes) under concurrent table-op pairs
         const readingLeft = canonicalReading(findTableIsland(left).props as unknown as TableProps);
         const readingRight = canonicalReading(findTableIsland(right).props as unknown as TableProps);
         if (readingLeft !== readingRight) {
-          throw new Error(`resolveMerges diverged across rebase orders:\n L=${readingLeft}\n R=${readingRight}`);
+          throw new Error(`resolveMerges diverged across delivery orders:\n L=${readingLeft}\n R=${readingRight}`);
         }
       },
     ),
@@ -121,12 +121,12 @@ test("resolveMerges converges (layout AND notes) under concurrent table-op pairs
 
 // TEST 1b -- RAW-PROPS CONVERGENCE (the byte-identical / verbatim-projected-tree guard). Test 1
 // above CANONICALIZES its reading (sorts merges/covered/notes) before comparing, so it converges
-// even if props.merges stores [A,B] one rebase order and [B,A] the other -- which is exactly the
+// even if props.merges stores [A,B] one delivery order and [B,A] the other -- which is exactly the
 // latent defect this test exists to catch. project() forwards props.merges VERBATIM, so if the
-// stored array order diverges across rebase orders, stableStringify(project(left)) !=
+// stored array order diverges across delivery orders, stableStringify(project(left)) !=
 // stableStringify(project(right)) -- a durable doc-state divergence even though the live render
 // re-sorts survivors and converges. This asserts the RAW props (merges + deletedMerges), in their
-// STORED array order (NOT sorted/canonicalized here), are byte-identical for both rebase orders.
+// STORED array order (NOT sorted/canonicalized here), are byte-identical for both delivery orders.
 // It FAILS if applyTableChange appends merges unsorted (concurrent disjoint merges -> [A,B] vs
 // [B,A]); it PASSES because applyTableChange sorts merges by id on append — the same
 // sort-on-write discipline the pre-register dead-set used before remove/revive moved to the
@@ -138,7 +138,7 @@ const rawMergeProps = (island: IslandRun): string => {
   return stableStringify({ merges: p.merges ?? [], deletedMerges: p.deletedMerges ?? [] });
 };
 
-test("props.merges/deletedMerges converge BYTE-IDENTICALLY (raw stored order, no canonicalization) across both rebase orders", () => {
+test("props.merges/deletedMerges converge BYTE-IDENTICALLY (raw stored order, no canonicalization) across both delivery orders", () => {
   fc.assert(
     fc.property(
       arbTableSpansBase.chain((base) => arbTableSpansPair.map((pair) => ({ base, pair }))),
@@ -147,7 +147,7 @@ test("props.merges/deletedMerges converge BYTE-IDENTICALLY (raw stored order, no
         const rawLeft = rawMergeProps(findTableIsland(left));
         const rawRight = rawMergeProps(findTableIsland(right));
         if (rawLeft !== rawRight) {
-          throw new Error(`raw props.merges/deletedMerges diverged across rebase orders (verbatim project() would diverge):\n L=${rawLeft}\n R=${rawRight}`);
+          throw new Error(`raw props.merges/deletedMerges diverged across delivery orders (verbatim project() would diverge):\n L=${rawLeft}\n R=${rawRight}`);
         }
       },
     ),
@@ -156,7 +156,7 @@ test("props.merges/deletedMerges converge BYTE-IDENTICALLY (raw stored order, no
 });
 
 // TEST 2 -- TILING INVARIANT (postcondition over the corpus). For every resolved layout reached
-// (the base, and both rebase orders, for every fast-check run) every live cell must be
+// (the base, and both delivery orders, for every fast-check run) every live cell must be
 // classified EXACTLY ONCE as anchor / covered / plain.
 test("resolveMerges satisfies the tiling invariant: every live cell classified exactly once (anchor xor covered xor plain)", () => {
   fc.assert(

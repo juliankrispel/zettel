@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, rebase, deleterOf, type Doc, type PositionId } from "@zettel/model";
+import { apply, deleterOf, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import type { TextNode } from "@zettel/projection";
 import { arbMultiPeerBase, arbCrossPair } from "./arbitraries.js";
@@ -67,7 +67,7 @@ const checkShowDeletedDifferential = (d: Doc): void => {
 };
 
 // Deletion-heavy multi-peer corpus (arbCrossPair: range-delete + insert-after, peers
-// "s"/"t", over a 3-peer base), merged both rebase orders — the shape most likely to
+// "s"/"t", over a 3-peer base), merged in both delivery orders — the shape most likely to
 // interleave tombstoned spans from different deleters between surviving live positions.
 test("showDeleted deletedBy ⇔ deleterOf, and live content is preserved, over deletion-heavy merged docs", () => {
   fc.assert(
@@ -75,8 +75,8 @@ test("showDeleted deletedBy ⇔ deleterOf, and live content is preserved, over d
       arbMultiPeerBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
       ({ base, pair: [t1, t2] }) => {
         checkShowDeletedDifferential(base);
-        checkShowDeletedDifferential(apply(apply(base, t1), rebase(t2, t1)));
-        checkShowDeletedDifferential(apply(apply(base, t2), rebase(t1, t2)));
+        checkShowDeletedDifferential(apply(apply(base, t1), t2));
+        checkShowDeletedDifferential(apply(apply(base, t2), t1));
       },
     ),
     { numRuns: 2000 },

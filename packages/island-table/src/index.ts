@@ -42,7 +42,7 @@ export interface TableProps {
   // merges: a merged-cell span (anchor cell + the row/col ids it spans). Overlap resolution
   // happens on READ (Task 2), but the stored array is kept SORTED BY ID (like the pre-register
   // dead-set used to be) so concurrent disjoint merges converge to a byte-identical props array
-  // across rebase orders — else project(), which forwards props verbatim, would diverge even
+  // across delivery orders — else project(), which forwards props verbatim, would diverge even
   // though the live view converges. unmerge TOMBSTONES via mergeLiveness (never pruned, same
   // register pattern as rows/cols); deletedMerges (below) is the legacy load-compat fallback.
   readonly merges?: readonly Merge[];
@@ -158,7 +158,7 @@ export const applyTableChange = (island: IslandRun, c: TableChange, clock: numbe
   // mergeCells = APPEND, then SORT BY ID: overlaps between concurrent merges resolve on READ
   // (Task 2), so both survive -- but the STORED array still needs a canonical order. Sort merges
   // by id here: two peers merging DIFFERENT regions otherwise produce [A,B] vs [B,A] across
-  // rebase orders, and project() (which forwards props verbatim) would diverge cross-peer even
+  // delivery orders, and project() (which forwards props verbatim) would diverge cross-peer even
   // though resolveMerges re-sorts survivors so the live view converges. resolveMerges is
   // order-indifferent, so the sort is invisible downstream.
   if (c.kind === "mergeCells") {

@@ -1,6 +1,6 @@
 import {
   doc, marker, text, pid, materialize, positionCount,
-  docAtPath, spliceAt, tx, apply, rebase,
+  docAtPath, spliceAt, tx, apply,
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
 import { mount } from "../src/index.js";
@@ -80,23 +80,15 @@ const cellInsertTxn = (outer: Doc, slotId: SlotId, peer: string, counter: number
 // in the browser. Two peers edit the seed: a LOCAL peer ("user") and a REMOTE
 // peer ("remote"). `sameCell` decides whether they touch the same slot (cell A,
 // converging per the slot CRDT) or different slots (cell A vs cell B,
-// independent). `localFirst` picks the apply order; each order rebases the
-// second transaction over the first. A convergent system returns the SAME dump
-// for both orders — that equality is the e2e's load-bearing assertion.
+// independent). `localFirst` picks the apply order. A convergent system returns
+// the SAME dump for both orders — that equality is the e2e's load-bearing assertion.
 const converge = (sameCell: boolean, localFirst: boolean): string => {
   const seed = seedDoc();
   const remoteSlot = sameCell ? SLOT_A : SLOT_B;
   const localTxn = cellInsertTxn(seed, SLOT_A, "user", 900, "L");
   const remoteTxn = cellInsertTxn(seed, remoteSlot, "remote", 950, "R");
-  let d: Doc;
-  if (localFirst) {
-    d = apply(seed, localTxn);
-    d = apply(d, rebase(remoteTxn, localTxn));
-  } else {
-    d = apply(seed, remoteTxn);
-    d = apply(d, rebase(localTxn, remoteTxn));
-  }
-  return dumpDoc(d);
+  const [first, second] = localFirst ? [localTxn, remoteTxn] : [remoteTxn, localTxn];
+  return dumpDoc(apply(apply(seed, first), second));
 };
 
 // Instrumentation for the e2e (mirrors the playground/tracer window hooks).

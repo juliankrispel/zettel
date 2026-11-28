@@ -2,10 +2,9 @@ import { expect, test } from "vitest";
 import { doc, marker, text, island, materialize, pid, tx, type Skip, type IslandChange } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
-// Task 5b: the THIRD apply() call site. loadDoc (Task 2) and the Store's replay
-// (Task 3) both pass a sink; txn-loop's applyExternal -- the path a host folds every
-// network-delivered peer transaction through -- did not. This test pins that the live
-// editor's own replay reports a peer's model-level skips too, not only Task 5's hook-threw.
+// txn-loop's applyExternal -- the path a host folds every network-delivered peer transaction
+// through -- passes the host's skip sink to `apply`. This test pins that it reports a peer's
+// model-level skips, not only hook-threw.
 //
 // A type name registered nowhere else in the repo: the island registry is module-global, so
 // reusing another suite's name would make this test's result depend on file execution order.

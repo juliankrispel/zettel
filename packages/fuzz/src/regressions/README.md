@@ -31,5 +31,5 @@ Workflow when Task 9 fails:
 1. Copy fast-check's `Counterexample` seed/args from the failure output.
 2. Create `NNN-short-name.test.ts` reconstructing that exact base + t1 + t2.
 3. Assert the property that failed. Confirm it FAILS (red).
-4. Fix `rebase.ts`/`anchor.ts`; confirm the new test + `pnpm test` all pass (green).
+4. Fix `ops.ts`/`anchor.ts`; confirm the new test + `pnpm test` all pass (green).
 5. Record the bias/tiebreak rule you settled in a comment on the code that implements it.

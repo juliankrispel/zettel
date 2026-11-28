@@ -134,36 +134,26 @@ export interface TxnLoop {
   // not pay hundreds of renders). Adds NO History entry -- per-user undo (the
   // collaborative-undo policy) undoes only the local user's own edits, never a peer's.
   // But bypassing History must NOT bypass the id clock (Pin 1, load-bearing): every op id
-  // integrated here is fed to the allocator's `observe`, bumping its own same-peer
-  // high-water strictly past it -- see `idsInOp`'s doc comment below for why this must
+  // integrated here is fed to the allocator's `observe`, so the next id it mints outranks
+  // it -- see `idsInOp`'s doc comment below for why this must
   // include ids nested inside an island's opaque props/change payload, not just an op's
   // own top-level id. Returns false (no hooks called, no doc mutation) for an empty batch
   // -- lets a caller gate its own post-call side effect (e.g. mount's bare `notify()` doc-
   // change ping) on whether anything actually happened, without re-deriving the
   // array-normalize-and-empty-check this function already does internally.
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
-  // Replace the doc with one the Store already derived. Deliberately NOT `commit`
-  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
-  // ordering decision already happened upstream, which is the entire point).
-  setDoc(next: Doc): void;
   // THE READING HINT CHAIN, drained. Every txn this loop has APPLIED since the last drain, in
   // apply order -- hand it to `readingOf(loop.getDoc(), loop.takeHints())` and a Reading miss is
   // repaired by folding those txns instead of re-walking the record. `undefined` means "no usable
-  // chain": nothing was applied, or the chain was DROPPED because `setDoc` replaced the doc
-  // wholesale and no sequence of txns describes that jump.
+  // chain": nothing was applied, or the chain outgrew its 64-link bound and was dropped.
   //
   // Draining is DESTRUCTIVE. A chain nobody consumed is dropped rather than retained: it is a
-  // hint, not a log, and each link pins a `Doc`. Same contract, same reasons and the same
-  // 64-link retention bound as the replay Store's own `takeHints` (store.ts) -- one mechanism,
-  // two seams, so a reader who has understood one has understood both.
+  // hint, not a log, and each link pins a `Doc`.
   takeHints(): readonly HintLink[] | undefined;
   // Advance the allocator's clock past every id `txn`
   // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
-  // rendering, or notifying. The Store is the only materializer (setDoc is how its doc
-  // reaches the screen); what this closes is the id-clock side of that split, so a peer's
-  // (or this seat's OWN second allocator's -- the two-allocators-one-seat case) ids are
-  // observed the instant they arrive, never deferred to whenever a render happens to be
-  // safe to paint.
+  // rendering, or notifying, so ids are observed the instant they arrive even when rendering
+  // is deferred.
   //
   // `opts.resolveAgainst` (final whole-branch review, C1) USED to name the doc an `op:"island"`
   // change resolved its target island's type against, so the type's `idsInChange` facet could
@@ -242,13 +232,8 @@ const idsInOp = (op: Op): PositionId[] => {
 // The `alloc.observe` half of `applyExternal`'s per-txn loop, split out so `observeIds` (below) can drive it without the `apply()` half beside it.
 // It needs no doc: every id is found in the transaction itself (an island change's payload by
 // the structural scan, not by resolving the target island's type in some doc).
-//
-// UNDER-REPORTING IS NOT SAFE HERE (final whole-branch review, C1 -- this comment used to
-// claim the opposite, and `observeIds`' own comment 200 lines below correctly said "a miss
-// here is PERMANENT"). The self-healing story is true of the STORE's allocator, which
-// re-observes on its next full replay, and false of the EDITOR's, which never re-walks
-// anything: `setDoc` is a bare doc-replace. A miss on this path is a duplicate PositionId in
-// an append-only record, with a latency fuse.
+// UNDER-REPORTING IS NOT SAFE HERE: the allocator never re-walks the doc, so a miss is a
+// duplicate PositionId in an append-only record, with a latency fuse.
 const observeOpIds = (alloc: Allocator, t: Transaction): void => {
   for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
 };
@@ -308,18 +293,8 @@ export const createTxnLoop = (
   // the link anywhere but `recordHint` is forbidden by a grep-gate for the reason that function's
   // header states.
   //
-  // WHY THIS LOOP AND NOT ONLY THE STORE. The Store (store.ts) is the collaboration client's
-  // engine; the DOM mount commits through THIS loop, so a keystroke's own reads see hints only if
-  // this seam emits them. Measured before it did, one Enter at 512 blocks: 2 `runs()` walks per
-  // keystroke, EVERY keystroke -- one from `enumerateHostBindings` (not a memo miss, not this
-  // task's) and one from `recomputeIndex` behind a Reading memo that had never seen the store the
-  // previous commit produced.
-  //
-  // `null` means the chain is BROKEN: `setDoc` replaces the doc with one the Store
-  // derived, and no sequence of txns this loop applied describes that jump. Offering a chain
-  // across it would manufacture a `hint-rejected` -- whose triage note says "chase the seam" --
-  // for a doc that is honestly just unknown to the memo. `observeIds` records nothing either: it
-  // applies nothing, it only observes ids.
+  // `null` means the chain outgrew its bound and is dropped until the next drain. `observeIds`
+  // records nothing: it applies nothing, it only observes ids.
   const HINT_CHAIN_LIMIT = 64;
   let hints: HintLink[] | null = [];
   const recordApplied = (before: Doc, txn: Transaction, after: Doc): void => {
@@ -357,7 +332,7 @@ export const createTxnLoop = (
   // main editor as well as the composer, which is why the repair lives here and not in a surface.
   //
   // Raw DOM text the model never sees is a SECOND SOURCE OF DOCUMENT TRUTH -- exactly what the rule
-  // "the editor derives from the Store" exists to forbid.
+  // "the editor derives from the model" exists to forbid.
   //
   // THE INVARIANT IS VIEW-SIDE, deliberately. "a doc never has zero blocks" would be wrong
   // under collaboration: a peer can legitimately tombstone the last block in an append-only
@@ -396,9 +371,7 @@ export const createTxnLoop = (
   // `MAX_CLOCK` this cannot advance (one above it would read as 0 and lose to everything clocked).
   // It stamps WITH the ceiling instead: the write ties on clock and the name decides. A peer that
   // writes the maximum clock pins the doc to name order permanently; this is a documented
-  // limit, chosen over refusing writes. A host that replays a log ordered by `(seq, peer,
-  // counter)` with seq equal to the clock has the same exposure for this loop's transactions at
-  // the ceiling as the Store would (which is why the Store refuses there; see store.ts).
+  // limit, chosen over refusing writes.
   const nextClock = (): number => Math.min(highClock(doc) + 1, MAX_CLOCK);
 
   const commit = (handed: Transaction, origin: CommitOrigin): void => {
@@ -413,22 +386,8 @@ export const createTxnLoop = (
       opts?.onSkip?.(skip);
     });
     recordApplied(before, txn, doc);
-    // Pin 1 symmetry (mount-transaction-seam Task 7 acceptance -- the seam gap the
-    // acceptance surfaced): `dispatch` commits CALLER-BUILT ops through this exact seam
-    // (origin "dispatch"), with ids the caller minted -- possibly under this allocator's
-    // OWN peer (another session of the same user, or a caller that pre-allocated ids some
-    // other way), but never through THIS allocator's `alloc()`. Without observing them
-    // here, this allocator's high-water stays wherever it was, so a LATER native edit
-    // (typing, toggleMark, ...) could mint an id that collides with -- or ranks BELOW --
-    // an id the caller already committed under the same peer, silently losing pidCompare
-    // dominance, exactly the failure `applyExternal` already guards against
-    // for a peer's transaction (see `applyExternal` below and its own doc comment). Fixed
-    // the SAME way, and for every origin (not just "dispatch"): observe every op id THIS
-    // commit just integrated. For "edit"/"undo"/"redo", the ids already came from THIS allocator's own
-    // `alloc()` (planEdit/history mint through it directly), so observing them here is a
-    // provably harmless no-op (`observe`'s contract: id.counter < next -> no-op) -- this is
-    // not origin-gated because it doesn't need to be, and gating it would just be an
-    // untested special case for no benefit.
+    // `dispatch` commits caller-built ops whose ids did not come from this allocator; observe
+    // them, as `applyExternal` does, so a later local id outranks them. Harmless for the rest.
     observeOpIds(alloc, txn);
     history = historyCommit(history, txn, before);
     // Transactions OUT: queue for onCommit, drained by the caller at its own render choke
@@ -457,8 +416,7 @@ export const createTxnLoop = (
     // independently three lines above this `const` -- two spellings of "the txn just applied",
     // which made `undoRedo` the ONE recording site in the repo that INFERS its transaction
     // across a module boundary (from `history.ts`'s append contract) rather than handing over
-    // the same variable it just applied, as `commit`, `applyExternal`, `store.ts` and
-    // `mount.ts` all do. That is exactly the residual `reading.ts`'s "one construction site"
+    // the same variable it just applied, as `commit`, `applyExternal` and `mount.ts` all do. That is exactly the residual `reading.ts`'s "one construction site"
     // header names as caught by nothing -- a SINGLE-transaction seam recording some OTHER
     // transaction entirely, with no batch asymmetry for a compound gate to exploit. Keep the
     // two consumers on one binding; re-deriving either one re-opens it.
@@ -519,19 +477,11 @@ export const createTxnLoop = (
     for (const t of txns) {
       // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
       // authoritative doc, accumulating every txn's ops before the single afterApply hook
-      // below -- no History.commit, no onCommit queueing. `opts?.onSkip` (Task 5b): this is
-      // the THIRD apply() call site (loadDoc and Store's replay are the other two) and the
-      // one a host's peer-txn path folds through -- without wiring the sink
-      // here, an unregistered-island-type/island-absent/unaddressable-offset in a peer's
-      // transaction stays silent on this path while the Store side already reports
-      // it, one running app with two integration paths and opposite behaviour.
+      // below -- no History.commit, no onCommit queueing. A peer's skips go to the host's sink.
       const beforeThis = doc;
       doc = apply(doc, t, opts?.onSkip);
       recordApplied(beforeThis, t, doc);
-      // Pin 1: advance the shared allocator's own same-peer high-water past every op id
-      // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
-      // dominate (pidCompare) any same-peer op integrated here. `observe` no-ops for a
-      // different peer's id.
+      // Pin 1: the next local id outranks every id this txn carries, from any peer.
       observeOpIds(alloc, t);
     }
     // CONTAINMENT. These two hooks are PRESENTATION: they repaint and they move
@@ -558,13 +508,6 @@ export const createTxnLoop = (
     if (snap && hooks.restoreCaret) runHook("restoreCaret", () => hooks.restoreCaret!(snap, doc));
     return true;
   };
-
-  // Replace the doc with one the Store already derived. Deliberately NOT `commit`
-  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
-  // ordering decision already happened upstream, which is the entire point).
-  // The chain BREAKS here: no txn this loop applied describes the jump from the old doc to the
-  // Store's, so there is nothing honest to offer for it. See the `hints` comment.
-  const setDoc = (next: Doc): void => { doc = next; hints = null; repairBlockless(); };
 
   // See the TxnLoop.observeIds doc comment above for the
   // full contract.
@@ -604,7 +547,6 @@ export const createTxnLoop = (
     drainCommits,
     runExclusive,
     applyExternal,
-    setDoc,
     observeIds,
     takeHints,
   };

@@ -250,14 +250,10 @@ const UNKNOWN: PositionId = pid("not-in-this-doc", 0);
 //     faithfully reproducing the model's own answer; there is nothing here for this layer to fix.
 //   - `ops.ts:138-140` calls the shape "Unreachable for well-formed ops, since tombstones
 //     guarantee any id that was ever present is still present". That is the same standing as
-//     `unknown-id` below: cross-document, truncated or corrupted input, not a rebase artifact.
-//     The reason table's earlier description ("a foreign/rebased insert reference") overstated it
-//     and has been corrected — a rebase against this same document cannot produce it.
+//     `unknown-id` below: cross-document, truncated or corrupted input.
 //
-// What remains is a real design observation, reported rather than fixed here (it belongs to
-// `ops.ts`, not to this layer): malformed input loses content SILENTLY rather than throwing, and
-// before this commit nothing anywhere observed the loss. Now the reason is counted and the drop is
-// pinned, so a future change to either goes red.
+// `apply` never hands the store this input: `placeSplice` (ops.ts) reports `anchor-absent` and
+// drops the insert first. These controls call the store directly, so they still reach it.
 test("a pure insert after an unknown id reports unresolvable-after+no-liveness-range, and drops the content", () => {
   const store = seamStore();
   const oracle = arrayStore([...store.runs()]);

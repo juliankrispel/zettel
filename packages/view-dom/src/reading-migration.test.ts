@@ -87,8 +87,8 @@ import {
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
-// The aged-record shape (packages/fuzz/src/aged-record.ts), copied rather than imported for the
-// same reason setdoc-scaling.test.ts copies it: @zettel/fuzz is not a dependency of this package.
+// The aged-record shape (packages/fuzz/src/aged-record.ts), copied rather than imported:
+// @zettel/fuzz is not a dependency of this package.
 // Block 0 is a LEAF BLOCKQUOTE -- the one block type whose Enter routes through `hasChildBlocks`
 // (mount.ts's split fold, the `bi.type === "blockquote"` arm). Every other block is a root-level
 // paragraph, which is what makes the record's SIZE the only thing changing across the sweep.

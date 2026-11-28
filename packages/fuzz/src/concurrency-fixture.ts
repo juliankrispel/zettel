@@ -1,15 +1,12 @@
-// The two-seat concurrency fixture. Built for the Store's concurrency gates, and deliberately
-// general enough that the Duel slice EXTENDS it rather than birthing its own: Duel's gates stop
-// needing equivalence machinery once the editor derives from the Store, so what it needs from
-// here is scripted interleavings, not a second harness.
+// The two-seat concurrency fixture: scripted interleavings of two seats editing one base,
+// general enough that a second consumer EXTENDS it rather than birthing its own harness.
 import { apply, doc, marker, pid, spliceAt, text, tx, type Doc, type Transaction } from "@zettel/model";
 import { counterAbove } from "./arbitraries.js";
 
 export interface OrderKey { readonly seq: number; readonly peer: string; readonly counter: number }
 export interface Arrival { readonly txn: Transaction; readonly order: OrderKey; readonly consumed: number }
 
-// mulberry32, same deterministic PRNG the store-oracle differential uses -- any failure
-// reproduces from its seed, and no Math.random ever enters a gate.
+// mulberry32 -- any failure reproduces from its seed, and no Math.random ever enters a gate.
 const rng = (seed: number) => () => {
   seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -23,20 +20,12 @@ const CHARS = "abcXYZ.";
 export const fixtureBase = (): Doc =>
   doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "the quick brown fox"));
 
-// `base` added 2026-08-04 by `peer/fallback-observability`, EXTENDING this fixture rather than
-// birthing a second one -- which is what the header above asks of any second consumer, and what
-// `op-corpus.ts`'s `two-seat-duel` member needed to stop being `pending`. It is optional and
-// defaults to `fixtureBase()`, so both existing callers (`concurrency-fixture.test.ts`,
-// `order-free.test.ts`) are untouched in behaviour as well as in source.
-//
-// WHY A SECOND CONSUMER NEEDS IT. The op corpus's contract is `steps: (d: Doc) => readonly Doc[]`
-// -- every gate primes on ITS OWN fixture doc and then drives the member's generations against it.
-// Arrivals anchored to `fixtureBase()`'s position ids would be unresolvable in the gate's doc, and
-// `spliceRuns` (`packages/model/src/ops.ts`) DROPS insert content on an unresolvable `after`
-// rather than throwing -- so the member would apply nothing at all. MEASURED, by undoing this
-// threading: generation 1 comes back byte-identical to the input and no seat content lands
-// anywhere in the final doc. Threading the base through is what makes the arrivals anchor in the
-// doc the gate actually primed on. `op-corpus.test.ts` pins the consequence directly.
+// `base` is optional and defaults to `fixtureBase()`. `op-corpus.ts`'s `two-seat-duel` member
+// passes its own: the op corpus's contract is `steps: (d: Doc) => readonly Doc[]` -- every gate
+// primes on ITS OWN fixture doc and then drives the member's generations against it. Arrivals
+// anchored to `fixtureBase()`'s position ids would be absent from the gate's doc, and `apply`
+// drops an insert whose anchor is absent (reporting `anchor-absent`), so the member would apply
+// nothing at all. `op-corpus.test.ts` pins the consequence directly.
 export const twoSeatInterleaving = (
   opts: { steps: number; coincident: boolean; seed: number; base?: Doc },
 ): { base: Doc; arrivals: Arrival[] } => {
