@@ -1,27 +1,21 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, highClock, serialize, deserialize, type Doc, type Transaction, type PositionId } from "@zettel/model";
+import { apply, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, highClock, serialize, deserialize, type Doc, type Transaction, type PositionId } from "@zettel/model";
 import { project, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
 import { tableCells } from "@zettel/test-islands";
 
+const applyInOrder = (base: Doc, order: readonly Transaction[]): Doc => order.reduce((d, t) => apply(d, t), base);
+
+// Two transactions made against the same base, applied in both orders with plain `apply`.
+export const bothOrders = (base: Doc, t1: Transaction, t2: Transaction): [Doc, Doc] =>
+  [applyInOrder(base, [t1, t2]), applyInOrder(base, [t2, t1])];
+
+// The base, either edit alone, and both orders of the pair.
+const reachableStates = (base: Doc, t1: Transaction, t2: Transaction): Doc[] =>
+  [base, apply(base, t1), apply(base, t2), ...bothOrders(base, t1, t2)];
+
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const left = apply(apply(base, t1), rebase(t2, t1));
-  const right = apply(apply(base, t2), rebase(t1, t2));
+  const [left, right] = bothOrders(base, t1, t2);
   if (materialize(left) !== materialize(right))
     throw new Error(`divergence:\n  L=${JSON.stringify(materialize(left))}\n  R=${JSON.stringify(materialize(right))}`);
-};
-
-// Applies transactions in the given order, rebasing each one over every already-applied
-// (and already-rebased) predecessor in turn — the standard sequential-OT composition:
-// rt_i = rebase(rebase(...rebase(t_i, rt_1), rt_2)..., rt_{i-1}); acc = apply(acc, rt_i).
-const applyInOrder = (base: Doc, order: Transaction[]): Doc => {
-  let acc = base;
-  const appliedRebased: Transaction[] = [];
-  for (const t of order) {
-    let rt = t;
-    for (const prev of appliedRebased) rt = rebase(rt, prev);
-    acc = apply(acc, rt);
-    appliedRebased.push(rt);
-  }
-  return acc;
 };
 
 // Fugue's "maximal non-interleaving": convergence alone only asserts every application order
@@ -57,8 +51,7 @@ export const stableStringify = (v: unknown): string => {
 };
 
 export const markConvergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const left = apply(apply(base, t1), rebase(t2, t1));
-  const right = apply(apply(base, t2), rebase(t1, t2));
+  const [left, right] = bothOrders(base, t1, t2);
   const n = Math.min(positionCount(left), positionCount(right));
   for (let o = 0; o < n; o++) {
     const a = attributesAt(left, o), b = attributesAt(right, o);
@@ -73,10 +66,7 @@ export const markConvergence = (base: Doc, t1: Transaction, t2: Transaction): vo
 export const anchorStability = (base: Doc, t1: Transaction, t2: Transaction): void => {
   const n = positionCount(base);
   if (n === 0) return;
-  const reachable = [
-    apply(apply(base, t1), rebase(t2, t1)),
-    apply(apply(base, t2), rebase(t1, t2)),
-  ];
+  const reachable = bothOrders(base, t1, t2);
   for (const bias of ["before", "after"] as const) {
     // (a) cross-order consistency: an anchor built on the base resolves identically in both orders
     const anc = anchorAt(base, Math.floor(n / 2), bias);
@@ -94,16 +84,9 @@ export const anchorStability = (base: Doc, t1: Transaction, t2: Transaction): vo
 };
 
 export const projectionTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  // Cover every reachable state, including BOTH rebase orders. (At M0 project() has
+  // Cover every reachable state, including BOTH orders. (At M0 project() has
   // no throwing path, so this is forward-looking insurance for Slice 4's corrections.)
-  const states = [
-    base,
-    apply(base, t1),
-    apply(base, t2),
-    apply(apply(base, t1), rebase(t2, t1)),
-    apply(apply(base, t2), rebase(t1, t2)),
-  ];
-  for (const d of states) {
+  for (const d of reachableStates(base, t1, t2)) {
     try { project(d); } catch (e) { throw new Error(`projection threw: ${(e as Error).message}`); }
   }
 };
@@ -115,8 +98,7 @@ const deepMaterialize = (d: Doc): string =>
     ? `[${Object.entries(r.slots).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, s]) => `${k}:${deepMaterialize(s)}`).join(",")}]` : "￼").join("");
 
 export const nestedConvergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const left = deepMaterialize(apply(apply(base, t1), rebase(t2, t1)));
-  const right = deepMaterialize(apply(apply(base, t2), rebase(t1, t2)));
+  const [left, right] = bothOrders(base, t1, t2).map(deepMaterialize);
   if (left !== right) throw new Error(`nested divergence:\n  L=${left}\n  R=${right}`);
 };
 
@@ -127,8 +109,7 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
     const { rowIds, colIds } = isl.props as unknown as { rowIds: { peer: string; counter: number }[]; colIds: { peer: string; counter: number }[] };
     return `${rowIds.map((p) => `${p.peer}:${p.counter}`).join(",")}|${colIds.map((p) => `${p.peer}:${p.counter}`).join(",")}|${tableCells(isl).length}`;
   };
-  const left = apply(apply(base, t1), rebase(t2, t1));
-  const right = apply(apply(base, t2), rebase(t1, t2));
+  const [left, right] = bothOrders(base, t1, t2);
   if (grid(left) !== grid(right)) throw new Error(`table divergence: ${grid(left)} != ${grid(right)}`);
   // Also compare the FULL projected tree — catches divergence in island `props` (e.g. the
   // deletedRows/deletedCols tombstone set) that the live grid fingerprint alone would miss.
@@ -137,9 +118,7 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
 };
 
 export const islandTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const states = [base, apply(base, t1), apply(base, t2),
-    apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];
-  for (const d of states)
+  for (const d of reachableStates(base, t1, t2))
     try { project(d); } catch (e) { throw new Error(`projection threw on island doc: ${(e as Error).message}`); }
 };
 
@@ -147,27 +126,19 @@ export const islandTotality = (base: Doc, t1: Transaction, t2: Transaction): voi
 // cycles, self-parents, invalid nesting) plus concurrent block-attribute (turnInto/indent)
 // edits — the risk surface introduced by Slice 4's corrections.
 export const projectionTotalityRich = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const states = [
-    base,
-    apply(base, t1),
-    apply(base, t2),
-    apply(apply(base, t1), rebase(t2, t1)),
-    apply(apply(base, t2), rebase(t1, t2)),
-  ];
-  for (const d of states) {
+  for (const d of reachableStates(base, t1, t2)) {
     try { project(d); } catch (e) { throw new Error(`projection threw on marker doc: ${(e as Error).message}`); }
   }
 };
 
-// Same doc -> identical corrected tree (determinism sanity); and both rebase orders
+// Same doc -> identical corrected tree (determinism sanity); and both orders
 // yield the same projected tree (correction determinism under concurrency).
 // stableStringify (sorted keys) guards against merge-order-dependent Attrs key order
 // once inline marks land on projected text nodes; today attrs are {} but this is future-proof.
 const treeString = (d: Doc): string => stableStringify(project(d));
 export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transaction): void => {
   if (treeString(base) !== treeString(base)) throw new Error("projection not deterministic"); // sanity
-  const l = treeString(apply(apply(base, t1), rebase(t2, t1)));
-  const r = treeString(apply(apply(base, t2), rebase(t1, t2)));
+  const [l, r] = bothOrders(base, t1, t2).map(treeString);
   if (l !== r) throw new Error(`projected-tree divergence:\n L=${l}\n R=${r}`);
 };
 
@@ -291,27 +262,17 @@ export const idUniqueness = (doc: Doc): void => {
   if (dupes.length) throw new Error(`id-uniqueness violated: ${dupes.join(", ")}`);
 };
 
-// Every reachable doc (base, either single edit, and BOTH rebase orders) must satisfy
+// Every reachable doc (base, either single edit, and BOTH orders) must satisfy
 // id-uniqueness. Companion to projectionTotality — same reachable-state coverage.
 export const idUniquenessReachable = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const states = [
-    base,
-    apply(base, t1),
-    apply(base, t2),
-    apply(apply(base, t1), rebase(t2, t1)),
-    apply(apply(base, t2), rebase(t1, t2)),
-  ];
-  for (const d of states) idUniqueness(d);
+  for (const d of reachableStates(base, t1, t2)) idUniqueness(d);
 };
 
-// Durable gate (Task 6 — liveness register THROUGH rebase). Two concurrent deletes of the
-// SAME single position with different `livenessId`s, then a revive carrying a third id.
-// Liveness is a stampCompare-MAX LWW register (clock first, then name) resolved at the
-// applySplice layer, so the
-// surviving register value — and therefore whether the revive wins — must be independent of
-// which delete `rebase` happened to fold in first. This asserts BOTH rebase orders converge
-// on `materialize` AND on id-uniqueness. Guards against rebaseSplice ever again dropping a
-// delete/revive's register write (the "first-applied, not LWW-max" divergence).
+// Two concurrent deletes of the SAME single position with different `livenessId`s, then a
+// revive carrying a third id. Liveness is a stampCompare-MAX LWW register (clock first, then
+// name) resolved at the applySplice layer, so the surviving register value — and therefore
+// whether the revive wins — must be independent of which delete arrived first. This asserts
+// BOTH orders converge on `materialize` AND on id-uniqueness.
 export const reviveRegisterConvergence = (
   base: Doc, p: PositionId, delId1: PositionId, delId2: PositionId, reviveId: PositionId,
   clocks: readonly [number | undefined, number | undefined, number | undefined] = [undefined, undefined, undefined],
@@ -323,8 +284,8 @@ export const reviveRegisterConvergence = (
   const t1 = tx(meta("a", clocks[0]), spliceAt(base, 0, 1, undefined, undefined, undefined, delId1));
   const t2 = tx(meta("b", clocks[1]), spliceAt(base, 0, 1, undefined, undefined, undefined, delId2));
   const t3 = tx(meta("c", clocks[2]), revive(base, [p], reviveId));
-  const orderA = apply(apply(apply(base, t1), rebase(t2, t1)), t3);
-  const orderB = apply(apply(apply(base, t2), rebase(t1, t2)), t3);
+  const orderA = applyInOrder(base, [t1, t2, t3]);
+  const orderB = applyInOrder(base, [t2, t1, t3]);
   if (materialize(orderA) !== materialize(orderB))
     throw new Error(`revive-register divergence:\n  A=${JSON.stringify(materialize(orderA))}\n  B=${JSON.stringify(materialize(orderB))}`);
   idUniqueness(orderA);
@@ -385,9 +346,8 @@ export const serializeRoundTrip = (d: Doc): void => {
 };
 
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  // Check both rebase orders: no zero-length text run may survive recompress.
-  const docs = [apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];
-  for (const d of docs)
+  // Check both orders: no zero-length text run may survive recompress.
+  for (const d of bothOrders(base, t1, t2))
     for (const r of d.store.runs())
       if (r.kind === "text" && r.text.length === 0) throw new Error("empty text run survived recompress");
 };

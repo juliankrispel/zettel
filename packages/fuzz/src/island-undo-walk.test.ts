@@ -1,4 +1,4 @@
-// Task 4 (island-op-undo-barrier), pin 10: rebase / delivery-order for register writes,
+// Task 4 (island-op-undo-barrier), pin 10: delivery-order for register writes,
 // specifically threading UNDO-PRODUCED register writes through the delivery-order differential.
 //
 // `table-liveness-convergence.test.ts` (Task 1) already proves concurrent register writes
@@ -8,8 +8,8 @@
 // `getIslandModel("table").invertChange` — a FRESH, allocator-sourced livenessId, not a
 // hand-authored one) racing a concurrent remote write on the SAME row. This file closes that
 // gap, reusing the two-peer both-orders harness from `delivery-order.ts` (its
-// `deliveryOrderFree`, which checks raw delivery agreement across EVERY causal order AND
-// agreement with sequential rebase-delivery) — the exact harness style
+// `deliveryOrderFree`, which checks raw delivery agreement across EVERY causal order) — the
+// exact harness style
 // `delivery-order.test.ts`'s `arbUndoTriple`/`arbSamePeerDeleteReviveDelete`/
 // `arbCrossPeerReviveThenDelete` already use for the atom-level analogue of this same gate.
 //
@@ -44,9 +44,9 @@ const baseDoc: Doc = doc(tableIsland(ISLAND, [...ROWS], []));
 // resolves the chain exactly regardless of delivery order — the control case, no cross-peer
 // asymmetry possible. Also the exact killer-regression shape of
 // island-undo-liveness-differential.test.ts, but run through deliveryOrderFree's fuller harness
-// (every causal ORDER of raw delivery, AND agreement with rebase-delivery — not just the 6
-// apply-only permutations that file checks by hand).
-test("pin 10 (control): same-peer removeRow -> undo(revive) -> removeRow converges order-free — every causal delivery order, raw AND rebase agree", () => {
+// (every causal ORDER of raw delivery, not just the 6 apply-only permutations that file checks
+// by hand).
+test("pin 10 (control): same-peer removeRow -> undo(revive) -> removeRow converges order-free — every causal delivery order agrees", () => {
   fc.assert(
     fc.property(fc.constantFrom(...ROWS), (row) => {
       const t1 = tx({ origin: "a", peer: "a" }, removeRow(ISLAND, row, pid("a", 1)));
@@ -71,11 +71,9 @@ test("pin 10 (control): same-peer removeRow -> undo(revive) -> removeRow converg
 // having seen A's revive — peer B either removes or revives the SAME row. `peerB` spans both
 // sides of "a" in pidCompare's peer-sort order ("0" < "a" < "b"/"z"), so this sweeps both
 // directions of the cross-peer asymmetry the register inherits from the atom model.
-// Unlike the atom-level anchor-resolution races (which CAN be order-dependent at raw,
-// unrebased delivery — see delivery-order.test.ts's coincident-insert regression), a register
-// write has no positional dependency: `writeLiveness` is a pure per-id max-fold over whichever
-// writes land, independent of arrival order — so this is expected to be order-free
-// unconditionally, not just under rebase.
+// A register write has no positional dependency: `writeLiveness` is a pure per-id max-fold
+// over whichever writes land, independent of arrival order — so this is expected to be
+// order-free unconditionally.
 test("pin 10 (cross-peer race): peer A's undo-produced revive vs peer B's concurrent removeRow/reviveRow on the SAME row converges order-free", () => {
   fc.assert(
     fc.property(
@@ -153,7 +151,7 @@ const buildPeerBTxns = (plan: PlanB): Transaction[] => {
   return [tx({ origin: plan.peer, peer: plan.peer }, change)];
 };
 
-test("pin 10 (general): a real local undo-walk stream (peer A) racing a concurrent register-writing stream (peer B) on overlapping rows converges order-free — raw AND rebase agree", () => {
+test("pin 10 (general): a real local undo-walk stream (peer A) racing a concurrent register-writing stream (peer B) on overlapping rows converges order-free — every causal delivery order agrees", () => {
   fc.assert(
     fc.property(arbPlanA, arbPlanB, (planA, planB) => {
       const aTxns = buildPeerATxns(planA);

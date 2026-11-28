@@ -127,7 +127,7 @@ test("mark-expansion-boundary: undoing an insert at an expanding mark's end boun
 
   // Insert one char AT the mark's end boundary (offset 4, immediately after 'd').
   // Expanding config absorbs it into the mark: the new char reads bold too.
-  const insTx = tx({ origin: "me", peer: "me" }, spliceAt(d, 4, 0, [text(pid("me", 0), "X")]));
+  const insTx = tx({ origin: "me", peer: "me" }, spliceAt(d, 4, 0, [text(pid("me", 6), "X")]));
   const beforeInsert = d;
   d = apply(d, insTx);
   h = commit(h, insTx, beforeInsert);

@@ -1,4 +1,4 @@
-import { apply, applyOp, rebase, materialize, offsetOf, type Doc, type PositionId, type Transaction } from "@zettel/model";
+import { applyOp, materialize, offsetOf, type Doc, type PositionId, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 const stableStringify = (v: unknown): string => {
@@ -11,15 +11,15 @@ const stableStringify = (v: unknown): string => {
 };
 
 // The position ids a transaction DEPENDS ON existing before it can be delivered raw
-// (no rebase): every splice `insert.after` (unless "doc-start"), every `deleteIds` id,
-// and any path island id. Mark ops depend on nothing positional (anchors resolve
-// against tombstones). This is the causal dependency set.
-const deps = (t: Transaction): (PositionId | "doc-start")[] => {
+// (no rebase): every splice `insert.after` (unless "doc-start"), every `deleteIds` and
+// `reviveIds` id, and any path island id. Mark ops depend on nothing positional (anchors
+// resolve against tombstones). This is the causal dependency set.
+export const deps = (t: Transaction): (PositionId | "doc-start")[] => {
   const out: (PositionId | "doc-start")[] = [];
   for (const op of t.ops) {
     if (op.op !== "island-file" && op.path?.length) out.push(op.path[0]!.islandId);
     if (op.op === "splice") {
-      out.push(...op.deleteIds);
+      out.push(...op.deleteIds, ...(op.reviveIds ?? []));
       if (op.insert && op.insert.after !== "doc-start") out.push(op.insert.after);
     } else if (op.op === "island") out.push(op.islandId);
   }
@@ -60,20 +60,6 @@ export const rawDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
   return acc;
 };
 
-// Rebase-delivery (the existing sequential-OT composition, duplicated locally so this
-// file is self-contained): rebase each tx over every already-applied predecessor.
-const rebaseDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
-  let acc = base;
-  const applied: Transaction[] = [];
-  for (const t of order) {
-    let rt = t;
-    for (const prev of applied) rt = rebase(rt, prev);
-    acc = apply(acc, rt);
-    applied.push(rt);
-  }
-  return acc;
-};
-
 const fingerprint = (d: Doc): string => `${materialize(d)}::${stableStringify(project(d))}`;
 
 // Per-peer order preserved, cross-peer concurrent ops in any interleaving. For a set
@@ -99,18 +85,15 @@ export const causalOrders = (txns: readonly Transaction[]): Transaction[][] => {
 };
 
 // THE EXPERIMENT: over every causal-order-respecting delivery, raw delivery agrees with
-// itself across orders AND with rebase-delivery. Returns the first divergence (the
-// counterexample) or null. NON-THROWING — the caller decides pass/fail so a RED result
-// is captured, not an exception mid-fuzz.
-export interface DeliveryDivergence { kind: "raw-vs-raw" | "raw-vs-rebase"; a: string; b: string; orders: string }
+// itself across orders. Returns the first divergence (the counterexample) or null.
+// NON-THROWING — the caller decides pass/fail so a RED result is captured, not an exception
+// mid-fuzz.
+export interface DeliveryDivergence { kind: "raw-vs-raw"; a: string; b: string; orders: string }
 export const deliveryOrderFree = (base: Doc, txns: readonly Transaction[]): DeliveryDivergence | null => {
   const orders = causalOrders(txns);
-  if (orders.length === 0) return null;
-  const rebaseFp = fingerprint(rebaseDeliver(base, orders[0]!));
   const rawFps = orders.map((o) => fingerprint(rawDeliver(base, o)));
-  const first = rawFps[0]!;
+  const first = rawFps[0];
   for (let i = 1; i < rawFps.length; i++)
-    if (rawFps[i] !== first) return { kind: "raw-vs-raw", a: first, b: rawFps[i]!, orders: `${orders.length}` };
-  if (first !== rebaseFp) return { kind: "raw-vs-rebase", a: first, b: rebaseFp, orders: `${orders.length}` };
+    if (rawFps[i] !== first) return { kind: "raw-vs-raw", a: first!, b: rawFps[i]!, orders: `${orders.length}` };
   return null;
 };

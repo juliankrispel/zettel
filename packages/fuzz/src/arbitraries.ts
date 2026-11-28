@@ -28,11 +28,22 @@ export const arbBaseDoc: fc.Arbitrary<Doc> = fc
   })
   .filter((d) => positionCount(d) > 0);
 
+// One past the highest atom counter in `d`, slots included. A peer that has seen `d` mints ids
+// from here, so its inserts outrank every atom it saw and land next to their anchors.
+export const counterAbove = (d: Doc): number => {
+  let n = 0;
+  for (const r of d.store.runs()) {
+    n = Math.max(n, r.kind === "text" ? r.startId.counter + r.text.length : r.id.counter + 1);
+    if (r.kind === "island") for (const s of Object.values(r.slots)) n = Math.max(n, counterAbove(s));
+  }
+  return n;
+};
+
 const MARK_TYPES = ["bold", "link"] as const;
 
 // Splice-or-mark op generator: yields either a splice transaction or a mark
 // (add/remove) transaction. Mark ops use pid(peer, 100) as the mark-op id,
-// distinct from splice-inserted position ids which use pid(peer, 0).
+// distinct from splice-inserted position ids, which start just above the base's counters.
 export const arbEditFor = (base: Doc, peer: string): fc.Arbitrary<Transaction> => {
   const n = positionCount(base);
   const spliceArb = fc.record({
@@ -42,7 +53,7 @@ export const arbEditFor = (base: Doc, peer: string): fc.Arbitrary<Transaction> =
   }).map(({ at, del, ins }) => {
     const offset = Math.min(at, n);
     const delCount = Math.min(del, n - offset);
-    const content = ins.length ? [text(pid(peer, 0), ins)] : undefined;
+    const content = ins.length ? [text(pid(peer, counterAbove(base)), ins)] : undefined;
     // livenessId: the acting peer + a fresh counter (namespaced away from content/mark ids).
     return tx({ origin: peer, peer }, spliceAt(base, offset, delCount, content, undefined, undefined, pid(peer, 900)));
   });
@@ -79,11 +90,11 @@ export const arbIslandBase: fc.Arbitrary<Doc> = fc.constant(
   ),
 );
 
-const arbSlotEdit = (peer: string): fc.Arbitrary<Transaction> =>
+const arbSlotEdit = (base: Doc, peer: string): fc.Arbitrary<Transaction> =>
   fc.record({ at: fc.integer({ min: 0, max: 4 }), ins: fc.stringMatching(/^[A-Z]{1,2}$/) }).map(({ at, ins }) => {
     const bodyGuess = doc(text(pid("bodybase", 0), "abcd"));
     const path: Path = [{ islandId: pid("base", 0), slotId: "body" }];
-    return tx({ origin: peer, peer }, { ...spliceAt(bodyGuess, Math.min(at, 4), 0, [text(pid(peer, 0), ins)]), path });
+    return tx({ origin: peer, peer }, { ...spliceAt(bodyGuess, Math.min(at, 4), 0, [text(pid(peer, counterAbove(base)), ins)]), path });
   });
 
 const arbTableEdit = (peer: string): fc.Arbitrary<Transaction> =>
@@ -96,7 +107,7 @@ const arbTableEdit = (peer: string): fc.Arbitrary<Transaction> =>
   );
 
 export const arbIslandPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
-  fc.tuple(fc.oneof(arbSlotEdit("a"), arbTableEdit("a")), fc.oneof(arbSlotEdit("b"), arbTableEdit("b")));
+  fc.tuple(fc.oneof(arbSlotEdit(base, "a"), arbTableEdit("a")), fc.oneof(arbSlotEdit(base, "b"), arbTableEdit("b")));
 
 // A base doc with a few markers whose parents are randomly wired (often weird: orphans,
 // cycles, self-parents, or parents that violate containment) — the risk surface for
@@ -129,7 +140,7 @@ export const arbMarkerBase: fc.Arbitrary<Doc> = fc.array(
 // the base's random wiring.
 const arbBlockEdit = (peer: string, base: Doc): fc.Arbitrary<Transaction> => {
   const markerIds = [...base.store.runs()].filter((r) => r.kind === "marker").map((r) => (r as { id: PositionId }).id);
-  if (markerIds.length === 0) return fc.constant(tx({ origin: peer, peer }, spliceAt(base, 0, 0, [text(pid(peer, 0), "Z")])));
+  if (markerIds.length === 0) return fc.constant(tx({ origin: peer, peer }, spliceAt(base, 0, 0, [text(pid(peer, counterAbove(base)), "Z")])));
   return fc.record({
     mi: fc.nat({ max: markerIds.length - 1 }),
     kind: fc.constantFrom("turn", "indent"),
@@ -163,7 +174,7 @@ const arbCrossEdit = (base: Doc, peer: string): fc.Arbitrary<Transaction> => {
   return fc.record({ at: fc.integer({ min: 0, max: n }), del: fc.integer({ min: 0, max: Math.min(4, n) }), ins: fc.stringMatching(/^[A-Z]{0,2}$/) })
     .map(({ at, del, ins }) => {
       const off = Math.min(at, n), delCount = Math.min(del, n - off);
-      const content = ins.length ? [text(pid(peer, 0), ins)] : undefined;
+      const content = ins.length ? [text(pid(peer, counterAbove(base)), ins)] : undefined;
       return tx({ origin: peer, peer }, spliceAt(base, off, delCount, content, undefined, undefined, pid(peer, 900)));
     });
 };
@@ -176,12 +187,13 @@ export const arbCrossPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]
 // garbage ("HWeolrllod") — nonInterleaving in properties.ts asserts each block stays contiguous.
 export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
   const n = positionCount(base);
+  const c = counterAbove(base);
   return fc.record({ at: fc.integer({ min: 0, max: n }) }).map(({ at }) => {
     const off = Math.min(at, n);
     return [
-      tx({ origin: "a", peer: "a" }, spliceAt(base, off, 0, [text(pid("a", 0), "AAA")])),
-      tx({ origin: "b", peer: "b" }, spliceAt(base, off, 0, [text(pid("b", 0), "BBB")])),
-      tx({ origin: "c", peer: "c" }, spliceAt(base, off, 0, [text(pid("c", 0), "CCC")])),
+      tx({ origin: "a", peer: "a" }, spliceAt(base, off, 0, [text(pid("a", c), "AAA")])),
+      tx({ origin: "b", peer: "b" }, spliceAt(base, off, 0, [text(pid("b", c), "BBB")])),
+      tx({ origin: "c", peer: "c" }, spliceAt(base, off, 0, [text(pid("c", c), "CCC")])),
     ];
   });
 };

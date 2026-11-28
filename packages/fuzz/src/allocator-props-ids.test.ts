@@ -5,7 +5,7 @@
 // finds clocks. Lives in fuzz because it needs both engines and real island types.
 import { describe, expect, test } from "vitest";
 import {
-  doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, serialize, spliceAt, text, tx,
+  createAllocator, doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, serialize, spliceAt, text, tx,
   type Allocator, type Doc, type IslandRun, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
 import { createStore, createTxnLoop } from "@zettel/editor-core";
@@ -284,12 +284,14 @@ describe("an exhausted allocator refuses; it never re-mints", () => {
     expect(s.logKeys().length).toBe(logBefore);
     expect(serialize(s.getDoc())).toBe(docBefore);
   });
-  test("an id for a DIFFERENT peer at S does not exhaust this peer", () => {
+  // Counters rise together across peers, so this is an accepted limit, not a defended one.
+  test("an id at the largest counter from any peer leaves every allocator with no ids left", () => {
     const loop = createTxnLoop(base(), { peer: "u" });
     loop.applyExternal({ meta: { origin: "peer", peer: "peer" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("v", S), "z")] } }] }, {});
-    expect(loop.alloc.alloc(1)[0]!.peer).toBe("u");
-    const s = createStore(base(island(pid("peer", 1), unreg, { by: { peer: "v", counter: S } }, {})), { peer: "u" });
-    expect(s.commit(1, mintN(1)).extra[0]!.peer).toBe("u");
+    expect(() => loop.alloc.alloc(1)).toThrow(NO_IDS);
+    const other = createAllocator("w", 0);
+    other.observe(pid("v", S));
+    expect(() => other.alloc(1)).toThrow("allocator: peer w has no ids left");
   });
   test("txn-loop: the refusal surfaces from a commit and from undo without advancing doc or history", () => {
     const loop = createTxnLoop(base(), { peer: "u" });

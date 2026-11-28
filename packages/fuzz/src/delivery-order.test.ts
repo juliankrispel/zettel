@@ -56,25 +56,17 @@ test("delivery-order survey: classify order-freeness across the concurrent corpu
   expect(processed).toBe(draws.length);
 });
 
-// REGRESSION (Step 4): the survey found divergences only at coincident-insert anchors —
-// two concurrent transactions both splicing after the SAME position. This is the minimal,
-// hand-shrunk instance: two single-char inserts from distinct peers, both anchored at
-// "doc-start" of a one-character base doc. Raw (unrebased) causal delivery orders them
-// oppositely depending on arrival order — there is no tie-break rule (peer id, etc.)
-// applied when no rebase runs, unlike `rebase`/`apply` which do resolve this deterministically.
-// Pins the outcome-2 classification: raw delivery is order-free EXCEPT at coincident anchors.
-test("regression: raw delivery diverges on two concurrent same-anchor inserts (coincident-insert minimal case)", () => {
+// The minimal coincident-insert case: two single-char inserts from distinct peers, both at
+// "doc-start" of a one-character base doc, with ids that outrank the base. The higher-ranked
+// id sorts first, whichever arrives first.
+test("raw delivery converges on two concurrent same-anchor inserts", () => {
   const base = doc(text(pid("base", 0), "x"));
-  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "A")]));
-  const t2 = tx({ origin: "b", peer: "b" }, spliceAt(base, 0, 0, [text(pid("b", 0), "B")]));
+  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(base, 0, 0, [text(pid("a", 1), "A")]));
+  const t2 = tx({ origin: "b", peer: "b" }, spliceAt(base, 0, 0, [text(pid("b", 1), "B")]));
 
-  // The divergence: delivering [t1, t2] vs [t2, t1] raw produces different documents.
   expect(materialize(rawDeliver(base, [t1, t2]))).toBe("BAx");
-  expect(materialize(rawDeliver(base, [t2, t1]))).toBe("ABx");
-
-  const divergence = deliveryOrderFree(base, [t1, t2]);
-  expect(divergence).not.toBeNull();
-  expect(divergence?.kind).toBe("raw-vs-raw");
+  expect(materialize(rawDeliver(base, [t2, t1]))).toBe("BAx");
+  expect(deliveryOrderFree(base, [t1, t2])).toBeNull();
 });
 
 // FIXED DIVERGENCE CLASS (Step 3, undo family; was Task 5's dup-regression, now flipped

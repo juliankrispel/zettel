@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import fc from "fast-check";
 
 import {
-  apply, rebase, serialize, doc, text, pid, tx, spliceAt, revive, isDeleted, positionIdAt, highClock, type Doc, type Transaction,
+  serialize, doc, text, pid, tx, spliceAt, revive, isDeleted, positionIdAt, highClock, type Doc, type Transaction,
 } from "@zettel/model";
 import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import {
@@ -15,16 +15,15 @@ import {
 } from "./arbitraries.js";
 import {
   clockReachability, convergence, markConvergence, nestedConvergence, tableConvergence,
-  reviveRegisterConvergence, serializeRoundTrip, idUniquenessReachable,
+  reviveRegisterConvergence, serializeRoundTrip, idUniquenessReachable, bothOrders,
 } from "./properties.js";
 
 registerBuiltinIslandsForTest(); // table row/column liveness and comment resolved apply through the island facets
 
-// Byte identity across both rebase orders. `convergence` compares `materialize`, which cannot
+// Byte identity across both orders. `convergence` compares `materialize`, which cannot
 // see WHICH stamp won a liveness register (two deletes read the same either way); the bytes can.
 const bytesConverge = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const l = serialize(apply(apply(base, t1), rebase(t2, t1)));
-  const r = serialize(apply(apply(base, t2), rebase(t1, t2)));
+  const [l, r] = bothOrders(base, t1, t2).map(serialize);
   if (l !== r) throw new Error(`clocked replicas serialized to DIFFERENT bytes:\n  L=${l}\n  R=${r}`);
 };
 
@@ -74,8 +73,7 @@ test("clocked: convergence, mark convergence and the serialize round-trip hold o
         markConvergence(base, t1, t2);
         bytesConverge(base, t1, t2);
         idUniquenessReachable(base, t1, t2);
-        serializeRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
-        serializeRoundTrip(apply(apply(base, t2), rebase(t1, t2)));
+        for (const d of bothOrders(base, t1, t2)) serializeRoundTrip(d);
       },
     ),
     { numRuns: 3000 },
@@ -90,7 +88,7 @@ test("clocked: convergence and the serialize round-trip hold over multi-peer del
         convergence(base, t1, t2);
         bytesConverge(base, t1, t2);
         idUniquenessReachable(base, t1, t2);
-        serializeRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
+        serializeRoundTrip(bothOrders(base, t1, t2)[0]);
       },
     ),
     { numRuns: 3000 },
@@ -106,14 +104,14 @@ test("clocked: nested/table convergence and the serialize round-trip hold over i
         tableConvergence(base, t1, t2);
         bytesConverge(base, t1, t2);
         idUniquenessReachable(base, t1, t2);
-        serializeRoundTrip(apply(apply(base, t1), rebase(t2, t1)));
+        serializeRoundTrip(bothOrders(base, t1, t2)[0]);
       },
     ),
     { numRuns: 2000 },
   );
 });
 
-test("clocked: concurrent delete/revive of a shared position converges through rebase", () => {
+test("clocked: concurrent delete/revive of a shared position converges", () => {
   const arbId = fc.record({ peer: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
     .map(({ peer, counter }) => pid(peer, counter));
   fc.assert(
@@ -134,5 +132,5 @@ test("clocked pairs carry absent, zero, equal and unequal clocks, and the clocks
   expect(clocks.some((c) => c === 0)).toBe(true);
   expect(sample.some(({ pair: [a, b] }) => a.meta.clock !== undefined && a.meta.clock > 0 && a.meta.clock === b.meta.clock)).toBe(true);
   expect(sample.some(({ pair: [a, b] }) => (a.meta.clock ?? 0) !== (b.meta.clock ?? 0))).toBe(true);
-  expect(sample.some(({ base, pair: [t1, t2] }) => highClock(apply(apply(base, t1), rebase(t2, t1))) > 0)).toBe(true);
+  expect(sample.some(({ base, pair: [t1, t2] }) => highClock(bothOrders(base, t1, t2)[0]) > 0)).toBe(true);
 });

@@ -94,12 +94,11 @@ test("coincident multi-char inserts stay contiguous (non-interleaving), three-wa
   );
 });
 
-// Durable gate for the "liveness register through rebase" hole: two concurrent deletes of a
-// shared position (random livenessIds) + a revive (random third id) must converge on
-// materialize AND id-uniqueness across BOTH rebase orders, regardless of id ordering. The
-// interesting cases are where the revive id sits BETWEEN the two delete ids (the exact
-// divergence the fix closes), which random peer/counter ids hit densely.
-test("concurrent delete/revive of a shared position converges through rebase (register LWW-max)", () => {
+// Two concurrent deletes of a shared position (random livenessIds) + a revive (random third id)
+// must converge on materialize AND id-uniqueness across BOTH orders, regardless of id ordering.
+// The interesting cases are where the revive id sits BETWEEN the two delete ids, which random
+// peer/counter ids hit densely.
+test("concurrent delete/revive of a shared position converges (register LWW-max)", () => {
   const arbId = fc.record({ peer: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
     .map(({ peer, counter }) => pid(peer, counter));
   fc.assert(
