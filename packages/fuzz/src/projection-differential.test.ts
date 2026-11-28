@@ -52,7 +52,7 @@ const specToConcreteOp = (planDoc: Doc, spec: OpSpec, opIndex: number): Op => {
   // to inserting one (a splice), which itself exercises the splice path and seeds
   // markers for later steps.
   const markerIds: PositionId[] = [...planDoc.store.runs()].filter(isLiveMarker).map((r) => r.id);
-  if (markerIds.length === 0) return spliceAt(planDoc, 0, 0, [marker(markId, "paragraph")]);
+  if (markerIds.length === 0) return spliceAt(planDoc, 0, 0, [marker(pid(`op${opIndex}`, 1_000_000 + opIndex * 1_000), "paragraph")]); // ranks with specToOp's inserts
   const mid = markerIds[mod(spec.markerIdx, markerIds.length)]!;
   if (spec.kind === "turnInto") return turnInto(planDoc, mid, spec.blockType, markId);
   const parent = spec.parentIdx < 0 ? "root" : markerIds[mod(spec.parentIdx, markerIds.length)]!;

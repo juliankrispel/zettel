@@ -3,6 +3,7 @@
 // needing equivalence machinery once the editor derives from the Store, so what it needs from
 // here is scripted interleavings, not a second harness.
 import { apply, doc, marker, pid, spliceAt, text, tx, type Doc, type Transaction } from "@zettel/model";
+import { counterAbove } from "./arbitraries.js";
 
 export interface OrderKey { readonly seq: number; readonly peer: string; readonly counter: number }
 export interface Arrival { readonly txn: Transaction; readonly order: OrderKey; readonly consumed: number }
@@ -45,7 +46,9 @@ export const twoSeatInterleaving = (
   // Each seat edits against ITS OWN view (base plus only its own prior edits) -- that is what
   // makes these genuinely concurrent rather than sequential.
   const seatDoc: Record<string, Doc> = { "seat-a": base, "seat-b": base };
-  const counter: Record<string, number> = { "seat-a": 0, "seat-b": 0 };
+  // Each seat's ids start above everything in the base it has seen, as a real allocator's would.
+  const start = counterAbove(base);
+  const counter: Record<string, number> = { "seat-a": start, "seat-b": start };
 
   for (let i = 0; i < opts.steps; i++) {
     const seat = SEATS[Math.floor(rand() * SEATS.length)]!;
