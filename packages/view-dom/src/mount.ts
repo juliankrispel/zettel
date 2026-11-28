@@ -4333,8 +4333,8 @@ export const mount = (
   // invoked, so a vanished top-level island drops its cell binding before `.update()` ever
   // calls `getDoc()` again. But that protection is an emergent property of single-level
   // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces.
-  // `apply` never removes an island (a delete tombstones it, and a tombstone still resolves),
-  // so no known path reaches the catch below; it is kept as a guard, untested. The browser
+  // A nested island can vanish: a parent's `applyChange` may drop the slot holding it
+  // (mount.host-gone.test.ts). The browser
   // surface may not throw on a keypress or a routine reconcile -- the parent reconcile is
   // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
   // nothing new", never a silently-empty substitute doc (which would be exactly the bug

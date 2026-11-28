@@ -290,6 +290,6 @@ What turned out different from the text above:
   orders.
 - Removing `setDoc` reached further than its two test files. It was public on `MountHandle`
   and `Editor`, and six tests in four other files used it.
-- The mount's host-gone guard (`hostDocOr` in `mount.ts`) was tested only through `setDoc`:
-  a doc swap was the one way to make an island vanish. `apply` never removes an island, so
-  the guard is now untested and may be unreachable.
+- The mount's host-gone guard (`hostDocOr` in `mount.ts`) was tested through `setDoc`. Its
+  tests now make a nested island vanish with a peer island change that drops the slot
+  holding it.
