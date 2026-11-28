@@ -4,17 +4,19 @@
 import { expect, test } from "vitest";
 import fc from "fast-check";
 import {
-  addMark, doc, marker, pid, positionCount, removeMark, serialize, spliceAt, text, tx,
+  addMark, doc, marker, pid, positionCount, removeMark, serialize, spliceAt, sumTree, text, tx,
   type Doc, type PositionId, type Splice, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop, type TxnLoop } from "@zettel/editor-core";
 import { deps, rawDeliver } from "./delivery-order.js";
 
 const base: Doc = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abcd"));
+const sumTreeBase: Doc = { ...base, store: sumTree([...base.store.runs()]) };
 const PEERS = ["a", "b", "c"] as const;
 
 type Step =
   | { kind: "insert"; at: number; s: string }
+  | { kind: "split"; at: number }
   | { kind: "delete"; at: number; n: number }
   | { kind: "mark"; at: number; n: number; remove: boolean }
   | { kind: "undo" | "redo" }
@@ -24,6 +26,7 @@ const arbStep: fc.Arbitrary<{ who: number; step: Step }> = fc.record({
   who: fc.nat({ max: PEERS.length - 1 }),
   step: fc.oneof(
     { weight: 3, arbitrary: fc.record({ kind: fc.constant("insert" as const), at: fc.nat(), s: fc.stringMatching(/^[A-Z]{1,3}$/) }) },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant("split" as const), at: fc.nat() }) },
     { weight: 2, arbitrary: fc.record({ kind: fc.constant("delete" as const), at: fc.nat(), n: fc.integer({ min: 1, max: 3 }) }) },
     { weight: 1, arbitrary: fc.record({ kind: fc.constant("mark" as const), at: fc.nat(), n: fc.integer({ min: 1, max: 3 }), remove: fc.boolean() }) },
     { weight: 2, arbitrary: fc.record({ kind: fc.constantFrom("undo" as const, "redo" as const) }) },
@@ -48,9 +51,11 @@ const runHistory = (steps: readonly { who: number; step: Step }[]): Transaction[
   for (const { who, step } of steps) {
     const { loop, known } = peers[who]!;
     const d = loop.getDoc(), n = positionCount(d), peer = PEERS[who]!;
-    const at = step.kind === "insert" || step.kind === "delete" || step.kind === "mark" ? step.at % (n + 1) : 0;
+    const at = "at" in step ? step.at % (n + 1) : 0;
     if (step.kind === "insert") {
       loop.commit(tx({ origin: peer, peer }, spliceAt(d, at, 0, [text(loop.alloc.alloc(step.s.length)[0]!, step.s)])), "edit");
+    } else if (step.kind === "split") {
+      loop.commit(tx({ origin: peer, peer }, spliceAt(d, at, 0, [marker(loop.alloc.alloc(1)[0]!, "paragraph")])), "edit");
     } else if (step.kind === "delete") {
       const del = Math.min(step.n, n - at);
       if (del > 0) loop.commit(tx({ origin: peer, peer }, spliceAt(d, at, del, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
@@ -92,9 +97,9 @@ const arbSubset: fc.Arbitrary<Transaction[]> = fc.array(arbStep, { minLength: 4,
   .map(runHistory)
   .chain((all) => fc.subarray(all, { minLength: Math.floor(all.length / 2) }).map((picked) => closeUnderNames(all, picked)));
 
-// Non-vacuity, measured over a fixed-seed sample: subsets mix peers, carry undo's revives, and
-// hold two concurrent inserts (neither author had seen the other) at one anchor.
-test("the subset corpus mixes peers, revives and concurrent same-anchor inserts", () => {
+// Non-vacuity, measured over a fixed-seed sample: subsets mix peers, carry undo's revives and
+// block splits, and hold two concurrent inserts (neither author had seen the other) at one anchor.
+test("the subset corpus mixes peers, revives, block splits and concurrent same-anchor inserts", () => {
   const sample = fc.sample(arbSubset, { numRuns: 500, seed: 1 });
   const share = (p: (s: Transaction[]) => boolean): number => sample.filter(p).length / sample.length;
   const splices = (s: Transaction[]) => s.flatMap((t) => t.ops.flatMap((o) => (o.op === "splice" ? [{ t, o }] : [])));
@@ -102,6 +107,7 @@ test("the subset corpus mixes peers, revives and concurrent same-anchor inserts"
   const concurrent = (x: Transaction, y: Transaction): boolean => !seenBy.get(x)!.has(y) && !seenBy.get(y)!.has(x);
   expect(share((s) => new Set(s.map((t) => t.meta.peer)).size > 1)).toBeGreaterThan(0.5);
   expect(share((s) => splices(s).some(({ o }) => (o.reviveIds?.length ?? 0) > 0))).toBeGreaterThan(0.05);
+  expect(share((s) => splices(s).some(({ o }) => o.insert?.content.some((r) => r.kind === "marker")))).toBeGreaterThan(0.5);
   expect(share((s) => {
     const ins = splices(s).filter(({ o }) => o.insert);
     return ins.some((x) => ins.some((y) => x.t !== y.t && anchor(x.o) === anchor(y.o) && concurrent(x.t, y.t)));
@@ -116,7 +122,7 @@ test("any valid subset of transactions, applied in any valid order, gives one do
         fc.shuffledSubarray(subset, { minLength: subset.length }),
       )),
       ([o1, o2]) => {
-        const s1 = serialize(rawDeliver(base, o1)), s2 = serialize(rawDeliver(base, o2));
+        const s1 = serialize(rawDeliver(base, o1)), s2 = serialize(rawDeliver(sumTreeBase, o2));
         if (s1 !== s2) throw new Error(`divergence:\n  1=${s1}\n  2=${s2}`);
       },
     ),
