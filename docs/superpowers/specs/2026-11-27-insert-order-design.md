@@ -249,6 +249,10 @@ Scripts run against the library source on 2026-11-27, outside the repo. Report:
 Not established: a proof; whether every builder (paste, markdown import, block insertion)
 emits ascending ids; behaviour in `mount.ts` itself as opposed to its engine.
 
+Since the build: still no proof. The builders were read in the final review and none emits
+non-ascending ids or names an absent id, and the suite runs them through a `commit` that
+throws if one did.
+
 ## Left to the builder
 
 - Where exactly the effective anchor is resolved in `applyOp`, and the comparator's name.
