@@ -20,12 +20,8 @@ const CHARS = "abcXYZ.";
 export const fixtureBase = (): Doc =>
   doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "the quick brown fox"));
 
-// `base` is optional and defaults to `fixtureBase()`. `op-corpus.ts`'s `two-seat-duel` member
-// passes its own: the op corpus's contract is `steps: (d: Doc) => readonly Doc[]` -- every gate
-// primes on ITS OWN fixture doc and then drives the member's generations against it. Arrivals
-// anchored to `fixtureBase()`'s position ids would be absent from the gate's doc, and `apply`
-// drops an insert whose anchor is absent (reporting `anchor-absent`), so the member would apply
-// nothing at all. `op-corpus.test.ts` pins the consequence directly.
+// `base` lets a caller anchor the arrivals in its own doc: `apply` drops an insert whose anchor
+// is absent, so arrivals built on `fixtureBase()` would apply nothing there (op-corpus.test.ts).
 export const twoSeatInterleaving = (
   opts: { steps: number; coincident: boolean; seed: number; base?: Doc },
 ): { base: Doc; arrivals: Arrival[] } => {

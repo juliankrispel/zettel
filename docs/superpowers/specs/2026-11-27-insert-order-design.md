@@ -268,8 +268,8 @@ removed line is classed by its trimmed text: blank, comment (starts with `//`, `
 
 | Non-test source, whole branch | Code added | Code removed | Comment added | Comment removed |
 |---|---|---|---|---|
-| Library packages | 79 | 370 | 74 | 576 |
-| `@zettel/fuzz` helpers (test infrastructure, ships nothing) | 50 | 91 | 33 | 47 |
+| Library packages | 79 | 370 | 73 | 578 |
+| `@zettel/fuzz` helpers (test infrastructure, ships nothing) | 50 | 91 | 29 | 47 |
 
 - Library net: 291 code lines fewer. Of the 79 added, 48 are in `ops.ts` (the rule, the
   comparator and the refusals), 20 in `txn-loop.ts` (seeding the allocator and the commit
@@ -293,5 +293,3 @@ What turned out different from the text above:
 - The mount's host-gone guard (`hostDocOr` in `mount.ts`) was tested only through `setDoc`:
   a doc swap was the one way to make an island vanish. `apply` never removes an island, so
   the guard is now untested and may be unreachable.
-- Seeding the allocator from its starting doc had no test until the Store's "id in the base"
-  tests were moved onto `createTxnLoop`. Those tests now pin it.

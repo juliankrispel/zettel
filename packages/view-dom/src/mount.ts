@@ -4332,9 +4332,9 @@ export const mount = (
   // the SAME doc's `topLevelIslands()` that gates whether a facet's `enumerateHosts` is even
   // invoked, so a vanished top-level island drops its cell binding before `.update()` ever
   // calls `getDoc()` again. But that protection is an emergent property of single-level
-  // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces --
-  // a facet whose host discovery names a DIFFERENT (e.g. nested/unplaced) island can
-  // still reach a `prefix` whose island genuinely is not in the current doc. The browser
+  // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces.
+  // `apply` never removes an island (a delete tombstones it, and a tombstone still resolves),
+  // so no known path reaches the catch below; it is kept as a guard, untested. The browser
   // surface may not throw on a keypress or a routine reconcile -- the parent reconcile is
   // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
   // nothing new", never a silently-empty substitute doc (which would be exactly the bug
@@ -4730,9 +4730,8 @@ export const mount = (
     // follow: failing to put a caret back is survivable, provided it is said. A silent
     // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
     //
-    // `applyExternalNow` above restores UNCONDITIONALLY, through `loop.applyExternal`'s own
-    // `restoreCaret` hook: it only runs when a real transaction changed the doc, so a restore is
-    // the expected case there, not a spurious write.
+    // `applyExternalNow` restores UNCONDITIONALLY: it runs only when a real transaction changed
+    // the doc, so a restore is the expected case there, not a spurious write.
     refresh: () => loop.runExclusive(() => {
       const snap = rootBinding.debugSnapshotCaretAsAnchor();
       rootBinding.update();

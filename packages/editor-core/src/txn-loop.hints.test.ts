@@ -1,11 +1,5 @@
-// THE UNGATED SITES IN THE LAYER THAT PUBLISHES THE CONTRACT (Task 9, fix round 1).
-//
-// `takeHints()` is a PUBLIC `TxnLoop` method. Its doc comment promises every txn this loop
-// applied since the last drain, in apply order. Task 9 shipped `commit`'s half properly gated
-// (deleting its `recordApplied` reddens 4/4 of `packages/view-dom/src/reading-probe-chain.test.ts`)
-// and the other sites NOT gated -- the full suite stayed green with `undoRedo`'s record or
-// `applyExternal`'s record deleted. A promise a caller can read must be held by the layer that
-// makes it.
+// `takeHints()` promises every txn this loop applied since the last drain, in apply order. These
+// gate the `undoRedo` and `applyExternal` records; `commit`'s is gated by reading-probe-chain.test.ts.
 //
 // This is the same standard Task 9's own report set in finding 5, where `readingFor`'s
 // terminal-identity guard was caught ungated and closed. Each test below states which line it
