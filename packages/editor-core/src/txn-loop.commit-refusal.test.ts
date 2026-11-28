@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { doc, marker, materialize, pid, spliceAt, text, tx, type Op, type Skip } from "@zettel/model";
+import { doc, marker, materialize, pid, spliceAt, sumTree, text, tx, type Op, type Skip } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
 const base = () => doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "xy"));
@@ -62,6 +62,35 @@ test("a dispatch after a thrown one succeeds", () => {
   loop.runExclusive(() => loop.commit(tx(meta("u"), spliceAt(loop.getDoc(), 2, 0, [text(loop.alloc.alloc(1)[0]!, "Z")])), "dispatch"));
   expect(materialize(loop.getDoc())).toBe(" xZy");
 });
+
+test("a refused queued dispatch does not strand the next one, and its error surfaces", () => {
+  const loop = createTxnLoop(base(), { peer: "u" });
+  let once = true;
+  loop.onCommit(() => {
+    if (!once) return;
+    once = false;
+    loop.runExclusive(() => loop.commit(tx(meta("u"), absentDelete), "dispatch"));
+    loop.runExclusive(() => loop.commit(tx(meta("u"), spliceAt(loop.getDoc(), 2, 0, [text(loop.alloc.alloc(1)[0]!, "Z")])), "dispatch"));
+  });
+  const typed = tx(meta("u"), spliceAt(base(), 2, 0, [text(loop.alloc.alloc(1)[0]!, "A")]));
+  expect(() => loop.runExclusive(() => { loop.commit(typed, "dispatch"); loop.drainCommits(); })).toThrow(/target-absent/);
+  expect(materialize(loop.getDoc())).toBe(" xZAy");
+});
+
+const stores = [
+  ["arrayStore", base],
+  ["sumTree", () => ({ store: sumTree([...base().store.runs()]), markOps: [], unplaced: new Map() })],
+] as const;
+
+for (const [name, make] of stores) {
+  test(`a local delete of text a peer already deleted commits (${name})`, () => {
+    const loop = createTxnLoop(make(), { peer: "u" });
+    loop.applyExternal(tx(meta("z"), { op: "splice", deleteIds: [pid("m", 1)], livenessId: pid("z", 10) }), {});
+    const del: Op = { op: "splice", deleteIds: [pid("m", 1)], livenessId: loop.alloc.alloc(1)[0]! };
+    expect(() => loop.commit(tx(meta("u"), del), "dispatch")).not.toThrow();
+    expect(materialize(loop.getDoc())).toBe(" y");
+  });
+}
 
 test("a skip that is not a refusal still reaches onSkip", () => {
   const seen: Skip[] = [];

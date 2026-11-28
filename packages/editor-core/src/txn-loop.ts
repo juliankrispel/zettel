@@ -426,17 +426,10 @@ export const createTxnLoop = (
     return true;
   };
 
-  // Re-entrancy guard: every mutating entry point a listener could
-  // reach (dispatch/undo/redo) routes through `runExclusive`. While one such call is in
-  // flight (including the synchronous `drainCommits()` the caller's own render triggers),
-  // `committing` is true; a listener that synchronously calls back in (a bot
-  // auto-responder, a lint-on-commit) does NOT recurse into a nested commit -> history ->
-  // render loop -- its call is pushed onto `pendingLoopCalls` and returns immediately.
-  // Once the ORIGINAL call's try/finally unwinds (committing back to false), the `while`
-  // below drains that queue one at a time, each iteration itself wrapped in the same
-  // guard -- so a listener that keeps re-dispatching forever would loop here forever too
-  // (a caller footgun, not unbounded RECURSION: the stack never grows past this one
-  // `runExclusive` frame, only the queue grows/drains iteratively).
+  // Re-entrancy guard: every mutating entry point a listener could reach (dispatch/undo/redo)
+  // routes through `runExclusive`. A call made while one is in flight (a listener calling back
+  // in from `drainCommits()`) is queued and run after it, in order, so the stack never nests.
+  // A throw does not strand the queue: every queued call still runs, then the first error is rethrown.
   let committing = false;
   const pendingLoopCalls: (() => void)[] = [];
   const runExclusive = (fn: () => void): void => {
@@ -445,20 +438,12 @@ export const createTxnLoop = (
       return;
     }
     committing = true;
-    try {
-      fn();
-    } finally {
-      committing = false;
+    const errors: unknown[] = [];
+    for (let next: (() => void) | undefined = fn; next; next = pendingLoopCalls.shift()) {
+      try { next(); } catch (e) { errors.push(e); }
     }
-    while (pendingLoopCalls.length > 0) {
-      const next = pendingLoopCalls.shift()!;
-      committing = true;
-      try {
-        next();
-      } finally {
-        committing = false;
-      }
-    }
+    committing = false;
+    if (errors.length > 0) throw errors[0];
   };
 
   // Transactions IN (Task 4): integrate a peer's transaction(s) -- see the
