@@ -279,7 +279,9 @@ anything else is built.
 
 ## What was built
 
-Measured with `git diff main` over `packages/*/src`, before the final commit. Each added or
+Measured with `git diff main` over `packages/*/src`, before the final review's fixes. Those
+added about 100 test lines and changed a handful of library lines (`runExclusive` got shorter),
+so the line figures below are close, not exact; the test counts are from after them. Each added or
 removed line is classed by its trimmed text: blank, comment (starts with `//`, `/*`, `*` or
 `*/`), or code (everything else, including code with a trailing comment).
 
