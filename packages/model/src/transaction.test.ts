@@ -38,7 +38,7 @@ test("apply runs ops left to right", () => {
 
 test("invert undoes an insert", () => {
   const d = doc(text(pid("a", 0), "ac"));
-  const t = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 0), "b")]));
+  const t = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 2), "b")]));
   const after = apply(d, t);
   const inv = invert(t, d);
   if (inv.barrier) throw new Error("unexpected barrier");
@@ -91,9 +91,9 @@ test("regression: undo of a delete revives in place — no id-reusing duplicate 
 
 test("compose equals sequential application", () => {
   const d = doc(text(pid("a", 0), "ac"));
-  const t1 = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 0), "b")]));
+  const t1 = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 2), "b")]));
   const d1 = apply(d, t1);
-  const t2 = tx(meta, spliceAt(d1, 0, 0, [text(pid("b", 1), "X")]));
+  const t2 = tx(meta, spliceAt(d1, 0, 0, [text(pid("b", 3), "X")]));
   expect(materialize(apply(d, compose(t1, t2)))).toBe(materialize(apply(d1, t2)));
 });
 
@@ -133,7 +133,7 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
 // invertible island (table) op together both succeed, so the whole transaction inverts.
 test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {
   const d = doc(text(pid("base", 0), "ab"), tableIsland(pid("i", 0), [], []));
-  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]), addRow(pid("i", 0), pid("a", 1), "start"));
+  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "Z")]), addRow(pid("i", 0), pid("a", 1), "start"));
   const after = apply(d, t);
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);

@@ -324,14 +324,14 @@ test("interleaved remote (undo-in-company): the undo walk reverts only local uni
       for (const hasRemote of hasRemoteAfter) {
         const marker = `LOCAL${localCounter}`;
         const before = d;
-        const t = tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter), marker)]));
+        const t = tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", 100_000 + localCounter + remoteCounter), marker)]));
         d = apply(d, t); h = commit(h, t, before);
         localMarkers.push(marker);
         localCounter += marker.length; // ids for this peer's NEXT insert must not overlap this run
 
         if (hasRemote) {
           const rmarker = `REMOTE${remoteCounter}`;
-          const rt = tx({ origin: "peer", peer: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter), rmarker)]));
+          const rt = tx({ origin: "peer", peer: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", 100_000 + localCounter + remoteCounter), rmarker)]));
           d = apply(d, rt); // remote: applied directly, never committed (History is local-peer only)
           remoteMarkers.push(rmarker);
           remoteCounter += rmarker.length;

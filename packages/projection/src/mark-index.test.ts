@@ -174,7 +174,7 @@ const arbIncOpSpec: fc.Arbitrary<IncOpSpec> = fc.oneof(
 // moves on to the next spec rather than asserting nothing happened.
 const incSpecToOp = (d: Doc, spec: IncOpSpec, opIndex: number): Op | null => {
   const n = positionCount(d);
-  if (spec.kind === "insert") return spliceAt(d, Math.min(spec.at, n), 0, [text(pid(`ins${opIndex}`, 0), spec.ch)]);
+  if (spec.kind === "insert") return spliceAt(d, Math.min(spec.at, n), 0, [text(pid(`ins${opIndex}`, 1_000_000 + opIndex), spec.ch)]);
   if (spec.kind === "delete") {
     if (n === 0) return null;
     const at = Math.min(spec.at, n - 1);

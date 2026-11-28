@@ -148,10 +148,10 @@ test("a peer batch through applyExternal hands EVERY transaction to the next rea
 
   // Two peer transactions in ONE batch, the second built against the first's result -- so a chain
   // that skipped either link could not reach the doc actually being read.
-  const t1 = tx({ origin: "peer", peer: "p" }, spliceAt(d0, 1, 0, [text(pid("p", 1), "A")]));
+  const t1 = tx({ origin: "peer", peer: "p" }, spliceAt(d0, 1, 0, [text(pid("p", 16), "A")]));
   const loopPeek = createTxnLoop(d0, { peer: "x" });
   loopPeek.applyExternal(t1, {});
-  const t2 = tx({ origin: "peer", peer: "p" }, spliceAt(loopPeek.getDoc(), 1, 0, [text(pid("p", 2), "B")]));
+  const t2 = tx({ origin: "peer", peer: "p" }, spliceAt(loopPeek.getDoc(), 1, 0, [text(pid("p", 17), "B")]));
 
   const reasons = collect(() => {
     expect(loop.applyExternal([t1, t2], {}), "fixture check: the batch was integrated").toBe(true);

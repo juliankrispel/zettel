@@ -377,7 +377,7 @@ test("leaf split: an insert that overflows a leaf reports new-chunk-id", () => {
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [], unplaced: new Map() };
   const before = [...d.store.chunks()].length;
   p.project(d);
-  d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 0), "y".repeat(200))])));
+  d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 61), "y".repeat(200))])));
   const reported = collectFallbacks(() => { p.project(d); });
   expect([...d.store.chunks()].length, "fixture check: the store really did split a leaf").toBeGreaterThan(before);
   expect(reasonsOf(reported)).toEqual(["new-chunk-id"]);
@@ -387,7 +387,7 @@ test("marker inserted mid-block: a moved block boundary reports chunk-shape-chan
   const p = projector();
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [], unplaced: new Map() };
   p.project(d);
-  d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 0), "paragraph")])));
+  d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   const reported = collectFallbacks(() => { p.project(d); });
   expect(p.assembledBlocks().length, "fixture check: the block really did split in two").toBe(2);
   expect(reasonsOf(reported)).toEqual(["chunk-shape-changed"]);

@@ -102,7 +102,7 @@ test("direction survives a snapshot/restore across an edit (Pin 2)", () => {
   // must re-resolve to the same characters, shifted by the insert length, and the direction
   // must be untouched by that shift.
   const before = handle.getDoc();
-  const op = spliceAt(before, 1, 0, [text(pid("ins", 0), "XY")]);
+  const op = spliceAt(before, 1, 0, [text(pid("ins", 10), "XY")]);
   handle.dispatch(op);
   const after = handle.getDoc();
 

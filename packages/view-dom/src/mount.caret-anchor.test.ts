@@ -114,7 +114,7 @@ test("row (c) after: insert strictly after the caret leaves the restored caret u
 
   // Insert 2 chars at model offset 7 (> 5, strictly after the caret).
   const before = handle.getDoc();
-  const op = spliceAt(before, 7, 0, [text(pid("ins", 0), "XY")]);
+  const op = spliceAt(before, 7, 0, [text(pid("ins", 10), "XY")]);
   handle.dispatch(op);
   const after = handle.getDoc();
 

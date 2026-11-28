@@ -72,7 +72,7 @@ const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null 
   const path = CELL_PATHS[d.cell]!;
   const slot = docAtPath(probe, path);
   const n = positionCount(slot);
-  const id = pid(OP_PEER, i);
+  const id = pid(OP_PEER, 5 + i); // above the seed cells' counters 0..4
   const apply1 = (op: Op): Doc => apply(probe, tx({ origin: "op", peer: OP_PEER }, op));
 
   if (d.kind === "insert") {

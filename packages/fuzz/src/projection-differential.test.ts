@@ -214,7 +214,7 @@ test("differential catches a broken projector (dirtying disabled)", () => {
   const bp = brokenProjector();
   let d: Doc = makeDoc([text(pid("b", 0), "abc")], arrayStore);
   bp.project(d);
-  d = applyOp(d, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]));
+  d = applyOp(d, spliceAt(d, 1, 0, [text(pid("a", 3), "Z")]));
   expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // stale -> diverges
 });
 
@@ -789,8 +789,8 @@ test("epoch-gap: projecting a store two ops later (skipping one) falls back to t
 
   // Op A → S1: edit early in the doc (a chunk the projector will NOT see change,
   // since we skip S1). Then op B → S2: edit elsewhere.
-  d = applyOp(d, spliceAt(d, 5, 0, [text(pid("insA", 0), "AAA")])); // → S1 (NOT projected)
-  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("insB", 0), "BBB")])); // → S2
+  d = applyOp(d, spliceAt(d, 5, 0, [text(pid("insA", 1_000_000), "AAA")])); // → S1 (NOT projected)
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("insB", 1_000_003), "BBB")])); // → S2
   const s2Epoch = d.store.epoch();
 
   // Precondition: the epoch genuinely jumped by 2, so the fast path's `=== lastEpoch+1`
@@ -819,8 +819,8 @@ test("cross-lineage: an unrelated same-epoch doc is NOT reused from cache (linea
   // Edit DIFFERENT regions so the version diff can distinguish them (the realistic
   // non-lineal case; the pathological same-chunk-same-version collision is documented,
   // not tested — it's pre-existing on main).
-  a = applyOp(a, spliceAt(a, 10, 0, [text(pid("aEdit", 0), "AAAAA")]));
-  b = applyOp(b, spliceAt(b, 400, 0, [text(pid("bEdit", 0), "BBBBB")]));
+  a = applyOp(a, spliceAt(a, 10, 0, [text(pid("aEdit", 1_000_000), "AAAAA")]));
+  b = applyOp(b, spliceAt(b, 400, 0, [text(pid("bEdit", 1_000_000), "BBBBB")]));
   // Preconditions: same epoch, DIFFERENT lineage identity (the exact trap).
   expect(b.store.epoch()).toBe(a.store.epoch());
   expect(b.store.lineage).not.toBe(a.store.lineage);

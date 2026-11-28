@@ -50,7 +50,7 @@ test("undo/redo differential: round-trips restore, projection always well-formed
           const wantDelete = editIsDelete[editIndex++ % editIsDelete.length] === true && delOff >= 0;
           const t = wantDelete
             ? tx({ origin: "me", peer: "me" }, spliceAt(d, delOff, 1, undefined, undefined, undefined, pid("me", 500_000 + localCounter++)))
-            : tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter++), "x")]));
+            : tx({ origin: "me", peer: "me" }, spliceAt(d, 0, 0, [text(pid("me", 100_000 + localCounter++ + remoteCounter), "x")]));
           d = apply(d, t); h = commit(h, t, before);
           const postE = JSON.stringify(project(d)); // tree AFTER the edit (delete or insert)
           const preU = JSON.stringify(project(before)); ({ doc: d, history: h } = undo(h, d, alloc, 0)); expect(JSON.stringify(project(d))).toBe(preU); // immediate round-trip
@@ -58,7 +58,7 @@ test("undo/redo differential: round-trips restore, projection always well-formed
         }
         else if (step === "U") ({ doc: d, history: h } = undo(h, d, alloc, 0));
         else if (step === "R") ({ doc: d, history: h } = redo(h, d, alloc, 0));
-        else { d = apply(d, tx({ origin: "peer", peer: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter++), "R")]))); }
+        else { d = apply(d, tx({ origin: "peer", peer: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", 100_000 + localCounter + remoteCounter++), "R")]))); }
         expect(() => project(d)).not.toThrow(); // totality after every step
       }
     }), { numRuns: 300 });

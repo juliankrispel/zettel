@@ -27,7 +27,7 @@ import { stableStringify } from "./properties.js";
 // high-seeded allocator (mirroring history.ts) is the only construction pidCompare
 // actually promises dominance for.
 const OP_PEER = "z";
-const UNDO_ALLOC_START = 1000; // comfortably above the burst's own 0..4 op counters
+const UNDO_ALLOC_START = 1000; // comfortably above the burst's own 5..9 op counters
 
 // ---- Seed: a 1-row x 2-col table, each cell pre-seeded with a short text run under its
 // own peer (so ids never clash across cells), giving the corpus two DISTINCT cells to
@@ -129,7 +129,7 @@ const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null 
   const path = CELL_PATHS[d.cell]!;
   const slot = docAtPath(probe, path);
   const n = positionCount(slot);
-  const id = pid(OP_PEER, i);
+  const id = pid(OP_PEER, 5 + i); // above the seed cells' counters 0..4
   const apply1 = (op: Op): Doc => apply(probe, tx({ origin: "op", peer: OP_PEER }, op));
 
   if (d.kind === "insert") {

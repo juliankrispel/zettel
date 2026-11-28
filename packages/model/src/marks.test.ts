@@ -33,7 +33,7 @@ test("valued marks carry their value", () => {
 
 test("code is non-expanding at its right edge, so typing after inline code exits it", () => {
   let d = applyOp(base, addMark(base, 1, 3, "code", pid("a", 0), true));
-  d = applyOp(d, spliceAt(d, 3, 0, [text(pid("user", 0), "X")]));
+  d = applyOp(d, spliceAt(d, 3, 0, [text(pid("user", 4), "X")]));
   expect(attributesAt(d, 1)).toEqual({ code: true });
   expect(attributesAt(d, 2)).toEqual({ code: true });
   expect(attributesAt(d, 3)).toEqual({});

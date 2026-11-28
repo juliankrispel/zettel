@@ -76,7 +76,7 @@ test("dispatch of a text op is a single undo unit: undo() reverts it exactly", (
   const p = root.querySelector("p")!;
   selectIn(p, 2);
 
-  handle.dispatch(spliceAt(handle.getDoc(), 3, 0, [text(pid("ins", 0), "XY")]));
+  handle.dispatch(spliceAt(handle.getDoc(), 3, 0, [text(pid("ins", 10), "XY")]));
   expect(materialize(handle.getDoc())).not.toBe(before);
 
   handle.undo();

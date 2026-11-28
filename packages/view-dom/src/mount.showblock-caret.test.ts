@@ -141,7 +141,7 @@ test("a caret that is already addressable is left exactly alone -- the clamp fir
   // A peer's insert INSIDE the hidden region, strictly after the caret: the caret's anchored
   // character does not move, so neither does the caret.
   const d = handle.getDoc();
-  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 10, 0, [text(pid("peer", 0), "XY")])));
+  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 10, 0, [text(pid("peer", 6), "XY")])));
 
   expect(notified).toBe(1);
   expect(liveCaretOffset(handle)).toBe(3);

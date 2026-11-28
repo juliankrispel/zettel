@@ -54,7 +54,7 @@ for (const [name, { d, slot }] of Object.entries(fixtures)) {
   test(`${name} island: the slot is corrected by a custom schema through one projector, across an edit`, () => {
     const p = projector(strict);
     expect(slotTopLevel(p.project(d), slot)).toEqual(["blockquote", "list"]);
-    const d1 = apply(d, tx({ origin: "t", peer: "t" }, spliceAt(d, 2, 0, [text(pid("e", 0), "!")]))); // type in the host block
+    const d1 = apply(d, tx({ origin: "t", peer: "t" }, spliceAt(d, 2, 0, [text(pid("e", 5), "!")]))); // type in the host block
     expect(slotTopLevel(p.project(d1), slot)).toEqual(["blockquote", "list"]);
     expect(slotTopLevel(projector().project(d1), slot)).toEqual(["blockquote"]);
   });

@@ -37,7 +37,7 @@ test("a reused task item's box is put back to the item's state on the next rende
   // The box drifts from the model (as a reverted click leaves it), then an edit elsewhere renders.
   box().checked = true;
   const off = offsetOf(handle.getDoc(), P)!;
-  handle.dispatch(spliceAt(handle.getDoc(), off + 400, 0, [text(pid("e", 0), "!")])); // far from the item's chunk
+  handle.dispatch(spliceAt(handle.getDoc(), off + 400, 0, [text(pid("e", 401), "!")])); // far from the item's chunk
 
   expect(root.querySelector("li")).toBe(li); // the item's element was reused, not rebuilt
   expect(box().checked).toBe(false);

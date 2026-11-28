@@ -63,7 +63,7 @@ test("marker inserted mid-block: shape change ⇒ fallback ⇒ the block splits 
   expect(p.assembledBlocks().length).toBe(1);
 
   // Insert a marker in the middle of the text — a new block boundary.
-  d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 0), "paragraph")])));
+  d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   eq(p.project(d), project(d));
   expect(p.lastStructureDirty()).toBe(true); // shape (pieceKeys) changed → fallback
   expect(p.assembledBlocks().length).toBe(2);
@@ -104,7 +104,7 @@ test("leaf split (chunk-id set change): big insert splits a leaf ⇒ fallback re
   // Insert 200 chars — overflows the ~64-position leaf, forcing a store split. The
   // block sequence is unchanged (no new marker), so shape alone would NOT catch it;
   // the O(chunks) chunk-id set-diff routes it to the fallback.
-  d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 0), "y".repeat(200))])));
+  d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 61), "y".repeat(200))])));
   eq(p.project(d), project(d));
   expect(p.lastStructureDirty()).toBe(true); // chunk-set change → fallback
   expect(p.assembledBlocks().length).toBe(1);

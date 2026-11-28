@@ -86,7 +86,7 @@ test("block-relative decoration probes only decorated inline content after an un
   p.project(d, decos);
   expect(p.decorationInlineVisits()).toBe(5);
 
-  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 236, 0, [text(pid("a", 0), "X")])));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 236, 0, [text(pid("a", 400), "X")])));
   p.project(d, decos);
   expect(p.decorationInlineVisits()).toBe(5);
 });
@@ -97,7 +97,7 @@ test("parity: still deep-equals after an incremental edit (project → tx → re
   const decos: Decoration[] = [{ from: 2, to: 4, className: "kw" }];
   expect(JSON.stringify(p.project(d, decos))).toBe(JSON.stringify(project(d, decos)));
   // insert "XY" inside block B's "world" (offset 8) — shifts B, leaves A + its deco untouched
-  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 8, 0, [text(pid("a", 0), "XY")])));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 8, 0, [text(pid("a", 16), "XY")])));
   expect(JSON.stringify(p.project(d, decos))).toBe(JSON.stringify(project(d, decos)));
   // now change the decoration itself and re-project the (already incrementally-advanced) projector
   const decos2: Decoration[] = [{ from: 1, to: 6, className: "hl kw" }];
@@ -113,7 +113,7 @@ test("parity: multi-chunk sumTree doc + decorations across chunk seams", () => {
   let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   const decos: Decoration[] = [{ from: 5, to: 210, className: "kw" }]; // crosses the block/chunk seam
   expect(JSON.stringify(p.project(d, decos))).toBe(JSON.stringify(project(d, decos)));
-  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 501), "ZZZ")], undefined, undefined, pid("a", 900))));
   expect(JSON.stringify(p.project(d, decos))).toBe(JSON.stringify(project(d, decos)));
 });
 
@@ -179,7 +179,7 @@ test("no-deco: a text edit still recomputes O(dirty) blocks, sibling block refer
   p.project(d);
   const aBefore = p.assembledBlocks()[0]; // block A's AssembledBlock
   // edit deep inside block B's text (offset 250) — must not touch block A's chunks
-  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 501), "ZZZ")], undefined, undefined, pid("a", 900))));
   p.project(d);
   expect(p.assembledBlocks()[0]).toBe(aBefore); // block A reference-stable (reference-skip intact)
   expect(p.blockRecomputes()).toBeLessThanOrEqual(1); // only block B re-assembled
@@ -222,7 +222,7 @@ test("text edit in block B does not drop block A's decoration — single chunk (
   const t1 = p.project(d, decos);
   expect(classesIn(rootBlocks(t1)[0]!)).toContain("kw");
   // edit block B's "world" (offset 8) — leaves block A + its offsets untouched
-  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 8, 0, [text(pid("a", 0), "X")])));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 8, 0, [text(pid("a", 16), "X")])));
   const t2 = p.project(d, decos);
   expect(classesIn(rootBlocks(t2)[0]!)).toContain("kw"); // A's decoration survived
   // full parity after the edit — byte-JSON here because this doc's marks are all
@@ -244,7 +244,7 @@ test("text edit in block B ⇒ decorated block A stays REFERENCE-STABLE across c
   const decos: Decoration[] = [{ from: 5, to: 10, className: "kw" }]; // covers block A only
   const t1 = p.project(d, decos);
   expect(classesIn(rootBlocks(t1)[0]!)).toContain("kw");
-  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 501), "ZZZ")], undefined, undefined, pid("a", 900))));
   const t2 = p.project(d, decos);
   expect(t2.children[0]).toBe(t1.children[0]); // decorated block A reference-stable
   expect(classesIn(rootBlocks(t2)[0]!)).toContain("kw"); // decoration survived the edit elsewhere

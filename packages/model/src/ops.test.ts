@@ -90,7 +90,7 @@ test("path-scoped op keeps the OUTER store version monotonic (no reset to 0)", (
   const v0 = [...advanced.store.chunks()][0]!.version;
   expect(v0).toBeGreaterThan(0);
   const path: Path = [{ islandId: pid("a", 1), slotId: "body" }];
-  const op = { ...spliceAt(inner, 1, 0, [text(pid("c", 0), "Q")]), path };
+  const op = { ...spliceAt(inner, 1, 0, [text(pid("c", 3), "Q")]), path };
   const after = applyOp(advanced, op);
   const v1 = [...after.store.chunks()][0]!.version;
   expect(v1).toBeGreaterThan(v0); // currently resets to 0 -> FAIL

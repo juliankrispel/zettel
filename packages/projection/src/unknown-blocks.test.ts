@@ -115,8 +115,8 @@ test("one projector, across edits: the leading block keeps the schema's text blo
   };
   const p = projector(prose);
   const steps: Doc[] = [d0];
-  steps.push(apply(steps[0]!, tx(meta, spliceAt(steps[0]!, 2, 0, [text(pid("e", 0), "!")])))); // type in the leading block
-  steps.push(apply(steps[1]!, tx(meta, spliceAt(steps[1]!, 0, 5, undefined, undefined, undefined, pid("e", 1))))); // empty it
+  steps.push(apply(steps[0]!, tx(meta, spliceAt(steps[0]!, 2, 0, [text(pid("e", 301), "!")])))); // type in the leading block
+  steps.push(apply(steps[1]!, tx(meta, spliceAt(steps[1]!, 0, 5, undefined, undefined, undefined, pid("e", 302))))); // empty it
   for (const [i, d] of steps.entries()) {
     const warm = p.project(d);
     expect(JSON.stringify(warm), `step ${i}`).toBe(JSON.stringify(project(d, undefined, { schema: prose })));

@@ -59,7 +59,7 @@ describe("txn-loop chooses the clock", () => {
     // high-water mark only because the loop's document lineage is memoized from construction.
     const loop = createTxnLoop(seed(), { peer: "user" });
     const seen = listen(loop);
-    const peer = tx({ origin: "peer", peer: "peer", clock: 10 }, spliceAt(loop.getDoc(), 1, 0, [text(pid("peer", 0), "P")]));
+    const peer = tx({ origin: "peer", peer: "peer", clock: 10 }, spliceAt(loop.getDoc(), 1, 0, [text(pid("peer", 12), "P")]));
     loop.applyExternal(peer, {});
     loop.commit(insertBang(loop, 1), "edit");
     loop.drainCommits();

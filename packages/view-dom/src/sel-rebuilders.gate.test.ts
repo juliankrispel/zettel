@@ -189,7 +189,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // selection's own endpoints -- a materially more complex fixture for the same fix shape.
     drive: (h) => {
       const d = h.getDoc();
-      h.dispatch(spliceAt(d, 8, 0, [text(pid("ins", 0), "X")]), { select: { lo: 2, hi: 6, backward: true } });
+      h.dispatch(spliceAt(d, 8, 0, [text(pid("ins", 10), "X")]), { select: { lo: 2, hi: 6, backward: true } });
     },
   },
   {

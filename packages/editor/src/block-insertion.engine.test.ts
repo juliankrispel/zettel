@@ -51,7 +51,7 @@ test("details inserts in place of an empty block that was deleted and undone thr
   const site = insertionSiteAt(editor.doc, at(3));
   expect(site?.kinds).toContain("details");
   if (site === null) throw new Error("no site");
-  const built = blockInsertionOps(editor.doc, createAllocator("b", 1), "details", site, highClock(editor.doc) + 1);
+  const built = blockInsertionOps(editor.doc, createAllocator("b", 1000), "details", site, highClock(editor.doc) + 1);
   expect(built).not.toBeNull();
   editor.dispatchRoot(built!.ops);
   expect(isDeleted(editor.doc, H)).toBe(true);

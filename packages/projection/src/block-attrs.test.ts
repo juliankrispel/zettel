@@ -195,7 +195,7 @@ test("lang written on a code block's marker stays on that marker", () => {
   const base = doc(marker(C, "code"), text(pid("c", 1), "x"));
   const d = setAttr(base, C, "lang", "ts");
   const firstTextOffset = 1;
-  const after = applyOp(d, spliceAt(d, firstTextOffset, 0, [text(pid("typed", 0), "Y")]));
+  const after = applyOp(d, spliceAt(d, firstTextOffset, 0, [text(pid("typed", 2), "Y")]));
   expect(findBlock(project(after), C).attrs).toEqual({ lang: "ts" });
   expect(attributesAt(after, firstTextOffset)["lang"]).toBeUndefined();
 });

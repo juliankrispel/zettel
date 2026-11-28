@@ -33,7 +33,7 @@ test("hard-shape: insert-causing-split genuinely forces a split (deterministic n
   const oneFullLeaf = [text(pid("base", 0), "x".repeat(64))]; // exactly LEAF_TARGET, one leaf, no slack anywhere
   let d = makeDoc(oneFullLeaf, sumTree);
   expect(chunkLiveBounds(d.store).length).toBe(1);
-  d = applyOp(d, spliceAt(d, 10, 0, [text(pid("ins", 0), "X".repeat(100))]));
+  d = applyOp(d, spliceAt(d, 10, 0, [text(pid("ins", 64), "X".repeat(100))]));
   expect(chunkLiveBounds(d.store).length).toBeGreaterThan(1); // genuinely split
 });
 
