@@ -54,10 +54,15 @@ The probe's model facet: `applyChange` is a last-writer-wins register on `flag`/
 
 - [ ] **Step 1:** Write `probe-island.ts` and export it from `index.ts`; add `registerProbeIsland()` to `registerBuiltinIslandsForTest`. Leave the comment exports in place for now.
 - [ ] **Step 2:** In each consumer replace `commentThreadIsland` → `probeIsland`, `setResolved` → `setFlag`, `registerCommentIsland` → `registerProbeIsland`, `CommentProps` → `ProbeProps`, `"comment-thread"` → `PROBE_TYPE`, props `resolved`/`resolvedBy` → `flag`/`flagBy`, malformed props `{ proposal: {} }` → `{ ranges: {} }`, and proposal `removes`/`inserts` ranges → `ranges`. In `arbitraries.ts` and `clock-reachability.test.ts` rename the `resolved` write kind and final to `flag`. Fix test titles and comments that say "comment" or "thread".
-- [ ] **Step 3:** In `allocator-props-ids.test.ts` the test that calls `getIslandModel("comment-thread")!.idsInProps!` and expects a throw now calls the probe's and still expects a throw.
-- [ ] **Step 4: Prove the two throwing-facet tests red.** Temporarily make the probe's `idsInProps` return `[]` for malformed props. Expected: the "facet really does throw" test in `allocator-props-ids.test.ts` fails. Restore. Then, separately, temporarily make `propsIds` in `model/src/high-clock.ts` call the registered facet's `idsInProps` instead of scanning; expected: "a seed holding an island with malformed props does not make createTxnLoop throw" fails. Restore. Report both red outputs. If the second mutation cannot be made in under ten lines, say so and report what you tried.
+- [ ] **Step 3:** `allocator-props-ids.test.ts`, row by row:
+  - the test that calls `getIslandModel("comment-thread")!.idsInProps!` and expects a throw calls the probe's and still expects a throw;
+  - `resolvedByU40` builds `{ flag: true, flagBy: pid("u", 40) }`; the two case names say "probe" instead of "comment";
+  - the "proposal range" describe builds `{ ranges: [{ id: pid("u", 5), length: 4 }] }` and is retitled "an id range's last counter is never re-minted";
+  - in "dominates every built-in idsInProps" the `thread` fixture becomes `probeIsland(pid("c", 1), doc(), { flag: true, flagBy: pid("a", 3), ranges: [{ id: pid("f", 10), length: 3 }, { id: pid("g", 30), length: 7 }] })`;
+  - in "dominates every built-in idsInChange" the three `comment-thread` rows become one row, `[PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }]`. This removes two tests.
+- [ ] **Step 4: Prove the throwing-facet tests red.** Temporarily make the probe's `idsInProps` return `[]` for malformed props. Expected: the "facet really does throw" test in `allocator-props-ids.test.ts` fails. Restore. Then, separately, temporarily make `propsIds` in `model/src/high-clock.ts` call the registered facet's `idsInProps` instead of scanning. Expected to fail: in `allocator-props-ids.test.ts`, "createTxnLoop on a base holding the malformed thread does not throw" and "loop.applyExternal of a transaction inserting it does not throw and leaves the loop consistent"; in `high-clock-registry.test.ts`, "a seed holding an island with malformed props does not make createTxnLoop throw". Restore. Report the red output for each. If the second mutation cannot be made in under ten lines, or any of the three stays green under it, stop and report: that test has lost its subject.
 - [ ] **Step 5:** Confirm by search that no file outside `packages/island-comment` and `packages/test-islands/src/index.ts` contains `commentThreadIsland`, `setResolved(`, `registerCommentIsland` or `CommentProps`.
-- [ ] **Step 6:** Typecheck and suite. Expected totals: 258 files, 1962 passed, 6 skipped (nothing added or removed). Commit: `test: second island type for core tests is a test-only probe`.
+- [ ] **Step 6:** Typecheck and suite. Expected totals: 258 files, 1960 passed, 6 skipped (the two change rows merged in Step 3, nothing else). Commit: `test: second island type for core tests is a test-only probe`.
 
 ### Task 2: Delete the package
 
@@ -70,7 +75,7 @@ The probe's model facet: `applyChange` is a last-writer-wins register on `flag`/
 - [ ] **Step 3:** Remove the import, the `registerCommentIsland()` call, the comment re-export line and the header comment's mentions from `test-islands/src/index.ts`. Remove the two `package.json` entries, the root `tsconfig.json` reference and the two lockfile blocks by hand. The lockfile is edited by hand because `pnpm` must not run; say so in the report.
 - [ ] **Step 4:** Fix the library comments that name the comment island as if it existed: `editor-core/src/txn-loop.ts`, `editor/src/editor.ts`, `projection/src/projector.ts`, `model/src/skip.ts`, `fuzz/src/op-corpus.ts`, `model/src/island-registry.ts`. Reword or delete; change no code.
 - [ ] **Step 5:** Search for `island-comment` across `packages/`, `scripts/` and the root config files, excluding `node_modules` and `dist`. Expected: zero hits.
-- [ ] **Step 6:** Typecheck and suite. Expected: 254 files; passed count down by exactly the number from Step 1. Commit: `Remove @zettel/island-comment`.
+- [ ] **Step 6:** Typecheck and suite. Expected: 254 files; passed count down by exactly the number from Step 1. Thirty test files call `registerBuiltinIslandsForTest` and so had `"comment-thread"` registered until now; if one of them fails, it depended on that registration, and the fix is to use `PROBE_TYPE`, reported by name. Commit: `Remove @zettel/island-comment`.
 
 ### Task 3: Remove undo's re-mint arm and island retirement
 
@@ -94,14 +99,15 @@ The probe's model facet: `applyChange` is a last-writer-wins register on `flag`/
 
 **Files:**
 - Modify: `packages/model/src/ops.ts` (the `IslandFile` interface, the `Op` union, the apply arm), `transaction.ts` (the arm left in Task 3), `high-clock.ts` (`insertedHigh` arm), `scoped-reading.ts` (`touchedReadingScopes` arm), `reading-index.ts` (early return in `applyOne`), `mark-invert.ts` (skip in `diffMarks`), `skip.ts` (`"island-file-duplicate"`), `packages/editor-core/src/txn-loop.ts` (`idsInOp` arm and the guard after it), `packages/projection/src/repairs.ts` (`prefixPath`), `packages/view-dom/src/mount.ts` (host binding pass-through), `packages/fuzz/src/delivery-order.ts` (guard), `packages/projection/src/repairs.test.ts` (two narrowing guards), `packages/model/src/high-clock.test.ts` (the filed-island case), `packages/editor-core/src/txn-loop.seed.test.ts` (the "an unplaced island" row)
-- Delete: `packages/model/src/island-file.test.ts`, `packages/editor-core/src/txn-loop-unplaced.test.ts`
-- Rename and rewrite: `packages/fuzz/src/regressions/002-unplaced-rebase-convergence.test.ts` → `002-mark-splice-convergence.test.ts`
+- Delete: `packages/model/src/island-file.test.ts`
+- Rename and rewrite: `packages/fuzz/src/regressions/002-unplaced-rebase-convergence.test.ts` → `002-mark-splice-convergence.test.ts`; `packages/editor-core/src/txn-loop-unplaced.test.ts` → `txn-loop.observe-slot-ids.test.ts`
 
 - [ ] **Step 1:** Remove `IslandFile` from the `Op` union and delete the interface. Let the typecheck list every site that named `"island-file"`; fix each by deleting the arm or guard. The doc still has `unplaced` after this task: `applyOpUncached` keeps carrying `doc.unplaced` forward, and its two "fold back into unplaced" branches stay until Task 5.
 - [ ] **Step 2:** Rewrite regression 002 as a mark and a concurrent splice: transaction A holds only the `test-anchor` mark; keep transaction B, the two-order `serialize` equality and the `{ from: 5, to: 10 }` assertions; drop the island and the two `unplaced.size` assertions. Title: `regression 002: a mark and a concurrent splice converge`.
-- [ ] **Step 3:** Delete the two test files. Trim the listed tests.
-- [ ] **Step 4:** Search `packages/` for `island-file` and `IslandFile`. Expected: zero hits.
-- [ ] **Step 5:** Typecheck and suite. Expected: 251 files; passed down by `island-file.test.ts` (3), `txn-loop-unplaced.test.ts` (2), and each trimmed case, named in the report. Commit: `Remove the island-file operation`.
+- [ ] **Step 3:** Rewrite `txn-loop-unplaced.test.ts` under its new name. Its first test guards something that stays: the ids inside an arriving island's slots are observed, so this peer's next id lands above them. No other test pins that for an island that arrives by splice. Keep the island (id `peer@2`, body slot holding `peer@5`), deliver it with `spliceAt(base, positionCount(base), 0, [isl])` into a one-paragraph base instead of `island-file`, and keep the gate `loop.alloc.alloc(1)[0]!.counter > 5`. Prove it red once: temporarily stop `idsInRun` in `txn-loop.ts` from walking slots, see the test fail, restore, report the output. Delete the file's second test.
+- [ ] **Step 4:** Delete `island-file.test.ts`. Trim the listed tests.
+- [ ] **Step 5:** Search `packages/` for `island-file` and `IslandFile`. Expected: zero hits.
+- [ ] **Step 6:** Typecheck and suite. Expected: 252 files; passed down by `island-file.test.ts` (3), the second test of the old `txn-loop-unplaced.test.ts` (1), and each trimmed case, named in the report. Commit: `Remove the island-file operation`.
 
 ### Task 5: Remove `Doc.unplaced`, format version 2 and `IslandHit.placement`
 
@@ -119,7 +125,7 @@ The probe's model facet: `applyChange` is a last-writer-wins register on `flag`/
 - [ ] **Step 5:** Remove `unplaced: new Map()` (and the three `unplaced: x.unplaced` carries in fuzz tests) from every literal, one Edit per site, working through inventory section 8 file by file.
 - [ ] **Step 6: Completion check.** Search `packages/` and `scripts/` (no `dist`, no `node_modules`, no `*.bundle.js`) for `unplaced` and for `placement`. Expected: zero hits for `unplaced`; `placement` hits only where the word means something else, each listed in the report.
 - [ ] **Step 7:** Run `serialize.test.ts`. Expected: pass, including Step 1's two tests and the moved byte-identity test.
-- [ ] **Step 8:** Typecheck and suite. Expected: 249 files, 0 failed; the report derives the passed count from the named tests deleted and added. Commit: `Remove Doc.unplaced, format version 2 and IslandHit.placement`.
+- [ ] **Step 8:** Typecheck and suite. Expected: 250 files, 0 failed; the report derives the passed count from the named tests deleted and added. Commit: `Remove Doc.unplaced, format version 2 and IslandHit.placement`.
 
 ---
 
