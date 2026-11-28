@@ -117,11 +117,28 @@ An earlier draft had two more refusals. Both are dropped:
 
 ### What catches a badly seeded id
 
+Nothing does, and the rule for hosts is: **take inserted ids from the loop's allocator.**
+`createTxnLoop` observes its starting doc and every transaction it applies, so ids from
+`loop.alloc` outrank everything the loop has seen.
+
 A peer whose ids do not outrank what it has seen gets its own insert moved away from its
-anchor. The only place that can be detected in full is that peer's own commit: the
-effective anchor differs from the one it asked for. Whether `commit` throws there, reports,
-or stays silent is decided after the plan's first task has measured how often it happens
-in the existing suite. The lean is to throw, because silent misplacement is the anti-goal.
+anchor. An earlier draft leaned towards throwing when a local commit's insert is moved.
+That is dropped, because a correct host can be moved too: it takes an id from the
+allocator, a concurrent insert at the same anchor arrives with an id that ties or outranks
+it, and then it commits. Its insert lands after the peer's, which is the right order, and
+`apply` cannot tell that from a badly seeded id. `txn-loop.commit-refusal.test.ts` pins
+this case.
+
+What a local commit does catch is a transaction `apply` refuses or trims: ids that do not
+ascend, an anchor not in the doc, delete or revive targets not in the doc. The author has
+the whole doc in hand, so each of these is a bug in the caller. `commit` throws before the
+doc, the history or the allocator change. Undo and redo do not go through `commit` and are
+not covered.
+
+Measured in the suite before this was decided, by making every moved insert throw: 150
+tests were classified. 59 had ids written by hand in tests or test helpers and were
+corrected, 50 are about concurrent inserts, and 41 belong to code this work deletes. None
+came from library code.
 
 ### The counter ceiling: an accepted limit
 
