@@ -33,13 +33,16 @@ const arbStep: fc.Arbitrary<{ who: number; step: Step }> = fc.record({
 
 interface Peer { readonly loop: TxnLoop; readonly known: Transaction[] }
 
+// What each transaction's author had integrated when it was made (for the non-vacuity count).
+const seenBy = new WeakMap<Transaction, ReadonlySet<Transaction>>();
+
 // Runs the steps and returns every transaction any peer produced, in production order.
 const runHistory = (steps: readonly { who: number; step: Step }[]): Transaction[] => {
   const all: Transaction[] = [];
   const peers: Peer[] = PEERS.map((peer) => {
     const loop = createTxnLoop(base, { peer });
     const known: Transaction[] = [];
-    loop.onCommit((t) => { known.push(t); all.push(t); });
+    loop.onCommit((t) => { seenBy.set(t, new Set(known)); known.push(t); all.push(t); });
     return { loop, known };
   });
   for (const { who, step } of steps) {
@@ -90,17 +93,18 @@ const arbSubset: fc.Arbitrary<Transaction[]> = fc.array(arbStep, { minLength: 4,
   .chain((all) => fc.subarray(all, { minLength: Math.floor(all.length / 2) }).map((picked) => closeUnderNames(all, picked)));
 
 // Non-vacuity, measured over a fixed-seed sample: subsets mix peers, carry undo's revives, and
-// put two peers' inserts at one anchor.
-test("the subset corpus mixes peers, revives and same-anchor inserts", () => {
+// hold two concurrent inserts (neither author had seen the other) at one anchor.
+test("the subset corpus mixes peers, revives and concurrent same-anchor inserts", () => {
   const sample = fc.sample(arbSubset, { numRuns: 500, seed: 1 });
   const share = (p: (s: Transaction[]) => boolean): number => sample.filter(p).length / sample.length;
-  const splices = (s: Transaction[]) => s.flatMap((t) => t.ops.flatMap((o) => (o.op === "splice" ? [{ peer: t.meta.peer, o }] : [])));
+  const splices = (s: Transaction[]) => s.flatMap((t) => t.ops.flatMap((o) => (o.op === "splice" ? [{ t, o }] : [])));
   const anchor = (o: Splice): string => JSON.stringify(o.insert?.after);
+  const concurrent = (x: Transaction, y: Transaction): boolean => !seenBy.get(x)!.has(y) && !seenBy.get(y)!.has(x);
   expect(share((s) => new Set(s.map((t) => t.meta.peer)).size > 1)).toBeGreaterThan(0.5);
   expect(share((s) => splices(s).some(({ o }) => (o.reviveIds?.length ?? 0) > 0))).toBeGreaterThan(0.05);
   expect(share((s) => {
     const ins = splices(s).filter(({ o }) => o.insert);
-    return ins.some((x) => ins.some((y) => x.peer !== y.peer && anchor(x.o) === anchor(y.o)));
+    return ins.some((x) => ins.some((y) => x.t !== y.t && anchor(x.o) === anchor(y.o) && concurrent(x.t, y.t)));
   })).toBeGreaterThan(0.1);
 });
 

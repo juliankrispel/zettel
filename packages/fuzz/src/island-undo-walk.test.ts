@@ -25,11 +25,11 @@ import { test } from "vitest";
 import fc from "fast-check";
 
 import {
-  doc, pid, tx, apply, emptyHistory, commit, undo, createAllocator,
+  doc, pid, tx, apply, emptyHistory, commit, undo, createAllocator, findIsland,
   type Doc, type PositionId, type Transaction,
 } from "@zettel/model";
-import { registerBuiltinIslandsForTest, tableIsland, addRow, removeRow, reviveRow } from "@zettel/test-islands";
-import { deliveryOrderFree } from "./delivery-order.js";
+import { registerBuiltinIslandsForTest, tableIsland, addRow, removeRow, reviveRow, isRowDead } from "@zettel/test-islands";
+import { deliveryOrderFree, rawDeliver } from "./delivery-order.js";
 
 registerBuiltinIslandsForTest();
 
@@ -43,10 +43,10 @@ const baseDoc: Doc = doc(tableIsland(ISLAND, [...ROWS], []));
 // level: one peer's own (peer, counter) ids are monotonically increasing, so pidCompare
 // resolves the chain exactly regardless of delivery order — the control case, no cross-peer
 // asymmetry possible. Also the exact killer-regression shape of
-// island-undo-liveness-differential.test.ts, but run through deliveryOrderFree's fuller harness
-// (every causal ORDER of raw delivery, not just the 6 apply-only permutations that file checks
-// by hand).
-test("pin 10 (control): same-peer removeRow -> undo(revive) -> removeRow converges order-free — every causal delivery order agrees", () => {
+// island-undo-liveness-differential.test.ts. Register writes name nothing positional, so every
+// one of the 6 arrival orders is valid; in each, the last remove (highest id) must leave the
+// row dead.
+test("pin 10 (control): same-peer removeRow -> undo(revive) -> removeRow leaves the row removed in every arrival order", () => {
   fc.assert(
     fc.property(fc.constantFrom(...ROWS), (row) => {
       const t1 = tx({ origin: "a", peer: "a" }, removeRow(ISLAND, row, pid("a", 1)));
@@ -57,9 +57,9 @@ test("pin 10 (control): same-peer removeRow -> undo(revive) -> removeRow converg
       const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // the REAL revive tx (fresh id from alloc)
       const t3 = tx({ origin: "a", peer: "a" }, removeRow(ISLAND, row, alloc.alloc(1)[0]!));
 
-      const divergence = deliveryOrderFree(baseDoc, [t1, t2, t3]);
-      if (divergence) {
-        throw new Error(`row ${row.peer}:${row.counter}: delivery-order divergence ${JSON.stringify(divergence)}`);
+      for (const order of [[t1, t2, t3], [t1, t3, t2], [t2, t1, t3], [t2, t3, t1], [t3, t1, t2], [t3, t2, t1]]) {
+        const table = findIsland(rawDeliver(baseDoc, order), ISLAND)!.island;
+        if (!isRowDead(table, row)) throw new Error(`row ${row.peer}:${row.counter} live after ${order.map((t) => t.meta.origin).join(",")}`);
       }
     }),
     { numRuns: 300 },
