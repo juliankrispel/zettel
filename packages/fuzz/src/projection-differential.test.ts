@@ -270,7 +270,7 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
   expect(chunkBounds(d).length).toBeGreaterThan(10);
 
   p.project(d);
-  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")]));
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 1_000_000), "X")]));
   p.project(d);
   expect(p.recomputes()).toBeLessThanOrEqual(3);
 });
@@ -376,13 +376,13 @@ test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <
         let d: Doc = makeDoc(base, sumTree);
         p.project(d);
         const clampedDel = Math.min(del, n - at);
-        const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
+        const content = insLen > 0 ? [text(pid("ins", 1_000_000), "Y".repeat(insLen))] : undefined;
         d = applyOp(d, spliceAt(d, at, clampedDel, content, undefined, undefined, pid("del", 0)));
         p.project(d);
         expect(p.recomputes()).toBeLessThanOrEqual(8);
       },
     ),
-    { numRuns: 300 },
+    { numRuns: 300, examples: [[2874, 199, 129]] },
   );
 });
 
@@ -401,7 +401,7 @@ test("bounded-dirty: front-edit (at=0) and end-edit (at=doc end) stay <= 8 chunk
       p.project(d);
       const n = positionCount(d);
       const at = edge === "front" ? 0 : Math.max(0, n - del);
-      const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
+      const content = insLen > 0 ? [text(pid("ins", 1_000_000), "Y".repeat(insLen))] : undefined;
       d = applyOp(d, spliceAt(d, at, del, content, undefined, undefined, pid("del", 0)));
       p.project(d);
       expect(p.recomputes()).toBeLessThanOrEqual(8);
@@ -436,7 +436,7 @@ test("single splice re-assembles <= 6 blocks, not the whole document (block-incr
   expect(chunkBounds(d).length).toBeGreaterThan(10);
 
   p.project(d);
-  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")]));
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 1_000_000), "X")]));
   p.project(d);
   // Chunk-id stability bounds this edit to <=3 dirty chunks, and SumTree's
   // LEAF_TARGET=64 packs ~2 of these 31-position blocks per chunk — so <=3 dirty
@@ -673,7 +673,7 @@ test("identity: a plain text edit (no indent/turnInto) recomputes 0 forest entri
   const p = projector();
   let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // 65 blocks, many chunks
   p.project(d);
-  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")])); // pure text insert
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 1_000_000), "X")])); // pure text insert
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // still correct...
   expect(p.forestRecomputes()).toBe(0); // ...and the forest layer did ZERO resolveParent work
 });
