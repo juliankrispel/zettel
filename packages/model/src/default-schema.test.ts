@@ -9,7 +9,7 @@ const previousRules: Record<string, typeof FIXED | typeof EXPANDING> = {
   link: FIXED, code: FIXED, blockType: FIXED, parent: FIXED, checked: FIXED, start: FIXED,
   "in-reply-to": FIXED, "suggest-insert": FIXED, "suggest-delete": FIXED,
   bold: EXPANDING, italic: EXPANDING, underline: EXPANDING, strikethrough: EXPANDING,
-  "island-retire": EXPANDING, class: EXPANDING, "never-declared": EXPANDING,
+  class: EXPANDING, "never-declared": EXPANDING,
 };
 
 test("mark edge rules match the previous fixed table, except lang", () => {

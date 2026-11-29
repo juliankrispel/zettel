@@ -129,7 +129,7 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
 });
 
 // FLIPPED (island-op-undo-barrier): a MIXED transaction is a whole-txn barrier only
-// if SOME op in it can't be inverted (per-op `opInvertible`/facet check) — a splice and an
+// if SOME op in it can't be inverted (per-op facet check) — a splice and an
 // invertible island (table) op together both succeed, so the whole transaction inverts.
 test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {
   const d = doc(text(pid("base", 0), "ab"), tableIsland(pid("i", 0), [], []));

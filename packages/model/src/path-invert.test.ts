@@ -4,7 +4,7 @@ import { text, doc } from "./fixtures.js";
 import { docAtPath } from "./islands.js";
 import { tableIsland, cellKey, cellAt } from "@zettel/test-islands";
 import { spliceAt } from "./ops.js";
-import { tx, apply, invert, opInvertible } from "./transaction.js";
+import { tx, apply, invert } from "./transaction.js";
 import { addMark, attributesAt } from "./marks.js";
 import type { Path } from "./islands.js";
 
@@ -20,11 +20,6 @@ test("docAtPath resolves the slot doc reached by the path; empty path is the doc
   expect(docAtPath(d, [])).toBe(d);
   const slot = docAtPath(d, cellPath);
   expect([...slot.store.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
-});
-
-test("a path-scoped splice op is now invertible", () => {
-  const insert = { ...spliceAt(docAtPath(tableDoc(), cellPath), 2, 0, [text(pid("me", 0), "X")]), path: cellPath };
-  expect(opInvertible(insert)).toBe(true);
 });
 
 test("apply(invert(cell insert)) returns the doc to its exact prior state", () => {

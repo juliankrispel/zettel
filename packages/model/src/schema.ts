@@ -55,7 +55,7 @@ export const defineInlineObject = (name: string, spec: { props?: InlineObjectDef
 });
 
 // Names the model itself writes; a host vocabulary may not reuse them.
-export const RESERVED_MARKS: ReadonlySet<string> = new Set(["blockType", "parent", "island-retire", "class"]);
+export const RESERVED_MARKS: ReadonlySet<string> = new Set(["blockType", "parent", "class"]);
 export const ROOT = "root";
 
 type BlockSpec = Omit<BlockDef, "kind" | "name">;

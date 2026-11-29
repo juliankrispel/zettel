@@ -145,7 +145,7 @@ test("the schema, its blocks and its marks are deeply frozen", () => {
 });
 
 test("RESERVED_MARKS lists the structural names", () => {
-  expect([...RESERVED_MARKS].sort()).toEqual(["blockType", "class", "island-retire", "parent"]);
+  expect([...RESERVED_MARKS].sort()).toEqual(["blockType", "class", "parent"]);
 });
 
 test("throws on two different definitions with one name", () => {
