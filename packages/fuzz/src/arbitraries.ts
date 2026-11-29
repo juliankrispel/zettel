@@ -7,8 +7,8 @@ import {
 } from "@zettel/model";
 import {
   tableIsland, addRow, addColumn, removeRow, removeColumn, mergeCells, unmergeCells, cellKey,
-  reviveRow, reviveColumn, isRowDead, isColDead, pidKey, commentThreadIsland, setResolved,
-  type TableProps, type CommentProps,
+  reviveRow, reviveColumn, isRowDead, isColDead, pidKey, probeIsland, setFlag,
+  type TableProps, type ProbeProps,
 } from "@zettel/test-islands";
 import type { RegisterProbe } from "./properties.js";
 
@@ -445,23 +445,23 @@ export const arbClockedPair = (pair: fc.Arbitrary<[Transaction, Transaction]>): 
 //   offsets 0..3  "mmmm"  mark targets (never deleted, so their live offsets never move)
 //   offset  4     "|"     separator, never written
 //   offsets 5..8  "llll"  text-liveness targets (delete / revive)
-//   then a 2x2 table island (row/column liveness) and a comment-thread island (resolved).
+//   then a 2x2 table island (row/column liveness) and a probe island (flag).
 // Islands sit last so they never shift a text offset.
 const CR_MARKS = [0, 1, 2, 3] as const;
 const CR_LIVE = [5, 6, 7, 8] as const;
 const CR_TABLE: PositionId = pid("base", 9);
-const CR_COMMENT: PositionId = pid("base", 10);
+const CR_PROBE: PositionId = pid("base", 10);
 const CR_ROWS = [pid("row", 0), pid("row", 1)] as const;
 const CR_COLS = [pid("col", 0), pid("col", 1)] as const;
 const CR_MARK_TYPES = ["link", "bold"] as const;
 type CrMarkType = (typeof CR_MARK_TYPES)[number];
 // Peers the base's own ids are filed under — a writer may not share a name with them.
-const CR_RESERVED = new Set(["base", "row", "col", "cbody"]);
+const CR_RESERVED = new Set(["base", "row", "col", "pbody"]);
 
 export const clockReachabilityBase: Doc = doc(
   text(pid("base", 0), "mmmm|llll"),
   tableIsland(CR_TABLE, [...CR_ROWS], [...CR_COLS]),
-  commentThreadIsland(CR_COMMENT, doc(text(pid("cbody", 0), "c"))),
+  probeIsland(CR_PROBE, doc(text(pid("pbody", 0), "c"))),
 );
 
 // Peer names are arbitrary non-empty, well-formed strings. A tiny alphabet makes prefixes
@@ -477,7 +477,7 @@ type CrWrite =
   | { readonly kind: "mark"; readonly type: CrMarkType; readonly lo: number; readonly len: number; readonly remove: boolean }
   | { readonly kind: "row"; readonly i: number; readonly dead: boolean }
   | { readonly kind: "col"; readonly i: number; readonly dead: boolean }
-  | { readonly kind: "resolved"; readonly value: boolean };
+  | { readonly kind: "flag"; readonly value: boolean };
 
 const arbCrWrite: fc.Arbitrary<CrWrite> = fc.oneof(
   fc.record({ kind: fc.constant("live" as const), i: fc.nat({ max: CR_LIVE.length - 1 }), dead: fc.boolean() }),
@@ -487,7 +487,7 @@ const arbCrWrite: fc.Arbitrary<CrWrite> = fc.oneof(
   }),
   fc.record({ kind: fc.constant("row" as const), i: fc.nat({ max: CR_ROWS.length - 1 }), dead: fc.boolean() }),
   fc.record({ kind: fc.constant("col" as const), i: fc.nat({ max: CR_COLS.length - 1 }), dead: fc.boolean() }),
-  fc.record({ kind: fc.constant("resolved" as const), value: fc.boolean() }),
+  fc.record({ kind: fc.constant("flag" as const), value: fc.boolean() }),
 );
 
 const linkValue = (peer: string, counter: number): string => `${peer}#${counter}`;
@@ -511,7 +511,7 @@ const buildCrWrite = (w: CrWrite, peer: string, counter: number, clock: number):
     }
     case "row": return tx(meta, w.dead ? removeRow(CR_TABLE, CR_ROWS[w.i]!, id) : reviveRow(CR_TABLE, CR_ROWS[w.i]!, id));
     case "col": return tx(meta, w.dead ? removeColumn(CR_TABLE, CR_COLS[w.i]!, id) : reviveColumn(CR_TABLE, CR_COLS[w.i]!, id));
-    case "resolved": return tx(meta, setResolved(CR_COMMENT, id, w.value));
+    case "flag": return tx(meta, setFlag(CR_PROBE, id, w.value));
   }
 };
 
@@ -544,7 +544,7 @@ const crFinalsArb = fc.record({
   marks: fc.array(fc.boolean(), { minLength: CR_MARK_TYPES.length, maxLength: CR_MARK_TYPES.length }), // true = remove
   rows: fc.array(fc.boolean(), { minLength: CR_ROWS.length, maxLength: CR_ROWS.length }),
   cols: fc.array(fc.boolean(), { minLength: CR_COLS.length, maxLength: CR_COLS.length }),
-  resolved: fc.boolean(),
+  flag: fc.boolean(),
 });
 
 // 2-4 peers, a causal sequence of clocked writes (strictly increasing clocks, gaps allowed),
@@ -608,11 +608,11 @@ export const arbClockReachability: fc.Arbitrary<ClockReachabilityScenario> = fc.
     });
   });
   {
-    const value = finals.resolved;
-    const id = final({ kind: "resolved", value });
-    const props = (d: Doc) => islandIn(d, CR_COMMENT).props as CommentProps;
-    probes.push({ name: "comment resolved", read: (d) => props(d).resolved ?? false, expected: value });
-    probes.push({ name: "comment resolvedBy", read: (d) => props(d).resolvedBy ?? null, expected: stamp(id) });
+    const value = finals.flag;
+    const id = final({ kind: "flag", value });
+    const props = (d: Doc) => islandIn(d, CR_PROBE).props as ProbeProps;
+    probes.push({ name: "probe flag", read: (d) => props(d).flag ?? false, expected: value });
+    probes.push({ name: "probe flagBy", read: (d) => props(d).flagBy ?? null, expected: stamp(id) });
   }
 
   return fc.shuffledSubarray(causal, { minLength: causal.length, maxLength: causal.length })

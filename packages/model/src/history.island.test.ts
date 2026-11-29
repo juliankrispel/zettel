@@ -1,16 +1,14 @@
-// Task 4 (island-op-undo-barrier): the CROSS-CUTTING group-undo gates over already-built
-// machinery (Task 2's general invertChange dispatch + barrier lift; Task 3's comment-thread
-// invertChange). These are characterization gates, not new behavior — pins 8 and 9 of
+// The CROSS-CUTTING group-undo gates over the general invertChange dispatch. These are
+// characterization gates, not new behavior — pins 8 and 9 of
 // docs/superpowers/specs/2026-07-24-island-op-undo-barrier-design.md.
 //
 // Pin 8 (composite group-undo) is the headline: table (a grow-only-set + LWW liveness
-// register family) and comment-thread (a plain LWW register family) are two INDEPENDENT
+// register family) and the test probe (a plain LWW register family) are two INDEPENDENT
 // register shapes. This file proves BOTH invert through the SAME `invert`/History engine in
-// ONE undo walk, in the SAME doc, in the SAME transaction — the sentence the branch's verdict
-// earns. `@zettel/test-islands` now registers all THREE built-in island types (table, figure,
-// comment-thread — see its `registerBuiltinIslandsForTest`), so this file can build a doc
-// mixing a table island and a comment-thread island without importing `@zettel/view-dom`
-// directly (that shielding is test-islands' whole reason to exist).
+// ONE undo walk, in the SAME doc, in the SAME transaction. `@zettel/test-islands` registers
+// the built-in island types and the probe (see its `registerBuiltinIslandsForTest`), so this
+// file can build a doc mixing a table island and a probe island without importing
+// `@zettel/view-dom` directly (that shielding is test-islands' whole reason to exist).
 import { test, expect } from "vitest";
 import { pid, createAllocator } from "./ids.js";
 import { doc, text } from "./fixtures.js";
@@ -21,7 +19,7 @@ import { addMark, attributesAt } from "./marks.js";
 import { emptyHistory, commit, undo, redo } from "./history.js";
 import {
   registerBuiltinIslandsForTest, tableIsland, removeRow, reviveRow, isRowDead,
-  commentThreadIsland, setResolved, type CommentProps,
+  probeIsland, setFlag, PROBE_TYPE, type ProbeProps,
 } from "@zettel/test-islands";
 import type { IslandRun } from "./runs.js";
 
@@ -32,33 +30,33 @@ const findTable = (d: Doc): IslandRun => {
   if (!isl) throw new Error("no table island found");
   return isl;
 };
-const findThread = (d: Doc): IslandRun => {
-  const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "comment-thread");
-  if (!isl) throw new Error("no comment-thread island found");
+const findProbe = (d: Doc): IslandRun => {
+  const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === PROBE_TYPE);
+  if (!isl) throw new Error("no probe island found");
   return isl;
 };
-const resolvedOf = (d: Doc): boolean | undefined => (findThread(d).props as CommentProps).resolved;
+const flagOf = (d: Doc): boolean | undefined => (findProbe(d).props as ProbeProps).flag;
 
-// ── Pin 8: composite group-undo — table remove + comment setResolved, ONE tx, ONE inverse ──
+// ── Pin 8: composite group-undo — table remove + probe setFlag, ONE tx, ONE inverse ──
 
 const TABLE = pid("t", 0);
 const ROW = pid("row", 0);
-const THREAD = pid("c", 0);
+const PROBE = pid("c", 0);
 
-test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a comment setResolved inverts to a SINGLE inverse tx restoring BOTH", () => {
-  const before: Doc = doc(tableIsland(TABLE, [ROW], []), commentThreadIsland(THREAD, doc()));
+test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a probe setFlag inverts to a SINGLE inverse tx restoring BOTH", () => {
+  const before: Doc = doc(tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
   expect(isRowDead(findTable(before), ROW)).toBe(false);
-  expect(resolvedOf(before)).toBeUndefined();
+  expect(flagOf(before)).toBeUndefined();
 
   // ONE transaction batch, both register families touched together.
   const t = tx(
     { origin: "test", peer: "a" },
     removeRow(TABLE, ROW, pid("a", 1)),
-    setResolved(THREAD, pid("a", 2), true),
+    setFlag(PROBE, pid("a", 2), true),
   );
   const after = apply(before, t);
   expect(isRowDead(findTable(after), ROW)).toBe(true);
-  expect(resolvedOf(after)).toBe(true);
+  expect(flagOf(after)).toBe(true);
 
   const inv = invert(t, before);
   expect(inv.barrier).toBe(false); // neither register family is a barrier any more
@@ -70,11 +68,11 @@ test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a co
 
   const restored = apply(after, inv.tx);
   expect(isRowDead(findTable(restored), ROW)).toBe(false); // table half restored
-  expect(resolvedOf(restored)).toBe(false); // comment half restored to before's effective (absent -> default false) verdict
+  expect(flagOf(restored)).toBe(false); // probe half restored to before's effective (absent -> default false) verdict
 });
 
 test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one walk step, redo reapplies BOTH", () => {
-  let d: Doc = doc(tableIsland(TABLE, [ROW], []), commentThreadIsland(THREAD, doc()));
+  let d: Doc = doc(tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
   const before = d;
@@ -82,31 +80,31 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
   const t = tx(
     { origin: "test", peer: "a" },
     removeRow(TABLE, ROW, pid("a", 1)),
-    setResolved(THREAD, pid("a", 2), true),
+    setFlag(PROBE, pid("a", 2), true),
   );
   d = apply(d, t);
   h = commit(h, t, before);
   expect(isRowDead(findTable(d), ROW)).toBe(true);
-  expect(resolvedOf(d)).toBe(true);
+  expect(flagOf(d)).toBe(true);
 
   // ONE undo call reverts BOTH register families at once — a single walk step, not two.
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(false);
-  expect(resolvedOf(d)).toBe(false);
+  expect(flagOf(d)).toBe(false);
 
   // ONE redo call reapplies BOTH.
   ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(true);
-  expect(resolvedOf(d)).toBe(true);
+  expect(flagOf(d)).toBe(true);
 });
 
 // A second composite scenario: the pre-op values are non-default (the row already dead from a
-// PRIOR transaction; the thread already resolved from a PRIOR transaction), so the composite
+// PRIOR transaction; the flag already set from a PRIOR transaction), so the composite
 // undo must restore each half to its OWN true prior value, not a naive "flip"/default — the
 // same base-diff discipline island-invert.test.ts and invert.test.ts each pin individually,
 // now exercised TOGETHER in one batch.
 test("composite group-undo (pin 8): each half restores to its OWN prior (non-default) value, not a naive flip", () => {
-  const seedBase: Doc = doc(tableIsland(TABLE, [ROW], []), commentThreadIsland(THREAD, doc()));
+  const seedBase: Doc = doc(tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
   // Seed peer "0" sorts BELOW "a" (pidCompare is peer-first), so every
   // subsequent "a"-authored register write below is GUARANTEED to dominate the seed's,
   // regardless of counter — this test is about base-diff restoring the correct PRIOR
@@ -114,48 +112,47 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   const seed = tx(
     { origin: "seed", peer: "0" },
     removeRow(TABLE, ROW, pid("0", 1)), // row starts dead
-    setResolved(THREAD, pid("0", 2), true), // thread starts resolved
+    setFlag(PROBE, pid("0", 2), true), // probe starts flagged
   );
   let d: Doc = apply(seedBase, seed);
   let h = commit(emptyHistory("a"), seed, seedBase);
   const alloc = createAllocator("a", 1_000_000);
   expect(isRowDead(findTable(d), ROW)).toBe(true);
-  expect(resolvedOf(d)).toBe(true);
+  expect(flagOf(d)).toBe(true);
 
-  // A composite batch that REVIVES the row and UNRESOLVES the thread — the opposite direction.
+  // A composite batch that REVIVES the row and CLEARS the flag — the opposite direction.
   const before = d;
   const t = tx(
     { origin: "test", peer: "a" },
     reviveRow(TABLE, ROW, pid("a", 10)),
-    setResolved(THREAD, pid("a", 11), false),
+    setFlag(PROBE, pid("a", 11), false),
   );
   d = apply(d, t);
   h = commit(h, t, before);
   expect(isRowDead(findTable(d), ROW)).toBe(false);
-  expect(resolvedOf(d)).toBe(false);
+  expect(flagOf(d)).toBe(false);
 
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(true); // restored to the seed's dead verdict, not "revived"
-  expect(resolvedOf(d)).toBe(true); // restored to the seed's resolved verdict, not "unresolved"
+  expect(flagOf(d)).toBe(true); // restored to the seed's flagged verdict, not "cleared"
 
   ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(false);
-  expect(resolvedOf(d)).toBe(false);
+  expect(flagOf(d)).toBe(false);
 });
 
 // ── Pin 9: interleaved group-undo — island ops mixed with text/mark ops, same AND adjacent txs ──
 
 // A composite fingerprint over everything this scenario can change: materialized text, every
-// offset's mark attrs, the table row's liveness, and the thread's resolved verdict. Plain
+// offset's mark attrs, the table row's liveness, and the probe's flag verdict. Plain
 // string equality on this catches ANY divergence — text, marks, OR either island's register
 // state — so "each undo/redo step exact" is one assertion per step, not four.
 //
-// `resolved` is normalized with `?? false`: the comment register, once written, can never
-// restore to a literally-absent key (invertCommentChange's documented `?? false` default —
-// see packages/island-comment/src/index.ts and its invert.test.ts) — so a walk that undoes
-// ALL THE WAY back past the thread's first-ever write lands on an EXPLICIT `resolved: false`
-// register entry, not the pristine doc's true-absent state. Both are the same EFFECTIVE
-// reading (unresolved); normalizing here asserts that effective-state invariant (what this
+// `flag` is normalized with `?? false`: the probe register, once written, can never
+// restore to a literally-absent key (the probe's invertChange restores `flag ?? false`) — so a
+// walk that undoes ALL THE WAY back past the probe's first-ever write lands on an EXPLICIT
+// `flag: false` register entry, not the pristine doc's true-absent state. Both are the same
+// EFFECTIVE reading (unset); normalizing here asserts that effective-state invariant (what this
 // property is actually about) rather than an internal-representation identity the register
 // model was never designed to preserve across many undo hops (isRowDead's table-liveness
 // register has the identical "no-such-key = default" shape and needs no normalization only
@@ -169,12 +166,12 @@ const snap = (d: Doc): string => {
     text: materialize(d),
     attrs,
     rowDead: isRowDead(findTable(d), ROW),
-    resolved: resolvedOf(d) ?? false,
+    flag: flagOf(d) ?? false,
   });
 };
 
 test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in the SAME and ADJACENT transactions, undo/redo exact at every step", () => {
-  let d: Doc = doc(text(pid("base", 0), "ab"), tableIsland(TABLE, [ROW], []), commentThreadIsland(THREAD, doc()));
+  let d: Doc = doc(text(pid("base", 0), "ab"), tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
@@ -207,29 +204,29 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   }
   expect(attributesAt(d, 0)["bold"]).toBe(true);
 
-  // Unit 4: an island op ALONE — setResolved (comment half, on its own).
+  // Unit 4: an island op ALONE — setFlag (probe half, on its own).
   {
     const before = d;
-    const t = tx({ origin: "test", peer: "a" }, setResolved(THREAD, pid("a", 4), true));
+    const t = tx({ origin: "test", peer: "a" }, setFlag(PROBE, pid("a", 4), true));
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
-  expect(resolvedOf(d)).toBe(true);
+  expect(flagOf(d)).toBe(true);
 
   // Unit 5: island op AND text op TOGETHER in the SAME transaction — a text insert at the end,
-  // plus toggling the comment back to unresolved, in ONE batch.
+  // plus clearing the flag, in ONE batch.
   {
     const before = d;
     const t = tx(
       { origin: "test", peer: "a" },
       spliceAt(d, positionCount(d), 0, [text(pid("a", 5), "Y")]),
-      setResolved(THREAD, pid("a", 6), false),
+      setFlag(PROBE, pid("a", 6), false),
     );
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
   expect(materialize(d)).toBe("Xab￼￼Y");
-  expect(resolvedOf(d)).toBe(false);
+  expect(flagOf(d)).toBe(false);
 
   const k = snapshots.length - 1; // 5 committed units
 

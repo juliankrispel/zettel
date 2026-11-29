@@ -4,26 +4,26 @@
 import { expect, test } from "vitest";
 import { doc, findIsland, island, marker, pid, text, tx, withClock } from "@zettel/model";
 import { createTxnLoop } from "@zettel/editor-core";
-import { commentThreadIsland, registerCommentIsland, setResolved, type CommentProps } from "@zettel/test-islands";
+import { PROBE_TYPE, probeIsland, registerProbeIsland, setFlag, type ProbeProps } from "@zettel/test-islands";
 
 const C = pid("c", 1);
 
-// Must run before anything in this file registers the comment type: the engine is built against
+// Must run before anything in this file registers the probe type: the engine is built against
 // an empty registry, the way a host that registers its islands after construction would.
 test("an island type registered after the engine is built still lifts nextClock above its stamps", () => {
-  // A stored document: a thread a higher-named peer resolved at clock 9.
-  const thread = commentThreadIsland(C, doc(), { resolved: true, resolvedBy: withClock(pid("zz", 1), 9) });
-  const loop = createTxnLoop(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi"), thread), { peer: "aa" });
-  registerCommentIsland();
+  // A stored document: a probe a higher-named peer flagged at clock 9.
+  const probe = probeIsland(C, doc(), { flag: true, flagBy: withClock(pid("zz", 1), 9) });
+  const loop = createTxnLoop(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi"), probe), { peer: "aa" });
+  registerProbeIsland();
   expect(loop.nextClock()).toBeGreaterThan(9);
-  loop.commit(tx({ origin: "user", peer: "aa" }, setResolved(C, loop.alloc.alloc(1)[0]!, false)), "edit");
-  expect((findIsland(loop.getDoc(), C)!.island.props as CommentProps).resolved).toBe(false);
+  loop.commit(tx({ origin: "user", peer: "aa" }, setFlag(C, loop.alloc.alloc(1)[0]!, false)), "edit");
+  expect((findIsland(loop.getDoc(), C)!.island.props as ProbeProps).flag).toBe(false);
 });
 
-const malformed = () => island(pid("peer", 1), "comment-thread", { proposal: {} }, {});
+const malformed = () => island(pid("peer", 1), PROBE_TYPE, { ranges: {} }, {});
 
 test("a seed holding an island with malformed props does not make createTxnLoop throw", () => {
-  registerCommentIsland();
+  registerProbeIsland();
   const seed = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hi"), malformed());
   expect(() => createTxnLoop(seed, { peer: "u" })).not.toThrow();
   expect(createTxnLoop(seed, { peer: "u" }).nextClock()).toBe(1);

@@ -16,15 +16,16 @@
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland, registerFileIsland } from "@zettel/island-figure";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { registerProbeIsland } from "./probe-island.js";
 
-// Registers ALL THREE built-in island types (table + figure + comment-thread) for upstream
-// core tests. Idempotent (each defineIsland* is a map set), so a test's setup gets every
-// built-in type in one call.
+// Registers every built-in island type plus the test probe for upstream core tests.
+// Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.
 export const registerBuiltinIslandsForTest = (): void => {
   registerTableIsland();
   registerFigureIsland();
   registerFileIsland();
   registerCommentIsland();
+  registerProbeIsland();
 };
 
 export {
@@ -34,4 +35,5 @@ export {
   type TableChange, type TableProps, type Merge, type EffectiveMerge, type ResolveNote, type LivenessEntry,
 } from "@zettel/island-table";
 export { figureIsland } from "@zettel/island-figure";
+export { PROBE_TYPE, probeIsland, setFlag, registerProbeIsland, type ProbeProps } from "./probe-island.js";
 export { commentThreadIsland, setResolved, registerCommentIsland, type CommentProps, type CommentChange } from "@zettel/island-comment";

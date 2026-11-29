@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from "vitest";
 import { apply, createSchema, defineBlock, doc, island, marker, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
-import { commentThreadIsland, registerCommentIsland } from "@zettel/test-islands";
+import { probeIsland, registerProbeIsland } from "@zettel/test-islands";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import type { IslandNode, ProjTree } from "./tree.js";
@@ -9,7 +9,7 @@ import type { IslandNode, ProjTree } from "./tree.js";
 // below holds a list inside a quote: the default schema allows that, `strict` does not, so a
 // slot read with the wrong schema keeps the list inside the quote.
 
-beforeAll(() => registerCommentIsland());
+beforeAll(() => registerProbeIsland());
 
 const strict = createSchema({ name: "strict", version: 1, textBlock: "paragraph", use: [
   defineBlock("paragraph"), defineBlock("list", { text: false, contains: ["list-item"] }),
@@ -40,7 +40,7 @@ const slotTopLevel = (t: ProjTree, slot: string): string[] => {
 
 const fixtures = {
   // A registered island type: its projection facet reads the slot through the callback it is handed.
-  registered: { d: outer(commentThreadIsland(pid("c", 0), slotBody())), slot: "body" },
+  registered: { d: outer(probeIsland(pid("c", 0), slotBody())), slot: "body" },
   // An island type nothing registered: the reading projects each slot itself.
   unregistered: { d: outer(island(pid("c", 0), "no-such-island", {}, { cell: slotBody() })), slot: "cell" },
 };

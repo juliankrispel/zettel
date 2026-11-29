@@ -8,7 +8,7 @@ import {
   type Doc, type IslandRun, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop } from "@zettel/editor-core";
-import { commentThreadIsland, figureIsland, registerBuiltinIslandsForTest, tableIsland, type CommentProps } from "@zettel/test-islands";
+import { figureIsland, PROBE_TYPE, probeIsland, registerBuiltinIslandsForTest, tableIsland, type ProbeProps } from "@zettel/test-islands";
 
 registerBuiltinIslandsForTest();
 
@@ -18,15 +18,15 @@ const insertIsland = (isl: IslandRun): Transaction => ({
   meta: { origin: "peer", peer: "peer" },
   ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [isl] } }],
 });
-// A comment thread whose props the comment facet's `idsInProps` throws on
-// ("props.proposal.removes is not iterable").
-const malformed = (): IslandRun => island(pid("peer", 1), "comment-thread", { proposal: {} }, {});
+// A probe island whose props the probe facet's `idsInProps` throws on
+// ("props.ranges is not iterable").
+const malformed = (): IslandRun => island(pid("peer", 1), PROBE_TYPE, { ranges: {} }, {});
 
 describe("malformed island props do not break the loop", () => {
   test("the facet really does throw on these props", () => {
-    expect(() => getIslandModel("comment-thread")!.idsInProps!(malformed().props)).toThrow(/not iterable/);
+    expect(() => getIslandModel(PROBE_TYPE)!.idsInProps!(malformed().props)).toThrow(/not iterable/);
   });
-  test("createTxnLoop on a base holding the malformed thread does not throw", () => {
+  test("createTxnLoop on a base holding the malformed probe does not throw", () => {
     const loop = createTxnLoop(base(malformed()), { peer: "u" });
     expect(findIsland(loop.getDoc(), pid("peer", 1))).toBeDefined();
     expect(loop.alloc.alloc(1)[0]!.peer).toBe("u");
@@ -53,12 +53,12 @@ describe("malformed island props do not break the loop", () => {
 
 // An id that appears ONLY inside island props, under this seat's own peer: the next local mint
 // must land above it, whether or not the island's type is registered.
-const resolvedByU40 = (type: string): IslandRun =>
-  island(pid("peer", 1), type, { resolved: true, resolvedBy: pid("u", 40) }, {});
+const flagByU40 = (type: string): IslandRun =>
+  island(pid("peer", 1), type, { flag: true, flagBy: pid("u", 40) }, {});
 const tableWithU40 = (): IslandRun => tableIsland(pid("peer", 2), [pid("u", 40)], [pid("peer", 3)]);
 const cases: readonly (readonly [string, () => IslandRun])[] = [
-  ["a registered comment thread", () => resolvedByU40("comment-thread")],
-  ["an unregistered type with comment props", () => resolvedByU40("allocator-props-ids-unregistered")],
+  ["a registered probe", () => flagByU40(PROBE_TYPE)],
+  ["an unregistered type with probe props", () => flagByU40("allocator-props-ids-unregistered")],
   ["a registered table", tableWithU40],
   ["an unregistered type with table props", () => ({ ...tableWithU40(), islandType: "allocator-props-ids-unregistered-table" })],
 ];
@@ -77,19 +77,19 @@ describe("an id only inside island props is never re-minted", () => {
   }
 });
 
-// The comment facet reports BOTH ends of a proposal's id range (`{ id, length }`): a replica that
+// The probe facet reports BOTH ends of an id range (`{ id, length }`): a replica that
 // never minted the tail counter must still learn it exists. The structural scan keeps that.
-describe("a proposal range's last counter is never re-minted", () => {
-  const proposal = (type: string): IslandRun => island(pid("peer", 1), type, {
-    proposal: { status: "open", removes: [], inserts: [{ id: pid("u", 5), length: 4 }] },
-  } satisfies CommentProps as Readonly<Record<string, unknown>>, {});
-  for (const type of ["comment-thread", "allocator-props-ids-unregistered-proposal"]) {
+describe("an id range's last counter is never re-minted", () => {
+  const ranged = (type: string): IslandRun => island(pid("peer", 1), type, {
+    ranges: [{ id: pid("u", 5), length: 4 }],
+  } satisfies ProbeProps as Readonly<Record<string, unknown>>, {});
+  for (const type of [PROBE_TYPE, "allocator-props-ids-unregistered-ranges"]) {
     test(`txn-loop, ${type} in the seed`, () => {
-      expect(createTxnLoop(base(proposal(type)), { peer: "u" }).alloc.alloc(1)[0]!.counter).toBeGreaterThan(8);
+      expect(createTxnLoop(base(ranged(type)), { peer: "u" }).alloc.alloc(1)[0]!.counter).toBeGreaterThan(8);
     });
     test(`txn-loop, ${type}`, () => {
       const loop = createTxnLoop(base(), { peer: "u" });
-      loop.applyExternal(insertIsland(proposal(type)), {});
+      loop.applyExternal(insertIsland(ranged(type)), {});
       expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(8);
     });
   }
@@ -103,13 +103,9 @@ describe("propsIds dominates every built-in idsInProps", () => {
     for (const id of ids) m.set(id.peer, Math.max(m.get(id.peer) ?? -1, id.counter));
     return m;
   };
-  const thread = commentThreadIsland(pid("c", 1), doc(), {
-    resolved: true, resolvedBy: pid("a", 3),
-    reactions: { k: { present: true, opId: pid("b", 4), emoji: "x", target: pid("c", 9), peer: "b" } },
-    proposal: {
-      status: "accepted", decidedBy: pid("d", 2), conversation: { thread: pid("e", 1), reply: pid("e", 2) },
-      removes: [{ id: pid("f", 10), length: 3 }], inserts: [{ id: pid("g", 20), length: 1 }, { id: pid("g", 30), length: 7 }],
-    },
+  const probe = probeIsland(pid("c", 1), doc(), {
+    flag: true, flagBy: pid("a", 3),
+    ranges: [{ id: pid("f", 10), length: 3 }, { id: pid("g", 30), length: 7 }],
   });
   const table = tableIsland(pid("t", 1), [pid("r", 1), pid("r", 2)], [pid("k", 1)]);
   const merged: IslandRun = {
@@ -122,7 +118,7 @@ describe("propsIds dominates every built-in idsInProps", () => {
     },
   };
   const figure: IslandRun = { ...figureIsland(pid("fg", 1), doc(), doc()), props: { widthId: pid("w", 5), width: 300 } };
-  for (const isl of [thread, merged, figure]) {
+  for (const isl of [probe, merged, figure]) {
     test(isl.islandType, () => {
       const facet = getIslandModel(isl.islandType)!.idsInProps!(isl.props);
       expect(facet.length).toBeGreaterThan(0);
@@ -144,9 +140,7 @@ describe("propsIds dominates every built-in idsInChange", () => {
     ["table", { kind: "setRowLiveness", id: pid("r", 2), deleted: true, livenessId: pid("l", 5) }],
     ["table", { kind: "setColLiveness", id: pid("k", 2), deleted: false, livenessId: pid("l", 6) }],
     ["table", { kind: "setMergeLiveness", id: pid("m", 3), deleted: true, livenessId: pid("l", 8) }],
-    ["comment-thread", { kind: "setResolved", id: pid("a", 4), value: true }],
-    ["comment-thread", { kind: "setProposal", id: pid("a", 5), status: "accepted" }],
-    ["comment-thread", { kind: "react", id: pid("b", 6), target: pid("c", 9), emoji: "x", value: true }],
+    [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
     ["figure", { kind: "setWidth", id: pid("w", 7), width: 300 }],
   ];
   const highs = (ids: readonly PositionId[]): Map<string, number> => {

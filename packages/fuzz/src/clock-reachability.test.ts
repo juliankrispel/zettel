@@ -18,7 +18,7 @@ import {
   reviveRegisterConvergence, serializeRoundTrip, idUniquenessReachable, bothOrders,
 } from "./properties.js";
 
-registerBuiltinIslandsForTest(); // table row/column liveness and comment resolved apply through the island facets
+registerBuiltinIslandsForTest(); // table row/column liveness and probe flag apply through the island facets
 
 // Byte identity across both orders. `convergence` compares `materialize`, which cannot
 // see WHICH stamp won a liveness register (two deletes read the same either way); the bytes can.
@@ -27,7 +27,7 @@ const bytesConverge = (base: Doc, t1: Transaction, t2: Transaction): void => {
   if (l !== r) throw new Error(`clocked replicas serialized to DIFFERENT bytes:\n  L=${l}\n  R=${r}`);
 };
 
-test("clockReachability: the lowest-named peer's later write stands on text liveness, link/bold marks, table row/column liveness and comment resolved, in every delivery order", () => {
+test("clockReachability: the lowest-named peer's later write stands on text liveness, link/bold marks, table row/column liveness and probe flag, in every delivery order", () => {
   fc.assert(
     fc.property(arbClockReachability, (s) => clockReachability(clockReachabilityBase, s.causal, s.delivery, s.probes)),
     { numRuns: 1000 },

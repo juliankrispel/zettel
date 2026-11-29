@@ -3,7 +3,7 @@
 // The incremental projector's whole contract stops at the island boundary: `projector.ts`
 // hands each island facet the NON-incremental `projectPure`, so any chunk that goes dirty
 // re-projects every island in it from scratch. On a long-lived record that is pure
-// waste — resolving a thread dirties exactly ONE chunk and changes only `props.resolved`,
+// waste — a props-only change dirties exactly ONE chunk and changes only `props.flag`,
 // while all 30 island body slot docs stay REFERENCE-IDENTICAL (measured 2026-08-13). The
 // re-projection of those untouched bodies cost 124-886 ms per click.
 //
@@ -17,10 +17,10 @@ import { expect, test, beforeAll } from "vitest";
 import {
   pid, text, marker, doc, addMark, tx, apply, type Doc, type RunStore,
 } from "@zettel/model";
-import { registerCommentIsland, commentThreadIsland, setResolved } from "@zettel/test-islands";
+import { registerProbeIsland, probeIsland, setFlag } from "@zettel/test-islands";
 import { projector } from "./projector.js";
 
-beforeAll(() => registerCommentIsland());
+beforeAll(() => registerProbeIsland());
 
 // Same spread-clone technique as segment-scaling.test.ts — the store is frozen, so a Proxy
 // trips its non-configurable-member invariant.
@@ -32,19 +32,19 @@ const counting = (d: Doc): { doc: Doc; runs: () => number } => {
 };
 
 const bodyWithMarks = (): Doc => {
-  let b = doc(marker(pid("bm", 0), "paragraph"), text(pid("bt", 0), "a long comment body".repeat(20)));
+  let b = doc(marker(pid("bm", 0), "paragraph"), text(pid("bt", 0), "a long island body".repeat(20)));
   for (let i = 0; i < 8; i++) {
     b = apply(b, tx({ origin: "t", peer: "a" }, addMark(b, 1 + i, 40 + i, `m${i}`, pid("bmk", i), true)));
   }
   return b;
 };
 
-test("resolving a thread does NOT re-project the untouched comment body", () => {
+test("setting an island's flag does NOT re-project the untouched island body", () => {
   const { doc: body, runs } = counting(bodyWithMarks());
   const d = doc(
     marker(pid("m", 0), "paragraph"),
     text(pid("t", 0), "the article text"),
-    commentThreadIsland(pid("c", 0), body),
+    probeIsland(pid("c", 0), body),
   );
 
   const p = projector();
@@ -52,9 +52,9 @@ test("resolving a thread does NOT re-project the untouched comment body", () => 
   const afterCold = runs();
   expect(afterCold, "sanity: the cold pass must actually walk the body").toBeGreaterThan(0);
 
-  // The user action: flip `resolved` on the thread. This touches island PROPS only — the body
+  // The user action: set `flag` on the island. This touches island PROPS only — the body
   // slot doc comes through `apply` reference-identical.
-  const next = apply(d, tx({ origin: "resolve", peer: "a" }, setResolved(pid("c", 0), pid("a", 99), true)));
+  const next = apply(d, tx({ origin: "flag", peer: "a" }, setFlag(pid("c", 0), pid("a", 99), true)));
   const island = [...next.store.runs()].find((r) => r.kind === "island");
   expect(island && (island as { slots: Record<string, Doc> }).slots["body"], "premise: the body slot doc must survive a props-only change unchanged")
     .toBe(body);
@@ -71,11 +71,11 @@ test("resolving a thread does NOT re-project the untouched comment body", () => 
 test("an island whose body DID change projects the new content, not the cached subtree", () => {
   const body = bodyWithMarks();
   const p = projector();
-  p.project(doc(marker(pid("m", 0), "paragraph"), commentThreadIsland(pid("c", 0), body)));
+  p.project(doc(marker(pid("m", 0), "paragraph"), probeIsland(pid("c", 0), body)));
 
-  const changedBody = apply(body, tx({ origin: "reply", peer: "a" }, addMark(body, 0, 5, "freshmark", pid("bmk", 99), true)));
+  const changedBody = apply(body, tx({ origin: "edit", peer: "a" }, addMark(body, 0, 5, "freshmark", pid("bmk", 99), true)));
   expect(changedBody, "premise: a real body edit yields a new Doc object").not.toBe(body);
 
-  const tree = p.project(doc(marker(pid("m", 0), "paragraph"), commentThreadIsland(pid("c", 0), changedBody)));
+  const tree = p.project(doc(marker(pid("m", 0), "paragraph"), probeIsland(pid("c", 0), changedBody)));
   expect(JSON.stringify(tree), "the new body mark must reach the projected tree").toContain("freshmark");
 });
