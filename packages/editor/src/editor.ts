@@ -311,7 +311,7 @@ export const createEditor = (opts?: {
   // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
   // ALONGSIDE `decorate()`'s per-blockType tokenizer decorations (below): both are
   // consulted on every project() call and their `Decoration`s are concatenated, so a
-  // consumer can drive arbitrary-offset decorations (e.g. comment-thread highlights keyed
+  // consumer can drive arbitrary-offset decorations (e.g. highlights keyed
   // off live mark state, which isn't expressible as a per-blockType plain-text tokenizer)
   // without losing `decorate()`'s existing paint-decoration mechanics.
   decorations?: (doc: Doc) => readonly Decoration[];

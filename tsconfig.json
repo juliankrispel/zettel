@@ -26,7 +26,6 @@
     { "path": "packages/view-dom" },
     { "path": "packages/island-table" },
     { "path": "packages/island-figure" },
-    { "path": "packages/island-comment" },
     { "path": "packages/markdown" },
     { "path": "packages/editor" }
   ]

@@ -21,8 +21,8 @@ const TYPE = "fix-round-1-observeids-test-island/v1";
 
 // A MINIMAL model facet, registered directly via @zettel/model's own island-registry (not a
 // real island package) -- editor-core depends on nothing but @zettel/model, and this test
-// should not add a dependency on @zettel/island-comment just to exercise the SAME `idsInChange`
-// contract island-comment's own `setResolved` uses (a change payload carrying one fresh id).
+// should not add a dependency on an island package just to exercise an `idsInChange` contract
+// (a change payload carrying one fresh id).
 defineIslandModel(TYPE, {
   applyChange: (i) => i,
   fieldTouches: {},

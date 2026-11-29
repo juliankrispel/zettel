@@ -587,7 +587,7 @@ export const projector = (schema: Schema = defaultSchema): Projector => {
   };
 
   // Stable marker-relative decorations avoid the absolute-offset recovery pass
-  // above. The common comment-thread case therefore constructs class maps only
+  // above. The common highlight case therefore constructs class maps only
   // for blocks that actually carry a highlight; clean blocks no longer have each
   // inline offset visited merely to produce an empty signature. Mixed/absolute
   // callers retain the generic path for exact legacy semantics.

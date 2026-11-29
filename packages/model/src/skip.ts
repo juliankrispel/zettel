@@ -31,7 +31,7 @@ export type SkipCode =
   // exported; the formatting is not, and saying so is what stops the export being
   // lossy in silence.
   | "no-markdown-spelling"
-  // An island run met while exporting prose — a comment thread is not prose. It stays
+  // An island run met while exporting prose — an island is not prose. It stays
   // in the record; it does not appear in the file.
   | "island-not-exportable"
   // An island-file naming an id the collection already holds. Ids are minted once (one
