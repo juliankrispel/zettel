@@ -9,7 +9,8 @@ import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
 import type { Skip, SkipSink } from "./skip.js";
 import { carryReadings } from "./scoped-reading.js";
-import { findIsland, ownSlot } from "./resolve-island.js";
+import { findIsland } from "./resolve-island.js";
+import { ownSlot } from "./own-slot.js";
 
 export type InsertRef = PositionId | "doc-start";
 

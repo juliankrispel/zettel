@@ -7,7 +7,8 @@ import { attributesAt, addMark, removeMark } from "./marks.js";
 import { resolveAnchor } from "./anchor.js";
 import type { Op, MarkChange } from "./ops.js";
 import { docAtPath, emptyDoc, type Path } from "./islands.js";
-import { findIsland, ownSlot } from "./resolve-island.js";
+import { findIsland } from "./resolve-island.js";
+import { ownSlot } from "./own-slot.js";
 import type { Schema } from "./schema.js";
 import { defaultSchema } from "./default-schema.js";
 

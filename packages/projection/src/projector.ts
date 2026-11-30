@@ -254,8 +254,7 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       if (facet) {
         node = facet.project(r, projectSlot);
       } else {
-        const slots: Record<string, ProjTree> = {};
-        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = projectSlot(slotDoc);
+        const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
         node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
       }
       items.push({ kind: "inline", node });

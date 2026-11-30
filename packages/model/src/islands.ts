@@ -2,7 +2,8 @@ import type { PositionId } from "./ids.js";
 import type { SlotId } from "./props.js";
 import type { Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
-import { findIsland, IslandAbsentError, ownSlot } from "./resolve-island.js";
+import { findIsland, IslandAbsentError } from "./resolve-island.js";
+import { ownSlot } from "./own-slot.js";
 
 export interface IslandStep {
   readonly islandId: PositionId;

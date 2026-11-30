@@ -2,6 +2,7 @@ import { pidEquals, serializePositionId, type PositionId } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { IslandRun } from "./runs.js";
 import type { Path } from "./islands.js";
+import { ownSlot } from "./own-slot.js";
 
 // THE resolution seam (spec §2). Every "find the island this op names" in the repo goes through
 // here. Contract: absence REFUSES — findIsland may return undefined, but no caller may convert
@@ -16,11 +17,6 @@ export const findIsland = (doc: Doc, id: PositionId): IslandHit | undefined => {
   if (r?.kind === "island" && pidEquals(r.id, id)) return { island: r };
   return undefined;
 };
-
-// A slot id comes from a path or a record, so it is data: "constructor" or "__proto__" must
-// read as an unwritten slot, never as something off Object.prototype.
-export const ownSlot = (island: IslandRun, slotId: string): Doc | undefined =>
-  Object.hasOwn(island.slots, slotId) ? island.slots[slotId] : undefined;
 
 export class IslandAbsentError extends Error {
   constructor(readonly islandId: PositionId) {
