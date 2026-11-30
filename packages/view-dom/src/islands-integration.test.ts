@@ -6,8 +6,8 @@ import { tableIsland, cellKey, figureIsland, registerBuiltinIslandsForTest, buil
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 
-// Task 4 (island-registry slice): the "registry is real" scenarios. Both `table` and
-// `figure` are registered island types (Tasks 2/3); THIS file proves they COEXIST in one
+// Task 4 of the island registry work: the "registry is real" scenarios. Both `table` and
+// `figure` are island types with registered model and projection code, and views passed in; THIS file proves they COEXIST in one
 // document/mount without cross-capture -- a scenario no earlier gate exercised (table.test
 // only ever mounts a table, figure.test only ever mounts a figure) -- plus a
 // characterization of the nested (figure-in-a-cell) shape the cross-capture filter
@@ -140,8 +140,8 @@ test("sibling table + figure through ONE mount: both interiors editable, correct
 // table cell's slot doc. Proves the table's element does not declare the nested
 // figcaption as one of its regions (no cross-capture), and documents that the
 // nested figure's caption is NOT bound as a mount-level editing host this
-// slice (ensureCells walks TOP-LEVEL island runs only -- island-registry Task
-// 3's deferred nested-binding limitation).
+// slice (ensureCells walks TOP-LEVEL island runs only -- the island registry
+// work's deferred nested-binding limitation).
 // ============================================================================
 
 const NTABLE_ID = pid("ntbl", 0);

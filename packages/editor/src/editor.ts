@@ -306,6 +306,9 @@ export const createEditor = (opts?: {
   // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/a host's
   // peer-txn fold-in both go through.
   onSkip?: SkipSink;
+  // `false`: this editor neither registers the built-in islands' model and projection code nor
+  // passes their views. A host that wants a built-in island then passes its view in `views` and
+  // calls its `register*Island` itself.
   registerBuiltinIslands?: boolean;
   // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
   // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
@@ -337,7 +340,7 @@ export const createEditor = (opts?: {
   // Island views, keyed by island type, passed to `mount`. They sit on top of the built-in
   // table, figure and file views (absent when `registerBuiltinIslands` is false), so an entry
   // here replaces the built-in for its type.
-  views?: IslandViews;
+  views?: IslandViews | undefined;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types

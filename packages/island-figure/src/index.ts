@@ -72,7 +72,7 @@ const liveFigureSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] 
   { slotId: CAPTION, slotDoc: slotDoc(island, CAPTION) },
 ];
 
-// VIEW facet — render: build a fresh `<figure>` shell for a "figure" IslandNode:
+// The figure VIEW (passed in `views`, not registered) — render: build a fresh `<figure>` shell for a "figure" IslandNode:
 //   (a) a `<div class="fig-media" ce=false>` holding the media slot tree, rendered
 //       read-only — it is not a `ctx.slot` region, so the mount never binds it as an
 //       editing host (rich media is a VIEW upgrade; the model still accepts media edits).
@@ -89,7 +89,6 @@ const renderSlot = (parent: HTMLElement, tree: ProjTree | undefined, ctx: Island
 const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const figure = document.createElement("figure");
   const islandZid = ctx.zid(node.id);
-  figure.setAttribute("contenteditable", "false");
   figure.tabIndex = 0;
   figure.style.marginInline = "0";
   figure.style.maxWidth = "100%";
@@ -216,9 +215,12 @@ export const figureView: IslandView = {
   render: (node, ctx) => renderFigure(node, ctx),
 };
 
-// The single explicit call (Pin 2) that wires figure's model and projection facets into the
-// registries. Idempotent — `defineIsland*` is a map set. `createEditor` calls it alongside
-// registerTableIsland; test setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
+// The single explicit call (Pin 2) that wires figure's model and projection code into the
+// registries -- and nothing else. Idempotent — `defineIsland*` is a map set. Drawing a figure also
+// needs `figureView` passed in `views` to `mount`/`render` (or `createEditor`, which passes the
+// built-in views itself); without it the figure is drawn as the `￼` placeholder, with no error.
+// `createEditor` calls it alongside registerTableIsland; test setup calls it via
+// `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerFigureIsland = (): void => {
   defineIslandModel("figure", {
     applyChange: (island, change, clock) => {

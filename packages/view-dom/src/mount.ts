@@ -474,8 +474,9 @@ export const mount = (
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
     // The island views this surface draws, keyed by island type. A type absent here is drawn
-    // as the one-character placeholder.
-    views?: IslandViews;
+    // as the one-character `￼` placeholder, silently; registering an island's model code does
+    // not give it a view.
+    views?: IslandViews | undefined;
   },
 ): MountHandle => {
   const { schema = defaultSchema, views } = opts ?? {};
@@ -4326,8 +4327,10 @@ export const mount = (
   // path-prefixing lives in THIS commit CLOSURE (carry-in 1): each op the binding built
   // in the SLOT doc's own offset space gets its `path` prefixed here before the shared
   // apply+history runs, so the op lands in the outer doc's slot. getDoc reads the CURRENT
-  // slot doc (docAtPath over the live outer doc) every call: `ensureCells` drops a binding
-  // whose island left the doc's top level before anything reads it again. project
+  // slot doc (docAtPath over the live outer doc) every call. A binding may be read after its
+  // island left the doc (an undo begun inside a cell that undoes the island's own insertion
+  // reconciles the cell before `ensureCells` runs); that is safe because a deleted island stays
+  // in the store as a tombstone and still resolves, and a missing slot reads as an empty doc. project
   // uses the PURE `project` (its OWN projection, never the root's session projector, so no
   // lineage-cache collision); applyHistory delegates to the whole-editor shared
   // history; onCommitted re-syncs the root shell + all cells.

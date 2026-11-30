@@ -13,10 +13,11 @@
 // across the DOM-less upstream programs.
 import { registerTableIsland, tableView } from "@zettel/island-table";
 import { registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
+import type { IslandViews } from "@zettel/view-dom/island-view";
 import { registerProbeIsland } from "./probe-island.js";
 
 // The three built-in views, keyed by island type, for a test to pass as `views`.
-export const builtinViewsForTest = { table: tableView, figure: figureView, file: fileView };
+export const builtinViewsForTest: IslandViews = { table: tableView, figure: figureView, file: fileView };
 
 // Registers every built-in island type plus the test probe for upstream core tests.
 // Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.

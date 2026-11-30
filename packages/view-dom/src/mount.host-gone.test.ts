@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, positionCount, spliceAt, tx, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, positionCount, spliceAt, tx, type Doc, type Skip } from "@zettel/model";
 import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -28,6 +28,34 @@ const tableDoc = (): Doc => {
   const t = tableIsland(TABLE_ID, [ROW0], [COL0], { [cellSlotId]: cellDoc });
   return doc(marker(pid("p", 0), "paragraph"), t);
 };
+
+// An undo that removes the island whose cell the user just typed into: the cell's binding may be
+// read after its island is gone, which must neither throw nor report a skipped hook.
+test("undoing the insertion of a table the user typed into: no throw, no hook-threw skip, no <table> left", () => {
+  const skips: Skip[] = [];
+  const empty = doc(marker(pid("p", 0), "paragraph"));
+  handle = mount(root, empty, { views: builtinViewsForTest, onSkip: (s) => skips.push(s) });
+  const cell = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CELL"));
+  const table = tableIsland(TABLE_ID, [ROW0], [COL0], { [cellSlotId]: cell });
+  handle.dispatch(spliceAt(handle.getDoc(), positionCount(handle.getDoc()), 0, [table]));
+
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${tableZid}|${cellSlotId}"]`)!;
+  expect(td).toBeTruthy();
+  const tn = td.querySelector("p")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(tn, tn.textContent!.length);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  td.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
+  expect(td.textContent).toBe("CELLX");
+
+  expect(() => {
+    for (let i = 0; i < 4 && root.querySelector("table") !== null; i++) handle!.undo();
+  }).not.toThrow();
+  expect(root.querySelector("table")).toBeNull();
+  expect(skips.filter((s) => s.code === "hook-threw")).toEqual([]);
+});
 
 test("deleting a placed island via an external splice: no throw, host cardinality drops to zero", () => {
   handle = mount(root, tableDoc(), { views: builtinViewsForTest });

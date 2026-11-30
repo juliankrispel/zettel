@@ -10,7 +10,7 @@
 import { test, expect } from "vitest";
 import { doc, marker, text, island, pid, requireIsland, type Doc } from "@zettel/model";
 import { tableIsland, cellKey, registerTableIsland } from "@zettel/island-table";
-import { createEditor } from "./index.js";
+import { createEditor, type IslandView } from "./index.js";
 
 const ISLAND = pid("t", 0);
 const ROW0 = pid("r", 0);
@@ -73,6 +73,49 @@ test("PIN B: registerTableIsland() is idempotent -- calling it twice doesn't thr
   el.remove();
 });
 
+
+// createEditor's `views` option: the composition of built-in views and the caller's own.
+const noteView: IslandView = {
+  render: () => {
+    const el = document.createElement("aside");
+    el.textContent = "a note";
+    return el;
+  },
+};
+
+test("createEditor({ views }) draws a custom view for an island type no package knows", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const noteDoc: Doc = doc(marker(pid("p", 0), "paragraph"), island(pid("n", 0), "x-note", {}, {}));
+  const editor = createEditor({ doc: noteDoc, views: { "x-note": noteView } });
+  editor.mount(el);
+  expect(el.querySelector("aside")?.textContent).toBe("a note");
+  editor.destroy();
+  el.remove();
+});
+
+test("createEditor({ views: { table } }) overrides the built-in table view", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const editor = createEditor({ doc: oneByOneTableDoc(), views: { table: noteView } });
+  editor.mount(el);
+  expect(el.querySelector("aside")).not.toBeNull();
+  expect(el.querySelector("table")).toBeNull();
+  editor.destroy();
+  el.remove();
+});
+
+test("createEditor({ registerBuiltinIslands: false }) passes no built-in views: a table is the placeholder, even after registerTableIsland()", () => {
+  registerTableIsland();
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const editor = createEditor({ registerBuiltinIslands: false, doc: oneByOneTableDoc() });
+  editor.mount(el);
+  expect(el.querySelector("table")).toBeNull();
+  expect(el.textContent).toContain("￼");
+  editor.destroy();
+  el.remove();
+});
 
 test("resizing a nested image dispatches into its caption and undo restores it", () => {
   const outer = pid("image", 1), inner = pid("image", 3);

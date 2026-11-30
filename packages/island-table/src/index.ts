@@ -247,7 +247,7 @@ export const reviveMerge = (islandId: PositionId, id: PositionId, livenessId: Po
 // --- The table's slot/liveness helpers (moved here from core `model/islands.ts` in Task 3,
 // so MODEL names no table concept). `pk` is the `peer:counter` id format; `cellKey`
 // composes a slot id from a (rowId, colId) pair; liveRowIds/liveColIds filter the full
-// id-lists by the dead-set. Consumed by the projection + view facets below and re-exported
+// id-lists by the dead-set. Consumed by the projection code and the table view below and re-exported
 // (via @zettel/test-islands) to the upstream tests/fuzz that author table fixtures.
 const emptyCellDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const pk = (p: PositionId): string => `${p.peer}:${p.counter}`;
@@ -443,7 +443,7 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
   return out;
 };
 
-// VIEW facet — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
+// The table VIEW (passed in `views`, not registered) — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
 // per grid row and one visual `<td data-z-table-cell>` per visible cell. An ordinary cell is
 // itself the editing region (`ctx.slot`); a merged cell contains one region per source
 // document. Each slot interior is rendered via `ctx.renderBlock` like top-level content and gets
@@ -462,7 +462,6 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const grid = node.grid ?? [];
   const table = document.createElement("table");
   const islandZid = ctx.zid(node.id);
-  table.setAttribute("contenteditable", "false");
   const rowIds = liveIds(
     (props["rowIds"] as PositionId[] | undefined) ?? [],
     props["rowLiveness"] as Readonly<Record<string, LivenessEntry>> | undefined,
@@ -521,10 +520,12 @@ export const tableView: IslandView = {
   render: (node, ctx) => renderTable(node, ctx),
 };
 
-// The single explicit call (Pin 2) that wires table's model and projection facets into the
-// registries. Idempotent — `defineIsland*` is a map set. `createEditor` (@zettel/editor) calls it
-// unless told not to; a bare `mount` does not, so a host mounting directly registers it itself. Test
-// setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
+// The single explicit call (Pin 2) that wires table's model and projection code into the
+// registries -- and nothing else. Idempotent — `defineIsland*` is a map set. Drawing a table also
+// needs `tableView` passed in `views` to `mount`/`render` (or `createEditor`, which passes the
+// built-in views itself); without it the table is drawn as the `￼` placeholder, with no error. A
+// bare `mount` registers nothing. Test setup calls it via `@zettel/test-islands`'s
+// registerBuiltinIslandsForTest.
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
     applyChange: (island, c, clock) => applyTableChange(island as IslandRun, c as TableChange, clock),

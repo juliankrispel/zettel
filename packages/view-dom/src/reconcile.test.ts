@@ -674,7 +674,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
   const { root } = render(d1, project(d1), { views: builtinViewsForTest });
   expect(root.children).toHaveLength(2);
 
-  const table =root.querySelector("table")!;
+  const table = root.querySelector("table")!;
   expect(table).not.toBeNull();
   const [td0, td1] = Array.from(table.querySelectorAll("td")) as [HTMLTableCellElement, HTMLTableCellElement];
   expect(td0.textContent).toBe("A");

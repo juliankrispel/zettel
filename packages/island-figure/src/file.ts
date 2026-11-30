@@ -32,7 +32,6 @@ export const fileView: IslandView = {
   render: node => {
     const card = document.createElement("div");
     card.className = "file-element";
-    card.contentEditable = "false";
     card.tabIndex = 0;
     card.innerHTML = fileCardHtml(node.props);
     const link = card.querySelector<HTMLAnchorElement>("a.file-download");
@@ -49,6 +48,10 @@ export const fileView: IslandView = {
   },
 };
 
+// Wires the file island's model and projection code into the registries -- and nothing else.
+// Drawing a file card also needs `fileView` passed in `views` to `mount`/`render` (or
+// `createEditor`, which passes the built-in views itself); without it the island is drawn as the
+// `￼` placeholder, with no error.
 export const registerFileIsland = (): void => {
   defineIslandModel("file", { applyChange: island => island, fieldTouches: {} });
   defineIslandProjection("file", {

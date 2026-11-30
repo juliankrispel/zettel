@@ -426,7 +426,7 @@ test("a merged table cell declares one region per source document, each keyed by
   for (const { host } of regions) expect(host.className).toBe("z-table-merged-slot");
 });
 
-test("an island type with no registered view facet still renders the ￼ placeholder (unchanged)", () => {
+test("an island type with no view passed in renders the ￼ placeholder", () => {
   // "figure" is now a REAL registered type (see figure.test.ts), so use a genuinely
   // unregistered type here to exercise the no-view placeholder path.
   const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));

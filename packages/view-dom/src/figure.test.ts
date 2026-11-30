@@ -12,8 +12,9 @@ import { figureIsland, figureView, registerFigureIsland } from "@zettel/island-f
 // Task 2 (figure-island slice): `figure` is a real, registered SECOND island type — a
 // structurally-different 2-slot shape (read-only `media` + editable `caption`, NO grid,
 // NO structural ops) that works end-to-end through the UNCHANGED mount/createBinding
-// machinery. These gates prove the defineIsland seam is island-type-agnostic across all
-// three facets (model/projection/view) with zero core changes. The view is passed in `views`.
+// machinery. These gates prove the defineIsland seam is island-type-agnostic across
+// the model and projection facets (registered) and the view (an object passed in `views`),
+// with zero core changes.
 
 const views = { figure: figureView };
 

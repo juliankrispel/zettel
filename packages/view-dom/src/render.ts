@@ -204,13 +204,15 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 // and `slot` records into this island's own region list. `slot` only stamps and records -- the
 // first render of an island runs inside the mount's root binding construction, before any cell
 // binding can exist, so the mount binds the recorded regions afterwards (`islandRegions`).
-const islandRenderCtx = (views: IslandViews | undefined, islandId: PositionId, regions: Map<string, HTMLElement>): IslandRenderCtx => ({
+// `drawn.done` is set once `render` has returned; a `slot` call after that is ignored.
+const islandRenderCtx = (views: IslandViews | undefined, islandId: PositionId, regions: Map<string, HTMLElement>, drawn: { done: boolean }): IslandRenderCtx => ({
   zid,
   // Index 0: a slot's children are rendered independently, so a shadow's view key is
   // scoped to its own throwaway map and never competes with the root's.
   renderBlock: (b, map) => renderChild(b, map, 0, views),
   newOffsetMap: () => ({ blocks: new Map() }),
   slot: (key, el) => {
+    if (drawn.done) return;
     // A second call with the same key replaces the first: the element it declared stops being a region.
     const previous = regions.get(key);
     if (previous !== undefined && previous !== el) {
@@ -370,8 +372,14 @@ export const captureInline = (
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const regions = new Map<string, HTMLElement>();
-          islandEl = view.render(inl, islandRenderCtx(views, inl.id, regions));
+          const drawn = { done: false };
+          try {
+            islandEl = view.render(inl, islandRenderCtx(views, inl.id, regions, drawn));
+          } finally {
+            drawn.done = true;
+          }
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
+          islandEl.setAttribute("contenteditable", "false"); // core's too: an island shell is never itself editable
           islandPropsSeen.set(islandEl, propsJson);
           islandRegionsSeen.set(islandEl, [...regions].map(([slotId, host]) => ({ slotId, host })));
         }
@@ -553,7 +561,8 @@ export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, views
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, views?: IslandViews): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, views) : renderBlock(c, map, views);
 
-// `views` is threaded through to renderBlock and on to captureInline. A block's own attributes
+// `views`: the island views this surface draws, keyed by type; a type absent from it is drawn as
+// the `￼` placeholder, silently. It is threaded through to renderBlock and on to captureInline. A block's own attributes
 // (an ordered list's start) come from its node, so `doc` is unread; the parameter is the public shape.
 export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
@@ -580,6 +589,7 @@ export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews |
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
+// `views` as for `render`: a type absent from it is drawn as the `￼` placeholder, silently.
 export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };

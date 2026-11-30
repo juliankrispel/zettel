@@ -66,6 +66,12 @@ test("without views, no entry point draws the island's view", () => {
   root.remove();
 });
 
+test("core stamps contenteditable=\"false\" on the element a view returns, even a bare <aside>", () => {
+  const d = noteDoc();
+  const { root } = render(d, project(d), { views });
+  expect(root.querySelector("aside")!.getAttribute("contenteditable")).toBe("false");
+});
+
 test("an island type named like an Object.prototype member, with no view, draws the placeholder and does not throw", () => {
   const d = noteDoc("constructor");
   const { root } = render(d, project(d), { views });
