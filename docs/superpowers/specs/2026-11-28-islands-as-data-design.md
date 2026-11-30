@@ -635,7 +635,16 @@ this wins.
   rebuilt the island run and stored an empty document for a slot that was not stored.
 - HTML paste and "insert table" build the new shape in place, as decided.
 
-Found, present on `main` before this slice, NOT fixed here:
+- A table's projected node now carries `rows`, `columns` and the cells of removed rows and
+  columns under `slots`; before it carried live cells only. Nothing in the packages turns a
+  projected island's slots into text (markdown and text-diff do not read them), so no removed
+  row's text reappears anywhere; a host that walks `slots` itself must filter by the live
+  rows and columns.
+- `data-z-table-cell` is gone from the table's cells; `data-z-slot` identifies them.
+
+Found, NOT fixed here. Observed on this branch; on `main` by reasoning only (this branch
+changes one comment in `mount.ts` and nothing in `selection.ts`, and the seed lives in the
+mount, so a figure's never-written caption is probably reached the same way):
 
 - Focusing a cell that was never written seeds it as its own undo unit. The next undo removes
   the seed and then throws while restoring the caret (`block marker $implicit:0 not in doc`);
