@@ -458,11 +458,23 @@ disagrees with the sections above, this list wins. Items marked OPEN wait on Jul
   175 of the table's for merged cells. The "256" and "199" above do not reproduce.
 - `scripts/island-gates.sh` runs nowhere and its first gate fails today. It is deleted in the
   last slice; what it meant to guard is guarded by the registries not existing.
-- OPEN. HTML paste, image paste and block insertion build the table and figure shapes
-  inside `view-dom` and `@zettel/editor`, and `view-dom` cannot import the island packages.
-  After step 2 core still names two island types there.
-- OPEN. A record written before step 2 that holds a table has no `rows` slot and would draw
-  as an empty table.
+- Decided (Julian, 2026-11-30). HTML paste, image paste and block insertion build the table
+  and figure shapes inside `view-dom` and `@zettel/editor`, and `view-dom` cannot import the
+  island packages. That code is updated in place in step 2; after step 2 core still names two
+  island types there. "Paste and insertion supplied by the island package" is its own step
+  after step 2, with its own design.
+- Decided (Julian, 2026-11-30). A record written before step 2 that holds a table has no
+  `rows` slot and would draw as an empty table. The record format version is raised in the
+  slice that changes the table's shape, so every older record is refused.
+- Decided (Julian, 2026-11-30). The corrected shape stands: a host with its own schema lists
+  the island definitions it wants in `use`; `registerBuiltinIslands` and the `register*Island`
+  functions go away in the last slice.
+- My call, not yet put to Julian: only an island with attributes needs a definition. A table
+  or a file card declares none, so a host lists the figure's definition and passes the table
+  as a view only. The example he approved lists `tableIsland` in `use`; that line is wrong
+  under this call. One model function, `setIslandAttr(islandId, name, value, id, path?)`,
+  writes any island attribute from the island's id alone, so an island package exports no
+  command for its attributes.
 - Step 2 is seven slices, each leaving the suite green with tables and figures working:
   (1) small fixes and code nothing calls; (2) merged cells out; (3) `defineIsland` and
   attributes; (4) figure onto a width mark; (5) `ctx.slot` paints, `ctx.blocks`, the rebuild
