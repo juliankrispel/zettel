@@ -162,6 +162,24 @@ test("a refused splice into a slot that is not stored leaves the doc's bytes unc
   expect(serialize(applyOp(base, refused))).toBe(serialize(base));
 });
 
+test("a delete of ids that are all absent returns the same doc object", () => {
+  const gone = { op: "splice", deleteIds: [pid("z", 1), pid("z", 2)], livenessId: pid("z", 3) } as const;
+  expect(applyOp(base, gone)).toBe(base);
+  const { skips, sink } = collect();
+  applyOp(base, gone, sink);
+  expect(skips.map((s) => s.code)).toEqual(["target-absent"]);
+});
+
+test("a delete of ids that are all absent, through a path into a slot that is not stored, leaves the doc's bytes unchanged", () => {
+  const gone = { op: "splice", deleteIds: [pid("z", 1)], livenessId: pid("z", 3), path: [{ islandId: pid("a", 20), slotId: "body" }] } as const;
+  expect(serialize(applyOp(base, gone))).toBe(serialize(base));
+});
+
+test("a delete with one present and one absent target still deletes the present one", () => {
+  const some = { op: "splice", deleteIds: [pid("a", 1), pid("z", 1)], livenessId: pid("z", 3) } as const;
+  expect(serialize(applyOp(base, some))).not.toBe(serialize(base));
+});
+
 test("a skip inside a nested island slot, reached by a one-step path, reports through the caller's sink", () => {
   const { skips, sink } = collect();
   const out = applyOp(nestedBase, nestedUnregisteredType, sink);

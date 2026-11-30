@@ -12,14 +12,12 @@ import {
 } from "@zettel/model";
 import { tableIsland, addRow, removeRow } from "@zettel/test-islands";
 import { causalOrders, deliveryOrderFree, rawDeliver } from "./delivery-order.js";
+import { axisRevive } from "./arbitraries.js";
 
 const ISLAND: PositionId = pid("t", 0);
 const ROWS = [pid("row", 0), pid("row", 1), pid("row", 2)] as const;
 
 const baseDoc: Doc = doc(tableIsland(ISLAND, [...ROWS], []));
-
-const reviveRow = (id: PositionId, livenessId: PositionId): Transaction["ops"][number] =>
-  ({ op: "splice", deleteIds: [], reviveIds: [id], livenessId, path: [{ islandId: ISLAND, slotId: "rows" }] });
 
 const isRowLive = (d: Doc, row: PositionId): boolean =>
   liveBlockIds(findIsland(d, ISLAND)!.island.slots["rows"]!).some((id) => pidEquals(id, row));
@@ -65,7 +63,7 @@ test("peer A's undo-produced revive vs peer B's concurrent remove/revive of the 
     fc.property(fc.constantFrom(...ROWS), fc.constantFrom("0", "b", "z"), fc.boolean(), (row, peerB, bRemoves) => {
       const { t1, t2 } = removeThenUndo(row);
       const id = createAllocator(peerB, 2_000_000).alloc(1)[0]!;
-      const t3 = tx({ origin: peerB, peer: peerB }, bRemoves ? removeRow(ISLAND, row, id) : reviveRow(row, id));
+      const t3 = tx({ origin: peerB, peer: peerB }, bRemoves ? removeRow(ISLAND, row, id) : axisRevive(ISLAND, "rows", row, id));
       converges([t1, t2, t3], `row ${row.peer}:${row.counter} peerB=${peerB} bRemoves=${bRemoves}`);
     }),
     { numRuns: 500 },
@@ -85,7 +83,7 @@ const buildPeerATxns = (plan: PlanA): Transaction[] => {
   const { t1, t2, alloc } = removeThenUndo(plan.row1);
   if (plan.secondKind === "undo") return [t1, t2];
   const id = alloc.alloc(1)[0]!;
-  return [t1, tx({ origin: "a", peer: "a" }, plan.secondKind === "remove" ? removeRow(ISLAND, plan.row2, id) : reviveRow(plan.row2, id))];
+  return [t1, tx({ origin: "a", peer: "a" }, plan.secondKind === "remove" ? removeRow(ISLAND, plan.row2, id) : axisRevive(ISLAND, "rows", plan.row2, id))];
 };
 
 interface PlanB { readonly peer: string; readonly row: PositionId; readonly kind: "remove" | "revive" | "add" }
@@ -99,7 +97,7 @@ const buildPeerBTxns = (plan: PlanB): Transaction[] => {
   const meta = { origin: plan.peer, peer: plan.peer };
   if (plan.kind === "add") return [tx(meta, addRow(ISLAND, pid(`${plan.peer}z`, 0), "start"))];
   const id = createAllocator(plan.peer, 2_000_000).alloc(1)[0]!;
-  return [tx(meta, plan.kind === "remove" ? removeRow(ISLAND, plan.row, id) : reviveRow(plan.row, id))];
+  return [tx(meta, plan.kind === "remove" ? removeRow(ISLAND, plan.row, id) : axisRevive(ISLAND, "rows", plan.row, id))];
 };
 
 test("a real local undo walk (peer A) racing concurrent row writes (peer B) on overlapping rows converges in every causal delivery order", () => {

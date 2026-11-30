@@ -93,8 +93,8 @@ test("tombstone with a livenessId byte-fixpoints and the livenessId survives on 
 // NAMESPACED @zettel/model error, consistent with the envelope errors above — not a stray TypeError.
 // Still scoped to the envelope: run/op CONTENTS stay faithful; only the containers are shape-checked.
 test("deserialize rejects a non-array `runs` with a namespaced error", () => {
-  expect(() => deserialize('{"v":2,"runs":5}')).toThrow(/@zettel\/model:.*runs.*array/i);
+  expect(() => deserialize('{"v":3,"runs":5}')).toThrow(/@zettel\/model:.*runs.*array/i);
 });
 test("deserialize rejects a non-array `markOps` with a namespaced error", () => {
-  expect(() => deserialize('{"v":2,"runs":[],"markOps":5}')).toThrow(/@zettel\/model:.*markOps.*array/i);
+  expect(() => deserialize('{"v":3,"runs":[],"markOps":5}')).toThrow(/@zettel\/model:.*markOps.*array/i);
 });

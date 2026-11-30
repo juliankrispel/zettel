@@ -182,14 +182,14 @@ test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps 
   expect(handle.escapes()).toBe(0);
 });
 
-test("dispatch(addColumn(...)) is one undo unit: undo() redraws the table without the column and rebinds its cells", () => {
+test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table without the column and rebinds its cells", () => {
   handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   const keyA = cellDataZ(cellKey(ROW0, COL0));
   const keyB = cellDataZ(cellKey(ROW0, COL1));
   const tdCount = root.querySelectorAll("td").length;
   const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
 
-  handle.dispatch(addColumn(ISLAND, pid("zz", 0), COL1));
+  handle.dispatchRoot(addColumn(ISLAND, pid("zz", 0), COL1));
   expect(root.querySelectorAll("td")).toHaveLength(tdCount + 1);
   expect(root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)).not.toBe(tdBefore);
   expect(handle.debugCell!(keyA)).toBeDefined();

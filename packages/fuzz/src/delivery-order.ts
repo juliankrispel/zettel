@@ -10,15 +10,10 @@ const stableStringify = (v: unknown): string => {
   return JSON.stringify(v);
 };
 
-// The position ids a transaction DEPENDS ON existing before it can be delivered raw:
-// every splice `insert.after` ("doc-start" is always present), every `deleteIds` and
-// `reviveIds` id, and any path island id. Mark ops depend on nothing positional (anchors
-// resolve against tombstones). This is the causal dependency set.
-export const deps = (t: Transaction): (PositionId | "doc-start")[] =>
-  t.ops.flatMap((op) => [...(op.path?.length ? [op.path[0]!.islandId] : []), ...opDeps(op)]);
-
-// The ids one op names inside the document its path leads to.
-const opDeps = (op: Op): (PositionId | "doc-start")[] =>
+// The ids one op names inside the document its path leads to: every splice `insert.after`
+// ("doc-start" is always present), every `deleteIds` and `reviveIds` id. Mark ops depend on
+// nothing positional (anchors resolve against tombstones).
+export const opDeps = (op: Op): (PositionId | "doc-start")[] =>
   op.op === "splice" ? [...op.deleteIds, ...(op.reviveIds ?? []), ...(op.insert ? [op.insert.after] : [])]
     : op.op === "island" ? [op.islandId] : [];
 

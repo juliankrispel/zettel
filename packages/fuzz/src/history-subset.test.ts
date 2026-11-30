@@ -8,7 +8,12 @@ import {
   type Doc, type PositionId, type Splice, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop, type TxnLoop } from "@zettel/editor-core";
-import { deps, rawDeliver } from "./delivery-order.js";
+import { opDeps, rawDeliver } from "./delivery-order.js";
+
+// The position ids a transaction needs present before it can be delivered raw: every op's
+// own ids plus the island its path enters.
+const deps = (t: Transaction): (PositionId | "doc-start")[] =>
+  t.ops.flatMap((op) => [...(op.path?.length ? [op.path[0]!.islandId] : []), ...opDeps(op)]);
 
 const base: Doc = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abcd"));
 const sumTreeBase: Doc = { ...base, store: sumTree([...base.store.runs()]) };

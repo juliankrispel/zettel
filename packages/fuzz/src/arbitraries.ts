@@ -387,9 +387,9 @@ const arbCrWrite: fc.Arbitrary<CrWrite> = fc.oneof(
 
 const linkValue = (peer: string, counter: number): string => `${peer}#${counter}`;
 
-// A row or column of the table is a block marker in its axis slot: revived by a splice there.
-const axisRevive = (slotId: "rows" | "columns", id: PositionId, livenessId: PositionId): Transaction["ops"][number] =>
-  ({ op: "splice", deleteIds: [], reviveIds: [id], livenessId, path: [{ islandId: CR_TABLE, slotId }] });
+// A row or column of a table is a block marker in its axis slot: revived by a splice there.
+export const axisRevive = (islandId: PositionId, slotId: "rows" | "columns", id: PositionId, livenessId: PositionId): Transaction["ops"][number] =>
+  ({ op: "splice", deleteIds: [], reviveIds: [id], livenessId, path: [{ islandId, slotId }] });
 
 // Every write's id is `pid(peer, counter)` with a counter unique across the scenario, so no two
 // writes share an identity and the winner is decided by the register, never by a duplicate.
@@ -408,8 +408,8 @@ const buildCrWrite = (w: CrWrite, peer: string, counter: number, clock: number):
         ? removeMark(b, w.lo, hi, w.type, id)
         : addMark(b, w.lo, hi, w.type, id, w.type === "link" ? linkValue(peer, counter) : true));
     }
-    case "row": return tx(meta, w.dead ? removeRow(CR_TABLE, CR_ROWS[w.i]!, id) : axisRevive("rows", CR_ROWS[w.i]!, id));
-    case "col": return tx(meta, w.dead ? removeColumn(CR_TABLE, CR_COLS[w.i]!, id) : axisRevive("columns", CR_COLS[w.i]!, id));
+    case "row": return tx(meta, w.dead ? removeRow(CR_TABLE, CR_ROWS[w.i]!, id) : axisRevive(CR_TABLE, "rows", CR_ROWS[w.i]!, id));
+    case "col": return tx(meta, w.dead ? removeColumn(CR_TABLE, CR_COLS[w.i]!, id) : axisRevive(CR_TABLE, "columns", CR_COLS[w.i]!, id));
     case "flag": return tx(meta, setFlag(CR_PROBE, id, w.value));
   }
 };

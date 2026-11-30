@@ -188,8 +188,8 @@ export interface MountHandle {
   // its selection policy is documented at the call site (see `dispatch`
   // below): preserve the current caret/selection if it's still a valid
   // offset pair in the post-commit doc, else clamp to the doc's live end.
-  // A structural table op (addRow/removeColumn/...) is a real,
-  // undoable, rendering `dispatch` call instead of a full re-mount.
+  // `dispatch` routes to the binding holding the selection, so a table structure change
+  // (addRow/removeColumn/...) goes through `dispatchRoot`.
   // A transaction `apply` would refuse or trim throws `commit refused` and changes nothing.
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   /** Commit a caller-built op against the outer document even while a nested island slot owns focus. */

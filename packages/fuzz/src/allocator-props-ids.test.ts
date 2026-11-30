@@ -91,8 +91,8 @@ describe("an id range's last counter is never re-minted", () => {
 });
 
 // `loop.applyExternal` finds a change's ids by scanning the payload with `propsIds`: it sees the
-// id every shipped island change mints.
-describe("propsIds finds the id of every built-in island change", () => {
+// id the probe island's change mints.
+describe("propsIds finds the id of the probe island's change", () => {
   const changes: readonly (readonly [string, Record<string, unknown>])[] = [
     [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
   ];

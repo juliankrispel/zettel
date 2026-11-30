@@ -101,35 +101,27 @@ test("markOps canonicalize by pidCompare but resolve identically (projection-saf
   expect(ids).toEqual(sorted); // serialized markOps are in canonical pidCompare order
 });
 
-test("a record written at format version 1 is refused", () => {
-  const s = serialize(doc(text(pid("a", 0), "x"))).replace('"v":2', '"v":1');
-  expect(() => deserialize(s)).toThrow("unsupported doc format version 1 (expected 2)");
+test("a record written at format version 1 or 2 is refused", () => {
+  const s = serialize(doc(text(pid("a", 0), "x")));
+  expect(() => deserialize(s.replace('"v":3', '"v":1'))).toThrow("unsupported doc format version 1 (expected 3)");
+  expect(() => deserialize(s.replace('"v":3', '"v":2'))).toThrow("unsupported doc format version 2 (expected 3)");
 });
 
-test("a table round-trips at version 2 with its rows, columns and cells", () => {
+test("a table round-trips at version 3 with its rows, columns and cells", () => {
   const table = island(pid("t", 0), "table", {}, {
     rows: doc(marker(pid("r", 1), "paragraph"), marker(pid("r", 2), "paragraph")),
     columns: doc(marker(pid("c", 1), "paragraph")),
     "r:1|c:1": doc(marker(pid("w", 0), "paragraph"), text(pid("w", 1), "cell")),
   });
   const s = serialize(doc(marker(pid("p", 0), "paragraph"), table));
-  expect(JSON.parse(s).v).toBe(2);
+  expect(JSON.parse(s).v).toBe(3);
   expect(serialize(deserialize(s))).toBe(s);
   const back = [...deserialize(s).store.runs()].find((r) => r.kind === "island");
   expect(Object.keys((back as { slots: object }).slots).sort()).toEqual(["columns", "r:1|c:1", "rows"]);
 });
 
-test("a version-2 record whose slot body carries unplaced islands is rejected", () => {
-  const slot = '{"markOps":[],"runs":[],"unplaced":{"a:9":{"id":{"counter":9,"peer":"a"},"kind":"island"}}}';
-  const island = `{"id":{"counter":1,"peer":"a"},"kind":"island","props":{},"slots":{"body":${slot}},"type":"x"}`;
-  expect(() => deserialize(`{"markOps":[],"runs":[${island}],"v":2}`)).toThrow(/carries "unplaced" islands/);
-  // The same record without the key loads: the key is what is refused.
-  const clean = island.replace(/,"unplaced":\{.*?\}\}\}/, "}");
-  expect(() => deserialize(`{"markOps":[],"runs":[${clean}],"v":2}`)).not.toThrow();
-});
-
-// Pins v2 emission against a frozen record, at the layer where the emission rule lives.
-test("v2 emission is byte-identical to the frozen fixture", () => {
+// Pins canonical emission of the fixture document at the layer where the emission rule lives.
+test("emission of the fixture document is byte-identical to the frozen file", () => {
   const frozen = readFileSync(
     new URL("../test-fixtures/pre-ship.doc.json", import.meta.url),
     "utf8",

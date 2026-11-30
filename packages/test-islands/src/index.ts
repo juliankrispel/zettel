@@ -7,7 +7,7 @@
 // @zettel/island-figure), NOT the @zettel/view-dom barrel: the barrel
 // re-exports mount/render (DOM-typed source), which — pulled into a DOM-less upstream tsc
 // program (model/projection/fuzz) via source resolution — would error on HTMLElement/window.
-// Each island package's entry imports only the @zettel/model / @zettel/projection seams + the
+// Each island package's entry imports only the @zettel/model seam (the figure also @zettel/projection) + the
 // @zettel/view-dom/island-view subpath (which surfaces the view seam WITHOUT mount/render),
 // and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
 // across the DOM-less upstream programs.

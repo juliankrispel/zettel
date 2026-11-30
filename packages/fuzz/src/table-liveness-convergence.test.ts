@@ -4,9 +4,10 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, pid, doc, tx, liveBlockIds, serialize, type Doc, type IslandRun, type PositionId, type Transaction } from "@zettel/model";
+import { pid, doc, tx, liveBlockIds, serialize, type Doc, type IslandRun, type PositionId, type Transaction } from "@zettel/model";
 import { tableIsland, addRow, addColumn, removeRow, removeColumn } from "@zettel/test-islands";
-import { stableStringify } from "./properties.js";
+import { axisRevive } from "./arbitraries.js";
+import { bothOrders, stableStringify } from "./properties.js";
 
 const ISLAND: PositionId = pid("base", 1);
 const ROWS = [pid("row", 0), pid("row", 1), pid("row", 2)] as const;
@@ -21,9 +22,6 @@ const findTable = (d: Doc): IslandRun => {
   return isl;
 };
 
-const revive = (slotId: "rows" | "columns", id: PositionId, livenessId: PositionId): Transaction["ops"][number] =>
-  ({ op: "splice", deleteIds: [], reviveIds: [id], livenessId, path: [{ islandId: ISLAND, slotId }] });
-
 // One peer's liveness-touching op. Remove and revive draw from the SAME small id set (weighted up
 // relative to add) so two peers racing on the SAME id is reliably reached.
 const arbLivenessOp = (peer: string, counterBase: number): fc.Arbitrary<Transaction> => {
@@ -31,9 +29,9 @@ const arbLivenessOp = (peer: string, counterBase: number): fc.Arbitrary<Transact
   const meta = { origin: peer, peer };
   return fc.oneof(
     { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx(meta, removeRow(ISLAND, id, lid(0)))) },
-    { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx(meta, revive("rows", id, lid(1)))) },
+    { weight: 3, arbitrary: fc.constantFrom(...ROWS).map((id) => tx(meta, axisRevive(ISLAND, "rows", id, lid(1)))) },
     { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx(meta, removeColumn(ISLAND, id, lid(2)))) },
-    { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx(meta, revive("columns", id, lid(3)))) },
+    { weight: 2, arbitrary: fc.constantFrom(...COLS).map((id) => tx(meta, axisRevive(ISLAND, "columns", id, lid(3)))) },
     { weight: 1, arbitrary: fc.constantFrom(ROWS[1], "start" as const).map((after) => tx(meta, addRow(ISLAND, pid(`${peer}z`, 0), after))) },
     { weight: 1, arbitrary: fc.constantFrom(COLS[1], "start" as const).map((after) => tx(meta, addColumn(ISLAND, pid(`${peer}z`, 1), after))) },
   );
@@ -41,11 +39,6 @@ const arbLivenessOp = (peer: string, counterBase: number): fc.Arbitrary<Transact
 
 const arbLivenessPair: fc.Arbitrary<[Transaction, Transaction]> =
   fc.tuple(arbLivenessOp("a", 100), arbLivenessOp("b", 200));
-
-const bothOrders = (base: Doc, ta: Transaction, tb: Transaction): [Doc, Doc] => [
-  apply(apply(base, ta), tb),
-  apply(apply(base, tb), ta),
-];
 
 const reading = (island: IslandRun): string => stableStringify({
   liveRows: liveBlockIds(island.slots["rows"]!).map((p) => `${p.peer}:${p.counter}`),
