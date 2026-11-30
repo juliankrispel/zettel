@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The figure island — the SECOND reference module for the defineIsland* seam, and the
 // proof it is not table-shaped. Read top-to-bottom it is the whole extension: a fixed
-// TWO-slot shape (a read-only `media` slot + an editable `caption` slot), NO grid, and
+// TWO-slot shape (a read-only `media` slot + an editable `caption` slot), and
 // one declared attribute (`width`, a mark). The registration
 // call at the bottom wires the projection facet into the SAME
 // registry table uses; the VIEW is a value (`figureView`) the caller passes in `views`, and
@@ -26,7 +26,7 @@ export const figureDefinition = defineIsland("figure", { attrs: { width: "number
 export const isImageWidth = (width: unknown): width is number =>
   typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
 
-// A figure has exactly two named slots — neither is a grid cell. `media` is read-only
+// A figure has exactly two named slots. `media` is read-only
 // (rendered but never bound as an editing host); `caption` is the single editable host.
 const MEDIA: SlotId = "media";
 const CAPTION: SlotId = "caption";
@@ -44,10 +44,8 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
 const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const slotDoc = (island: IslandRun, slotId: SlotId): Doc => island.slots[slotId] ?? emptyDoc();
 
-// PROJECTION facet: build a slots-only (NON-grid) IslandNode — each slot's doc projected
-// via the layer's own `project`/`projectPure` (handed in as `projectSlot`, so this module
-// never imports a projection internal). Deliberately NO `grid` field — a figure is not a
-// table.
+// PROJECTION facet: each slot's doc projected via the layer's own `project`/`projectPure`
+// (handed in as `projectSlot`, so this module never imports a projection internal).
 const projectFigure = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => ({
   kind: "island",
   id: island.id,
@@ -68,18 +66,11 @@ const liveFigureSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] 
 
 // The figure VIEW (passed in `views`, not registered) — render: build a fresh `<figure>` shell for a "figure" IslandNode:
 //   (a) a `<div class="fig-media" ce=false>` holding the media slot tree, rendered
-//       read-only — it is not a `ctx.slot` region, so the mount never binds it as an
-//       editing host (rich media is a VIEW upgrade; the model still accepts media edits).
+//       read-only — `ctx.slot` with `editable: false` paints it without declaring a region, so
+//       the mount never binds it as an editing host (rich media is a VIEW upgrade; the model
+//       still accepts media edits).
 //   (b) a `<figcaption>` holding the caption slot tree — the single region the view
 //       declares (`ctx.slot`).
-// Each slot's interior is rendered via `ctx.renderBlock` into its OWN throwaway OffsetMap
-// (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
-// the whole figure as ONE opaque inline position (same discipline as table's cells).
-const renderSlot = (parent: HTMLElement, tree: ProjTree | undefined, ctx: IslandRenderCtx): void => {
-  const map = ctx.newOffsetMap(); // throwaway -- root map never merges this
-  if (tree) for (const child of tree.children) parent.appendChild(ctx.renderBlock(child, map));
-};
-
 const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const figure = document.createElement("figure");
   const islandZid = ctx.zid(node.id);
@@ -107,7 +98,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     failure.className = "asset-image-error";
     media.append(image, failure);
   } else {
-    renderSlot(media, node.slots[MEDIA], ctx);
+    ctx.slot(MEDIA, media, { editable: false });
   }
   figure.appendChild(media);
 
@@ -197,7 +188,6 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   caption.setAttribute("data-placeholder", "Add caption");
   caption.setAttribute("aria-label", "Figure caption");
   caption.setAttribute("aria-placeholder", "Add caption");
-  renderSlot(caption, node.slots[CAPTION], ctx);
   figure.appendChild(caption);
 
   const assetImage = media.querySelector("img");

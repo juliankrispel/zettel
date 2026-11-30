@@ -1,7 +1,7 @@
 import type { Attrs, PositionId, Props, SlotId } from "@zettel/model";
 export interface TextNode { readonly kind: "text"; readonly text: string; readonly attrs: Attrs }
 export interface InlineObjectNode { readonly kind: "inline-object"; readonly id: PositionId; readonly objectType: string; readonly props: Props }
-export interface IslandNode { readonly kind: "island"; readonly id: PositionId; readonly islandType: string; readonly props: Props; readonly attrs: Readonly<Record<string, unknown>>; readonly slots: Readonly<Record<SlotId, ProjTree>>; readonly grid?: readonly (readonly ProjTree[])[] }
+export interface IslandNode { readonly kind: "island"; readonly id: PositionId; readonly islandType: string; readonly props: Props; readonly attrs: Readonly<Record<string, unknown>>; readonly slots: Readonly<Record<SlotId, ProjTree>> }
 export type InlineNode = TextNode | InlineObjectNode | IslandNode;
 export interface BlockNode {
   readonly kind: "block";

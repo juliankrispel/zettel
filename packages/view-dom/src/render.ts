@@ -1,5 +1,5 @@
 import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
-import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
+import type { ProjTree, BlockNode, ChildNode, IslandNode, ShadowNode } from "@zettel/projection";
 import type { IslandRenderCtx, IslandView, IslandViews } from "./islands/island-view.js";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
@@ -195,35 +195,45 @@ const slugOf = (deletedBy: unknown): string | undefined => {
   return s.length > 0 ? s : undefined;
 };
 
-// The render ctx handed to an island VIEW (islands/island-view.ts): the block→DOM
-// renderer + the `data-z` key format + a throwaway per-cell OffsetMap factory, so a view
-// (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT importing a render.ts
-// internal. `renderBlock` is referenced lazily (an arrow) since it is a `const` declared
-// below this point -- the ctx object itself never calls it at construction time. Built per
-// island drawn: `renderBlock` carries the caller's `views` down to an island nested in a slot,
-// and `slot` records into this island's own region list. `slot` only stamps and records -- the
-// first render of an island runs inside the mount's root binding construction, before any cell
-// binding can exist, so the mount binds the recorded regions afterwards (`islandRegions`).
-// `drawn.done` is set once `render` has returned; a `slot` call after that is ignored.
-const islandRenderCtx = (views: IslandViews | undefined, islandId: PositionId, regions: Map<string, HTMLElement>, drawn: { done: boolean }): IslandRenderCtx => ({
-  zid,
-  // Index 0: a slot's children are rendered independently, so a shadow's view key is
-  // scoped to its own throwaway map and never competes with the root's.
-  renderBlock: (b, map) => renderChild(b, map, 0, views),
-  newOffsetMap: () => ({ blocks: new Map() }),
-  slot: (key, el) => {
-    if (drawn.done) return;
-    // A second call with the same key replaces the first: the element it declared stops being a region.
-    const previous = regions.get(key);
-    if (previous !== undefined && previous !== el) {
-      previous.removeAttribute("contenteditable");
-      previous.removeAttribute("data-z-slot");
-    }
-    el.setAttribute("contenteditable", "true");
-    el.setAttribute("data-z-slot", `${zid(islandId)}|${key}`);
-    regions.set(key, el);
-  },
-});
+// The render ctx handed to an island VIEW (islands/island-view.ts): the `data-z` key format
+// and `slot`, so a view (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT
+// importing a render.ts internal. Built per island drawn. `slot` paints the node's slot into
+// the element (carrying the caller's `views` down to an island nested in it) and, unless the view
+// asked otherwise, stamps and records the element as a region -- the first render of an island
+// runs inside the mount's root binding construction, before any cell binding can exist, so the
+// mount binds the recorded regions afterwards (`islandRegions`). `renderChild` is a `const`
+// declared below, which `slot` only reaches when called. `drawn.done` is set once `render` has
+// returned; a `slot` call after that is ignored.
+const islandRenderCtx = (views: IslandViews | undefined, node: IslandNode, regions: Map<string, HTMLElement>, drawn: { done: boolean }): IslandRenderCtx => {
+  const painted = new Map<string, HTMLElement>();
+  return {
+    zid,
+    slot: (key, el, opts) => {
+      if (drawn.done) return;
+      // A second call with the same key replaces the first: the element it painted is cleared.
+      const previous = painted.get(key);
+      if (previous !== undefined && previous !== el) {
+        previous.replaceChildren();
+        previous.removeAttribute("contenteditable");
+        previous.removeAttribute("data-z-slot");
+      }
+      painted.set(key, el);
+      regions.delete(key);
+      // Index 0: a slot's children are rendered independently, so a shadow's view key is
+      // scoped to its own throwaway map and never competes with the root's.
+      const map: OffsetMap = { blocks: new Map() };
+      const tree = Object.hasOwn(node.slots, key) ? node.slots[key] : undefined;
+      el.replaceChildren(...(tree?.children ?? []).map((child) => renderChild(child, map, 0, views)));
+      if (opts?.editable === false) {
+        el.setAttribute("contenteditable", "false");
+        return;
+      }
+      el.setAttribute("contenteditable", "true");
+      el.setAttribute("data-z-slot", `${zid(node.id)}|${key}`);
+      regions.set(key, el);
+    },
+  };
+};
 
 // The editable regions a view declared with `ctx.slot` the last time it drew this island
 // element. Kept against the element because a reused element is not drawn again.
@@ -372,7 +382,7 @@ export const captureInline = (
           const regions = new Map<string, HTMLElement>();
           const drawn = { done: false };
           try {
-            islandEl = view.render(inl, islandRenderCtx(views, inl.id, regions, drawn));
+            islandEl = view.render(inl, islandRenderCtx(views, inl, regions, drawn));
           } finally {
             drawn.done = true;
           }

@@ -50,19 +50,20 @@ test("project renders an island with recursively projected slots", () => {
   expect(((rootBlocks(isl.slots.caption!)[0]!.inline[0]!) as TextNode).text).toBe("hi");
 });
 
-test("project renders a table island as a grid of projected cells", () => {
+test("project renders a table island as projected cells under its slots", () => {
   const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
     [cellKey(pid("r", 0), pid("c", 0))]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A")),
   });
   const d = doc(marker(pid("p", 0), "paragraph"), t);
   const isl = rootBlocks(project(d))[0]!.inline.find((c) => c.kind === "island")!;
-  expect(isl.grid).toHaveLength(1);        // 1 row
-  expect(isl.grid![0]).toHaveLength(2);     // 2 cols
-  expect(((rootBlocks(isl.grid![0]![0]!)[0]!.inline[0]!) as TextNode).text).toBe("A");
+  const written = isl.slots[cellKey(pid("r", 0), pid("c", 0))]!;
+  const unwritten = isl.slots[cellKey(pid("r", 0), pid("c", 1))]!;
+  expect(Object.keys(isl.slots)).toHaveLength(2);        // 1 row x 2 cols
+  expect(((rootBlocks(written)[0]!.inline[0]!) as TextNode).text).toBe("A");
   // empty cell projects like an empty doc: one implicit empty paragraph
-  expect(isl.grid![0]![1]!.children).toHaveLength(1);
-  expect(isl.grid![0]![1]!.children[0]!.blockType).toBe("paragraph");
-  expect(rootBlocks(isl.grid![0]![1]!)[0]!.inline).toEqual([]);
+  expect(unwritten.children).toHaveLength(1);
+  expect(unwritten.children[0]!.blockType).toBe("paragraph");
+  expect(rootBlocks(unwritten)[0]!.inline).toEqual([]);
 });
 
 test("nests markers under their parent", () => {

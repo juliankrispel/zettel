@@ -2,7 +2,7 @@
 // The table island — the readable REFERENCE module for the defineIsland* seam. Read
 // top-to-bottom it is the whole extension: props shape, structural ops (each commenting
 // the `props` field it touches, so a reader sees *why* concurrent edits converge), the
-// convergent apply reducer, the projection facet (the `grid`), and — since Task 3 — the
+// convergent apply reducer, the projection facet (the cells under `slots`), and — since Task 3 — the
 // VIEW (`tableView`): the `<table>` DOM shell, each cell declared with `ctx.slot`. The registration
 // call at the bottom wires the model and projection facets; the view is passed in `views`.
 //
@@ -218,15 +218,17 @@ export const tableCells = (
   return out;
 };
 
-// PROJECTION facet: build the table's `grid` — one row of projected cell trees per live
-// row × live col (tombstoned rows/cols excluded). `projectSlot` is the layer's own
+// PROJECTION facet: the table's `slots` hold one projected cell per live row × live col
+// (tombstoned rows/cols excluded), an unwritten cell as an empty one. `projectSlot` is the layer's own
 // `project`/`projectPure`, handed in by the caller so this module never imports a
-// projection internal. `slots` stays empty on the returned node (mirrors the pre-registry
-// table branch, which never populated the generic `slots` map for a grid island).
+// projection internal.
 const projectTable = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => {
-  const rowIds = liveRowIds(island), colIds = liveColIds(island);
-  const grid = rowIds.map((rowId) => colIds.map((colId) => projectSlot(island.slots[cellKey(rowId, colId)] ?? emptyCellDoc())));
-  return { kind: "island", id: island.id, islandType: island.islandType, props: island.props, slots: {}, grid };
+  const colIds = liveColIds(island);
+  const slots = Object.fromEntries(liveRowIds(island).flatMap((rowId) => colIds.map((colId) => {
+    const key = cellKey(rowId, colId);
+    return [key, projectSlot(island.slots[key] ?? emptyCellDoc())] as const;
+  })));
+  return { kind: "island", id: island.id, islandType: island.islandType, props: island.props, slots };
 };
 
 // PROJECTION facet: live slot docs for corrections recursion — live row × live col
@@ -244,15 +246,10 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 };
 
 // The table VIEW (passed in `views`, not registered) — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
-// per grid row and one `<td data-z-table-cell>` per live row × live column. Each cell is
-// itself the editing region (`ctx.slot`). Each cell interior is rendered via `ctx.renderBlock`
-// like top-level content and gets its OWN throwaway OffsetMap
-// (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
-// the whole table as ONE opaque inline position, so its caret/offset space never sees a
-// cell-interior node.
+// per live row and one `<td data-z-table-cell>` per live row × live column. Each cell is
+// itself the editing region (`ctx.slot`, which paints the cell).
 const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const props = node.props;
-  const grid = node.grid ?? [];
   const table = document.createElement("table");
   const islandZid = ctx.zid(node.id);
   const rowIds = liveIds(
@@ -265,17 +262,13 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     props["colLiveness"] as Readonly<Record<string, LivenessEntry>> | undefined,
     props["deletedCols"] as PositionId[] | undefined,
   );
-  for (let r = 0; r < grid.length; r++) {
+  for (const rowId of rowIds) {
     const tr = document.createElement("tr");
-    const row = grid[r]!;
-    for (let c = 0; c < row.length; c++) {
-      const rowId = rowIds[r], colId = colIds[c];
-      const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
+    for (const colId of colIds) {
+      const slotId = cellKey(rowId, colId);
       const td = document.createElement("td");
       td.setAttribute("data-z-table-cell", `${islandZid}|${slotId}`);
       ctx.slot(slotId, td);
-      const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
-      for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       tr.appendChild(td);
     }
     table.appendChild(tr);

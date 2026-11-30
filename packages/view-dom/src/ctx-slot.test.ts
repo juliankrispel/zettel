@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeAll, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, island, pid, tx, setIslandAttr, type Doc, type Transaction } from "@zettel/model";
+import { doc, marker, text, island, pid, tx, setIslandAttr, materialize, docAtPath, spliceAt, positionCount, type Doc, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { PROBE_TYPE, probeIsland, tableIsland, cellKey, builtinViewsForTest, registerBuiltinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
@@ -22,12 +22,10 @@ const probeDoc = (): Doc =>
 
 // An `<aside>` holding one `<div>`, the body slot painted into it and declared its region.
 const asideView: IslandView = {
-  render: (node, ctx) => {
+  render: (_node, ctx) => {
     const aside = document.createElement("aside");
     aside.setAttribute("contenteditable", "false");
     const div = document.createElement("div");
-    const map = ctx.newOffsetMap();
-    for (const child of node.slots["body"]?.children ?? []) div.appendChild(ctx.renderBlock(child, map));
     ctx.slot("body", div);
     aside.appendChild(div);
     return aside;
@@ -173,6 +171,127 @@ test("outside: an element declared but never attached to the island's element ge
   };
   expect(() => { handle = mount(root, probeDoc(), { views: { [PROBE_TYPE]: outside } }); }).not.toThrow();
   expect(handle!.debugCell!(bodyKey)).toBeUndefined();
-  // Never bound, not bound-then-dropped: a binding's first reconcile would have painted the body into it.
-  expect(detached!.childNodes.length).toBe(0);
+  expect(islandRegions(root.querySelector<HTMLElement>("aside")!).map((r) => r.host)).toEqual([detached]);
+});
+
+const twoParagraphs = (): Doc =>
+  doc(marker(pid("bm", 0), "paragraph"), text(pid("bx", 0), "one"), marker(pid("bm", 1), "paragraph"), text(pid("bx", 1), "two"));
+const probeWith = (body: Doc): Doc => doc(marker(pid("p", 0), "paragraph"), probeIsland(P, body));
+const only = (key: string, opts?: { editable?: boolean }, type = PROBE_TYPE): IslandViews => ({
+  [type]: {
+    render: (_node, ctx) => {
+      const el = document.createElement("div");
+      ctx.slot(key, el, opts);
+      const shell = document.createElement("aside");
+      shell.appendChild(el);
+      return shell;
+    },
+  },
+});
+
+test("ctx.slot paints the slot: a view that only declares a region gets the slot's blocks inside it", () => {
+  const d = probeWith(twoParagraphs());
+  const { root: out } = render(d, project(d), { views: only("body") });
+  const el = out.querySelector<HTMLElement>("aside > div")!;
+  expect([...el.children].map((c) => c.textContent)).toEqual(["one", "two"]);
+});
+
+test("ctx.slot with editable:false paints without declaring a region", () => {
+  const d = probeWith(twoParagraphs());
+  const { root: out } = render(d, project(d), { views: only("body", { editable: false }) });
+  const el = out.querySelector<HTMLElement>("aside > div")!;
+  expect(el.textContent).toBe("onetwo");
+  expect(el.getAttribute("contenteditable")).toBe("false");
+  expect(el.hasAttribute("data-z-slot")).toBe(false);
+  expect(islandRegions(out.querySelector<HTMLElement>("aside")!)).toEqual([]);
+
+  handle = mount(root, d, { views: only("body", { editable: false }) });
+  expect(handle.debugCell!(bodyKey)).toBeUndefined();
+  const commits: Transaction[] = [];
+  handle.onCommit((t) => commits.push(t));
+  typeAtEnd(root.querySelector<HTMLElement>("aside > div")!, "X");
+  expect(commits.flatMap((t) => t.ops).filter((op) => op.path !== undefined)).toEqual([]);
+  expect(root.querySelector("aside > div")!.textContent).toBe("onetwo");
+});
+
+test("a slot that is not stored paints nothing without a mount, and shows one empty block under a mount", () => {
+  const d = probeDoc();
+  const { root: out } = render(d, project(d), { views: only("other") });
+  expect(out.querySelector("aside > div")!.childNodes.length).toBe(0);
+
+  handle = mount(root, d, { views: only("other") });
+  const region = root.querySelector<HTMLElement>("aside > div")!;
+  expect(region.children.length).toBe(1);
+  expect(region.firstElementChild!.textContent).toBe("");
+  region.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+  const live = root.querySelector<HTMLElement>("aside > div")!;
+  const range = document.createRange();
+  range.setStart(live.querySelector("p")!, 0);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  live.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "Z", cancelable: true, bubbles: true }));
+  expect(materialize(docAtPath(handle.getDoc(), [{ islandId: P, slotId: "other" }]))).toContain("Z");
+});
+
+test("a slot keyed __proto__ is painted when stored and empty when not", () => {
+  const body = doc(marker(pid("pm", 0), "paragraph"), text(pid("px", 0), "proto"));
+  // A type with no projection facet: its slots are projected generically, own keys only.
+  const views = only("__proto__", undefined, "bare");
+  const withProto = doc(marker(pid("p", 0), "paragraph"),
+    island(P, "bare", {}, Object.defineProperty({}, "__proto__", { value: body, enumerable: true })));
+  const a = render(withProto, project(withProto), { views });
+  expect(a.root.querySelector("aside > div")!.textContent).toBe("proto");
+  const without = doc(marker(pid("p", 0), "paragraph"), island(P, "bare", {}, {}));
+  const b = render(without, project(without), { views });
+  expect(b.root.querySelector("aside > div")!.childNodes.length).toBe(0);
+});
+
+test("a second ctx.slot with the same key clears what the first painted", () => {
+  let first: HTMLElement | undefined;
+  const view: IslandView = {
+    render: (_node, ctx) => {
+      const aside = document.createElement("aside");
+      first = document.createElement("div");
+      const second = document.createElement("div");
+      aside.append(first, second);
+      ctx.slot("body", first);
+      ctx.slot("body", second);
+      return aside;
+    },
+  };
+  const d = probeDoc();
+  render(d, project(d), { views: { [PROBE_TYPE]: view } });
+  expect(first!.childNodes.length).toBe(0);
+  expect(first!.hasAttribute("contenteditable")).toBe(false);
+  expect(first!.hasAttribute("data-z-slot")).toBe(false);
+});
+
+test("ctx.slot after render returned paints nothing", () => {
+  let kept: IslandRenderCtx | undefined;
+  const view: IslandView = { render: (_node, ctx) => { kept = ctx; return document.createElement("aside"); } };
+  const d = probeDoc();
+  render(d, project(d), { views: { [PROBE_TYPE]: view } });
+  const el = document.createElement("div");
+  kept!.slot("body", el);
+  expect(el.childNodes.length).toBe(0);
+});
+
+test("an island nested in a painted slot is drawn with the caller's views", () => {
+  const F = pid("nf", 0);
+  const body = doc(marker(pid("nm", 0), "paragraph"), island(F, "figure", {}, { caption: doc(marker(pid("nc", 0), "paragraph"), text(pid("ncx", 0), "CAP")) }));
+  const d = probeWith(body);
+  const { root: out } = render(d, project(d), { views: { ...builtinViewsForTest, ...only("body") } });
+  expect(out.querySelector(`aside > div figure[data-z-island="${F.peer}:${F.counter}"]`)).not.toBeNull();
+});
+
+test("typing in a painted region does not rebuild the island", () => {
+  handle = mount(root, probeDoc(), { views });
+  const before = root.querySelector<HTMLElement>("aside")!;
+  const body = docAtPath(handle.getDoc(), [{ islandId: P, slotId: "body" }]);
+  handle.dispatch(spliceAt(body, positionCount(body), 0, [text(pid("tx", 0), "Q")], undefined, [{ islandId: P, slotId: "body" }]));
+  const after = root.querySelector<HTMLElement>("aside")!;
+  expect(after === before).toBe(true);
+  expect(after.querySelector("div")!.textContent).toBe("hiQ");
 });
