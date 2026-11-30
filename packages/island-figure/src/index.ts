@@ -54,7 +54,7 @@ const slotDoc = (island: IslandRun, slotId: SlotId): Doc => island.slots[slotId]
 // via the layer's own `project`/`projectPure` (handed in as `projectSlot`, so this module
 // never imports a projection internal). Deliberately NO `grid` field — a figure is not a
 // table.
-const projectFigure = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => ({
+const projectFigure = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => ({
   kind: "island",
   id: island.id,
   islandType: island.islandType,

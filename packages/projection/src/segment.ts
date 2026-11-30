@@ -1,4 +1,4 @@
-import { attrsEqual, defaultSchema, isDeleted, offsetOf, type Doc, type PositionId, type Schema } from "@zettel/model";
+import { attrsEqual, defaultSchema, isDeleted, offsetOf, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -120,6 +120,20 @@ export const declaredAttrs = (
   return out === undefined ? undefined : Object.freeze(out);
 };
 
+// The attributes an island carries: for each name its type declares, the winning mark's value over
+// its position, else the birth value of the same name in its props. A name nothing sets is absent.
+// Shared by both readings' island builders.
+export const islandAttrs = (
+  folded: Readonly<Record<string, unknown>>, island: IslandRun, schema: Schema,
+): Readonly<Record<string, unknown>> => {
+  const out: Record<string, unknown> = {};
+  for (const name of schema.islandAttrNamesOf(island.islandType)) {
+    if (Object.hasOwn(folded, name)) out[name] = folded[name];
+    else if (Object.hasOwn(island.props, name) && island.props[name] != null) out[name] = island.props[name];
+  }
+  return Object.freeze(out);
+};
+
 // 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
 export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
@@ -207,12 +221,13 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
     }
     if (r.kind === "island") {
       const facet = getIslandProjection(r.islandType);
+      const attrs = islandAttrs(marks.attrsAt(offset), r, schema);
       let node: IslandNode;
       if (facet) {
-        node = facet.project(r, projectSlot);
+        node = { ...facet.project(r, projectSlot), attrs };
       } else {
         const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
-        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
+        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
       }
       items.push({ kind: "inline", node });
       offset += 1; continue;

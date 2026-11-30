@@ -50,7 +50,7 @@ export const setFlag = (islandId: PositionId, id: PositionId, value: boolean): I
   return { op: "island", islandId, change };
 };
 
-const projectProbe = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => ({
+const projectProbe = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => ({
   kind: "island",
   id: island.id,
   islandType: island.islandType,

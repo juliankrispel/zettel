@@ -5,7 +5,7 @@ import {
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
   IMPLICIT, key as blockKey, mergeInline, buildClassAt, isBlockDecoration, resolveDecorations,
-  deadMarkerTypeIn, encloseRootInvalid, isUnknownBlock, declaredAttrs,
+  deadMarkerTypeIn, encloseRootInvalid, isUnknownBlock, declaredAttrs, islandAttrs,
   type AbsoluteDecoration, type AssembledBlock, type DeadTypeResolver, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
@@ -250,12 +250,13 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
     }
     if (r.kind === "island") {
       const facet = getIslandProjection(r.islandType);
+      const attrs = islandAttrs(foldAttrsAt(overlapping, offset), r, schema);
       let node: IslandNode;
       if (facet) {
-        node = facet.project(r, projectSlot);
+        node = { ...facet.project(r, projectSlot), attrs };
       } else {
         const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
-        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
+        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
       }
       items.push({ kind: "inline", node });
       offset += 1;

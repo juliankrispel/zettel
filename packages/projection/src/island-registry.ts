@@ -11,7 +11,7 @@ import type { Repair } from "./repairs.js";
 // `projectSlot` CALLBACK — the layer's own `project`/`projectPure` — rather than
 // importing one directly, so the facet never hard-imports a projection internal.
 export interface IslandProjectionFacet {
-  readonly project: (island: IslandRun, projectSlot: (d: Doc) => ProjTree) => IslandNode;
+  readonly project: (island: IslandRun, projectSlot: (d: Doc) => ProjTree) => Omit<IslandNode, "attrs">;
   readonly liveSlots: (island: IslandRun) => { slotId: string; slotDoc: Doc }[];
   readonly corrections: (island: IslandRun) => Repair[];
 }

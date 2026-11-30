@@ -223,7 +223,7 @@ export const tableCells = (
 // `project`/`projectPure`, handed in by the caller so this module never imports a
 // projection internal. `slots` stays empty on the returned node (mirrors the pre-registry
 // table branch, which never populated the generic `slots` map for a grid island).
-const projectTable = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => {
+const projectTable = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => {
   const rowIds = liveRowIds(island), colIds = liveColIds(island);
   const grid = rowIds.map((rowId) => colIds.map((colId) => projectSlot(island.slots[cellKey(rowId, colId)] ?? emptyCellDoc())));
   return { kind: "island", id: island.id, islandType: island.islandType, props: island.props, slots: {}, grid };

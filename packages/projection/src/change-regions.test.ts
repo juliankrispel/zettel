@@ -130,7 +130,7 @@ test("a rendered diff groups into whole words", () => {
 // figure or any other island as the placeholder it displays as, and take the conversation hanging
 // off it with it.
 test("objects survive whole, and the text between them is grouped around them", () => {
-  const island = { kind: "island" as const, id: pid("i", 1), islandType: "comment-thread", props: {}, slots: {} };
+  const island = { kind: "island" as const, id: pid("i", 1), islandType: "comment-thread", props: {}, attrs: {}, slots: {} };
   const aligned = wordAlignedTree(treeOf([
     { kind: "text", text: "before", attrs: { deleted: true, deletedBy: "nik" } },
     island,
