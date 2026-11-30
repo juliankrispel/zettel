@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, type IslandRun } from "@zettel/model";
-import { registerFigureIsland } from "@zettel/island-figure";
 import { registerTableIsland } from "@zettel/island-table";
 import { builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
@@ -46,7 +45,6 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
-  registerFigureIsland();
   registerTableIsland();
   root = document.createElement("div");
   document.body.appendChild(root);

@@ -1,23 +1,20 @@
 /// <reference lib="dom" />
-// The figure island — the SECOND reference module for the defineIsland* seam, and the
-// proof it is not table-shaped. Read top-to-bottom it is the whole extension: a fixed
-// TWO-slot shape (a read-only `media` slot + an editable `caption` slot), and
-// one declared attribute (`width`, a mark). The registration
-// call at the bottom wires the projection facet into the SAME
-// registry table uses; the VIEW is a value (`figureView`) the caller passes in `views`, and
-// caption editing "just works": the view declares the caption with `ctx.slot` and the mount
-// binds it — the mount never names `figure` or `caption`.
+// The figure island — a fixed TWO-slot shape (a read-only `media` slot + an editable
+// `caption` slot) and one declared attribute (`width`, a mark). It registers nothing: core
+// reads it like any island type, every stored slot under its key. The VIEW is a value
+// (`figureView`) the caller passes in `views`, and caption editing "just works": the view
+// declares the caption with `ctx.slot` and the mount binds it — the mount never names
+// `figure` or `caption`.
 //
-// Pin 1 (mirrors table.ts): imports ONLY the public `@zettel/model` / `@zettel/projection`
-// package seams + the `@zettel/view-dom/island-view` cross-package subpath view seam —
-// never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
-// DOM-typed view still type-checks when this module is pulled into a DOM-less
-// upstream program (model/projection/fuzz) via `@zettel/test-islands`.
+// Imports ONLY the public `@zettel/model` / `@zettel/projection` package seams + the
+// `@zettel/view-dom/island-view` cross-package subpath view seam — never a core-internal
+// path, never a `../` escape. Carries the `dom` lib reference so the DOM-typed view still
+// type-checks when this module is pulled into a DOM-less upstream program
+// (model/projection/fuzz) via `@zettel/test-islands`.
 import { bindImageStatus } from "./asset-status.js";
-import { arrayStore, defineIsland } from "@zettel/model";
+import { defineIsland } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun } from "@zettel/model";
-import { defineIslandProjection } from "@zettel/projection";
-import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
+import type { IslandNode } from "@zettel/projection";
 import type { IslandRenderCtx, IslandView } from "@zettel/view-dom/island-view";
 
 // The figure's one attribute: a width is a mark on its position, written with `setIslandAttr`.
@@ -39,30 +36,6 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
   props: {},
   slots: { [MEDIA]: media, [CAPTION]: caption },
 });
-
-// Fallback empty Doc for a possibly-absent slot (a well-formed figure always has both).
-const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
-const slotDoc = (island: IslandRun, slotId: SlotId): Doc => island.slots[slotId] ?? emptyDoc();
-
-// PROJECTION facet: each slot's doc projected via the layer's own `project`/`projectPure`
-// (handed in as `projectSlot`, so this module never imports a projection internal).
-const projectFigure = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => ({
-  kind: "island",
-  id: island.id,
-  islandType: island.islandType,
-  props: island.props,
-  slots: {
-    [MEDIA]: projectSlot(slotDoc(island, MEDIA)),
-    [CAPTION]: projectSlot(slotDoc(island, CAPTION)),
-  },
-});
-
-// PROJECTION facet: both slots are always live (a figure has no tombstone/liveness shape),
-// so the corrections recursion visits both media and caption.
-const liveFigureSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] => [
-  { slotId: MEDIA, slotDoc: slotDoc(island, MEDIA) },
-  { slotId: CAPTION, slotDoc: slotDoc(island, CAPTION) },
-];
 
 // The figure VIEW (passed in `views`, not registered) — render: build a fresh `<figure>` shell for a "figure" IslandNode:
 //   (a) a `<div class="fig-media" ce=false>` holding the media slot tree, rendered
@@ -198,21 +171,6 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 // The figure's view, handed to `mount`/`render`/`createEditor` as `views.figure`.
 export const figureView: IslandView = {
   render: (node, ctx) => renderFigure(node, ctx),
-};
-
-// The single explicit call (Pin 2) that wires figure's projection code into the
-// registry -- and nothing else. Idempotent — `defineIsland*` is a map set. Drawing a figure also
-// needs `figureView` passed in `views` to `mount`/`render` (or `createEditor`, which passes the
-// built-in views itself); without it the figure is drawn as the `￼` placeholder, with no error.
-// `createEditor` calls it alongside registerTableIsland; test setup calls it via
-// `@zettel/test-islands`'s registerBuiltinIslandsForTest.
-export const registerFigureIsland = (): void => {
-  defineIslandProjection("figure", {
-    project: (island, projectSlot) => projectFigure(island, projectSlot),
-    liveSlots: (island) => liveFigureSlots(island),
-    // A figure has no invalid-nesting shape of its own to repair.
-    corrections: (): Repair[] => [],
-  });
 };
 
 export { registerFileIsland, fileView, isFileProps, fileCardHtml, type FileProps } from "./file.js";

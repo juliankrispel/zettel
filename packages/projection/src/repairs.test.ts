@@ -87,8 +87,8 @@ test("corrections recurses into island slot docs", () => {
 // Island-registry carried debt: repairs.ts's island recursion only ever consulted a
 // registered type's `liveSlots` for the per-slot recursion; the projection facet's own
 // `corrections(island)` — the island's OWN structural repairs — was registered but
-// never called. Table/figure both
-// return `corrections: () => []` today, so this was silent dead wiring. A stub island
+// never called. The table
+// returns `corrections: () => []` today, so this was silent dead wiring. A stub island
 // type proves the facet call is LIVE (the repair surfaces) and PATH-CORRECT (prefixed
 // into the slot the marker lives in) — real docs are unaffected either way.
 test("repairs.ts wires an island's own corrections facet, path-prefixed into the slot its marker lives in", () => {

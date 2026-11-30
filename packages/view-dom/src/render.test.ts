@@ -408,8 +408,8 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
 });
 
 test("an island type with no view passed in renders the ￼ placeholder", () => {
-  // "figure" is now a REAL registered type (see figure.test.ts), so use a genuinely
-  // unregistered type here to exercise the no-view placeholder path.
+  // "figure" has a view in figure.test.ts, so use a type with none here to exercise the
+  // no-view placeholder path.
   const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "mystery", {}, { caption: inner }));
   const { root } = render(d, project(d));

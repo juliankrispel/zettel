@@ -9,14 +9,12 @@ import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
-import { figureIsland, figureView, registerFigureIsland } from "@zettel/island-figure";
+import { figureIsland, figureView } from "@zettel/island-figure";
 
-// Task 2 (figure-island slice): `figure` is a real, registered SECOND island type — a
-// structurally-different 2-slot shape (read-only `media` + editable `caption`, NO grid,
-// NO structural ops) that works end-to-end through the UNCHANGED mount/createBinding
-// machinery. These gates prove the defineIsland seam is island-type-agnostic across
-// the projection facet (registered; the figure has no model facet) and the view (an object passed in `views`),
-// with zero core changes.
+// `figure` is a SECOND island type — a structurally-different 2-slot shape (read-only
+// `media` + editable `caption`, NO structural ops) that works end-to-end through the
+// UNCHANGED mount/createBinding machinery. It registers nothing: core reads it like any
+// island type, and its view is an object passed in `views`.
 
 const views = { figure: figureView };
 
@@ -37,7 +35,6 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
-  registerFigureIsland(); // idempotent; the projection facet is needed even by render()
   root = document.createElement("div");
   document.body.appendChild(root);
 });
@@ -108,6 +105,30 @@ test("an uploaded figure with no persisted caption slot exposes an empty editabl
   expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toContain("A useful caption");
   expect(root.querySelector("figcaption")?.textContent).toContain("A useful caption");
   expect(handle.escapes()).toBe(0);
+});
+
+test("a figure whose caption is not stored: empty region without a mount; one empty block under a mount; typing creates the caption", () => {
+  const d = uploadedFigureDoc();
+  const { root: out } = render(d, project(d), { views });
+  const inert = out.querySelector<HTMLElement>("figcaption")!;
+  expect(inert.getAttribute("data-z-slot")).toBe(`${FIG_ZID}|caption`);
+  expect(inert.childNodes).toHaveLength(0);
+
+  handle = mount(root, d, { views });
+  let cap = root.querySelector<HTMLElement>("figcaption")!;
+  expect(cap.children).toHaveLength(1);
+  expect(cap.children[0]!.tagName).toBe("P");
+  expect(cap.textContent).toBe("");
+
+  cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+  cap = root.querySelector<HTMLElement>("figcaption")!;
+  const range = document.createRange();
+  range.setStart(cap.querySelector("p")!, 0);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  cap.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "hello", cancelable: true, bubbles: true }));
+  expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toContain("hello");
 });
 
 test("the first pointerdown on an unpersisted caption keeps focus in the materialised caption", () => {

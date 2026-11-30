@@ -4,7 +4,7 @@ import {
   apply, createAllocator, createSchema, defineBlock, doc, docAtPath, island, marker, pid, text,
   type Doc,
 } from "@zettel/model";
-import { figureView, registerFigureIsland } from "@zettel/island-figure";
+import { figureView } from "@zettel/island-figure";
 import { mount, type MountHandle } from "./mount.js";
 import { planEdit } from "./input.js";
 
@@ -22,7 +22,6 @@ const liveMarkerTypes = (d: Doc): string[] => {
 let root: HTMLElement;
 let handle: MountHandle | undefined;
 beforeEach(() => {
-  registerFigureIsland();
   root = document.createElement("div");
   document.body.appendChild(root);
 });

@@ -6,15 +6,15 @@ import { tableIsland, cellKey, figureIsland, registerBuiltinIslandsForTest, buil
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 
-// Task 4 of the island registry work: the "registry is real" scenarios. Both `table` and
-// `figure` are island types with registered projection code (table also model code), and views passed in; THIS file proves they COEXIST in one
+// Task 4 of the island registry work: the "registry is real" scenarios. `table` registers
+// projection and model code, `figure` registers nothing, and both have views passed in; THIS file proves they COEXIST in one
 // document/mount without cross-capture -- a scenario no earlier gate exercised (table.test
 // only ever mounts a table, figure.test only ever mounts a figure) -- plus a
 // characterization of the nested (figure-in-a-cell) shape the cross-capture filter
 // protects against.
 
 beforeEach(() => {
-  registerBuiltinIslandsForTest(); // idempotent; registers table + figure
+  registerBuiltinIslandsForTest(); // idempotent; registers table, file and the probe
 });
 
 let root: HTMLElement;

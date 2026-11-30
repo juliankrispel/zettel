@@ -2,12 +2,11 @@
 import { expect, test } from "vitest";
 import { apply, doc, island, marker, pid, setIslandAttr, spliceAt, text, tx } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { figureView, registerFigureIsland } from "@zettel/island-figure";
+import { figureView } from "@zettel/island-figure";
 import { testSchema } from "@zettel/test-islands";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 
-registerFigureIsland();
 const views = { figure: figureView };
 
 const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;

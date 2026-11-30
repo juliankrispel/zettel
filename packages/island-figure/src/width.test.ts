@@ -4,9 +4,7 @@ import {
   pid, redo, serialize, setIslandAttr, tx, undo, type Doc,
 } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { figureDefinition, registerFigureIsland } from "./index.js";
-
-registerFigureIsland();
+import { figureDefinition } from "./index.js";
 
 const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figureDefinition] });
 const ID = pid("image", 1);

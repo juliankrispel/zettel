@@ -5,9 +5,7 @@ import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import type { OffsetMap, OffsetMapEntry } from "./render.js";
-import { figureView, registerFigureIsland } from "@zettel/island-figure";
-
-registerFigureIsland();
+import { figureView } from "@zettel/island-figure";
 
 // Fixture A: two sibling leaf blocks, each with a single text run.
 // Ids are spaced out (peer "a", gaps of >=20) so no text run's counter range

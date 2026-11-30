@@ -2,7 +2,7 @@ import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, pa
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland, tableView } from "@zettel/island-table";
-import { figureDefinition, isImageWidth, registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
+import { figureDefinition, isImageWidth, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -346,14 +346,13 @@ export const createEditor = (opts?: {
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
-  // (table + figure) by default, BEFORE the first project/mount below, so a consumer using
+  // (table + file) by default, BEFORE the first project/mount below, so a consumer using
   // `@zettel/editor` gets working islands out of the box. `registerBuiltinIslands: false`
   // opts out (e.g. an app that wants to register its OWN island set exclusively). Both
   // register calls are idempotent (defineIsland* is a Map.set), so this is always safe to
   // run even if the app also registers explicitly elsewhere.
   if (opts?.registerBuiltinIslands !== false) {
     registerTableIsland();
-    registerFigureIsland();
     registerFileIsland();
   }
   const views: IslandViews = {

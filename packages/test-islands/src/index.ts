@@ -12,7 +12,7 @@
 // and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
 // across the DOM-less upstream programs.
 import { registerTableIsland, tableView } from "@zettel/island-table";
-import { registerFigureIsland, registerFileIsland, figureView, fileView, figureDefinition } from "@zettel/island-figure";
+import { registerFileIsland, figureView, fileView, figureDefinition } from "@zettel/island-figure";
 import { createSchema, defaultDefinitions } from "@zettel/model";
 import type { IslandViews } from "@zettel/view-dom/island-view";
 import { registerProbeIsland } from "./probe-island.js";
@@ -27,7 +27,6 @@ export const builtinViewsForTest: IslandViews = { table: tableView, figure: figu
 // Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.
 export const registerBuiltinIslandsForTest = (): void => {
   registerTableIsland();
-  registerFigureIsland();
   registerFileIsland();
   registerProbeIsland();
 };
