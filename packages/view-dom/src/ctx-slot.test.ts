@@ -268,6 +268,26 @@ test("a second ctx.slot with the same key clears what the first painted", () => 
   expect(first!.hasAttribute("data-z-slot")).toBe(false);
 });
 
+test("a second ctx.slot on the same element with editable:false leaves no region stamp on it", () => {
+  let el: HTMLElement | undefined;
+  const view: IslandView = {
+    render: (_node, ctx) => {
+      const aside = document.createElement("aside");
+      el = document.createElement("div");
+      aside.appendChild(el);
+      ctx.slot("body", el);
+      ctx.slot("body", el, { editable: false });
+      return aside;
+    },
+  };
+  const d = probeDoc();
+  const { root: out } = render(d, project(d), { views: { [PROBE_TYPE]: view } });
+  expect(el!.hasAttribute("data-z-slot")).toBe(false);
+  expect(el!.getAttribute("contenteditable")).toBe("false");
+  expect(el!.textContent).toBe("hi");
+  expect(islandRegions(out.querySelector<HTMLElement>("aside")!)).toEqual([]);
+});
+
 test("ctx.slot after render returned paints nothing", () => {
   let kept: IslandRenderCtx | undefined;
   const view: IslandView = { render: (_node, ctx) => { kept = ctx; return document.createElement("aside"); } };

@@ -8,7 +8,7 @@ import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
-import type { IslandView, IslandViews } from "./islands/island-view.js";
+import type { IslandRenderCtx, IslandView, IslandViews } from "./islands/island-view.js";
 
 // `ctx.blocks(key)`: the ids of a stored slot's live blocks, in order. The island's element is
 // rebuilt when an answer a draw got would now differ. The type has no model code and no projection
@@ -129,6 +129,60 @@ test("the island is not rebuilt when a slot it did not ask about changes", () =>
   const grown = change(typed, addRow(typed, "extra", 2));
   reconcile(root, project(grown), undefined, undefined, { views });
   expect(shellOf(root) === before, "a block in a slot it never read").toBe(true);
+});
+
+test("a slot is walked only when its document changed, not on every edit elsewhere in the island", () => {
+  let walks = 0;
+  const counted = (d: Doc): Doc => {
+    const inner = d.store.runs.bind(d.store);
+    return { ...d, store: { ...d.store, runs: () => { if (new Error().stack!.includes("liveBlockIds")) walks++; return inner(); } } };
+  };
+  const d = withSlots({ items: counted(rows(0, 1)), note: para(5, "n") });
+  const { root } = render(d, project(d), { views });
+  const before = shellOf(root);
+  expect(walks, "the draw walks items once").toBe(1);
+
+  walks = 0;
+  let cur = d;
+  for (let n = 0; n < 3; n++) {
+    const note = slotOf(cur, "note");
+    cur = change(cur, spliceAt(note, positionCount(note), 0, [text(pid("t", 20 + n), "!")], undefined, path("note")));
+    reconcile(root, project(cur), undefined, undefined, { views });
+  }
+  expect(walks).toBe(0);
+  expect(shellOf(root) === before).toBe(true);
+
+  const swapped = withSlots({ items: counted(rows(0, 1)), note: slotOf(cur, "note") });
+  reconcile(root, project(swapped), undefined, undefined, { views });
+  expect(walks, "a different document object is walked once and compared by value").toBe(1);
+  expect(shellOf(root) === before).toBe(true);
+});
+
+test("a ctx.blocks call after render returned answers [] and is not remembered", () => {
+  let kept: IslandRenderCtx | undefined;
+  const late: IslandViews = { bare: { render: (_node, ctx) => { kept = ctx; return document.createElement("section"); } } };
+  const d = withSlots({ items: rows(0, 1) });
+  const { root } = render(d, project(d), { views: late });
+  expect(kept!.blocks("items")).toEqual([]);
+  const before = shellOf(root);
+  reconcile(root, project(change(d, addRow(d, "items", 0))), undefined, undefined, { views: late });
+  expect(shellOf(root) === before).toBe(true);
+});
+
+test("a view that starts asking is rebuilt for that key from then on", () => {
+  const maybe: IslandViews = {
+    bare: { render: (node, ctx) => {
+      if (node.props["list"] === true) ctx.blocks("items");
+      return document.createElement("section");
+    } },
+  };
+  const quiet = withSlots({ items: rows(0) }, { list: false });
+  const { root } = render(quiet, project(quiet), { views: maybe });
+  const asking = withSlots({ items: rows(0) }, { list: true });
+  reconcile(root, project(asking), undefined, undefined, { views: maybe });
+  const second = shellOf(root);
+  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, undefined, { views: maybe });
+  expect(shellOf(root) === second).toBe(false);
 });
 
 test("a view that stops asking is no longer rebuilt for that key", () => {

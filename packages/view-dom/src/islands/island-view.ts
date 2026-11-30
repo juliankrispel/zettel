@@ -25,10 +25,13 @@ export interface IslandRenderCtx {
    *  editable region. `{ editable: false }` only paints: no region is recorded and `el` is marked
    *  non-editable. Call during `render`; a later call is ignored. A slot the node does not carry
    *  paints nothing. `el` is an element inside the one `render` returns, never that element itself:
-   *  the returned element is always made non-editable. */
+   *  the returned element is always made non-editable. Core paints at draw time only: under a mount
+   *  the region's binding keeps it current; without a mount (`render`, `renderInert`, bare
+   *  `reconcile`) a reused island's painted regions are not repainted. */
   readonly slot: (key: string, el: HTMLElement, opts?: { readonly editable?: boolean }) => void;
   /** The ids of slot `key`'s live blocks, in document order; [] for a slot that is not stored.
-   *  The island's element is rebuilt when an answer this returned would now be different. */
+   *  The island's element is rebuilt when an answer this returned would now be different. Call
+   *  during `render`; a later call answers []. */
   readonly blocks: (key: string) => readonly PositionId[];
 }
 

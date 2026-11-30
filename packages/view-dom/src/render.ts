@@ -195,75 +195,73 @@ const slugOf = (deletedBy: unknown): string | undefined => {
   return s.length > 0 ? s : undefined;
 };
 
-// The render ctx handed to an island VIEW (islands/island-view.ts): the `data-z` key format
-// and `slot`, so a view (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT
-// importing a render.ts internal. Built per island drawn. `slot` paints the node's slot into
-// the element (carrying the caller's `views` down to an island nested in it) and, unless the view
-// asked otherwise, stamps and records the element as a region -- the first render of an island
-// runs inside the mount's root binding construction, before any cell binding can exist, so the
-// mount binds the recorded regions afterwards (`islandRegions`). `renderChild` is a `const`
-// declared below, which `slot` only reaches when called. `drawn.done` is set once `render` has
-// returned; a `slot` call after that is ignored.
-const islandRenderCtx = (views: IslandViews | undefined, node: IslandNode, regions: Map<string, HTMLElement>, answers: Map<string, string>, drawn: { done: boolean }): IslandRenderCtx => {
-  const painted = new Map<string, HTMLElement>();
-  return {
-    zid,
-    blocks: (key) => {
-      const ids = blocksOf(node, key);
-      if (!drawn.done) answers.set(key, answerOf(ids));
-      return ids;
-    },
-    slot: (key, el, opts) => {
-      if (drawn.done) return;
-      // A second call with the same key replaces the first: the element it painted is cleared.
-      const previous = painted.get(key);
-      if (previous !== undefined && previous !== el) {
-        previous.replaceChildren();
-        previous.removeAttribute("contenteditable");
-        previous.removeAttribute("data-z-slot");
-      }
-      painted.set(key, el);
-      regions.delete(key);
-      // Index 0: a slot's children are rendered independently, so a shadow's view key is
-      // scoped to its own throwaway map and never competes with the root's.
-      const map: OffsetMap = { blocks: new Map() };
-      const tree = Object.hasOwn(node.slots, key) ? node.slots[key] : undefined;
-      el.replaceChildren(...(tree?.children ?? []).map((child) => renderChild(child, map, 0, views)));
-      if (opts?.editable === false) {
-        el.setAttribute("contenteditable", "false");
-        return;
-      }
-      el.setAttribute("contenteditable", "true");
-      el.setAttribute("data-z-slot", `${zid(node.id)}|${key}`);
-      regions.set(key, el);
-    },
-  };
-};
-
-const blocksOf = (node: IslandNode, key: string): PositionId[] => {
-  const docs = islandSlotDocs(node);
-  return docs !== undefined && Object.hasOwn(docs, key) ? liveBlockIds(docs[key]!) : [];
-};
-const answerOf = (ids: readonly PositionId[]): string => ids.map(zid).join(" ");
-
-// The editable regions a view declared with `ctx.slot` the last time it drew this island
-// element. Kept against the element because a reused element is not drawn again.
-const islandRegionsSeen = new WeakMap<HTMLElement, readonly { slotId: string; host: HTMLElement }[]>();
+// What an island's element was last built from, kept against the element because a reused element
+// is not drawn again: the canonical JSON of its `.props` and `.attrs`, the elements `ctx.slot`
+// painted (`editable` ones are the regions the mount binds), and what each `ctx.blocks` call got
+// (the slot's document, and the answer read from it). The element is reused while all of it still
+// holds, and nothing else is looked at: a nested edit rewrites only `IslandRun.slots`, so typing in
+// a slot the view painted keeps the element. Compared by value, because two separately built docs
+// give a fresh `.props` object for an island that did not change. A slot whose document is the
+// very object remembered has the same answer and is not walked. A WeakMap so an entry goes with
+// its element.
+interface IslandMemo {
+  readonly json: string;
+  readonly painted: Map<string, { readonly el: HTMLElement; readonly editable: boolean }>;
+  readonly answers: Map<string, { readonly doc: Doc | undefined; readonly ids: string }>;
+}
+const islandSeen = new WeakMap<HTMLElement, IslandMemo>();
 export const islandRegions = (el: HTMLElement): readonly { slotId: string; host: HTMLElement }[] =>
-  islandRegionsSeen.get(el) ?? [];
+  [...(islandSeen.get(el)?.painted ?? [])].flatMap(([slotId, p]) => (p.editable ? [{ slotId, host: p.el }] : []));
+
+const slotDoc = (node: IslandNode, key: string): Doc | undefined => {
+  const docs = islandSlotDocs(node);
+  return docs !== undefined && Object.hasOwn(docs, key) ? docs[key] : undefined;
+};
+const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : liveBlockIds(d));
+
+// The render ctx handed to an island VIEW (islands/island-view.ts): the `data-z` key format,
+// `slot` and `blocks`, so a view (`@zettel/island-table`) builds its own DOM shell (a `<table>`)
+// WITHOUT importing a render.ts internal. Built per island drawn, filling `memo`. `slot` paints
+// the node's slot into the element (carrying the caller's `views` down to an island nested in it)
+// and, unless the view asked otherwise, stamps and records the element as a region -- the first
+// render of an island runs inside the mount's root binding construction, before any cell binding
+// can exist, so the mount binds the recorded regions afterwards (`islandRegions`). `renderChild`
+// is a `const` declared below, which `slot` only reaches when called. `drawn.done` is set once
+// `render` has returned; a `slot` or `blocks` call after that is ignored.
+const islandRenderCtx = (views: IslandViews | undefined, node: IslandNode, memo: IslandMemo, drawn: { done: boolean }): IslandRenderCtx => ({
+  zid,
+  blocks: (key) => {
+    if (drawn.done) return [];
+    const doc = slotDoc(node, key);
+    const ids = idsOf(doc);
+    memo.answers.set(key, { doc, ids: JSON.stringify(ids) });
+    return ids;
+  },
+  slot: (key, el, opts) => {
+    if (drawn.done) return;
+    // A second call with the same key replaces the first: what it painted and stamped is cleared.
+    const previous = memo.painted.get(key);
+    if (previous !== undefined) {
+      previous.el.replaceChildren();
+      previous.el.removeAttribute("contenteditable");
+      previous.el.removeAttribute("data-z-slot");
+    }
+    const editable = opts?.editable !== false;
+    memo.painted.set(key, { el, editable });
+    // Index 0: a slot's children are rendered independently, so a shadow's view key is
+    // scoped to its own throwaway map and never competes with the root's.
+    const map: OffsetMap = { blocks: new Map() };
+    const tree = Object.hasOwn(node.slots, key) ? node.slots[key] : undefined;
+    el.replaceChildren(...(tree?.children ?? []).map((child) => renderChild(child, map, 0, views)));
+    el.setAttribute("contenteditable", String(editable));
+    if (editable) el.setAttribute("data-z-slot", `${zid(node.id)}|${key}`);
+  },
+});
 
 // The view for an island type: the caller's own `views` entry. Own keys only, so a type named
 // `constructor` or `toString` finds no view rather than a function.
 const viewFor = (views: IslandViews | undefined, type: string): IslandView | undefined =>
   views !== undefined && Object.hasOwn(views, type) ? views[type] : undefined;
-
-// What an island's element was last built from: the canonical JSON of its `.props` and `.attrs`,
-// and the answer each `ctx.blocks` call got. The element is reused while all of it still holds,
-// and nothing else is looked at: a nested edit rewrites only `IslandRun.slots`, so typing in a
-// slot the view painted keeps the element. Compared by value, because two separately built docs
-// give a fresh `.props` object for an island that did not change. Held in a WeakMap so an
-// element's entry goes with it.
-const islandSeen = new WeakMap<HTMLElement, { readonly json: string; readonly answers: ReadonlyMap<string, string> }>();
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block has no editable line of its own. Returns the
@@ -367,25 +365,26 @@ export const captureInline = (
         const propsAttrsJson = `${canonicalJson(inl.props)}|${canonicalJson(inl.attrs)}`;
         const seen = cached === undefined ? undefined : islandSeen.get(cached);
         const reusable = seen !== undefined && seen.json === propsAttrsJson
-          && [...seen.answers].every(([k, a]) => answerOf(blocksOf(inl, k)) === a);
+          && [...seen.answers].every(([k, a]) => {
+            const doc = slotDoc(inl, k);
+            return doc === a.doc || JSON.stringify(idsOf(doc)) === a.ids;
+          });
         let islandEl: HTMLElement;
         if (cached !== undefined && reusable) {
           islandEl = cached; // verbatim reuse: this just relocates it back into position (a
           // no-op move when it's already there); its interior is NEVER touched here.
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
-          const regions = new Map<string, HTMLElement>();
-          const answers = new Map<string, string>();
+          const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn = { done: false };
           try {
-            islandEl = view.render(inl, islandRenderCtx(views, inl, regions, answers, drawn));
+            islandEl = view.render(inl, islandRenderCtx(views, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandEl.setAttribute("contenteditable", "false"); // core's too: an island shell is never itself editable
-          islandSeen.set(islandEl, { json: propsAttrsJson, answers });
-          islandRegionsSeen.set(islandEl, [...regions].map(([slotId, host]) => ({ slotId, host })));
+          islandSeen.set(islandEl, memo);
         }
         place(islandEl);
         inlines.push({ node: islandEl, len: 1 }); // ONE opaque inline position, same as a live island offset

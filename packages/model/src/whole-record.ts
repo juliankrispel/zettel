@@ -28,7 +28,8 @@ import type { MarkOp } from "./marks.js";
 /** Every run in the record, tombstones included. O(record), by intent. */
 export const allRuns = (doc: Doc): readonly Run[] => [...doc.store.runs()];
 
-/** The ids of the document's live block markers, in document order. O(record), by intent. */
+/** The ids of the document's live block markers, in document order. O(slot document), by intent:
+ *  the renderer calls it only when that slot's document changed. */
 export const liveBlockIds = (doc: Doc): PositionId[] =>
   allRuns(doc).flatMap((r) => (r.kind === "marker" && r.deleted !== true ? [r.id] : []));
 
