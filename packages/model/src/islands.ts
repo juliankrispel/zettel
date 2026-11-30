@@ -14,7 +14,7 @@ export type Path = readonly IslandStep[];
 // import cycle (type-only mostly, but array-store.ts is a value import here), so calling
 // arrayStore() eagerly at module-eval time risks a TDZ depending on load order. Building
 // the empty Doc lazily, inside a function body, keeps the call safely deferred.
-export const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
+export const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 
 // Resolve the slot Doc reached by walking `path` (each step: the island run with
 // islandId, then its slots[slotId]). A missing ISLAND refuses (throws IslandAbsentError —

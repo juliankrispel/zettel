@@ -34,7 +34,7 @@ export const readBlockProjection = (doc: Doc, id: PositionId, opts?: ProjectOpts
     return standing.filter(claim => claim.foreign || (claim.from <= offset + width && claim.to >= offset))
       .map(claim => claim.op);
   });
-  const local: Doc = { store: arrayStore(runs), markOps: [], unplaced: doc.unplaced };
+  const local: Doc = { store: arrayStore(runs), markOps: [] };
   const clip = (n: number) => Math.max(0, Math.min(width, n - offset));
   const marked: Doc = { ...local, markOps: claims.map(op => ({ ...op,
     start: anchorAt(local, clip(resolveAnchor(doc, op.start)), "before"),

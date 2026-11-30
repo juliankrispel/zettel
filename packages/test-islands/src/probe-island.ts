@@ -26,7 +26,7 @@ export const probeIsland = (id: PositionId, body: Doc, props: ProbeProps = {}): 
   slots: { [BODY]: body },
 });
 
-const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
+const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
 const applyProbe = (island: IslandRun, change: unknown, clock: number): IslandRun => {

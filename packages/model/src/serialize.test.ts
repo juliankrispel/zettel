@@ -1,4 +1,5 @@
 import { test, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { doc, text, marker, island, inlineObject } from "./fixtures.js";
 import { pid, pidCompare } from "./ids.js";
 import { tx, apply } from "./transaction.js";
@@ -88,10 +89,22 @@ test("markOps canonicalize by pidCompare but resolve identically (projection-saf
   expect(ids).toEqual(sorted); // serialized markOps are in canonical pidCompare order
 });
 
-test("unknown version is rejected with a clear error (strict envelope)", () => {
-  // v2 is now an accepted version (Task 8, unplaced islands, spec §6) — bump past it.
-  const s = serialize(doc(text(pid("a", 0), "x"))).replace('"v":1', '"v":3');
-  expect(() => deserialize(s)).toThrow(/version/i);
+test("version 2 is rejected with a clear error (strict envelope)", () => {
+  const s = serialize(doc(text(pid("a", 0), "x"))).replace('"v":1', '"v":2');
+  expect(() => deserialize(s)).toThrow(/unsupported doc format version 2 \(expected 1\)/);
+});
+
+test("a v1 body carrying an unplaced key is rejected", () => {
+  expect(() => deserialize('{"v":1,"runs":[],"markOps":[],"unplaced":{}}')).toThrow(/unplaced/);
+});
+
+// Pins v1 emission against a frozen record, at the layer where the emission rule lives.
+test("v1 emission is byte-identical to the frozen fixture", () => {
+  const frozen = readFileSync(
+    new URL("../test-fixtures/pre-ship.doc.json", import.meta.url),
+    "utf8",
+  );
+  expect(serialize(deserialize(frozen))).toBe(frozen);
 });
 
 test("unknown run kind is rejected (closed vocabulary)", () => {

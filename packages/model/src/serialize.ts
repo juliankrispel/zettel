@@ -14,18 +14,12 @@ import { canonicalJson } from "./canonical-json.js";
 // invalid nesting, tombstones) round-trip verbatim — this is a storage format, not a
 // correction pass. Corrections belong to projection.
 
-// Emission is version-by-content (spec §6), not a fixed constant: v1 when a doc's `unplaced`
-// map is empty (byte-identical to every pre-Task-8 record — no digest anywhere moves), v2 with
-// the `unplaced` key otherwise. v2-with-empty-map is never emitted (canonical: one doc state,
-// one byte form). `deserialize` accepts both 1 and 2 forever; v2 without the key and v1 both
-// read back to an empty map.
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 1;
 const KNOWN_KINDS = new Set(["text", "marker", "island", "inline-object"]);
 
 interface DocBody {
   readonly runs: readonly unknown[];
   readonly markOps: readonly MarkOp[];
-  readonly unplaced?: Record<string, unknown>;
 }
 
 /**
@@ -72,16 +66,10 @@ const coalesce = (runs: readonly Run[]): Run[] => {
   return out;
 };
 
-const docBody = (d: Doc): DocBody => {
-  const base = {
-    runs: coalesce([...d.store.runs()]).map(runToSer),
-    markOps: [...d.markOps].sort((a, b) => pidCompare(a.id, b.id)), // canonical log order
-  };
-  if (d.unplaced.size === 0) return base; // no key at all — this IS the v1-emission proof
-  const unplaced: Record<string, unknown> = {};
-  for (const [k, isl] of d.unplaced) unplaced[k] = runToSer(isl); // canonicalJson sorts the keys
-  return { ...base, unplaced };
-};
+const docBody = (d: Doc): DocBody => ({
+  runs: coalesce([...d.store.runs()]).map(runToSer),
+  markOps: [...d.markOps].sort((a, b) => pidCompare(a.id, b.id)), // canonical log order
+});
 
 const runToSer = (r: Run): unknown => {
   if (r.kind !== "island") return r; // text/marker/inline-object are already plain
@@ -92,13 +80,13 @@ const runToSer = (r: Run): unknown => {
 
 export const serialize = (d: Doc): string => {
   const body = docBody(d);
-  return canonicalJson({ v: body.unplaced === undefined ? 1 : FORMAT_VERSION, ...body });
+  return canonicalJson({ v: FORMAT_VERSION, ...body });
 };
 
 export const deserialize = (str: string): Doc => {
   const o = JSON.parse(str) as { v?: unknown } & Partial<DocBody>;
-  if (o.v !== 1 && o.v !== 2)
-    throw new Error(`@zettel/model: unsupported doc format version ${String(o.v)} (expected 1 or 2)`);
+  if (o.v !== FORMAT_VERSION)
+    throw new Error(`@zettel/model: unsupported doc format version ${String(o.v)} (expected ${FORMAT_VERSION})`);
   return bodyToDoc(o);
 };
 
@@ -111,12 +99,11 @@ const bodyToDoc = (b: Partial<DocBody>): Doc => {
     throw new Error(`@zettel/model: malformed doc body — "runs" must be an array`);
   if (b.markOps !== undefined && !Array.isArray(b.markOps))
     throw new Error(`@zettel/model: malformed doc body — "markOps" must be an array`);
-  if (b.unplaced !== undefined && !isPlainObject(b.unplaced))
-    throw new Error(`@zettel/model: malformed doc body — "unplaced" must be an object`);
+  if ("unplaced" in b)
+    throw new Error(`@zettel/model: malformed doc body — "unplaced" is not a field of a doc`);
   return {
     store: sumTree((b.runs ?? []).map(serToRun)),
     markOps: (b.markOps ?? []) as Doc["markOps"],
-    unplaced: new Map(Object.entries(b.unplaced ?? {}).map(([k, r]) => [k, serToRun(r) as IslandRun])),
   };
 };
 

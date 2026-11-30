@@ -11,7 +11,7 @@ import type { Skip } from "./skip.js";
 
 const backends = [
   ["arrayStore", (runs: Run[]): Doc => doc(...runs)],
-  ["sumTree", (runs: Run[]): Doc => ({ store: sumTree(runs), markOps: [], unplaced: new Map() })],
+  ["sumTree", (runs: Run[]): Doc => ({ store: sumTree(runs), markOps: [] })],
 ] as const;
 
 const insert = (peer: string, after: InsertRef, content: Run[], extra: Partial<Splice> = {}): Transaction =>
@@ -143,7 +143,7 @@ for (const [name, make] of backends) {
 }
 
 test("an insert steps over a 3,000-atom concurrent sibling on sumTree", () => {
-  const base: Doc = { store: sumTree([text(pid("m", 0), "xy")]), markOps: [], unplaced: new Map() };
+  const base: Doc = { store: sumTree([text(pid("m", 0), "xy")]), markOps: [] };
   const long = insert("a", pid("m", 0), [text(pid("a", 10), "A".repeat(3000))]);
   const one = insert("b", pid("m", 0), [text(pid("b", 5), "B")]);
   const out = converged(base, [long, one]);
@@ -153,7 +153,7 @@ test("an insert steps over a 3,000-atom concurrent sibling on sumTree", () => {
 
 test("typing enters one store leaf: an append and a mid-text insert stop at the next atom", () => {
   const chars = "abcdefghij".repeat(300);
-  const base: Doc = { store: sumTree([text(pid("m", 0), chars)]), markOps: [], unplaced: new Map() };
+  const base: Doc = { store: sumTree([text(pid("m", 0), chars)]), markOps: [] };
   expect([...base.store.chunks()].length).toBeGreaterThan(1);
   for (const after of [pid("m", chars.length - 1), pid("m", 1500)] as PositionId[]) {
     debugResetRunsFromLeafVisits();

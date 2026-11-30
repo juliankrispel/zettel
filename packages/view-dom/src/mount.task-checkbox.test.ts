@@ -22,7 +22,7 @@ const fixture = (): Doc => {
       marker(L, "list"), marker(T, "list-item", {}, L), text(pid("t", 1), "todo"),
       marker(P, "paragraph"), text(pid("p", 1), "s".repeat(400)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   return applyOp(d, addMark(d, 1, 2, "checked", pid("m", 0), false));
 };

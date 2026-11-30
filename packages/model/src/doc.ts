@@ -2,7 +2,6 @@ import { blockContent } from "./block-reading.js";
 import type { PositionId } from "./ids.js";
 import type { MarkOp } from "./marks.js";
 import type { RunStore } from "./store.js";
-import type { IslandRun } from "./runs.js";
 
 // Doc talks only to its store — never a raw run array. This makes Doc
 // store-agnostic (rider 3): today `store` is an ArrayStore, but any
@@ -10,11 +9,6 @@ import type { IslandRun } from "./runs.js";
 export interface Doc {
   readonly store: RunStore;
   readonly markOps: readonly MarkOp[];
-  // Unplaced islands (spec 2026-08-18): current island state keyed by serializePositionId(id) —
-  // the same relationship `store` has to the txn log. NON-OPTIONAL by ruling: every {store,
-  // markOps} rebuild must be forced by the compiler to decide what happens to this map.
-  // Retirement is NOT stored here — it folds from markOps via retiredSet.
-  readonly unplaced: ReadonlyMap<string, IslandRun>;
 }
 
 // LIVE space: count live positions only

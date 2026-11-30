@@ -268,7 +268,7 @@ const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   }
   return runs;
 };
-const sumTreeDoc = () => ({ store: sumTree(flatRuns("base")), markOps: [], unplaced: new Map() });
+const sumTreeDoc = () => ({ store: sumTree(flatRuns("base")), markOps: [] });
 
 test("Gate 3 -- sumTree multi-block doc, single-block format toggle: touched===1, other blocks' elements reference-stable", () => {
   handle = mount(root, sumTreeDoc());

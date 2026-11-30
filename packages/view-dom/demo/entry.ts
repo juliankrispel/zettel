@@ -40,7 +40,6 @@ const start: Doc = {
     text(pid("base", 101), "third paragraph"),
   ]),
   markOps: [],
-  unplaced: new Map(),
 };
 const host = document.getElementById("editor")!;
 // Task 5 finding: with default `white-space: normal`, a real browser's

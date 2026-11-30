@@ -40,7 +40,7 @@ const splice = (
 });
 
 describe.each(backends)("text liveness by stamp (%s)", (_name, store) => {
-  const mk = (runs: readonly Run[]): Doc => ({ store: store(runs), markOps: [], unplaced: new Map() });
+  const mk = (runs: readonly Run[]): Doc => ({ store: store(runs), markOps: [] });
   const base = mk([text(P, "a")]);
   const del = (peer: string, counter: number, clock: number | undefined): Transaction =>
     splice("del", P, peer, counter, clock);

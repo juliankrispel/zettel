@@ -107,7 +107,7 @@ test("in-slot edit keeps the outer sumTree store multi-chunk (no collapse)", () 
   const bigText = text(pid("a", 0), "x".repeat(300)); // forces multiple sumTree leaves (LEAF_TARGET=64)
   const islandRun = island(islandId, "figure", {}, { body: inner });
   const store = sumTree([bigText, islandRun]);
-  const before: Doc = { store, markOps: [], unplaced: new Map() };
+  const before: Doc = { store, markOps: [] };
 
   const beforeChunks = [...before.store.chunks()];
   expect(beforeChunks.length).toBeGreaterThan(1); // sanity: genuinely multi-chunk

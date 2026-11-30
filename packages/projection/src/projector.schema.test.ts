@@ -39,7 +39,7 @@ test("one projector under a custom schema, across edits, equals the cold reading
       marker(H, "heading", {}, A), text(pid("h", 1), "h".repeat(300)),
       marker(K, "heading", {}, A), text(pid("k", 1), "k".repeat(300)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   const cold = (d: Doc): ProjTree => project(d, undefined, { schema: headingsOnly });
   const p = projector(headingsOnly);

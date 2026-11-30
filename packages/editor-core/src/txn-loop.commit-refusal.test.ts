@@ -79,7 +79,7 @@ test("a refused queued dispatch does not strand the next one, and its error surf
 
 const stores = [
   ["arrayStore", base],
-  ["sumTree", () => ({ store: sumTree([...base().store.runs()]), markOps: [], unplaced: new Map() })],
+  ["sumTree", () => ({ store: sumTree([...base().store.runs()]), markOps: [] })],
 ] as const;
 
 for (const [name, make] of stores) {

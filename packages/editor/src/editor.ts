@@ -147,7 +147,7 @@ const genPeer = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
-const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [], unplaced: new Map() });
+const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
 
 // One block's identity (its marker's serialized PositionId -- stable across
 // edits, since an edit never changes a live marker's own id), effective

@@ -34,7 +34,7 @@ test("a mark op that lands on an untouched chunk is picked up even though the ch
 test("projector is bit-identical to fresh project on a multi-chunk sumTree doc across several edits", () => {
   const p = projector();
   const runs = [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200)), marker(pid("b", 300), "heading"), text(pid("b", 301), "y".repeat(200))];
-  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  let d: Doc = { store: sumTree(runs), markOps: [] };
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 
   d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 5, 210, "bold", pid("a", 0), true))); // crosses a chunk seam

@@ -17,7 +17,6 @@ test("mount renders a sumTree-backed doc and getDoc() materializes it back", () 
       text(pid("base", 3), "world"),
     ]),
     markOps: [],
-    unplaced: new Map(),
   };
   const root = document.createElement("div");
   const handle = mount(root, start);

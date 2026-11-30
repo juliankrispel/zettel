@@ -246,7 +246,6 @@ const observeRun = (alloc: Allocator, r: Run): void => {
 
 const observeDoc = (alloc: Allocator, d: Doc): void => {
   for (const r of d.store.runs()) observeRun(alloc, r);
-  for (const r of d.unplaced.values()) observeRun(alloc, r);
   for (const m of d.markOps) alloc.observe(m.id);
 };
 

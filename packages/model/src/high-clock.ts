@@ -5,7 +5,7 @@ import type { IslandRun, Run } from "./runs.js";
 
 // An upper bound on every Lamport clock a document holds, and on the clock of every transaction
 // applied to reach it: every run's liveness stamp (tombstones included), every mark op's id, every
-// numeric `clock` found anywhere in an island's props, and every slot of every placed and unplaced
+// numeric `clock` found anywhere in an island's props, and every slot of every
 // island, recursively. An editor engine mints its next write above this. A clockless document
 // read cold is 0.
 //
@@ -102,7 +102,6 @@ const walk = (doc: Doc): number => {
   let high = 0;
   for (const run of doc.store.runs()) high = Math.max(high, walkRun(run));
   for (const op of doc.markOps) high = Math.max(high, clockOf(op.id));
-  for (const isl of doc.unplaced.values()) high = Math.max(high, walkIsland(isl));
   return high;
 };
 

@@ -250,7 +250,7 @@ interface RunResult {
 const runAtScale = (n: number, iters: number, seed: number): RunResult => {
   process.stderr.write(`\n[N=${n}] building base doc (${n} live positions, marker every ${MARKER_EVERY})…\n`);
   const { runs, markerIds } = buildBaseRuns(n);
-  const baseDoc: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  const baseDoc: Doc = { store: sumTree(runs), markOps: [] };
   const chunkCount = [...baseDoc.store.chunks()].length;
 
   process.stderr.write(`[N=${n}] applying mark ops (~5% boundary density, bold/italic/link overlapping)…\n`);
@@ -439,7 +439,7 @@ const buildIslandDoc = (): { doc: Doc; rowIds: PositionId[]; colIds: PositionId[
   for (const rowId of rowIds) {
     for (const colId of colIds) {
       const cellId = pid(`cell${rowId.counter}_${colId.counter}`, 0);
-      cells[cellKey(rowId, colId)] = { store: arrayStore([text(cellId, "z".repeat(CELL_CHARS))]), markOps: [], unplaced: new Map() };
+      cells[cellKey(rowId, colId)] = { store: arrayStore([text(cellId, "z".repeat(CELL_CHARS))]), markOps: [] };
     }
   }
   const islandId = pid("table", 0);
@@ -449,7 +449,7 @@ const buildIslandDoc = (): { doc: Doc; rowIds: PositionId[]; colIds: PositionId[
     island,
     text(pid("outerB", 0), "x".repeat(OUTER_PAD)),
   ];
-  return { doc: { store: sumTree(outerRuns), markOps: [], unplaced: new Map() }, rowIds, colIds };
+  return { doc: { store: sumTree(outerRuns), markOps: [] }, rowIds, colIds };
 };
 
 interface IslandRunResult {
@@ -563,7 +563,7 @@ interface HistoryResult {
 const runHistoryBench = (n: number, versions: number, seed: number): HistoryResult => {
   process.stderr.write(`\n[history] building base doc (${n} live positions)…\n`);
   const { runs } = buildBaseRuns(n);
-  let docWithMarks: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  let docWithMarks: Doc = { store: sumTree(runs), markOps: [] };
   for (const op of buildMarkOps(docWithMarks, n)) docWithMarks = applyOp(docWithMarks, op);
 
   // Pre-generate a SPLICE-ONLY op stream against an evolving planDoc (see header:
@@ -610,7 +610,7 @@ const runHistoryBench = (n: number, versions: number, seed: number): HistoryResu
   gcNow();
   const s0 = heapUsed();
   const { runs: freshRuns } = buildBaseRuns(n);
-  const standalone: Doc = { store: sumTree(freshRuns), markOps: [], unplaced: new Map() };
+  const standalone: Doc = { store: sumTree(freshRuns), markOps: [] };
   sink += standalone.store.liveLength();
   gcNow();
   const s1 = heapUsed();

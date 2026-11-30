@@ -111,7 +111,7 @@ test("one projector, across edits: the leading block keeps the schema's text blo
   const meta = { origin: "t", peer: "t" } as const;
   const d0: Doc = {
     store: sumTree([text(pid("a", 0), "lead"), marker(B, "prose"), text(pid("b", 1), "s".repeat(300))]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   const p = projector(prose);
   const steps: Doc[] = [d0];
@@ -166,7 +166,7 @@ test("one projector, across an edit: a parent that becomes unknown takes its chi
       marker(P, "paragraph", {}, A), text(pid("p", 1), "f".repeat(300)),
       marker(Q, "paragraph", {}, A), text(pid("q", 1), "s".repeat(300)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   const p = projector();
   expect(shape(p.project(d0))).toEqual([["list", []], ["paragraph", []], ["paragraph", []]]);
@@ -193,7 +193,7 @@ test("one projector, across an edit: an unknown child of a known container that 
       marker(W, "widget", {}, A), text(pid("w", 1), "w".repeat(300)),
       marker(Q, "paragraph", {}, A), text(pid("q", 1), "q".repeat(300)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   const p = projector();
   const t0 = p.project(d0);
@@ -217,7 +217,7 @@ test("one projector, across an edit: a block that becomes unknown, and one that 
       marker(P, "paragraph", {}, A), text(pid("p", 1), "f".repeat(300)),
       marker(Q, "paragraph", {}, A), text(pid("q", 1), "s".repeat(300)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   const p = projector();
   const t0 = p.project(d0);

@@ -92,7 +92,7 @@ let sink = 0;
 const runAttrib = (n: number, iters: number, seed: number): void => {
   process.stderr.write(`\n[N=${n}] building base doc…\n`);
   const { runs, markerIds } = buildBaseRuns(n);
-  const baseDoc: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  const baseDoc: Doc = { store: sumTree(runs), markOps: [] };
   const chunkCount = [...baseDoc.store.chunks()].length;
   let docWithMarks = baseDoc;
   for (const op of buildMarkOps(baseDoc, n)) docWithMarks = applyOp(docWithMarks, op);

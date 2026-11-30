@@ -48,7 +48,7 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
 });
 
 // Fallback empty Doc for a possibly-absent slot (a well-formed figure always has both).
-const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
+const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const slotDoc = (island: IslandRun, slotId: SlotId): Doc => island.slots[slotId] ?? emptyDoc();
 
 // PROJECTION facet: build a slots-only (NON-grid) IslandNode — each slot's doc projected

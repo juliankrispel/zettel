@@ -28,8 +28,8 @@ import type { Run } from "./runs.js";
 // See `docs/mark-lww-atemporality-finding.md` § "Field corruption 1".
 
 const onBoth = (runs: readonly Run[]): Doc[] => [
-  { store: arrayStore(runs), markOps: [], unplaced: new Map() },
-  { store: sumTree(runs), markOps: [], unplaced: new Map() },
+  { store: arrayStore(runs), markOps: [] },
+  { store: sumTree(runs), markOps: [] },
 ];
 
 // The two seats, named for what the comparator does with them rather than for the incident:
@@ -91,7 +91,7 @@ test("FIELD FAILURE: a higher-peer revive makes the revise interleave old and ne
   // undo stamps every position with a livenessId that LOW can never outrank.
   const watermarked: Op[] = [
     { op: "splice", deleteIds: [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], livenessId: pid(HIGH, 450) },
-    revive({ store: arrayStore(baseRuns), markOps: [], unplaced: new Map() }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
+    revive({ store: arrayStore(baseRuns), markOps: [] }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
   ];
   // The watermark is invisible in the reading: the block is byte-identical to where it started.
   expect(readAfter(watermarked)).toBe("keepdrop");
@@ -110,7 +110,7 @@ test("the same revise, from a seat that outranks the watermark, replaces the blo
   // intended paragraph, which is what makes the seat name the cause rather than a correlate.
   const watermarked: Op[] = [
     { op: "splice", deleteIds: [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], livenessId: pid(HIGH, 450) },
-    revive({ store: arrayStore(baseRuns), markOps: [], unplaced: new Map() }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
+    revive({ store: arrayStore(baseRuns), markOps: [] }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
   ];
   expect(readAfter([...watermarked, ...revise("zz/claude")])).toBe("NEW1NEW2");
 });

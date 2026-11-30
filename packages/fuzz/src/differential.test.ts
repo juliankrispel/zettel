@@ -223,7 +223,7 @@ test("liveIslands refolds an aged split tree across sole-island delete, revive, 
   expectIslandParity(oracle, tree);
   expectTreeIslandCost(tree, oneIsland, 1);
 
-  const reloaded = deserialize(serialize({ store: tree, markOps: [], unplaced: new Map() }));
+  const reloaded = deserialize(serialize({ store: tree, markOps: [] }));
   expect(islandFingerprint(reloaded.store)).toBe(oneIsland);
   expectTreeIslandCost(reloaded.store, oneIsland, 1);
 });
@@ -330,8 +330,8 @@ test("replaceRun (Task 5): direct RunStore method is bit-identical between array
 
       const storeA2 = docA.store.replaceRun(islandId, updated);
       const storeB2 = docB.store.replaceRun(islandId, updated);
-      const docA2: Doc = { store: storeA2, markOps: docA.markOps, unplaced: docA.unplaced };
-      const docB2: Doc = { store: storeB2, markOps: docB.markOps, unplaced: docB.unplaced };
+      const docA2: Doc = { store: storeA2, markOps: docA.markOps };
+      const docB2: Doc = { store: storeB2, markOps: docB.markOps };
 
       const mA = materialize(docA2), mB = materialize(docB2);
       if (mA !== mB) throw new Error(`replaceRun materialize mismatch\n  A=${mA}\n  B=${mB}`);

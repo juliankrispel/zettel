@@ -17,4 +17,4 @@ export const island = (id: PositionId, islandType: string, props: Props = EMPTY_
 export const inlineObject = (id: PositionId, objectType: string, props: Props = EMPTY_ATTRS): InlineObjectRun =>
   ({ kind: "inline-object", id, objectType, props });
 
-export const doc = (...runs: Run[]): Doc => ({ store: arrayStore(runs), markOps: [], unplaced: new Map() });
+export const doc = (...runs: Run[]): Doc => ({ store: arrayStore(runs), markOps: [] });

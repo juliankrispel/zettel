@@ -1,4 +1,4 @@
-import { pid, pidEquals, rankCompare, serializePositionId, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
+import { pid, pidEquals, rankCompare, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
 import { txnStamp } from "./txn-stamp.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
@@ -112,20 +112,13 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     const hit = findIsland(doc, step!.islandId);
     if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.peer}@${step!.islandId.counter}, not in doc`);
     const isl = hit.island;
-    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [], unplaced: new Map() };
+    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
-    // An UNPLACED hit folds back into a COPIED unplaced map (the store is untouched — the
-    // island has no position). A PLACED hit keeps the existing replaceRun path-copy.
-    if (hit.placement === "unplaced") {
-      const unplaced = new Map(doc.unplaced);
-      unplaced.set(serializePositionId(isl.id), updatedIsland);
-      return { store: doc.store, markOps: doc.markOps, unplaced };
-    }
     // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
     // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
     // (M2 verdict §5). Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
-    return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
+    return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps };
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, { ...op.markOp, id: txnStamp(op.markOp.id, clock) }] };
@@ -136,12 +129,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     const facet = getIslandModel(hit.island.islandType);
     if (!facet) return skip("unregistered-island-type", hit.island.islandType);
     const updatedIsland = facet.applyChange(hit.island, op.change, validClock(clock));
-    if (hit.placement === "unplaced") {
-      const unplaced = new Map(doc.unplaced);
-      unplaced.set(serializePositionId(hit.island.id), updatedIsland);
-      return { store: doc.store, markOps: doc.markOps, unplaced };
-    }
-    return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
+    return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps };
   }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
@@ -150,7 +138,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
   // fast path carries the clock with no signature change of its own.
   const insert = op.insert;
   const stamp = op.livenessId === undefined ? undefined : txnStamp(op.livenessId, clock);
-  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps, unplaced: doc.unplaced };
+  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
 };
 
 // The (delete, revive) id sets one splice resolves against, keyed for O(1) lookup.

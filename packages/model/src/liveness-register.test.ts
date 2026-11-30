@@ -19,8 +19,8 @@ import type { Run } from "./runs.js";
 // Run a doc on both backends so the register logic is verified on the array oracle AND
 // the sumTree (where revives take the rebuild-first path).
 const onBoth = (runs: readonly Run[]): Doc[] => [
-  { store: arrayStore(runs), markOps: [], unplaced: new Map() },
-  { store: sumTree(runs), markOps: [], unplaced: new Map() },
+  { store: arrayStore(runs), markOps: [] },
+  { store: sumTree(runs), markOps: [] },
 ];
 
 const del = (ids: PositionId[], livenessId: PositionId): Op => ({ op: "splice", deleteIds: ids, livenessId });

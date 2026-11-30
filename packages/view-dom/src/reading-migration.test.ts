@@ -101,7 +101,7 @@ const quoteLedRecord = (blocks: number): Doc => {
     runs.push(marker(pid("aged", base), i === 0 ? "blockquote" : "paragraph"));
     runs.push(text(pid("aged", base + 1), "x".repeat(BLOCK_TEXT_LEN)));
   }
-  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  return { store: sumTree(runs), markOps: [] };
 };
 
 interface Counts { runsCalls: number; runsVisited: number; runsFromCalls: number; runsFromVisited: number }

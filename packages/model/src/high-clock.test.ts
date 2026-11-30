@@ -33,15 +33,13 @@ describe("highClock", () => {
     const t = tx({ origin: "t", peer: "a", clock: 7 }, addMark(base, 1, 4, "bold", pid("a", 1), true));
     expect(highClock(cold(apply(base, t)))).toBe(7);
   });
-  test("it sees a stamp in island props inside a slot inside an island, placed or unplaced", () => {
+  test("it sees a stamp in island props inside a slot inside an island", () => {
     const inner = island(pid("i", 2), "hc-inner", { stamp: withClock(pid("a", 5), 9) }, {});
     const slotDoc: Doc = doc(marker(pid("i", 1), "paragraph"), inner);
     const outer = island(pid("i", 3), "hc-outer", {}, { caption: slotDoc });
     const d: Doc = doc(marker(pid("p", 0), "paragraph"), outer);
     expect(highClock(d)).toBe(9);
     expect(highClock(doc(marker(pid("p", 0), "paragraph")))).toBe(0);
-    const unplaced: Doc = { ...doc(marker(pid("p", 0), "paragraph")), unplaced: new Map([["u", outer]]) };
-    expect(highClock(unplaced)).toBe(9);
   });
   // Changed by design: props are scanned structurally, never through a facet, so an unregistered
   // type's stamped props count (an upper bound), and its slots are still walked.

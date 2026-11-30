@@ -74,7 +74,7 @@ const blockRuns = (blocks: number, textLen: number): Run[] => {
 const proseOneChunk = (): Doc => {
   const runs: Run[] = [marker(pid("b", 0), "paragraph")];
   for (let i = 0; i < 4; i++) runs.push(text(pid("b", 1 + i * 8), "x".repeat(8)));
-  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  return { store: sumTree(runs), markOps: [] };
 };
 
 // FOUR blocks over FOUR chunks. Each block is 41 positions (marker + 40), but the LEAVES are
@@ -90,7 +90,7 @@ const proseOneChunk = (): Doc => {
 // one at 42, so it has 22 free positions, not 23. That still clears `paste`'s k=11, which is what
 // the negative gate needs from it. This is the multi-chunk coverage FINDING 1 asked for: the
 // corpus edits land in chunk 0 of a doc that genuinely has chunks 1-3 behind it.
-const proseMultiChunk = (): Doc => ({ store: sumTree(blockRuns(4, 40)), markOps: [], unplaced: new Map() });
+const proseMultiChunk = (): Doc => ({ store: sumTree(blockRuns(4, 40)), markOps: [] });
 
 const HEADROOM_FIXTURES = [
   { name: "one block, four text runs, one chunk (31 free positions)", make: proseOneChunk, leaves: [33] },
@@ -361,7 +361,7 @@ test("cold start: the first project reports through the sink", () => {
 test("foreign lineage: an unrelated doc through the same projector reports foreign-lineage", () => {
   const p = projector();
   p.project(proseDoc());
-  const unrelated: Doc = { store: sumTree([marker(pid("other", 0), "paragraph"), text(pid("other", 1), "different record")]), markOps: [], unplaced: new Map() };
+  const unrelated: Doc = { store: sumTree([marker(pid("other", 0), "paragraph"), text(pid("other", 1), "different record")]), markOps: [] };
   const reported = collectFallbacks(() => { p.project(unrelated); });
   // Pass 1 reports that the delta was unusable; pass 3 reports WHY the caches were empty. The
   // second is what distinguishes this from a plain cold start, which is the whole point of the
@@ -374,7 +374,7 @@ test("foreign lineage: an unrelated doc through the same projector reports forei
 
 test("leaf split: an insert that overflows a leaf reports new-chunk-id", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [], unplaced: new Map() };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [] };
   const before = [...d.store.chunks()].length;
   p.project(d);
   d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 61), "y".repeat(200))])));
@@ -385,7 +385,7 @@ test("leaf split: an insert that overflows a leaf reports new-chunk-id", () => {
 
 test("marker inserted mid-block: a moved block boundary reports chunk-shape-changed", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [], unplaced: new Map() };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [] };
   p.project(d);
   d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   const reported = collectFallbacks(() => { p.project(d); });
@@ -404,7 +404,7 @@ test("chunk-id removal (merging-store future-proofing): a chunk-omitting store d
   const p = projector();
   // 100 chars ⇒ more than one leaf, so there is a chunk to drop. The dropped chunk carries no
   // marker, so no BLOCK disappears with it — this control isolates the pass-3 arm from pass 4's.
-  const d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(100))]), markOps: [], unplaced: new Map() };
+  const d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(100))]), markOps: [] };
   p.project(d);
   const kept: Chunk[] = [...d.store.chunks()].slice(0, -1);
   expect(kept.length, "fixture check: the doc must span more than one chunk").toBeGreaterThan(0);
@@ -415,7 +415,7 @@ test("chunk-id removal (merging-store future-proofing): a chunk-omitting store d
 
 test("marker deleted: a vanished block key reports block-removed", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]), markOps: [], unplaced: new Map() };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]), markOps: [] };
   p.project(d);
   expect(p.assembledBlocks().length).toBe(2);
   d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0
@@ -433,7 +433,7 @@ test("marker deleted: a vanished block key reports block-removed", () => {
 test("cycle formed: an indent making a block its own ancestor reports cycle-formed", () => {
   const p = projector();
   const A = pid("blk", 0), B = pid("blk", 1);
-  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40))]), markOps: [], unplaced: new Map() };
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40))]), markOps: [] };
   p.project(d);
   d = apply(d, tx(meta, indent(d, A, B, pid("m", 0)))); // A -> B (valid: list contains list-item)
   p.project(d);
@@ -445,7 +445,7 @@ test("cycle formed: an indent making a block its own ancestor reports cycle-form
 test("cycle broken: re-opening a standing cycle reports cycle-broken", () => {
   const p = projector();
   const A = pid("blk", 0), B = pid("blk", 1), W = pid("blk", 2);
-  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "aaaa"), marker(B, "list"), text(pid("t", 10), "bbbb"), marker(W, "list-item"), text(pid("t", 20), "wwww")]), markOps: [], unplaced: new Map() };
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "aaaa"), marker(B, "list"), text(pid("t", 10), "bbbb"), marker(W, "list-item"), text(pid("t", 20), "wwww")]), markOps: [] };
   p.project(d);
   d = apply(d, tx(meta, indent(d, W, B, pid("m", 0)))); // W -> B
   p.project(d);

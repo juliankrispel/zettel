@@ -129,7 +129,7 @@ test("one projector, across an edit: a changed attribute reaches the reused tree
       marker(o2, "list-item", {}, O), text(pid("o2", 1), "s".repeat(300)),
       marker(C, "code", {}, item), text(pid("c", 1), "c".repeat(300)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   d0 = setAttr(d0, O, "start", 4);
   d0 = setAttr(d0, C, "lang", "ts");
@@ -165,7 +165,7 @@ test("one projector, across an edit: a type change changes which attributes are 
       marker(oi, "list-item", {}, O), text(pid("oi", 1), "o".repeat(300)),
       marker(P, "paragraph"), text(pid("p", 1), "p".repeat(300)),
     ]),
-    markOps: [], unplaced: new Map(),
+    markOps: [],
   };
   d0 = setAttr(d0, I, "checked", true);
   d0 = setAttr(d0, O, "start", 4);

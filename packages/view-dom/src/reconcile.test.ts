@@ -607,7 +607,7 @@ const twoSiblingListsDoc = (): Doc => {
     marker(pid("b", 100), "list-item", {}, pid("b", 0)),
     text(pid("b", 101), "DDD" + "d".repeat(60)), // 63 chars
   ];
-  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
+  return { store: sumTree(runs), markOps: [] };
 };
 
 test("reference-skipped CONTAINER re-records its children into the fresh OffsetMap: a caret in an untouched sibling list's second item resolves to that item (not the list's own start), and offsetToDomPoint into it does not throw", () => {
