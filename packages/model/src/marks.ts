@@ -130,6 +130,21 @@ export const removeMark = (
   return path && path.length ? { ...base, path } : base;
 };
 
+// One attribute of one island, from its id alone: both anchors name the island, which is what the
+// fixed edge rule gives a mark over [off, off + 1). No document, no schema: it cannot land on a
+// neighbour or spread. `undefined` clears.
+export const setIslandAttr = (
+  islandId: PositionId, name: string, value: unknown, id: MarkOpId, path?: Path,
+): MarkChange => {
+  const start: Anchor = { ref: islandId, bias: "before" };
+  const end: Anchor = { ref: islandId, bias: "after" };
+  const markOp: MarkOp = value === undefined
+    ? { id, type: name, action: "remove", start, end }
+    : { id, type: name, action: "add", start, end, value };
+  const base = { op: "mark" as const, markOp };
+  return path && path.length ? { ...base, path } : base;
+};
+
 // Retire a specific prior op BY NAME. Reuses the target's exact anchors and type — a
 // retirement that re-derived its own anchors from offsets could drift off the very op it means
 // to retire, which is the hazard removeMark's schema-derived biases already invite (a

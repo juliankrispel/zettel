@@ -15,7 +15,8 @@ export interface BlockDef {
 }
 export interface MarkDef { readonly kind: "mark"; readonly name: string; readonly expands: boolean; readonly value?: "string" | "number" | "boolean" }
 export interface InlineObjectDef { readonly kind: "inline-object"; readonly name: string; readonly props: Readonly<Record<string, AttrType>> }
-export type Definition = BlockDef | MarkDef | InlineObjectDef;
+export interface IslandDef { readonly kind: "island"; readonly name: string; readonly attrs: Readonly<Record<string, AttrType>> }
+export type Definition = BlockDef | MarkDef | InlineObjectDef | IslandDef;
 export type Definitions = Definition | readonly Definitions[];
 
 const deepFreeze = <T>(v: T): T => {
@@ -53,6 +54,11 @@ export const defineInlineObject = (name: string, spec: { props?: InlineObjectDef
   name,
   props: copyTypes(spec.props ?? {}),
 });
+export const defineIsland = (name: string, spec: { attrs?: IslandDef["attrs"] } = {}): IslandDef => deepFreeze({
+  kind: "island",
+  name,
+  attrs: copyTypes(spec.attrs ?? {}),
+});
 
 // Names the model itself writes; a host vocabulary may not reuse them.
 export const RESERVED_MARKS: ReadonlySet<string> = new Set(["blockType", "parent", "class"]);
@@ -65,6 +71,7 @@ export interface SchemaData {
   readonly blocks: Readonly<Record<string, BlockSpec>>;
   readonly marks: Readonly<Record<string, { expands: boolean; value?: string }>>;
   readonly inlineObjects: Readonly<Record<string, { props: Readonly<Record<string, AttrType>> }>>;
+  readonly islands: Readonly<Record<string, { attrs: Readonly<Record<string, AttrType>> }>>;
 }
 export interface Schema {
   readonly name: string; readonly version: number; readonly textBlock: string;
@@ -75,6 +82,7 @@ export interface Schema {
   canContain(parentType: string, childType: string): boolean;
   defaultContainerOf(childType: string): string | undefined;
   attrNamesOf(blockType: string): readonly string[];
+  islandAttrNamesOf(islandType: string): readonly string[];
   isAttr(name: string): boolean;
   markBias(name: string): MarkTypeConfig;
 }
@@ -93,12 +101,13 @@ const flatten = (defs: Definitions, out: Definition[] = []): Definition[] => {
 const isDefinition = (d: unknown): d is Definition => {
   if (d === null || typeof d !== "object") return false;
   const { kind, name } = d as { kind?: unknown; name?: unknown };
-  return typeof name === "string" && (kind === "block" || kind === "mark" || kind === "inline-object");
+  return typeof name === "string" && (kind === "block" || kind === "mark" || kind === "inline-object" || kind === "island");
 };
 
 const copyDefinition = (d: Definition): Definition =>
   d.kind === "block" ? { ...d, contains: [...d.contains], attrs: copyTypes(d.attrs) }
   : d.kind === "mark" ? { ...d }
+  : d.kind === "island" ? { ...d, attrs: copyTypes(d.attrs) }
   : { ...d, props: copyTypes(d.props) };
 
 const sameType = (a: AttrType, b: AttrType): boolean =>
@@ -123,6 +132,7 @@ export const createSchema = (spec: {
   const blocks = new Map<string, BlockDef>();
   const marks = new Map<string, MarkDef>();
   const objects = new Map<string, InlineObjectDef>();
+  const islands = new Map<string, IslandDef>();
   const seen = new Set<Definition>();
 
   const reserve = (name: string): void => {
@@ -132,11 +142,12 @@ export const createSchema = (spec: {
     if (!isDefinition(d)) fail('"use" holds something that is not a definition');
     if (seen.has(d)) continue;
     seen.add(d);
-    const table: Map<string, Definition> = d.kind === "block" ? blocks : d.kind === "mark" ? marks : objects;
+    const table: Map<string, Definition> =
+      d.kind === "block" ? blocks : d.kind === "mark" ? marks : d.kind === "island" ? islands : objects;
     if (table.has(d.name)) fail(`two definitions named "${d.name}"`);
-    if (d.kind !== "inline-object") reserve(d.name);
-    if (d.kind === "block") {
-      if (d.group === ROOT) fail(`"${ROOT}" is a reserved name`);
+    if (d.kind === "block" || d.kind === "mark") reserve(d.name);
+    if (d.kind === "block" && d.group === ROOT) fail(`"${ROOT}" is a reserved name`);
+    if (d.kind === "block" || d.kind === "island") {
       for (const a of Object.keys(d.attrs)) if (RESERVED_MARKS.has(a)) fail(`"${a}" is a reserved name`);
     }
     // The schema keeps its own copy, so freezing it never touches the caller's objects.
@@ -168,12 +179,12 @@ export const createSchema = (spec: {
   if (!(blocks.get(spec.textBlock)?.text)) fail(`textBlock "${spec.textBlock}" is not a block that holds text`);
 
   const attrOwners = new Map<string, { owner: string; type: AttrType }>();
-  for (const b of resolved.values()) {
-    for (const [attr, type] of Object.entries(b.attrs)) {
-      if (marks.has(attr)) fail(`attribute "${attr}" of "${b.name}" is also a mark`);
+  for (const o of [...resolved.values(), ...islands.values()]) {
+    for (const [attr, type] of Object.entries(o.attrs)) {
+      if (marks.has(attr)) fail(`attribute "${attr}" of "${o.name}" is also a mark`);
       const prior = attrOwners.get(attr);
-      if (prior === undefined) attrOwners.set(attr, { owner: b.name, type });
-      else if (!sameType(prior.type, type)) fail(`attribute "${attr}" is declared with different types by "${prior.owner}" and "${b.name}"`);
+      if (prior === undefined) attrOwners.set(attr, { owner: o.name, type });
+      else if (!sameType(prior.type, type)) fail(`attribute "${attr}" is declared with different types by "${prior.owner}" and "${o.name}"`);
     }
   }
 
@@ -205,10 +216,12 @@ export const createSchema = (spec: {
   for (const m of marks.values()) dataMarks[m.name] = { expands: m.expands, ...(m.value !== undefined ? { value: m.value } : {}) };
   const dataObjects = record<{ props: Readonly<Record<string, AttrType>> }>();
   for (const o of objects.values()) dataObjects[o.name] = { props: o.props };
+  const dataIslands = record<{ attrs: Readonly<Record<string, AttrType>> }>();
+  for (const i of islands.values()) dataIslands[i.name] = { attrs: i.attrs };
 
   const data: SchemaData = {
     name: spec.name, version: spec.version, textBlock: spec.textBlock,
-    root, blocks: dataBlocks, marks: dataMarks, inlineObjects: dataObjects,
+    root, blocks: dataBlocks, marks: dataMarks, inlineObjects: dataObjects, islands: dataIslands,
   };
 
   const schema: Schema = {
@@ -219,6 +232,7 @@ export const createSchema = (spec: {
     canContain,
     defaultContainerOf: (child) => resolved.get(child)?.defaultContainer,
     attrNamesOf: (type) => Object.keys(resolved.get(type)?.attrs ?? {}),
+    islandAttrNamesOf: (type) => Object.keys(islands.get(type)?.attrs ?? {}),
     isAttr: (name) => attrOwners.has(name),
     markBias: (name) => {
       if (name === "blockType" || name === "parent" || attrOwners.has(name)) return FIXED;
@@ -229,6 +243,7 @@ export const createSchema = (spec: {
   for (const b of resolved.values()) deepFreeze(b);
   for (const m of marks.values()) deepFreeze(m);
   for (const o of objects.values()) deepFreeze(o);
+  for (const i of islands.values()) deepFreeze(i);
   deepFreeze(FIXED); deepFreeze(EXPANDING);
   return deepFreeze(schema);
 };

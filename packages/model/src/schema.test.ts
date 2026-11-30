@@ -1,5 +1,5 @@
-import { test, expect } from "vitest";
-import { createSchema, defineBlock, defineInlineObject, defineMark, RESERVED_MARKS, ROOT } from "./schema.js";
+import { test, expect, describe } from "vitest";
+import { createSchema, defineBlock, defineInlineObject, defineIsland, defineMark, RESERVED_MARKS, ROOT } from "./schema.js";
 
 const base = { name: "t", version: 1, textBlock: "paragraph" };
 
@@ -306,4 +306,59 @@ test("a non-definition in use is refused", () => {
   expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), null as never] })).toThrow(msg);
   expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), { name: "x" } as never] })).toThrow(msg);
   expect(() => createSchema({ ...base, use: [defineBlock("paragraph"), { kind: "nope", name: "x" } as never] })).toThrow(msg);
+});
+
+describe("island definitions", () => {
+  const p = defineBlock("paragraph");
+  const figure = defineIsland("figure", { attrs: { width: "number" } });
+
+  test("defineIsland returns frozen data built from copies", () => {
+    const attrs: Record<string, "number"> = { width: "number" };
+    const d = defineIsland("figure", { attrs });
+    attrs["height"] = "number";
+    expect(d).toEqual({ kind: "island", name: "figure", attrs: { width: "number" } });
+    expect(Object.isFrozen(d)).toBe(true);
+    expect(Object.isFrozen(d.attrs)).toBe(true);
+    expect(defineIsland("card").attrs).toEqual({});
+  });
+
+  test("an island's attribute names are read from the schema, and data.islands describes them", () => {
+    const s = createSchema({ ...base, use: [p, figure] });
+    expect(s.islandAttrNamesOf("figure")).toEqual(["width"]);
+    expect(s.islandAttrNamesOf("nope")).toEqual([]);
+    expect(s.data.islands).toEqual({ figure: { attrs: { width: "number" } } });
+    expect(Object.isFrozen(s.data.islands)).toBe(true);
+    expect(createSchema({ ...base, use: p }).data.islands).toEqual({});
+  });
+
+  test("an island attribute gets the fixed edge rule; without the definition the name expands", () => {
+    const s = createSchema({ ...base, use: [p, figure] });
+    expect(s.isAttr("width")).toBe(true);
+    expect(s.markBias("width")).toEqual({ startBias: "before", endBias: "after" });
+    expect(createSchema({ ...base, use: p }).markBias("width")).toEqual({ startBias: "after", endBias: "before" });
+  });
+
+  test("an island definition is refused when it clashes", () => {
+    expect(() => createSchema({ ...base, use: [p, figure, defineIsland("figure")] })).toThrow('two definitions named "figure"');
+    expect(() => createSchema({ ...base, use: [p, figure, defineMark("width", { expands: false })] }))
+      .toThrow('attribute "width" of "figure" is also a mark');
+    expect(() => createSchema({ ...base, use: [p, defineIsland("figure", { attrs: { blockType: "string" } })] }))
+      .toThrow('"blockType" is a reserved name');
+    expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { attrs: { width: "string" } }), figure] }))
+      .toThrow('attribute "width" is declared with different types by');
+  });
+
+  test("a block and an island may declare one attribute name with the same type", () => {
+    expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { attrs: { width: "number" } }), figure] })).not.toThrow();
+  });
+
+  test("an island may share a block's name, as an inline object may", () => {
+    expect(() => createSchema({ ...base, use: [p, defineInlineObject("paragraph")] })).not.toThrow();
+    expect(() => createSchema({ ...base, use: [p, defineIsland("paragraph")] })).not.toThrow();
+  });
+
+  test("data.islands has no prototype, so an island named __proto__ is a key", () => {
+    const s = createSchema({ ...base, use: [p, defineIsland("__proto__", { attrs: { a: "number" } })] });
+    expect(Object.hasOwn(s.data.islands, "__proto__")).toBe(true);
+  });
 });
