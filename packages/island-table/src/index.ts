@@ -35,40 +35,18 @@ export interface TableProps {
   // later revive (higher clock) un-does an earlier remove regardless of delivery order, the
   // axis-level analogue of atom undo. Object key ORDER carries
   // no meaning (canonicalJson sorts keys on serialize, and equality checks compare structurally),
-  // so — unlike the merges/deletedMerges arrays below — no explicit sort-on-write is needed here.
+  // so no explicit sort-on-write is needed here.
   readonly rowLiveness?: Readonly<Record<string, LivenessEntry>>;
   readonly colLiveness?: Readonly<Record<string, LivenessEntry>>;
-  // merges: a merged-cell span (anchor cell + the row/col ids it spans). Overlap resolution
-  // happens on READ (Task 2), but the stored array is kept SORTED BY ID (like the pre-register
-  // dead-set used to be) so concurrent disjoint merges converge to a byte-identical props array
-  // across delivery orders — else project(), which forwards props verbatim, would diverge even
-  // though the live view converges. unmerge TOMBSTONES via mergeLiveness (never pruned, same
-  // register pattern as rows/cols); deletedMerges (below) is the legacy load-compat fallback.
-  readonly merges?: readonly Merge[];
-  // LEGACY load-compat ONLY — see deletedRows/deletedCols above; mergeLiveness is the
-  // live write target.
-  readonly deletedMerges?: readonly PositionId[];
-  readonly mergeLiveness?: Readonly<Record<string, LivenessEntry>>;
 }
 
 // One per-id LWW liveness register entry — mirrors the atom `livenessId` model at the
-// row/column/merge axis. `deleted` is the register's current verdict; `livenessId` is the stamp
+// row/column axis. `deleted` is the register's current verdict; `livenessId` is the stamp
 // that WON it (highest by `stampCompare`: the clock first, then the writer's name, then its
 // counter), so a stale writer's entry never clobbers a fresher one regardless of delivery order.
 export interface LivenessEntry {
   readonly deleted: boolean;
   readonly livenessId: Stamp;
-}
-
-// A merged-cell span: `id` names the merge itself (so it can be tombstoned independently of
-// its cells); `anchorRow`/`anchorCol` identify the top-left cell that renders the merged
-// content; `rows`/`cols` are the full set of row/col ids the span covers.
-export interface Merge {
-  readonly id: PositionId;
-  readonly anchorRow: PositionId;
-  readonly anchorCol: PositionId;
-  readonly rows: readonly PositionId[];
-  readonly cols: readonly PositionId[];
 }
 
 // A fresh empty table island. Cells are keyed by cellKey(rowId, colId).
@@ -87,13 +65,12 @@ export const tableIsland = (
 
 export type TableChange =
   | { readonly kind: "addRow" | "addColumn"; readonly id: PositionId; readonly after: PositionId | "start" }
-  | { readonly kind: "mergeCells"; readonly id: PositionId; readonly anchorRow: PositionId; readonly anchorCol: PositionId; readonly rows: readonly PositionId[]; readonly cols: readonly PositionId[] }
-  // The liveness-write change: one kind per axis (row/col/merge), each a register
+  // The liveness-write change: one kind per axis (row/col), each a register
   // write — `deleted:true` for remove, `deleted:false` for revive — carrying the `livenessId`
-  // that decides the LWW race (see `writeLiveness`). Replaces the old `removeRow`/`removeColumn`/
-  // `unmergeCells` tombstone-only kinds; `removeRow`/`reviveRow` etc. below are the public sugar
+  // that decides the LWW race (see `writeLiveness`). Replaces the old `removeRow`/`removeColumn`
+  // tombstone-only kinds; `removeRow`/`reviveRow` etc. below are the public sugar
   // that construct these.
-  | { readonly kind: "setRowLiveness" | "setColLiveness" | "setMergeLiveness"; readonly id: PositionId; readonly deleted: boolean; readonly livenessId: PositionId };
+  | { readonly kind: "setRowLiveness" | "setColLiveness"; readonly id: PositionId; readonly deleted: boolean; readonly livenessId: PositionId };
 
 const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean => (list ?? []).some((p) => pidEquals(p, id));
 
@@ -146,7 +123,7 @@ const insertOrdered = (list: readonly PositionId[], id: PositionId, after: Posit
 
 // The convergent apply reducer, registered as the model facet's `applyChange`. Insert =
 // deterministic ordered splice; remove/revive = LWW REGISTER WRITE — retain the id in
-// rowIds/colIds/merges (so a concurrent insert-after-it, or an unmerge, still finds it), write
+// rowIds/colIds (so a concurrent insert-after-it still finds it), write
 // `{deleted, livenessId}` into the axis's liveness register. Idempotent (same write twice is a
 // no-op past the first) + order-independent (LWW by stampCompare) -> convergent regardless of
 // delivery order, including remove/revive races on the SAME id.
@@ -154,20 +131,9 @@ export const applyTableChange = (island: IslandRun, c: TableChange, clock: numbe
   const p = island.props as unknown as TableProps;
   if (c.kind === "addRow") return { ...island, props: { ...p, rowIds: insertOrdered(p.rowIds, c.id, c.after) } };
   if (c.kind === "addColumn") return { ...island, props: { ...p, colIds: insertOrdered(p.colIds, c.id, c.after) } };
-  // mergeCells = APPEND, then SORT BY ID: overlaps between concurrent merges resolve on READ
-  // (Task 2), so both survive -- but the STORED array still needs a canonical order. Sort merges
-  // by id here: two peers merging DIFFERENT regions otherwise produce [A,B] vs [B,A] across
-  // delivery orders, and project() (which forwards props verbatim) would diverge cross-peer even
-  // though resolveMerges re-sorts survivors so the live view converges. resolveMerges is
-  // order-indifferent, so the sort is invisible downstream.
-  if (c.kind === "mergeCells") {
-    const merge: Merge = { id: c.id, anchorRow: c.anchorRow, anchorCol: c.anchorCol, rows: c.rows, cols: c.cols };
-    return { ...island, props: { ...p, merges: [...(p.merges ?? []), merge].slice().sort((a, b) => pidCompare(a.id, b.id)) } };
-  }
   if (c.kind === "setRowLiveness") return { ...island, props: { ...p, rowLiveness: writeLiveness(p.rowLiveness, c.id, c.deleted, c.livenessId, clock) } };
   if (c.kind === "setColLiveness") return { ...island, props: { ...p, colLiveness: writeLiveness(p.colLiveness, c.id, c.deleted, c.livenessId, clock) } };
-  if (c.kind === "setMergeLiveness") return { ...island, props: { ...p, mergeLiveness: writeLiveness(p.mergeLiveness, c.id, c.deleted, c.livenessId, clock) } };
-  return island; // unreachable — TableChange's kinds are exhausted above
+  return island; // a kind this version does not know (an older peer's mergeCells): unchanged
 };
 
 const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange =>
@@ -178,13 +144,10 @@ const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange
 // is a construction error, mirroring the atom `livenessId` model.
 export const addRow = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addRow", id, after }, path); // touches rowIds
 export const addColumn = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addColumn", id, after }, path); // touches colIds
-export const mergeCells = (islandId: PositionId, id: PositionId, anchorRow: PositionId, anchorCol: PositionId, rows: readonly PositionId[], cols: readonly PositionId[], path?: Path): IslandChange => change(islandId, { kind: "mergeCells", id, anchorRow, anchorCol, rows, cols }, path); // touches merges
 export const removeRow = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setRowLiveness", id, deleted: true, livenessId }, path); // touches rowLiveness
 export const reviveRow = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setRowLiveness", id, deleted: false, livenessId }, path); // touches rowLiveness
 export const removeColumn = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setColLiveness", id, deleted: true, livenessId }, path); // touches colLiveness
 export const reviveColumn = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setColLiveness", id, deleted: false, livenessId }, path); // touches colLiveness
-export const unmergeCells = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setMergeLiveness", id, deleted: true, livenessId }, path); // touches mergeLiveness
-export const reviveMerge = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setMergeLiveness", id, deleted: false, livenessId }, path); // touches mergeLiveness
 
 // --- The table's slot/liveness helpers (moved here from core `model/islands.ts` in Task 3,
 // so MODEL names no table concept). `pk` is the `peer:counter` id format; `cellKey`
@@ -213,7 +176,6 @@ export const liveColIds = (island: IslandRun): PositionId[] => { const p = islan
 // without re-deriving the whole live list.
 export const isRowDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.rowLiveness, p.deletedRows); };
 export const isColDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.colLiveness, p.deletedCols); };
-export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.mergeLiveness, p.deletedMerges); };
 
 // The invert facet (island-registry.ts's `IslandModelFacet.invertChange`),
 // registered below. BASE-DIFF style, like the core splice/mark inverses: it restores
@@ -221,27 +183,26 @@ export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { con
 // action" rule, so undoing a REDUNDANT write (e.g. removing an already-dead row) is a
 // no-visible-change restore, not a fresh delete-of-the-already-dead.
 //
-// - `addRow`/`addColumn`/`mergeCells` are pure ADDITIONS to a grow-only set (ids/merges
+// - `addRow`/`addColumn` are pure ADDITIONS to a grow-only set (ids
 //   are never retracted, per the prop-taxonomy rule) — undo can't un-add, so it HIDES
 //   the added id instead, via a liveness-register write (`deleted: true`).
-// - `setRowLiveness`/`setColLiveness`/`setMergeLiveness` (remove/revive) are register
+// - `setRowLiveness`/`setColLiveness` (remove/revive) are register
 //   writes — undo restores the id's EFFECTIVE liveness verdict `island` (the pre-op
-//   state) already carries, read through `isRowDead`/`isColDead`/`isMergeDead` — the
+//   state) already carries, read through `isRowDead`/`isColDead` — the
 //   same reader every other facet uses, so "before" here means exactly what those
 //   readers mean everywhere else (register entry, falling back to the legacy list).
 // Every write's inverse carries a FRESH `livenessId` from `alloc` — never the original
 // op's id. The undo that carries it is stamped with a fresh, higher clock, so it wins
 // `stampCompare` on the clock; the fresh counter (`alloc` is seeded past the acting peer's
-// high-water by the caller, e.g. History) settles a same-peer tie at equal clocks. All six `TableChange` kinds are handled: this never returns
-// null (the table facet has no non-invertible change).
-export const invertTableChange = (island: IslandRun, c: TableChange, alloc: Allocator): TableChange => {
+// high-water by the caller, e.g. History) settles a same-peer tie at equal clocks. A kind this
+// version does not know (an older peer's mergeCells) returns null, the facet's "cannot invert".
+export const invertTableChange = (island: IslandRun, c: TableChange, alloc: Allocator): TableChange | null => {
   const freshId = (): PositionId => alloc.alloc(1)[0]!;
   if (c.kind === "addRow") return { kind: "setRowLiveness", id: c.id, deleted: true, livenessId: freshId() };
   if (c.kind === "addColumn") return { kind: "setColLiveness", id: c.id, deleted: true, livenessId: freshId() };
-  if (c.kind === "mergeCells") return { kind: "setMergeLiveness", id: c.id, deleted: true, livenessId: freshId() };
   if (c.kind === "setRowLiveness") return { kind: "setRowLiveness", id: c.id, deleted: isRowDead(island, c.id), livenessId: freshId() };
   if (c.kind === "setColLiveness") return { kind: "setColLiveness", id: c.id, deleted: isColDead(island, c.id), livenessId: freshId() };
-  return { kind: "setMergeLiveness", id: c.id, deleted: isMergeDead(island, c.id), livenessId: freshId() }; // setMergeLiveness — TableChange's kinds are exhausted above
+  return null;
 };
 
 export const cellAt = (island: IslandRun, rowId: PositionId, colId: PositionId): Doc =>
@@ -255,109 +216,6 @@ export const tableCells = (
   const out: { rowId: PositionId; colId: PositionId; doc: Doc }[] = [];
   for (const rowId of rows) for (const colId of cols) out.push({ rowId, colId, doc: cellAt(island, rowId, colId) });
   return out;
-};
-
-// --- Read-time span resolution (Task 2). `resolveMerges` is the PURE, deterministic, PUBLIC
-// resolver that turns a table's `merges` (+ its live row/col sets) into the effective span
-// layout, resolving EVERY degeneracy a concurrent edit can produce and COUNTING each one in
-// `notes`. It never mutates props; overlap/split/anchor policy is versioned FORMAT SEMANTICS.
-
-// An effective (post-resolution) span: which cell renders it (`anchorRow`/`anchorCol`, possibly
-// promoted from a dead original anchor) and how many live rows/cols it covers.
-export interface EffectiveMerge {
-  readonly id: PositionId;
-  readonly anchorRow: PositionId;
-  readonly anchorCol: PositionId;
-  readonly rowSpan: number;
-  readonly colSpan: number;
-}
-
-// Every degeneracy the resolver collapses is surfaced as a ResolveNote so callers (repairs,
-// tests, telemetry) can SEE what convergence did rather than guessing from the diff.
-export type ResolveNote =
-  | { readonly kind: "dropped-empty"; readonly mergeId: PositionId }
-  | { readonly kind: "dissolved-split"; readonly mergeId: PositionId }
-  | { readonly kind: "dissolved-overlap"; readonly loserId: PositionId; readonly winnerId: PositionId }
-  | { readonly kind: "anchor-promoted"; readonly mergeId: PositionId; readonly fromRow: PositionId; readonly fromCol: PositionId; readonly toRow: PositionId; readonly toCol: PositionId };
-
-// inclusive index-range intersection (rectangles are [minRowIdx..maxRowIdx] × [minColIdx..maxColIdx])
-const rangesOverlap = (a: readonly [number, number], b: readonly [number, number]): boolean => a[0] <= b[1] && b[0] <= a[1];
-const rectsIntersect = (
-  aRow: readonly [number, number], aCol: readonly [number, number],
-  bRow: readonly [number, number], bCol: readonly [number, number],
-): boolean => rangesOverlap(aRow, bRow) && rangesOverlap(aCol, bCol);
-
-interface Survivor {
-  readonly id: PositionId;
-  readonly anchorRow: PositionId;
-  readonly anchorCol: PositionId;
-  readonly lr: readonly PositionId[]; // live covered rows, in live order
-  readonly lc: readonly PositionId[]; // live covered cols, in live order
-  readonly rowRange: readonly [number, number];
-  readonly colRange: readonly [number, number];
-}
-
-export const resolveMerges = (
-  props: TableProps,
-): { readonly merges: readonly EffectiveMerge[]; readonly covered: ReadonlySet<SlotId>; readonly notes: readonly ResolveNote[] } => {
-  const liveRows = liveIds(props.rowIds, props.rowLiveness, props.deletedRows);
-  const liveCols = liveIds(props.colIds, props.colLiveness, props.deletedCols);
-  const rowIndex = new Map<string, number>();
-  liveRows.forEach((r, i) => rowIndex.set(pk(r), i));
-  const colIndex = new Map<string, number>();
-  liveCols.forEach((c, i) => colIndex.set(pk(c), i));
-
-  const notes: ResolveNote[] = [];
-
-  // Steps 1+2 — process merges in props.merges order (fixed => deterministic notes): filter
-  // dead ids, drop empty, dissolve insertion-split (non-contiguous live rectangle).
-  const survivors: Survivor[] = [];
-  for (const merge of props.merges ?? []) {
-    if (isDead(merge.id, props.mergeLiveness, props.deletedMerges)) continue;
-    const lr = liveRows.filter((r) => hasId(merge.rows, r)); // live order
-    const lc = liveCols.filter((c) => hasId(merge.cols, c));
-    if (lr.length === 0 || lc.length === 0) { notes.push({ kind: "dropped-empty", mergeId: merge.id }); continue; }
-    // lr/lc are in live order, so their index lists are strictly ascending; contiguous iff the
-    // count fills the span [min..max]. Whole-row/col REMOVAL closes the live grid up (dead ids
-    // filtered out), so it stays contiguous — only an INSERTION between covered rows leaves a gap.
-    const rMin = rowIndex.get(pk(lr[0]!))!, rMax = rowIndex.get(pk(lr[lr.length - 1]!))!;
-    const cMin = colIndex.get(pk(lc[0]!))!, cMax = colIndex.get(pk(lc[lc.length - 1]!))!;
-    if (lr.length !== rMax - rMin + 1 || lc.length !== cMax - cMin + 1) { notes.push({ kind: "dissolved-split", mergeId: merge.id }); continue; }
-    survivors.push({ id: merge.id, anchorRow: merge.anchorRow, anchorCol: merge.anchorCol, lr, lc, rowRange: [rMin, rMax], colRange: [cMin, cMax] });
-  }
-
-  // Step 3 — overlap: descending-id greedy (higher op id wins by `pidCompare`). This
-  // is NOT a clocked register: a merge's id carries no clock, so overlap stays decided by
-  // name then counter, deterministically on every replica. Accept a
-  // survivor iff its rectangle is disjoint from every accepted one; else dissolve it against the
-  // FIRST accepted rectangle it intersects.
-  const ordered = survivors.slice().sort((a, b) => pidCompare(b.id, a.id));
-  const accepted: Survivor[] = [];
-  for (const s of ordered) {
-    const winner = accepted.find((w) => rectsIntersect(w.rowRange, w.colRange, s.rowRange, s.colRange));
-    if (winner) notes.push({ kind: "dissolved-overlap", loserId: s.id, winnerId: winner.id });
-    else accepted.push(s);
-  }
-
-  // Step 4 — anchor: promote a dead anchor to the top-left live covered cell (lr[0], lc[0], both
-  // in live order). Then emit EffectiveMerge + add covered cells (rectangle MINUS the anchor).
-  const merges: EffectiveMerge[] = [];
-  const covered = new Set<SlotId>();
-  for (const s of accepted) {
-    let anchorRow = s.anchorRow, anchorCol = s.anchorCol;
-    if (!rowIndex.has(pk(anchorRow)) || !colIndex.has(pk(anchorCol))) {
-      const toRow = s.lr[0]!, toCol = s.lc[0]!;
-      notes.push({ kind: "anchor-promoted", mergeId: s.id, fromRow: anchorRow, fromCol: anchorCol, toRow, toCol });
-      anchorRow = toRow; anchorCol = toCol;
-    }
-    merges.push({ id: s.id, anchorRow, anchorCol, rowSpan: s.lr.length, colSpan: s.lc.length });
-    for (const r of s.lr) for (const c of s.lc) {
-      if (pidEquals(r, anchorRow) && pidEquals(c, anchorCol)) continue;
-      covered.add(cellKey(r, c));
-    }
-  }
-
-  return { merges, covered, notes };
 };
 
 // PROJECTION facet: build the table's `grid` — one row of projected cell trees per live
@@ -386,19 +244,12 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 };
 
 // The table VIEW (passed in `views`, not registered) — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
-// per grid row and one visual `<td data-z-table-cell>` per visible cell. An ordinary cell is
-// itself the editing region (`ctx.slot`); a merged cell contains one region per source
-// document. Each slot interior is rendered via `ctx.renderBlock` like top-level content and gets
-// its OWN throwaway OffsetMap
+// per grid row and one `<td data-z-table-cell>` per live row × live column. Each cell is
+// itself the editing region (`ctx.slot`). Each cell interior is rendered via `ctx.renderBlock`
+// like top-level content and gets its OWN throwaway OffsetMap
 // (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
 // the whole table as ONE opaque inline position, so its caret/offset space never sees a
 // cell-interior node.
-//
-// Span-aware: covered coordinates still omit their own `<td>`, but their slot documents are
-// rendered as independent editable hosts inside the merged anchor cell. This makes merging
-// visibly lossless for arbitrary rich cell documents while preserving each original slot
-// verbatim for a later split. `data-z-table-cell` identifies the one visual grid cell;
-// `data-z-slot` continues to identify each independently bound editable document.
 const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const props = node.props;
   const grid = node.grid ?? [];
@@ -414,42 +265,17 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     props["colLiveness"] as Readonly<Record<string, LivenessEntry>> | undefined,
     props["deletedCols"] as PositionId[] | undefined,
   );
-  const { merges: effMerges, covered } = resolveMerges(props as unknown as TableProps);
-  const anchors = new Map<SlotId, EffectiveMerge>();
-  for (const m of effMerges) anchors.set(cellKey(m.anchorRow, m.anchorCol), m);
   for (let r = 0; r < grid.length; r++) {
     const tr = document.createElement("tr");
     const row = grid[r]!;
     for (let c = 0; c < row.length; c++) {
       const rowId = rowIds[r], colId = colIds[c];
       const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
-      if (covered.has(slotId)) continue; // its document is rendered inside the merged anchor's <td>
       const td = document.createElement("td");
       td.setAttribute("data-z-table-cell", `${islandZid}|${slotId}`);
-      const anchor = anchors.get(slotId);
-      if (anchor) {
-        td.setAttribute("contenteditable", "false");
-        td.className = "z-table-merged-cell";
-        if (anchor.colSpan > 1) td.setAttribute("colspan", String(anchor.colSpan));
-        if (anchor.rowSpan > 1) td.setAttribute("rowspan", String(anchor.rowSpan));
-        for (let mr = r; mr < r + anchor.rowSpan; mr++) {
-          for (let mc = c; mc < c + anchor.colSpan; mc++) {
-            const mergedRow = rowIds[mr], mergedColumn = colIds[mc];
-            if (mergedRow === undefined || mergedColumn === undefined) continue;
-            const mergedSlotId = cellKey(mergedRow, mergedColumn);
-            const slot = document.createElement("div");
-            slot.className = "z-table-merged-slot";
-            ctx.slot(mergedSlotId, slot);
-            const slotMap = ctx.newOffsetMap();
-            for (const child of grid[mr]?.[mc]?.children ?? []) slot.appendChild(ctx.renderBlock(child, slotMap));
-            td.appendChild(slot);
-          }
-        }
-      } else {
-        ctx.slot(slotId, td);
-        const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
-        for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
-      }
+      ctx.slot(slotId, td);
+      const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
+      for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       tr.appendChild(td);
     }
     table.appendChild(tr);
@@ -477,7 +303,7 @@ export const registerTableIsland = (): void => {
     project: (island, projectSlot) => projectTable(island, projectSlot),
     liveSlots: (island) => liveTableSlots(island),
     // No structural corrections yet — a table has no invalid-nesting shape of its own to
-    // repair. The merged-cells cases live here when spans land; correction policy is
+    // repair. Correction policy is
     // versioned FORMAT SEMANTICS — permanent once shipped, versioned with the type.
     corrections: (): Repair[] => [],
   });

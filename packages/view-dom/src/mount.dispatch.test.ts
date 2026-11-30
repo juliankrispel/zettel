@@ -3,15 +3,14 @@
 // commits a caller-built op (or ops) through the SAME commit -> history -> render ->
 // selection loop typing/toggleMark/toggleList use -- one undo unit, real render, no
 // destroy()+remount. Two op families are gated: a plain text (splice) op, and a
-// structural island op (table mergeCells/unmergeCells) -- the exact op family the spans
-// demo's remount hack (packages/view-dom/demo/spans.ts) is retired in favor of.
+// structural island op (table addColumn).
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import type { PositionId } from "@zettel/model";
-import { tableIsland, cellKey, mergeCells, unmergeCells, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, addColumn, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
-registerBuiltinIslandsForTest(); // idempotent; the mergeCells gate needs the table island's model+projection facets
+registerBuiltinIslandsForTest(); // idempotent; the addColumn gate needs the table island's model+projection facets
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 
@@ -104,18 +103,17 @@ test("dispatch accepts an array of ops as ONE compound transaction / ONE undo un
   expect(materialize(handle.getDoc())).toBe(before);
 });
 
-// --- structural island op: table mergeCells/unmergeCells (the spans demo's op family) ---
+// --- structural island op: table addColumn ---
 
 const ISLAND = pid("t", 0);
 const ROW0 = pid("r", 0);
 const COL0 = pid("c", 0);
 const COL1 = pid("c", 1);
-const MERGE_ID = pid("merge", 0);
 
 const cellDataZ = (rowCol: string): string => `${ISLAND.peer}:${ISLAND.counter}|${rowCol}`;
 
 // A 1x2 table: cell (r0,c0) holds "AA", cell (r0,c1) holds "BB" -- mirrors
-// mount.table.test.ts's twoCellTableDoc, minimal enough to merge the two cols.
+// mount.table.test.ts's twoCellTableDoc.
 const twoCellTableDoc = (): Doc => {
   const cellA = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AA"));
   const cellB = doc(marker(pid("m", 1), "paragraph"), text(pid("x", 1), "BB"));
@@ -126,52 +124,9 @@ const twoCellTableDoc = (): Doc => {
   return doc(marker(pid("p", 0), "paragraph"), t);
 };
 
-test("dispatch(mergeCells(...)) merges the two cells, renders a colspan=2 <td>, is one undo unit, and undo() restores both separate cells", () => {
-  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
-  expect(root.querySelectorAll("td")).toHaveLength(2);
-  const topBefore = positionCount(handle.getDoc());
-
-  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
-
-  // One visual cell remains, while both original slot hosts stay visible and editable inside it.
-  const tds = root.querySelectorAll("td");
-  expect(tds).toHaveLength(1);
-  expect(tds[0]!.getAttribute("colspan")).toBe("2");
-  expect(root.querySelector(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)?.textContent).toBe("BB");
-
-  // the table island still occupies exactly one root position -- an unrelated caret
-  // elsewhere in the doc is untouched by a structural op that carries no text positions.
-  expect(positionCount(handle.getDoc())).toBe(topBefore);
-
-  // one undo unit: a single undo() fully reverts the merge.
-  handle.undo();
-  const tdsAfterUndo = root.querySelectorAll("td");
-  expect(tdsAfterUndo).toHaveLength(2);
-  expect(root.querySelector(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)).not.toBeNull();
-});
-
-test("dispatch(unmergeCells(...)) after a dispatched merge restores the two separate cells (round-trip), each its own undo unit", () => {
-  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
-  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
-  expect(root.querySelectorAll("td")).toHaveLength(1);
-
-  handle.dispatch(unmergeCells(ISLAND, MERGE_ID, pid("unmerge", 0)));
-  const tds = root.querySelectorAll("td");
-  expect(tds).toHaveLength(2);
-  // covered cell's content survived the merge/unmerge round-trip verbatim.
-  const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
-  expect(tdB.textContent).toBe("BB");
-
-  // two dispatch calls -> two undo units: one undo() only reverts the unmerge.
-  handle.undo();
-  expect(root.querySelectorAll("td")).toHaveLength(1);
-  handle.undo();
-  expect(root.querySelectorAll("td")).toHaveLength(2);
-});
-
-// --- live shell-rebuild rebind bug: a LIVE dispatch(mergeCells(...)) rebuilds the table
-// shell (captureInline builds fresh <td> hosts, detaches the old ones). The surviving
-// anchor cell's slot key K0 persists across the rebuild, but its DOM host does not --
+// --- live shell-rebuild rebind bug: a LIVE dispatch(addColumn(...)) rebuilds the table
+// shell (captureInline builds fresh <td> hosts, detaches the old ones). A surviving
+// cell's slot key K0 persists across the rebuild, but its DOM host does not --
 // ensureCells must REBIND K0 to the fresh host (destroy the stale binding, create a new
 // one), not silently skip-create (key present) and then destroy-on-cleanup (host
 // detached), which nets to NO binding at all and mis-routes a keystroke to the outer doc.
@@ -195,19 +150,22 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
   host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
 };
 
-test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor slot host and keeps edits routed to it", () => {
+test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps edits routed to it", () => {
   handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
-  const anchorKey = cellDataZ(cellKey(ROW0, COL0));
+  const keyA = cellDataZ(cellKey(ROW0, COL0));
+  const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
 
-  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
+  handle.dispatch(addColumn(ISLAND, pid("zz", 0), COL1));
 
-  const td = root.querySelector<HTMLElement>(`[data-z-slot="${anchorKey}"]`)!;
+  expect(root.querySelectorAll("td")).toHaveLength(3);
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
   expect(td).toBeTruthy();
+  expect(td).not.toBe(tdBefore); // the shell was rebuilt
   expect(td.textContent).toBe("AA");
 
-  // The anchor cell's binding must still exist -- keyed by the SAME slot key K0 as
-  // before the merge, but rebound to the shell rebuild's fresh <td> host.
-  expect(handle.debugCell!(anchorKey)).toBeDefined();
+  // The cell's binding must still exist -- keyed by the SAME slot key K0 as
+  // before the rebuild, but rebound to the shell rebuild's fresh <td> host.
+  expect(handle.debugCell!(keyA)).toBeDefined();
 
   const topBefore = positionCount(handle.getDoc());
   selectInCell(td, 2); // caret after "AA"
@@ -223,47 +181,6 @@ test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor slot host an
 
   // No browser mutation escaped preventDefault (the tell-tale of mis-routing to the
   // outer doc: isForeign(selAnchor()) fails to recognize the new host as owned).
-  expect(handle.escapes()).toBe(0);
-});
-
-test("a covered slot remains independently editable inside the merged visual cell", () => {
-  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
-  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
-  const coveredKey = cellDataZ(cellKey(ROW0, COL1));
-  const covered = root.querySelector<HTMLElement>(`[data-z-slot="${coveredKey}"]`)!;
-
-  expect(covered.textContent).toBe("BB");
-  expect(handle.debugCell!(coveredKey)).toBeDefined();
-  selectInCell(covered, 2);
-  fireInsertTextOn(covered, "Z");
-
-  const slot = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL1) }]);
-  expect(materialize(slot)).toContain("BBZ");
-  expect(covered.textContent).toBe("BBZ");
-  expect(handle.escapes()).toBe(0);
-});
-
-test("dispatch(unmergeCells(...)) after a live merge restores BOTH cells as editable (fresh hosts rebound, not orphaned)", () => {
-  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
-  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
-  handle.dispatch(unmergeCells(ISLAND, MERGE_ID, pid("unmerge", 0)));
-
-  const keyA = cellDataZ(cellKey(ROW0, COL0));
-  const keyB = cellDataZ(cellKey(ROW0, COL1));
-  expect(handle.debugCell!(keyA)).toBeDefined();
-  expect(handle.debugCell!(keyB)).toBeDefined();
-
-  const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${keyB}"]`)!;
-  expect(tdB.textContent).toBe("BB");
-
-  const topBefore = positionCount(handle.getDoc());
-  selectInCell(tdB, 2); // caret after "BB"
-  fireInsertTextOn(tdB, "Z");
-
-  expect(positionCount(handle.getDoc())).toBe(topBefore);
-  const slotB = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL1) }]);
-  expect(materialize(slotB)).toContain("BBZ");
-  expect(tdB.textContent).toBe("BBZ");
   expect(handle.escapes()).toBe(0);
 });
 

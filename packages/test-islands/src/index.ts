@@ -30,9 +30,8 @@ export const registerBuiltinIslandsForTest = (): void => {
 
 export {
   tableIsland, addRow, addColumn, removeRow, removeColumn, reviveRow, reviveColumn,
-  mergeCells, unmergeCells, reviveMerge, resolveMerges,
-  cellKey, liveRowIds, liveColIds, isRowDead, isColDead, isMergeDead, pidKey, cellAt, tableCells,
-  type TableChange, type TableProps, type Merge, type EffectiveMerge, type ResolveNote, type LivenessEntry,
+  cellKey, liveRowIds, liveColIds, isRowDead, isColDead, pidKey, cellAt, tableCells,
+  type TableChange, type TableProps, type LivenessEntry,
 } from "@zettel/island-table";
 export { figureIsland } from "@zettel/island-figure";
 export { PROBE_TYPE, probeIsland, setFlag, registerProbeIsland, type ProbeProps } from "./probe-island.js";

@@ -37,7 +37,7 @@ const islandRepairs = (doc: Doc, schema: Schema): Repair[] => {
       const path: Path = [{ islandId: r.id, slotId }];
       for (const rep of corrections(slotDoc, schema)) out.push({ ...rep, tx: prefixPath(rep.tx, path) });
     }
-    // The island's OWN structural repairs (e.g. merged-cell containment, once spans land):
+    // The island's OWN structural repairs:
     // the facet sees the whole IslandRun (not one slot at a time) and returns Repairs
     // addressed by `markerId`, same as every other Repair in this module. Locate which
     // live slot that marker actually lives in — offsetOf is null for a foreign id — and

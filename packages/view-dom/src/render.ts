@@ -246,7 +246,7 @@ const viewFor = (views: IslandViews | undefined, type: string): IslandView | und
 // anything changed -- wrong for that pinned contract. Canonical-JSON string comparison
 // gets both cases right: a nested cell/slot edit (a path-prefixed op) rewrites ONLY
 // `IslandRun.slots` (`{ ...isl, slots: {...} }`), leaving `.props`' VALUE (and usually its
-// reference) untouched -- reuse; a structural op (mergeCells, addRow, ...) rewrites
+// reference) untouched -- reuse; a structural op (addRow, removeColumn, ...) rewrites
 // `.props` itself with genuinely different content -- rebuild. Every registered island's
 // projection facet (`project`) passes `props` through from the underlying IslandRun verbatim
 // (table/figure's index.ts all do `props: island.props`), and island props are
@@ -345,12 +345,10 @@ export const captureInline = (
     // since (see islandPropsSeen above) -- a nested cell/slot edit leaves `.props`
     // unchanged, so the common case (typing inside a cell) still reuses the shell
     // verbatim, exactly as before. A DIFFERENT `.props` value (a structural op --
-    // mergeCells/unmergeCells/addRow/... via `dispatch`) means the island's own
+    // addRow/removeColumn/... via `dispatch`) means the island's own
     // structure changed, so the stale shell is discarded and a fresh one built -- this is
     // what makes a live structural dispatch actually RENDER instead of silently updating
-    // only the model (mount transaction seam, Task 1: retires the spans demo's
-    // destroy()+remount(apply(...)) hack, which existed ONLY because this exact gap made a
-    // live commit invisible for a table structural change). This is BEFORE the generic
+    // only the model (mount transaction seam, Task 1). This is BEFORE the generic
     // placeholder branch below, which still handles every island/inline-object with NO
     // view in `views`.
     if (inl.kind === "island") {

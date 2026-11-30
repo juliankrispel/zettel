@@ -188,8 +188,7 @@ export interface MountHandle {
   // its selection policy is documented at the call site (see `dispatch`
   // below): preserve the current caret/selection if it's still a valid
   // offset pair in the post-commit doc, else clamp to the doc's live end.
-  // This is what retires the spans demo's destroy()+remount(apply(...))
-  // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
+  // A structural table op (addRow/removeColumn/...) is a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
   // A transaction `apply` would refuse or trim throws `commit refused` and changes nothing.
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
@@ -1898,8 +1897,8 @@ export const mount = (
     //     resolvable -- same fallback insertText uses) before committing;
     //   - after committing, if BOTH endpoints are still valid offsets in the
     //     new doc (<= its new positionCount), keep them EXACTLY as they were --
-    //     this is the common case for a structural island op (mergeCells/
-    //     unmergeCells and friends occupy exactly one root position each,
+    //     this is the common case for a structural island op (addRow/
+    //     removeColumn and friends occupy exactly one root position each,
     //     unaffected by their own internal structural changes, so a caret
     //     anywhere else in the doc is untouched by construction);
     //   - otherwise (the op shrank the doc below the old caret, e.g. a delete
@@ -4421,7 +4420,7 @@ export const mount = (
     for (const { key, host, prefix } of enumerateHostBindings()) {
       wanted.add(key);
       const existing = cellBindings.get(key);
-      // A LIVE shell rebuild (e.g. dispatch(mergeCells(...)) on an already-mounted
+      // A LIVE shell rebuild (e.g. dispatch(addColumn(...)) on an already-mounted
       // table) can hand back a slot key that PERSISTS across the rebuild but whose
       // DOM host does not -- captureInline builds a fresh host and detaches the old
       // one. If left alone, `cellBindings.has(key)` below would skip creation

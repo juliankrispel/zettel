@@ -7,7 +7,7 @@ import type { Repair } from "./repairs.js";
 // The PROJECTION facet of an island type: how a live island run is turned into its
 // projected IslandNode (e.g. table's `grid`), which of its slots are LIVE (feed the
 // corrections recursion), and which corrections are intrinsic to the type's own
-// structure (e.g. merged-cell containment, once spans land). `project` takes a
+// structure. `project` takes a
 // `projectSlot` CALLBACK — the layer's own `project`/`projectPure` — rather than
 // importing one directly, so the facet never hard-imports a projection internal.
 export interface IslandProjectionFacet {

@@ -4,8 +4,7 @@ import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesA
 import { tableIsland, registerBuiltinIslandsForTest, cellKey, builtinViewsForTest } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
-import { applyTableChange } from "@zettel/island-table";
-import { render, renderInert, blockTag, safeHref, islandRegions } from "./render.js";
+import { render, renderInert, blockTag, safeHref } from "./render.js";
 
 registerBuiltinIslandsForTest();
 
@@ -406,24 +405,6 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
   expect(cells[0]!.textContent).toBe("A");
   expect(cells[1]!.getAttribute("data-z-slot")).toBe(`${T.peer}:${T.counter}|${cellKey(R, C1)}`);
   expect(cells[1]!.textContent).toBe("B");
-});
-
-test("a merged table cell declares one region per source document, each keyed by its own slot id", () => {
-  const R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1), T = pid("t", 0);
-  const t = tableIsland(T, [R], [C0, C1], {
-    [cellKey(R, C0)]: doc(marker(pid("p0", 0), "paragraph"), text(pid("p0", 1), "A")),
-    [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
-  });
-  const merged = applyTableChange(t, { kind: "mergeCells", id: pid("mg", 0), anchorRow: R, anchorCol: C0, rows: [R], cols: [C0, C1] }, 0);
-  const d = doc(marker(pid("m", 0), "paragraph"), merged);
-  const { root } = render(d, project(d), { views: builtinViewsForTest });
-  const tableEl = root.querySelector<HTMLElement>("table")!;
-  expect(tableEl.querySelectorAll("td")).toHaveLength(1); // one visual cell holds both documents
-
-  const regions = islandRegions(tableEl);
-  expect(regions.map((r) => r.slotId)).toEqual([cellKey(R, C0), cellKey(R, C1)]);
-  expect(regions.map((r) => r.host.textContent)).toEqual(["A", "B"]);
-  for (const { host } of regions) expect(host.className).toBe("z-table-merged-slot");
 });
 
 test("an island type with no view passed in renders the ￼ placeholder", () => {

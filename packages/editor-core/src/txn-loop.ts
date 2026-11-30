@@ -179,7 +179,7 @@ export interface TxnLoop {
 //     rows/cols/cells) advance the clock past every id it carries, not just its own
 //     top-level `r.id`.
 //   - `idsInOp`, for an `op:"island"` change, scans the change PAYLOAD with the same
-//     structural `propsIds` (e.g. table's `addRow.id`, `mergeCells.id`/anchors/rows/cols,
+//     structural `propsIds` (e.g. table's `addRow.id`/`after`,
 //     every `setRowLiveness.livenessId`). It needs no doc to resolve the target island's type
 //     in, so a change whose island this loop's doc does not hold yet is covered too.
 const idsInRun = (r: Run): PositionId[] => {

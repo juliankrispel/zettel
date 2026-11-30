@@ -1,14 +1,14 @@
 // Per-id LWW liveness registers — the axis-level analogue of the atom `livenessId`
-// model. removeRow/removeColumn/unmergeCells now WRITE a register entry (never a monotonic
-// tombstone-only append); reviveRow/reviveColumn/reviveMerge write the opposite verdict. Two
+// model. removeRow/removeColumn now WRITE a register entry (never a monotonic
+// tombstone-only append); reviveRow/reviveColumn write the opposite verdict. Two
 // writes to the SAME id converge on whichever carries the higher livenessId (pidCompare),
-// regardless of delivery order. The legacy deletedRows/deletedCols/deletedMerges arrays
+// regardless of delivery order. The legacy deletedRows/deletedCols arrays
 // stay load-compat ONLY: read as dead-at-−∞ when the register has no entry for an id, but never
 // written by current code.
 import { expect, test } from "vitest";
 import { pid, pidCompare } from "@zettel/model";
 import {
-  tableIsland, applyTableChange, resolveMerges, liveRowIds,
+  tableIsland, applyTableChange, liveRowIds,
   removeRow, reviveRow, pidKey, type TableProps, type TableChange,
 } from "./index.js";
 
@@ -63,29 +63,4 @@ test("legacy deletedRows array reads as dead-at-−∞; a real revive overrides 
   expect(cIds(liveRowIds(revived))).toEqual(["r:0", "r:1"]); // any REAL register entry overrides the legacy dead-at-−∞ fallback
   // the legacy array itself is untouched (load-compat, never mutated by writes)
   expect(propsOf(revived).deletedRows).toEqual([pid("r", 0)]);
-});
-
-test("spans resolver output is unchanged: liveRowIds/resolveMerges read registers, same result as the old deleted-list on equivalent state", () => {
-  const [r0, r1, r2, c0, mId] = [pid("r", 0), pid("r", 1), pid("r", 2), pid("c", 0), pid("m", 0)];
-
-  // Register-state doc: r1 removed via the register.
-  const registerDoc = tableIsland(pid("t", 0), [r0, r1, r2], [c0]);
-  const withMergeReg = applyTableChange(registerDoc, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0, r1, r2], cols: [c0] }, 0);
-  const registerState = applyTableChange(withMergeReg, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("a", 1) }, 0);
-
-  // Legacy-equivalent doc: r1 dead via the OLD deletedRows array, no register entry at all.
-  const legacyBase = tableIsland(pid("t", 1), [r0, r1, r2], [c0]);
-  const withMergeLegacy = applyTableChange(legacyBase, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0, r1, r2], cols: [c0] }, 0);
-  const legacyState = { ...withMergeLegacy, props: { ...withMergeLegacy.props, deletedRows: [r1] } };
-
-  expect(cIds(liveRowIds(registerState))).toEqual(cIds(liveRowIds(legacyState)));
-
-  const regReading = resolveMerges(propsOf(registerState));
-  const legacyReading = resolveMerges(propsOf(legacyState));
-  expect(regReading.merges).toEqual(legacyReading.merges);
-  expect([...regReading.covered]).toEqual([...legacyReading.covered]);
-  expect(regReading.notes).toEqual(legacyReading.notes);
-  // sanity: both actually resolved to the middle-row-removed shape (rowSpan 2, contiguous, no notes)
-  expect(regReading.notes).toEqual([]);
-  expect(regReading.merges).toEqual([{ id: mId, anchorRow: r0, anchorCol: c0, rowSpan: 2, colSpan: 1 }]);
 });

@@ -96,10 +96,8 @@ describe("propsIds finds the id of every built-in island change", () => {
   const changes: readonly (readonly [string, Record<string, unknown>])[] = [
     ["table", { kind: "addRow", id: pid("a", 1), after: pid("r", 7) }],
     ["table", { kind: "addColumn", id: pid("a", 2), after: "start" }],
-    ["table", { kind: "mergeCells", id: pid("m", 3), anchorRow: pid("r", 1), anchorCol: pid("k", 1), rows: [pid("r", 1), pid("r", 9)], cols: [pid("k", 1), pid("k", 4)] }],
     ["table", { kind: "setRowLiveness", id: pid("r", 2), deleted: true, livenessId: pid("l", 5) }],
     ["table", { kind: "setColLiveness", id: pid("k", 2), deleted: false, livenessId: pid("l", 6) }],
-    ["table", { kind: "setMergeLiveness", id: pid("m", 3), deleted: true, livenessId: pid("l", 8) }],
     [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
     ["figure", { kind: "setWidth", id: pid("w", 7), width: 300 }],
   ];
@@ -113,16 +111,16 @@ describe("propsIds finds the id of every built-in island change", () => {
 describe("a malformed island change does not break txn-loop integration", () => {
   const T = pid("t", 1);
   const tableBase = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), tableIsland(T, [pid("r", 0)], [pid("c", 0)]));
-  // `rows: 5` applies cleanly (the table facet stores it) and is not a list of ids.
+  // `after: 5` applies cleanly (the table facet appends the row) and is not an id.
   const bad: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
-    kind: "mergeCells", id: pid("p", 8), anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: 5, cols: [pid("c", 0)],
+    kind: "addRow", id: pid("p", 8), after: 5,
   } }] };
   const next: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("p", 20), "X")] } }] };
   test("applyExternal of [bad, next] does not throw, and applies both", () => {
     const loop = createTxnLoop(tableBase(), { peer: "u" });
     let painted = false;
     expect(() => loop.applyExternal([bad, next], { afterApply: () => { painted = true; } })).not.toThrow();
-    expect((findIsland(loop.getDoc(), T)!.island.props as { merges?: unknown[] }).merges).toHaveLength(1);
+    expect((findIsland(loop.getDoc(), T)!.island.props as { rowIds: unknown[] }).rowIds).toHaveLength(2);
     expect(materialize(loop.getDoc())).toContain("X");
     expect(painted).toBe(true);
     expect(loop.takeHints()?.map((h) => h.txn)).toEqual([bad, next]);
@@ -134,7 +132,7 @@ describe("a malformed island change does not break txn-loop integration", () => 
   test("an id only inside a change payload is observed: the next mint lands above it", () => {
     const loop = createTxnLoop(tableBase(), { peer: "u" });
     loop.applyExternal({ meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
-      kind: "mergeCells", id: pid("p", 9), anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: [pid("u", 60)], cols: [pid("c", 0)],
+      kind: "addRow", id: pid("p", 9), after: pid("u", 60),
     } }] }, {});
     expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(60);
   });

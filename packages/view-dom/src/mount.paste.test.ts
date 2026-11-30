@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize } from "@zettel/model";
+import { doc, marker, text, pid, materialize, type IslandRun } from "@zettel/model";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { registerTableIsland } from "@zettel/island-table";
 import { builtinViewsForTest } from "@zettel/test-islands";
@@ -200,6 +200,28 @@ test("rich HTML preserves figure and table objects with their nested documents",
   expect(root.querySelector("figcaption em")!.textContent).toBe("Caption");
   expect([...root.querySelectorAll("table td")].map((cell) => cell.textContent)).toEqual(["A", "B"]);
   expect(root.querySelector("table td strong")!.textContent).toBe("A");
+});
+
+test("a pasted HTML table with rowspan and colspan arrives as a plain grid with every cell's text", () => {
+  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
+  caretInEmpty("p");
+  firePaste(
+    "A\tB\nC\nD",
+    root,
+    `<table><tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td></tr><tr><td colspan="2">D</td></tr></table>`,
+  );
+
+  const table = [...handle.getDoc().store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table")!;
+  const props = table.props as { rowIds: readonly unknown[]; colIds: readonly unknown[] };
+  expect(props.rowIds).toHaveLength(3);
+  expect(props.colIds).toHaveLength(2);
+  expect("merges" in table.props).toBe(false);
+  expect([...root.querySelectorAll("table tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent)))
+    .toEqual([["A", "B"], ["", "C"], ["D", ""]]);
+  for (const td of root.querySelectorAll("table td")) {
+    expect(td.hasAttribute("rowspan")).toBe(false);
+    expect(td.hasAttribute("colspan")).toBe(false);
+  }
 });
 
 test("unsupported Markdown tables stay literal instead of being flattened", () => {

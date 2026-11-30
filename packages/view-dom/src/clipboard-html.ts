@@ -419,24 +419,15 @@ class Builder {
     const rowIds = rows.map(() => this.alloc.alloc(1)[0]!);
     const colIds = Array.from({ length: width }, () => this.alloc.alloc(1)[0]!);
     const slots: Record<string, Doc> = {};
-    const merges: { id: PositionId; anchorRow: PositionId; anchorCol: PositionId; rows: PositionId[]; cols: PositionId[] }[] = [];
     const key = (r: number, c: number): string => `${rowIds[r]!.peer}:${rowIds[r]!.counter}|${colIds[c]!.peer}:${colIds[c]!.counter}`;
+    // A spanning cell's content lands at its top-left position; the positions it covers become
+    // empty cells, the same as an empty `<td>`.
     for (const cell of placed) {
-      const internal = [...cell.el.querySelectorAll(":scope > [data-z-slot]")];
-      if (internal.length > 0) {
-        let i = 0;
-        for (let rr = cell.row; rr < cell.row + cell.rows; rr++) for (let cc = cell.col; cc < cell.col + cell.cols; cc++) {
-          slots[key(rr, cc)] = this.slot(internal[i++]?.childNodes ?? []);
-        }
-      } else {
-        slots[key(cell.row, cell.col)] = this.slot(cell.el.childNodes);
+      for (let rr = cell.row; rr < Math.min(cell.row + cell.rows, rows.length); rr++) for (let cc = cell.col; cc < cell.col + cell.cols; cc++) {
+        slots[key(rr, cc)] = this.slot(rr === cell.row && cc === cell.col ? cell.el.childNodes : []);
       }
-      if (cell.rows > 1 || cell.cols > 1) merges.push({
-        id: this.alloc.alloc(1)[0]!, anchorRow: rowIds[cell.row]!, anchorCol: colIds[cell.col]!,
-        rows: rowIds.slice(cell.row, cell.row + cell.rows), cols: colIds.slice(cell.col, cell.col + cell.cols),
-      });
     }
-    this.content.push(island(this.alloc.alloc(1)[0]!, "table", { rowIds, colIds, ...(merges.length ? { merges } : {}) }, slots));
+    this.content.push(island(this.alloc.alloc(1)[0]!, "table", { rowIds, colIds }, slots));
     this.inserted++;
   }
 }

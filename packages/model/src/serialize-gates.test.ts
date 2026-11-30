@@ -34,14 +34,13 @@ test("registry-independence: an unregistered island type round-trips losslessly 
   expect(isl.props).toEqual({ a: 1, nested: { b: [1, 2] } });
 });
 
-test("table with spans + tombstoned rows + a bold cell round-trips (nested markOps canonicalized)", () => {
+test("table with tombstoned rows + a bold cell round-trips (nested markOps canonicalized)", () => {
   let cell = doc(text(pid("c", 0), "bold me"));
   cell = apply(cell, tx({ origin: "e", peer: "c" }, addMark(cell, 0, 4, "bold", pid("c", 5), true)));
   const props = {
     rowIds: [pid("r", 0), pid("r", 1)],
     colIds: [pid("k", 0)],
     deletedRows: [pid("r", 1)],
-    merges: [{ id: pid("m", 0), anchorRow: pid("r", 0), anchorCol: pid("k", 0), rows: [pid("r", 0)], cols: [pid("k", 0)] }],
   };
   const d = doc(island(pid("t", 0), "table", props, { "r0:k0": cell }));
   const s = serialize(d);

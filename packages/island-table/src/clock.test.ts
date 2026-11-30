@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { apply, deserialize, doc, highClock, marker, pid, requireIsland, serialize, tx, type Doc, type PositionId, type Transaction } from "@zettel/model";
-import { registerTableIsland, tableIsland, isRowDead, isColDead, isMergeDead, type TableProps } from "./index.js";
+import { registerTableIsland, tableIsland, isRowDead, isColDead, type TableProps } from "./index.js";
 
 registerTableIsland();
 
@@ -10,13 +10,8 @@ registerTableIsland();
 const T = pid("t", 1);
 const R = pid("r", 1);
 const C = pid("c", 1);
-const M = pid("m", 1);
 
-const seed = (): Doc => {
-  const t = tableIsland(T, [pid("r", 0), R], [pid("c", 0), C]);
-  const props = { ...(t.props as unknown as TableProps), merges: [{ id: M, anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: [pid("r", 0), R], cols: [pid("c", 0)] }] };
-  return doc(marker(pid("p", 0), "paragraph"), { ...t, props: props as unknown as typeof t.props });
-};
+const seed = (): Doc => doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [pid("r", 0), R], [pid("c", 0), C]));
 
 const write = (peer: string, clock: number, change: Record<string, unknown>): Transaction =>
   tx({ peer, origin: "test", clock }, { op: "island", islandId: T, change });
@@ -29,7 +24,6 @@ describe("table liveness registers: clock, then name", () => {
   const cases: [string, string, (id: PositionId, d: Doc) => boolean, PositionId][] = [
     ["row", "setRowLiveness", (id, d) => isRowDead(requireIsland(d, T).island, id), R],
     ["column", "setColLiveness", (id, d) => isColDead(requireIsland(d, T).island, id), C],
-    ["merge", "setMergeLiveness", (id, d) => isMergeDead(requireIsland(d, T).island, id), M],
   ];
   for (const [name, kind, dead, id] of cases) {
     test(`${name}: the later clock wins over the higher name, in both orders`, () => {
@@ -53,7 +47,7 @@ describe("table liveness registers: clock, then name", () => {
 // the carried high-water mark stays the one a cold walk finds and `serialize` cannot throw.
 describe("table liveness registers: a clock on the change's id is not stored", () => {
   const regs: [string, keyof TableProps, PositionId][] = [
-    ["setRowLiveness", "rowLiveness", R], ["setColLiveness", "colLiveness", C], ["setMergeLiveness", "mergeLiveness", M],
+    ["setRowLiveness", "rowLiveness", R], ["setColLiveness", "colLiveness", C],
   ];
   for (const [kind, field, id] of regs) {
     for (const bad of [50, Infinity]) {
