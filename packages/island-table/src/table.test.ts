@@ -159,6 +159,14 @@ test("a table under a schema with no paragraph block still draws its rows and co
   expect(trs(host!).map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);
 });
 
+test("an island change addressed to a table is skipped as a change to a type with no model code", () => {
+  const before = seed();
+  const skips: Skip[] = [];
+  const after = change(before, "old", { op: "island", islandId: T, change: { kind: "addRow", id: pid("o", 1), after: r0 } }, undefined, (s) => skips.push(s));
+  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type"]);
+  expect(requireIsland(after, T).island).toBe(requireIsland(before, T).island);
+});
+
 test("the table registers nothing", () => {
   expect(getIslandModel("table")).toBeUndefined();
   const d = seed([r0, r1], [c0, c1, c2], { [cellKey(r1, c2)]: cell("w", "W") });

@@ -14,7 +14,7 @@ import { canonicalJson } from "./canonical-json.js";
 // invalid nesting, tombstones) round-trip verbatim — this is a storage format, not a
 // correction pass. Corrections belong to projection.
 
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 const KNOWN_KINDS = new Set(["text", "marker", "island", "inline-object"]);
 
 interface DocBody {

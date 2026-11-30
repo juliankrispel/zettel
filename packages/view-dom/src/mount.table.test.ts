@@ -368,6 +368,27 @@ test("burst-continue is gated on the undo tail: type B, type A, return to END of
   expect(handle.escapes()).toBe(0);
 });
 
+test("typing in a cell reads the rows and columns slots zero times", () => {
+  const rowIds = Array.from({ length: 20 }, (_, i) => pid("r", i + 1));
+  const colIds = Array.from({ length: 5 }, (_, i) => pid("c", i + 1));
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
+  const t = tableIsland(ISLAND, rowIds, colIds, { [cellKey(rowIds[0]!, colIds[0]!)]: cell });
+  let on = false, reads = 0;
+  const counted = (d: Doc): Doc => {
+    const inner = d.store.runs.bind(d.store);
+    return { ...d, store: { ...d.store, runs: () => { if (on) reads++; return inner(); } } };
+  };
+  const counting = { ...t, slots: { ...t.slots, rows: counted(t.slots["rows"]!), columns: counted(t.slots["columns"]!) } };
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), counting), { views: builtinViewsForTest });
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(rowIds[0]!, colIds[0]!))}"]`)!;
+  selectInCell(td, 1);
+  on = true;
+  for (let i = 0; i < 10; i++) fireInsertTextOn(td, "x");
+  on = false;
+  expect(td.textContent).toBe("Axxxxxxxxxx");
+  expect(reads).toBe(0);
+});
+
 test("a mounted table draws its rows with decorations and the mount's tree transforms on", () => {
   const d = doc(
     marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
