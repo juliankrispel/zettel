@@ -1,7 +1,6 @@
 import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
-import { getIslandView } from "./islands/island-registry.js";
-import type { IslandRenderCtx, IslandViewFacet, IslandViews } from "./islands/island-registry.js";
+import type { IslandRenderCtx, IslandView, IslandViews } from "./islands/island-view.js";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
 // per-block entry shape without duplicating it structurally.
@@ -196,8 +195,8 @@ const slugOf = (deletedBy: unknown): string | undefined => {
   return s.length > 0 ? s : undefined;
 };
 
-// The render ctx handed to an island VIEW facet (islands/island-registry.ts): the block→DOM
-// renderer + the `data-z` key format + a throwaway per-cell OffsetMap factory, so a facet
+// The render ctx handed to an island VIEW (islands/island-view.ts): the block→DOM
+// renderer + the `data-z` key format + a throwaway per-cell OffsetMap factory, so a view
 // (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT importing a render.ts
 // internal. `renderBlock` is referenced lazily (an arrow) since it is a `const` declared
 // below this point -- the ctx object itself never calls it at construction time. Built per
@@ -212,9 +211,15 @@ const islandRenderCtx = (views: IslandViews | undefined, islandId: PositionId, r
   renderBlock: (b, map) => renderChild(b, map, 0, views),
   newOffsetMap: () => ({ blocks: new Map() }),
   slot: (key, el) => {
+    // A second call with the same key replaces the first: the element it declared stops being a region.
+    const previous = regions.get(key);
+    if (previous !== undefined && previous !== el) {
+      previous.removeAttribute("contenteditable");
+      previous.removeAttribute("data-z-slot");
+    }
     el.setAttribute("contenteditable", "true");
     el.setAttribute("data-z-slot", `${zid(islandId)}|${key}`);
-    regions.set(key, el); // a second call with the same key replaces the first
+    regions.set(key, el);
   },
 });
 
@@ -224,10 +229,10 @@ const islandRegionsSeen = new WeakMap<HTMLElement, readonly { slotId: string; ho
 export const islandRegions = (el: HTMLElement): readonly { slotId: string; host: HTMLElement }[] =>
   islandRegionsSeen.get(el) ?? [];
 
-// The view for an island type: the caller's own `views` entry, else the registry. Own keys only,
-// so a type named `constructor` or `toString` finds no view rather than a function.
-const viewFor = (views: IslandViews | undefined, type: string): IslandViewFacet | undefined =>
-  views !== undefined && Object.hasOwn(views, type) ? views[type] : getIslandView(type);
+// The view for an island type: the caller's own `views` entry. Own keys only, so a type named
+// `constructor` or `toString` finds no view rather than a function.
+const viewFor = (views: IslandViews | undefined, type: string): IslandView | undefined =>
+  views !== undefined && Object.hasOwn(views, type) ? views[type] : undefined;
 
 // The CANONICAL JSON of the `.props` an island shell element was last built/verified
 // against (mount transaction seam, Task 1 -- see captureInline's island branch below).
@@ -240,8 +245,8 @@ const viewFor = (views: IslandViews | undefined, type: string): IslandViewFacet 
 // gets both cases right: a nested cell/slot edit (a path-prefixed op) rewrites ONLY
 // `IslandRun.slots` (`{ ...isl, slots: {...} }`), leaving `.props`' VALUE (and usually its
 // reference) untouched -- reuse; a structural op (mergeCells, addRow, ...) rewrites
-// `.props` itself with genuinely different content -- rebuild. Every registered island
-// VIEW facet's `project` passes `props` through from the underlying IslandRun verbatim
+// `.props` itself with genuinely different content -- rebuild. Every registered island's
+// projection facet (`project`) passes `props` through from the underlying IslandRun verbatim
 // (table/figure's index.ts all do `props: island.props`), and island props are
 // already required to be canonicalJson-safe (the same contract serialize.ts leans on), so
 // this is always a valid comparison. A WeakMap (not a DOM attribute) so a shell element
@@ -331,8 +336,8 @@ export const captureInline = (
   let openClass: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
-    // A registered island VIEW facet (islands/island-registry.ts) owns this island's DOM
-    // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the facet's
+    // An island VIEW passed in `views` (islands/island-view.ts) owns this island's DOM
+    // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the view's
     // render), reused verbatim (interior untouched) when a previous generation's shell with
     // the same islandId is available AND that island's OWN `.props` hasn't changed VALUE
     // since (see islandPropsSeen above) -- a nested cell/slot edit leaves `.props`
@@ -345,10 +350,10 @@ export const captureInline = (
     // destroy()+remount(apply(...)) hack, which existed ONLY because this exact gap made a
     // live commit invisible for a table structural change). This is BEFORE the generic
     // placeholder branch below, which still handles every island/inline-object with NO
-    // registered view facet.
+    // view in `views`.
     if (inl.kind === "island") {
-      const facet = viewFor(views, inl.islandType);
-      if (facet) {
+      const view = viewFor(views, inl.islandType);
+      if (view) {
         openAnchor = undefined; // an island can't sit inside a coalesced link/decoration run
         openLink = undefined;
         openSpan = undefined;
@@ -365,7 +370,7 @@ export const captureInline = (
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const regions = new Map<string, HTMLElement>();
-          islandEl = facet.render(inl, islandRenderCtx(views, inl.id, regions));
+          islandEl = view.render(inl, islandRenderCtx(views, inl.id, regions));
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandPropsSeen.set(islandEl, propsJson);
           islandRegionsSeen.set(islandEl, [...regions].map(([slotId, host]) => ({ slotId, host })));
@@ -550,7 +555,7 @@ export const renderChild = (c: ChildNode, map: OffsetMap, index: number, views?:
 
 // `views` is threaded through to renderBlock and on to captureInline. A block's own attributes
 // (an ordered list's start) come from its node, so `doc` is unread; the parameter is the public shape.
-export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }):{ root: HTMLElement; map: OffsetMap } => {
+export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
@@ -575,7 +580,7 @@ export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews |
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
-export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }):HTMLElement => {
+export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, opts?.views)));

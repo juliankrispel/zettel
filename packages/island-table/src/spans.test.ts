@@ -11,9 +11,10 @@ import { expect, test } from "vitest";
 import { pid, doc, marker, text } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "@zettel/view-dom";
-import { tableIsland, applyTableChange, resolveMerges, cellKey, registerTableIsland, pidKey, type TableProps } from "./index.js";
+import { tableIsland, applyTableChange, resolveMerges, cellKey, registerTableIsland, tableView, pidKey, type TableProps } from "./index.js";
 
-registerTableIsland(); // idempotent; render()-based tests below need the view facet registered
+registerTableIsland(); // idempotent; render()-based tests below need the model and projection facets
+const views = { table: tableView };
 
 const propsOf = (island: ReturnType<typeof applyTableChange>): TableProps => island.props as unknown as TableProps;
 
@@ -202,7 +203,7 @@ test("renderTable: a 1x2 merge renders one spanning cell with both source docume
   });
   const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] }, 0);
   const d = wrap(merged);
-  const { root } = render(d, project(d));
+  const { root } = render(d, project(d), { views });
 
   const trs = root.querySelectorAll("tr");
   expect(trs).toHaveLength(1);
@@ -223,7 +224,7 @@ test("renderTable: a 2x1 merge renders <td rowspan=2> at the anchor; the covered
   });
   const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0, r1], cols: [c0] }, 0);
   const d = wrap(merged);
-  const { root } = render(d, project(d));
+  const { root } = render(d, project(d), { views });
 
   const trs = root.querySelectorAll("tr");
   expect(trs).toHaveLength(2);
@@ -243,7 +244,7 @@ test("renderTable: a plain table (no merges) renders identically to before — e
     [cellKey(r0, c1)]: cellDoc("B", "b"),
   });
   const d = wrap(t);
-  const { root } = render(d, project(d));
+  const { root } = render(d, project(d), { views });
 
   const trs = root.querySelectorAll("tr");
   expect(trs).toHaveLength(1);

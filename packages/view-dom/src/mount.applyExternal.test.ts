@@ -12,7 +12,7 @@ import {
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 import { reconcile } from "./reconcile.js";
-import { tableIsland, cellKey, addRow, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, addRow, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 
 // mount() is island-AGNOSTIC (it never auto-registers) -- register the built-in island
 // types explicitly, same as every other island-touching view-dom test.
@@ -178,7 +178,7 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
     marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"),
     tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }),
   );
-  handle = mount(root, baseDoc, { peer: "user" }); // local allocator: peer "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest }); // local allocator: peer "user", starts at 1
 
   // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
   // above) whose addRow MINTS a fresh row id at a counter far ahead of the local
@@ -205,7 +205,7 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
 
 test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an INSERTED, already-populated island's props + slot Docs, not just its own top-level id", () => {
   const baseDoc = doc(marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"));
-  handle = mount(root, baseDoc, { peer: "user" }); // local allocator: peer "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest }); // local allocator: peer "user", starts at 1
 
   // A same-peer remote SPLICE inserting an already-populated table -- every id it carries
   // (its own top-level id, its rowIds/colIds, and the ids inside its cell slot Doc) is on

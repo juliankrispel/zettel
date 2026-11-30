@@ -4,7 +4,7 @@ import {
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
 import { mount } from "../src/index.js";
-import { registerTableIsland, tableIsland, cellKey } from "@zettel/island-table";
+import { registerTableIsland, tableIsland, tableView, cellKey } from "@zettel/island-table";
 
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
 // cannot perturb the pre-existing playground e2e suites (the show-deleted
@@ -48,11 +48,12 @@ const seedDoc = (): Doc => {
   );
 };
 
-// Core view-dom is island-agnostic: register the table island before mount projects/renders.
+// Core view-dom is island-agnostic: register the table island's model and projection before mount
+// projects, and pass its view to mount.
 registerTableIsland();
 const host = document.getElementById("table-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
-const handle = mount(host as HTMLElement, seedDoc());
+const handle = mount(host as HTMLElement, seedDoc(), { views: { table: tableView } });
 
 // A deterministic, order-independent dump of a doc's editable content: the
 // top-level materialize plus each cell slot's materialize, cells in a fixed

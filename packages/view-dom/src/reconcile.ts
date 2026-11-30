@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import type { IslandViews } from "./islands/island-registry.js";
+import type { IslandViews } from "./islands/island-view.js";
 import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +

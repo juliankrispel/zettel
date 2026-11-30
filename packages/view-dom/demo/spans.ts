@@ -3,7 +3,7 @@ import {
   type Doc, type PositionId,
 } from "@zettel/model";
 import { mount, type MountHandle } from "../src/index.js";
-import { registerTableIsland, tableIsland, cellKey, mergeCells, unmergeCells } from "@zettel/island-table";
+import { registerTableIsland, tableIsland, tableView, cellKey, mergeCells, unmergeCells } from "@zettel/island-table";
 
 // Merged-cell table demo (Task 5, table-spans; driven via MountHandle.dispatch since the
 // mount transaction seam, Task 1). A SEPARATE page from table.html so this demo's
@@ -38,12 +38,13 @@ const seedDoc = (): Doc => {
   return doc(marker(pid("tbm", 0), "paragraph"), t);
 };
 
-// Core view-dom is island-agnostic: register the table island before mount projects/renders.
+// Core view-dom is island-agnostic: register the table island's model and projection before mount
+// projects, and pass its view to mount.
 registerTableIsland();
 const host = document.getElementById("spans-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
-const handle: MountHandle = mount(host as HTMLElement, seedDoc());
+const handle: MountHandle = mount(host as HTMLElement, seedDoc(), { views: { table: tableView } });
 
 // unmergeCells requires a livenessId (merge liveness is an LWW register). The
 // demo mints a fixed one; a real client would mint a fresh one per unmerge gesture, but a

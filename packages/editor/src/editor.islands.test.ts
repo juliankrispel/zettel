@@ -34,15 +34,13 @@ test("createEditor registers the built-in islands by default: a table island mou
   el.remove();
 });
 
-// PIN A -- the humane ￼ fallback. The registry `defineIslandView` writes into is a global
-// Map that OTHER tests in this suite (and in view-dom) register "table"/"figure" into, so a
-// "table specifically unregistered" assertion is unreliable here: by the time this test
-// runs, some earlier test may well have already registered "table" globally, and
-// `registerBuiltinIslands: false` only skips THIS editor's own registration call -- it
-// can't un-register a type another test already registered process-wide. An island type
-// that is DELIBERATELY UNKNOWN ("nope") is never registered by anyone, so it proves the
-// exact same humane-fallback contract deterministically, independent of suite order: an
-// unregistered island type renders the ￼ placeholder and never throws.
+// PIN A -- the humane ￼ fallback. An island type with no view in the editor's `views` renders
+// the ￼ placeholder and never throws. The model and projection registries are global Maps
+// that OTHER tests in this suite register "table"/"figure" into, so a "table specifically
+// unregistered" assertion is unreliable here, and `registerBuiltinIslands: false` can't
+// un-register a type another test already registered process-wide. An island type that is
+// DELIBERATELY UNKNOWN ("nope") is never registered by anyone, so it proves the same
+// humane-fallback contract deterministically, independent of suite order.
 test("PIN A: an unregistered (unknown) island type renders the ￼ placeholder and never throws, even with registerBuiltinIslands: false", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);

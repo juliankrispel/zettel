@@ -3,22 +3,22 @@
 // proof it is not table-shaped. Read top-to-bottom it is the whole extension: a fixed
 // TWO-slot shape (a read-only `media` slot + an editable `caption` slot), NO grid, and
 // one width operation. The registration
-// call at the bottom wires all three facets (model/projection/view) into the SAME
-// registries table uses, so caption editing "just works": the view declares the caption
-// with `ctx.slot` and the mount binds it — the mount never names `figure` or `caption`.
+// call at the bottom wires the model and projection facets into the SAME
+// registries table uses; the VIEW is a value (`figureView`) the caller passes in `views`, and
+// caption editing "just works": the view declares the caption with `ctx.slot` and the mount
+// binds it — the mount never names `figure` or `caption`.
 //
 // Pin 1 (mirrors table.ts): imports ONLY the public `@zettel/model` / `@zettel/projection`
-// package seams + the `@zettel/view-dom/island-registry` cross-package subpath view seam —
+// package seams + the `@zettel/view-dom/island-view` cross-package subpath view seam —
 // never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
-// DOM-typed view facet still type-checks when this module is pulled into a DOM-less
+// DOM-typed view still type-checks when this module is pulled into a DOM-less
 // upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { bindImageStatus } from "./asset-status.js";
 import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
-import { defineIslandView } from "@zettel/view-dom/island-registry";
-import type { IslandRenderCtx, IslandViewFacet } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx, IslandView } from "@zettel/view-dom/island-view";
 
 export const isImageWidth = (width: unknown): width is number =>
   typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
@@ -212,13 +212,13 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 };
 
 // The figure's view, handed to `mount`/`render`/`createEditor` as `views.figure`.
-export const figureView: IslandViewFacet = {
+export const figureView: IslandView = {
   render: (node, ctx) => renderFigure(node, ctx),
 };
 
-// The single explicit call (Pin 2) that wires figure's facets into the registries.
-// Idempotent — `defineIsland*` is a map set. `mount` calls it alongside registerTableIsland;
-// test setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
+// The single explicit call (Pin 2) that wires figure's model and projection facets into the
+// registries. Idempotent — `defineIsland*` is a map set. `createEditor` calls it alongside
+// registerTableIsland; test setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerFigureIsland = (): void => {
   defineIslandModel("figure", {
     applyChange: (island, change, clock) => {
@@ -243,7 +243,6 @@ export const registerFigureIsland = (): void => {
     // A figure has no invalid-nesting shape of its own to repair.
     corrections: (): Repair[] => [],
   });
-  defineIslandView("figure", figureView);
 };
 
 export { registerFileIsland, fileView, isFileProps, fileCardHtml, type FileProps } from "./file.js";

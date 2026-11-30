@@ -8,10 +8,10 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import type { PositionId } from "@zettel/model";
-import { tableIsland, cellKey, mergeCells, unmergeCells, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, mergeCells, unmergeCells, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
-registerBuiltinIslandsForTest(); // idempotent; the mergeCells gate needs the table island's model+view facets
+registerBuiltinIslandsForTest(); // idempotent; the mergeCells gate needs the table island's model+projection facets
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 
@@ -127,7 +127,7 @@ const twoCellTableDoc = (): Doc => {
 };
 
 test("dispatch(mergeCells(...)) merges the two cells, renders a colspan=2 <td>, is one undo unit, and undo() restores both separate cells", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   expect(root.querySelectorAll("td")).toHaveLength(2);
   const topBefore = positionCount(handle.getDoc());
 
@@ -151,7 +151,7 @@ test("dispatch(mergeCells(...)) merges the two cells, renders a colspan=2 <td>, 
 });
 
 test("dispatch(unmergeCells(...)) after a dispatched merge restores the two separate cells (round-trip), each its own undo unit", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
   expect(root.querySelectorAll("td")).toHaveLength(1);
 
@@ -196,7 +196,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 };
 
 test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor slot host and keeps edits routed to it", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   const anchorKey = cellDataZ(cellKey(ROW0, COL0));
 
   handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
@@ -227,7 +227,7 @@ test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor slot host an
 });
 
 test("a covered slot remains independently editable inside the merged visual cell", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
   const coveredKey = cellDataZ(cellKey(ROW0, COL1));
   const covered = root.querySelector<HTMLElement>(`[data-z-slot="${coveredKey}"]`)!;
@@ -244,7 +244,7 @@ test("a covered slot remains independently editable inside the merged visual cel
 });
 
 test("dispatch(unmergeCells(...)) after a live merge restores BOTH cells as editable (fresh hosts rebound, not orphaned)", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
   handle.dispatch(unmergeCells(ISLAND, MERGE_ID, pid("unmerge", 0)));
 

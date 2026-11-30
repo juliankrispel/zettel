@@ -3,20 +3,19 @@
 // top-to-bottom it is the whole extension: props shape, structural ops (each commenting
 // the `props` field it touches, so a reader sees *why* concurrent edits converge), the
 // convergent apply reducer, the projection facet (the `grid`), and — since Task 3 — the
-// VIEW facet: the `<table>` DOM shell, each cell declared with `ctx.slot`. The registration
-// call at the bottom wires all three facets.
+// VIEW (`tableView`): the `<table>` DOM shell, each cell declared with `ctx.slot`. The registration
+// call at the bottom wires the model and projection facets; the view is passed in `views`.
 //
 // Pin 1: imports ONLY the public `@zettel/model` / `@zettel/projection` package seams and
-// the `@zettel/view-dom/island-registry` cross-package subpath view seam — never a
+// the `@zettel/view-dom/island-view` cross-package subpath view seam — never a
 // core-internal path and never a relative `../` escape. Carries the `dom` lib reference
-// (like island-registry.ts) so the DOM-typed view facet still type-checks when this module
+// (like island-view.ts) so the DOM-typed view still type-checks when this module
 // is pulled into a DOM-less upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { pidEquals, pidCompare, stampCompare, withClock, defineIslandModel, arrayStore } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
-import { defineIslandView } from "@zettel/view-dom/island-registry";
-import type { IslandRenderCtx, IslandViewFacet } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx, IslandView } from "@zettel/view-dom/island-view";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for
@@ -518,13 +517,13 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 };
 
 // The table's view, handed to `mount`/`render`/`createEditor` as `views.table`.
-export const tableView: IslandViewFacet = {
+export const tableView: IslandView = {
   render: (node, ctx) => renderTable(node, ctx),
 };
 
-// The single explicit call (Pin 2) that wires table's facets into the registries.
-// Idempotent — `defineIsland*` is a map set. `createEditor` (@zettel/editor) calls it unless
-// told not to; a bare `mount` does not, so a host mounting directly registers it itself. Test
+// The single explicit call (Pin 2) that wires table's model and projection facets into the
+// registries. Idempotent — `defineIsland*` is a map set. `createEditor` (@zettel/editor) calls it
+// unless told not to; a bare `mount` does not, so a host mounting directly registers it itself. Test
 // setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
@@ -543,5 +542,4 @@ export const registerTableIsland = (): void => {
     // versioned FORMAT SEMANTICS — permanent once shipped, versioned with the type.
     corrections: (): Repair[] => [],
   });
-  defineIslandView("table", tableView);
 };

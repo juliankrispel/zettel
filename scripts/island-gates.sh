@@ -10,7 +10,7 @@
 #      view-dom/src) contains no `register*Island`. Core view-dom imports nothing island.
 #   2. reference-purity    : the reference modules (the island packages' src/index.ts) reach
 #      the seam only through PACKAGE specifiers (@zettel/model, @zettel/projection,
-#      @zettel/view-dom/island-registry) — never a relative `../` escape (Pin 1). Trivially
+#      @zettel/view-dom/island-view) — never a relative `../` escape (Pin 1). Trivially
 #      true across a package boundary, asserted anyway.
 #   3. explicit-registration : the reference modules carry NO top-level self-register CALL —
 #      registration is an explicit call made by the caller (Pin 2), never an import side

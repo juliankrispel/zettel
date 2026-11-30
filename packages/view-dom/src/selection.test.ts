@@ -5,7 +5,7 @@ import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import type { OffsetMap, OffsetMapEntry } from "./render.js";
-import { registerFigureIsland } from "@zettel/island-figure";
+import { figureView, registerFigureIsland } from "@zettel/island-figure";
 
 registerFigureIsland();
 
@@ -73,7 +73,7 @@ test("the offset after an opaque figure maps to the parent block boundary, not i
     marker(pid("fig", 0), "paragraph"),
     island(pid("fig", 1), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Map" }, {}),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(d, project(d), { views: { figure: figureView } });
   const paragraph = root.querySelector("p")!;
   const figure = root.querySelector("figure")!;
 
@@ -645,7 +645,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
   });
 
   // Island-bearing block: a HAND-BUILT entry (mirrors block-text.test.ts's own approach),
-  // not routed through render.ts -- a real registered island view facet's shell renders
+  // not routed through render.ts -- a real island view's shell renders
   // through @zettel/test-islands (see islands-integration.test.ts), more machinery than this
   // gate needs. What matters here is only the (node, len) SHAPE render.ts's captureInline
   // produces for an island shell: `len: 1` while the shell's own DOM textContent is its

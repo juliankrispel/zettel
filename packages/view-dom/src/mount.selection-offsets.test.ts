@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // The production "current selection as model offsets" accessor (the seam gap the
@@ -90,7 +90,7 @@ test("selectionOffsets() returns null when there is no selection", () => {
 
 test("selectionOffsets() returns null for a selection inside a table cell (nested-host limitation)", () => {
   registerBuiltinIslandsForTest();
-  handle = mount(root, oneByOneTableDoc());
+  handle = mount(root, oneByOneTableDoc(), { views: builtinViewsForTest });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   expect(td).toBeTruthy();
   expect(td.textContent).toBe("AA");
@@ -104,7 +104,7 @@ test("selectionOffsets() returns null for a selection inside a table cell (neste
 
 test("activeSelection() resolves table-cell offsets and reports the slot path", () => {
   registerBuiltinIslandsForTest();
-  handle = mount(root, oneByOneTableDoc());
+  handle = mount(root, oneByOneTableDoc(), { views: builtinViewsForTest });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   selectRangeIn(td.querySelector("p")!, 0, 2);
 
@@ -119,7 +119,7 @@ test("activeSelection() resolves table-cell offsets and reports the slot path", 
 
 test("public block commands route to the table-cell binding that owns the selection", () => {
   registerBuiltinIslandsForTest();
-  handle = mount(root, oneByOneTableDoc());
+  handle = mount(root, oneByOneTableDoc(), { views: builtinViewsForTest });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   selectRangeIn(td.querySelector("p")!, 1, 1);
 

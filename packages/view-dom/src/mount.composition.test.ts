@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
-// Fix round 2: the registered-island composition gate below needs a REAL island view facet
-// (a table's own rendered shell has an interior DOM textContent, unlike the unregistered
-// island Step 4b's gate uses -- see that gate's own comment). Idempotent; matches
+// Fix round 2: the with-a-view island composition gate below needs a REAL island view
+// (a table's own rendered shell has an interior DOM textContent, unlike the view-less
+// island Step 4b's gate uses -- see that gate's own comment). Registration is idempotent; matches
 // islands-integration.test.ts's / mount.table.test.ts's own registration convention.
 registerBuiltinIslandsForTest();
 
@@ -657,16 +657,16 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
 // Step 4b -- the crossed gate: islands and composition are two features flowing through
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
 // isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
-// (no view facet) -- deliberately NOT "table", because fix round 2 added a `registerBuiltinIslandsForTest()`
-// call at this file's module scope (for the REGISTERED-island gate further down), which
+// (no view) -- deliberately NOT "table", because fix round 2 added a `registerBuiltinIslandsForTest()`
+// call at this file's module scope (for the with-a-view island gate further down), which
 // registers "table" globally for every test in this file; naming this island "table" would
-// pick up that facet and try to render it as a REAL table with none of `tableIsland`'s
-// required row/col/slot props, crashing island-table's projector. "unregistered-widget"
-// stays outside every name `registerBuiltinIslandsForTest` knows, so render.ts's generic
+// try to project it as a REAL table with none of `tableIsland`'s required row/col/slot props,
+// crashing island-table's projector. "unregistered-widget"
+// stays outside every name `registerBuiltinIslandsForTest` knows, and this mount is handed no `views`, so render.ts's generic
 // placeholder path renders it as a single "￼" text node inline within the SAME paragraph
 // as the surrounding text runs -- exactly the shape block-text.ts's own agedDoc fixture
 // (block-text.test.ts) models at the Doc level. See islands-integration.test.ts for how a
-// REGISTERED (table/figure) island mount is set up; this gate deliberately does not need one.
+// island-with-a-view (table/figure) mount is set up; this gate deliberately does not need one.
 // Deliberately a REPLACING composition, not a trailing append: appending after the
 // island is a pure insertion at the caret, which the OLD (pre-Task-5) caret-minus-
 // length code gets right by accident -- exactly like G-A1/G-A2/G-A3 above, which all
@@ -718,7 +718,7 @@ test("composition after an inline island in the same block: a REPLACING composit
 });
 
 // FIX ROUND 2, finding 2: the crossed gate above uses an UNREGISTERED island (no view
-// facet), which render.ts renders as a plain single-char "￼" Text node -- so the
+// in `views`), which render.ts renders as a plain single-char "￼" Text node -- so the
 // island-opacity branch inside `liveInlineLeaves` (mount.ts: the `data-z-island` early
 // return that stops the walk from descending into an island's rendered interior) is never
 // actually exercised by that gate: a bare Text node was never going to be descended into
@@ -741,7 +741,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const h = mount(host, d, { peer: "a" });
+  const h = mount(host, d, { peer: "a", views: builtinViewsForTest });
   try {
     // The OUTER paragraph is the first <p> in document order (the table's own cell <p> is
     // nested inside it, encountered later in a pre-order query) -- confirmed by structure,

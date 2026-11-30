@@ -32,11 +32,11 @@ import type { OffsetMapEntry } from "./render.js";
 const OBJECT_REPLACEMENT = "￼";
 
 // render.ts's captureInline records EITHER a Text node (for a `text` run, or the generic
-// tracer placeholder for an inline-object with no view facet -- both cases keep
-// `node.data`/`len` equal to each other by construction, render.ts:246-247) OR, for an island
-// WITH a registered view facet (render.ts:216-242), that island's own rendered shell element
+// tracer placeholder for an inline-object or island with no view -- both cases keep
+// `node.data`/`len` equal to each other by construction) OR, for an island
+// WITH a view in `views`, that island's own rendered shell element
 // (e.g. a table island's `<table>`) with `len: 1` -- "ONE opaque inline position, same as a
-// live island offset" (render.ts:238). That shell's DOM textContent is the concatenation of
+// live island offset". That shell's DOM textContent is the concatenation of
 // everything rendered inside it (every cell of the table), which has nothing to do with the
 // ONE model position it occupies -- selection.ts already treats this same shell element as
 // opaque for exactly this reason (selection.ts:147-157, "Opaque islands are recorded as their

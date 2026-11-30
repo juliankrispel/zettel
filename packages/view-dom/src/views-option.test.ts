@@ -5,7 +5,7 @@ import { project } from "@zettel/projection";
 import { render, renderInert } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
-import type { IslandViews } from "./islands/island-registry.js";
+import type { IslandViews } from "./islands/island-view.js";
 
 // `views` is a value handed to each entry point. The island type below is registered nowhere,
 // so a view reaches the DOM only through the option.

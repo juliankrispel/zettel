@@ -7,13 +7,15 @@ import {
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
-import { figureIsland, registerFigureIsland } from "@zettel/island-figure";
+import { figureIsland, figureView, registerFigureIsland } from "@zettel/island-figure";
 
 // Task 2 (figure-island slice): `figure` is a real, registered SECOND island type — a
 // structurally-different 2-slot shape (read-only `media` + editable `caption`, NO grid,
 // NO structural ops) that works end-to-end through the UNCHANGED mount/createBinding
 // machinery. These gates prove the defineIsland seam is island-type-agnostic across all
-// three facets (model/projection/view) with zero core changes.
+// three facets (model/projection/view) with zero core changes. The view is passed in `views`.
+
+const views = { figure: figureView };
 
 const FIG = pid("f", 0);
 
@@ -32,7 +34,7 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
-  registerFigureIsland(); // idempotent; render()-based tests need it even without mount
+  registerFigureIsland(); // idempotent; the model and projection facets are needed even by render()
   root = document.createElement("div");
   document.body.appendChild(root);
 });
@@ -46,7 +48,7 @@ afterEach(() => {
 // GATE 1 — RENDER
 test("a figure renders <figure ce=false> with .fig-media (ce=false, media text) + <figcaption ce=true data-z-slot> (caption text)", () => {
   const d = figureDoc();
-  const { root: out } = render(d, project(d));
+  const { root: out } = render(d, project(d), { views });
 
   const fig = out.querySelector("figure")!;
   expect(fig).toBeTruthy();
@@ -72,7 +74,7 @@ test("a content-addressed figure renders its record asset as an image", () => {
   const asset = `assets/${"a".repeat(64)}.png`;
   const stored = { ...figureIsland(FIG, mediaDoc(), captionDoc()), props: { asset, alt: "Architecture map" } };
   const d = doc(marker(pid("p", 0), "paragraph"), stored);
-  const { root: out } = render(d, project(d));
+  const { root: out } = render(d, project(d), { views });
   const image = out.querySelector<HTMLImageElement>(".fig-media img")!;
   expect(image).toBeTruthy();
   expect(image.getAttribute("src")).toBe(asset);
@@ -81,7 +83,7 @@ test("a content-addressed figure renders its record asset as an image", () => {
 });
 
 test("an uploaded figure with no persisted caption slot exposes an empty editable caption", () => {
-  handle = mount(root, uploadedFigureDoc());
+  handle = mount(root, uploadedFigureDoc(), { views });
   let cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
   cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
   cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
@@ -109,7 +111,7 @@ test("the first pointerdown on an unpersisted caption keeps focus in the materia
   const previous = document.createElement("button");
   document.body.append(previous);
   previous.focus();
-  handle = mount(root, uploadedFigureDoc());
+  handle = mount(root, uploadedFigureDoc(), { views });
 
   const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
   const pointerdown = new MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true });
@@ -126,7 +128,7 @@ test("the first pointerdown on an unpersisted caption keeps focus in the materia
 });
 
 test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it visibly and %s removes it", (key) => {
-  handle = mount(root, uploadedFigureDoc());
+  handle = mount(root, uploadedFigureDoc(), { views });
   const figure = root.querySelector<HTMLElement>("figure")!;
   root.querySelector<HTMLElement>(".fig-media")!.click();
 
@@ -141,7 +143,7 @@ test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it vi
 });
 
 test("pointerdown owns the figure selection and Cmd+Down places a caret after a final figure", () => {
-  handle = mount(root, uploadedFigureDoc());
+  handle = mount(root, uploadedFigureDoc(), { views });
   const figure = root.querySelector<HTMLElement>("figure")!;
   const media = root.querySelector<HTMLElement>(".fig-media")!;
   const pointerdown = new MouseEvent("pointerdown", { button: 0, cancelable: true, bubbles: true });
@@ -172,9 +174,9 @@ test("a non-registered island type still renders the ￼ placeholder (no <figure
   expect(out.textContent).toContain("￼");
 });
 
-// GATE 2 — CAPTION EDIT → PATH OP (through the UNCHANGED mount host-discovery)
+// GATE 2 — CAPTION EDIT → PATH OP (through the region the figure view declares with ctx.slot)
 test("a beforeinput insertText in the <figcaption> lifts a path-scoped splice onto the caption slot; media unchanged; top-level offset space unchanged; escapes()===0", () => {
-  handle = mount(root, figureDoc());
+  handle = mount(root, figureDoc(), { views });
   const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
   expect(cap).toBeTruthy();
   expect(cap.textContent).toBe("CAP");
@@ -240,7 +242,7 @@ test("a programmatic splice into the media slot is accepted by the model; re-ren
   expect(materialize(docAtPath(d2, [{ islandId: FIG, slotId: "media" }]))).toContain("ZZ");
 
   // re-project + re-render: media shows the NEW content AND is still un-editable
-  const { root: out } = render(d2, project(d2));
+  const { root: out } = render(d2, project(d2), { views });
   const mediaEl = out.querySelector<HTMLElement>(".fig-media")!;
   expect(mediaEl.textContent).toContain("ZZ");
   expect(mediaEl.getAttribute("contenteditable")).toBe("false");

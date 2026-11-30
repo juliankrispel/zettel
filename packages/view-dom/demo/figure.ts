@@ -3,7 +3,7 @@ import {
   type Doc, type SlotId,
 } from "@zettel/model";
 import { mount } from "../src/index.js";
-import { registerFigureIsland, figureIsland } from "@zettel/island-figure";
+import { registerFigureIsland, figureIsland, figureView } from "@zettel/island-figure";
 
 // Editable-figure demo page (Task 5). A SEPARATE page from table.html/playground.html
 // so it cannot perturb their pre-existing e2e suites (the show-deleted lesson). It
@@ -40,11 +40,12 @@ const seedDoc = (): Doc => {
   );
 };
 
-// Core view-dom is island-agnostic: register the figure island before mount projects/renders.
+// Core view-dom is island-agnostic: register the figure island's model and projection before mount
+// projects, and pass its view to mount.
 registerFigureIsland();
 const host = document.getElementById("figure-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
-const handle = mount(host as HTMLElement, seedDoc());
+const handle = mount(host as HTMLElement, seedDoc(), { views: { figure: figureView } });
 
 // A deterministic dump of the doc's editable content: the top-level materialize
 // plus the caption and media slots' own materialize, each on its own line -- so

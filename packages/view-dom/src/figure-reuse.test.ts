@@ -2,11 +2,12 @@
 import { expect, test } from "vitest";
 import { doc, island, marker, pid, text } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { registerFigureIsland } from "@zettel/island-figure";
+import { figureView, registerFigureIsland } from "@zettel/island-figure";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 
 registerFigureIsland();
+const views = { figure: figureView };
 
 const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
 
@@ -25,7 +26,7 @@ const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
 test("reconciling a block around an unchanged figure never detaches the image", async () => {
   const para = pid("a", 0), body = pid("a", 1), fig = pid("a", 2);
   const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
-  const { root } = render(before, project(before));
+  const { root } = render(before, project(before), { views });
 
   const img = root.querySelector("img");
   expect(img, "the fixture must actually produce an <img>").not.toBeNull();
@@ -42,7 +43,7 @@ test("reconciling a block around an unchanged figure never detaches the image", 
   // The paragraph's own text changes; the figure island's props do NOT. This is the ordinary
   // "typing next to an image" case, and the shell is expected to be reused verbatim.
   const after = doc(marker(para, "paragraph"), text(body, "hi there"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
-  reconcile(root, project(after));
+  reconcile(root, project(after), undefined, undefined, { views });
 
   await Promise.resolve();
   for (const r of observer.takeRecords()) for (const n of Array.from(r.removedNodes)) detached.push(n);

@@ -2,8 +2,7 @@
 import { bindFileStatus } from "./asset-status.js";
 import { defineIslandModel } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
-import { defineIslandView } from "@zettel/view-dom/island-registry";
-import type { IslandViewFacet } from "@zettel/view-dom/island-registry";
+import type { IslandView } from "@zettel/view-dom/island-view";
 
 export interface FileProps {
   readonly asset: string;
@@ -29,7 +28,7 @@ export const fileCardHtml = (props: { asset?: unknown; name?: unknown; bytes?: u
 };
 
 // The file card's view, handed to `mount`/`render`/`createEditor` as `views.file`.
-export const fileView: IslandViewFacet = {
+export const fileView: IslandView = {
   render: node => {
     const card = document.createElement("div");
     card.className = "file-element";
@@ -56,5 +55,4 @@ export const registerFileIsland = (): void => {
     project: island => ({ kind: "island", id: island.id, islandType: "file", props: island.props, slots: {} }),
     liveSlots: () => [], corrections: () => [],
   });
-  defineIslandView("file", fileView);
 };

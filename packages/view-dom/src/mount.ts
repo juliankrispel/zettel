@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { CARD_PART_ATTR, zid, islandRegions, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
-import type { IslandViews } from "./islands/island-registry.js";
+import type { IslandViews } from "./islands/island-view.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
@@ -473,17 +473,16 @@ export const mount = (
     // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
-    // The island views this surface draws, keyed by island type. A type absent here falls back
-    // to the registry.
+    // The island views this surface draws, keyed by island type. A type absent here is drawn
+    // as the one-character placeholder.
     views?: IslandViews;
   },
 ): MountHandle => {
   const { schema = defaultSchema, views } = opts ?? {};
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
-  // Island types are registered by an explicit `register<Type>Island()` call the CONSUMER
-  // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
-  // mount projects/renders -- registration writes the same module-level facet Maps
-  // `getIslandView` (render.ts) reads. mount imports NOTHING from any island package.
+  // The island MODEL and PROJECTION facets are registered by an explicit `register<Type>Island()`
+  // call the CONSUMER makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup)
+  // BEFORE mount projects; the VIEWS arrive in `views`. mount imports NOTHING from any island package.
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
   // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
@@ -1076,8 +1075,8 @@ export const mount = (
     // handles everything else -- and for a plain (table-less) doc `cellHostEls` is
     // empty, so every node's owner is rootEl and the root never bails (zero
     // behaviour change on the flat path). Mount never queries a host attribute
-    // itself: the host set is populated only from the island facet's enumerated
-    // hosts. A null node (no selection) is never foreign, so selection-free signals
+    // itself: the host set is populated only from the regions a view declared with
+    // `ctx.slot`. A null node (no selection) is never foreign, so selection-free signals
     // (e.g. a historyUndo) route unchanged.
     const isForeign = (node: Node | null): boolean => {
       if (node === null) return false;
@@ -3815,21 +3814,20 @@ export const mount = (
     // mount.composition.test.ts for the reproduction).
     //
     // NOT `blockTextOf(entry) !== el.textContent` (the reviewer's own cheap first suggestion,
-    // rejected). Precisely: for a REGISTERED island (one with a view facet -- render.ts:238
+    // rejected). Precisely: for an island WITH a view (render.ts
     // records its shell element with `len: 1`, "ONE opaque inline position"), that shell's DOM
     // textContent is the concatenation of everything rendered inside it (a table's cells, say),
     // which `blockTextOf`'s single `OBJECT_REPLACEMENT` placeholder never includes -- so the two
-    // sides would never agree for any block holding a REGISTERED island, staleness or not, and
-    // this predicate would decline every such composition unconditionally. (An UNREGISTERED
-    // island -- no view facet -- renders as a literal `"￼"` Text node via render.ts's generic
-    // placeholder path, render.ts:246-247, so for THAT case the naive comparison happens to
-    // read identically on both sides and would not misfire; Step 4b's crossed gate uses an
-    // unregistered island for exactly this reason, so it alone would not have caught this.) The
-    // registered-island case is what a REGISTERED-island composition gate below exists to prove
-    // this predicate handles correctly, where the naive one would not. This instead walks the
-    // SAME shape `entry.inlines` was built from (`liveInlineLeaves`, above) and compares that
-    // walk's result, by NODE IDENTITY and ORDER, against what's recorded -- an island shell is
-    // ONE leaf on both sides regardless of what facet.render() put inside it.
+    // sides would never agree for any block holding an island with a view, staleness or not, and
+    // this predicate would decline every such composition unconditionally. (An island with NO
+    // view renders as a literal `"￼"` Text node via render.ts's generic placeholder path, so for
+    // THAT case the naive comparison happens to read identically on both sides and would not
+    // misfire; Step 4b's crossed gate uses a view-less island for exactly this reason, so it alone
+    // would not have caught this.) The with-a-view case is what an island-with-a-view composition
+    // gate below exists to prove this predicate handles correctly, where the naive one would not.
+    // This instead walks the SAME shape `entry.inlines` was built from (`liveInlineLeaves`, above)
+    // and compares that walk's result, by NODE IDENTITY and ORDER, against what's recorded -- an
+    // island shell is ONE leaf on both sides regardless of what the view's render() put inside it.
     //
     // HONEST LIMITS, stated rather than overclaimed: this detects an ADDED or REMOVED leaf
     // node -- exactly Gboard's node-split (shrink + new sibling). It does NOT detect a

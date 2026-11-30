@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { registerTableIsland } from "@zettel/island-table";
+import { builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Paste, as a CONTROLLED edit. Before this file, `insertFromPaste` was not in
@@ -137,7 +138,7 @@ test("inline Markdown paste keeps the current block and applies its marks", () =
 });
 
 test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
-  handle = mount(root, emptyParaDoc());
+  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
   caretInEmpty("p");
   firePaste(`# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two\n\n![diagram](${ASSET})`);
 
@@ -187,7 +188,7 @@ test("inline rich HTML stays inline and preserves marks", () => {
 });
 
 test("rich HTML preserves figure and table objects with their nested documents", () => {
-  handle = mount(root, emptyParaDoc());
+  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
   caretInEmpty("p");
   firePaste(
     "Caption\nA\tB",

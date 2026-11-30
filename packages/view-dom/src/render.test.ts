@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
-import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
+import { tableIsland, registerBuiltinIslandsForTest, cellKey, builtinViewsForTest } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
 import { applyTableChange } from "@zettel/island-table";
@@ -395,7 +395,7 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
       [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
     }),
   );
-  const { root } = render(d, project(d));
+  const { root } = render(d, project(d), { views: builtinViewsForTest });
   const table = root.querySelector("table")!;
   expect(table).not.toBeNull();
   expect(table.getAttribute("contenteditable")).toBe("false");
@@ -416,7 +416,7 @@ test("a merged table cell declares one region per source document, each keyed by
   });
   const merged = applyTableChange(t, { kind: "mergeCells", id: pid("mg", 0), anchorRow: R, anchorCol: C0, rows: [R], cols: [C0, C1] }, 0);
   const d = doc(marker(pid("m", 0), "paragraph"), merged);
-  const { root } = render(d, project(d));
+  const { root } = render(d, project(d), { views: builtinViewsForTest });
   const tableEl = root.querySelector<HTMLElement>("table")!;
   expect(tableEl.querySelectorAll("td")).toHaveLength(1); // one visual cell holds both documents
 
@@ -428,7 +428,7 @@ test("a merged table cell declares one region per source document, each keyed by
 
 test("an island type with no registered view facet still renders the ￼ placeholder (unchanged)", () => {
   // "figure" is now a REAL registered type (see figure.test.ts), so use a genuinely
-  // unregistered type here to exercise the no-view-facet placeholder path.
+  // unregistered type here to exercise the no-view placeholder path.
   const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "mystery", {}, { caption: inner }));
   const { root } = render(d, project(d));

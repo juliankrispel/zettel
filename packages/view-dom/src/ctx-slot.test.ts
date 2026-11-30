@@ -5,7 +5,7 @@ import { project } from "@zettel/projection";
 import { PROBE_TYPE, probeIsland, tableIsland, cellKey, builtinViewsForTest, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
-import type { IslandViewFacet, IslandViews } from "./islands/island-registry.js";
+import type { IslandView, IslandViews } from "./islands/island-view.js";
 
 // `ctx.slot(key, el)`: a view declares an editable region while it draws; the mount binds what
 // was declared. The probe island has a model and a projection but no view anywhere, so every view
@@ -21,7 +21,7 @@ const probeDoc = (): Doc =>
   doc(marker(pid("p", 0), "paragraph"), probeIsland(P, doc(marker(pid("bm", 0), "paragraph"), text(pid("bx", 0), "hi"))));
 
 // An `<aside>` holding one `<div>`, the body slot painted into it and declared its region.
-const asideView: IslandViewFacet = {
+const asideView: IslandView = {
   render: (node, ctx) => {
     const aside = document.createElement("aside");
     aside.setAttribute("contenteditable", "false");
@@ -115,7 +115,7 @@ test("nested: a figure in a table cell, resized by a path-addressed change, is r
 });
 
 test("twice: a second ctx.slot with the same key replaces the first, and the mount binds the second element", () => {
-  const twice: IslandViewFacet = {
+  const twice: IslandView = {
     render: (_node, ctx) => {
       const aside = document.createElement("aside");
       aside.setAttribute("contenteditable", "false");
@@ -134,11 +134,16 @@ test("twice: a second ctx.slot with the same key replaces the first, and the mou
   const b = aside.querySelector<HTMLElement>(".b")!;
   expect(islandRegions(aside)).toEqual([{ slotId: "body", host: b }]);
   expect(handle.debugCell!(bodyKey)?.host).toBe(b);
+  // The replaced element stops being an editable region: it carries neither attribute.
+  const a = aside.querySelector<HTMLElement>(".a")!;
+  expect(a.hasAttribute("contenteditable")).toBe(false);
+  expect(a.hasAttribute("data-z-slot")).toBe(false);
+  expect(b.getAttribute("data-z-slot")).toBe(bodyKey);
 });
 
 test("outside: an element declared but never attached to the island's element gets no binding, and nothing throws", () => {
   let detached: HTMLElement | undefined;
-  const outside: IslandViewFacet = {
+  const outside: IslandView = {
     render: (_node, ctx) => {
       const aside = document.createElement("aside");
       aside.setAttribute("contenteditable", "false");

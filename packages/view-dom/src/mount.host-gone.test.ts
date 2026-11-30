@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, positionCount, spliceAt, tx, type Doc } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Host-gone: a peer change removes the island a nested host reads. The surface must not throw
@@ -30,7 +30,7 @@ const tableDoc = (): Doc => {
 };
 
 test("deleting a placed island via an external splice: no throw, host cardinality drops to zero", () => {
-  handle = mount(root, tableDoc());
+  handle = mount(root, tableDoc(), { views: builtinViewsForTest });
 
   // Fixture check first: the host genuinely exists before the delete.
   expect(root.querySelectorAll(`[data-z-island="${tableZid}"]`).length).toBe(1);

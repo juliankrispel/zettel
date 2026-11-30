@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // mount() is island-AGNOSTIC (it no longer auto-registers) -- register the built-in island
-// types explicitly, as any mount consumer now must. Idempotent (a map set).
+// types explicitly, as any mount consumer now must; the views are passed to each mount. Idempotent (a map set).
 registerBuiltinIslandsForTest();
 
 // Task 6 (editable-table-cells slice): a beforeinput inside a `ce=true` <td>
@@ -78,7 +78,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 };
 
 test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top-level offset space is unchanged; the <td> re-renders; escapes()===0", () => {
-  handle = mount(root, oneByOneTableDoc());
+  handle = mount(root, oneByOneTableDoc(), { views: builtinViewsForTest });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   expect(td).toBeTruthy();
   expect(td.textContent).toBe("A");
@@ -110,7 +110,7 @@ test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top
 });
 
 test("per-cell incremental: editing one cell touches only its own dirty blocks, leaves the sibling cell's DOM reference-stable, and the caret survives the edited cell reconciling", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   expect(tdA.textContent).toBe("AA");
@@ -200,7 +200,7 @@ const slotText = (h: MountHandle, rowCol: string): string =>
   materialize(docAtPath(h.getDoc(), [{ islandId: ISLAND, slotId: rowCol }]));
 
 test("cross-host undo restores the caret into the OWNING host: type in cell A, outer, cell B; undo x3 unwinds B/outer/A with the caret in the right host each time", () => {
-  handle = mount(root, undoSeamDoc());
+  handle = mount(root, undoSeamDoc(), { views: builtinViewsForTest });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   const outer = outerPara(root);
@@ -291,7 +291,7 @@ test("cross-host undo restores the caret into the OWNING host: type in cell A, o
 // undoStack tail this binding doesn't own. The guard forces a fresh group, so
 // the three edits are three independent undo units.
 test("burst-continue is gated on the undo tail: type B, type A, return to END of B and type contiguously, then undo x3 -- each undo reverts exactly ONE edit (B's first edit stays undoable) with the caret in the owning host", () => {
-  handle = mount(root, twoCellTableDoc());
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   expect(tdA.textContent).toBe("AA");
