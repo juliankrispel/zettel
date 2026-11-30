@@ -412,6 +412,63 @@ two are split and five move to the test-only island. Tables are also built from 
 outside the table package: block insertion in `@zettel/editor`, HTML paste in `view-dom`,
 the fuzz generators and one benchmark. Each changes in step 2.
 
+Step 2 corrected against the code (inventory of 2026-11-30, at `90c4abc`). Where this list
+disagrees with the sections above, this list wins. Items marked OPEN wait on Julian.
+
+- `ctx.blocks` has nothing to read today. The renderer is handed a projected tree and never a
+  document, and a nested island is drawn with no path. Correction: the island's node carries
+  its stored slot documents as they are (a reference, no new reading work), and
+  `ctx.blocks(key)` reads the live block markers of that one document when a view asks. So
+  "what core does with slots: nothing new" is wrong by one field on the node. The renderer
+  still needs no document, so the unread `doc` argument can go.
+- The rebuild decision is taken before the view runs. Correction: core remembers, per island
+  element, the keys the view asked `ctx.blocks` for and what it got; on the next pass it asks
+  again and compares by value, with birth data and attributes.
+- Core's fallback projects only slots that are stored. The table and figure facets invent an
+  empty document for an unwritten cell or caption today. Correction: `ctx.slot` on an
+  unwritten slot leaves the region empty when drawn without a mount; under a mount the
+  region's binding paints the one empty text block, as now. Two figure tests and one render
+  test that expect a block inside an unwritten caption without a mount change.
+- The schema cannot take a fourth kind today (`createSchema` rejects it), a built schema cannot
+  be extended, and `createEditor` takes a built schema. Correction: `defineIsland` is a
+  definition like any other and goes in `use`. `createEditor` with no schema builds one from
+  the default definitions plus the built-in islands. A host that passes its own schema lists
+  the islands it wants, the same way it lists its blocks. `registerBuiltinIslands` goes; the
+  host that wants no built-in island leaves it out of its schema and its `views`.
+- Several places fall back to the default schema, and undo history passes none. Each would
+  write or undo a width with the wrong edge rule. They are fixed in the slice that adds
+  `defineIsland`.
+- Neither reader folds marks at an island's position today. `attrs` is new code in both, as
+  the design said; it is small.
+- A figure is never born with a width, so removing the width mark always means automatic
+  sizing. Nothing in the repo creates a figure with a width today.
+- `op: "island"` can only be removed last: the file card, the test island, the fuzz
+  generators and figure resize all use it until they are moved.
+- Removing the undo barrier changes the type `invert` returns, and moves an existing defect
+  (insert an island and mark inside it in one transaction) from commit time to undo time.
+  That defect is fixed first.
+- Row and column operations have no caller outside tests, fuzz and demos; the repo has no
+  row or column UI. They stay as four small functions in the table package that build path
+  splices (add and remove, row and column), because the tests that pin convergence need them.
+- A row or column is a block of the schema's text block type. Nothing reads its type.
+- An anchor that is not found refuses the insert, where the table's own code appended
+  instead. A removed row's cells are still stored, projected and repaired.
+- A slot keyed `__proto__` is lost on load at one more site than listed (`serialize.ts`).
+- The figure is 252 lines (181 without comments and blanks) and the table 546 (327), about
+  175 of the table's for merged cells. The "256" and "199" above do not reproduce.
+- `scripts/island-gates.sh` runs nowhere and its first gate fails today. It is deleted in the
+  last slice; what it meant to guard is guarded by the registries not existing.
+- OPEN. HTML paste, image paste and block insertion build the table and figure shapes
+  inside `view-dom` and `@zettel/editor`, and `view-dom` cannot import the island packages.
+  After step 2 core still names two island types there.
+- OPEN. A record written before step 2 that holds a table has no `rows` slot and would draw
+  as an empty table.
+- Step 2 is seven slices, each leaving the suite green with tables and figures working:
+  (1) small fixes and code nothing calls; (2) merged cells out; (3) `defineIsland` and
+  attributes; (4) figure onto a width mark; (5) `ctx.slot` paints, `ctx.blocks`, the rebuild
+  rule; (6) table as slots, with paste, insertion, fuzz and the benchmark; (7) removal of
+  `op: "island"`, both registries, the barrier, the unread `doc` argument.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
