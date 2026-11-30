@@ -409,7 +409,7 @@ class Builder {
         const rowSpan = Math.max(1, Number((cell as HTMLTableCellElement).rowSpan) || 1);
         const colSpan = Math.max(1, Number((cell as HTMLTableCellElement).colSpan) || 1);
         placed.push({ el: cell as HTMLElement, row: r, col: c, rows: rowSpan, cols: colSpan });
-        for (let rr = r; rr < r + rowSpan; rr++) for (let cc = c; cc < c + colSpan; cc++) occupied.add(`${rr}:${cc}`);
+        for (let rr = r; rr < Math.min(r + rowSpan, rows.length); rr++) for (let cc = c; cc < c + colSpan; cc++) occupied.add(`${rr}:${cc}`);
         c += colSpan;
         width = Math.max(width, c);
       }
@@ -420,13 +420,8 @@ class Builder {
     const colIds = Array.from({ length: width }, () => this.alloc.alloc(1)[0]!);
     const slots: Record<string, Doc> = {};
     const key = (r: number, c: number): string => `${rowIds[r]!.peer}:${rowIds[r]!.counter}|${colIds[c]!.peer}:${colIds[c]!.counter}`;
-    // A spanning cell's content lands at its top-left position; the positions it covers become
-    // empty cells, the same as an empty `<td>`.
-    for (const cell of placed) {
-      for (let rr = cell.row; rr < Math.min(cell.row + cell.rows, rows.length); rr++) for (let cc = cell.col; cc < cell.col + cell.cols; cc++) {
-        slots[key(rr, cc)] = this.slot(rr === cell.row && cc === cell.col ? cell.el.childNodes : []);
-      }
-    }
+    // A spanning cell's content lands at its top-left position; the positions it covers stay unwritten.
+    for (const cell of placed) slots[key(cell.row, cell.col)] = this.slot(cell.el.childNodes);
     this.content.push(island(this.alloc.alloc(1)[0]!, "table", { rowIds, colIds }, slots));
     this.inserted++;
   }

@@ -224,6 +224,18 @@ test("a pasted HTML table with rowspan and colspan arrives as a plain grid with 
   }
 });
 
+test("a pasted table cell with an enormous rowspan does not hang and keeps its text", () => {
+  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
+  caretInEmpty("p");
+  firePaste("A\tB", root, `<table><tr><td rowspan="65534">A</td><td>B</td></tr></table>`);
+
+  const table = [...handle.getDoc().store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table")!;
+  const props = table.props as { rowIds: readonly unknown[]; colIds: readonly unknown[] };
+  expect(props.rowIds).toHaveLength(1);
+  expect(props.colIds).toHaveLength(2);
+  expect([...root.querySelectorAll("table td")].map((td) => td.textContent)).toEqual(["A", "B"]);
+});
+
 test("unsupported Markdown tables stay literal instead of being flattened", () => {
   handle = mount(root, emptyParaDoc());
   caretInEmpty("p");

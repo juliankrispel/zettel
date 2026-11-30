@@ -60,6 +60,17 @@ describe("highClock", () => {
     defineIslandModel("hc-late", { applyChange: (isl) => isl });
     expect(highClock(cold(d))).toBe(9);
   });
+  test("an island whose props are malformed reads as clock zero and inserting it does not throw", () => {
+    const bad = island(pid("i", 6), "hc-malformed", { proposal: {} }, {});
+    const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
+    expect(highClock(d0)).toBe(0);
+    const ins: Transaction = {
+      meta: { origin: "peer", peer: "peer", clock: 2 },
+      ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [bad] } }],
+    };
+    expect(() => apply(d0, ins)).not.toThrow();
+    expect(highClock(cold(apply(d0, ins)))).toBe(0);
+  });
   test("a carried value equals a cold walk after inserting an unregistered island with stamped props", () => {
     const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
     expect(highClock(d0)).toBe(0);

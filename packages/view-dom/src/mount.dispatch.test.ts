@@ -184,6 +184,32 @@ test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps 
   expect(handle.escapes()).toBe(0);
 });
 
+test("dispatch(addColumn(...)) is one undo unit: undo() redraws the table without the column and rebinds its cells", () => {
+  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
+  const keyA = cellDataZ(cellKey(ROW0, COL0));
+  const keyB = cellDataZ(cellKey(ROW0, COL1));
+  const tdCount = root.querySelectorAll("td").length;
+  const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
+
+  handle.dispatch(addColumn(ISLAND, pid("zz", 0), COL1));
+  expect(root.querySelectorAll("td")).toHaveLength(tdCount + 1);
+  expect(root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)).not.toBe(tdBefore);
+  expect(handle.debugCell!(keyA)).toBeDefined();
+
+  handle.undo();
+  expect(root.querySelectorAll("td")).toHaveLength(tdCount);
+  expect(handle.debugCell!(keyA)).toBeDefined();
+  expect(handle.debugCell!(keyB)).toBeDefined();
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
+  expect(root.contains(td)).toBe(true);
+
+  selectInCell(td, 2);
+  fireInsertTextOn(td, "Z");
+  expect(td.textContent).toBe("AAZ");
+  const slot = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL0) }]);
+  expect(materialize(slot)).toContain("AAZ");
+});
+
 // --- Pin 1 symmetry (Task 7 acceptance -- the seam gap the acceptance surfaced):
 // `applyExternal` already advances the shared allocator's high-water past every id it
 // integrates (mount.applyExternal.test.ts's own "Pin 1" test); `dispatch` commits

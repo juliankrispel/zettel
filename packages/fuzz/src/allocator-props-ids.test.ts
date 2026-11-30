@@ -26,6 +26,9 @@ describe("malformed island props do not break the loop", () => {
     expect(findIsland(loop.getDoc(), pid("peer", 1))).toBeDefined();
     expect(loop.alloc.alloc(1)[0]!.peer).toBe("u");
   });
+  test("createTxnLoop on a base holding the malformed probe starts its logical clock at 1", () => {
+    expect(createTxnLoop(base(malformed()), { peer: "u" }).nextClock()).toBe(1);
+  });
   test("loop.applyExternal of a transaction inserting it does not throw and leaves the loop consistent", () => {
     const loop = createTxnLoop(base(), { peer: "u" });
     const historyBefore = loop.getHistory();

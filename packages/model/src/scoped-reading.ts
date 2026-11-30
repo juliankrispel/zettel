@@ -9,8 +9,6 @@ import { serializePositionId, type PositionId } from "./ids.js";
 export type ReadingScope = "sequence" | "structure" | "marks" | "island-membership" | `block:${string}`;
 interface Memo { readonly scopes: readonly ReadingScope[]; readonly value: unknown }
 const memos = new WeakMap<Doc, Map<string, Memo>>();
-const folds = { record: 0, block: 0 };
-export const scopedFoldCounts = (): Readonly<typeof folds> => ({ ...folds });
 
 export const scopedReading = <T>(
   doc: Doc, key: string, scopes: readonly ReadingScope[], fold: () => T,
@@ -18,8 +16,6 @@ export const scopedReading = <T>(
   let entries = memos.get(doc);
   const hit = entries?.get(key);
   if (hit !== undefined) return hit.value as T;
-  const grain = scopes.some(s => s.startsWith("block:")) ? "block" : "record";
-  folds[grain]++;
   const value = fold();
   entries = memos.get(doc);
   if (entries === undefined) { entries = new Map(); memos.set(doc, entries); }
