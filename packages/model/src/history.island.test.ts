@@ -33,7 +33,7 @@ const findTable = (d: Doc): IslandRun => {
   if (!isl) throw new Error("no table island found");
   return isl;
 };
-const isRowDead = (table: IslandRun, row: PositionId): boolean =>
+const rowRemoved = (table: IslandRun, row: PositionId): boolean =>
   !liveBlockIds(table.slots["rows"]!).some((id) => id.peer === row.peer && id.counter === row.counter);
 const findProbe = (d: Doc): IslandRun => {
   const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === PROBE_TYPE);
@@ -42,15 +42,15 @@ const findProbe = (d: Doc): IslandRun => {
 };
 const flagOf = (d: Doc): boolean | undefined => (findProbe(d).props as ProbeProps).flag;
 
-// ── Pin 8: composite group-undo — table remove + probe setFlag, ONE tx, ONE inverse ──
+// ── Pin 8: composite group-undo — table row removal + probe setFlag, ONE tx, ONE inverse ──
 
 const TABLE = pid("t", 0);
 const ROW = pid("row", 0);
 const PROBE = pid("c", 0);
 
-test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a probe setFlag inverts to a SINGLE inverse tx restoring BOTH", () => {
+test("composite group-undo (pin 8): ONE tx batch with a row-removing splice in the table's rows slot AND a probe setFlag inverts to a SINGLE inverse tx restoring BOTH", () => {
   const before: Doc = doc(tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
-  expect(isRowDead(findTable(before), ROW)).toBe(false);
+  expect(rowRemoved(findTable(before), ROW)).toBe(false);
   expect(flagOf(before)).toBeUndefined();
 
   // ONE transaction batch, both register families touched together.
@@ -60,7 +60,7 @@ test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a pr
     setFlag(PROBE, pid("a", 2), true),
   );
   const after = apply(before, t);
-  expect(isRowDead(findTable(after), ROW)).toBe(true);
+  expect(rowRemoved(findTable(after), ROW)).toBe(true);
   expect(flagOf(after)).toBe(true);
 
   const inv = invert(t, before);
@@ -71,7 +71,7 @@ test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a pr
   expect(inv.tx.ops.map((op) => op.op).sort()).toEqual(["island", "splice"]);
 
   const restored = apply(after, inv.tx);
-  expect(isRowDead(findTable(restored), ROW)).toBe(false); // table half restored
+  expect(rowRemoved(findTable(restored), ROW)).toBe(false); // table half restored
   expect(flagOf(restored)).toBe(false); // probe half restored to before's effective (absent -> default false) verdict
 });
 
@@ -88,17 +88,17 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
   );
   d = apply(d, t);
   h = commit(h, t, before);
-  expect(isRowDead(findTable(d), ROW)).toBe(true);
+  expect(rowRemoved(findTable(d), ROW)).toBe(true);
   expect(flagOf(d)).toBe(true);
 
   // ONE undo call reverts BOTH register families at once — a single walk step, not two.
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
-  expect(isRowDead(findTable(d), ROW)).toBe(false);
+  expect(rowRemoved(findTable(d), ROW)).toBe(false);
   expect(flagOf(d)).toBe(false);
 
   // ONE redo call reapplies BOTH.
   ({ doc: d, history: h } = redo(h, d, alloc, 0));
-  expect(isRowDead(findTable(d), ROW)).toBe(true);
+  expect(rowRemoved(findTable(d), ROW)).toBe(true);
   expect(flagOf(d)).toBe(true);
 });
 
@@ -121,7 +121,7 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   let d: Doc = apply(seedBase, seed);
   let h = commit(emptyHistory("a"), seed, seedBase);
   const alloc = createAllocator("a", 1_000_000);
-  expect(isRowDead(findTable(d), ROW)).toBe(true);
+  expect(rowRemoved(findTable(d), ROW)).toBe(true);
   expect(flagOf(d)).toBe(true);
 
   // A composite batch that REVIVES the row and CLEARS the flag — the opposite direction.
@@ -133,15 +133,15 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   );
   d = apply(d, t);
   h = commit(h, t, before);
-  expect(isRowDead(findTable(d), ROW)).toBe(false);
+  expect(rowRemoved(findTable(d), ROW)).toBe(false);
   expect(flagOf(d)).toBe(false);
 
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
-  expect(isRowDead(findTable(d), ROW)).toBe(true); // restored to the seed's dead verdict, not "revived"
+  expect(rowRemoved(findTable(d), ROW)).toBe(true); // restored to the seed's dead verdict, not "revived"
   expect(flagOf(d)).toBe(true); // restored to the seed's flagged verdict, not "cleared"
 
   ({ doc: d, history: h } = redo(h, d, alloc, 0));
-  expect(isRowDead(findTable(d), ROW)).toBe(false);
+  expect(rowRemoved(findTable(d), ROW)).toBe(false);
   expect(flagOf(d)).toBe(false);
 });
 
@@ -191,12 +191,12 @@ const snap = (d: Doc): string => {
   return JSON.stringify({
     text: materialize(d),
     attrs,
-    rowDead: isRowDead(findTable(d), ROW),
+    rowDead: rowRemoved(findTable(d), ROW),
     flag: flagOf(d) ?? false,
   });
 };
 
-test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in the SAME and ADJACENT transactions, undo/redo exact at every step", () => {
+test("interleaved group-undo (pin 9): a table row splice and probe island ops mixed with text/mark ops, in the SAME and ADJACENT transactions, undo/redo exact at every step", () => {
   let d: Doc = doc(text(pid("base", 0), "ab"), tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
@@ -212,14 +212,14 @@ test("interleaved group-undo (pin 9): island ops mixed with text/mark ops, in th
   }
   expect(materialize(d)).toBe("Xab￼￼");
 
-  // Unit 2: an island op ALONE — removeRow (table half of the composite pair, on its own).
+  // Unit 2: a splice into the table's rows slot ALONE — removeRow (table half of the composite pair, on its own).
   {
     const before = d;
     const t = tx({ origin: "test", peer: "a" }, removeRow(TABLE, ROW, pid("a", 2)));
     d = apply(d, t); h = commit(h, t, before);
     snapshots.push(d);
   }
-  expect(isRowDead(findTable(d), ROW)).toBe(true);
+  expect(rowRemoved(findTable(d), ROW)).toBe(true);
 
   // Unit 3: a mark op ALONE — bold over the "X" inserted in unit 1.
   {

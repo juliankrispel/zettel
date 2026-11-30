@@ -54,13 +54,11 @@ export const removeColumn = remove("columns");
 export const tableView: IslandView = {
   render: (node, ctx) => {
     const table = document.createElement("table");
-    const islandZid = ctx.zid(node.id);
     const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
     for (const row of rows) {
       const tr = document.createElement("tr");
       for (const col of cols) {
         const td = document.createElement("td");
-        td.setAttribute("data-z-table-cell", `${islandZid}|${cellKey(row, col)}`);
         ctx.slot(cellKey(row, col), td);
         tr.appendChild(td);
       }

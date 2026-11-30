@@ -7,7 +7,6 @@
   "types": "./src/index.ts",
   "peerDependencies": {
     "@zettel/model": "workspace:*",
-    "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*"
   },
   "devDependencies": {

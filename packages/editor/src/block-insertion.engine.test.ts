@@ -39,6 +39,20 @@ test("a table inserts into an empty block that was turned into a heading through
   el.remove();
 });
 
+test("inserting a table and focusing its first cell is one undo unit", () => {
+  const { editor, el } = mounted();
+  const site = insertionSiteAt(editor.doc, at(3));
+  if (site === null) throw new Error("no site");
+  const built = blockInsertionOps(editor.doc, createAllocator("b", 1), "table", site, highClock(editor.doc) + 1)!;
+  editor.dispatchRoot(built.ops);
+  el.querySelector(`[data-z-slot="${built.focus!.slot}"]`)!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  expect(el.querySelectorAll("table")).toHaveLength(1);
+  editor.undo();
+  expect(el.querySelector("table")).toBeNull();
+  expect([...editor.doc.store.runs()].filter((r) => !r.deleted && r.kind === "island")).toEqual([]);
+  el.remove();
+});
+
 test("details inserts in place of an empty block that was deleted and undone through the engine", () => {
   const { editor, el } = mounted();
   editor.dispatchRoot(spliceAt(editor.doc, 2, 1, undefined, undefined, undefined, pid("user", 900)));

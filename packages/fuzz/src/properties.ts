@@ -110,6 +110,7 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
   };
   const [left, right] = bothOrders(base, t1, t2);
   if (grid(left) !== grid(right)) throw new Error(`table divergence: ${grid(left)} != ${grid(right)}`);
+  if (serialize(left) !== serialize(right)) throw new Error(`table stored-state divergence:\n L=${serialize(left)}\n R=${serialize(right)}`);
   // Also compare the FULL projected tree — catches divergence in a cell slot that the live
   // grid fingerprint alone would miss.
   if (stableStringify(project(left)) !== stableStringify(project(right)))

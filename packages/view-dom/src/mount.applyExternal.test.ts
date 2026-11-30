@@ -181,13 +181,13 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
   // above) whose setFlag MINTS a fresh id at a counter far ahead of the local
   // allocator's high-water (1). The op's own `islandId` (ISLAND, peer "t") never touches
   // the "user" allocator -- only `change.id` does, and `change` is opaque to core.
-  const remoteRowId = pid("user", 50);
-  const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, setFlag(ISLAND, remoteRowId, true));
+  const remoteFlagId = pid("user", 50);
+  const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, setFlag(ISLAND, remoteFlagId, true));
   handle.applyExternal(remoteTxn);
 
   // A LOCAL edit right after: its freshly-minted id comes off the SAME "user" allocator --
-  // if applyExternal failed to observe remoteRowId, this mints counter 1 again (colliding
-  // under, not dominating, remoteRowId's counter 50).
+  // if applyExternal failed to observe remoteFlagId, this mints counter 1 again (colliding
+  // under, not dominating, remoteFlagId's counter 50).
   let captured: Transaction | undefined;
   handle.onCommit((txn) => { captured = txn; });
   handle.insertText("!");
@@ -197,7 +197,7 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
   expect(inserted.length).toBeGreaterThan(0);
   const mintedId = inserted[0]!.kind === "text" ? inserted[0]!.startId : inserted[0]!.id;
   expect(mintedId.peer).toBe("user");
-  expect(pidCompare(mintedId, remoteRowId)).toBeGreaterThan(0);
+  expect(pidCompare(mintedId, remoteFlagId)).toBeGreaterThan(0);
 });
 
 test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an INSERTED, already-populated island's props + slot Docs, not just its own top-level id", () => {

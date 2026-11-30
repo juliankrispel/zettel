@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
-import { tableIsland, cellKey, addRow, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc, type Op, type PositionId } from "@zettel/model";
+import {
+  tableIsland, cellKey, addRow, addColumn, removeRow, removeColumn, registerBuiltinIslandsForTest, builtinViewsForTest,
+} from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // mount() is island-AGNOSTIC (it no longer auto-registers) -- register the built-in island
@@ -366,6 +368,81 @@ test("burst-continue is gated on the undo tail: type B, type A, return to END of
   }
 
   expect(handle.escapes()).toBe(0);
+});
+
+// A 2x2 table, every cell written: cell (ri, cj) holds "ij".
+const ROW1 = pid("r", 1);
+const gridDoc = (): Doc => {
+  const cells = Object.fromEntries([ROW0, ROW1].flatMap((r, i) => [COL0, COL1].map((c, j) =>
+    [cellKey(r, c), doc(marker(pid(`m${i}${j}`, 0), "paragraph"), text(pid(`x${i}${j}`, 0), `${i}${j}`))])));
+  return doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW0, ROW1], [COL0, COL1], cells));
+};
+const shape = (): number[] => [...root.querySelectorAll("tr")].map((tr) => tr.querySelectorAll("td").length);
+const tdAt = (row: PositionId, col: PositionId): HTMLElement =>
+  root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(row, col))}"]`)!;
+// A keystroke at the end of a cell lands in that cell's slot and nowhere else.
+const typeAtEnd = (row: PositionId, col: PositionId, ch: string): void => {
+  const td = tdAt(row, col);
+  const was = td.textContent!;
+  const top = materialize(handle!.getDoc());
+  selectInCell(td, was.length);
+  fireInsertTextOn(td, ch);
+  expect(tdAt(row, col).textContent).toBe(was + ch);
+  expect(slotText(handle!, cellKey(row, col))).toBe(` ${was}${ch}`);
+  expect(materialize(handle!.getDoc())).toBe(top);
+  expect(handle!.escapes()).toBe(0);
+};
+// The change is one undo unit; after undo and after redo the table matches the document and its
+// cells take keystrokes.
+const undoRedo = (op: Op, changed: number[], row: PositionId, col: PositionId): void => {
+  const original = shape();
+  handle!.dispatchRoot(op);
+  expect(shape()).toEqual(changed);
+  handle!.undo();
+  expect(shape()).toEqual(original);
+  handle!.redo();
+  expect(shape()).toEqual(changed);
+  typeAtEnd(row, col, "y");
+  handle!.undo();
+  handle!.undo();
+  expect(shape()).toEqual(original);
+  typeAtEnd(row, col, "z");
+};
+
+test("add row through the mounted editor: one undo unit, undo and redo redraw it, cells stay editable", () => {
+  handle = mount(root, gridDoc(), { views: builtinViewsForTest });
+  undoRedo(addRow(ISLAND, pid("a", 10), ROW0), [2, 2, 2], ROW1, COL1);
+});
+
+test("add column through the mounted editor: one undo unit, undo and redo redraw it, cells stay editable", () => {
+  handle = mount(root, gridDoc(), { views: builtinViewsForTest });
+  undoRedo(addColumn(ISLAND, pid("a", 10), COL0), [3, 3], ROW1, COL1);
+});
+
+test("remove column through the mounted editor: one undo unit, undo and redo redraw it, cells stay editable", () => {
+  handle = mount(root, gridDoc(), { views: builtinViewsForTest });
+  undoRedo(removeColumn(ISLAND, COL0, pid("a", 10)), [1, 1], ROW1, COL1);
+});
+
+test("remove row through the mounted editor: a neighbouring row takes keystrokes while it is gone, and undo shows its text again", () => {
+  handle = mount(root, gridDoc(), { views: builtinViewsForTest });
+  typeAtEnd(ROW0, COL0, "w");
+  handle.dispatchRoot(removeRow(ISLAND, ROW0, pid("a", 10)));
+  expect(shape()).toEqual([2]);
+  typeAtEnd(ROW1, COL0, "n");
+  handle.undo();
+  expect(tdAt(ROW1, COL0).textContent).toBe("10");
+  handle.undo();
+  expect(shape()).toEqual([2, 2]);
+  expect(tdAt(ROW0, COL0).textContent).toBe("00w");
+  handle.redo();
+  expect(shape()).toEqual([2]);
+  typeAtEnd(ROW1, COL1, "y");
+  handle.undo();
+  handle.undo();
+  expect(shape()).toEqual([2, 2]);
+  expect(tdAt(ROW0, COL0).textContent).toBe("00w");
+  typeAtEnd(ROW0, COL0, "v");
 });
 
 test("typing in a cell reads the rows and columns slots zero times", () => {

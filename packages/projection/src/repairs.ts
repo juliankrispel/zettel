@@ -53,9 +53,8 @@ const islandRepairs = (doc: Doc, schema: Schema): Repair[] => {
   return out;
 };
 
-// Live slot docs for an island run: a registered type's own `liveSlots` (e.g. table:
-// only cells at LIVE row/col intersections, tombstoned rows/cols excluded); an
-// unregistered type falls back to every slot.
+// Live slot docs for an island run: a registered type's own `liveSlots` (e.g. the file card:
+// none); an unregistered type falls back to every slot.
 const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] =>
   getIslandProjection(r.islandType)?.liveSlots(r) ?? Object.entries(r.slots).map(([slotId, slotDoc]) => ({ slotId, slotDoc }));
 

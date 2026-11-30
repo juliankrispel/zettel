@@ -1,4 +1,4 @@
-import { applyOp, materialize, offsetOf, type Doc, type PositionId, type Transaction } from "@zettel/model";
+import { applyOp, docAtPath, materialize, offsetOf, type Doc, type Op, type PositionId, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 const stableStringify = (v: unknown): string => {
@@ -11,23 +11,26 @@ const stableStringify = (v: unknown): string => {
 };
 
 // The position ids a transaction DEPENDS ON existing before it can be delivered raw:
-// every splice `insert.after` (unless "doc-start"), every `deleteIds` and
+// every splice `insert.after` ("doc-start" is always present), every `deleteIds` and
 // `reviveIds` id, and any path island id. Mark ops depend on nothing positional (anchors
 // resolve against tombstones). This is the causal dependency set.
-export const deps = (t: Transaction): (PositionId | "doc-start")[] => {
-  const out: (PositionId | "doc-start")[] = [];
-  for (const op of t.ops) {
-    if (op.path?.length) out.push(op.path[0]!.islandId);
-    if (op.op === "splice") {
-      out.push(...op.deleteIds, ...(op.reviveIds ?? []));
-      if (op.insert && op.insert.after !== "doc-start") out.push(op.insert.after);
-    } else if (op.op === "island") out.push(op.islandId);
-  }
-  return out;
-};
+export const deps = (t: Transaction): (PositionId | "doc-start")[] =>
+  t.ops.flatMap((op) => [...(op.path?.length ? [op.path[0]!.islandId] : []), ...opDeps(op)]);
+
+// The ids one op names inside the document its path leads to.
+const opDeps = (op: Op): (PositionId | "doc-start")[] =>
+  op.op === "splice" ? [...op.deleteIds, ...(op.reviveIds ?? []), ...(op.insert ? [op.insert.after] : [])]
+    : op.op === "island" ? [op.islandId] : [];
 
 const present = (doc: Doc, id: PositionId | "doc-start"): boolean =>
   id === "doc-start" || offsetOf(doc, id) !== null;
+
+// Each island on an op's path is present one level up, and the op's own ids in the slot it leads to.
+const ready = (doc: Doc, op: Op): boolean => {
+  const path = op.path ?? [];
+  return path.every((step, i) => present(docAtPath(doc, path.slice(0, i)), step.islandId))
+    && opDeps(op).every((id) => present(docAtPath(doc, path), id));
+};
 
 // Raw delivery: apply each transaction's ops as written, in `order`, buffering any
 // transaction whose deps aren't yet present, looping to a fixpoint (Yjs-style
@@ -40,7 +43,7 @@ export const rawDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
     progress = false;
     for (let i = 0; i < pending.length; ) {
       const t = pending[i]!;
-      if (deps(t).every((d) => present(acc, d))) {
+      if (t.ops.every((op) => ready(acc, op))) {
         // Explicit lambda, not a bare `applyOp` reference: `reduce` calls its callback with
         // (acc, value, index, array), and applyOp's optional third param would otherwise
         // receive the op's index as `onSkip` (see the note in @zettel/model's `apply`).

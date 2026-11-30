@@ -5,6 +5,7 @@ import { applyOp } from "./ops.js";
 import { serialize } from "./serialize.js";
 import type { IslandChange } from "./ops.js";
 import type { Doc } from "./doc.js";
+import { addRow, tableIsland } from "@zettel/test-islands";
 
 // A type name deliberately registered NOWHERE in this repo. The island registry is module-global,
 // so a name any other suite might register would make this fixture depend on file execution order.
@@ -145,6 +146,20 @@ test("fixture: nestedBase's outer island has a slot holding exactly one island, 
   const innerIslands = [...slotDoc!.store.runs()].filter((r) => r.kind === "island");
   expect(innerIslands).toHaveLength(1);
   expect(innerIslands[0]).toMatchObject({ id: INNER_ISLAND, islandType: UNREGISTERED });
+});
+
+test("a refused addRow (unknown anchor) returns the same doc object", () => {
+  const table = pid("t", 0);
+  const d = doc(tableIsland(table, [pid("r", 1)], []));
+  expect(applyOp(d, addRow(table, pid("b", 10), pid("other-table-row", 3)))).toBe(d);
+});
+
+test("a refused splice into a slot that is not stored leaves the doc's bytes unchanged", () => {
+  const into = { op: "splice", deleteIds: [], path: [{ islandId: pid("a", 20), slotId: "body" }] } as const;
+  const refused = { ...into, insert: { after: pid("b", 9), content: [marker(pid("b", 10), "paragraph")] } };
+  const accepted = { ...into, insert: { after: "doc-start" as const, content: [marker(pid("b", 10), "paragraph")] } };
+  expect(serialize(applyOp(base, accepted))).not.toBe(serialize(base));
+  expect(serialize(applyOp(base, refused))).toBe(serialize(base));
 });
 
 test("a skip inside a nested island slot, reached by a one-step path, reports through the caller's sink", () => {

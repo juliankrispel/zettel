@@ -22,8 +22,6 @@ export const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 // absence is never silently substituted); a missing SLOT on a found island is lazily-created
 // state, not an absence, so it yields an empty doc (spec §2 census).
 // Empty path returns the doc itself. Mirrors applyOp's own path recursion, read-only.
-// The last GENERIC island primitive core keeps — every table-shaped slot helper now lives
-// in the reference module (view-dom/islands/table.ts), so core names no table concept.
 export const docAtPath = (doc: Doc, path: Path): Doc => {
   let d = doc;
   for (const step of path) {

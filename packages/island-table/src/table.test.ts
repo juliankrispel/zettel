@@ -97,9 +97,11 @@ test("a removed row's cells stay stored, and the inverse of the remove makes the
 test("an unknown anchor refuses the insert", () => {
   const other = pid("other-table-row", 3);
   const skips: Skip[] = [];
+  const before = seed();
   let after: Doc | undefined;
-  expect(() => { after = change(seed(), "a", addRow(T, pid("a", 10), other), undefined, (s) => skips.push(s)); }).not.toThrow();
+  expect(() => { after = change(before, "a", addRow(T, pid("a", 10), other), undefined, (s) => skips.push(s)); }).not.toThrow();
   expect(skips.map((s) => s.code)).toEqual(["anchor-absent"]);
+  expect(after).toBe(before);
   expect(rowsOf(after!)).toEqual(["r:1", "r:2"]);
   expect(trs(drawn(after!))).toHaveLength(2);
 });
@@ -122,9 +124,6 @@ test("the view draws live rows × live columns, one region per pair, in order", 
   expect(rows).toHaveLength(2);
   expect(rows.map((tr) => [...tr.querySelectorAll("td")].map((td) => td.getAttribute("data-z-slot")))).toEqual(
     [r0, r1].map((r) => [c0, c1, c2].map((c) => `${tZid}|${cellKey(r, c)}`)),
-  );
-  expect(rows.flatMap((tr) => [...tr.querySelectorAll("td")].map((td) => td.getAttribute("data-z-table-cell")))).toEqual(
-    [r0, r1].flatMap((r) => [c0, c1, c2].map((c) => `${tZid}|${cellKey(r, c)}`)),
   );
   const h = mounted(d);
   h.dispatch(removeRow(T, r0, pid("a", 11)));
@@ -149,6 +148,18 @@ test("removing the last row then adding one at start", () => {
   h.dispatch(addRow(T, pid("a", 12), "start"));
   expect(rowsOf(h.getDoc())).toEqual(["a:12"]);
   expect(trs(host!)).toHaveLength(1);
+  expect(host!.querySelector("td")!.textContent).toBe("");
+});
+
+test("removing the last column then adding one at start", () => {
+  const d = seed([r0], [c0], { [cellKey(r0, c0)]: cell("w", "old") });
+  const h = mounted(d);
+  h.dispatch(removeColumn(T, c0, pid("a", 11)));
+  expect(ids(liveBlockIds(slotOf(h.getDoc(), "columns")))).toEqual([]);
+  expect(host!.querySelectorAll("td")).toHaveLength(0);
+  h.dispatch(addColumn(T, pid("a", 12), "start"));
+  expect(ids(liveBlockIds(slotOf(h.getDoc(), "columns")))).toEqual(["a:12"]);
+  expect(host!.querySelectorAll("td")).toHaveLength(1);
   expect(host!.querySelector("td")!.textContent).toBe("");
 });
 

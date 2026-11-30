@@ -2,8 +2,8 @@
 // Commands IN (the mount transaction seam, Task 1): `MountHandle.dispatch`
 // commits a caller-built op (or ops) through the SAME commit -> history -> render ->
 // selection loop typing/toggleMark/toggleList use -- one undo unit, real render, no
-// destroy()+remount. Two op families are gated: a plain text (splice) op, and a
-// structural island op (table addColumn).
+// destroy()+remount. Two op families are gated: a plain text splice, and a path
+// splice that changes a table's structure (addColumn).
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import type { PositionId } from "@zettel/model";

@@ -34,8 +34,7 @@ export interface IslandChange {
   readonly path?: Path;
   readonly islandId: PositionId;
   // Opaque to core: the per-type structural change, reduced by the island's model facet
-  // (island-registry.ts). Core never inspects it — the shape is owned by the island type
-  // (e.g. the table island's change type, in the reference module).
+  // (island-registry.ts). Core never inspects it — the shape is owned by the island type.
   readonly change: unknown;
 }
 export type Op = Splice | MarkChange | IslandChange;
@@ -115,6 +114,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     const isl = hit.island;
     const slot = ownSlot(isl, step!.slotId) ?? { store: arrayStore([]), markOps: [] };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
+    if (newSlot === slot) return doc;
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
     // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
     // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
