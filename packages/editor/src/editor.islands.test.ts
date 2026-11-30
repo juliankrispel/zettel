@@ -143,7 +143,13 @@ test("resizing a nested image dispatches into its caption and undo restores it",
   } finally { editor.destroy(); el.remove(); }
 });
 
-const assetFigureDoc = (): Doc =>
+test("editorSchema is the default schema's vocabulary: same name, version, text block and root", () => {
+  expect([editorSchema.name, editorSchema.version, editorSchema.textBlock])
+    .toEqual([defaultSchema.name, defaultSchema.version, defaultSchema.textBlock]);
+  expect(new Set(editorSchema.data.root)).toEqual(new Set(defaultSchema.data.root));
+});
+
+const assetFigureDoc =(): Doc =>
   doc(marker(pid("image", 0), "paragraph"), island(pid("image", 1), "figure", { asset: `assets/${"a".repeat(64)}.png` }, {}));
 
 test("the resize handle of a top-level figure changes the drawn width, keeps focus on the new handle, and undo restores automatic width", () => {
@@ -156,7 +162,7 @@ test("the resize handle of a top-level figure changes the drawn width, keeps foc
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
     figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     expect(el.querySelector("img")!.style.width).toBe("190px");
-    expect(document.activeElement).toBe(el.querySelector(".figure-resize"));
+    expect(document.activeElement === el.querySelector(".figure-resize")).toBe(true);
     editor.undo();
     expect(el.querySelector("img")!.style.width).toBe("");
   } finally { editor.destroy(); el.remove(); }

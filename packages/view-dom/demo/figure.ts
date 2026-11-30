@@ -40,7 +40,7 @@ const seedDoc = (): Doc => {
   );
 };
 
-// Core view-dom is island-agnostic: register the figure island's model and projection before mount
+// Core view-dom is island-agnostic: register the figure island's projection before mount
 // projects, and pass its view to mount.
 registerFigureIsland();
 const host = document.getElementById("figure-editor")!;

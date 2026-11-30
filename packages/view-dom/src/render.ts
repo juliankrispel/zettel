@@ -254,7 +254,7 @@ const viewFor = (views: IslandViews | undefined, type: string): IslandView | und
 // this is always a valid comparison. A WeakMap (not a DOM attribute) so a shell element
 // with no observed change costs one canonicalJson call, and entries are automatically
 // GC'd when a shell element is discarded.
-const islandPropsSeen = new WeakMap<HTMLElement, string>();
+const islandPropsAttrsSeen = new WeakMap<HTMLElement, string>();
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block has no editable line of its own. Returns the
@@ -342,7 +342,7 @@ export const captureInline = (
     // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the view's
     // render), reused verbatim (interior untouched) when a previous generation's shell with
     // the same islandId is available AND that island's OWN `.props` hasn't changed VALUE
-    // since (see islandPropsSeen above) -- a nested cell/slot edit leaves `.props`
+    // since (see islandPropsAttrsSeen above) -- a nested cell/slot edit leaves `.props`
     // unchanged, so the common case (typing inside a cell) still reuses the shell
     // verbatim, exactly as before. A DIFFERENT `.props` value (a structural op --
     // addRow/removeColumn/... via `dispatch`) means the island's own
@@ -361,8 +361,8 @@ export const captureInline = (
         const key = zid(inl.id);
         usedIslandKeys.add(key);
         const cached = existingIslands?.get(key);
-        const propsJson = `${canonicalJson(inl.props)}|${canonicalJson(inl.attrs)}`;
-        const reusable = cached !== undefined && islandPropsSeen.get(cached) === propsJson;
+        const propsAttrsJson = `${canonicalJson(inl.props)}|${canonicalJson(inl.attrs)}`;
+        const reusable = cached !== undefined && islandPropsAttrsSeen.get(cached) === propsAttrsJson;
         let islandEl: HTMLElement;
         if (reusable) {
           islandEl = cached; // verbatim reuse: this just relocates it back into position (a
@@ -378,7 +378,7 @@ export const captureInline = (
           }
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandEl.setAttribute("contenteditable", "false"); // core's too: an island shell is never itself editable
-          islandPropsSeen.set(islandEl, propsJson);
+          islandPropsAttrsSeen.set(islandEl, propsAttrsJson);
           islandRegionsSeen.set(islandEl, [...regions].map(([slotId, host]) => ({ slotId, host })));
         }
         place(islandEl);

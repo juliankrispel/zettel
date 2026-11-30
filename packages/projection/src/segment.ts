@@ -1,4 +1,4 @@
-import { attrsEqual, defaultSchema, isDeleted, offsetOf, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
+import { attrsEqual, defaultSchema, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -122,19 +122,26 @@ export const declaredAttrs = (
 
 const NO_ISLAND_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
 
+const fits = (value: unknown, type: AttrType): boolean =>
+  typeof type === "string"
+    ? type === "number" ? typeof value === "number" && Number.isFinite(value) : typeof value === type
+    : type.some((member) => member === value);
+
 // The attributes an island carries: for each name its type declares, the winning mark's value over
-// its position, else the birth value of the same name in its props. A name nothing sets is absent.
+// its position, else the birth value of the same name in its props. A name nothing sets is absent,
+// and so is a value that does not fit the declared type (a mistyped mark still wins; it is not shown).
 // Shared by both readings' island builders.
 export const islandAttrs = (
   fold: () => Readonly<Record<string, unknown>>, island: IslandRun, schema: Schema,
 ): Readonly<Record<string, unknown>> => {
-  const names = schema.islandAttrNamesOf(island.islandType);
-  if (names.length === 0) return NO_ISLAND_ATTRS;
+  const declared = schema.data.islands[island.islandType]?.attrs;
+  if (declared === undefined || Object.keys(declared).length === 0) return NO_ISLAND_ATTRS;
   const folded = fold();
   const out: Record<string, unknown> = {};
-  for (const name of names) {
-    if (Object.hasOwn(folded, name)) out[name] = folded[name];
-    else if (Object.hasOwn(island.props, name) && island.props[name] != null) out[name] = island.props[name];
+  for (const [name, type] of Object.entries(declared)) {
+    const value = Object.hasOwn(folded, name) ? folded[name]
+      : Object.hasOwn(island.props, name) ? island.props[name] : undefined;
+    if (fits(value, type)) out[name] = value;
   }
   return Object.freeze(out);
 };

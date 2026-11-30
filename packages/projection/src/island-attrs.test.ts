@@ -1,7 +1,7 @@
 // An island's declared attributes are marks on its position; both readings put them on its node.
 import { describe, expect, test } from "vitest";
 import {
-  addMark, apply, createSchema, defineBlock, defineIsland, defineMark, doc, island, marker, offsetOf, pid, setIslandAttr, sumTree, text, tx, withClock,
+  addMark, apply, createSchema, defineBlock, defineIsland, defineMark, doc, island, marker, offsetOf, pid, revive, setIslandAttr, spliceAt, sumTree, text, tx, withClock,
   type Doc, type MarkOpId, type Props, type Schema,
 } from "@zettel/model";
 import { project } from "./project.js";
@@ -66,6 +66,25 @@ describe.each(readers)("island attrs through %s", (_name, make) => {
     const marked = setWidth(born, 200, 1);
     expect(attrs(marked)).toEqual({ width: 200 });
     expect(attrs(setWidth(marked, undefined, 2))).toEqual({ width: 150 });
+  });
+
+  test.each([["Infinity", Infinity], ["NaN", NaN], ["a string", "240"], ["a boolean", true]])(
+    "a width mark of %s does not fit the declared number and is absent", (_label, value) => {
+      expect(attrsOf(make(withDef))(setWidth(seed({ width: 150 }), value, 1))).toEqual({});
+    });
+
+  test("a birth width that does not fit the declared type is absent", () => {
+    expect(attrsOf(make(withDef))(seed({ width: "wide" }))).toEqual({});
+  });
+
+  test("a set width survives the island's deletion and revival, on one warm reader", () => {
+    const read = make(withDef);
+    const attrs = attrsOf(read);
+    const set = setWidth(seed(), 200, 1);
+    expect(attrs(set)).toEqual({ width: 200 });
+    const gone = run(set, spliceAt(set, off, 1, undefined, undefined, undefined, pid("x", 1)));
+    expect(() => islandOf(read(gone))).toThrow("no island");
+    expect(attrs(run(gone, revive(gone, [ISLAND], pid("x", 2))))).toEqual({ width: 200 });
   });
 
   test("a null birth value is absent", () => {

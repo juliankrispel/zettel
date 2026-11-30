@@ -1,4 +1,4 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, defaultSchema, setIslandAttr, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, setIslandAttr, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland, tableView } from "@zettel/island-table";
@@ -143,13 +143,10 @@ const genPeer = (): string =>
 
 export const editorDefinitions: Definitions = [defaultDefinitions, figureDefinition];
 
-const withEditorDefinitions = (base: Schema = defaultSchema): Schema => createSchema({
-  name: base.name, version: base.version, textBlock: base.textBlock, root: base.data.root, use: editorDefinitions,
+// What `createEditor` reads and edits against when no schema is passed.
+export const editorSchema: Schema = createSchema({
+  name: "zettel-default", version: 1, textBlock: "paragraph", use: editorDefinitions,
 });
-
-// What `createEditor` reads and edits against when no schema is passed: the default schema's
-// name, version, text block and root, over the editor's definitions.
-export const editorSchema: Schema = withEditorDefinitions();
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });

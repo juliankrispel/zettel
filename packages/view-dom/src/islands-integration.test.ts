@@ -7,7 +7,7 @@ import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 
 // Task 4 of the island registry work: the "registry is real" scenarios. Both `table` and
-// `figure` are island types with registered model and projection code, and views passed in; THIS file proves they COEXIST in one
+// `figure` are island types with registered projection code (table also model code), and views passed in; THIS file proves they COEXIST in one
 // document/mount without cross-capture -- a scenario no earlier gate exercised (table.test
 // only ever mounts a table, figure.test only ever mounts a figure) -- plus a
 // characterization of the nested (figure-in-a-cell) shape the cross-capture filter

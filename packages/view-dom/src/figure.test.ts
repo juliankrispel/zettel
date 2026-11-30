@@ -7,6 +7,7 @@ import {
 import { testSchema } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
+import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
 import { figureIsland, figureView, registerFigureIsland } from "@zettel/island-figure";
 
@@ -14,7 +15,7 @@ import { figureIsland, figureView, registerFigureIsland } from "@zettel/island-f
 // structurally-different 2-slot shape (read-only `media` + editable `caption`, NO grid,
 // NO structural ops) that works end-to-end through the UNCHANGED mount/createBinding
 // machinery. These gates prove the defineIsland seam is island-type-agnostic across
-// the model and projection facets (registered) and the view (an object passed in `views`),
+// the projection facet (registered; the figure has no model facet) and the view (an object passed in `views`),
 // with zero core changes.
 
 const views = { figure: figureView };
@@ -36,7 +37,7 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
-  registerFigureIsland(); // idempotent; the model and projection facets are needed even by render()
+  registerFigureIsland(); // idempotent; the projection facet is needed even by render()
   root = document.createElement("div");
   document.body.appendChild(root);
 });
@@ -232,9 +233,18 @@ test("a width mark of 240 draws the image 240px wide; with no mark it has no inl
   expect(widthOf(apply(d, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", 240, pid("a", 1)))))).toBe("240px");
 });
 
-test("a width mark outside the sane range is not drawn", () => {
-  const d = uploadedFigureDoc();
-  expect(widthOf(apply(d, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", -5, pid("a", 1)))))).toBe("");
+test.each([20000, 1.5])("a width mark of %s is a number the reader keeps and the view refuses to draw", (width) => {
+  const d = apply(uploadedFigureDoc(), tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", width, pid("a", 1))));
+  expect(widthOf(d)).toBe("");
+});
+
+test("a width mark of Infinity renders and reconciles without throwing, and the image has no inline width", () => {
+  const before = uploadedFigureDoc();
+  const wide = apply(before, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", Infinity, pid("a", 1))));
+  const { root: out } = render(before, project(before, undefined, { schema: testSchema }), { views });
+  expect(() => reconcile(out, project(wide, undefined, { schema: testSchema }), undefined, undefined, { views })).not.toThrow();
+  expect(out.querySelector("img")!.style.width).toBe("");
+  expect(widthOf(wide)).toBe("");
 });
 
 // GATE 4 — MEDIA IS VIEW POLICY (review #3): the model ACCEPTS a media edit; only the

@@ -70,7 +70,6 @@ describe("setIslandAttr", () => {
   test("on a deleted island it builds the same op; the width reads again once the island is revived", () => {
     const deleted = run(seed, spliceAt(seed, off, 1, undefined, undefined, undefined, pid("x", 1)));
     const op = setIslandAttr(ISLAND, "width", 200, stamp("a", 1));
-    expect(op).toEqual(setIslandAttr(ISLAND, "width", 200, stamp("a", 1)));
     const set = run(deleted, op);
     for (const o of [off - 1, off]) expect(attributesAt(set, o)["width"]).toBeUndefined();
     const back = run(set, revive(set, [ISLAND], pid("x", 2)));
@@ -90,6 +89,16 @@ describe("setIslandAttr", () => {
     const both = (a: Transaction, b: Transaction) => [apply(apply(seed, a), b), apply(apply(seed, b), a)];
     for (const d of both(write("a", 5, 100), write("b", 5, 300))) expect(attributesAt(d, off)["width"]).toBe(300);
     for (const d of both(write("a", 6, 100), write("b", 5, 300))) expect(attributesAt(d, off)["width"]).toBe(100);
+  });
+
+  test("one peer sets while another clears: the higher name wins at one clock, a later clock wins over the name, in either order", () => {
+    const set = (peer: string, clock: number): Transaction => tx({ peer, origin: "test", clock }, setIslandAttr(ISLAND, "width", 100, stamp(peer, 1, clock)));
+    const clear = (peer: string, clock: number): Transaction => tx({ peer, origin: "test", clock }, setIslandAttr(ISLAND, "width", undefined, stamp(peer, 1, clock)));
+    const both = (a: Transaction, b: Transaction) => [apply(apply(seed, a), b), apply(apply(seed, b), a)];
+    for (const d of both(set("a", 5), clear("b", 5))) expect(attributesAt(d, off)["width"]).toBeUndefined();
+    for (const d of both(set("b", 5), clear("a", 5))) expect(attributesAt(d, off)["width"]).toBe(100);
+    for (const d of both(set("a", 6), clear("b", 5))) expect(attributesAt(d, off)["width"]).toBe(100);
+    for (const d of both(set("b", 5), clear("a", 6))) expect(attributesAt(d, off)["width"]).toBeUndefined();
   });
 
   test("the inverse of the first width leaves none, and typed text beside the island has none", () => {
