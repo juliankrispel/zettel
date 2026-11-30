@@ -1,5 +1,6 @@
 import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
+import type { PositionId } from "./ids.js";
 import type { MarkOp } from "./marks.js";
 
 /**
@@ -26,6 +27,10 @@ import type { MarkOp } from "./marks.js";
 
 /** Every run in the record, tombstones included. O(record), by intent. */
 export const allRuns = (doc: Doc): readonly Run[] => [...doc.store.runs()];
+
+/** The ids of the document's live block markers, in document order. O(record), by intent. */
+export const liveBlockIds = (doc: Doc): PositionId[] =>
+  allRuns(doc).flatMap((r) => (r.kind === "marker" && r.deleted !== true ? [r.id] : []));
 
 /** The record's whole mark log. O(mark log), by intent. */
 export const allMarkOps = (doc: Doc): readonly MarkOp[] => doc.markOps;

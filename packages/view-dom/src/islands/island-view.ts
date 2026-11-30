@@ -27,6 +27,9 @@ export interface IslandRenderCtx {
    *  paints nothing. `el` is an element inside the one `render` returns, never that element itself:
    *  the returned element is always made non-editable. */
   readonly slot: (key: string, el: HTMLElement, opts?: { readonly editable?: boolean }) => void;
+  /** The ids of slot `key`'s live blocks, in document order; [] for a slot that is not stored.
+   *  The island's element is rebuilt when an answer this returned would now be different. */
+  readonly blocks: (key: string) => readonly PositionId[];
 }
 
 export interface IslandView {

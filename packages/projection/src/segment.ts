@@ -4,6 +4,7 @@ import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
 import { buildMarkIndex } from "./mark-index.js";
 import { getIslandProjection } from "./island-registry.js";
+import { recordSlotDocs } from "./island-slot-docs.js";
 import { membershipOf, type ChangeSet } from "./change-set.js";
 
 export type { RawBlock };
@@ -241,7 +242,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
         const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
         node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
       }
-      items.push({ kind: "inline", node });
+      items.push({ kind: "inline", node: recordSlotDocs(node, r) });
       offset += 1; continue;
     }
     // text: one inline item per character (pre-seam-merge)

@@ -1,6 +1,7 @@
 export { project } from "./project.js";
 export type { TextNode, BlockNode, ShadowNode, ChildNode, ProjTree, IslandNode } from "./tree.js";
 export { rootBlocks } from "./tree.js";
+export { islandSlotDocs } from "./island-slot-docs.js";
 export { shadowTypeFor } from "./corrections.js";
 export type { Decoration } from "./segment.js";
 export { corrections } from "./repairs.js";

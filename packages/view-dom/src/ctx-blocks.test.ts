@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { test, expect, afterEach } from "vitest";
+import {
+  apply, doc, docAtPath, indent, island, marker, offsetOf, pid, positionCount, revive, spliceAt, text, tx,
+  type Doc, type Op, type PositionId,
+} from "@zettel/model";
+import { project } from "@zettel/projection";
+import { render } from "./render.js";
+import { reconcile } from "./reconcile.js";
+import { mount, type MountHandle } from "./mount.js";
+import type { IslandView, IslandViews } from "./islands/island-view.js";
+
+// `ctx.blocks(key)`: the ids of a stored slot's live blocks, in order. The island's element is
+// rebuilt when an answer a draw got would now differ. The type has no model code and no projection
+// facet: a view reaches its slots only through the context.
+
+const I = pid("isl", 0);
+const iZid = `${I.peer}:${I.counter}`;
+const path = (slotId: string) => [{ islandId: I, slotId }];
+const para = (n: number, s?: string): Doc =>
+  s === undefined ? doc(marker(pid("bm", n), "paragraph")) : doc(marker(pid("bm", n), "paragraph"), text(pid("bx", n), s));
+const rows = (...ns: number[]): Doc => doc(...ns.map((n) => marker(pid("row", n), "paragraph")));
+const withSlots = (slots: Record<string, Doc>, props: Record<string, unknown> = {}): Doc =>
+  doc(marker(pid("p", 0), "paragraph"), island(I, "bare", props, slots));
+const slotOf = (d: Doc, key: string): Doc => docAtPath(d, path(key));
+let seat = 0;
+const change = (d: Doc, op: Op): Doc => apply(d, tx({ peer: "a", origin: "test" }, op));
+const addRow = (d: Doc, key: string, n: number): Op => {
+  const s = slotOf(d, key);
+  return spliceAt(s, positionCount(s), 0, [marker(pid("new", n), "paragraph")], undefined, path(key));
+};
+const ids = (list: readonly PositionId[]): string[] => list.map((id) => `${id.peer}:${id.counter}`);
+
+const listView: IslandView = {
+  render: (_node, ctx) => {
+    const shell = document.createElement("section");
+    const ul = document.createElement("ul");
+    for (const id of ctx.blocks("items")) {
+      const li = document.createElement("li");
+      li.setAttribute("data-id", ctx.zid(id));
+      ul.appendChild(li);
+    }
+    const note = document.createElement("div");
+    ctx.slot("note", note);
+    shell.append(ul, note);
+    return shell;
+  },
+};
+const views: IslandViews = { bare: listView };
+const lis = (root: HTMLElement): string[] => [...root.querySelectorAll("li")].map((li) => li.getAttribute("data-id")!);
+const shellOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>(`[data-z-island="${iZid}"]`)!;
+const drawn = (d: Doc): HTMLElement => render(d, project(d), { views }).root;
+
+let handle: MountHandle | undefined;
+afterEach(() => { handle?.destroy(); handle = undefined; });
+
+test("ctx.blocks returns the slot's live block ids in order", () => {
+  const three = withSlots({ items: rows(0, 1, 2) });
+  expect(lis(drawn(three))).toEqual(ids([pid("row", 0), pid("row", 1), pid("row", 2)]));
+
+  const items = slotOf(three, "items");
+  const gone = change(three, spliceAt(items, offsetOf(items, pid("row", 1))!, 1, undefined, undefined, path("items"), pid("a", ++seat)));
+  expect(lis(drawn(gone))).toEqual(ids([pid("row", 0), pid("row", 2)]));
+
+  const back = change(gone, revive(slotOf(gone, "items"), [pid("row", 1)], pid("a", ++seat), path("items")));
+  expect(lis(drawn(back))).toEqual(ids([pid("row", 0), pid("row", 1), pid("row", 2)]));
+});
+
+test("ctx.blocks ignores text and nesting in the slot", () => {
+  const three = withSlots({ items: rows(0, 1, 2) });
+  const before = lis(drawn(three));
+  const items = slotOf(three, "items");
+  const typed = change(three, spliceAt(items, offsetOf(items, pid("row", 1))! + 1, 0, [text(pid("t", 0), "words")], undefined, path("items")));
+  expect(lis(drawn(typed))).toEqual(before);
+  const nested = change(typed, indent(slotOf(typed, "items"), pid("row", 2), pid("row", 1), pid("a", ++seat), path("items")));
+  expect(lis(drawn(nested))).toEqual(before);
+});
+
+test("an empty stored slot answers [] and a slot that is not stored answers []", () => {
+  expect(lis(drawn(withSlots({ items: doc() })))).toEqual([]);
+  expect(lis(drawn(withSlots({ note: para(0, "n") })))).toEqual([]);
+});
+
+test("a slot keyed __proto__ answers its blocks when stored and [] when not", () => {
+  const view: IslandViews = {
+    bare: { render: (_node, ctx) => {
+      const ul = document.createElement("ul");
+      for (const id of ctx.blocks("__proto__")) ul.appendChild(Object.assign(document.createElement("li"), { textContent: ctx.zid(id) }));
+      return ul;
+    } },
+  };
+  const stored = doc(marker(pid("p", 0), "paragraph"), island(I, "bare", {}, Object.defineProperty({}, "__proto__", { value: rows(0, 1), enumerable: true })));
+  const none = doc(marker(pid("p", 0), "paragraph"), island(I, "bare", {}, {}));
+  expect(render(stored, project(stored), { views: view }).root.querySelectorAll("li").length).toBe(2);
+  expect(render(none, project(none), { views: view }).root.querySelectorAll("li").length).toBe(0);
+});
+
+test("the island is rebuilt when a ctx.blocks answer changes, under reconcile and under a mount", () => {
+  const d = withSlots({ items: rows(0, 1), note: para(5, "n"), extra: rows(7) });
+  const { root } = render(d, project(d), { views });
+  const before = shellOf(root);
+  const next = change(d, addRow(d, "items", 0));
+  reconcile(root, project(next), undefined, undefined, { views });
+  const after = shellOf(root);
+  expect(after === before, "a new element").toBe(false);
+  expect(after.querySelectorAll("li").length).toBe(3);
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  handle = mount(host, d, { views });
+  const mounted = shellOf(host);
+  handle.dispatch(addRow(handle.getDoc(), "items", 1));
+  const remounted = shellOf(host);
+  expect(remounted === mounted, "a new element").toBe(false);
+  expect(remounted.querySelectorAll("li").length).toBe(3);
+  host.remove();
+});
+
+test("the island is not rebuilt when a slot it did not ask about changes", () => {
+  const d = withSlots({ items: rows(0, 1), note: para(5, "n"), extra: rows(7) });
+  const { root } = render(d, project(d), { views });
+  const before = shellOf(root);
+
+  const note = slotOf(d, "note");
+  const typed = change(d, spliceAt(note, positionCount(note), 0, [text(pid("t", 1), "!")], undefined, path("note")));
+  reconcile(root, project(typed), undefined, undefined, { views });
+  expect(shellOf(root) === before, "text in a slot it only painted").toBe(true);
+
+  const grown = change(typed, addRow(typed, "extra", 2));
+  reconcile(root, project(grown), undefined, undefined, { views });
+  expect(shellOf(root) === before, "a block in a slot it never read").toBe(true);
+});
+
+test("a view that stops asking is no longer rebuilt for that key", () => {
+  const maybe: IslandViews = {
+    bare: { render: (node, ctx) => {
+      const shell = document.createElement("section");
+      shell.setAttribute("data-asked", String(node.props["list"] === true));
+      if (node.props["list"] === true) ctx.blocks("items");
+      return shell;
+    } },
+  };
+  const asking = withSlots({ items: rows(0) }, { list: true });
+  const { root } = render(asking, project(asking), { views: maybe });
+  const first = shellOf(root);
+  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, undefined, { views: maybe });
+  expect(shellOf(root) === first, "asked: a new block rebuilds").toBe(false);
+
+  const quiet = withSlots({ items: rows(0) }, { list: false });
+  reconcile(root, project(quiet), undefined, undefined, { views: maybe });
+  const second = shellOf(root);
+  expect(second.getAttribute("data-asked")).toBe("false");
+  reconcile(root, project(change(quiet, addRow(quiet, "items", 1))), undefined, undefined, { views: maybe });
+  expect(shellOf(root) === second, "no longer asked: a new block keeps it").toBe(true);
+});

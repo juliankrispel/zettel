@@ -1,5 +1,5 @@
-import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
-import type { ProjTree, BlockNode, ChildNode, IslandNode, ShadowNode } from "@zettel/projection";
+import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
 import type { IslandRenderCtx, IslandView, IslandViews } from "./islands/island-view.js";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
@@ -204,10 +204,15 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 // mount binds the recorded regions afterwards (`islandRegions`). `renderChild` is a `const`
 // declared below, which `slot` only reaches when called. `drawn.done` is set once `render` has
 // returned; a `slot` call after that is ignored.
-const islandRenderCtx = (views: IslandViews | undefined, node: IslandNode, regions: Map<string, HTMLElement>, drawn: { done: boolean }): IslandRenderCtx => {
+const islandRenderCtx = (views: IslandViews | undefined, node: IslandNode, regions: Map<string, HTMLElement>, answers: Map<string, string>, drawn: { done: boolean }): IslandRenderCtx => {
   const painted = new Map<string, HTMLElement>();
   return {
     zid,
+    blocks: (key) => {
+      const ids = blocksOf(node, key);
+      if (!drawn.done) answers.set(key, answerOf(ids));
+      return ids;
+    },
     slot: (key, el, opts) => {
       if (drawn.done) return;
       // A second call with the same key replaces the first: the element it painted is cleared.
@@ -235,6 +240,12 @@ const islandRenderCtx = (views: IslandViews | undefined, node: IslandNode, regio
   };
 };
 
+const blocksOf = (node: IslandNode, key: string): PositionId[] => {
+  const docs = islandSlotDocs(node);
+  return docs !== undefined && Object.hasOwn(docs, key) ? liveBlockIds(docs[key]!) : [];
+};
+const answerOf = (ids: readonly PositionId[]): string => ids.map(zid).join(" ");
+
 // The editable regions a view declared with `ctx.slot` the last time it drew this island
 // element. Kept against the element because a reused element is not drawn again.
 const islandRegionsSeen = new WeakMap<HTMLElement, readonly { slotId: string; host: HTMLElement }[]>();
@@ -246,25 +257,13 @@ export const islandRegions = (el: HTMLElement): readonly { slotId: string; host:
 const viewFor = (views: IslandViews | undefined, type: string): IslandView | undefined =>
   views !== undefined && Object.hasOwn(views, type) ? views[type] : undefined;
 
-// The CANONICAL JSON of the `.props` and `.attrs` an island shell element was last built/verified
-// against (mount transaction seam, Task 1 -- see captureInline's island branch below).
-// VALUE equality, not reference equality: two independently-constructed docs (e.g. two
-// separate `doc(...)` calls building "the same" table from scratch, as
-// reconcile.test.ts's cross-edit reference-stability gate does) produce a fresh `.props`
-// object each time even when nothing about the island actually differs, so comparing
-// object identity would rebuild the shell on every reconcile call regardless of whether
-// anything changed -- wrong for that pinned contract. Canonical-JSON string comparison
-// gets both cases right: a nested cell/slot edit (a path-prefixed op) rewrites ONLY
-// `IslandRun.slots` (`{ ...isl, slots: {...} }`), leaving `.props`' VALUE (and usually its
-// reference) untouched -- reuse; a structural op (addRow, removeColumn, ...) rewrites
-// `.props` itself with genuinely different content -- rebuild. Every registered island's
-// projection facet (`project`) passes `props` through from the underlying IslandRun verbatim
-// (table/figure's index.ts all do `props: island.props`), and island props are
-// already required to be canonicalJson-safe (the same contract serialize.ts leans on), so
-// this is always a valid comparison. A WeakMap (not a DOM attribute) so a shell element
-// with no observed change costs one canonicalJson call, and entries are automatically
-// GC'd when a shell element is discarded.
-const islandPropsAttrsSeen = new WeakMap<HTMLElement, string>();
+// What an island's element was last built from: the canonical JSON of its `.props` and `.attrs`,
+// and the answer each `ctx.blocks` call got. The element is reused while all of it still holds,
+// and nothing else is looked at: a nested edit rewrites only `IslandRun.slots`, so typing in a
+// slot the view painted keeps the element. Compared by value, because two separately built docs
+// give a fresh `.props` object for an island that did not change. Held in a WeakMap so an
+// element's entry goes with it.
+const islandSeen = new WeakMap<HTMLElement, { readonly json: string; readonly answers: ReadonlyMap<string, string> }>();
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block has no editable line of its own. Returns the
@@ -351,16 +350,10 @@ export const captureInline = (
     // An island VIEW passed in `views` (islands/island-view.ts) owns this island's DOM
     // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the view's
     // render), reused verbatim (interior untouched) when a previous generation's shell with
-    // the same islandId is available AND that island's OWN `.props` hasn't changed VALUE
-    // since (see islandPropsAttrsSeen above) -- a nested cell/slot edit leaves `.props`
-    // unchanged, so the common case (typing inside a cell) still reuses the shell
-    // verbatim, exactly as before. A DIFFERENT `.props` value (a structural op --
-    // addRow/removeColumn/... via `dispatch`) means the island's own
-    // structure changed, so the stale shell is discarded and a fresh one built -- this is
-    // what makes a live structural dispatch actually RENDER instead of silently updating
-    // only the model (mount transaction seam, Task 1). This is BEFORE the generic
-    // placeholder branch below, which still handles every island/inline-object with NO
-    // view in `views`.
+    // the same islandId is available AND still holds what it was built from (see islandSeen
+    // above); otherwise the stale shell is discarded and a fresh one built, which is what makes
+    // a live structural dispatch actually RENDER. This is BEFORE the generic placeholder
+    // branch below, which still handles every island/inline-object with NO view in `views`.
     if (inl.kind === "island") {
       const view = viewFor(views, inl.islandType);
       if (view) {
@@ -372,23 +365,26 @@ export const captureInline = (
         usedIslandKeys.add(key);
         const cached = existingIslands?.get(key);
         const propsAttrsJson = `${canonicalJson(inl.props)}|${canonicalJson(inl.attrs)}`;
-        const reusable = cached !== undefined && islandPropsAttrsSeen.get(cached) === propsAttrsJson;
+        const seen = cached === undefined ? undefined : islandSeen.get(cached);
+        const reusable = seen !== undefined && seen.json === propsAttrsJson
+          && [...seen.answers].every(([k, a]) => answerOf(blocksOf(inl, k)) === a);
         let islandEl: HTMLElement;
-        if (reusable) {
+        if (cached !== undefined && reusable) {
           islandEl = cached; // verbatim reuse: this just relocates it back into position (a
           // no-op move when it's already there); its interior is NEVER touched here.
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const regions = new Map<string, HTMLElement>();
+          const answers = new Map<string, string>();
           const drawn = { done: false };
           try {
-            islandEl = view.render(inl, islandRenderCtx(views, inl, regions, drawn));
+            islandEl = view.render(inl, islandRenderCtx(views, inl, regions, answers, drawn));
           } finally {
             drawn.done = true;
           }
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandEl.setAttribute("contenteditable", "false"); // core's too: an island shell is never itself editable
-          islandPropsAttrsSeen.set(islandEl, propsAttrsJson);
+          islandSeen.set(islandEl, { json: propsAttrsJson, answers });
           islandRegionsSeen.set(islandEl, [...regions].map(([slotId, host]) => ({ slotId, host })));
         }
         place(islandEl);

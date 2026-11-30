@@ -12,6 +12,7 @@ import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
 import { getIslandProjection } from "./island-registry.js";
+import { recordSlotDocs } from "./island-slot-docs.js";
 
 // ── Sub-phase attribution (committed, env-flagged; zero-cost when off) ─────────
 // Third milestone to need project() sub-phase attribution (M2, secondary-index,
@@ -258,7 +259,7 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
         const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
         node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
       }
-      items.push({ kind: "inline", node });
+      items.push({ kind: "inline", node: recordSlotDocs(node, r) });
       offset += 1;
       continue;
     }
