@@ -320,6 +320,48 @@ per mount, the view registry and both `enumerateHosts` removed. The model and pr
 facets are untouched in this step, so it is a pure view change and every existing island test
 keeps its meaning. Estimated 35 to 90 lines new in the mount, about 70 out.
 
+Step 1 corrected against the code (inventory of 2026-11-30, at `2f36e4d`). Where this list
+and the "Views" section above disagree, this list is what step 1 builds.
+
+- The stated reason for doing views first was wrong: a view can already reach a slot's
+  contents (the projected tree is on its node and it paints it with `ctx.renderBlock`). What
+  it cannot do is declare a region editable. Step 1 still stands on its own: it removes the
+  global registry and the two-halves-must-agree contract.
+- **`ctx.slot(key, element)` does not paint in step 1.** It makes the element editable,
+  stamps `data-z-slot` and records the region. The view still paints with `ctx.renderBlock`,
+  because a table's node carries a grid, not slots by key, until step 2 removes the
+  projection facets. Painting moves into `ctx.slot` in step 2. `ctx.renderBlock` stays for
+  read-only regions (a figure's `media`).
+- The view is looked up in the renderer, not the mount, and `render`, `renderInert` and
+  `reconcile` are public and draw islands with no mount. So `views` is an option of all
+  four entry points and is threaded through the renderer.
+- The render context does not need to be a value per mount. It is bound per render call to
+  the island being drawn, so `ctx.slot` knows whose slot it is. Regions are recorded per
+  island element, because a reused element is not rendered again.
+- Core stamps `data-z-island` on the element a view returns. Core reads that attribute in
+  six places and today every view has to remember to write it.
+- `data-z-slot` keeps today's value (island id, then the slot key), so nothing that selects
+  by it changes.
+- Regions of an island nested in another island's slot stay unbound, as today (a listed
+  non-goal). Only top-level islands' recorded regions are read.
+- There are three `enumerateHosts`, not two (the file card has an empty one). All go, with
+  the `binding` member of the view type.
+- **The host-gone guard (`hostDocOr`) and its two tests go in step 1, not step 2.** With the
+  guard made to throw, the whole suite fails in exactly those two tests, and both reach it
+  through a hand-written `enumerateHosts` returning a path no `ctx.slot` call can produce.
+- `register*Island` keeps registering the model and projection facets (step 2 removes
+  them). The view is a separate export. `createEditor` gains a `views` option and passes the
+  built-in views unless `registerBuiltinIslands` is false.
+- The estimate of "35 to 90 lines new in the mount, about 70 out" did not count the
+  threading through the renderer, the package exports, `createEditor`, or about 20 test
+  files and three demos that switch from registering to passing `views`.
+- A consequence to state plainly: registering an island and then calling `mount` or `render`
+  without `views` draws that island as the one-character placeholder, silently. Before step
+  1 five tests draw the placeholder (run on 2026-11-30 with the fallback made to throw):
+  four on purpose, and `mount.hidden-region-delete.test.ts` "with no view filter installed
+  nothing is hidden, so nothing is carved". The plan repeats that run after the registry is
+  gone; any new name is a test that lost its subject.
+
 **Step 2. No per-type code in the model or the reading.** The attribute rule; `ctx.blocks`
 and the rebuild rule; table, figure and file card rewritten onto them; `op: "island"`,
 `IslandChange`, both registries and the facet call sites removed; undo no longer has a
