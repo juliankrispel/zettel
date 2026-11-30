@@ -28,6 +28,17 @@ describe("the resolution seam (spec §2)", () => {
     const d = docAtPath(placedDoc(i), [{ islandId: i.id, slotId: "not-yet-written" }]);
     expect(d.store.liveLength()).toBe(0); // lazily-created state, not an absence (spec §2 census)
   });
+  // The mount's cell bindings rely on this: a binding may read its island's slot after the
+  // island was deleted (an undo of its insertion), and that read must not refuse.
+  test("a DELETED island still resolves: findIsland finds it and docAtPath reads its slot", () => {
+    const i = isl("a", 0);
+    const skips: Skip[] = [];
+    const d = apply(placedDoc(i), { meta, ops: [{ op: "splice", deleteIds: [i.id], livenessId: pid("t", 1) }] }, (s) => skips.push(s));
+    expect(skips).toEqual([]);
+    expect(d.store.liveLength()).toBe(0); // fixture check: the island really is deleted
+    expect(findIsland(d, i.id)?.island.id).toEqual(i.id);
+    expect(() => docAtPath(d, [{ islandId: i.id, slotId: "body" }])).not.toThrow();
+  });
   test("G13: an op naming an absent island still skips with island-absent", () => {
     const skips: Skip[] = [];
     const d = apply(emptyDoc(), { meta, ops: [{

@@ -244,8 +244,9 @@ contents. It becomes a value per mount.
 
 ### What an outside developer writes
 
-For an island with two editable regions (code lines; "today" measured on the figure package,
-the rest estimated):
+For an island with two editable regions (code lines; "today" was taken from the figure package
+before step 1, the rest estimated; the "about 35" could not be reproduced afterwards, see
+below the table):
 
 | | Model and projection code | View code | Total |
 |---|---|---|---|
@@ -253,13 +254,15 @@ the rest estimated):
 | After step 1 (views) | about 30 | about 12 | about 45 |
 | After step 2 (no facets) | 1: the definition | about 12 | about 15 |
 
-Measured after step 1 was built: a two-region view written from outside the repo is 11 lines
-(shell, a loop painting and declaring each region, return). On the figure package the lines
+After step 1 was built: the one-region test view `asideView` in
+`packages/view-dom/src/ctx-slot.test.ts` is 12 lines, and a second region adds about 4. A
+view written from a package outside the repo has not been built yet (step 3's test). On the
+figure package (counted by the step 1 reviewer, by reading) the lines
 that exist only to connect its view to core went from 21 to 5 (two registry imports, one
 `data-z-island`, two caption attributes, twelve of host discovery and four of registration
 became one type import, one `ctx.slot` call and a three-line `figureView`); its drawing code,
-about 110 lines, did not change. The "about 35" above is an estimate for a small view, not a
-measurement of the figure.
+about 110 lines, did not change. So the saving on the figure is 16 lines, not the 23 the table
+implies.
 
 The phase-5 bar (a `callout` block and a `highlight` mark from outside) does not need islands
 at all: that callout is a container block. This work is for the next thing an outsider tries,
@@ -378,6 +381,28 @@ core. Table package 256 lines to about 55 to 80 without merges; figure 199 to ab
 
 Views come before the model change because the table's new view needs to read a slot as a
 list, and the render context cannot reach a slot today.
+
+Step 1 as built (2026-11-30, branch `islands-step-1`). Source under `packages/` outside tests
+and demos, comments included: +278 / −324 lines in 14 files. Beyond the list above:
+
+- Core marks the element a view returns `contenteditable="false"`, next to `data-z-island`. A
+  view no longer writes either. A view cannot have an editable outer element; its editable
+  parts are the regions it declares.
+- `ctx.slot` is only honoured during `render`. A later call does nothing. A second call with
+  the same key replaces the first and clears the two attributes from the first element.
+- `registerBuiltinIslands: false` on `createEditor` now also means the built-in views are not
+  passed. A host that sets it and wants a table passes `tableView` in `views`.
+- The mount no longer reports `island-absent` through `onSkip` when a cell binding reads a
+  slot whose island is gone. That read cannot refuse: only top-level regions are bound, and a
+  deleted island stays in the store and still resolves (pinned in `resolve-island.test.ts`,
+  "a DELETED island still resolves").
+- `IslandView`, `IslandRenderCtx` and `IslandViews` are exported as types from
+  `@zettel/view-dom` and `@zettel/editor` as well as the subpath.
+- Left as it was: `render`, `renderInert` and `reconcile` still take a `doc` argument nothing
+  reads. A view still paints its regions itself with `ctx.newOffsetMap` and `ctx.renderBlock`
+  until step 2.
+- Not run: the three demos (edited by reading; they are not typechecked) and the Playwright
+  suites.
 
 Model and projection after steps 0 and 2: an estimated 170 to 210 code lines out and 60 to
 115 in, so 55 to 145 fewer, plus the thread package (371 source lines with comments). Tests: about 26 files are

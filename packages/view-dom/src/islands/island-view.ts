@@ -29,7 +29,9 @@ export interface IslandRenderCtx {
   // can, and must be repaired by the same reading.
   readonly renderBlock: (b: ChildNode, map: OffsetMap) => HTMLElement;
   readonly newOffsetMap: () => OffsetMap; // a fresh throwaway per-cell OffsetMap
-  /** Declares `el` the editable region of this island's slot `key`. Call during `render`; a later call is ignored. */
+  /** Declares `el` the editable region of this island's slot `key`. Call during `render`; a later call is ignored.
+   *  `el` is an element inside the one `render` returns, never that element itself: the returned
+   *  element is always made non-editable. */
   readonly slot: (key: string, el: HTMLElement) => void;
 }
 
