@@ -469,7 +469,8 @@ disagrees with the sections above, this list wins. Items marked OPEN wait on Jul
 - Decided (Julian, 2026-11-30). The corrected shape stands: a host with its own schema lists
   the island definitions it wants in `use`; `registerBuiltinIslands` and the `register*Island`
   functions go away in the last slice.
-- My call, not yet put to Julian: only an island with attributes needs a definition. A table
+- My call, put to Julian on 2026-11-30 and proceeded on after his "Go on" (he did not rule on
+  it explicitly): only an island with attributes needs a definition. A table
   or a file card declares none, so a host lists the figure's definition and passes the table
   as a view only. The example he approved lists `tableIsland` in `use`; that line is wrong
   under this call. One model function, `setIslandAttr(islandId, name, value, id, path?)`,
@@ -607,6 +608,53 @@ Not established:
   its slot documents): reasoned by the reviewer from reading, not pinned by a test.
 - Keyboard-only entry into an unwritten caption is unchanged code with no test.
 - Red-proofs for the new tests were run by the implementers only.
+
+## Step 2d as built (2026-11-30)
+
+Slice 6, branch `islands-step-2d`. What the code does; where it differs from anything above,
+this wins.
+
+- A table island has `props: {}`. Its slots are `rows` and `columns` (one `"paragraph"` block
+  marker per row or column, in order) and one slot per written cell keyed `row|column`. The
+  marker type is a literal, not the schema's text block type as written above: nothing reads
+  the type and the four functions below take no schema. (My call.)
+- `@zettel/island-table` exports seven names: `tableIsland`, `cellKey`, `addRow`, `addColumn`,
+  `removeRow`, `removeColumn`, `tableView`. The four changes are path splices built from ids
+  alone. The reducer, the inverse, the liveness registers, the reader helpers, `reviveRow` /
+  `reviveColumn`, the projection facet and `registerTableIsland` are deleted; the package
+  registers nothing and is 69 lines (303 before).
+- Order of concurrent adds, remove against revive, and undo are core's splice rules. Rows two
+  people add after the same row now order by core's rule (counter first, then name), which is
+  not the order the table's own reducer gave.
+- An add whose anchor is not in the slot is refused (the old reducer appended).
+- The record format version is 3 and every older record is refused. Number 2 had been used by
+  an earlier format, so the line under "Steps" about version 2 now describes a record refused
+  by its version, and the separate check for `unplaced` islands is deleted.
+- Core change found on the way: a path splice that is refused, or whose delete/revive targets
+  are all absent with nothing to insert, now returns the document it was given. Before, it
+  rebuilt the island run and stored an empty document for a slot that was not stored.
+- HTML paste and "insert table" build the new shape in place, as decided.
+
+Found, present on `main` before this slice, NOT fixed here:
+
+- Focusing a cell that was never written seeds it as its own undo unit. The next undo removes
+  the seed and then throws while restoring the caret (`block marker $implicit:0 not in doc`);
+  typing into that cell is dropped until it is focused again. Reached by: insert a table,
+  click any cell but the first, undo; add a row or column, click a new cell, undo; paste a
+  table with spans. Observed by the reviewer with a temporary test.
+- `handle.dispatch` sends an op to the region holding the caret, so a table change dispatched
+  with the caret in a cell is addressed inside the cell and skipped, silently. Table changes
+  go through `dispatchRoot`; the doc comment now says so. Whether a skipped local op should
+  be a refusal is open.
+
+Not established:
+
+- Typing into a cell of a newly added row or column is not tested (the undo bug above lives
+  there).
+- The ported concurrency properties were shown red by breaking the test harness, not core.
+- The last fix commit (version 3, the absent-target rule, shared test helpers) was read by me
+  in its three source hunks and by no reviewer; its version tests were not shown red.
+- Demos were edited by reading. Playwright is never run. No benchmark was run.
 
 ## Evidence, and what is not established
 
