@@ -4,9 +4,8 @@
 // TWO-slot shape (a read-only `media` slot + an editable `caption` slot), NO grid, and
 // one width operation. The registration
 // call at the bottom wires all three facets (model/projection/view) into the SAME
-// registries table uses, so caption editing "just works" through the UNCHANGED
-// mount/createBinding host-discovery: mount only ever asks the view facet's
-// `binding.enumerateHosts` — it never names `figure` or `caption`.
+// registries table uses, so caption editing "just works": the view declares the caption
+// with `ctx.slot` and the mount binds it — the mount never names `figure` or `caption`.
 //
 // Pin 1 (mirrors table.ts): imports ONLY the public `@zettel/model` / `@zettel/projection`
 // package seams + the `@zettel/view-dom/island-registry` cross-package subpath view seam —
@@ -15,7 +14,7 @@
 // upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { bindImageStatus } from "./asset-status.js";
 import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, Stamp } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -75,16 +74,13 @@ const liveFigureSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] 
 
 // VIEW facet — render: build a fresh `<figure>` shell for a "figure" IslandNode:
 //   (a) a `<div class="fig-media" ce=false>` holding the media slot tree, rendered
-//       read-only — it carries NO `data-z-slot`, so `enumerateHosts` never binds it as an
+//       read-only — it is not a `ctx.slot` region, so the mount never binds it as an
 //       editing host (rich media is a VIEW upgrade; the model still accepts media edits).
-//   (b) a `<figcaption ce=true data-z-slot="<islandZid>|caption">` holding the caption
-//       slot tree — the single editable host mount discovers.
+//   (b) a `<figcaption>` holding the caption slot tree — the single region the view
+//       declares (`ctx.slot`).
 // Each slot's interior is rendered via `ctx.renderBlock` into its OWN throwaway OffsetMap
 // (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
 // the whole figure as ONE opaque inline position (same discipline as table's cells).
-// `data-z-slot` is the GENERIC cross-island-type host marker (table's cells carry the same
-// attribute name with a different value format); it is EMITTED here and read below by
-// `binding.enumerateHosts`.
 const renderSlot = (parent: HTMLElement, tree: ProjTree | undefined, ctx: IslandRenderCtx): void => {
   const map = ctx.newOffsetMap(); // throwaway -- root map never merges this
   if (tree) for (const child of tree.children) parent.appendChild(ctx.renderBlock(child, map));
@@ -202,9 +198,8 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   }
 
   const caption = document.createElement("figcaption");
-  caption.setAttribute("contenteditable", "true");
+  ctx.slot(CAPTION, caption);
   caption.tabIndex = 0;
-  caption.setAttribute("data-z-slot", `${islandZid}|${CAPTION}`);
   caption.setAttribute("data-placeholder", "Add caption");
   caption.setAttribute("aria-label", "Figure caption");
   caption.setAttribute("aria-placeholder", "Add caption");
@@ -216,36 +211,9 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   return figure;
 };
 
-// VIEW facet — host discovery: the one host a figure exposes is its `<figcaption>`. The
-// facet OWNS the `data-z-slot` selector + the `<islandZid>|caption` parse: it reads each
-// `data-z-slot`, strips the leading islandZid, and returns the caption slot `Path`
-// [{islandId, slotId:"caption"}]. Core mount consumes {host, slotPath} generically and
-// never names `data-z-slot`.
-//
-// `data-z-slot` is GENERIC across island types (islands are recursive — a table nested
-// inside a figure's caption would put a `<td data-z-slot="tableZid|rowZid|colZid">` INSIDE
-// this figure's element), so a plain `querySelectorAll("[data-z-slot]")` would cross-capture
-// a nested foreign island's host. The filter below rejects any host whose value doesn't
-// STRICT-PARSE to figure's own 2-part `<islandZid>|caption` shape with a leading zid equal
-// to THIS island's — a table's 3-part `<tableZid>|<rowZid>|<colZid>` value never matches,
-// and another figure's caption is rejected by the leading-zid check.
-const enumerateFigureHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
-  const islandZid = `${islandId.peer}:${islandId.counter}`;
-  const out: { host: HTMLElement; slotPath: Path }[] = [];
-  for (const el of islandEl.querySelectorAll<HTMLElement>("[data-z-slot]")) {
-    const key = el.getAttribute("data-z-slot");
-    if (key === null) continue;
-    const parts = key.split("|");
-    if (parts.length !== 2 || parts[0] !== islandZid || parts[1] !== CAPTION) continue;
-    out.push({ host: el, slotPath: [{ islandId, slotId: CAPTION }] });
-  }
-  return out;
-};
-
 // The figure's view, handed to `mount`/`render`/`createEditor` as `views.figure`.
 export const figureView: IslandViewFacet = {
   render: (node, ctx) => renderFigure(node, ctx),
-  binding: { enumerateHosts: (islandEl, islandId) => enumerateFigureHosts(islandEl, islandId) },
 };
 
 // The single explicit call (Pin 2) that wires figure's facets into the registries.

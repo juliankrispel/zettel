@@ -1,14 +1,14 @@
-import { apply, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
+import { apply, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { CARD_PART_ATTR, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { CARD_PART_ATTR, zid, islandRegions, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
-import { getIslandView, type IslandViews } from "./islands/island-registry.js";
+import type { IslandViews } from "./islands/island-registry.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
@@ -288,7 +288,7 @@ export interface MountHandle {
   // TEST/DEBUG ONLY (Task 6) -- not part of the editing API surface. Returns the
   // per-cell reconcile diagnostics for the nested-host binding whose slot-Path key
   // equals `key` (mount's `pathKey`, which for a table cell is `islandZid|rowZid|colZid`
-  // -- the same string the table facet emits as its host attribute), or undefined if no
+  // -- the same string `ctx.slot` stamps as the region's `data-z-slot`), or undefined if no
   // such live binding exists. Lets a test assert a cell edit's incremental discipline
   // (touched/removed) and the host element it owns without exposing the mount-owned
   // nested-host binding map itself.
@@ -483,7 +483,7 @@ export const mount = (
   // Island types are registered by an explicit `register<Type>Island()` call the CONSUMER
   // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
   // mount projects/renders -- registration writes the same module-level facet Maps
-  // `getIslandView` (below) reads. mount imports NOTHING from any island package.
+  // `getIslandView` (render.ts) reads. mount imports NOTHING from any island package.
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
   // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
@@ -4302,8 +4302,8 @@ export const mount = (
 
   // A stable string key for a slot Path. For a single-step cell path [{islandId, slotId}]
   // this is `<islandZid>|<slotId>` = `<islandZid>|<rowZid>|<colZid>` -- byte-identical to
-  // the table facet's own host-attribute value, so `debugCell(key)` keeps its existing key
-  // contract without mount ever naming that attribute.
+  // the `data-z-slot` value `ctx.slot` stamps (render.ts), so `debugCell(key)` keeps its
+  // existing key contract without mount ever naming that attribute.
   const pathKey = (prefix: Path): string => prefix.map((s) => `${s.islandId.peer}:${s.islandId.counter}|${s.slotId}`).join("/");
 
   // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
@@ -4323,58 +4323,19 @@ export const mount = (
     onCommitted: () => refreshCellLayer(),
   });
 
-  // Host-gone (spec §2): the island a nested host addresses can vanish out from under it --
-  // `docAtPath` (the resolution seam, model Task 3) now REFUSES a missing island by
-  // throwing `IslandAbsentError`, where it used to silently substitute an empty doc. A
-  // WELL-BEHAVED single-level facet (table, figure) is structurally protected from ever
-  // hitting this from mount's own render loop: `ensureCells` recomputes its `wanted` set from
-  // the SAME doc's `topLevelIslands()` that gates whether a facet's `enumerateHosts` is even
-  // invoked, so a vanished top-level island drops its cell binding before `.update()` ever
-  // calls `getDoc()` again. But that protection is an emergent property of single-level
-  // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces.
-  // A nested island can vanish: a parent's `applyChange` may drop the slot holding it
-  // (mount.host-gone.test.ts). The browser surface may not throw on a keypress or a routine
-  // reconcile -- the parent reconcile is often mid-flight tearing this host down anyway --
-  // so the named state is "defunct, render
-  // nothing new", never a silently-empty substitute doc (which would be exactly the bug
-  // `docAtPath`'s own refusal exists to end, reintroduced one layer up). Catches ONLY
-  // `IslandAbsentError`; anything else is a real bug and must stay loud. ANNOUNCED (spec §2),
-  // not silent: reported through `opts.onSkip` -- the SAME sink `apply()`'s own `island-absent`
-  // skip already uses for a peer op naming a missing island (skip.ts), so a host-gone read and a
-  // host-gone write are the same observable code to any consumer, not two vocabularies for one
-  // state. `opts.onSkip` is omittable (byte-identical silent behavior when absent), exactly like
-  // every other use of this sink in this file.
-  const hostDocOr = (getDoc: () => Doc, prefix: Path, last: Doc): Doc => {
-    try { return docAtPath(getDoc(), prefix); }
-    catch (e) {
-      if (e instanceof IslandAbsentError) {
-        opts?.onSkip?.({
-          code: "island-absent",
-          detail: `nested host's island at path ${pathKey(prefix)} is gone; serving last-rendered doc until this host is torn down`,
-        });
-        return last;
-      }
-      throw e;
-    }
-  };
-
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
-  // `prefix` (the Path the island's view facet handed back for this host). The
+  // `prefix` (`[{ islandId, slotId }]` for a region a top-level island declared). The
   // path-prefixing lives in THIS commit CLOSURE (carry-in 1): each op the binding built
   // in the SLOT doc's own offset space gets its `path` prefixed here before the shared
   // apply+history runs, so the op lands in the outer doc's slot. getDoc reads the CURRENT
-  // slot doc (docAtPath over the live outer doc) every call, falling back to the last
-  // successfully-resolved slot doc if the island is gone (see `hostDocOr` above); project
+  // slot doc (docAtPath over the live outer doc) every call: `ensureCells` drops a binding
+  // whose island left the doc's top level before anything reads it again. project
   // uses the PURE `project` (its OWN projection, never the root's session projector, so no
   // lineage-cache collision); applyHistory delegates to the whole-editor shared
   // history; onCommitted re-syncs the root shell + all cells.
   const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
-    // The doc this host last rendered successfully -- seeded at construction, where
-    // `prefix` is assumed valid (a binding is only ever created for a host `enumerateHosts`
-    // just discovered against the CURRENT doc), so this initial resolution is unguarded.
-    let lastHostDoc: Doc = docAtPath(loop.getDoc(), prefix);
     const binding = createBinding(host, {
-      getDoc: () => { lastHostDoc = hostDocOr(() => loop.getDoc(), prefix, lastHostDoc); return lastHostDoc; },
+      getDoc: () => docAtPath(loop.getDoc(), prefix),
       project: (d) => project(d, undefined, { schema }),
       pathPrefix: prefix,
       commit: (txn, origin) => {
@@ -4396,8 +4357,7 @@ export const mount = (
     // typing then follows the ordinary nested-host path. This is generic for any genuinely
     // empty editable island slot and stays lazy: merely opening a record writes nothing.
     const ensureEditableSlot = (event: Event): void => {
-      const current = hostDocOr(() => loop.getDoc(), prefix, lastHostDoc);
-      lastHostDoc = current;
+      const current = docAtPath(loop.getDoc(), prefix);
       if (positionCount(current) !== 0) return;
       // The native focus action for pointerdown runs after listeners return. If
       // we reconcile the empty slot during that listener and allow the default
@@ -4433,30 +4393,29 @@ export const mount = (
     };
   };
 
-  // Every live nested editing host across all islands, learned ONLY from the islands'
-  // VIEW facets: for each island run in the outer doc, mount locates its DOM shell by the
-  // generic `data-z-island` key and asks the facet's `binding.enumerateHosts` for its
-  // {host, slotPath} pairs. Mount stays type-agnostic -- the facet owns its own host
-  // attribute and the slot-Path shape; mount only serializes the
-  // Path into a binding key. Only top-level island runs are walked, matching the
-  // single-step slot prefixes these bindings address. Empty for a table-less doc.
+  // Every live nested editing host across all islands: for each top-level island run in the
+  // outer doc, mount locates its element by the `data-z-island` key and reads the regions its
+  // view declared with `ctx.slot` (`islandRegions`). A region outside that element is skipped.
+  // Only top-level island runs are walked, matching the single-step slot prefixes these
+  // bindings address; a nested island's regions are recorded but never read here. Empty for
+  // an island-less doc, and for an island with no view.
   const enumerateHostBindings = (): { key: string; host: HTMLElement; prefix: Path }[] => {
     const out: { key: string; host: HTMLElement; prefix: Path }[] = [];
     for (const run of islandReadingOf(loop.getDoc()).topLevelIslands()) {
-      const facet = getIslandView(run.islandType);
-      if (facet?.binding === undefined) continue;
       const islandEl = rootEl.querySelector<HTMLElement>(`[data-z-island="${run.id.peer}:${run.id.counter}"]`);
       if (islandEl === null) continue;
-      for (const { host, slotPath } of facet.binding.enumerateHosts(islandEl, run.id)) {
-        out.push({ key: pathKey(slotPath), host, prefix: slotPath });
+      for (const { slotId, host } of islandRegions(islandEl)) {
+        if (!islandEl.contains(host)) continue;
+        const prefix: Path = [{ islandId: run.id, slotId }];
+        out.push({ key: pathKey(prefix), host, prefix });
       }
     }
     return out;
   };
 
   // Nested-host-binding lifecycle: after any outer-doc change, ensure exactly one binding
-  // per LIVE host. The facet only enumerates hosts for a live slot (a table facet returns
-  // a host per live row x live col), so the enumerated set IS the live hosts -- CREATE a
+  // per LIVE host. A view declares a region for a live slot (the table one per live
+  // row x live col), so the enumerated set IS the live hosts -- CREATE a
   // binding on a host's first appearance, and DESTROY one whose host has left the tree (a
   // removed row/col, or the island itself). `cellHostEls` (used by isForeign routing) is
   // kept in lockstep here. For a plain (table-less) doc the enumeration is empty, so this

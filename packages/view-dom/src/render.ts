@@ -201,14 +201,28 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 // (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT importing a render.ts
 // internal. `renderBlock` is referenced lazily (an arrow) since it is a `const` declared
 // below this point -- the ctx object itself never calls it at construction time. Built per
-// render call because `renderBlock` carries the caller's `views` down to an island nested in a slot.
-const islandRenderCtx = (views: IslandViews | undefined): IslandRenderCtx => ({
+// island drawn: `renderBlock` carries the caller's `views` down to an island nested in a slot,
+// and `slot` records into this island's own region list. `slot` only stamps and records -- the
+// first render of an island runs inside the mount's root binding construction, before any cell
+// binding can exist, so the mount binds the recorded regions afterwards (`islandRegions`).
+const islandRenderCtx = (views: IslandViews | undefined, islandId: PositionId, regions: Map<string, HTMLElement>): IslandRenderCtx => ({
   zid,
   // Index 0: a slot's children are rendered independently, so a shadow's view key is
   // scoped to its own throwaway map and never competes with the root's.
   renderBlock: (b, map) => renderChild(b, map, 0, views),
   newOffsetMap: () => ({ blocks: new Map() }),
+  slot: (key, el) => {
+    el.setAttribute("contenteditable", "true");
+    el.setAttribute("data-z-slot", `${zid(islandId)}|${key}`);
+    regions.set(key, el); // a second call with the same key replaces the first
+  },
 });
+
+// The editable regions a view declared with `ctx.slot` the last time it drew this island
+// element. Kept against the element because a reused element is not drawn again.
+const islandRegionsSeen = new WeakMap<HTMLElement, readonly { slotId: string; host: HTMLElement }[]>();
+export const islandRegions = (el: HTMLElement): readonly { slotId: string; host: HTMLElement }[] =>
+  islandRegionsSeen.get(el) ?? [];
 
 // The view for an island type: the caller's own `views` entry, else the registry. Own keys only,
 // so a type named `constructor` or `toString` finds no view rather than a function.
@@ -350,9 +364,11 @@ export const captureInline = (
           // no-op move when it's already there); its interior is NEVER touched here.
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
-          islandEl = facet.render(inl, islandRenderCtx(views));
+          const regions = new Map<string, HTMLElement>();
+          islandEl = facet.render(inl, islandRenderCtx(views, inl.id, regions));
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandPropsSeen.set(islandEl, propsJson);
+          islandRegionsSeen.set(islandEl, [...regions].map(([slotId, host]) => ({ slotId, host })));
         }
         place(islandEl);
         inlines.push({ node: islandEl, len: 1 }); // ONE opaque inline position, same as a live island offset
@@ -534,7 +550,7 @@ export const renderChild = (c: ChildNode, map: OffsetMap, index: number, views?:
 
 // `views` is threaded through to renderBlock and on to captureInline. A block's own attributes
 // (an ordered list's start) come from its node, so `doc` is unread; the parameter is the public shape.
-export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews }): { root: HTMLElement; map: OffsetMap } => {
+export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }):{ root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
@@ -559,7 +575,7 @@ export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews }
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
-export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews }): HTMLElement => {
+export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }):HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, opts?.views)));

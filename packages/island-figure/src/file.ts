@@ -48,7 +48,6 @@ export const fileView: IslandViewFacet = {
     });
     return card;
   },
-  binding: { enumerateHosts: () => [] },
 };
 
 export const registerFileIsland = (): void => {

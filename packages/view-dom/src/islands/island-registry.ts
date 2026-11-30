@@ -2,11 +2,8 @@
 // Stable contract: island packages depend on this shape.
 //
 // The VIEW facet of an island type: how a projected IslandNode becomes its DOM shell
-// (a table's `<table>`), and — for an island with nested editing hosts (a table's cells)
-// — how to DISCOVER those hosts from the built element. Host discovery is a FACET, not a
-// core mount convention: the facet OWNS its host attribute (table: `data-z-slot`) and how
-// to turn a host into a slot `Path`. Core `mount` only ever asks the facet — it never
-// queries `data-z-slot` itself.
+// (a table's `<table>`). A view declares each editable region (a table's cells) with
+// `ctx.slot` while it draws; the mount binds what was declared.
 //
 // This is the CORE view seam — it stays in `@zettel/view-dom` and ships as the frozen
 // public `@zettel/view-dom/island-registry` subpath (see view-dom's package.json `exports`).
@@ -16,7 +13,7 @@
 // (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
 // in those DOM-less `tsc` programs.
-import type { PositionId, Path } from "@zettel/model";
+import type { PositionId } from "@zettel/model";
 import type { IslandNode, ChildNode } from "@zettel/projection";
 import type { OffsetMap } from "../render.js";
 
@@ -32,16 +29,12 @@ export interface IslandRenderCtx {
   // can, and must be repaired by the same reading.
   readonly renderBlock: (b: ChildNode, map: OffsetMap) => HTMLElement;
   readonly newOffsetMap: () => OffsetMap; // a fresh throwaway per-cell OffsetMap
+  /** Declares `el` the editable region of this island's slot `key`. */
+  readonly slot: (key: string, el: HTMLElement) => void;
 }
 
 export interface IslandViewFacet {
-  readonly render: (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell; emits its own host attrs
-  readonly binding?: {
-    // Host discovery is a FACET, not a core convention: the facet knows its own host
-    // attribute (table: data-z-slot) and how to turn a host into a slot Path. Core mount
-    // only ever asks the facet — it never queries data-z-slot.
-    readonly enumerateHosts: (islandEl: HTMLElement, islandId: PositionId) => { host: HTMLElement; slotPath: Path }[];
-  };
+  readonly render: (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell
 }
 
 // The views a caller hands to `mount`, `render`, `renderInert` or `reconcile`, keyed by island type.

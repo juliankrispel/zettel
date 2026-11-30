@@ -3,9 +3,8 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { tableIsland, cellKey, figureIsland, registerBuiltinIslandsForTest } from "@zettel/test-islands";
-import { render } from "./render.js";
+import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
-import { getIslandView } from "./islands/island-registry.js";
 
 // Task 4 (island-registry slice): the "registry is real" scenarios. Both `table` and
 // `figure` are registered island types (Tasks 2/3); THIS file proves they COEXIST in one
@@ -138,8 +137,8 @@ test("sibling table + figure through ONE mount: both interiors editable, correct
 
 // ============================================================================
 // TEST 2 -- NESTED CROSS-CAPTURE CHARACTERIZATION: a figure nested inside a
-// table cell's slot doc. Proves the table's enumerateHosts filter rejects the
-// nested figcaption (no cross-capture / no corruption), and documents that the
+// table cell's slot doc. Proves the table's element does not declare the nested
+// figcaption as one of its regions (no cross-capture), and documents that the
 // nested figure's caption is NOT bound as a mount-level editing host this
 // slice (ensureCells walks TOP-LEVEL island runs only -- island-registry Task
 // 3's deferred nested-binding limitation).
@@ -163,33 +162,29 @@ const nestedDoc = (): Doc => {
   return doc(marker(pid("np", 0), "paragraph"), t);
 };
 
-test("nested figure-in-a-cell: table's enumerateHosts filters out the nested figcaption (no cross-capture); raw DOM proves the filter had something real to reject", () => {
+test("nested figure-in-a-cell: the table's element declares only its own cell; the nested figcaption is the figure's region, not the table's", () => {
   const d = nestedDoc();
   const { root: out } = render(d, project(d));
 
   const tableEl = out.querySelector<HTMLElement>(`[data-z-island="${nTableZid}"]`)!;
   expect(tableEl).toBeTruthy();
 
-  // NON-VACUITY: the raw rendered DOM actually contains BOTH a data-z-slot host (the
-  // table's own <td>) AND a nested foreign one (the figure's <figcaption>) -- so the
-  // facet's filter has something real to reject, not an empty set it trivially passes.
+  // NON-VACUITY: the rendered table holds TWO editable regions -- its own <td> and the nested
+  // figure's <figcaption> -- so "only its own cell" is a real distinction.
   const rawHosts = tableEl.querySelectorAll<HTMLElement>("[data-z-slot]");
   expect(rawHosts.length).toBe(2);
   const rawFigcaption = [...rawHosts].find((el) => el.tagName === "FIGCAPTION")!;
   expect(rawFigcaption).toBeTruthy();
-  // its data-z-slot leads with the FIGURE's zid, not the table's -- the shape the filter
-  // must reject.
-  const figureZidPrefix = `${NFIGURE_ID.peer}:${NFIGURE_ID.counter}|`;
-  expect(rawFigcaption.getAttribute("data-z-slot")).toBe(`${figureZidPrefix}caption`);
+  expect(rawFigcaption.getAttribute("data-z-slot")).toBe(`${NFIGURE_ID.peer}:${NFIGURE_ID.counter}|caption`);
 
-  // The load-bearing assertion: the table facet's OWN enumerateHosts filters that raw set
-  // down to ONLY its own cell(s) -- no cross-capture, no corruption.
-  const hosts = getIslandView("table")!.binding!.enumerateHosts(tableEl, NTABLE_ID);
-  expect(hosts.length).toBe(1);
-  expect(hosts[0]!.host.tagName).toBe("TD");
-  expect(hosts[0]!.host.getAttribute("data-z-slot")).toBe(`${nTableZid}|${nCellSlotId}`);
-  expect(hosts[0]!.slotPath).toEqual([{ islandId: NTABLE_ID, slotId: nCellSlotId }]);
-  expect(hosts.some((h) => h.host.tagName === "FIGCAPTION")).toBe(false);
+  const regions = islandRegions(tableEl);
+  expect(regions.length).toBe(1);
+  expect(regions[0]!.slotId).toBe(nCellSlotId);
+  expect(regions[0]!.host.tagName).toBe("TD");
+  expect(regions[0]!.host.getAttribute("data-z-slot")).toBe(`${nTableZid}|${nCellSlotId}`);
+
+  const figureEl = tableEl.querySelector<HTMLElement>(`[data-z-island="${NFIGURE_ID.peer}:${NFIGURE_ID.counter}"]`)!;
+  expect(islandRegions(figureEl)).toEqual([{ slotId: "caption", host: rawFigcaption }]);
 });
 
 test("CHARACTERIZATION: mount binds the table's own cell but NOT the nested figure's caption this slice (ensureCells walks top-level island runs only -- deferred, not a bug)", () => {

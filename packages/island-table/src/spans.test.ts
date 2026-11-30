@@ -11,7 +11,6 @@ import { expect, test } from "vitest";
 import { pid, doc, marker, text } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "@zettel/view-dom";
-import { getIslandView } from "@zettel/view-dom/island-registry";
 import { tableIsland, applyTableChange, resolveMerges, cellKey, registerTableIsland, pidKey, type TableProps } from "./index.js";
 
 registerTableIsland(); // idempotent; render()-based tests below need the view facet registered
@@ -185,7 +184,7 @@ test("resolveMerges: deterministic — repeated calls on the same props are iden
   expect(a.notes).toEqual(b.notes);
 });
 
-// --- Task 3: span-aware renderTable + binding (jsdom render units). Builds a real doc via
+// --- Task 3: span-aware renderTable (jsdom render units). Builds a real doc via
 // project()+render() (the same pipeline mount.ts drives) and inspects the resulting DOM.
 
 const ISLAND = pid("t", 0);
@@ -256,27 +255,4 @@ test("renderTable: a plain table (no merges) renders identically to before — e
   }
   expect(tds[0]!.textContent).toBe("A");
   expect(tds[1]!.textContent).toBe("B");
-});
-
-test("enumerateHosts: a merged cell keeps every source document independently editable", () => {
-  const [r0, c0, c1, mId] = [pid("r", 0), pid("c", 0), pid("c", 1), pid("mg", 0)];
-  const t = tableIsland(ISLAND, [r0], [c0, c1], {
-    [cellKey(r0, c0)]: cellDoc("A", "a"),
-    [cellKey(r0, c1)]: cellDoc("B", "b"),
-  });
-  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] }, 0);
-  const d = wrap(merged);
-  const { root } = render(d, project(d));
-  const tableEl = root.querySelector("table")!;
-  expect(tableEl).toBeTruthy();
-
-  const hosts = getIslandView("table")!.binding!.enumerateHosts(tableEl, ISLAND);
-  expect(hosts).toHaveLength(2);
-  expect(hosts[0]!.slotPath).toEqual([{ islandId: ISLAND, slotId: cellKey(r0, c0) }]);
-  expect(hosts[0]!.host.textContent).toBe("A");
-  expect(hosts[1]!.slotPath).toEqual([{ islandId: ISLAND, slotId: cellKey(r0, c1) }]);
-  expect(hosts[1]!.host.textContent).toBe("B");
-
-  // The covered cell's content remains its own slot rather than being copied or flattened.
-  expect(merged.slots[cellKey(r0, c1)]).toBeDefined();
 });

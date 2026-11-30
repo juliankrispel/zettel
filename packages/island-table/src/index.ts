@@ -3,7 +3,7 @@
 // top-to-bottom it is the whole extension: props shape, structural ops (each commenting
 // the `props` field it touches, so a reader sees *why* concurrent edits converge), the
 // convergent apply reducer, the projection facet (the `grid`), and — since Task 3 — the
-// VIEW facet: the `<table>` DOM shell + facet-owned cell-host discovery. The registration
+// VIEW facet: the `<table>` DOM shell, each cell declared with `ctx.slot`. The registration
 // call at the bottom wires all three facets.
 //
 // Pin 1: imports ONLY the public `@zettel/model` / `@zettel/projection` package seams and
@@ -446,15 +446,12 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 
 // VIEW facet — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
 // per grid row and one visual `<td data-z-table-cell>` per visible cell. An ordinary cell is
-// itself the `ce=true data-z-slot` editing host; a merged cell contains one such host per source
+// itself the editing region (`ctx.slot`); a merged cell contains one region per source
 // document. Each slot interior is rendered via `ctx.renderBlock` like top-level content and gets
 // its OWN throwaway OffsetMap
 // (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
 // the whole table as ONE opaque inline position, so its caret/offset space never sees a
-// cell-interior node. This is where `data-z-slot` is EMITTED: the attribute name is the
-// GENERIC cross-island-type host marker (a nested foreign island's host — e.g. a figure's
-// `<figcaption>` — carries the same attribute name with a different value format), lives in
-// this facet, both written here and (below) read by `binding.enumerateHosts`.
+// cell-interior node.
 //
 // Span-aware: covered coordinates still omit their own `<td>`, but their slot documents are
 // rendered as independent editable hosts inside the merged anchor cell. This makes merging
@@ -502,16 +499,14 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
             const mergedSlotId = cellKey(mergedRow, mergedColumn);
             const slot = document.createElement("div");
             slot.className = "z-table-merged-slot";
-            slot.setAttribute("contenteditable", "true");
-            slot.setAttribute("data-z-slot", `${islandZid}|${mergedSlotId}`);
+            ctx.slot(mergedSlotId, slot);
             const slotMap = ctx.newOffsetMap();
             for (const child of grid[mr]?.[mc]?.children ?? []) slot.appendChild(ctx.renderBlock(child, slotMap));
             td.appendChild(slot);
           }
         }
       } else {
-        td.setAttribute("contenteditable", "true");
-        td.setAttribute("data-z-slot", `${islandZid}|${slotId}`);
+        ctx.slot(slotId, td);
         const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
         for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       }
@@ -522,41 +517,9 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   return table;
 };
 
-// VIEW facet — host discovery: the cells a table exposes as nested editing hosts. The
-// facet OWNS the `data-z-slot` selector + the `<islandZid>|<rowZid>|<colZid>` parse: it
-// reads each editing host's `data-z-slot`, strips the leading islandZid, and returns the slot
-// `Path` [{islandId, slotId}] (slotId = `<rowZid>|<colZid>`, cellKey's format). Core mount
-// consumes {host, slotPath} generically and never names `data-z-slot`.
-//
-// `data-z-slot` is GENERIC across island types (islands are recursive — a figure nested
-// inside a table cell puts a `<figcaption data-z-slot="figureZid|caption">` INSIDE the
-// table's element), so a plain `querySelectorAll("[data-z-slot]")` would cross-capture a
-// nested foreign island's host. The filter below rejects any host whose value doesn't
-// STRICT-PARSE to table's own 3-part `<islandZid>|<rowZid>|<colZid>` shape with a leading
-// zid equal to THIS island's — a figure's 2-part `<figureZid>|caption` value never matches.
-//
-// A merged visual `<td>` may expose several descendant slot hosts. The same strict key parser
-// binds each one to its original cell document; foreign nested-island hosts remain rejected.
-const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
-  const islandZid = `${islandId.peer}:${islandId.counter}`;
-  const out: { host: HTMLElement; slotPath: Path }[] = [];
-  for (const td of islandEl.querySelectorAll<HTMLElement>("[data-z-slot]")) {
-    const key = td.getAttribute("data-z-slot");
-    if (key === null) continue;
-    const parts = key.split("|");
-    // keep only hosts that strict-parse to table's own 3-part shape AND lead with THIS
-    // island's zid -- rejects both a foreign island type's shape and another table's cells.
-    if (parts.length !== 3 || parts[0] !== islandZid) continue;
-    const slotId = `${parts[1]}|${parts[2]}` as SlotId;
-    out.push({ host: td, slotPath: [{ islandId, slotId }] });
-  }
-  return out;
-};
-
 // The table's view, handed to `mount`/`render`/`createEditor` as `views.table`.
 export const tableView: IslandViewFacet = {
   render: (node, ctx) => renderTable(node, ctx),
-  binding: { enumerateHosts: (islandEl, islandId) => enumerateTableHosts(islandEl, islandId) },
 };
 
 // The single explicit call (Pin 2) that wires table's facets into the registries.
