@@ -469,6 +469,39 @@ disagrees with the sections above, this list wins. Items marked OPEN wait on Jul
   rule; (6) table as slots, with paste, insertion, fuzz and the benchmark; (7) removal of
   `op: "island"`, both registries, the barrier, the unread `doc` argument.
 
+Step 2a as built (2026-11-30, branch `islands-step-2`, slices 1 and 2). Source under
+`packages/` outside tests, demos and e2e, comments included: +87 / −541 lines in 23 files. The
+table package's `index.ts` went from 546 lines to 310 (`wc -l`).
+
+- A slot keyed `__proto__`, `constructor` or the like is an ordinary slot: in path lookups, in
+  the record a path splice writes back, in serialization both ways, and in both readers.
+- Undo of one transaction that inserts an island and marks inside it no longer throws: an
+  island absent before the transaction has no marks to restore.
+- Merged cells are gone from the table package, paste, tests, fuzz, the `spans` demo and its
+  e2e. The "91 lines" under "Merged cells" was low: about 175 lines of the table package went.
+  A pasted `rowspan` or `colspan` cell lands at its top-left position; the positions it covered
+  are left unwritten and draw as empty cells.
+- A `mergeCells` change from an older peer is applied as a no-op. Its inverse is "cannot
+  invert", so if one sat in LOCAL history undo would stop there. Nothing in the repo produces
+  one. `invertTableChange` therefore returns `TableChange | null`.
+- Removed from the public surface. `@zettel/model`: the facet members `fieldTouches`,
+  `idsInChange`, `mintedIdsInChange`, `idsInProps`; `scopedFoldCounts`; from `ReadingScope` the
+  members `record`, `islands`, `liveness`, `thread:*`, `liveness:*`, `marks:*` (nothing
+  subscribed to them). `observeIds` on the loop, the mount handle and the editor: the
+  `resolveAgainst` option. `@zettel/island-table`: `mergeCells`, `unmergeCells`, `reviveMerge`,
+  `Merge`, `EffectiveMerge`, `ResolveNote`, `resolveMerges`, `isMergeDead`,
+  `idsInTableChange`, `mintedIdsInTableChange`, `idsInTableProps`, and the three merge fields
+  of `TableProps`.
+- Not established. The paste code bounds a `rowspan` by the table's row count; the cost of an
+  enormous `rowspan` × `colspan` was reasoned from the code, never observed, and the test for
+  it passes without the bound. A `colspan` is not bounded and makes that many columns. That the
+  mount rebinds cells after a structural change was shown to fail when the rebind code is
+  removed, by the implementer only. `playwright.config.ts`, the root `package.json` and the
+  demos were edited by reading; Playwright is never run.
+- Parked, unverified: the figure's read-only `media` slot is painted once and is neither bound
+  nor part of the rebuild rule, so a change to it would not repaint a reused figure. Inferred
+  from reading; no test, and nothing in the repo edits a media slot after birth.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
