@@ -8,8 +8,6 @@ import {
   tx,
   spliceAt,
   positionCount,
-  defineIslandModel,
-  type PositionId,
 } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
@@ -18,16 +16,7 @@ import { createTxnLoop } from "./txn-loop.js";
 // allocator past every id inside them. Without it, the ids inside a slot are never observed and
 // this editor's OWN next same-peer mint can land at or under a counter the peer already used, a
 // silent duplicate PositionId in an append-only record.
-//
-// A distinct island type registered nowhere else in the repo: the island registry is
-// module-global (same discipline as txn-loop.observeids.test.ts and txn-loop.skips.test.ts).
 const TYPE = "observe-slot-ids-test-island/v1";
-
-defineIslandModel(TYPE, {
-  applyChange: (i) => i,
-  fieldTouches: {},
-  idsInChange: (c) => [(c as { id: PositionId }).id],
-});
 
 test("applyExternal observes ids inside an arriving island's slots (no double-allocation)", () => {
   // The island's own id is deliberately LOWER than the slot's text-run id, so this test can't

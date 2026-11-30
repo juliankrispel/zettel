@@ -109,11 +109,11 @@ test("a path-scoped island op (nested island inside a cell slot) inverts and rou
 
 // Grep-gate (pin 7): transaction.ts's island-op dispatch is purely
 // `getIslandModel(type).invertChange` — no per-island-type branch, so its source must
-// name NO island TYPE string literal (table/comment-thread/figure are the three built-in
-// types in this tree; any future type must not appear here either).
+// name NO island TYPE string literal (table/figure/file and the test probe are the
+// island types in this tree; any future type must not appear here either).
 test("grep-gate: transaction.ts contains no island TYPE literal — dispatch stays type-agnostic", () => {
   const src = readFileSync(new URL("./transaction.ts", import.meta.url), "utf8");
-  for (const islandType of ["table", "comment-thread", "figure"]) {
+  for (const islandType of ["table", "figure", "file", "test-probe"]) {
     expect(src.includes(`"${islandType}"`), `transaction.ts must not name island type "${islandType}"`).toBe(false);
   }
 });

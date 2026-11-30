@@ -190,9 +190,8 @@ export interface TxnLoop {
 //     top-level `r.id`.
 //   - `idsInOp`, for an `op:"island"` change, scans the change PAYLOAD with the same
 //     structural `propsIds` (e.g. table's `addRow.id`, `mergeCells.id`/anchors/rows/cols,
-//     every `setRowLiveness.livenessId`) --
-//     never through the target type's `idsInChange`: a malformed payload the facet's
-//     `applyChange` tolerates (`mergeCells` with `rows: 5`) made `idsInChange` throw AFTER
+//     every `setRowLiveness.livenessId`), never through the target type's `idsInChange`: a
+//     malformed payload the facet's `applyChange` tolerates (`mergeCells` with `rows: 5`) made `idsInChange` throw AFTER
 //     `doc` had advanced, so the rest of the batch never applied. Needing no facet, it also
 //     needs no doc to resolve the target island's type in, so a change whose island this
 //     loop's doc does not hold yet is covered too.

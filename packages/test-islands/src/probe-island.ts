@@ -2,7 +2,7 @@
 // Core tests use it as "a second registered island type that is not the table", and its
 // `idsInProps` throws on malformed props so tests can prove the clock walk never calls a facet.
 import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, Stamp } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, IslandChange, Allocator, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 
@@ -58,9 +58,9 @@ const idsInProbeProps = (props: ProbeProps): PositionId[] => {
   return ids;
 };
 
-export const setFlag = (islandId: PositionId, id: PositionId, value: boolean, path?: Path): IslandChange => {
+export const setFlag = (islandId: PositionId, id: PositionId, value: boolean): IslandChange => {
   const change: ProbeChange = { kind: "setFlag", id, value };
-  return path && path.length ? { op: "island", islandId, change, path } : { op: "island", islandId, change };
+  return { op: "island", islandId, change };
 };
 
 const projectProbe = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => ({

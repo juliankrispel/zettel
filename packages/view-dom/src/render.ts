@@ -222,7 +222,7 @@ const islandRenderCtx: IslandRenderCtx = {
 // reference) untouched -- reuse; a structural op (mergeCells, addRow, ...) rewrites
 // `.props` itself with genuinely different content -- rebuild. Every registered island
 // VIEW facet's `project` passes `props` through from the underlying IslandRun verbatim
-// (table/figure/comment's index.ts all do `props: island.props`), and island props are
+// (table/figure's index.ts all do `props: island.props`), and island props are
 // already required to be canonicalJson-safe (the same contract serialize.ts leans on), so
 // this is always a valid comparison. A WeakMap (not a DOM attribute) so a shell element
 // with no observed change costs one canonicalJson call, and entries are automatically

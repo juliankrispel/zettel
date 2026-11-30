@@ -291,9 +291,9 @@ test("selection restore: after undoing a collapsed insert, the caret returns to 
 // ---------------------------------------------------------------------------
 // Doc-purity (the hard constraint): no caret/selection field may ever enter
 // the model Doc/Transaction/History. Structural checks, matching the brief:
-// getDoc() carries only {store, markOps}; a HistoryEntry produced by the SAME commit() mount.ts calls
-// carries only {tx, base, undoGroup, kind, invertible, unitId} -- no
-// lo/hi/caret/selection field anywhere.
+// getDoc() carries only {store, markOps}; a HistoryEntry produced by the SAME commit() mount.ts
+// calls carries only {tx, base, undoGroup, kind, invertible, unitId} -- no lo/hi/caret/selection
+// field anywhere.
 // ---------------------------------------------------------------------------
 
 test("doc-purity: getDoc() is structurally just {store, markOps} -- no selection field", () => {

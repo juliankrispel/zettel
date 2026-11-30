@@ -40,8 +40,8 @@ export const retiredSet = (ops: readonly MarkOp[]): ReadonlySet<string> => {
   return out;
 };
 
-// The single rule every reader in the repo folds through — model, projection, record.ts and
-// comment layout alike. An op is a live claim iff it is not itself an id-form remove (those are
+// The single rule every reader in the repo folds through — model, projection and
+// layout alike. An op is a live claim iff it is not itself an id-form remove (those are
 // retirements, never claims) and no remove has named it. Keeping this in ONE place is what
 // makes the "every reader updates together" requirement reviewable.
 export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean => {
@@ -132,8 +132,8 @@ export const removeMark = (
 
 // Retire a specific prior op BY NAME. Reuses the target's exact anchors and type — a
 // retirement that re-derived its own anchors from offsets could drift off the very op it means
-// to retire, which is the hazard removeMark's schema-derived biases already invite (see
-// buildRetractThread, which hand-copied the add's anchors for exactly this reason). Takes no
+// to retire, which is the hazard removeMark's schema-derived biases already invite (a
+// retirement must hand-copy the add's anchors for exactly this reason). Takes no
 // Doc on purpose: there is nothing to resolve, and nothing that can go stale.
 export const retireMark = (target: MarkOp, id: MarkOpId, path?: Path): MarkChange => {
   const markOp: MarkOp = {

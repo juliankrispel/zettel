@@ -296,7 +296,7 @@ export const reviveRegisterConvergence = (
 // The plan's goal as a property: any peer that has seen a value can overwrite it, whatever the
 // peers are called and in whatever order transactions arrive. The registers covered are text
 // liveness (delete / revive), the link and bold marks (add / remove), table row and column
-// liveness, and a comment thread's resolved flag. `causal` is a set of register writes
+// liveness, and the test probe island's `flag`. `causal` is a set of register writes
 // over targets that already exist in `base` (so every delivery order is causally valid), carrying
 // strictly increasing clocks in causal order, and ending with the lowest-named peer's write to
 // every target at `max clock + 1`. `delivery` is the same transactions in an arbitrary order.

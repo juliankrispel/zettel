@@ -101,7 +101,7 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
 // A second composite scenario: the pre-op values are non-default (the row already dead from a
 // PRIOR transaction; the flag already set from a PRIOR transaction), so the composite
 // undo must restore each half to its OWN true prior value, not a naive "flip"/default — the
-// same base-diff discipline island-invert.test.ts and invert.test.ts each pin individually,
+// same base-diff discipline island-invert.test.ts pins for a single island op,
 // now exercised TOGETHER in one batch.
 test("composite group-undo (pin 8): each half restores to its OWN prior (non-default) value, not a naive flip", () => {
   const seedBase: Doc = doc(tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));

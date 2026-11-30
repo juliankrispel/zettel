@@ -62,8 +62,8 @@ const idOf = (v: unknown): PositionId | undefined => {
 
 // Every position id found in island props, by the same structural walk: any plain object with a
 // string `peer` and a non-negative integer `counter` is read as an id, and any plain object with
-// an id-shaped `id` and an integer `length > 1` (a run-shaped id range, as a comment proposal's
-// `removes`/`inserts` hold) also claims its last counter, `id.counter + (length - 1)`. A counter
+// an id-shaped `id` and an integer `length > 1` (a run-shaped id range, as an island's props
+// may hold) also claims its last counter, `id.counter + (length - 1)`. A counter
 // or a range tail at or past `MAX_COUNTER` (an overflowing tail included) is REPORTED as
 // `MAX_COUNTER`, never dropped, so an allocator observing it exhausts rather than re-minting a
 // neighbour (ids.ts).

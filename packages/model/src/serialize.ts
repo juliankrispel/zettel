@@ -99,8 +99,6 @@ const bodyToDoc = (b: Partial<DocBody>): Doc => {
     throw new Error(`@zettel/model: malformed doc body — "runs" must be an array`);
   if (b.markOps !== undefined && !Array.isArray(b.markOps))
     throw new Error(`@zettel/model: malformed doc body — "markOps" must be an array`);
-  if ("unplaced" in b)
-    throw new Error(`@zettel/model: malformed doc body — "unplaced" is not a field of a doc`);
   return {
     store: sumTree((b.runs ?? []).map(serToRun)),
     markOps: (b.markOps ?? []) as Doc["markOps"],

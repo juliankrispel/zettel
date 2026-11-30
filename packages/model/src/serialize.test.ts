@@ -94,10 +94,6 @@ test("version 2 is rejected with a clear error (strict envelope)", () => {
   expect(() => deserialize(s)).toThrow(/unsupported doc format version 2 \(expected 1\)/);
 });
 
-test("a v1 body carrying an unplaced key is rejected", () => {
-  expect(() => deserialize('{"v":1,"runs":[],"markOps":[],"unplaced":{}}')).toThrow(/unplaced/);
-});
-
 // Pins v1 emission against a frozen record, at the layer where the emission rule lives.
 test("v1 emission is byte-identical to the frozen fixture", () => {
   const frozen = readFileSync(
