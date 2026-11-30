@@ -651,6 +651,13 @@ mount, so a figure's never-written caption is probably reached the same way):
   typing into that cell is dropped until it is focused again. Reached by: insert a table,
   click any cell but the first, undo; add a row or column, click a new cell, undo; paste a
   table with spans. Observed by the reviewer with a temporary test.
+  FIXED on branch `seed-is-not-an-undo-unit`: the seed is committed with origin `"seed"`,
+  which the transaction loop applies and hands to `onCommit` but keeps out of History, and the
+  mount pushes no undo entry for it. Left open: the loop's empty-document repair
+  (`"repair-empty-doc"`) does enter History with no entry on the mount's stack, so an undo
+  right after a repair leaves the two one step apart (read, not reproduced); and a
+  `handle.dispatch` made while a code-placed selection sits in a never-focused empty slot is
+  still an undo step with a `{0,0}` selection.
 - `handle.dispatch` sends an op to the region holding the caret, so a table change dispatched
   with the caret in a cell is addressed inside the cell and skipped, silently. Table changes
   go through `dispatchRoot`; the doc comment now says so. Whether a skipped local op should
