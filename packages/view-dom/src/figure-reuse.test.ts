@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, island, marker, pid, text } from "@zettel/model";
+import { apply, doc, island, marker, pid, setIslandAttr, spliceAt, text, tx } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { figureView, registerFigureIsland } from "@zettel/island-figure";
+import { testSchema } from "@zettel/test-islands";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 
@@ -54,4 +55,21 @@ test("reconciling a block around an unchanged figure never detaches the image", 
   expect(root.querySelector("img") === img, "the same <img> instance survives").toBe(true);
   expect(detached.includes(shell), "the island shell was detached and re-attached").toBe(false);
   expect(detached.includes(img!), "the image was detached and re-attached").toBe(false);
+});
+
+test("a width mark alone rebuilds the figure's element; an unrelated edit in the same block keeps it", () => {
+  const para = pid("a", 0), body = pid("b", 0), fig = pid("f", 0);
+  const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
+  const { root } = render(before, project(before, undefined, { schema: testSchema }), { views });
+  const shell = root.querySelector("[data-z-island]");
+  expect(root.querySelector("img")!.style.width).toBe("");
+
+  const typed = apply(before, tx({ peer: "a", origin: "test" }, spliceAt(before, 2, 0, [text(pid("a", 9), "!")])));
+  reconcile(root, project(typed, undefined, { schema: testSchema }), undefined, undefined, { views });
+  expect(root.querySelector("[data-z-island]") === shell, "unrelated edit keeps the shell").toBe(true);
+
+  const wide = apply(typed, tx({ peer: "a", origin: "test" }, setIslandAttr(fig, "width", 240, pid("a", 10))));
+  reconcile(root, project(wide, undefined, { schema: testSchema }), undefined, undefined, { views });
+  expect(root.querySelector("[data-z-island]") === shell, "the width mark rebuilds the shell").toBe(false);
+  expect(root.querySelector("img")!.style.width).toBe("240px");
 });

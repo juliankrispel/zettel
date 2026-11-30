@@ -236,7 +236,7 @@ export const islandRegions = (el: HTMLElement): readonly { slotId: string; host:
 const viewFor = (views: IslandViews | undefined, type: string): IslandView | undefined =>
   views !== undefined && Object.hasOwn(views, type) ? views[type] : undefined;
 
-// The CANONICAL JSON of the `.props` an island shell element was last built/verified
+// The CANONICAL JSON of the `.props` and `.attrs` an island shell element was last built/verified
 // against (mount transaction seam, Task 1 -- see captureInline's island branch below).
 // VALUE equality, not reference equality: two independently-constructed docs (e.g. two
 // separate `doc(...)` calls building "the same" table from scratch, as
@@ -361,7 +361,7 @@ export const captureInline = (
         const key = zid(inl.id);
         usedIslandKeys.add(key);
         const cached = existingIslands?.get(key);
-        const propsJson = canonicalJson(inl.props);
+        const propsJson = `${canonicalJson(inl.props)}|${canonicalJson(inl.attrs)}`;
         const reusable = cached !== undefined && islandPropsSeen.get(cached) === propsJson;
         let islandEl: HTMLElement;
         if (reusable) {

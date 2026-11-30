@@ -12,9 +12,13 @@
 // and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
 // across the DOM-less upstream programs.
 import { registerTableIsland, tableView } from "@zettel/island-table";
-import { registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
+import { registerFigureIsland, registerFileIsland, figureView, fileView, figureDefinition } from "@zettel/island-figure";
+import { createSchema, defaultDefinitions } from "@zettel/model";
 import type { IslandViews } from "@zettel/view-dom/island-view";
 import { registerProbeIsland } from "./probe-island.js";
+
+// The default vocabulary plus the figure's definition, for tests that read an island's attributes.
+export const testSchema = createSchema({ name: "test", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figureDefinition] });
 
 // The three built-in views, keyed by island type, for a test to pass as `views`.
 export const builtinViewsForTest: IslandViews = { table: tableView, figure: figureView, file: fileView };

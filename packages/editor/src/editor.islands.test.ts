@@ -8,9 +8,14 @@
 //   2. PIN A -- the humane ￼ fallback: an UNKNOWN island type never crashes mount/render.
 //   3. PIN B -- idempotent registration: calling registerTableIsland() twice is a safe no-op.
 import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, requireIsland, type Doc } from "@zettel/model";
+import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, defaultSchema, type Doc } from "@zettel/model";
+import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, registerTableIsland } from "@zettel/island-table";
-import { createEditor, type IslandView } from "./index.js";
+import { createEditor, editorSchema, type IslandView } from "./index.js";
+import { serialize, deserialize } from "./serialize.js";
+
+const widthAttr = (d: Doc): unknown =>
+  (project(d, undefined, { schema: editorSchema }).children[0] as BlockNode).inline.find((i): i is IslandNode => i.kind === "island")!.attrs["width"];
 
 const ISLAND = pid("t", 0);
 const ROW0 = pid("r", 0);
@@ -131,9 +136,41 @@ test("resizing a nested image dispatches into its caption and undo restores it",
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
     figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     const caption = () => requireIsland(editor.doc, outer).island.slots["caption"]!;
-    expect(requireIsland(caption(), inner).island.props["width"]).toBe(190);
-    expect(requireIsland(editor.doc, outer).island.props["width"]).toBeUndefined();
+    expect(widthAttr(caption())).toBe(190);
+    expect(widthAttr(editor.doc)).toBeUndefined();
     editor.undo();
-    expect(requireIsland(caption(), inner).island.props["width"]).toBeNull();
+    expect(widthAttr(caption())).toBeUndefined();
+  } finally { editor.destroy(); el.remove(); }
+});
+
+const assetFigureDoc = (): Doc =>
+  doc(marker(pid("image", 0), "paragraph"), island(pid("image", 1), "figure", { asset: `assets/${"a".repeat(64)}.png` }, {}));
+
+test("the resize handle of a top-level figure changes the drawn width, keeps focus on the new handle, and undo restores automatic width", () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const editor = createEditor({ doc: assetFigureDoc() }).mount(el);
+  try {
+    const figure = el.querySelector<HTMLElement>("figure")!;
+    Object.defineProperty(figure, "clientWidth", { value: 600 });
+    figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
+    figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    expect(el.querySelector("img")!.style.width).toBe("190px");
+    expect(document.activeElement).toBe(el.querySelector(".figure-resize"));
+    editor.undo();
+    expect(el.querySelector("img")!.style.width).toBe("");
+  } finally { editor.destroy(); el.remove(); }
+});
+
+test("a host schema without the figure definition stores a peer's width mark and draws the figure at automatic width", () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const editor = createEditor({ doc: assetFigureDoc(), schema: defaultSchema }).mount(el);
+  try {
+    const peerWidth = tx({ peer: "peer", origin: "remote" }, setIslandAttr(pid("image", 1), "width", 240, pid("peer", 1)));
+    expect(() => editor.applyExternal(peerWidth)).not.toThrow();
+    expect(editor.doc.markOps.map((m) => [m.type, m.value])).toEqual([["width", 240]]);
+    expect(deserialize(serialize(editor.doc)).markOps).toEqual(editor.doc.markOps);
+    expect(el.querySelector("img")!.style.width).toBe("");
   } finally { editor.destroy(); el.remove(); }
 });

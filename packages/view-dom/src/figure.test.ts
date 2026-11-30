@@ -2,8 +2,9 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import {
   doc, marker, text, island, pid, materialize, positionCount, docAtPath, applyOp, spliceAt,
-  type IslandRun,
+  apply, tx, setIslandAttr, type Doc, type Skip,
 } from "@zettel/model";
+import { testSchema } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
@@ -210,25 +211,30 @@ test("a beforeinput insertText in the <figcaption> lifts a path-scoped splice on
   expect(handle.escapes()).toBe(0);
 });
 
-// GATE 3 — MODEL-FACET NO-OP (review #2): the MODEL facet is reached and is identity.
-test("an op:island addressed to the figure is a deterministic no-op (identity applyChange)", () => {
+// GATE 3 — the figure has no model facet: an op:island addressed to it skips, and nothing throws.
+test("an op:island addressed to the figure skips as unregistered-island-type and changes nothing", () => {
   const d = figureDoc();
-  const origIsland = [...d.store.runs()].find((r) => r.kind === "island") as IslandRun;
+  const skips: Skip[] = [];
+  let d2: Doc | undefined;
+  expect(() => { d2 = applyOp(d, { op: "island", islandId: FIG, change: { kind: "anything" } }, (s) => skips.push(s)); }).not.toThrow();
+  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type"]);
+  expect(d2).toBe(d);
+});
 
-  const d2 = applyOp(d, { op: "island", islandId: FIG, change: { kind: "anything" } });
-  const newIsland = [...d2.store.runs()].find((r) => r.kind === "island") as IslandRun;
+const widthOf = (d: Doc): string => {
+  const { root: out } = render(d, project(d, undefined, { schema: testSchema }), { views });
+  return out.querySelector("img")!.style.width;
+};
 
-  // identity applyChange handed back the SAME island object (reached getIslandModel("figure"))
-  expect(newIsland).toBe(origIsland);
-  // and the whole doc materializes identically -- a deterministic no-op
-  expect(materialize(d2)).toBe(materialize(d));
-  // NON-VACUITY (final review): distinguish "model facet REACHED" from "unregistered
-  // fallback". The registered path (ops.ts) runs replaceRun and returns a FRESH doc even
-  // for an identity change; the unregistered fallback returns the SAME doc ref. So a fresh
-  // ref proves getIslandModel("figure").applyChange genuinely ran -- if figure's model
-  // registration were ever dropped, this alone would fail (the other gates need only
-  // view+projection, so THIS is the sole gate for the third facet).
-  expect(d2).not.toBe(d);
+test("a width mark of 240 draws the image 240px wide; with no mark it has no inline width", () => {
+  const d = uploadedFigureDoc();
+  expect(widthOf(d)).toBe("");
+  expect(widthOf(apply(d, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", 240, pid("a", 1)))))).toBe("240px");
+});
+
+test("a width mark outside the sane range is not drawn", () => {
+  const d = uploadedFigureDoc();
+  expect(widthOf(apply(d, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", -5, pid("a", 1)))))).toBe("");
 });
 
 // GATE 4 — MEDIA IS VIEW POLICY (review #3): the model ACCEPTS a media edit; only the

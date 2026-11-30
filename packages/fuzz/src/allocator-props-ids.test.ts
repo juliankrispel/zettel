@@ -102,7 +102,6 @@ describe("propsIds finds the id of every built-in island change", () => {
     ["table", { kind: "setRowLiveness", id: pid("r", 2), deleted: true, livenessId: pid("l", 5) }],
     ["table", { kind: "setColLiveness", id: pid("k", 2), deleted: false, livenessId: pid("l", 6) }],
     [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
-    ["figure", { kind: "setWidth", id: pid("w", 7), width: 300 }],
   ];
   for (const [type, change] of changes) {
     test(`${type} ${String(change["kind"])}`, () => {

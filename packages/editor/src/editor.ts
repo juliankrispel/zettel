@@ -1,8 +1,8 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, defaultSchema, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, defaultSchema, setIslandAttr, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland, tableView } from "@zettel/island-table";
-import { isImageWidth, registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
+import { figureDefinition, isImageWidth, registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -140,6 +140,16 @@ export interface Editor {
 
 const genPeer = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
+
+export const editorDefinitions: Definitions = [defaultDefinitions, figureDefinition];
+
+const withEditorDefinitions = (base: Schema = defaultSchema): Schema => createSchema({
+  name: base.name, version: base.version, textBlock: base.textBlock, root: base.data.root, use: editorDefinitions,
+});
+
+// What `createEditor` reads and edits against when no schema is passed: the default schema's
+// name, version, text block and root, over the editor's definitions.
+export const editorSchema: Schema = withEditorDefinitions();
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
@@ -330,7 +340,7 @@ export const createEditor = (opts?: {
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
   // edge rules follow it; some key gestures (the Enter and Backspace rules, rich paste, block
   // insertion) still write the default vocabulary's type names until those commands move to
-  // the schema. Omitted -> `defaultSchema`, unchanged.
+  // the schema. Omitted -> `editorSchema`: the default vocabulary plus the figure's definition.
   schema?: Schema;
   // Island views, keyed by island type, passed to `mount`. They sit on top of the built-in
   // table, figure and file views (absent when `registerBuiltinIslands` is false), so an entry
@@ -355,7 +365,7 @@ export const createEditor = (opts?: {
   };
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
-  const { schema = defaultSchema } = opts ?? {};
+  const { schema = editorSchema } = opts ?? {};
   const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
@@ -413,8 +423,7 @@ export const createEditor = (opts?: {
     const path = need().activeSelection()?.path;
     const hit = findIslandAt(need().getDoc(), path, islandId);
     if (hit?.island.islandType !== "figure") return;
-    need().dispatchRoot({ op: "island", islandId, ...(path === undefined ? {} : { path }),
-      change: { kind: "setWidth", width, id: alloc.alloc(1)[0]! } });
+    need().dispatchRoot(setIslandAttr(islandId, "width", width, alloc.alloc(1)[0]!, path));
     rootEl?.dispatchEvent(new Event("input", { bubbles: true }));
   };
 
@@ -437,15 +446,14 @@ export const createEditor = (opts?: {
         onSkip?: SkipSink;
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
-        schema?: Schema;
+        schema: Schema;
         views: IslandViews;
-      } = { peer, decorations, views };
+      } = { peer, decorations, schema, views };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
-      if (opts?.schema !== undefined) mountOpts.schema = opts.schema;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       el.addEventListener("zettel-image-resize", resizeImage);

@@ -2,9 +2,9 @@
 // The figure island — the SECOND reference module for the defineIsland* seam, and the
 // proof it is not table-shaped. Read top-to-bottom it is the whole extension: a fixed
 // TWO-slot shape (a read-only `media` slot + an editable `caption` slot), NO grid, and
-// one width operation. The registration
-// call at the bottom wires the model and projection facets into the SAME
-// registries table uses; the VIEW is a value (`figureView`) the caller passes in `views`, and
+// one declared attribute (`width`, a mark). The registration
+// call at the bottom wires the projection facet into the SAME
+// registry table uses; the VIEW is a value (`figureView`) the caller passes in `views`, and
 // caption editing "just works": the view declares the caption with `ctx.slot` and the mount
 // binds it — the mount never names `figure` or `caption`.
 //
@@ -14,30 +14,24 @@
 // DOM-typed view still type-checks when this module is pulled into a DOM-less
 // upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { bindImageStatus } from "./asset-status.js";
-import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Stamp } from "@zettel/model";
+import { arrayStore, defineIsland } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import type { IslandRenderCtx, IslandView } from "@zettel/view-dom/island-view";
 
+// The figure's one attribute: a width is a mark on its position, written with `setIslandAttr`.
+export const figureDefinition = defineIsland("figure", { attrs: { width: "number" } });
+
 export const isImageWidth = (width: unknown): width is number =>
   typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
-
-interface WidthChange { readonly kind: "setWidth"; readonly width: number | null; readonly id: PositionId }
-const widthChange = (change: unknown): WidthChange | null => {
-  const c = change as Partial<WidthChange> | null;
-  return c?.kind === "setWidth" && (c.width === null || isImageWidth(c.width))
-    && typeof c.id?.peer === "string" && Number.isSafeInteger(c.id.counter) && c.id.counter >= 0
-    ? c as WidthChange : null;
-};
 
 // A figure has exactly two named slots — neither is a grid cell. `media` is read-only
 // (rendered but never bound as an editing host); `caption` is the single editable host.
 const MEDIA: SlotId = "media";
 const CAPTION: SlotId = "caption";
 
-// A figure has a read-only media doc and an editable caption. Asset figures may
-// also carry a saved width.
+// A figure has a read-only media doc and an editable caption.
 export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRun => ({
   kind: "island",
   id,
@@ -105,7 +99,8 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     // Containment belongs to the shared renderer, including reply and nested editors.
     image.style.cssText = "display:block;max-width:100%;height:auto";
     media.style.cssText = "position:relative;width:fit-content;max-width:100%";
-    if (isImageWidth(node.props["width"])) image.style.width = `${node.props["width"]}px`;
+    const width = node.attrs["width"];
+    if (isImageWidth(width)) image.style.width = `${width}px`;
 
     const failure = document.createElement("span");
     failure.hidden = true;
@@ -155,7 +150,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
       figure.dispatchEvent(new CustomEvent("zettel-image-resize", {
         bubbles: true, detail: { islandId: node.id, width },
       }));
-      // A props change rebuilds the shell; keyboard resizing keeps its focus.
+      // A width change rebuilds the shell; keyboard resizing keeps its focus.
       for (const next of root?.querySelectorAll<HTMLElement>("figure[data-z-island]") ?? []) {
         if (next.dataset["zIsland"] === islandZid) next.querySelector<HTMLElement>(".figure-resize")?.focus();
       }
@@ -215,26 +210,13 @@ export const figureView: IslandView = {
   render: (node, ctx) => renderFigure(node, ctx),
 };
 
-// The single explicit call (Pin 2) that wires figure's model and projection code into the
-// registries -- and nothing else. Idempotent — `defineIsland*` is a map set. Drawing a figure also
+// The single explicit call (Pin 2) that wires figure's projection code into the
+// registry -- and nothing else. Idempotent — `defineIsland*` is a map set. Drawing a figure also
 // needs `figureView` passed in `views` to `mount`/`render` (or `createEditor`, which passes the
 // built-in views itself); without it the figure is drawn as the `￼` placeholder, with no error.
 // `createEditor` calls it alongside registerTableIsland; test setup calls it via
 // `@zettel/test-islands`'s registerBuiltinIslandsForTest.
 export const registerFigureIsland = (): void => {
-  defineIslandModel("figure", {
-    applyChange: (island, change, clock) => {
-      const c = widthChange(change);
-      const previous = island.props["widthId"] as Stamp | undefined;
-      const stamp = c === null ? null : withClock(c.id, clock);
-      if (c === null || stamp === null || (previous && stampCompare(stamp, previous) <= 0)) return island;
-      return { ...island, props: { ...island.props, width: c.width, widthId: stamp } };
-    },
-    invertChange: (island, change, alloc) => widthChange(change) === null ? null : ({
-      kind: "setWidth", width: isImageWidth(island.props["width"]) ? island.props["width"] : null,
-      id: alloc.alloc(1)[0]!,
-    }),
-  });
   defineIslandProjection("figure", {
     project: (island, projectSlot) => projectFigure(island, projectSlot),
     liveSlots: (island) => liveFigureSlots(island),

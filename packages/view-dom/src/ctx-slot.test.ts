@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeAll, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, island, pid, tx, type Doc, type Transaction } from "@zettel/model";
+import { doc, marker, text, island, pid, tx, setIslandAttr, type Doc, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { PROBE_TYPE, probeIsland, tableIsland, cellKey, builtinViewsForTest, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { PROBE_TYPE, probeIsland, tableIsland, cellKey, builtinViewsForTest, registerBuiltinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 import type { IslandView, IslandViews, IslandRenderCtx } from "./islands/island-view.js";
@@ -95,13 +95,11 @@ test("nested: a figure in a table cell, resized by a path-addressed change, is r
   const caption = doc(marker(pid("ncapm", 0), "paragraph"), text(pid("ncapx", 0), "CAP"));
   const cell = doc(marker(pid("ncm", 0), "paragraph"), island(F, "figure", { asset }, { caption }));
   const d = doc(marker(pid("np", 0), "paragraph"), tableIsland(T, [R], [C], { [slotId]: cell }));
-  handle = mount(root, d, { views: builtinViewsForTest });
+  handle = mount(root, d, { views: builtinViewsForTest, schema: testSchema });
   const before = root.querySelector<HTMLElement>(`figure[data-z-island="${fZid}"]`)!;
   expect(before).toBeTruthy();
 
-  const resize: Transaction = tx({ origin: "remote", peer: "peer" }, {
-    op: "island", islandId: F, path: [{ islandId: T, slotId }], change: { kind: "setWidth", width: 300, id: pid("peer", 7) },
-  });
+  const resize: Transaction = tx({ origin: "remote", peer: "peer" }, setIslandAttr(F, "width", 300, pid("peer", 7), [{ islandId: T, slotId }]));
   expect(() => handle!.applyExternal(resize)).not.toThrow();
 
   const after = root.querySelector<HTMLElement>(`figure[data-z-island="${fZid}"]`)!;
