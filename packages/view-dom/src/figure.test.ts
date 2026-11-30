@@ -151,6 +151,18 @@ test("the first pointerdown on an unpersisted caption keeps focus in the materia
   previous.remove();
 });
 
+test("focusing a never-written caption is not an undo step", () => {
+  handle = mount(root, uploadedFigureDoc(), { views });
+  root.querySelector<HTMLElement>("figcaption")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  const seeded = handle.getDoc();
+  expect(() => handle!.undo()).not.toThrow();
+  expect(handle.getDoc()).toBe(seeded);
+  const cap = root.querySelector<HTMLElement>("figcaption")!;
+  cap.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "hello", cancelable: true, bubbles: true }));
+  expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toBe(" hello");
+  expect(cap.textContent).toBe("hello");
+});
+
 test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it visibly and %s removes it", (key) => {
   handle = mount(root, uploadedFigureDoc(), { views });
   const figure = root.querySelector<HTMLElement>("figure")!;

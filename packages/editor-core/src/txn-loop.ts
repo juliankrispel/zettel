@@ -370,7 +370,10 @@ export const createTxnLoop = (
     // `dispatch` commits caller-built ops whose ids did not come from this allocator; observe
     // them, as `applyExternal` does, so a later local id outranks them. Harmless for the rest.
     observeOpIds(alloc, txn);
-    history = historyCommit(history, txn, before);
+    // A seed materialises an empty slot so it can be typed into; nobody did it, so it is not an
+    // undo step. Undo rebuilds from each entry's own base, so a doc History never saw changing
+    // under it is the same case as a peer's transaction through `applyExternal`.
+    if (txn.meta.origin !== "seed") history = historyCommit(history, txn, before);
     // Transactions OUT: queue for onCommit, drained by the caller at its own render choke
     // point (never fired here -- this runs mid-commit, before the render this same
     // gesture still owes).

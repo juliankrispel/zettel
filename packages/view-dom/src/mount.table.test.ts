@@ -445,6 +445,70 @@ test("remove row through the mounted editor: a neighbouring row takes keystrokes
   typeAtEnd(ROW0, COL0, "v");
 });
 
+// A cell that was never written paints one implicit block; focusing it writes the block. That
+// write is not the person's act, so it is not an undo step.
+const halfWrittenDoc = (): Doc => {
+  const cellA = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AA"));
+  return doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW0], [COL0, COL1], { [cellKey(ROW0, COL0)]: cellA }));
+};
+const focusCell = (row: PositionId, col: PositionId): void => {
+  tdAt(row, col).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+};
+const caretAtStartOf = (td: HTMLElement): void => {
+  const range = document.createRange();
+  range.setStart(td.querySelector("p")!, 0);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+};
+const blocksIn = (row: PositionId, col: PositionId): number =>
+  positionCount(docAtPath(handle!.getDoc(), [{ islandId: ISLAND, slotId: cellKey(row, col) }]));
+
+test("focusing a never-written cell is not an undo step", () => {
+  handle = mount(root, halfWrittenDoc(), { views: builtinViewsForTest });
+  expect(blocksIn(ROW0, COL1)).toBe(0);
+  focusCell(ROW0, COL1);
+  expect(blocksIn(ROW0, COL1)).toBe(1);
+  const seeded = handle.getDoc();
+  expect(() => handle!.undo()).not.toThrow();
+  expect(handle.getDoc()).toBe(seeded);
+  fireInsertTextOn(tdAt(ROW0, COL1), "Z");
+  expect(slotText(handle, cellKey(ROW0, COL1))).toBe(" Z");
+  expect(handle.escapes()).toBe(0);
+});
+
+test("add row, focus a cell of the new row, undo: the row is gone in one undo", () => {
+  handle = mount(root, gridDoc(), { views: builtinViewsForTest });
+  const ROW2 = pid("a", 10);
+  handle.dispatchRoot(addRow(ISLAND, ROW2, ROW1));
+  expect(shape()).toEqual([2, 2, 2]);
+  focusCell(ROW2, COL0);
+  expect(() => handle!.undo()).not.toThrow();
+  expect(shape()).toEqual([2, 2]);
+  handle.redo();
+  expect(shape()).toEqual([2, 2, 2]);
+  focusCell(ROW2, COL0);
+  caretAtStartOf(tdAt(ROW2, COL0));
+  fireInsertTextOn(tdAt(ROW2, COL0), "q");
+  expect(slotText(handle, cellKey(ROW2, COL0))).toBe(" q");
+  expect(handle.escapes()).toBe(0);
+});
+
+test("typing in a seeded cell then undo removes the text and keeps the caret in the cell", () => {
+  handle = mount(root, halfWrittenDoc(), { views: builtinViewsForTest });
+  focusCell(ROW0, COL1);
+  caretAtStartOf(tdAt(ROW0, COL1));
+  fireInsertTextOn(tdAt(ROW0, COL1), "x");
+  expect(slotText(handle, cellKey(ROW0, COL1))).toBe(" x");
+  expect(() => handle!.undo()).not.toThrow();
+  expect(slotText(handle, cellKey(ROW0, COL1))).toBe(" ");
+  const anchor = window.getSelection()!.anchorNode;
+  expect(anchor !== null && tdAt(ROW0, COL1).contains(anchor)).toBe(true);
+  fireInsertTextOn(tdAt(ROW0, COL1), "y");
+  expect(slotText(handle, cellKey(ROW0, COL1))).toBe(" y");
+  expect(slotText(handle, cellKey(ROW0, COL0))).toBe(" AA");
+});
+
 test("typing in a cell reads the rows and columns slots zero times", () => {
   const rowIds = Array.from({ length: 20 }, (_, i) => pid("r", i + 1));
   const colIds = Array.from({ length: 5 }, (_, i) => pid("c", i + 1));

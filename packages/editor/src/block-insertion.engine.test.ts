@@ -53,6 +53,18 @@ test("inserting a table and focusing its first cell is one undo unit", () => {
   el.remove();
 });
 
+test("insert table, focus the second cell, one undo removes the table", () => {
+  const { editor, el } = mounted();
+  const site = insertionSiteAt(editor.doc, at(3));
+  if (site === null) throw new Error("no site");
+  editor.dispatchRoot(blockInsertionOps(editor.doc, createAllocator("b", 1), "table", site, highClock(editor.doc) + 1)!.ops);
+  el.querySelectorAll("[data-z-slot]")[1]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  editor.undo();
+  expect(el.querySelector("table")).toBeNull();
+  expect([...editor.doc.store.runs()].filter((r) => !r.deleted && r.kind === "island")).toEqual([]);
+  el.remove();
+});
+
 test("details inserts in place of an empty block that was deleted and undone through the engine", () => {
   const { editor, el } = mounted();
   editor.dispatchRoot(spliceAt(editor.doc, 2, 1, undefined, undefined, undefined, pid("user", 900)));

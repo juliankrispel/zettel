@@ -1912,8 +1912,9 @@ export const mount = (
       const doc = ctx.getDoc();
       // A genuinely empty nested slot is projected with an implicit text block purely so it
       // has a visible host. Its synthetic marker is intentionally absent from the Doc, so
-      // neither selection resolution nor caretFallback can address it. A seed dispatch is
-      // the one valid operation in that state; its pre-selection is the empty range [0,0).
+      // neither selection resolution nor caretFallback can address it. A handle dispatch
+      // still lands here when the selection sits in such a slot and no focus seeded it;
+      // its pre-selection is the empty range [0,0).
       const before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : resolveRange() ?? caretFallback(doc);
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
@@ -4250,6 +4251,12 @@ export const mount = (
       setBlockType,
       insertText,
       dispatch,
+      // Materialise an implicit empty slot: committed and rendered like any edit, but
+      // nobody did it, so it is not an undo step and leaves redo alone.
+      seed: (op: Op): void => {
+        ctx.commit(tx({ origin: "seed", peer: alloc.peer }, op), "dispatch");
+        syncDom();
+      },
       // A nested host may need to materialise an implicit empty slot during the
       // very gesture that is trying to focus it. Give mount a single way to put
       // both DOM focus and the model-offset selection onto the live binding
@@ -4357,7 +4364,7 @@ export const mount = (
       // The native focus action for pointerdown runs after listeners return. If
       // we reconcile the empty slot during that listener and allow the default
       // action to continue, the browser can restore the selection it had before
-      // the click instead of the caret the seed dispatch just wrote. Own this
+      // the click instead of the caret written after the seed. Own this
       // one exceptional first gesture; ordinary clicks on a persisted caption
       // keep their native behaviour.
       if (event.type === "pointerdown") {
@@ -4366,12 +4373,9 @@ export const mount = (
         event.preventDefault();
       }
       const selection = { lo: 1, hi: 1 };
-      binding.dispatch(
-        spliceAt(current, 0, 0, [marker(alloc.alloc(1)[0]!, schema.textBlock)]),
-        { select: selection },
-      );
+      binding.seed(spliceAt(current, 0, 0, [marker(alloc.alloc(1)[0]!, schema.textBlock)]));
       // Structural island rendering is allowed to replace a host. Resolve the
-      // stable slot path again after dispatch rather than assuming the binding
+      // stable slot path again after the seed rather than assuming the binding
       // that received pointerdown is still the live one.
       const liveBinding = cellBindings.get(pathKey(prefix))?.binding ?? binding;
       liveBinding.focusSelection(selection);
