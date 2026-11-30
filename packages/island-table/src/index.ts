@@ -170,64 +170,6 @@ export const applyTableChange = (island: IslandRun, c: TableChange, clock: numbe
   return island; // unreachable — TableChange's kinds are exhausted above
 };
 
-// Pin 1 support (`applyExternal`'s clock-advance — island-registry.ts's
-// `IslandModelFacet.idsInChange`): every PositionId a `TableChange` payload carries.
-// Liberal, not "minted-only" — `id`/`livenessId` are always freshly minted by the
-// writer, but `after`/`anchorRow`/`anchorCol`/`rows`/`cols` are references to
-// already-existing ids; enumerating them too is harmless (observe no-ops on a
-// non-advancing id) and simpler than trying to split "minted" from "referenced".
-export const idsInTableChange = (c: TableChange): PositionId[] => {
-  const ids: PositionId[] = [c.id];
-  // A `switch` on `c.kind` (not an if/else-if `||` chain) -- TS's discriminated-union
-  // narrowing doesn't fully eliminate a member whose OWN `kind` field is itself a union of
-  // several literals (e.g. `"addRow" | "addColumn"`) from a negated (`else`) branch built
-  // out of separate equality checks, even chained across all its literals; `switch` narrows
-  // it correctly.
-  switch (c.kind) {
-    case "addRow":
-    case "addColumn":
-      if (c.after !== "start") ids.push(c.after);
-      break;
-    case "mergeCells":
-      ids.push(c.anchorRow, c.anchorCol, ...c.rows, ...c.cols);
-      break;
-    default: // setRowLiveness / setColLiveness / setMergeLiveness
-      ids.push(c.livenessId);
-  }
-  return ids;
-};
-
-/** IDs allocated by this change itself, excluding references to existing table structure. */
-export const mintedIdsInTableChange = (c: TableChange): PositionId[] => {
-  switch (c.kind) {
-    case "addRow":
-    case "addColumn":
-    case "mergeCells":
-      return [c.id];
-    default:
-      return [c.livenessId];
-  }
-};
-
-// Pin 1 support (mirrors `idsInTableChange` above, for `IslandModelFacet.idsInProps`):
-// every PositionId a FULL `TableProps` object carries — read when an island run is
-// INSERTED wholesale (e.g. a splice bringing in an already-populated `tableIsland(...)`),
-// so the clock advances past every id the table starts out holding, not just its own
-// top-level `id`. Liberal, same rationale as above: the legacy `deletedRows`/
-// `deletedCols`/`deletedMerges` lists and the liveness registers' `livenessId`s are
-// included too, even though a register write's LWW loser is already superseded.
-export const idsInTableProps = (props: TableProps): PositionId[] => {
-  const ids: PositionId[] = [...props.rowIds, ...props.colIds];
-  if (props.deletedRows) ids.push(...props.deletedRows);
-  if (props.deletedCols) ids.push(...props.deletedCols);
-  if (props.rowLiveness) for (const e of Object.values(props.rowLiveness)) ids.push(e.livenessId);
-  if (props.colLiveness) for (const e of Object.values(props.colLiveness)) ids.push(e.livenessId);
-  if (props.merges) for (const m of props.merges) ids.push(m.id, m.anchorRow, m.anchorCol, ...m.rows, ...m.cols);
-  if (props.deletedMerges) ids.push(...props.deletedMerges);
-  if (props.mergeLiveness) for (const e of Object.values(props.mergeLiveness)) ids.push(e.livenessId);
-  return ids;
-};
-
 const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange =>
   path && path.length ? { op: "island", islandId, change: c, path } : { op: "island", islandId, change: c };
 // Structural op builders. Each names the `props` field it writes: disjoint fields commute (row
@@ -529,11 +471,7 @@ export const tableView: IslandView = {
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
     applyChange: (island, c, clock) => applyTableChange(island as IslandRun, c as TableChange, clock),
-    fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], mergeCells: ["merges"], setRowLiveness: ["rowLiveness"], setColLiveness: ["colLiveness"], setMergeLiveness: ["mergeLiveness"] },
     invertChange: (island, c, alloc) => invertTableChange(island as IslandRun, c as TableChange, alloc),
-    idsInChange: (c) => idsInTableChange(c as TableChange),
-    mintedIdsInChange: (c) => mintedIdsInTableChange(c as TableChange),
-    idsInProps: (props) => idsInTableProps(props as unknown as TableProps),
   });
   defineIslandProjection("table", {
     project: (island, projectSlot) => projectTable(island, projectSlot),

@@ -1,18 +1,17 @@
 import { expect, test } from "vitest";
-import { doc, marker, text, island, spliceAt, positionCount, materialize, pid, tx, defineIslandModel, type IslandChange, type PositionId } from "@zettel/model";
+import { doc, marker, text, island, spliceAt, positionCount, materialize, pid, tx, defineIslandModel, type IslandChange } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
 // Task 8 fix round 1, Finding 2: `observeIds`'s per-txn walk used to run every transaction in
 // the call against the SAME, un-mutated `doc` -- which drops the ids an `op:"island"` CHANGE
-// carries (`idsInChange`) whenever its target island does not yet exist in that doc. That is
+// carries whenever its target island does not yet exist in that doc. That is
 // exactly the shape of a host's refresh step: it calls `editor.observeIds(arriving)` ONCE
 // with the WHOLE batch of transactions a reconnect just pulled in, arrival always running
 // BEFORE render -- so a LATER transaction in that same batch, changing an
 // island an EARLIER transaction in the SAME batch just created, used to resolve against a doc
-// that (from this walk's point of view) does not have the island yet. `islandTypeAt` then
-// can't find a facet, `idsInChange` never runs, and the change's own freshly-minted id is
-// never observed -- PERMANENTLY: this editor's `seatAllocator` never re-walks a transaction
-// after the fact.
+// that (from this walk's point of view) does not have the island yet, so the change's own
+// freshly-minted id would never be observed -- PERMANENTLY: this editor's `seatAllocator`
+// never re-walks a transaction after the fact.
 //
 // A distinct island type registered nowhere else in the repo: the island registry is
 // module-global, so reusing another suite's name would make this test's result depend on file
@@ -21,13 +20,9 @@ const TYPE = "fix-round-1-observeids-test-island/v1";
 
 // A MINIMAL model facet, registered directly via @zettel/model's own island-registry (not a
 // real island package) -- editor-core depends on nothing but @zettel/model, and this test
-// should not add a dependency on an island package just to exercise an `idsInChange` contract
-// (a change payload carrying one fresh id).
-defineIslandModel(TYPE, {
-  applyChange: (i) => i,
-  fieldTouches: {},
-  idsInChange: (c) => [(c as { id: PositionId }).id],
-});
+// should not add a dependency on an island package just to exercise a change payload carrying
+// one fresh id.
+defineIslandModel(TYPE, { applyChange: (i) => i });
 
 test("observeIds advances the allocator past an island-change id whose target island the SAME batch only just created", () => {
   const base = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "hi"));

@@ -15,7 +15,6 @@ test("a facet that ignores the clock still converges, and applyOp passes the clo
       if (prev !== undefined && prev >= key) return isl;
       return { ...isl, props: { ...isl.props, v: c.v, by: key } };
     },
-    fieldTouches: {},
   });
   const id = pid("i", 1);
   const seed: Doc = doc(marker(pid("p", 0), "paragraph"), island(id, TYPE, {}, {}));
@@ -29,7 +28,6 @@ test("a facet that ignores the clock still converges, and applyOp passes the clo
   // and the clock reaches a three-parameter facet
   defineIslandModel("clock-spy", {
     applyChange: (isl: IslandRun, _c: unknown, clock: number) => { seen.push(clock); return isl; },
-    fieldTouches: {},
   });
   const sid = pid("s", 1);
   apply(doc(marker(pid("p", 0), "paragraph"), island(sid, "clock-spy", {}, {})),

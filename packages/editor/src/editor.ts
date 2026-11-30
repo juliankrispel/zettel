@@ -77,12 +77,7 @@ export interface Editor {
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   // Re-exposes MountHandle.observeIds -- advance the id
   // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
-  // `opts.resolveAgainst` is deprecated and ignored (see txn-loop.ts's `observeIds`): ids in a
-  // change are found structurally, so no caller needs to name a doc, deferring or not.
-  observeIds(txn: Transaction | readonly Transaction[], opts?: {
-    /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
-    readonly resolveAgainst?: Doc;
-  }): void;
+  observeIds(txn: Transaction | readonly Transaction[]): void;
   // Re-exposes MountHandle.isComposing -- the ONE
   // authority on "is a composition open right now", reaching mount's own composition gate.
   // No consumer of this editor may keep its own tracker of composition state; this is the
@@ -505,7 +500,7 @@ export const createEditor = (opts?: {
     dispatchRoot(op, opts) { need().dispatchRoot(op, opts); },
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
-    observeIds(txn, opts) { need().observeIds(txn, opts); },
+    observeIds(txn) { need().observeIds(txn); },
     isComposing() { return need().isComposing(); },
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },

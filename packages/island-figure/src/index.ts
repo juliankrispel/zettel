@@ -230,14 +230,10 @@ export const registerFigureIsland = (): void => {
       if (c === null || stamp === null || (previous && stampCompare(stamp, previous) <= 0)) return island;
       return { ...island, props: { ...island.props, width: c.width, widthId: stamp } };
     },
-    fieldTouches: { setWidth: ["width", "widthId"] },
     invertChange: (island, change, alloc) => widthChange(change) === null ? null : ({
       kind: "setWidth", width: isImageWidth(island.props["width"]) ? island.props["width"] : null,
       id: alloc.alloc(1)[0]!,
     }),
-    idsInChange: change => { const c = widthChange(change); return c === null ? [] : [c.id]; },
-    mintedIdsInChange: change => { const c = widthChange(change); return c === null ? [] : [c.id]; },
-    idsInProps: props => props["widthId"] === undefined ? [] : [props["widthId"] as PositionId],
   });
   defineIslandProjection("figure", {
     project: (island, projectSlot) => projectFigure(island, projectSlot),

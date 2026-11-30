@@ -153,16 +153,8 @@ export interface TxnLoop {
   // Advance the allocator's clock past every id `txn`
   // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
   // rendering, or notifying, so ids are observed the instant they arrive even when rendering
-  // is deferred.
-  //
-  // `opts.resolveAgainst` (final whole-branch review, C1) USED to name the doc an `op:"island"`
-  // change resolved its target island's type against, so the type's `idsInChange` facet could
-  // enumerate the change's ids. Ids in a change are now found structurally (`propsIds`), with no
-  // facet and no doc, so the option is accepted and ignored; omitting it is equally correct.
-  observeIds(txn: Transaction | readonly Transaction[], opts?: {
-    /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
-    readonly resolveAgainst?: Doc;
-  }): void;
+  // is deferred. Ids in a change are found structurally (`propsIds`), with no doc.
+  observeIds(txn: Transaction | readonly Transaction[]): void;
 }
 
 // Pin 1 support (clock-advance): every PositionId an `Op` directly carries -- a
@@ -179,10 +171,8 @@ export interface TxnLoop {
 // over-reporting is harmless):
 //   - `idsInRun`, for a non-text (island) run, additionally scans its `props` STRUCTURALLY for
 //     ids (`propsIds`, @zettel/model: any `peer`+`counter` object, plus an id range's last
-//     counter) -- never through the type's `idsInProps` facet, which throws on malformed peer
-//     props: that threw out of `applyExternal` AFTER `doc` had advanced, leaving the batch
-//     half-integrated, and a swallowed throw would let the allocator re-mint an id that
-//     exists. It also answers for an unregistered type. It then recurses into every
+//     counter), which needs no registered type and cannot throw on malformed peer
+//     props. It then recurses into every
 //     slot Doc -- each slot's own runs (via `idsInRun` again, so a nested island inside a
 //     slot is covered too) and its `markOps` ids. This is what makes an INSERTED,
 //     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with live
@@ -190,11 +180,8 @@ export interface TxnLoop {
 //     top-level `r.id`.
 //   - `idsInOp`, for an `op:"island"` change, scans the change PAYLOAD with the same
 //     structural `propsIds` (e.g. table's `addRow.id`, `mergeCells.id`/anchors/rows/cols,
-//     every `setRowLiveness.livenessId`), never through the target type's `idsInChange`: a
-//     malformed payload the facet's `applyChange` tolerates (`mergeCells` with `rows: 5`) made `idsInChange` throw AFTER
-//     `doc` had advanced, so the rest of the batch never applied. Needing no facet, it also
-//     needs no doc to resolve the target island's type in, so a change whose island this
-//     loop's doc does not hold yet is covered too.
+//     every `setRowLiveness.livenessId`). It needs no doc to resolve the target island's type
+//     in, so a change whose island this loop's doc does not hold yet is covered too.
 const idsInRun = (r: Run): PositionId[] => {
   if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.peer, r.startId.counter + i));
   const ids: PositionId[] = [r.id];
@@ -489,19 +476,10 @@ export const createTxnLoop = (
   };
 
   // See the TxnLoop.observeIds doc comment above for the
-  // full contract.
-  //
-  // HISTORY: this used to resolve each `op:"island"` change's target island TYPE in a doc (the
-  // caller's `resolveAgainst`, or a throwaway progressive fold of the batch onto this loop's
-  // doc) so the type's `idsInChange` facet could enumerate the payload's ids. That made the
-  // answer depend on the doc being current -- a deferred render (the boundary rule) or a
-  // non-causal arrival order (a host that hands a sync server's filename-ordered
-  // listing straight through) left the island unresolvable and its change's ids PERMANENTLY
-  // unobserved, since this editor's allocator never re-walks anything. `idsInOp` now scans the
-  // payload structurally (`propsIds`), which needs no facet and no doc, so every id in `txn` is
-  // observed whatever doc this loop holds and in whatever order the batch arrives.
-  // `resolveAgainst` is accepted and no longer needed.
-  const observeIds = (txn: Transaction | readonly Transaction[], _observeOpts?: { readonly resolveAgainst?: Doc }): void => {
+  // full contract. `idsInOp` scans the payload structurally (`propsIds`), which needs no doc, so
+  // every id in `txn` is observed whatever doc this loop holds and in whatever order the batch
+  // arrives.
+  const observeIds = (txn: Transaction | readonly Transaction[]): void => {
     const txns = Array.isArray(txn) ? txn : [txn as Transaction];
     for (const t of txns) observeOpIds(alloc, t);
   };

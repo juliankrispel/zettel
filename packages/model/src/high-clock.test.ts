@@ -14,12 +14,8 @@ const del = (peer: string, counter: number, clock: number, from: number, to: num
   return { meta: { origin: "t", peer, clock }, ops: [{ op: "splice", deleteIds: ids, livenessId: pid(peer, counter) }] };
 };
 
-defineIslandModel("hc-inner", {
-  applyChange: (isl) => isl,
-  fieldTouches: {},
-  idsInProps: (props) => (props["stamp"] === undefined ? [] : [props["stamp"] as ReturnType<typeof pid>]),
-});
-defineIslandModel("hc-outer", { applyChange: (isl) => isl, fieldTouches: {} });
+defineIslandModel("hc-inner", { applyChange: (isl) => isl });
+defineIslandModel("hc-outer", { applyChange: (isl) => isl });
 
 describe("highClock", () => {
   test("a clockless document is zero", () => {
@@ -61,23 +57,8 @@ describe("highClock", () => {
     const late = island(pid("i", 5), "hc-late", { by: withClock(pid("z", 1), 9) }, {});
     const d: Doc = doc(marker(pid("p", 0), "paragraph"), late);
     expect(highClock(d)).toBe(9);
-    defineIslandModel("hc-late", { applyChange: (isl) => isl, fieldTouches: {}, idsInProps: () => [] });
+    defineIslandModel("hc-late", { applyChange: (isl) => isl });
     expect(highClock(cold(d))).toBe(9);
-  });
-  test("a facet that throws on malformed props is never called", () => {
-    defineIslandModel("hc-throws", {
-      applyChange: (isl) => isl, fieldTouches: {},
-      idsInProps: () => { throw new TypeError("malformed props"); },
-    });
-    const bad = island(pid("i", 6), "hc-throws", { proposal: {} }, {});
-    const d0: Doc = doc(marker(pid("p", 0), "paragraph"));
-    expect(highClock(d0)).toBe(0);
-    const ins: Transaction = {
-      meta: { origin: "peer", peer: "peer", clock: 2 },
-      ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [bad] } }],
-    };
-    expect(() => apply(d0, ins)).not.toThrow();
-    expect(highClock(cold(apply(d0, ins)))).toBe(0);
   });
   test("a carried value equals a cold walk after inserting an unregistered island with stamped props", () => {
     const d0: Doc = doc(marker(pid("p", 0), "paragraph"));

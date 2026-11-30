@@ -1,14 +1,13 @@
-// The id allocator's floor must not depend on an island facet. A facet that throws on malformed
-// peer props would make `loop.applyExternal` throw AFTER the loop's doc had advanced, so the loop
-// scans props structurally (`propsIds`, @zettel/model), the way `highClock` finds clocks, both in
-// its seed doc and in what it integrates. Lives in fuzz because it needs real island types.
+// The id allocator's floor must not depend on an island facet. The loop scans props structurally
+// (`propsIds`, @zettel/model), the way `highClock` finds clocks, both in its seed doc and in what
+// it integrates. Lives in fuzz because it needs real island types.
 import { describe, expect, test } from "vitest";
 import {
-  createAllocator, doc, findIsland, getIslandModel, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
+  createAllocator, doc, findIsland, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
   type Doc, type IslandRun, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop } from "@zettel/editor-core";
-import { figureIsland, PROBE_TYPE, probeIsland, registerBuiltinIslandsForTest, tableIsland, type ProbeProps } from "@zettel/test-islands";
+import { PROBE_TYPE, registerBuiltinIslandsForTest, tableIsland, type ProbeProps } from "@zettel/test-islands";
 
 registerBuiltinIslandsForTest();
 
@@ -18,14 +17,10 @@ const insertIsland = (isl: IslandRun): Transaction => ({
   meta: { origin: "peer", peer: "peer" },
   ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [isl] } }],
 });
-// A probe island whose props the probe facet's `idsInProps` throws on
-// ("props.ranges is not iterable").
+// A probe island whose `ranges` prop is not a list of id ranges.
 const malformed = (): IslandRun => island(pid("peer", 1), PROBE_TYPE, { ranges: {} }, {});
 
 describe("malformed island props do not break the loop", () => {
-  test("the facet really does throw on these props", () => {
-    expect(() => getIslandModel(PROBE_TYPE)!.idsInProps!(malformed().props)).toThrow(/not iterable/);
-  });
   test("createTxnLoop on a base holding the malformed probe does not throw", () => {
     const loop = createTxnLoop(base(malformed()), { peer: "u" });
     expect(findIsland(loop.getDoc(), pid("peer", 1))).toBeDefined();
@@ -77,8 +72,8 @@ describe("an id only inside island props is never re-minted", () => {
   }
 });
 
-// The probe facet reports BOTH ends of an id range (`{ id, length }`): a replica that
-// never minted the tail counter must still learn it exists. The structural scan keeps that.
+// The structural scan reports BOTH ends of an id range (`{ id, length }`): a replica that
+// never minted the tail counter must still learn it exists.
 describe("an id range's last counter is never re-minted", () => {
   const ranged = (type: string): IslandRun => island(pid("peer", 1), type, {
     ranges: [{ id: pid("u", 5), length: 4 }],
@@ -95,44 +90,9 @@ describe("an id range's last counter is never re-minted", () => {
   }
 });
 
-// The structural scan must never see LESS than a built-in facet does: for every peer, its
-// highest counter is at least the facet's.
-describe("propsIds dominates every built-in idsInProps", () => {
-  const highs = (ids: readonly PositionId[]): Map<string, number> => {
-    const m = new Map<string, number>();
-    for (const id of ids) m.set(id.peer, Math.max(m.get(id.peer) ?? -1, id.counter));
-    return m;
-  };
-  const probe = probeIsland(pid("c", 1), doc(), {
-    flag: true, flagBy: pid("a", 3),
-    ranges: [{ id: pid("f", 10), length: 3 }, { id: pid("g", 30), length: 7 }],
-  });
-  const table = tableIsland(pid("t", 1), [pid("r", 1), pid("r", 2)], [pid("k", 1)]);
-  const merged: IslandRun = {
-    ...table,
-    props: {
-      ...table.props,
-      merges: [{ id: pid("m", 1), anchorRow: pid("r", 1), anchorCol: pid("k", 1), rows: [pid("r", 1), pid("r", 2)], cols: [pid("k", 1)] }],
-      rowLiveness: { x: { deleted: true, livenessId: pid("l", 6) } },
-      deletedRows: [pid("r", 9)],
-    },
-  };
-  const figure: IslandRun = { ...figureIsland(pid("fg", 1), doc(), doc()), props: { widthId: pid("w", 5), width: 300 } };
-  for (const isl of [probe, merged, figure]) {
-    test(isl.islandType, () => {
-      const facet = getIslandModel(isl.islandType)!.idsInProps!(isl.props);
-      expect(facet.length).toBeGreaterThan(0);
-      const scan = highs(propsIds(isl.props));
-      for (const [peer, hi] of highs(facet)) expect(scan.get(peer) ?? -1).toBeGreaterThanOrEqual(hi);
-    });
-  }
-});
-
-// The same for a CHANGE payload: `loop.applyExternal` found a change's ids through the target
-// type's `idsInChange`, which throws on a malformed payload AFTER the loop's doc has advanced
-// (the rest of the batch then never applied). It now scans the payload with `propsIds` too, so
-// that scan must never see less than a shipped facet does.
-describe("propsIds dominates every built-in idsInChange", () => {
+// `loop.applyExternal` finds a change's ids by scanning the payload with `propsIds`: it sees the
+// id every shipped island change mints.
+describe("propsIds finds the id of every built-in island change", () => {
   const changes: readonly (readonly [string, Record<string, unknown>])[] = [
     ["table", { kind: "addRow", id: pid("a", 1), after: pid("r", 7) }],
     ["table", { kind: "addColumn", id: pid("a", 2), after: "start" }],
@@ -143,17 +103,9 @@ describe("propsIds dominates every built-in idsInChange", () => {
     [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
     ["figure", { kind: "setWidth", id: pid("w", 7), width: 300 }],
   ];
-  const highs = (ids: readonly PositionId[]): Map<string, number> => {
-    const m = new Map<string, number>();
-    for (const id of ids) m.set(id.peer, Math.max(m.get(id.peer) ?? -1, id.counter));
-    return m;
-  };
   for (const [type, change] of changes) {
     test(`${type} ${String(change["kind"])}`, () => {
-      const facet = getIslandModel(type)!.idsInChange!(change);
-      expect(facet.length).toBeGreaterThan(0);
-      const scan = highs(propsIds(change));
-      for (const [peer, hi] of highs(facet)) expect(scan.get(peer) ?? -1).toBeGreaterThanOrEqual(hi);
+      expect(propsIds(change)).toContainEqual(change["id"]);
     });
   }
 });
@@ -161,14 +113,11 @@ describe("propsIds dominates every built-in idsInChange", () => {
 describe("a malformed island change does not break txn-loop integration", () => {
   const T = pid("t", 1);
   const tableBase = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), tableIsland(T, [pid("r", 0)], [pid("c", 0)]));
-  // `rows: 5` applies cleanly (the table facet stores it), but `idsInChange` spreads `c.rows`.
+  // `rows: 5` applies cleanly (the table facet stores it) and is not a list of ids.
   const bad: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
     kind: "mergeCells", id: pid("p", 8), anchorRow: pid("r", 0), anchorCol: pid("c", 0), rows: 5, cols: [pid("c", 0)],
   } }] };
   const next: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("p", 20), "X")] } }] };
-  test("the facet really does throw on this change", () => {
-    expect(() => getIslandModel("table")!.idsInChange!((bad.ops[0] as { change: unknown }).change)).toThrow(/not iterable/);
-  });
   test("applyExternal of [bad, next] does not throw, and applies both", () => {
     const loop = createTxnLoop(tableBase(), { peer: "u" });
     let painted = false;

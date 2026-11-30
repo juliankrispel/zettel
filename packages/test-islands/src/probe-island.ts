@@ -1,6 +1,5 @@
 // A test-only island type: one `body` slot, a last-writer-wins `flag` prop, and an id-range prop.
-// Core tests use it as "a second registered island type that is not the table", and its
-// `idsInProps` throws on malformed props so tests can prove the clock walk never calls a facet.
+// Core tests use it as "a second registered island type that is not the table".
 import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, IslandChange, Allocator, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
@@ -46,18 +45,6 @@ const invertProbe = (island: IslandRun, alloc: Allocator): ProbeChange => {
   return { kind: "setFlag", id: freshId, value: p.flag ?? false };
 };
 
-const idsInProbeProps = (props: ProbeProps): PositionId[] => {
-  const ids: PositionId[] = [];
-  if (props.flagBy !== undefined) ids.push(props.flagBy);
-  if (props.ranges !== undefined) {
-    for (const r of [...props.ranges]) {
-      ids.push(r.id);
-      if (r.length > 1) ids.push({ peer: r.id.peer, counter: r.id.counter + r.length - 1 });
-    }
-  }
-  return ids;
-};
-
 export const setFlag = (islandId: PositionId, id: PositionId, value: boolean): IslandChange => {
   const change: ProbeChange = { kind: "setFlag", id, value };
   return { op: "island", islandId, change };
@@ -74,10 +61,7 @@ const projectProbe = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Isl
 export const registerProbeIsland = (): void => {
   defineIslandModel(PROBE_TYPE, {
     applyChange: applyProbe,
-    fieldTouches: { setFlag: ["flag", "flagBy"] },
     invertChange: (island, _c, alloc) => invertProbe(island, alloc),
-    idsInChange: (c) => [(c as ProbeChange).id],
-    idsInProps: (props) => idsInProbeProps(props as ProbeProps),
   });
   defineIslandProjection(PROBE_TYPE, {
     project: (island, projectSlot) => projectProbe(island, projectSlot),

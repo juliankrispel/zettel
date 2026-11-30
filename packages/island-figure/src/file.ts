@@ -53,7 +53,7 @@ export const fileView: IslandView = {
 // `createEditor`, which passes the built-in views itself); without it the island is drawn as the
 // `￼` placeholder, with no error.
 export const registerFileIsland = (): void => {
-  defineIslandModel("file", { applyChange: island => island, fieldTouches: {} });
+  defineIslandModel("file", { applyChange: island => island });
   defineIslandProjection("file", {
     project: island => ({ kind: "island", id: island.id, islandType: "file", props: island.props, slots: {} }),
     liveSlots: () => [], corrections: () => [],

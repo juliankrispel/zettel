@@ -231,15 +231,10 @@ export interface MountHandle {
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   // Advance the id clock past every id these transactions
   // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
-  // flush-safe boundary; clock correctness may not be deferred with it.
-  //
-  // `opts.resolveAgainst` is deprecated and ignored (see txn-loop.ts's `observeIds`): every id
-  // is found in the transactions themselves, structurally, so a caller that defers rendering
-  // needs to name no doc -- a stale mount doc no longer hides a change's ids.
-  observeIds(txn: Transaction | readonly Transaction[], opts?: {
-    /** @deprecated Accepted and ignored: ids in a change are found structurally, with no doc. */
-    readonly resolveAgainst?: Doc;
-  }): void;
+  // flush-safe boundary; clock correctness may not be deferred with it. Every id is found in
+  // the transactions themselves, structurally, so a caller that defers rendering needs to name
+  // no doc.
+  observeIds(txn: Transaction | readonly Transaction[]): void;
   // The ONE authority on "is a composition open
   // right now" -- reads the SAME composition gate (composition.ts) `applyExternal` already
   // buffers behind, promoted from the TEST/DEBUG-ONLY `compositionState` below to a real,
@@ -4700,7 +4695,7 @@ export const mount = (
     // `apply()`, no render, no notify beside it -- `loop.observeIds` (txn-loop.ts) IS that
     // half, split out. No `runExclusive` wrap: this never touches `doc`, never calls a hook,
     // so it cannot re-enter anything a listener could observe.
-    observeIds: (txn, opts) => loop.observeIds(txn, opts),
+    observeIds: (txn) => loop.observeIds(txn),
     // The production `isComposing` query -- see the
     // interface doc comment. Same underlying read as `compositionState.composing()` below,
     // which stays TEST/DEBUG ONLY (it also exposes `drained()`, which this does not).

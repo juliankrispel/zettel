@@ -6,11 +6,10 @@ import { serializePositionId, type PositionId } from "./ids.js";
 // Scopes describe dependencies, never another representation of the record. Applying an op
 // carries surviving memo VALUES to the new immutable Doc; it retains neither a predecessor
 // Doc nor a transaction chain. A cold read always runs the same fold as a cache miss.
-export type ReadingScope = "record" | "sequence" | "structure" | "marks" | "islands" | "island-membership" | "liveness"
-  | `block:${string}` | `thread:${string}` | `liveness:${string}` | `marks:${string}`;
+export type ReadingScope = "sequence" | "structure" | "marks" | "island-membership" | `block:${string}`;
 interface Memo { readonly scopes: readonly ReadingScope[]; readonly value: unknown }
 const memos = new WeakMap<Doc, Map<string, Memo>>();
-const folds = { record: 0, block: 0, thread: 0 };
+const folds = { record: 0, block: 0 };
 export const scopedFoldCounts = (): Readonly<typeof folds> => ({ ...folds });
 
 export const scopedReading = <T>(
@@ -19,8 +18,7 @@ export const scopedReading = <T>(
   let entries = memos.get(doc);
   const hit = entries?.get(key);
   if (hit !== undefined) return hit.value as T;
-  const grain = scopes.some(s => s.startsWith("block:")) ? "block"
-    : scopes.some(s => s.startsWith("thread:")) ? "thread" : "record";
+  const grain = scopes.some(s => s.startsWith("block:")) ? "block" : "record";
   folds[grain]++;
   const value = fold();
   entries = memos.get(doc);
@@ -34,7 +32,7 @@ export const scopedReading = <T>(
 // Both sides of a boundary edit contribute dependencies: deleting a marker merges blocks,
 // and inserting one splits them. Ordinary text edits name just their containing block.
 export const touchedReadingScopes = (before: Doc, after: Doc, op: Op): ReadonlySet<ReadingScope> => {
-  const touched = new Set<ReadingScope>(["record"]);
+  const touched = new Set<ReadingScope>();
   const block = (doc: Doc, id: PositionId): void => {
     const off = doc.store.offsetOf(id);
     if (off === null) return;
@@ -43,8 +41,6 @@ export const touchedReadingScopes = (before: Doc, after: Doc, op: Op): ReadonlyS
   };
   if (op.path?.length || op.op === "island") {
     const id = op.path?.[0]?.islandId ?? (op as Extract<Op, { op: "island" }>).islandId;
-    touched.add("islands");
-    touched.add(`thread:${serializePositionId(id)}`);
     block(before, id);
     if (!op.path?.length && op.op === "island") {
       const old = findIsland(before, id)?.island, next = findIsland(after, id)?.island;
@@ -54,35 +50,22 @@ export const touchedReadingScopes = (before: Doc, after: Doc, op: Op): ReadonlyS
     }
   } else if (op.op === "mark") {
     touched.add("marks");
-    touched.add(`marks:${op.markOp.type}`);
-    // Retirement is by target name, even when a foreign writer spells a different type.
-    // Mark writes are not the typing path; this bounded-to-history lookup keeps the rule in
-    // the applying seam rather than teaching every reader how to invalidate retirements.
-    if (op.markOp.action === "remove" && op.markOp.target !== undefined) {
-      const target = serializePositionId(op.markOp.target);
-      const claim = before.markOps.find(mark => serializePositionId(mark.id) === target);
-      if (claim) touched.add(`marks:${claim.type}`);
-      else touched.add("marks:retirement");
-    }
   } else {
     touched.add("sequence");
-    if (op.deleteIds.length || op.reviveIds?.length) touched.add("liveness");
-    if (op.livenessId) touched.add(`liveness:${serializePositionId(op.livenessId)}`);
     for (const id of [...op.deleteIds, ...(op.reviveIds ?? [])]) {
       block(before, id);
       block(after, id);
       // runsFrom seeks the containing run, including tombstones. Looking at exactly that run
       // distinguishes text liveness from a changed boundary without walking the record.
       const run = before.store.runsFrom(id)[Symbol.iterator]().next().value;
-      if (run?.livenessId) touched.add(`liveness:${serializePositionId(run.livenessId)}`);
       if (run?.kind === "marker") touched.add("structure");
-      if (run?.kind === "island") { touched.add("islands"); touched.add("island-membership"); }
+      if (run?.kind === "island") touched.add("island-membership");
     }
     if (op.insert) {
       for (const run of op.insert.content) {
         block(after, run.kind === "text" ? run.startId : run.id);
         if (run.kind === "marker") touched.add("structure");
-        if (run.kind === "island") { touched.add("islands"); touched.add("island-membership"); }
+        if (run.kind === "island") touched.add("island-membership");
       }
       if (op.insert.after !== "doc-start") block(before, op.insert.after);
     }
