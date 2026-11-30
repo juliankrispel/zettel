@@ -367,7 +367,10 @@ export const captureInline = (
         const reusable = seen !== undefined && seen.json === propsAttrsJson
           && [...seen.answers].every(([k, a]) => {
             const doc = slotDoc(inl, k);
-            return doc === a.doc || JSON.stringify(idsOf(doc)) === a.ids;
+            if (doc === a.doc) return true;
+            if (JSON.stringify(idsOf(doc)) !== a.ids) return false;
+            seen.answers.set(k, { doc, ids: a.ids }); // an equal answer: remember the latest document
+            return true;
           });
         let islandEl: HTMLElement;
         if (cached !== undefined && reusable) {

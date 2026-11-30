@@ -132,29 +132,46 @@ test("the island is not rebuilt when a slot it did not ask about changes", () =>
 });
 
 test("a slot is walked only when its document changed, not on every edit elsewhere in the island", () => {
-  let walks = 0;
+  // Counts `store.runs` reads only while `on`, which is set around the renderer's own call:
+  // `project()` walks slots too, and is excluded because its result is computed first.
+  let on = false, walks = 0;
   const counted = (d: Doc): Doc => {
     const inner = d.store.runs.bind(d.store);
-    return { ...d, store: { ...d.store, runs: () => { if (new Error().stack!.includes("liveBlockIds")) walks++; return inner(); } } };
+    return { ...d, store: { ...d.store, runs: () => { if (on) walks++; return inner(); } } };
   };
+  const counting = (run: () => void): number => {
+    on = true; walks = 0;
+    try { run(); } finally { on = false; }
+    return walks;
+  };
+  const reconciled = (tree: ReturnType<typeof project>, root: HTMLElement): number =>
+    counting(() => reconcile(root, tree, undefined, undefined, { views }));
   const d = withSlots({ items: counted(rows(0, 1)), note: para(5, "n") });
-  const { root } = render(d, project(d), { views });
+  const tree = project(d);
+  let root!: HTMLElement;
+  expect(counting(() => { root = render(d, tree, { views }).root; }), "the draw walks items once").toBe(1);
   const before = shellOf(root);
-  expect(walks, "the draw walks items once").toBe(1);
 
-  walks = 0;
   let cur = d;
   for (let n = 0; n < 3; n++) {
     const note = slotOf(cur, "note");
     cur = change(cur, spliceAt(note, positionCount(note), 0, [text(pid("t", 20 + n), "!")], undefined, path("note")));
-    reconcile(root, project(cur), undefined, undefined, { views });
+    expect(reconciled(project(cur), root), "an edit in note").toBe(0);
   }
-  expect(walks).toBe(0);
   expect(shellOf(root) === before).toBe(true);
 
   const swapped = withSlots({ items: counted(rows(0, 1)), note: slotOf(cur, "note") });
-  reconcile(root, project(swapped), undefined, undefined, { views });
-  expect(walks, "a different document object is walked once and compared by value").toBe(1);
+  expect(reconciled(project(swapped), root), "a different document object is walked once and compared by value").toBe(1);
+  expect(shellOf(root) === before).toBe(true);
+
+  const typedItems = counted(doc(marker(pid("row", 0), "paragraph"), text(pid("rt", 0), "x"), marker(pid("row", 1), "paragraph")));
+  let typed = withSlots({ items: typedItems, note: slotOf(cur, "note") });
+  expect(reconciled(project(typed), root), "text typed into a listed block: one walk").toBe(1);
+  for (let n = 0; n < 2; n++) {
+    const note = slotOf(typed, "note");
+    typed = change(typed, spliceAt(note, positionCount(note), 0, [text(pid("t", 30 + n), "?")], undefined, path("note")));
+    expect(reconciled(project(typed), root), "the same document again: no walk").toBe(0);
+  }
   expect(shellOf(root) === before).toBe(true);
 });
 
