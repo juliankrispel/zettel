@@ -1,11 +1,9 @@
 import { expect, test } from "vitest";
 import { pid, text, marker, doc, applyOp, addMark, island, inlineObject } from "@zettel/model";
-import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
+import { tableIsland, cellKey } from "@zettel/test-islands";
 import { project } from "./project.js";
 import type { TextNode } from "./tree.js";
 import { rootBlocks } from "./tree.js";
-
-registerBuiltinIslandsForTest();
 
 test("segments text under paragraph markers", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"),
@@ -50,20 +48,16 @@ test("project renders an island with recursively projected slots", () => {
   expect(((rootBlocks(isl.slots.caption!)[0]!.inline[0]!) as TextNode).text).toBe("hi");
 });
 
-test("project renders a table island as projected cells under its slots", () => {
+test("project renders a table island's stored slots under their keys: its rows, its columns and its written cells", () => {
+  const written = cellKey(pid("r", 0), pid("c", 0));
   const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
-    [cellKey(pid("r", 0), pid("c", 0))]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A")),
+    [written]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A")),
   });
   const d = doc(marker(pid("p", 0), "paragraph"), t);
   const isl = rootBlocks(project(d))[0]!.inline.find((c) => c.kind === "island")!;
-  const written = isl.slots[cellKey(pid("r", 0), pid("c", 0))]!;
-  const unwritten = isl.slots[cellKey(pid("r", 0), pid("c", 1))]!;
-  expect(Object.keys(isl.slots)).toHaveLength(2);        // 1 row x 2 cols
-  expect(((rootBlocks(written)[0]!.inline[0]!) as TextNode).text).toBe("A");
-  // empty cell projects like an empty doc: one implicit empty paragraph
-  expect(unwritten.children).toHaveLength(1);
-  expect(unwritten.children[0]!.blockType).toBe("paragraph");
-  expect(rootBlocks(unwritten)[0]!.inline).toEqual([]);
+  expect(Object.keys(isl.slots).sort()).toEqual(["columns", written, "rows"].sort()); // an unwritten cell is not stored
+  expect(((rootBlocks(isl.slots[written]!)[0]!.inline[0]!) as TextNode).text).toBe("A");
+  expect(rootBlocks(isl.slots["columns"]!).map((b) => b.id)).toEqual([pid("c", 0), pid("c", 1)]);
 });
 
 test("nests markers under their parent", () => {

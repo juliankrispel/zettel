@@ -5,7 +5,7 @@ import {
   emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
   createAllocator, addMark, removeMark, attributesAt, type Doc,
 } from "@zettel/model";
-import { addRow } from "@zettel/test-islands";
+import { setFlag } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import { arbBaseDoc } from "./arbitraries.js";
 import { stableStringify } from "./properties.js";
@@ -374,7 +374,7 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
       const preBarrier = d;
 
       const barrierBefore = d;
-      const barrierTx = tx({ origin: "me", peer: "me" }, addRow(pid("noisland", 0), pid("row", idc++), "start"));
+      const barrierTx = tx({ origin: "me", peer: "me" }, setFlag(pid("noisland", 0), pid("row", idc++), true));
       d = apply(d, barrierTx); h = commit(h, barrierTx, barrierBefore);
       expect(snap(d)).toBe(snap(preBarrier)); // barrier is a content no-op on this doc (island doesn't exist)
 

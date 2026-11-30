@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
 import { docAtPath } from "./islands.js";
-import { tableIsland, cellKey, cellAt } from "@zettel/test-islands";
+import { tableIsland, cellKey } from "@zettel/test-islands";
 import { spliceAt } from "./ops.js";
 import { tx, apply, invert } from "./transaction.js";
 import { addMark, attributesAt } from "./marks.js";
@@ -29,15 +29,13 @@ test("apply(invert(cell insert)) returns the doc to its exact prior state", () =
   const t = tx({ origin: "type", peer: "me" }, op);
   const after = apply(before, t);
   // sanity: the cell now reads "ABX"
-  const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
-  expect([...cellAt(islAfter as never, rowId, colId).store.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("ABX");
+  expect([...docAtPath(after, cellPath).store.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("ABX");
   const inv = invert(t, before);
   expect(inv.barrier).toBe(false);
   if (inv.barrier === false) {
     const restored = apply(after, inv.tx);
     // structural equality back to `before` — the cell reads "AB" again and the inserted id is a tombstone
-    const islBack = [...restored.store.runs()].find((r) => r.kind === "island")!;
-    expect([...cellAt(islBack as never, rowId, colId).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
+    expect([...docAtPath(restored, cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
   }
 });
 
@@ -53,15 +51,13 @@ test("a path-scoped MARK op inverts along the path and round-trips (bold on cell
   const t = tx({ origin: "bold", peer: "me" }, op);
   const after = apply(before, t);
   // the cell's offset 1 ("B") is now bold
-  const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
-  expect(attributesAt(cellAt(islAfter as never, rowId, colId), 1)["bold"]).toBe(true);
+  expect(attributesAt(docAtPath(after, cellPath), 1)["bold"]).toBe(true);
   const inv = invert(t, before);
   expect(inv.barrier).toBe(false);
   if (inv.barrier === false) {
     // every inverse op still targets the cell
     for (const m of inv.tx.ops) expect((m as { path?: unknown }).path).toEqual(cellPath);
-    const islBack = [...apply(after, inv.tx).store.runs()].find((r) => r.kind === "island")!;
-    expect(attributesAt(cellAt(islBack as never, rowId, colId), 1)["bold"]).toBeUndefined(); // bold removed → prior state
+    expect(attributesAt(docAtPath(apply(after, inv.tx), cellPath), 1)["bold"]).toBeUndefined(); // bold removed → prior state
   }
 });
 
@@ -72,12 +68,10 @@ test("a delete inside a cell inverts to a revive (round-trips)", () => {
   const op = { ...spliceAt(slot, 0, 1, undefined, undefined, undefined, pid("del", 0)), path: cellPath };
   const t = tx({ origin: "del", peer: "me" }, op);
   const after = apply(before, t);
-  const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
-  expect([...cellAt(islAfter as never, rowId, colId).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("B");
+  expect([...docAtPath(after, cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("B");
   const inv = invert(t, before);
   expect(inv.barrier).toBe(false);
   if (inv.barrier === false) {
-    const islBack = [...apply(after, inv.tx).store.runs()].find((r) => r.kind === "island")!;
-    expect([...cellAt(islBack as never, rowId, colId).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
+    expect([...docAtPath(apply(after, inv.tx), cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
   }
 });

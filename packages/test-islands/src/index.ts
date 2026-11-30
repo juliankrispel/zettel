@@ -11,7 +11,7 @@
 // @zettel/view-dom/island-view subpath (which surfaces the view seam WITHOUT mount/render),
 // and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
 // across the DOM-less upstream programs.
-import { registerTableIsland, tableView } from "@zettel/island-table";
+import { tableView } from "@zettel/island-table";
 import { registerFileIsland, figureView, fileView, figureDefinition } from "@zettel/island-figure";
 import { createSchema, defaultDefinitions } from "@zettel/model";
 import type { IslandViews } from "@zettel/view-dom/island-view";
@@ -23,18 +23,13 @@ export const testSchema = createSchema({ name: "test", version: 1, textBlock: "p
 // The three built-in views, keyed by island type, for a test to pass as `views`.
 export const builtinViewsForTest: IslandViews = { table: tableView, figure: figureView, file: fileView };
 
-// Registers every built-in island type plus the test probe for upstream core tests.
-// Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.
+// Registers every built-in island type that has model code, plus the test probe, for upstream
+// core tests. Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.
 export const registerBuiltinIslandsForTest = (): void => {
-  registerTableIsland();
   registerFileIsland();
   registerProbeIsland();
 };
 
-export {
-  tableIsland, addRow, addColumn, removeRow, removeColumn, reviveRow, reviveColumn,
-  cellKey, liveRowIds, liveColIds, isRowDead, isColDead, pidKey, cellAt, tableCells,
-  type TableChange, type TableProps, type LivenessEntry,
-} from "@zettel/island-table";
+export { tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey } from "@zettel/island-table";
 export { figureIsland } from "@zettel/island-figure";
 export { PROBE_TYPE, probeIsland, setFlag, registerProbeIsland, type ProbeProps } from "./probe-island.js";

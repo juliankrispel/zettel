@@ -4,9 +4,11 @@ import { text, island, doc } from "./fixtures.js";
 import { materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
-import { tableIsland, addRow, removeRow, removeColumn, registerBuiltinIslandsForTest, cellAt, cellKey, tableCells, liveRowIds, liveColIds } from "@zettel/test-islands";
-
-registerBuiltinIslandsForTest();
+import type { Doc } from "./doc.js";
+import type { IslandRun } from "./runs.js";
+import { allRuns, liveBlockIds } from "./whole-record.js";
+import { serialize } from "./serialize.js";
+import { tableIsland, addRow, removeRow, removeColumn, cellKey } from "@zettel/test-islands";
 import { tx, apply } from "./transaction.js";
 
 test("splice inserts around an island without disturbing it", () => {
@@ -64,14 +66,8 @@ test("edits in DIFFERENT slots converge and don't interfere", () => {
   expect(slots(left)).toEqual(["L1", "R2"]);
 });
 
-test("table island exposes reachable cells over rowIds x colIds", () => {
-  const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
-    [cellKey(pid("r", 0), pid("c", 0))]: doc(text(pid("x", 0), "A")),
-  });
-  expect(materialize(cellAt(t, pid("r", 0), pid("c", 0)))).toBe("A");
-  expect(materialize(cellAt(t, pid("r", 0), pid("c", 1)))).toBe(""); // absent -> empty
-  expect(tableCells(t)).toHaveLength(2); // 1 row x 2 cols
-});
+const axisOf = (d: Doc, slotId: string): string[] =>
+  liveBlockIds((allRuns(d)[0] as IslandRun).slots[slotId]!).map((p) => `${p.peer}${p.counter}`);
 
 test("concurrent add-row + delete-column converge (acid test)", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
@@ -82,38 +78,27 @@ test("concurrent add-row + delete-column converge (acid test)", () => {
   const t2 = tx(meta("b"), removeColumn(pid("t", 0), pid("c", 1), pid("b", 1)));     // delete col c1
   const left = apply(apply(base, t1), t2);
   const right = apply(apply(base, t2), t1);
-  const grid = (d: any) => {
-    const isl = [...d.store.runs()][0];
-    return { rows: liveRowIds(isl).map((p) => p.counter), cols: liveColIds(isl).map((p) => p.counter), cells: tableCells(isl).length };
-  };
+  const grid = (d: Doc) => ({ rows: axisOf(d, "rows"), cols: axisOf(d, "columns") });
   expect(grid(left)).toEqual(grid(right));
-  expect(grid(left)).toEqual({ rows: [0, 1], cols: [0], cells: 2 }); // 2 rows x 1 col
+  expect(grid(left)).toEqual({ rows: ["r0", "r1"], cols: ["c0"] }); // 2 rows x 1 col
 });
 
-// Slice 5 regression: id-list cross-peer re-anchoring (mirror of the sequence tombstone fix).
-// removeRow(middle) concurrent with addRow-after-that-middle diverged before id-list tombstones.
+// Slice 5 regression: removeRow(middle) concurrent with addRow-after-that-middle diverged before
+// the removed row was kept as a tombstone the insert could still anchor to.
 test("regression: concurrent remove-row(middle) + add-row-after-it converge", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
   const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("m", 0), pid("x", 1)));
   const t2 = tx(meta("y"), addRow(pid("t", 0), pid("z", 0), pid("m", 0)));
-  const full = (d: any) => ([...d.store.runs()][0].props.rowIds as any[]).map((p) => `${p.peer}${p.counter}`).join(",");
-  const live = (d: any) => liveRowIds([...d.store.runs()][0]).map((p) => `${p.peer}${p.counter}`).join(",");
   const L = apply(apply(base, t1), t2), R = apply(apply(base, t2), t1);
-  expect(full(L)).toBe(full(R));
-  expect(live(L)).toBe(live(R));
-  expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
+  expect(serialize(L)).toBe(serialize(R));
+  expect(axisOf(L, "rows")).toEqual(["a0", "z0", "n0"]); // m tombstoned, z inserted after m's retained slot (z<n)
 });
 
-// Slice 5 regression: two peers removing DIFFERENT rows write DIFFERENT keys
-// into the rowLiveness register, so both entries survive regardless of delivery order (object
-// key order carries no meaning — canonicalJson sorts keys on serialize, and equality here is
-// structural) -- the axis-register analogue of the old "dead-set converges" regression.
-test("regression: concurrent remove of different rows converges the liveness register", () => {
+test("regression: concurrent remove of different rows converges", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
   const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("a", 0), pid("x", 1)));
   const t2 = tx(meta("y"), removeRow(pid("t", 0), pid("n", 0), pid("y", 1)));
-  const reg = (d: any) => [...d.store.runs()][0].props.rowLiveness;
   const L = apply(apply(base, t1), t2), R = apply(apply(base, t2), t1);
-  expect(reg(L)).toEqual(reg(R)); // structural equality -> object key insertion order doesn't matter
-  expect(liveRowIds([...L.store.runs()][0] as any).map((p) => `${p.peer}${p.counter}`)).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
+  expect(serialize(L)).toBe(serialize(R));
+  expect(axisOf(L, "rows")).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
 });

@@ -1,7 +1,7 @@
 import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, setIslandAttr, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
-import { registerTableIsland, tableView } from "@zettel/island-table";
+import { tableView } from "@zettel/island-table";
 import { figureDefinition, isImageWidth, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
@@ -345,16 +345,13 @@ export const createEditor = (opts?: {
   views?: IslandViews | undefined;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
-  // auto-registration -- see mount.ts), createEditor registers the built-in island types
-  // (table + file) by default, BEFORE the first project/mount below, so a consumer using
-  // `@zettel/editor` gets working islands out of the box. `registerBuiltinIslands: false`
-  // opts out (e.g. an app that wants to register its OWN island set exclusively). Both
-  // register calls are idempotent (defineIsland* is a Map.set), so this is always safe to
-  // run even if the app also registers explicitly elsewhere.
-  if (opts?.registerBuiltinIslands !== false) {
-    registerTableIsland();
-    registerFileIsland();
-  }
+  // auto-registration -- see mount.ts), createEditor registers the file island's model code by
+  // default, BEFORE the first project/mount below, so a consumer using `@zettel/editor` gets
+  // working islands out of the box (the table has no model code to register).
+  // `registerBuiltinIslands: false` opts out (e.g. an app that wants to register its OWN island
+  // set exclusively). The register call is idempotent (defineIsland* is a Map.set), so this is
+  // always safe to run even if the app also registers explicitly elsewhere.
+  if (opts?.registerBuiltinIslands !== false) registerFileIsland();
   const views: IslandViews = {
     ...(opts?.registerBuiltinIslands !== false ? { table: tableView, figure: figureView, file: fileView } : {}),
     ...opts?.views,

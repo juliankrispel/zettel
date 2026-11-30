@@ -4,7 +4,7 @@ import {
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
 import { mount } from "../src/index.js";
-import { registerTableIsland, tableIsland, tableView, cellKey } from "@zettel/island-table";
+import { tableIsland, tableView, cellKey } from "@zettel/island-table";
 
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
 // cannot perturb the pre-existing playground e2e suites (the show-deleted
@@ -48,9 +48,7 @@ const seedDoc = (): Doc => {
   );
 };
 
-// Core view-dom is island-agnostic: register the table island's model and projection before mount
-// projects, and pass its view to mount.
-registerTableIsland();
+// Core view-dom is island-agnostic: pass the table's view to mount.
 const host = document.getElementById("table-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 const handle = mount(host as HTMLElement, seedDoc(), { views: { table: tableView } });

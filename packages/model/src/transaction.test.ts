@@ -5,7 +5,7 @@ import { materialize, type Doc } from "./doc.js";
 import type { IslandRun } from "./runs.js";
 import { spliceAt } from "./ops.js";
 import { apply, invert, compose, tx } from "./transaction.js";
-import { addRow, tableIsland, isRowDead, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { probeIsland, setFlag, registerBuiltinIslandsForTest, type ProbeProps } from "@zettel/test-islands";
 
 registerBuiltinIslandsForTest();
 
@@ -97,23 +97,21 @@ test("compose equals sequential application", () => {
   expect(materialize(apply(d, compose(t1, t2)))).toBe(materialize(apply(d1, t2)));
 });
 
+const flagOf = (d: Doc): unknown => ([...d.store.runs()].find((r): r is IslandRun => r.kind === "island")!.props as ProbeProps).flag;
+
 // FLIPPED (island-op-undo-barrier): this test used to pin "island ops are always a
 // barrier" — true when written, but that was a consequence of the barrier being
-// UNCONDITIONAL, not an intentional guarantee. Now that a registered island type's facet can
-// supply `invertChange`, an `addRow` against a "table" island (registered by
-// `registerBuiltinIslandsForTest` above) is invertible: base-diff style, undo of an ADD hides
-// the row (a grow-only set can't un-add — see invertTableChange's comment in island-table).
-test("invert of an island op (addRow) is invertible once its type is registered — undo hides the added row", () => {
-  const d = doc(tableIsland(pid("i", 0), [], []));
-  const t = tx({ origin: "a", peer: "a" }, addRow(pid("i", 0), pid("a", 1), "start"));
+// UNCONDITIONAL, not an intentional guarantee. A registered island type's facet can supply
+// `invertChange`, so a `setFlag` against the probe island (registered by
+// `registerBuiltinIslandsForTest` above) is invertible.
+test("invert of an island op (setFlag) is invertible once its type is registered — undo restores the flag", () => {
+  const d = doc(probeIsland(pid("i", 0), doc()));
+  const t = tx({ origin: "a", peer: "a" }, setFlag(pid("i", 0), pid("a", 1), true));
   const after = apply(d, t);
+  expect(flagOf(after)).toBe(true);
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) {
-    const restored = apply(after, inv.tx);
-    const isl = [...restored.store.runs()].find((r): r is IslandRun => r.kind === "island")!;
-    expect(isRowDead(isl, pid("a", 1))).toBe(true); // undo of addRow = hide it, not un-add it
-  }
+  if (inv.barrier === false) expect(flagOf(apply(after, inv.tx))).toBe(false);
 });
 
 test("invert of a path-scoped splice is invertible — the inverse carries the same path", () => {
@@ -130,17 +128,16 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
 
 // FLIPPED (island-op-undo-barrier): a MIXED transaction is a whole-txn barrier only
 // if SOME op in it can't be inverted (per-op facet check) — a splice and an
-// invertible island (table) op together both succeed, so the whole transaction inverts.
+// invertible island (probe) op together both succeed, so the whole transaction inverts.
 test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {
-  const d = doc(text(pid("base", 0), "ab"), tableIsland(pid("i", 0), [], []));
-  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "Z")]), addRow(pid("i", 0), pid("a", 1), "start"));
+  const d = doc(text(pid("base", 0), "ab"), probeIsland(pid("i", 0), doc()));
+  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "Z")]), setFlag(pid("i", 0), pid("a", 1), true));
   const after = apply(d, t);
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
   if (inv.barrier === false) {
     const restored = apply(after, inv.tx);
     expect(materialize(restored)).toBe(materialize(d)); // splice half restored (island contributes its own placeholder char)
-    const isl = [...restored.store.runs()].find((r): r is IslandRun => r.kind === "island")!;
-    expect(isRowDead(isl, pid("a", 1))).toBe(true); // island half restored (row hidden)
+    expect(flagOf(restored)).toBe(false); // island half restored
   }
 });

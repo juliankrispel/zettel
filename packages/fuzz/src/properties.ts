@@ -1,6 +1,5 @@
-import { apply, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, highClock, serialize, deserialize, type Doc, type Transaction, type PositionId } from "@zettel/model";
+import { apply, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, highClock, serialize, deserialize, liveBlockIds, type Doc, type Transaction, type PositionId } from "@zettel/model";
 import { project, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
-import { tableCells } from "@zettel/test-islands";
 
 const applyInOrder = (base: Doc, order: readonly Transaction[]): Doc => order.reduce((d, t) => apply(d, t), base);
 
@@ -106,13 +105,13 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
   const grid = (d: Doc) => {
     const isl = [...d.store.runs()].find((r) => r.kind === "island" && r.islandType === "table");
     if (!isl || isl.kind !== "island") return "no-table";
-    const { rowIds, colIds } = isl.props as unknown as { rowIds: { peer: string; counter: number }[]; colIds: { peer: string; counter: number }[] };
-    return `${rowIds.map((p) => `${p.peer}:${p.counter}`).join(",")}|${colIds.map((p) => `${p.peer}:${p.counter}`).join(",")}|${tableCells(isl).length}`;
+    const axis = (slotId: string): string => liveBlockIds(isl.slots[slotId]!).map((p) => `${p.peer}:${p.counter}`).join(",");
+    return `${axis("rows")}|${axis("columns")}`;
   };
   const [left, right] = bothOrders(base, t1, t2);
   if (grid(left) !== grid(right)) throw new Error(`table divergence: ${grid(left)} != ${grid(right)}`);
-  // Also compare the FULL projected tree — catches divergence in island `props` (e.g. the
-  // deletedRows/deletedCols tombstone set) that the live grid fingerprint alone would miss.
+  // Also compare the FULL projected tree — catches divergence in a cell slot that the live
+  // grid fingerprint alone would miss.
   if (stableStringify(project(left)) !== stableStringify(project(right)))
     throw new Error(`table projected-tree divergence:\n L=${stableStringify(project(left))}\n R=${stableStringify(project(right))}`);
 };

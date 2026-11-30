@@ -3,12 +3,12 @@ import {
   pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
   island,
   turnInto, indent, apply, emptyHistory, commit, undo, createAllocator, revive, isDeleted, attributesAt,
+  pidEquals,
   type Doc, type Run, type Transaction, type Path, type PositionId, type IslandRun,
 } from "@zettel/model";
 import {
-  tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey,
-  reviveRow, reviveColumn, isRowDead, isColDead, pidKey, probeIsland, setFlag,
-  type TableProps, type ProbeProps,
+  tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey, probeIsland, setFlag,
+  type ProbeProps,
 } from "@zettel/test-islands";
 import type { RegisterProbe } from "./properties.js";
 
@@ -203,8 +203,8 @@ export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction,
 // anchor while the other concurrently inserts after that same (now possibly-dead) anchor.
 export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Transaction]> => {
   // Anchor at a MIDDLE element (row:1 / col:1) so the removed anchor has a survivor after it,
-  // and insert ids use peer "zz" (sorts AFTER "row"/"col") so insertOrdered stops right after
-  // the anchor rather than appending — the exact shape that diverged pre-id-list-tombstones.
+  // and insert ids carry counters above the base's so an insert lands right after the anchor
+  // rather than after its successors — the exact shape that diverged pre-id-list-tombstones.
   const rowAfter = fc.constantFrom(pid("row", 0), pid("row", 1), pid("row", 2));
   const colAfter = fc.constantFrom(pid("col", 0), pid("col", 1), pid("col", 2));
   return fc.oneof(
@@ -387,6 +387,10 @@ const arbCrWrite: fc.Arbitrary<CrWrite> = fc.oneof(
 
 const linkValue = (peer: string, counter: number): string => `${peer}#${counter}`;
 
+// A row or column of the table is a block marker in its axis slot: revived by a splice there.
+const axisRevive = (slotId: "rows" | "columns", id: PositionId, livenessId: PositionId): Transaction["ops"][number] =>
+  ({ op: "splice", deleteIds: [], reviveIds: [id], livenessId, path: [{ islandId: CR_TABLE, slotId }] });
+
 // Every write's id is `pid(peer, counter)` with a counter unique across the scenario, so no two
 // writes share an identity and the winner is decided by the register, never by a duplicate.
 const buildCrWrite = (w: CrWrite, peer: string, counter: number, clock: number): Transaction => {
@@ -404,8 +408,8 @@ const buildCrWrite = (w: CrWrite, peer: string, counter: number, clock: number):
         ? removeMark(b, w.lo, hi, w.type, id)
         : addMark(b, w.lo, hi, w.type, id, w.type === "link" ? linkValue(peer, counter) : true));
     }
-    case "row": return tx(meta, w.dead ? removeRow(CR_TABLE, CR_ROWS[w.i]!, id) : reviveRow(CR_TABLE, CR_ROWS[w.i]!, id));
-    case "col": return tx(meta, w.dead ? removeColumn(CR_TABLE, CR_COLS[w.i]!, id) : reviveColumn(CR_TABLE, CR_COLS[w.i]!, id));
+    case "row": return tx(meta, w.dead ? removeRow(CR_TABLE, CR_ROWS[w.i]!, id) : axisRevive("rows", CR_ROWS[w.i]!, id));
+    case "col": return tx(meta, w.dead ? removeColumn(CR_TABLE, CR_COLS[w.i]!, id) : axisRevive("columns", CR_COLS[w.i]!, id));
     case "flag": return tx(meta, setFlag(CR_PROBE, id, w.value));
   }
 };
@@ -424,6 +428,13 @@ const livenessStampAt = (d: Doc, counter: number): unknown => {
       return r.livenessId ?? null;
   }
   throw new Error(`clockReachability: base position ${counter} missing`);
+};
+
+// The marker for a row or column in the table's axis slot.
+const axisMarker = (d: Doc, slotId: "rows" | "columns", id: PositionId): Run => {
+  const r = [...islandIn(d, CR_TABLE).slots[slotId]!.store.runs()].find((x) => x.kind === "marker" && pidEquals(x.id, id));
+  if (!r) throw new Error(`clockReachability: ${slotId} marker ${id.peer}:${id.counter} missing`);
+  return r;
 };
 
 export interface ClockReachabilityScenario {
@@ -485,22 +496,14 @@ export const arbClockReachability: fc.Arbitrary<ClockReachabilityScenario> = fc.
   CR_ROWS.forEach((row, i) => {
     const dead = finals.rows[i]!;
     const id = final({ kind: "row", i, dead });
-    probes.push({ name: `row ${row.counter} liveness`, read: (d) => isRowDead(islandIn(d, CR_TABLE), row), expected: dead });
-    probes.push({
-      name: `row ${row.counter} liveness stamp`,
-      read: (d) => (islandIn(d, CR_TABLE).props as unknown as TableProps).rowLiveness?.[pidKey(row)]?.livenessId ?? null,
-      expected: stamp(id),
-    });
+    probes.push({ name: `row ${row.counter} liveness`, read: (d) => axisMarker(d, "rows", row).deleted === true, expected: dead });
+    probes.push({ name: `row ${row.counter} liveness stamp`, read: (d) => axisMarker(d, "rows", row).livenessId ?? null, expected: stamp(id) });
   });
   CR_COLS.forEach((col, i) => {
     const dead = finals.cols[i]!;
     const id = final({ kind: "col", i, dead });
-    probes.push({ name: `column ${col.counter} liveness`, read: (d) => isColDead(islandIn(d, CR_TABLE), col), expected: dead });
-    probes.push({
-      name: `column ${col.counter} liveness stamp`,
-      read: (d) => (islandIn(d, CR_TABLE).props as unknown as TableProps).colLiveness?.[pidKey(col)]?.livenessId ?? null,
-      expected: stamp(id),
-    });
+    probes.push({ name: `column ${col.counter} liveness`, read: (d) => axisMarker(d, "columns", col).deleted === true, expected: dead });
+    probes.push({ name: `column ${col.counter} liveness stamp`, read: (d) => axisMarker(d, "columns", col).livenessId ?? null, expected: stamp(id) });
   });
   {
     const value = finals.flag;

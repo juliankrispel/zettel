@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, createAllocator, doc, marker, pid, text, tx, readingOf, spliceAt } from "@zettel/model";
+import { apply, createAllocator, doc, liveBlockIds, marker, pid, text, tx, readingOf, spliceAt } from "@zettel/model";
 import { blockInsertionOps, insertionSiteAt } from "./block-insertion.js";
 
 const empty = () => doc(marker(pid("a", 0), "paragraph"));
@@ -45,19 +45,17 @@ test("a stale or populated site refuses instead of moving the insert", () => {
   expect(alloc.alloc(1)[0]!.counter).toBe(1);
 });
 
-test("Table keeps exactly one paragraph carrier in place with a 3×3 island", async () => {
-  const { registerTableIsland } = await import("@zettel/island-table");
-  registerTableIsland();
+test("Table keeps exactly one paragraph carrier in place with a 3×3 island", () => {
   const before = doc(marker(pid("a", 0), "paragraph"), marker(pid("a", 1), "heading"), text(pid("a", 2), "After"));
   const built = blockInsertionOps(before, createAllocator("b", 1), "table", insertionSiteAt(before, sel())!, 0)!;
   const after = apply(before, tx({ origin: "user", peer: "a" }, ...built.ops));
   const runs = [...after.store.runs()].filter((r) => !r.deleted);
   expect(runs.map((r) => r.kind)).toEqual(["marker", "island", "marker", "text"]);
   expect(runs[0]).toMatchObject({ id: pid("a", 0), markerType: "paragraph" });
-  expect(runs[1]).toMatchObject({ islandType: "table", props: { rowIds: expect.any(Array), colIds: expect.any(Array) } });
+  expect(runs[1]).toMatchObject({ islandType: "table", props: {} });
   if (runs[1]!.kind !== "island") throw new Error("missing table");
-  expect((runs[1]!.props as { rowIds: unknown[] }).rowIds).toHaveLength(3);
-  expect((runs[1]!.props as { colIds: unknown[] }).colIds).toHaveLength(3);
+  expect(liveBlockIds(runs[1]!.slots["rows"]!)).toHaveLength(3);
+  expect(liveBlockIds(runs[1]!.slots["columns"]!)).toHaveLength(3);
   expect(built.select).toEqual({ lo: 1, hi: 1 });
   expect(built.focus).toEqual({ island: "b:1", slot: "b:1|b:2|b:5" });
   expect([...runs[1]!.slots["b:2|b:5"]!.store.runs()]).toMatchObject([

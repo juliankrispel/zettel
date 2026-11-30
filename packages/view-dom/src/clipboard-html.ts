@@ -418,11 +418,12 @@ class Builder {
     this.block("paragraph", { text: "", marks: [] }, parent);
     const rowIds = rows.map(() => this.alloc.alloc(1)[0]!);
     const colIds = Array.from({ length: width }, () => this.alloc.alloc(1)[0]!);
-    const slots: Record<string, Doc> = {};
+    const axis = (ids: readonly PositionId[]): Doc => doc(...ids.map((id) => marker(id, "paragraph")));
+    const slots: Record<string, Doc> = { rows: axis(rowIds), columns: axis(colIds) };
     const key = (r: number, c: number): string => `${rowIds[r]!.peer}:${rowIds[r]!.counter}|${colIds[c]!.peer}:${colIds[c]!.counter}`;
     // A spanning cell's content lands at its top-left position; the positions it covers stay unwritten.
     for (const cell of placed) slots[key(cell.row, cell.col)] = this.slot(cell.el.childNodes);
-    this.content.push(island(this.alloc.alloc(1)[0]!, "table", { rowIds, colIds }, slots));
+    this.content.push(island(this.alloc.alloc(1)[0]!, "table", {}, slots));
     this.inserted++;
   }
 }

@@ -7,7 +7,7 @@ import {
   type Doc, type IslandRun, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop } from "@zettel/editor-core";
-import { PROBE_TYPE, registerBuiltinIslandsForTest, tableIsland, type ProbeProps } from "@zettel/test-islands";
+import { PROBE_TYPE, registerBuiltinIslandsForTest, probeIsland, type ProbeProps } from "@zettel/test-islands";
 
 registerBuiltinIslandsForTest();
 
@@ -53,12 +53,9 @@ describe("malformed island props do not break the loop", () => {
 // must land above it, whether or not the island's type is registered.
 const flagByU40 = (type: string): IslandRun =>
   island(pid("peer", 1), type, { flag: true, flagBy: pid("u", 40) }, {});
-const tableWithU40 = (): IslandRun => tableIsland(pid("peer", 2), [pid("u", 40)], [pid("peer", 3)]);
 const cases: readonly (readonly [string, () => IslandRun])[] = [
   ["a registered probe", () => flagByU40(PROBE_TYPE)],
   ["an unregistered type with probe props", () => flagByU40("allocator-props-ids-unregistered")],
-  ["a registered table", tableWithU40],
-  ["an unregistered type with table props", () => ({ ...tableWithU40(), islandType: "allocator-props-ids-unregistered-table" })],
 ];
 
 describe("an id only inside island props is never re-minted", () => {
@@ -97,10 +94,6 @@ describe("an id range's last counter is never re-minted", () => {
 // id every shipped island change mints.
 describe("propsIds finds the id of every built-in island change", () => {
   const changes: readonly (readonly [string, Record<string, unknown>])[] = [
-    ["table", { kind: "addRow", id: pid("a", 1), after: pid("r", 7) }],
-    ["table", { kind: "addColumn", id: pid("a", 2), after: "start" }],
-    ["table", { kind: "setRowLiveness", id: pid("r", 2), deleted: true, livenessId: pid("l", 5) }],
-    ["table", { kind: "setColLiveness", id: pid("k", 2), deleted: false, livenessId: pid("l", 6) }],
     [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
   ];
   for (const [type, change] of changes) {
@@ -112,29 +105,29 @@ describe("propsIds finds the id of every built-in island change", () => {
 
 describe("a malformed island change does not break txn-loop integration", () => {
   const T = pid("t", 1);
-  const tableBase = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), tableIsland(T, [pid("r", 0)], [pid("c", 0)]));
-  // `after: 5` applies cleanly (the table facet appends the row) and is not an id.
+  const probeBase = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), probeIsland(T, doc()));
+  // `after: 5` rides along unread (the probe facet sets the flag) and is not an id.
   const bad: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
-    kind: "addRow", id: pid("p", 8), after: 5,
+    kind: "setFlag", id: pid("p", 8), value: true, after: 5,
   } }] };
   const next: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("p", 20), "X")] } }] };
   test("applyExternal of [bad, next] does not throw, and applies both", () => {
-    const loop = createTxnLoop(tableBase(), { peer: "u" });
+    const loop = createTxnLoop(probeBase(), { peer: "u" });
     let painted = false;
     expect(() => loop.applyExternal([bad, next], { afterApply: () => { painted = true; } })).not.toThrow();
-    expect((findIsland(loop.getDoc(), T)!.island.props as { rowIds: unknown[] }).rowIds).toHaveLength(2);
+    expect((findIsland(loop.getDoc(), T)!.island.props as ProbeProps).flag).toBe(true);
     expect(materialize(loop.getDoc())).toContain("X");
     expect(painted).toBe(true);
     expect(loop.takeHints()?.map((h) => h.txn)).toEqual([bad, next]);
   });
   test("observeIds of the bad change does not throw", () => {
-    const loop = createTxnLoop(tableBase(), { peer: "u" });
+    const loop = createTxnLoop(probeBase(), { peer: "u" });
     expect(() => loop.observeIds([bad, next])).not.toThrow();
   });
   test("an id only inside a change payload is observed: the next mint lands above it", () => {
-    const loop = createTxnLoop(tableBase(), { peer: "u" });
+    const loop = createTxnLoop(probeBase(), { peer: "u" });
     loop.applyExternal({ meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
-      kind: "addRow", id: pid("p", 9), after: pid("u", 60),
+      kind: "setFlag", id: pid("p", 9), value: true, by: pid("u", 60),
     } }] }, {});
     expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(60);
   });

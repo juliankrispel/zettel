@@ -175,13 +175,13 @@ export interface TxnLoop {
 //     props. It then recurses into every
 //     slot Doc -- each slot's own runs (via `idsInRun` again, so a nested island inside a
 //     slot is covered too) and its `markOps` ids. This is what makes an INSERTED,
-//     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with live
-//     rows/cols/cells) advance the clock past every id it carries, not just its own
+//     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with its
+//     row, column and cell slots) advance the clock past every id it carries, not just its own
 //     top-level `r.id`.
 //   - `idsInOp`, for an `op:"island"` change, scans the change PAYLOAD with the same
-//     structural `propsIds` (e.g. table's `addRow.id`/`after`,
-//     every `setRowLiveness.livenessId`). It needs no doc to resolve the target island's type
-//     in, so a change whose island this loop's doc does not hold yet is covered too.
+//     structural `propsIds` (e.g. the test probe's `setFlag.id`). It needs no doc to resolve
+//     the target island's type in, so a change whose island this loop's doc does not hold yet
+//     is covered too.
 const idsInRun = (r: Run): PositionId[] => {
   if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.peer, r.startId.counter + i));
   const ids: PositionId[] = [r.id];

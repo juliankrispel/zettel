@@ -432,24 +432,24 @@ const TABLE_COLS = 12;
 const CELL_CHARS = 12;
 const OUTER_PAD = 2000; // surrounding paragraph text on each side of the island
 
-const buildIslandDoc = (): { doc: Doc; rowIds: PositionId[]; colIds: PositionId[] } => {
-  const rowIds = Array.from({ length: TABLE_ROWS }, (_, r) => pid("row", r));
-  const colIds = Array.from({ length: TABLE_COLS }, (_, c) => pid("col", c));
+const buildIslandDoc = (): { doc: Doc; rows: PositionId[]; cols: PositionId[] } => {
+  const rows = Array.from({ length: TABLE_ROWS }, (_, r) => pid("row", r));
+  const cols = Array.from({ length: TABLE_COLS }, (_, c) => pid("col", c));
   const cells: Record<string, Doc> = {};
-  for (const rowId of rowIds) {
-    for (const colId of colIds) {
+  for (const rowId of rows) {
+    for (const colId of cols) {
       const cellId = pid(`cell${rowId.counter}_${colId.counter}`, 0);
       cells[cellKey(rowId, colId)] = { store: arrayStore([text(cellId, "z".repeat(CELL_CHARS))]), markOps: [] };
     }
   }
   const islandId = pid("table", 0);
-  const island = tableIsland(islandId, rowIds, colIds, cells);
+  const island = tableIsland(islandId, rows, cols, cells);
   const outerRuns: Run[] = [
     text(pid("outerA", 0), "x".repeat(OUTER_PAD)),
     island,
     text(pid("outerB", 0), "x".repeat(OUTER_PAD)),
   ];
-  return { doc: { store: sumTree(outerRuns), markOps: [] }, rowIds, colIds };
+  return { doc: { store: sumTree(outerRuns), markOps: [] }, rows, cols };
 };
 
 interface IslandRunResult {
@@ -463,8 +463,8 @@ interface IslandRunResult {
 
 const runIslandBench = (iters: number, seed: number): IslandRunResult => {
   process.stderr.write(`\n[island] building table doc (${TABLE_ROWS}x${TABLE_COLS} cells, ${CELL_CHARS} chars/cell, ${OUTER_PAD * 2} outer chars)…\n`);
-  const { doc: baseDoc, rowIds, colIds } = buildIslandDoc();
-  const cellCount = rowIds.length * colIds.length;
+  const { doc: baseDoc, rows, cols } = buildIslandDoc();
+  const cellCount = rows.length * cols.length;
   const islandLiveChars = cellCount * CELL_CHARS;
 
   const rnd = mulberry32(seed);
@@ -477,8 +477,8 @@ const runIslandBench = (iters: number, seed: number): IslandRunResult => {
   const projTimes: number[] = [];
   const totalTimes: number[] = [];
   for (let i = 0; i < iters; i++) {
-    const rowId = rowIds[Math.floor(rnd() * rowIds.length)]!;
-    const colId = colIds[Math.floor(rnd() * colIds.length)]!;
+    const rowId = rows[Math.floor(rnd() * rows.length)]!;
+    const colId = cols[Math.floor(rnd() * cols.length)]!;
     const path = [{ islandId: pid("table", 0), slotId: cellKey(rowId, colId) }];
     const cellDoc = ((): Doc => {
       const isl = [...d.store.runs()].find((r) => r.kind === "island");

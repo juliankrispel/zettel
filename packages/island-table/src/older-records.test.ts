@@ -2,12 +2,10 @@
 // Tables written before merged cells were dropped: a peer may still send a merge change, and a
 // stored record may still carry merge data in `props`. Neither is read any more.
 import { expect, test } from "vitest";
-import { apply, createAllocator, doc, marker, pid, requireIsland, text, tx, type Doc, type Skip } from "@zettel/model";
+import { apply, doc, marker, pid, requireIsland, serialize, text, tx, type Doc, type Skip } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "@zettel/view-dom";
-import { tableIsland, cellKey, invertTableChange, registerTableIsland, tableView, type TableChange } from "./index.js";
-
-registerTableIsland();
+import { tableIsland, cellKey, tableView } from "./index.js";
 
 const T = pid("t", 0);
 const [r0, r1, c0, c1] = [pid("r", 0), pid("r", 1), pid("c", 0), pid("c", 1)];
@@ -18,14 +16,14 @@ const twoByTwo = () => tableIsland(T, [r0, r1], [c0, c1], {
 });
 const mergeChange = { kind: "mergeCells", id: pid("m", 0), anchorRow: r0, anchorCol: c0, rows: [r0, r1], cols: [c0, c1] };
 
-test("a mergeCells change from an older peer is a no-op and reports no throw", () => {
+test("a mergeCells change from an older peer is skipped as a change to a type with no model code", () => {
   const before = doc(marker(pid("p", 0), "paragraph"), twoByTwo());
   const skips: Skip[] = [];
   let after: Doc | undefined;
   expect(() => { after = apply(before, tx({ peer: "old", origin: "peer" }, { op: "island", islandId: T, change: mergeChange }), (s) => skips.push(s)); }).not.toThrow();
-  expect(requireIsland(after!, T).island.props).toEqual(requireIsland(before, T).island.props);
-  expect(skips).toEqual([]);
-  expect(invertTableChange(twoByTwo(), mergeChange as unknown as TableChange, createAllocator("u", 1))).toBeNull();
+  expect(serialize(after!)).toEqual(serialize(before));
+  expect(requireIsland(after!, T).island).toBe(requireIsland(before, T).island);
+  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type"]);
 });
 
 test("a table whose props still carry a merges array renders as a plain grid", () => {

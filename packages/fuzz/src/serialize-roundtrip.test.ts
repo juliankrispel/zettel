@@ -120,8 +120,8 @@ test("round-trip: semantic identity + byte fixpoint over marker/block edits", ()
 });
 
 // Corpus 4: island docs (editable-slot island + table island) with concurrent
-// slot/table-structural edits — exercises the recursive slots: SlotId->Doc round-trip
-// and island props (rowIds/colIds) surviving verbatim.
+// slot/table-structural edits — exercises the recursive slots: SlotId->Doc round-trip,
+// the table's `rows` and `columns` slots (tombstones included) among them.
 test("round-trip: semantic identity + byte fixpoint over island/table docs", () => {
   fc.assert(
     fc.property(

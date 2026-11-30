@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { afterEach, expect, test } from "vitest";
+import {
+  apply, createAllocator, createSchema, defineBlock, doc, docAtPath, getIslandModel, indent, invert, liveBlockIds, marker,
+  pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
+} from "@zettel/model";
+import { islandSlotDocs, project, type BlockNode, type IslandNode } from "@zettel/projection";
+import { mount, render, type MountHandle } from "@zettel/view-dom";
+import { addColumn, addRow, cellKey, removeColumn, removeRow, tableIsland, tableView } from "./index.js";
+
+const T = pid("t", 0);
+const tZid = `${T.peer}:${T.counter}`;
+const [r0, r1] = [pid("r", 1), pid("r", 2)];
+const [c0, c1, c2] = [pid("c", 1), pid("c", 2), pid("c", 3)];
+const views = { table: tableView };
+const cell = (peer: string, s: string): Doc => doc(marker(pid(peer, 0), "paragraph"), text(pid(peer, 1), s));
+const seed = (rows: PositionId[] = [r0, r1], cols: PositionId[] = [c0, c1, c2], cells: Record<string, Doc> = {}): Doc =>
+  doc(marker(pid("p", 0), "paragraph"), tableIsland(T, rows, cols, cells));
+const slotOf = (d: Doc, slotId: string): Doc => requireIsland(d, T).island.slots[slotId]!;
+const ids = (list: readonly PositionId[]): string[] => list.map((id) => `${id.peer}:${id.counter}`);
+const rowsOf = (d: Doc): string[] => ids(liveBlockIds(slotOf(d, "rows")));
+const change = (d: Doc, peer: string, op: Op, clock?: number, onSkip?: (s: Skip) => void): Doc =>
+  apply(d, tx({ peer, origin: "test", ...(clock === undefined ? {} : { clock }) }, op), onSkip);
+const bothOrders = (d: Doc, a: [string, Op, number?], b: [string, Op, number?]): [Doc, Doc] => [
+  change(change(d, ...a), ...b),
+  change(change(d, ...b), ...a),
+];
+const trs = (root: HTMLElement): HTMLTableRowElement[] => [...root.querySelectorAll("tr")];
+const drawn = (d: Doc): HTMLElement => render(d, project(d), { views }).root;
+
+let handle: MountHandle | undefined;
+let host: HTMLElement | undefined;
+afterEach(() => { handle?.destroy(); handle = undefined; host?.remove(); host = undefined; });
+const mounted = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  handle = mount(host, d, { views, ...opts });
+  return handle;
+};
+
+test("tableIsland builds rows and columns as slots and stores nothing in props", () => {
+  const written = cell("w", "W");
+  const run = tableIsland(T, [r0, r1], [c0, c1, c2], { [cellKey(r0, c1)]: written });
+  expect(run.props).toEqual({});
+  expect(liveBlockIds(run.slots["rows"]!)).toEqual([r0, r1]);
+  expect(liveBlockIds(run.slots["columns"]!)).toEqual([c0, c1, c2]);
+  expect(run.slots[cellKey(r0, c1)]).toBe(written);
+  expect(Object.keys(run.slots).sort()).toEqual(["columns", cellKey(r0, c1), "rows"].sort());
+});
+
+test("addRow, addColumn, removeRow and removeColumn are path splices that read no document", () => {
+  const x = pid("x", 9), l = pid("l", 4);
+  for (const outer of [undefined, [{ islandId: pid("o", 0), slotId: "body" }]]) {
+    const at = (slotId: string) => [...(outer ?? []), { islandId: T, slotId }];
+    expect(addRow(T, x, r0, outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: r0, content: [marker(x, "paragraph")] }, path: at("rows") });
+    expect(addRow(T, x, "start", outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(x, "paragraph")] }, path: at("rows") });
+    expect(addColumn(T, x, c0, outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: c0, content: [marker(x, "paragraph")] }, path: at("columns") });
+    expect(removeRow(T, r0, l, outer)).toEqual({ op: "splice", deleteIds: [r0], livenessId: l, path: at("rows") });
+    expect(removeColumn(T, c0, l, outer)).toEqual({ op: "splice", deleteIds: [c0], livenessId: l, path: at("columns") });
+  }
+});
+
+test("two peers adding a row after the same row agree on the order, in both delivery orders", () => {
+  const [ab, ba] = bothOrders(seed(), ["a", addRow(T, pid("a", 10), r0)], ["b", addRow(T, pid("b", 10), r0)]);
+  expect(rowsOf(ab)).toEqual(rowsOf(ba));
+  expect(rowsOf(ab)).toEqual(["r:1", "b:10", "a:10", "r:2"]);
+});
+
+test("a row added after a row another peer removed is shown in its place, in both delivery orders", () => {
+  const [ab, ba] = bothOrders(seed(), ["a", removeRow(T, r0, pid("a", 11))], ["b", addRow(T, pid("b", 10), r0)]);
+  expect(rowsOf(ab)).toEqual(rowsOf(ba));
+  expect(rowsOf(ab)).toEqual(["b:10", "r:2"]);
+});
+
+test("a remove and a revive of the same row agree, the later clock winning, in both delivery orders", () => {
+  const removed = change(seed(), "a", removeRow(T, r1, pid("a", 11)), 1);
+  const revive: Op = { op: "splice", deleteIds: [], reviveIds: [r1], livenessId: pid("a", 12), path: [{ islandId: T, slotId: "rows" }] };
+  const [az, za] = bothOrders(removed, ["a", revive, 3], ["z", removeRow(T, r1, pid("z", 13)), 2]);
+  expect(rowsOf(az)).toEqual(rowsOf(za));
+  expect(rowsOf(az)).toEqual(["r:1", "r:2"]);
+});
+
+test("a removed row's cells stay stored, and the inverse of the remove makes the row live again", () => {
+  const before = seed([r0, r1], [c0], { [cellKey(r0, c0)]: cell("w", "kept") });
+  const t = tx({ peer: "a", origin: "test" }, removeRow(T, r0, pid("a", 11)));
+  const after = apply(before, t);
+  expect(rowsOf(after)).toEqual(["r:2"]);
+  expect(Object.keys(requireIsland(after, T).island.slots)).toContain(cellKey(r0, c0));
+  const inv = invert(t, before, createAllocator("a", 100));
+  expect(inv.barrier).toBe(false);
+  if (inv.barrier) return;
+  const undone = apply(after, inv.tx);
+  expect(rowsOf(undone)).toEqual(["r:1", "r:2"]);
+  expect(trs(drawn(undone))[0]!.textContent).toBe("kept");
+});
+
+test("an unknown anchor refuses the insert", () => {
+  const other = pid("other-table-row", 3);
+  const skips: Skip[] = [];
+  let after: Doc | undefined;
+  expect(() => { after = change(seed(), "a", addRow(T, pid("a", 10), other), undefined, (s) => skips.push(s)); }).not.toThrow();
+  expect(skips.map((s) => s.code)).toEqual(["anchor-absent"]);
+  expect(rowsOf(after!)).toEqual(["r:1", "r:2"]);
+  expect(trs(drawn(after!))).toHaveLength(2);
+});
+
+test("text and nested blocks in the rows slot do not change the table", () => {
+  const path = [{ islandId: T, slotId: "rows" }];
+  const d = seed();
+  const typed = change(d, "a", spliceAt(slotOf(d, "rows"), 1, 0, [text(pid("a", 20), "words")], undefined, path));
+  const nested = change(typed, "a", indent(slotOf(typed, "rows"), r1, r0, pid("a", 21), path));
+  expect(positionCount(docAtPath(nested, path))).toBe(7);
+  expect(rowsOf(nested)).toEqual(["r:1", "r:2"]);
+  const rows = trs(drawn(nested));
+  expect(rows).toHaveLength(2);
+  expect(rows.map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);
+});
+
+test("the view draws live rows × live columns, one region per pair, in order", () => {
+  const d = seed();
+  const rows = trs(drawn(d));
+  expect(rows).toHaveLength(2);
+  expect(rows.map((tr) => [...tr.querySelectorAll("td")].map((td) => td.getAttribute("data-z-slot")))).toEqual(
+    [r0, r1].map((r) => [c0, c1, c2].map((c) => `${tZid}|${cellKey(r, c)}`)),
+  );
+  expect(rows.flatMap((tr) => [...tr.querySelectorAll("td")].map((td) => td.getAttribute("data-z-table-cell")))).toEqual(
+    [r0, r1].flatMap((r) => [c0, c1, c2].map((c) => `${tZid}|${cellKey(r, c)}`)),
+  );
+  const h = mounted(d);
+  h.dispatch(removeRow(T, r0, pid("a", 11)));
+  expect(trs(host!)).toHaveLength(1);
+  expect(trs(host!)[0]!.querySelectorAll("td")).toHaveLength(3);
+});
+
+test("an unwritten cell is an empty region without a mount and holds one block under a mount", () => {
+  const d = seed([r0], [c0, c1], { [cellKey(r0, c0)]: cell("w", "W") });
+  const unwritten = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>(`[data-z-slot="${tZid}|${cellKey(r0, c1)}"]`)!;
+  expect(unwritten(drawn(d)).childNodes).toHaveLength(0);
+  mounted(d);
+  expect(unwritten(host!).children).toHaveLength(1);
+});
+
+test("removing the last row then adding one at start", () => {
+  const d = seed([r0], [c0], { [cellKey(r0, c0)]: cell("w", "old") });
+  const h = mounted(d);
+  h.dispatch(removeRow(T, r0, pid("a", 11)));
+  expect(rowsOf(h.getDoc())).toEqual([]);
+  expect(trs(host!)).toHaveLength(0);
+  h.dispatch(addRow(T, pid("a", 12), "start"));
+  expect(rowsOf(h.getDoc())).toEqual(["a:12"]);
+  expect(trs(host!)).toHaveLength(1);
+  expect(host!.querySelector("td")!.textContent).toBe("");
+});
+
+test("a table under a schema with no paragraph block still draws its rows and columns", () => {
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: defineBlock("line") });
+  const d = doc(marker(pid("p", 0), "line"), tableIsland(T, [r0, r1], [c0, c1, c2]));
+  mounted(d, { schema: lines });
+  expect(trs(host!).map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);
+});
+
+test("the table registers nothing", () => {
+  expect(getIslandModel("table")).toBeUndefined();
+  const d = seed([r0, r1], [c0, c1, c2], { [cellKey(r1, c2)]: cell("w", "W") });
+  const node = (project(d).children[0] as BlockNode).inline[0] as IslandNode;
+  expect(Object.keys(node.slots).sort()).toEqual(["columns", cellKey(r1, c2), "rows"].sort());
+  expect(Object.keys(islandSlotDocs(node)!).sort()).toEqual(["columns", cellKey(r1, c2), "rows"].sort());
+  const grown = change(d, "a", addRow(T, pid("a", 10), r1));
+  expect(rowsOf(grown)).toEqual(["r:1", "r:2", "a:10"]);
+  expect(positionCount(slotOf(grown, "rows"))).toBe(3);
+});

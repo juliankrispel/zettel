@@ -5,7 +5,7 @@ import type { Doc } from "./doc.js";
 import { materialize } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
-import { addRow } from "@zettel/test-islands";
+import { setFlag } from "@zettel/test-islands";
 import { addMark, attributesAt } from "./marks.js";
 import { emptyHistory, commit, undo, redo, topUnit, topUnitToUndo, topUnitToRedo } from "./history.js";
 import type { EntryKind, HistoryEntry } from "./history.js";
@@ -336,7 +336,7 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   // on the target island's registered facet — but here the island itself doesn't exist, so
   // `invert` can't resolve a pre-op island state to invert against and falls back to a
   // graceful barrier (see transaction.ts's `findIslandRun`/island branch in `invertWith`).
-  const t2 = tx({ origin: "a", peer: "a" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const t2 = tx({ origin: "a", peer: "a" }, setFlag(pid("island", 0), pid("row", 0), true));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("abc"); // island op was a no-op on this doc's content
 
@@ -364,7 +364,7 @@ test("a barrier entry is its own unit even with a shared undoGroup", () => {
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("abcd");
 
-  const t3 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const t3 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, setFlag(pid("island", 0), pid("row", 0), true));
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abcd"); // island op is a no-op on this doc's content, but IS a barrier
 

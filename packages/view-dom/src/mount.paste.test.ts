@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, type IslandRun } from "@zettel/model";
-import { registerTableIsland } from "@zettel/island-table";
+import { doc, marker, text, pid, materialize, liveBlockIds, type IslandRun } from "@zettel/model";
 import { builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -45,7 +44,6 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
-  registerTableIsland();
   root = document.createElement("div");
   document.body.appendChild(root);
 });
@@ -210,10 +208,9 @@ test("a pasted HTML table with rowspan and colspan arrives as a plain grid with 
   );
 
   const table = [...handle.getDoc().store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table")!;
-  const props = table.props as { rowIds: readonly unknown[]; colIds: readonly unknown[] };
-  expect(props.rowIds).toHaveLength(3);
-  expect(props.colIds).toHaveLength(2);
-  expect("merges" in table.props).toBe(false);
+  expect(table.props).toEqual({});
+  expect(liveBlockIds(table.slots["rows"]!)).toHaveLength(3);
+  expect(liveBlockIds(table.slots["columns"]!)).toHaveLength(2);
   expect([...root.querySelectorAll("table tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent)))
     .toEqual([["A", "B"], ["", "C"], ["D", ""]]);
   for (const td of root.querySelectorAll("table td")) {
@@ -228,9 +225,8 @@ test("a pasted table cell with an enormous rowspan does not hang and keeps its t
   firePaste("A\tB", root, `<table><tr><td rowspan="65534">A</td><td>B</td></tr></table>`);
 
   const table = [...handle.getDoc().store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table")!;
-  const props = table.props as { rowIds: readonly unknown[]; colIds: readonly unknown[] };
-  expect(props.rowIds).toHaveLength(1);
-  expect(props.colIds).toHaveLength(2);
+  expect(liveBlockIds(table.slots["rows"]!)).toHaveLength(1);
+  expect(liveBlockIds(table.slots["columns"]!)).toHaveLength(2);
   expect([...root.querySelectorAll("table td")].map((td) => td.textContent)).toEqual(["A", "B"]);
 });
 

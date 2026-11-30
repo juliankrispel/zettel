@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, addRow, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // mount() is island-AGNOSTIC (it no longer auto-registers) -- register the built-in island
@@ -366,4 +366,23 @@ test("burst-continue is gated on the undo tail: type B, type A, return to END of
   }
 
   expect(handle.escapes()).toBe(0);
+});
+
+test("a mounted table draws its rows with decorations and the mount's tree transforms on", () => {
+  const d = doc(
+    marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "seen"),
+    tableIsland(ISLAND, [pid("r", 1), pid("r", 2)], [COL0, COL1]),
+  );
+  handle = mount(root, d, {
+    views: builtinViewsForTest,
+    decorations: () => [{ block: pid("p", 0), from: 0, to: 2, className: "lit" }],
+    showBlock: (type) => type !== "heading",
+  });
+  expect(root.querySelector(".lit")).not.toBeNull();
+  expect(root.textContent).not.toContain("hidden");
+  const widths = (): number[] => [...root.querySelectorAll("tr")].map((tr) => tr.querySelectorAll("td").length);
+  expect(widths()).toEqual([2, 2]);
+  handle.dispatch(addRow(ISLAND, pid("a", 10), pid("r", 2)));
+  expect(widths()).toEqual([2, 2, 2]);
 });

@@ -7,7 +7,6 @@
 // the insertion is refused even though the commit itself would win.
 import { expect, test } from "vitest";
 import { createAllocator, doc, highClock, isDeleted, marker, pid, readingOf, spliceAt, text, turnInto } from "@zettel/model";
-import { registerTableIsland } from "@zettel/island-table";
 import { blockInsertionOps, insertionSiteAt } from "./block-insertion.js";
 import { createEditor } from "./index.js";
 
@@ -24,7 +23,6 @@ const mounted = () => {
 };
 
 test("a table inserts into an empty block that was turned into a heading through the engine", () => {
-  registerTableIsland();
   const { editor, el } = mounted();
   editor.dispatchRoot(turnInto(editor.doc, H, "heading", pid("user", 900)));
   expect(readingOf(editor.doc).blockInfo(H)?.type).toBe("heading");

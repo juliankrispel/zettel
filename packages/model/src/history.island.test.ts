@@ -2,11 +2,11 @@
 // characterization gates, not new behavior — pins 8 and 9 of
 // docs/superpowers/specs/2026-07-24-island-op-undo-barrier-design.md.
 //
-// Pin 8 (composite group-undo) is the headline: table (a grow-only-set + LWW liveness
-// register family) and the test probe (a plain LWW register family) are two INDEPENDENT
-// register shapes. This file proves BOTH invert through the SAME `invert`/History engine in
-// ONE undo walk, in the SAME doc, in the SAME transaction. `@zettel/test-islands` registers
-// the built-in island types and the probe (see its `registerBuiltinIslandsForTest`), so this
+// Pin 8 (composite group-undo) is the headline: a table row (a splice into the island's `rows`
+// slot, decided by core's liveness register) and the test probe (an island op on a plain LWW
+// register) are two INDEPENDENT register shapes. This file proves BOTH invert through the SAME
+// `invert`/History engine in ONE undo walk, in the SAME doc, in the SAME transaction.
+// `@zettel/test-islands` registers the probe (see its `registerBuiltinIslandsForTest`), so this
 // file can build a doc mixing a table island and a probe island without importing
 // `@zettel/view-dom` directly (that shielding is test-islands' whole reason to exist).
 import { test, expect } from "vitest";
@@ -19,10 +19,12 @@ import { tx, apply, invert } from "./transaction.js";
 import { addMark, attributesAt } from "./marks.js";
 import { emptyHistory, commit, undo, redo } from "./history.js";
 import {
-  registerBuiltinIslandsForTest, tableIsland, removeRow, reviveRow, isRowDead,
+  registerBuiltinIslandsForTest, tableIsland, removeRow,
   probeIsland, setFlag, PROBE_TYPE, type ProbeProps,
 } from "@zettel/test-islands";
 import type { IslandRun } from "./runs.js";
+import type { PositionId } from "./ids.js";
+import { liveBlockIds } from "./whole-record.js";
 
 registerBuiltinIslandsForTest();
 
@@ -31,6 +33,8 @@ const findTable = (d: Doc): IslandRun => {
   if (!isl) throw new Error("no table island found");
   return isl;
 };
+const isRowDead = (table: IslandRun, row: PositionId): boolean =>
+  !liveBlockIds(table.slots["rows"]!).some((id) => id.peer === row.peer && id.counter === row.counter);
 const findProbe = (d: Doc): IslandRun => {
   const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === PROBE_TYPE);
   if (!isl) throw new Error("no probe island found");
@@ -64,8 +68,7 @@ test("composite group-undo (pin 8): ONE tx batch with a table removeRow AND a pr
   if (inv.barrier) throw new Error("unreachable");
 
   // ONE inverse tx, carrying BOTH halves — not two separate corrections.
-  expect(inv.tx.ops.length).toBe(2);
-  expect(inv.tx.ops.every((op) => op.op === "island")).toBe(true);
+  expect(inv.tx.ops.map((op) => op.op).sort()).toEqual(["island", "splice"]);
 
   const restored = apply(after, inv.tx);
   expect(isRowDead(findTable(restored), ROW)).toBe(false); // table half restored
@@ -125,7 +128,7 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   const before = d;
   const t = tx(
     { origin: "test", peer: "a" },
-    reviveRow(TABLE, ROW, pid("a", 10)),
+    { op: "splice", deleteIds: [], reviveIds: [ROW], livenessId: pid("a", 10), path: [{ islandId: TABLE, slotId: "rows" }] },
     setFlag(PROBE, pid("a", 11), false),
   );
   d = apply(d, t);
@@ -180,10 +183,7 @@ test("undo of a transaction that inserts an island and marks inside its slot rem
 // `flag: false` register entry, not the pristine doc's true-absent state. Both are the same
 // EFFECTIVE reading (unset); normalizing here asserts that effective-state invariant (what this
 // property is actually about) rather than an internal-representation identity the register
-// model was never designed to preserve across many undo hops (isRowDead's table-liveness
-// register has the identical "no-such-key = default" shape and needs no normalization only
-// because ALL fixture rows here start pre-seeded into the register-free "alive by default"
-// case throughout — i.e. by construction, not by a different rule).
+// model was never designed to preserve across many undo hops.
 const snap = (d: Doc): string => {
   const n = positionCount(d);
   const attrs: string[] = [];

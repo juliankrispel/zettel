@@ -1,5 +1,5 @@
 // A test-only island type: one `body` slot, a last-writer-wins `flag` prop, and an id-range prop.
-// Core tests use it as "a second registered island type that is not the table".
+// Core tests use it as an island type with registered model and projection code.
 import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, IslandChange, Allocator, Stamp } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";

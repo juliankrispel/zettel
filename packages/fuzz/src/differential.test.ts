@@ -313,7 +313,7 @@ const arbReplaceRunBase: fc.Arbitrary<{ base: Run[]; islandId: PositionId }> = f
     const runs: Run[] = [];
     let c = 0;
     parts.forEach((p, i) => {
-      if (i === islandIdx) runs.push(island(islandId, "widget", { rows: 1 })); // NOT "table" — segment.ts special-cases that islandType and expects TableProps (rowIds/colIds), which this generic props shape doesn't provide
+      if (i === islandIdx) runs.push(island(islandId, "widget", { rows: 1 }));
       if (p.isMarker) runs.push(marker(pid("base", c++), "paragraph"));
       else { runs.push(text(pid("base", c), p.s)); c += p.s.length; }
     });
