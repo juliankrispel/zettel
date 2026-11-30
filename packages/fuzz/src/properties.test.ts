@@ -11,9 +11,6 @@ import {
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
   idUniquenessReachable, reviveRegisterConvergence, correctionLocality,
 } from "./properties.js";
-import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
-
-registerBuiltinIslandsForTest(); // table structural ops (arbIslandPair/arbTableStressPair) apply through the model facet
 
 test("M0 properties hold over concurrent splice pairs", () => {
   fc.assert(
@@ -110,10 +107,9 @@ test("concurrent delete/revive of a shared position converges (register LWW-max)
   );
 });
 
-// islands.ts's insertOrdered/removeId still filter row/col id-lists with no tombstone (a known
-// divergence risk). This forces the two highest-risk shapes — concurrent
-// same-anchor addRow/addColumn, and concurrent remove-row/insert-after-that-row — and checks
-// the id-list still converges cross-peer at scale.
+// A table's rows and columns are block markers in two slots, ordered by the splice rule. This
+// forces the two highest-risk shapes — concurrent same-anchor addRow/addColumn, and concurrent
+// remove-row/insert-after-that-row — and checks the rows and columns converge cross-peer at scale.
 test("table row/column id-list converges under concurrent same-anchor structural edits", () => {
   fc.assert(
     fc.property(

@@ -657,11 +657,7 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
 // Step 4b -- the crossed gate: islands and composition are two features flowing through
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
 // isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
-// (no view) -- deliberately NOT "table", because fix round 2 added a `registerBuiltinIslandsForTest()`
-// call at this file's module scope (for the with-a-view island gate further down), which
-// registers "table" globally for every test in this file; naming this island "table" would
-// try to project it as a REAL table with none of `tableIsland`'s required row/col/slot props,
-// crashing island-table's projector. "unregistered-widget"
+// (no view). "unregistered-widget"
 // stays outside every name `registerBuiltinIslandsForTest` knows, and this mount is handed no `views`, so render.ts's generic
 // placeholder path renders it as a single "￼" text node inline within the SAME paragraph
 // as the surrounding text runs -- exactly the shape block-text.ts's own agedDoc fixture

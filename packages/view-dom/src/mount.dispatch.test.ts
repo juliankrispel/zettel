@@ -7,10 +7,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import type { PositionId } from "@zettel/model";
-import { tableIsland, cellKey, addColumn, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, addColumn, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
-
-registerBuiltinIslandsForTest(); // idempotent; the addColumn gate needs the table island's model+projection facets
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 

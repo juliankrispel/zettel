@@ -663,13 +663,13 @@ test("reference-skipped CONTAINER re-records its children into the fresh OffsetM
 
 test("reconcile keeps a table island's <table> shell and <td> cell hosts reference-stable (interior untouched) across an edit to a DIFFERENT, outer paragraph", () => {
   const T = pid("t", 0), R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1);
-  const tableCells = {
+  const cells = {
     [cellKey(R, C0)]: doc(marker(pid("p0", 0), "paragraph"), text(pid("p0", 1), "A")),
     [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
   };
   const d1 = doc(
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"), // the outer paragraph (will be edited)
-    marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], tableCells), // the table (untouched)
+    marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells), // the table (untouched)
   );
   const { root } = render(d1, project(d1), { views: builtinViewsForTest });
   expect(root.children).toHaveLength(2);
@@ -686,7 +686,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
   // is byte-for-byte the same run in d2 as in d1.
   const d2 = doc(
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hiya"),
-    marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], tableCells),
+    marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells),
   );
   reconcile(root, project(d2), undefined, undefined, { views: builtinViewsForTest });
 

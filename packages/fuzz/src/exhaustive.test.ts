@@ -8,15 +8,11 @@ import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
 } from "./properties.js";
-import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
-
-registerBuiltinIslandsForTest(); // table structural ops (arbIslandPair/arbTableStressPair) apply through the model facet
 
 // Slice 5 Task 6: the model-exit criterion. Mirrors every property block in properties.test.ts
-// (each still at 2000 runs there) but at 100k runs — the real stress test for the table id-list
-// (islands.ts's filter-based insertOrdered/removeId, flagged as a divergence risk
-// no tombstone protects against), and for every other convergence/totality/determinism property
-// besides.
+// (each still at 2000 runs there) but at 100k runs — the real stress test for the table's rows
+// and columns under concurrent structural edits, and for every other
+// convergence/totality/determinism property besides.
 //
 // Gated on ZETTEL_EXHAUSTIVE=1 so the default `pnpm test` (2k, fast) is unaffected; invoke via
 // `pnpm fuzz:exhaustive`.
@@ -95,8 +91,8 @@ t("exhaustive: coincident multi-char inserts stay non-interleaving, three-way, a
   );
 }, TIMEOUT_MS);
 
-// CRITICAL: the real test of whether the table id-list diverges cross-peer — filter-based
-// insertOrdered/removeId at 50x the sample size of the default suite's 2k run.
+// CRITICAL: the real test of whether the table's rows and columns diverge cross-peer, at 50x
+// the sample size of the default suite's 2k run.
 t("exhaustive: table row/column id-list convergence under structural stress at 100k", () => {
   fc.assert(
     fc.property(

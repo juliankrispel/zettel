@@ -12,7 +12,7 @@ import {
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 import { reconcile } from "./reconcile.js";
-import { tableIsland, cellKey, addRow, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, probeIsland, setFlag, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
 
 // mount() is island-AGNOSTIC (it never auto-registers) -- register the built-in island
 // types explicitly, same as every other island-touching view-dom test.
@@ -167,25 +167,22 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
   for (const op of undoMarkOps) expect(pidCompare(op.markOp.id, remoteMarkId)).toBeGreaterThan(0);
 });
 
-test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an island change payload (addRow.id), not just the op's own islandId", () => {
-  // A table already lives in the local doc (islandId + row/col ids all on OTHER peers, so
-  // they never compete with the local "user" allocator's own high-water mark).
+test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an island change payload (setFlag.id), not just the op's own islandId", () => {
+  // A probe island already lives in the local doc (its id on ANOTHER peer, so it never
+  // competes with the local "user" allocator's own high-water mark).
   const ISLAND = pid("t", 0);
-  const ROW0 = pid("r", 0);
-  const COL0 = pid("c", 0);
-  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
   const baseDoc = doc(
     marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"),
-    tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }),
+    probeIsland(ISLAND, doc()),
   );
   handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest }); // local allocator: peer "user", starts at 1
 
   // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
-  // above) whose addRow MINTS a fresh row id at a counter far ahead of the local
+  // above) whose setFlag MINTS a fresh id at a counter far ahead of the local
   // allocator's high-water (1). The op's own `islandId` (ISLAND, peer "t") never touches
   // the "user" allocator -- only `change.id` does, and `change` is opaque to core.
   const remoteRowId = pid("user", 50);
-  const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, addRow(ISLAND, remoteRowId, "start"));
+  const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, setFlag(ISLAND, remoteRowId, true));
   handle.applyExternal(remoteTxn);
 
   // A LOCAL edit right after: its freshly-minted id comes off the SAME "user" allocator --
@@ -208,7 +205,7 @@ test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an 
   handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest }); // local allocator: peer "user", starts at 1
 
   // A same-peer remote SPLICE inserting an already-populated table -- every id it carries
-  // (its own top-level id, its rowIds/colIds, and the ids inside its cell slot Doc) is on
+  // (its own top-level id and the ids inside its row, column and cell slot Docs) is on
   // peer "user" at counters ABOVE the local allocator's high-water. The highest of these
   // (the cell's marker, counter 64) sits inside a SLOT DOC -- reachable only by recursing
   // through the island's `slots`, not from the island's own `r.id` alone.

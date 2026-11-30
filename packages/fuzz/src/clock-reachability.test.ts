@@ -18,7 +18,7 @@ import {
   reviveRegisterConvergence, serializeRoundTrip, idUniquenessReachable, bothOrders,
 } from "./properties.js";
 
-registerBuiltinIslandsForTest(); // table row/column liveness and probe flag apply through the island facets
+registerBuiltinIslandsForTest(); // the probe flag applies through its island facet
 
 // Byte identity across both orders. `convergence` compares `materialize`, which cannot
 // see WHICH stamp won a liveness register (two deletes read the same either way); the bytes can.

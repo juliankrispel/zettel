@@ -18,15 +18,15 @@ const axis = (ids: readonly PositionId[]): Doc => ({ store: arrayStore(ids.map((
 
 export const tableIsland = (
   id: PositionId,
-  rowIds: readonly PositionId[],
-  colIds: readonly PositionId[],
+  rows: readonly PositionId[],
+  columns: readonly PositionId[],
   cells: Readonly<Record<SlotId, Doc>> = {},
 ): IslandRun => ({
   kind: "island",
   id,
   islandType: "table",
   props: {},
-  slots: { rows: axis(rowIds), columns: axis(colIds), ...cells },
+  slots: { rows: axis(rows), columns: axis(columns), ...cells },
 });
 
 const into = (islandId: PositionId, slotId: SlotId, path?: Path): Path => [...(path ?? []), { islandId, slotId }];
