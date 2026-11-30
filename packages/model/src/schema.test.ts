@@ -322,10 +322,8 @@ describe("island definitions", () => {
     expect(defineIsland("card").attrs).toEqual({});
   });
 
-  test("an island's attribute names are read from the schema, and data.islands describes them", () => {
+  test("data.islands describes an island's attributes", () => {
     const s = createSchema({ ...base, use: [p, figure] });
-    expect(s.islandAttrNamesOf("figure")).toEqual(["width"]);
-    expect(s.islandAttrNamesOf("nope")).toEqual([]);
     expect(s.data.islands).toEqual({ figure: { attrs: { width: "number" } } });
     expect(Object.isFrozen(s.data.islands)).toBe(true);
     expect(createSchema({ ...base, use: p }).data.islands).toEqual({});

@@ -82,7 +82,6 @@ export interface Schema {
   canContain(parentType: string, childType: string): boolean;
   defaultContainerOf(childType: string): string | undefined;
   attrNamesOf(blockType: string): readonly string[];
-  islandAttrNamesOf(islandType: string): readonly string[];
   isAttr(name: string): boolean;
   markBias(name: string): MarkTypeConfig;
 }
@@ -232,7 +231,6 @@ export const createSchema = (spec: {
     canContain,
     defaultContainerOf: (child) => resolved.get(child)?.defaultContainer,
     attrNamesOf: (type) => Object.keys(resolved.get(type)?.attrs ?? {}),
-    islandAttrNamesOf: (type) => Object.keys(islands.get(type)?.attrs ?? {}),
     isAttr: (name) => attrOwners.has(name),
     markBias: (name) => {
       if (name === "blockType" || name === "parent" || attrOwners.has(name)) return FIXED;
