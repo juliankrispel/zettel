@@ -563,6 +563,51 @@ Not established:
 - Drag resize has no test, before or after. Demos were edited by reading; Playwright is never
   run.
 
+Step 2c as built (2026-11-30, branch `islands-step-2c`, slice 5). Source under `packages/`
+outside tests, demos and `test-islands` went +155 / −183 lines in 12 files, comments
+included. The figure package's `index.ts` went from 230 lines to 178, the table's from 310 to
+303. Suite: 255 files, 1980 passed, 6 skipped, 0 failed (controller run on `26a6eab`).
+
+- A view's context is `zid`, `slot` and `blocks`. `renderBlock` and `newOffsetMap` are gone.
+- `ctx.slot(key, el)` paints the slot into `el`, replacing its children, and declares the
+  region. `{ editable: false }` only paints. Core paints at draw time only: under a mount the
+  region's binding keeps it current; without one a reused island's regions are not repainted.
+- `ctx.blocks(key)` returns the ids of the slot's live block markers, in order. It reads the
+  stored slot document, which is NOT a field of the node (this corrects the list above): both
+  readers record `node → run.slots` in a WeakMap in `@zettel/projection`, read through
+  `islandSlotDocs(node)`. A projected tree stays plain data that two converged peers agree on;
+  a document's mark log does not. A hand-built node answers `[]`.
+- The rebuild rule: an island's element is rebuilt when its props, its attrs, or an answer
+  `ctx.blocks` gave on the last draw changes. A slot is re-read only when its document object
+  changed. A call to `ctx.slot` or `ctx.blocks` after `render` returned is ignored.
+- `IslandNode.grid` is gone. The table's facet returns its live cells under `slots`.
+- The figure registers nothing: `registerFigureIsland` and its projection facet are deleted
+  (earlier than the last slice, where the list above put it), and core's fallback reads it.
+  A figure's stored slot under any key is now projected and listed for repair, where the
+  facet named only `media` and `caption`.
+- `liveBlockIds(doc)` is new in `@zettel/model`, in `whole-record.ts`: a whole-slot read by
+  intent, called by the renderer only when that slot's document changed.
+
+Consequences to know:
+
+- A figure with no stored caption, drawn WITHOUT a mount, has an empty `figcaption`; before it
+  held one empty paragraph. Under a mount nothing changes. No existing test changed its
+  assertion for this (the list above predicted three).
+- `ctx.blocks` has no production caller until the table uses it in the next slice.
+- `{ editable: false }` has one caller, the figure's media slot when the figure has no asset.
+  Everything in the repo that produces a figure gives it an asset, so that branch runs only
+  for tests, the demo and hand-built records.
+- `ctx.blocks` answers ids only, so an attribute on a row block would not rebuild the island.
+- An island nested in a slot has its regions recorded but not bound, as before.
+
+Not established:
+
+- The cost of the rebuild check on a large table was reasoned, not measured.
+- No transform between the readers and the renderer copies an island node (which would lose
+  its slot documents): reasoned by the reviewer from reading, not pinned by a test.
+- Keyboard-only entry into an unwritten caption is unchanged code with no test.
+- Red-proofs for the new tests were run by the implementers only.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
