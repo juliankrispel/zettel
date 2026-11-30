@@ -306,11 +306,11 @@ and is not touched here (see "Decided by Julian", 3).
 
 Step 0 as built (2026-11-30, branch `islands-step-0`): core library source +49 / −306
 lines in 24 files, plus the 371-line package; the suite went from 258 files and 1,962
-passing tests to 249 and 1,898, every removed test named in the task reports. Two calls
-made during the build: a version-1 body that carries an `unplaced` key is not specially
-refused (no version-1 writer ever emitted the key, so the check guarded a record that
-cannot exist), and fuzz regression 002 was deleted (without its island it repeated what
-the mark convergence property already covers). Left for step 2, all older than step 0:
+passing tests to 249 and 1,899, every removed test named in the task reports. Two calls
+made during the build: a body that carries an `unplaced` key is refused at any depth
+(the old writer chose the version from the top level only, so a version-1 record could
+hold the key inside a slot), and fuzz regression 002 was deleted (without its island it
+was a mark and a concurrent splice, the subject of the mark convergence property). Left for step 2, all older than step 0:
 `mintedIdsInChange` has no caller; the reading scopes `thread:<id>`, `marks:<type>`,
 `marks:retirement`, `liveness:<id>` and `islands` are written and never subscribed;
 `IslandHit` is a one-field wrapper.

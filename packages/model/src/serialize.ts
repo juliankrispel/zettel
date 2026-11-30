@@ -99,6 +99,10 @@ const bodyToDoc = (b: Partial<DocBody>): Doc => {
     throw new Error(`@zettel/model: malformed doc body — "runs" must be an array`);
   if (b.markOps !== undefined && !Array.isArray(b.markOps))
     throw new Error(`@zettel/model: malformed doc body — "markOps" must be an array`);
+  // An older writer put islands with no position under this key, also inside a slot body of a
+  // version-1 record. Refused rather than loaded with those islands missing.
+  if (Object.hasOwn(b, "unplaced"))
+    throw new Error(`@zettel/model: doc body carries "unplaced" islands, which this version cannot read`);
   return {
     store: sumTree((b.runs ?? []).map(serToRun)),
     markOps: (b.markOps ?? []) as Doc["markOps"],

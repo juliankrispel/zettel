@@ -94,6 +94,15 @@ test("version 2 is rejected with a clear error (strict envelope)", () => {
   expect(() => deserialize(s)).toThrow(/unsupported doc format version 2 \(expected 1\)/);
 });
 
+test("a version-1 record whose slot body carries unplaced islands is rejected", () => {
+  const slot = '{"markOps":[],"runs":[],"unplaced":{"a:9":{"id":{"counter":9,"peer":"a"},"kind":"island"}}}';
+  const island = `{"id":{"counter":1,"peer":"a"},"kind":"island","props":{},"slots":{"body":${slot}},"type":"x"}`;
+  expect(() => deserialize(`{"markOps":[],"runs":[${island}],"v":1}`)).toThrow(/carries "unplaced" islands/);
+  // The same record without the key loads: the key is what is refused.
+  const clean = island.replace(/,"unplaced":\{.*?\}\}\}/, "}");
+  expect(() => deserialize(`{"markOps":[],"runs":[${clean}],"v":1}`)).not.toThrow();
+});
+
 // Pins v1 emission against a frozen record, at the layer where the emission rule lives.
 test("v1 emission is byte-identical to the frozen fixture", () => {
   const frozen = readFileSync(
