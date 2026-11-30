@@ -3,6 +3,7 @@ import { bindFileStatus } from "./asset-status.js";
 import { defineIslandModel } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
+import type { IslandViewFacet } from "@zettel/view-dom/island-registry";
 
 export interface FileProps {
   readonly asset: string;
@@ -27,32 +28,34 @@ export const fileCardHtml = (props: { asset?: unknown; name?: unknown; bytes?: u
   return `<a class="file-download" href="${props.asset}" download="${escape(props.name)}" style="font:14px/1.4 var(--font-talk,system-ui);display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid currentColor;border-radius:6px;color:inherit;text-decoration:none;max-width:100%;box-sizing:border-box"><span aria-hidden="true">↓</span><span style="min-width:0;overflow-wrap:anywhere"><strong>${escape(props.name)}</strong><small style="display:block;opacity:.7">${size} · Download</small></span></a>`;
 };
 
+// The file card's view, handed to `mount`/`render`/`createEditor` as `views.file`.
+export const fileView: IslandViewFacet = {
+  render: node => {
+    const card = document.createElement("div");
+    card.className = "file-element";
+    card.contentEditable = "false";
+    card.tabIndex = 0;
+    card.innerHTML = fileCardHtml(node.props);
+    const link = card.querySelector<HTMLAnchorElement>("a.file-download");
+    if (link) bindFileStatus(link);
+    // Focusing the card selects its opaque position; the link retains native download behavior.
+    card.addEventListener("focus", () => {
+      const range = document.createRange();
+      range.selectNode(card);
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    return card;
+  },
+  binding: { enumerateHosts: () => [] },
+};
+
 export const registerFileIsland = (): void => {
   defineIslandModel("file", { applyChange: island => island, fieldTouches: {} });
   defineIslandProjection("file", {
     project: island => ({ kind: "island", id: island.id, islandType: "file", props: island.props, slots: {} }),
     liveSlots: () => [], corrections: () => [],
   });
-  defineIslandView("file", {
-    render: node => {
-      const card = document.createElement("div");
-      card.className = "file-element";
-      card.dataset["zIsland"] = `${node.id.peer}:${node.id.counter}`;
-      card.contentEditable = "false";
-      card.tabIndex = 0;
-      card.innerHTML = fileCardHtml(node.props);
-      const link = card.querySelector<HTMLAnchorElement>("a.file-download");
-      if (link) bindFileStatus(link);
-      // Focusing the card selects its opaque position; the link retains native download behavior.
-      card.addEventListener("focus", () => {
-        const range = document.createRange();
-        range.selectNode(card);
-        const selection = document.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      });
-      return card;
-    },
-    binding: { enumerateHosts: () => [] },
-  });
+  defineIslandView("file", fileView);
 };

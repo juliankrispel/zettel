@@ -16,7 +16,7 @@ import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator,
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
-import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx, IslandViewFacet } from "@zettel/view-dom/island-registry";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for
@@ -466,7 +466,6 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const grid = node.grid ?? [];
   const table = document.createElement("table");
   const islandZid = ctx.zid(node.id);
-  table.setAttribute("data-z-island", islandZid);
   table.setAttribute("contenteditable", "false");
   const rowIds = liveIds(
     (props["rowIds"] as PositionId[] | undefined) ?? [],
@@ -554,6 +553,12 @@ const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { hos
   return out;
 };
 
+// The table's view, handed to `mount`/`render`/`createEditor` as `views.table`.
+export const tableView: IslandViewFacet = {
+  render: (node, ctx) => renderTable(node, ctx),
+  binding: { enumerateHosts: (islandEl, islandId) => enumerateTableHosts(islandEl, islandId) },
+};
+
 // The single explicit call (Pin 2) that wires table's facets into the registries.
 // Idempotent — `defineIsland*` is a map set. `createEditor` (@zettel/editor) calls it unless
 // told not to; a bare `mount` does not, so a host mounting directly registers it itself. Test
@@ -575,8 +580,5 @@ export const registerTableIsland = (): void => {
     // versioned FORMAT SEMANTICS — permanent once shipped, versioned with the type.
     corrections: (): Repair[] => [],
   });
-  defineIslandView("table", {
-    render: (node, ctx) => renderTable(node, ctx),
-    binding: { enumerateHosts: (islandEl, islandId) => enumerateTableHosts(islandEl, islandId) },
-  });
+  defineIslandView("table", tableView);
 };

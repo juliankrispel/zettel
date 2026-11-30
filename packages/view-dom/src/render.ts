@@ -1,7 +1,7 @@
 import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
-import type { IslandRenderCtx } from "./islands/island-registry.js";
+import type { IslandRenderCtx, IslandViewFacet, IslandViews } from "./islands/island-registry.js";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
 // per-block entry shape without duplicating it structurally.
@@ -200,14 +200,20 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 // renderer + the `data-z` key format + a throwaway per-cell OffsetMap factory, so a facet
 // (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT importing a render.ts
 // internal. `renderBlock` is referenced lazily (an arrow) since it is a `const` declared
-// below this point -- the ctx object itself never calls it at construction time.
-const islandRenderCtx: IslandRenderCtx = {
+// below this point -- the ctx object itself never calls it at construction time. Built per
+// render call because `renderBlock` carries the caller's `views` down to an island nested in a slot.
+const islandRenderCtx = (views: IslandViews | undefined): IslandRenderCtx => ({
   zid,
   // Index 0: a slot's children are rendered independently, so a shadow's view key is
   // scoped to its own throwaway map and never competes with the root's.
-  renderBlock: (b, map) => renderChild(b, map, 0),
+  renderBlock: (b, map) => renderChild(b, map, 0, views),
   newOffsetMap: () => ({ blocks: new Map() }),
-};
+});
+
+// The view for an island type: the caller's own `views` entry, else the registry. Own keys only,
+// so a type named `constructor` or `toString` finds no view rather than a function.
+const viewFor = (views: IslandViews | undefined, type: string): IslandViewFacet | undefined =>
+  views !== undefined && Object.hasOwn(views, type) ? views[type] : getIslandView(type);
 
 // The CANONICAL JSON of the `.props` an island shell element was last built/verified
 // against (mount transaction seam, Task 1 -- see captureInline's island branch below).
@@ -250,7 +256,7 @@ const islandPropsSeen = new WeakMap<HTMLElement, string>();
 export const captureInline = (
   el: HTMLElement,
   b: BlockNode,
-  _doc?: Doc,
+  views?: IslandViews,
   existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined; readonly islands?: ReadonlyMap<string, HTMLElement> },
 ): { node: Node; len: number }[] => {
   // MINIMAL MOVE, same discipline as reconcileChildren's cursor. Every direct child of `el` is
@@ -327,7 +333,7 @@ export const captureInline = (
     // placeholder branch below, which still handles every island/inline-object with NO
     // registered view facet.
     if (inl.kind === "island") {
-      const facet = getIslandView(inl.islandType);
+      const facet = viewFor(views, inl.islandType);
       if (facet) {
         openAnchor = undefined; // an island can't sit inside a coalesced link/decoration run
         openLink = undefined;
@@ -344,7 +350,8 @@ export const captureInline = (
           // no-op move when it's already there); its interior is NEVER touched here.
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
-          islandEl = facet.render(inl, islandRenderCtx);
+          islandEl = facet.render(inl, islandRenderCtx(views));
+          islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandPropsSeen.set(islandEl, propsJson);
         }
         place(islandEl);
@@ -484,7 +491,7 @@ export const captureInline = (
 export const renderBlock = (
   b: BlockNode,
   map: OffsetMap,
-  doc?: Doc,
+  views?: IslandViews,
   nodeMap?: Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>,
 ): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
@@ -495,8 +502,8 @@ export const renderBlock = (
   // a block this way.
   if (b.removed === true) el.setAttribute("data-z-removed", "true");
   syncOrderedListStart(el, b);
-  const inlines = captureInline(inlineHostForBlock(el, b), b, doc);
-  for (const child of b.children) el.appendChild(renderBlock(child, map, doc, nodeMap));
+  const inlines = captureInline(inlineHostForBlock(el, b), b, views);
+  for (const child of b.children) el.appendChild(renderBlock(child, map, views, nodeMap));
   const entry = { markerId: b.id, inlines };
   map.blocks.set(el, entry);
   // AFTER the recursion, so the map fills in post-order exactly as reconcileChildren records it.
@@ -515,23 +522,23 @@ export const shadowKey = (s: ShadowNode, index: number): string =>
 // ul/ol CSS applies) that contributes NOTHING to the OffsetMap and carries no `data-z`.
 // Selection, caret mapping, and every write path resolve through `map.blocks`, so a shadow
 // is structurally invisible to all of them — it cannot capture a caret or receive a write.
-export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement => {
+export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, views?: IslandViews): HTMLElement => {
   const el = document.createElement(blockTag(s.blockType));
   el.setAttribute("data-z-shadow", shadowKey(s, index));
-  for (const child of s.children) el.appendChild(renderBlock(child, map, doc));
+  for (const child of s.children) el.appendChild(renderBlock(child, map, views));
   return el;
 };
 
-export const renderChild = (c: ChildNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement =>
-  c.kind === "shadow" ? renderShadow(c, map, index, doc) : renderBlock(c, map, doc);
+export const renderChild = (c: ChildNode, map: OffsetMap, index: number, views?: IslandViews): HTMLElement =>
+  c.kind === "shadow" ? renderShadow(c, map, index, views) : renderBlock(c, map, views);
 
-// `doc` is threaded through to renderBlock and on to captureInline; render() itself never
-// touches it. A block's own attributes (an ordered list's start) come from its node, not the doc.
-export const render = (doc: Doc, tree: ProjTree): { root: HTMLElement; map: OffsetMap } => {
+// `views` is threaded through to renderBlock and on to captureInline. A block's own attributes
+// (an ordered list's start) come from its node, so `doc` is unread; the parameter is the public shape.
+export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
-  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, doc)));
+  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, opts?.views)));
   return { root, map };
 };
 
@@ -552,9 +559,9 @@ export const render = (doc: Doc, tree: ProjTree): { root: HTMLElement; map: Offs
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
-export const renderInert = (doc: Doc, tree: ProjTree): HTMLElement => {
+export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };
-  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, doc)));
+  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, opts?.views)));
   return root;
 };

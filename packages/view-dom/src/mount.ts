@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { CARD_PART_ATTR, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
-import { getIslandView } from "./islands/island-registry.js";
+import { getIslandView, type IslandViews } from "./islands/island-registry.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
@@ -473,9 +473,12 @@ export const mount = (
     // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
+    // The island views this surface draws, keyed by island type. A type absent here falls back
+    // to the registry.
+    views?: IslandViews;
   },
 ): MountHandle => {
-  const { schema = defaultSchema } = opts ?? {};
+  const { schema = defaultSchema, views } = opts ?? {};
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
   // Island types are registered by an explicit `register<Type>Island()` call the CONSUMER
   // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
@@ -871,7 +874,7 @@ export const mount = (
     // reference is dropped right here, never retained alongside the new one.
     let gen = (() => {
       const doc = ctx.getDoc();
-      return reconcile(hostEl, ctx.project(doc), undefined, doc);
+      return reconcile(hostEl, ctx.project(doc), undefined, doc, { views });
     })();
     let map: OffsetMap = gen.offsetMap;
     let nodeMap: NodeMap = gen.nodeMap;
@@ -1581,7 +1584,7 @@ export const mount = (
     // miscounted as escapes with two (or more) bindings live.
     const reconcileHost = (): void => {
       const doc = ctx.getDoc();
-      gen = reconcile(hostEl, ctx.project(doc), nodeMap, doc); // `nodeMap` here is still the PREVIOUS generation
+      gen = reconcile(hostEl, ctx.project(doc), nodeMap, doc, { views }); // `nodeMap` here is still the PREVIOUS generation
       map = gen.offsetMap;
       nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
       lastTouched = gen.touched;

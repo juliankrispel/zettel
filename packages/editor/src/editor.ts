@@ -1,8 +1,8 @@
 import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, defaultSchema, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks } from "@zettel/view-dom";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
-import { registerTableIsland } from "@zettel/island-table";
-import { isImageWidth, registerFigureIsland, registerFileIsland } from "@zettel/island-figure";
+import { registerTableIsland, tableView } from "@zettel/island-table";
+import { isImageWidth, registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -334,6 +334,10 @@ export const createEditor = (opts?: {
   // insertion) still write the default vocabulary's type names until those commands move to
   // the schema. Omitted -> `defaultSchema`, unchanged.
   schema?: Schema;
+  // Island views, keyed by island type, passed to `mount`. They sit on top of the built-in
+  // table, figure and file views (absent when `registerBuiltinIslands` is false), so an entry
+  // here replaces the built-in for its type.
+  views?: IslandViews;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -347,6 +351,10 @@ export const createEditor = (opts?: {
     registerFigureIsland();
     registerFileIsland();
   }
+  const views: IslandViews = {
+    ...(opts?.registerBuiltinIslands !== false ? { table: tableView, figure: figureView, file: fileView } : {}),
+    ...opts?.views,
+  };
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
   const { schema = defaultSchema } = opts ?? {};
@@ -432,7 +440,8 @@ export const createEditor = (opts?: {
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
         schema?: Schema;
-      } = { peer, decorations };
+        views: IslandViews;
+      } = { peer, decorations, views };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;

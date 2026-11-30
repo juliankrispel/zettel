@@ -19,7 +19,7 @@ import type { PositionId, SlotId, Doc, IslandRun, Path, Stamp } from "@zettel/mo
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
-import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx, IslandViewFacet } from "@zettel/view-dom/island-registry";
 
 export const isImageWidth = (width: unknown): width is number =>
   typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
@@ -93,7 +93,6 @@ const renderSlot = (parent: HTMLElement, tree: ProjTree | undefined, ctx: Island
 const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const figure = document.createElement("figure");
   const islandZid = ctx.zid(node.id);
-  figure.setAttribute("data-z-island", islandZid);
   figure.setAttribute("contenteditable", "false");
   figure.tabIndex = 0;
   figure.style.marginInline = "0";
@@ -243,6 +242,12 @@ const enumerateFigureHosts = (islandEl: HTMLElement, islandId: PositionId): { ho
   return out;
 };
 
+// The figure's view, handed to `mount`/`render`/`createEditor` as `views.figure`.
+export const figureView: IslandViewFacet = {
+  render: (node, ctx) => renderFigure(node, ctx),
+  binding: { enumerateHosts: (islandEl, islandId) => enumerateFigureHosts(islandEl, islandId) },
+};
+
 // The single explicit call (Pin 2) that wires figure's facets into the registries.
 // Idempotent — `defineIsland*` is a map set. `mount` calls it alongside registerTableIsland;
 // test setup calls it via `@zettel/test-islands`'s registerBuiltinIslandsForTest.
@@ -270,12 +275,9 @@ export const registerFigureIsland = (): void => {
     // A figure has no invalid-nesting shape of its own to repair.
     corrections: (): Repair[] => [],
   });
-  defineIslandView("figure", {
-    render: (node, ctx) => renderFigure(node, ctx),
-    binding: { enumerateHosts: (islandEl, islandId) => enumerateFigureHosts(islandEl, islandId) },
-  });
+  defineIslandView("figure", figureView);
 };
 
-export { registerFileIsland, isFileProps, fileCardHtml, type FileProps } from "./file.js";
+export { registerFileIsland, fileView, isFileProps, fileCardHtml, type FileProps } from "./file.js";
 
 export { bindImageStatus, bindFileStatus, bindAttachmentStatus, retryAttachments } from "./asset-status.js";

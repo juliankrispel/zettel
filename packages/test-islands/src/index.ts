@@ -11,9 +11,12 @@
 // @zettel/view-dom/island-registry subpath (which surfaces the view seam WITHOUT mount/render),
 // and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
 // across the DOM-less upstream programs.
-import { registerTableIsland } from "@zettel/island-table";
-import { registerFigureIsland, registerFileIsland } from "@zettel/island-figure";
+import { registerTableIsland, tableView } from "@zettel/island-table";
+import { registerFigureIsland, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
 import { registerProbeIsland } from "./probe-island.js";
+
+// The three built-in views, keyed by island type, for a test to pass as `views`.
+export const builtinViewsForTest = { table: tableView, figure: figureView, file: fileView };
 
 // Registers every built-in island type plus the test probe for upstream core tests.
 // Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.

@@ -44,6 +44,9 @@ export interface IslandViewFacet {
   };
 }
 
+// The views a caller hands to `mount`, `render`, `renderInert` or `reconcile`, keyed by island type.
+export type IslandViews = Readonly<Record<string, IslandViewFacet>>;
+
 const views = new Map<string, IslandViewFacet>();
 // Registration is an explicit CALL (Pin 2), never an import side effect. Idempotent:
 // re-registering a type overwrites the prior facet (a plain map set).
