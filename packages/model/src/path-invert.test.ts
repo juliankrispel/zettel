@@ -30,13 +30,9 @@ test("apply(invert(cell insert)) returns the doc to its exact prior state", () =
   const after = apply(before, t);
   // sanity: the cell now reads "ABX"
   expect([...docAtPath(after, cellPath).store.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("ABX");
-  const inv = invert(t, before);
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) {
-    const restored = apply(after, inv.tx);
-    // structural equality back to `before` — the cell reads "AB" again and the inserted id is a tombstone
-    expect([...docAtPath(restored, cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
-  }
+  const restored = apply(after, invert(t, before));
+  // structural equality back to `before` — the cell reads "AB" again and the inserted id is a tombstone
+  expect([...docAtPath(restored, cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
 });
 
 test("a path-scoped MARK op inverts along the path and round-trips (bold on cell text)", () => {
@@ -53,12 +49,9 @@ test("a path-scoped MARK op inverts along the path and round-trips (bold on cell
   // the cell's offset 1 ("B") is now bold
   expect(attributesAt(docAtPath(after, cellPath), 1)["bold"]).toBe(true);
   const inv = invert(t, before);
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) {
-    // every inverse op still targets the cell
-    for (const m of inv.tx.ops) expect((m as { path?: unknown }).path).toEqual(cellPath);
-    expect(attributesAt(docAtPath(apply(after, inv.tx), cellPath), 1)["bold"]).toBeUndefined(); // bold removed → prior state
-  }
+  // every inverse op still targets the cell
+  for (const m of inv.ops) expect((m as { path?: unknown }).path).toEqual(cellPath);
+  expect(attributesAt(docAtPath(apply(after, inv), cellPath), 1)["bold"]).toBeUndefined(); // bold removed → prior state
 });
 
 test("a delete inside a cell inverts to a revive (round-trips)", () => {
@@ -69,9 +62,5 @@ test("a delete inside a cell inverts to a revive (round-trips)", () => {
   const t = tx({ origin: "del", peer: "me" }, op);
   const after = apply(before, t);
   expect([...docAtPath(after, cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("B");
-  const inv = invert(t, before);
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) {
-    expect([...docAtPath(apply(after, inv.tx), cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
-  }
+  expect([...docAtPath(apply(after, invert(t, before)), cellPath).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
 });

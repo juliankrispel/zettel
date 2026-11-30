@@ -30,11 +30,8 @@ const treeStr = (d: Doc): string => JSON.stringify(attrsSnapshot(d));
 // mark-invert.ts) here — these tests want a fixed, obviously-safe high starting counter per
 // peer, independent of whatever the default computes (see the "default allocator"
 // regression test below, which exercises that fallback directly).
-const undoTx = (t: Transaction, before: Doc): Transaction => {
-  const i = invert(t, before, createAllocator(t.meta.peer, 1_000_000));
-  if (i.barrier) throw new Error("barrier");
-  return i.tx;
-};
+const undoTx = (t: Transaction, before: Doc): Transaction =>
+  invert(t, before, createAllocator(t.meta.peer, 1_000_000));
 
 test("solo mark undo is exact: partial-bold overlap restores ONLY the newly-bolded segment", () => {
   // "abcd": pre-existing bold over [0,2) (peer a, low counter). Then bold [1,4) (the op to undo).
@@ -116,8 +113,7 @@ test("default allocator: undoing peer's own most-recent mark op is not a no-op",
   const t = tx({ origin: "a", peer: "a" }, addMark(before, 1, 4, "bold", pid("a", 1), true));
   const after = apply(before, t);
   const i = invert(t, before); // NO explicit allocator: exercises `invert`'s default `fallbackAlloc`.
-  if (i.barrier) throw new Error("barrier");
-  const undone = apply(after, i.tx);
+  const undone = apply(after, i);
   // [2,4) must NOT still be bold after the undo.
   expect(attributesAt(undone, 2)["bold"]).toBeUndefined();
   expect(treeStr(undone)).toBe(treeStr(before));

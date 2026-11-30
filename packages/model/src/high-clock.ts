@@ -1,21 +1,13 @@
 import type { Doc } from "./doc.js";
-import { clockOf, MAX_COUNTER, readCounter, validClock, type PositionId } from "./ids.js";
+import { clockOf, MAX_COUNTER, readCounter, type PositionId } from "./ids.js";
 import type { Op } from "./ops.js";
 import type { IslandRun, Run } from "./runs.js";
 
 // An upper bound on every Lamport clock a document holds, and on the clock of every transaction
-// applied to reach it: every run's liveness stamp (tombstones included), every mark op's id, every
-// numeric `clock` found anywhere in an island's props, and every slot of every
-// island, recursively. An editor engine mints its next write above this. A clockless document
-// read cold is 0.
-//
-// Island props are scanned STRUCTURALLY — through plain objects and arrays, taking any object's
-// numeric `clock` field — and never through an island facet. A facet-driven walk made the value
-// depend on which types happened to be registered when it first ran (and the memo then kept that
-// answer), and a facet that throws on malformed peer props would throw here, inside `apply`.
-// Over-reporting is safe: the value only has to be at least every clock present. The same walker
-// (`visitPropsObjects`) backs `propsIds` below, which finds the position ids props carry for the
-// id allocator: one walker, two readings of what it visits.
+// applied to reach it: every run's liveness stamp (tombstones included), every mark op's id, and
+// every slot of every island, recursively. An editor engine mints its next write above this. A
+// clockless document read cold is 0. An island's props are birth data: they carry ids (see
+// `propsIds` below), never a clock, so they are not read here.
 //
 // A deliberate whole-document walk, memoized per Doc value; `apply` carries the memo forward so
 // the walk is paid once, not once per transaction. A carried value also includes the clocks of
@@ -31,7 +23,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
 // THE props walker: calls `visit` on every plain object reachable from `v` through plain objects
 // and arrays, in no promised order. Iterative, with an explicit stack: props arrive from peers, so
 // their depth is the peer's to choose, and a recursive walk overflowed the call stack at about
-// 8000 levels — inside `apply`, which runs this over inserted content.
+// 8000 levels — inside the txn loop, which runs this over inserted content.
 const visitPropsObjects = (v: unknown, visit: (obj: Record<string, unknown>) => void): void => {
   const stack: unknown[] = [v];
   while (stack.length > 0) {
@@ -45,13 +37,6 @@ const visitPropsObjects = (v: unknown, visit: (obj: Record<string, unknown>) => 
   }
 };
 
-// The highest valid `clock` field (`validClock`) carried by any object inside `v`, 0 if none.
-const propsHigh = (v: unknown): number => {
-  let high = 0;
-  visitPropsObjects(v, (obj) => { high = Math.max(high, validClock(obj["clock"])); });
-  return high;
-};
-
 // An id as the allocator reads one: a string `peer` and a counter `readCounter` accepts (a value
 // at or past `MAX_COUNTER` reads AS it, so an allocator observing it exhausts).
 const idOf = (v: unknown): PositionId | undefined => {
@@ -60,7 +45,7 @@ const idOf = (v: unknown): PositionId | undefined => {
   return counter === undefined ? undefined : { peer: v["peer"], counter };
 };
 
-// Every position id found in island props, by the same structural walk: any plain object with a
+// Every position id found in island props, by a structural walk: any plain object with a
 // string `peer` and a non-negative integer `counter` is read as an id, and any plain object with
 // an id-shaped `id` and an integer `length > 1` (a run-shaped id range, as an island's props
 // may hold) also claims its last counter, `id.counter + (length - 1)`. A counter
@@ -68,9 +53,9 @@ const idOf = (v: unknown): PositionId | undefined => {
 // `MAX_COUNTER`, never dropped, so an allocator observing it exhausts rather than re-minting a
 // neighbour (ids.ts).
 // For the ID ALLOCATOR: the txn loop floors its next counter above these, so it never re-mints
-// an id an island carries. Never asks a facet, for the reasons `highClock` doesn't (registration
-// order; a facet that throws on malformed peer props). Over-reporting is safe: the allocator only
-// has to stay above every id present. Ids come back as `{ peer, counter }`, in no promised order.
+// an id an island carries. Structural, so it needs no knowledge of the island's type and cannot
+// throw on malformed peer props. Over-reporting is safe: the allocator only has to stay above
+// every id present. Ids come back as `{ peer, counter }`, in no promised order.
 export const propsIds = (props: unknown): PositionId[] => {
   const ids: PositionId[] = [];
   visitPropsObjects(props, (obj) => {
@@ -90,7 +75,7 @@ export const propsIds = (props: unknown): PositionId[] => {
 };
 
 const walkIsland = (isl: IslandRun): number => {
-  let high = Math.max(clockOf(isl.livenessId), propsHigh(isl.props));
+  let high = clockOf(isl.livenessId);
   for (const slot of Object.values(isl.slots)) high = Math.max(high, walk(slot));
   return high;
 };
@@ -114,7 +99,7 @@ export const highClock = (doc: Doc): number => {
 };
 
 // The highest clock in content a transaction's ops insert (inserted runs, recursively through
-// island props and slots): bounded by the transaction, never the document.
+// island slots): bounded by the transaction, never the document.
 // The same scan as the walk, so a carried value is never below a cold one.
 const insertedHigh = (ops: readonly Op[]): number => {
   let high = 0;

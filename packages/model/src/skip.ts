@@ -10,10 +10,10 @@
 // so rewording a `detail` cannot silently un-guard a test, and a new member of the family cannot
 // be added without the type system asking where it belongs.
 export type SkipCode =
-  // An op:island change against an island whose type has no registered model facet. The op is
-  // dropped (the doc is unchanged) — the surface simply lacks the capability to interpret it.
-  | "unregistered-island-type"
-  // An op names an island — as its target, or as a step in its path — that is not in the doc.
+  // An op of a kind this version does not know (a peer on another version sent it). The op is
+  // dropped (the doc is unchanged); the transaction's other ops still apply.
+  | "unknown-op"
+  // A step of an op's path names an island that is not in the doc.
   | "island-absent"
   // An offset that the view cannot address, because a view filter renders a subset of the model.
   | "unaddressable-offset"

@@ -438,7 +438,7 @@ export const mount = (
     // Skip-sink pass-through (Task 5b; to createTxnLoop's own `onSkip` opt -- see
     // txn-loop.ts). Omitted -> silent, byte-identical to prior behavior. Supplied -> reports
     // both Task 5's `hook-threw` (a presentation hook that threw) AND, via `applyExternal`'s
-    // `apply()` call, a peer transaction's model-level skips (unregistered-island-type/
+    // `apply()` call, a peer transaction's model-level skips (unknown-op/
     // island-absent/unaddressable-offset) -- one sink for everything this surface could not do.
     onSkip?: SkipSink;
     // Which TOP-LEVEL blocks this host renders, by effective blockType. Omitted (the default)
@@ -468,7 +468,7 @@ export const mount = (
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
     // The island views this surface draws, keyed by island type. A type absent here is drawn
-    // as the one-character `￼` placeholder, silently; registering an island's model code does
+    // as the one-character `￼` placeholder, silently; registering an island's projection code does
     // not give it a view.
     views?: IslandViews | undefined;
   },

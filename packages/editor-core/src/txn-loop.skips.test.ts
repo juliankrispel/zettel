@@ -1,14 +1,13 @@
 import { expect, test } from "vitest";
-import { doc, marker, text, island, materialize, pid, tx, type Skip, type IslandChange } from "@zettel/model";
+import { apply, doc, marker, text, island, materialize, pid, spliceAt, tx, type Op, type Skip } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
 // txn-loop's applyExternal -- the path a host folds every network-delivered peer transaction
 // through -- passes the host's skip sink to `apply`. This test pins that it reports a peer's
 // model-level skips, not only hook-threw.
 //
-// A type name registered nowhere else in the repo: the island registry is module-global, so
-// reusing another suite's name would make this test's result depend on file execution order.
-// The island needs its own id: the preceding text already occupies counter 2.
+// A type name declared nowhere in the repo. The island needs its own id: the preceding text
+// already occupies counter 2.
 const UNREGISTERED = "no-such-island-type/v1";
 
 const base = doc(
@@ -17,24 +16,29 @@ const base = doc(
   island(pid("julian", 20), UNREGISTERED),
 );
 
-const islandOp: IslandChange =
-  { op: "island", islandId: pid("julian", 20), change: { kind: "setResolved", value: true } };
+test("through applyExternal, an op of a kind this version does not know is skipped, reported, and the rest of the transaction applies", () => {
+  const unknown = { op: "future", payload: { anything: 1 } } as unknown as Op;
+  const known = spliceAt(base, 6, 0, [text(pid("peer", 1), "!")]);
+  const skips: Skip[] = [];
+  const loop = createTxnLoop(base, { peer: "obs", onSkip: (s) => skips.push(s) });
+  expect(() => loop.applyExternal(tx({ origin: "user", peer: "peer" }, unknown, known), {})).not.toThrow();
+  expect(skips.map((s) => s.code)).toEqual(["unknown-op"]);
+  expect(materialize(loop.getDoc())).toBe(materialize(apply(base, tx({ origin: "user", peer: "peer" }, known))));
+  expect(materialize(loop.getDoc())).not.toBe(materialize(base));
+});
 
 test("the live editor's replay (applyExternal) reports a peer's model-level skip too", () => {
-  // Prove the fixture before the property: the base doc really carries an island of the
-  // unregistered type, and the transaction really targets it with an island op. Without this,
-  // the test would pass for free against a transaction with nothing to report.
-  const islandRun = [...base.store.runs()].find((r) => r.kind === "island");
-  expect(islandRun).toBeDefined();
-  expect(islandRun!.kind === "island" && islandRun!.islandType).toBe(UNREGISTERED);
-  expect(islandOp.islandId).toEqual(pid("julian", 20));
-
+  // A peer's write into the slot of an island this doc does not hold.
+  const intoAbsent: Op = {
+    op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(pid("julian", 31), "paragraph")] },
+    path: [{ islandId: pid("julian", 99), slotId: "body" }],
+  };
   const skips: Skip[] = [];
   const loop = createTxnLoop(base, { peer: "obs", onSkip: (s) => skips.push(s) });
 
-  const ok = loop.applyExternal(tx({ origin: "user", peer: "julian" }, islandOp), {});
+  const ok = loop.applyExternal(tx({ origin: "user", peer: "julian" }, intoAbsent), {});
 
   expect(ok).toBe(true);
-  expect(materialize(loop.getDoc())).toBe(materialize(base)); // the unregistered op is a no-op
-  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type"]);
+  expect(materialize(loop.getDoc())).toBe(materialize(base)); // the skipped op is a no-op
+  expect(skips.map((s) => s.code)).toEqual(["island-absent"]);
 });

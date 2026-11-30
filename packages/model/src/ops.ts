@@ -1,4 +1,4 @@
-import { pid, pidEquals, rankCompare, stampCompare, stampEquals, validClock, withClock, type PositionId, type Stamp } from "./ids.js";
+import { pid, pidEquals, rankCompare, stampCompare, stampEquals, withClock, type PositionId, type Stamp } from "./ids.js";
 import { txnStamp } from "./txn-stamp.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
@@ -6,7 +6,6 @@ import type { RunStore } from "./store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
-import { getIslandModel } from "./island-registry.js";
 import type { Skip, SkipSink } from "./skip.js";
 import { carryReadings } from "./scoped-reading.js";
 import { findIsland } from "./resolve-island.js";
@@ -29,15 +28,9 @@ export interface MarkChange {
   readonly markOp: MarkOp;
   readonly path?: Path;
 }
-export interface IslandChange {
-  readonly op: "island";
-  readonly path?: Path;
-  readonly islandId: PositionId;
-  // Opaque to core: the per-type structural change, reduced by the island's model facet
-  // (island-registry.ts). Core never inspects it — the shape is owned by the island type.
-  readonly change: unknown;
-}
-export type Op = Splice | MarkChange | IslandChange;
+// The two kinds of change. A peer on another version can send a kind not listed here: `apply`
+// skips it as `unknown-op` (see `applyOpUncached`), so code past that check may assume this union.
+export type Op = Splice | MarkChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.peer, r.startId.counter + i) : r.id;
@@ -106,6 +99,9 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     onSkip?.({ code, detail });
     return doc;
   };
+  // Checked before the path, so an unknown kind is reported as one whether or not its path resolves.
+  const kind: unknown = (op as { readonly op: unknown }).op;
+  if (kind !== "splice" && kind !== "mark") return skip("unknown-op", typeof kind === "string" ? kind : `(${typeof kind})`);
   const path = op.path ?? [];
   if (path.length > 0) {
     const [step, ...rest] = path;
@@ -123,15 +119,6 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, { ...op.markOp, id: txnStamp(op.markOp.id, clock) }] };
-
-  if (op.op === "island") {
-    const hit = findIsland(doc, op.islandId);
-    if (hit === undefined) return skip("island-absent", `op targets island ${op.islandId.peer}@${op.islandId.counter}, not in doc`);
-    const facet = getIslandModel(hit.island.islandType);
-    if (!facet) return skip("unregistered-island-type", hit.island.islandType);
-    const updatedIsland = facet.applyChange(hit.island, op.change, validClock(clock));
-    return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps };
-  }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.

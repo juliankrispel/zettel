@@ -72,11 +72,6 @@ const ALLOWED: readonly { file: string; call: string; reason: string }[] = [
     reason: "indent writes the model's own parent mark, whose edge rule is fixed under every schema",
   },
   {
-    file: "packages/model/src/history.ts",
-    call: "invert(t, base)",
-    reason: "commit reads only whether the inverse is a barrier, and every barrier return in invertWith comes before the schema is used (it reaches only diffMarks)",
-  },
-  {
     file: "packages/model/src/transaction.ts",
     call: "invert(${t.meta.origin})",
     reason: "not a call: the text of the inverse's origin string, inside a template literal",

@@ -171,8 +171,7 @@ test("apply(after, invert(t).tx) round-trips to the exact prior doc, over random
       // mirrors history.ts's undo()/redo(), which threads exactly this kind of shared
       // allocator through invert() rather than relying on its allocator-less fallback.
       const inv = invert(t, before, createAllocator(OP_PEER, UNDO_ALLOC_START));
-      if (inv.barrier !== false) throw new Error("path-scoped splice+mark transaction was reported as a barrier — the lift failed");
-      const restored = apply(after, inv.tx);
+      const restored = apply(after, inv);
 
       const dBefore = dump(before), dRestored = dump(restored);
       if (dRestored !== dBefore) {

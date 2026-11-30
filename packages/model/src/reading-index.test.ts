@@ -10,7 +10,7 @@ import { expect, test } from "vitest";
 import { pid, serializePositionId } from "./ids.js";
 import { doc, marker, text } from "./fixtures.js";
 import { addMark, indent, retireMark, turnInto } from "./marks.js";
-import { revive, spliceAt } from "./ops.js";
+import { revive, spliceAt, type Op } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 import { effectiveOf, foldTxn, recomputeIndex, type IndexState } from "./reading-index.js";
 import type { Doc } from "./doc.js";
@@ -154,6 +154,14 @@ test("a path-scoped mark op does not touch the top-level index", () => {
     markOp: { id: pid("t", 70), type: "blockType", action: "add" as const, value: "heading", start: { ref: pid("t", 1), bias: "before" as const }, end: { ref: pid("t", 1), bias: "after" as const } },
   });
   expect(foldTxn(state, scoped)).toEqual(state);
+});
+
+// `apply` skips an op of a kind this version does not know, so the index must not read it either.
+test("an op of a kind this version does not know does not touch the index", () => {
+  const start = twoBlocks();
+  const state = recomputeIndex(start);
+  const unknown = { op: "future", payload: { anything: 1 } } as unknown as Op;
+  expect(foldTxn(state, tx(meta, unknown))).toEqual(state);
 });
 
 // A claim anchored on a marker this doc has never held is indexed under a key with no run: it can

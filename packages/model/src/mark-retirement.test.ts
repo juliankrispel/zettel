@@ -111,10 +111,7 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   expect(attributesAt(afterRetire, 1)["gloss"]).toBeUndefined();
 
   const inverted = invert(retirement, withMark, alloc);
-  // `if`, not `expect`, so the union actually narrows for tsc — an id-form remove must be
-  // invertible, not a barrier, and that is itself part of what this pin claims.
-  if (inverted.barrier) throw new Error("a retirement must be invertible, not an undo barrier");
-  const undone = apply(afterRetire, inverted.tx);
+  const undone = apply(afterRetire, inverted);
 
   // The value is restored...
   expect(attributesAt(undone, 1)["gloss"]).toBe("a slip");

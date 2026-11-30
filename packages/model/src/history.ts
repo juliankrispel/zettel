@@ -10,8 +10,7 @@ export interface HistoryEntry {
   readonly base: Doc;            // snapshot tx was applied to — near-free via structural sharing
   readonly undoGroup?: string | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
   readonly kind: EntryKind;
-  readonly invertible: boolean;  // false ⇒ barrier entry (island/path op present)
-  readonly unitId: string;       // identity of the edit unit this entry belongs to (edit entries: the
+  readonly unitId: string;      // identity of the edit unit this entry belongs to (edit entries: the
                                   // undoGroup, or a synthetic `unit-<n>`). undo/redo entries carry an inert
                                   // synthetic id this task — Task 2 gives them meaning via `targetUnit`.
   readonly targetUnit?: string | undefined; // undo/redo entries: the unitId being cancelled/restored.
@@ -33,14 +32,13 @@ const evict = (log: HistoryEntry[], maxDepth: number): HistoryEntry[] =>
   log.length <= maxDepth ? log : log.slice(log.length - maxDepth);
 
 export const commit = (h: History, t: Transaction, base: Doc): History => {
-  const inv = invert(t, base); // barrier probe only; ids not needed here
   const synthesized = t.meta.undoGroup === undefined;
   // INVARIANT: `unitId` must be unique per edit UNIT. `netUndone`/`topUnitToUndo`/`topUnitToRedo`
   // key liveness on it, so a caller must NOT reuse one `undoGroup` string across two NON-contiguous
   // bursts — that would conflate their liveness (undoing one would read as both undone). The view
   // mints `group-${seq++}` monotonically, so it holds; synthetic singletons use the monotonic `unit-${n}`.
   const unitId = t.meta.undoGroup ?? `unit-${h.nextUnit}`; // grouped edits share the undoGroup as unitId
-  const entry: HistoryEntry = Object.freeze({ tx: t, base, undoGroup: t.meta.undoGroup, kind: "edit" as const, invertible: !inv.barrier, unitId });
+  const entry: HistoryEntry = Object.freeze({ tx: t, base, undoGroup: t.meta.undoGroup, kind: "edit" as const, unitId });
   const log = evict([...h.log, entry], h.maxDepth); // tail-only eviction (Step 6)
   // Redo eligibility is log-derived (topUnitToRedo): appending this fresh "edit" entry after any
   // prior undo makes those undone units un-redoable — no `redoable` stack to clear (retired).
@@ -48,17 +46,14 @@ export const commit = (h: History, t: Transaction, base: Doc): History => {
 };
 
 // Pop the top undo UNIT: the maximal run of trailing "edit" entries sharing a defined
-// undoGroup, or a single entry if undefined/undo-kind. A barrier entry is its own unit
-// and is UNCROSSABLE: undo of a barrier is a deterministic no-op.
+// undoGroup, or a single entry if undefined/undo-kind.
 export const topUnit = (log: readonly HistoryEntry[]): HistoryEntry[] => {
   const last = log[log.length - 1];
   if (!last) return [];
-  if (!last.invertible) return [last]; // barrier: always its own unit, regardless of undoGroup (spec §D)
   if (last.undoGroup === undefined) return [last];
   const unit: HistoryEntry[] = [];
   for (let i = log.length - 1; i >= 0; i--) {
     const e = log[i]!;
-    if (!e.invertible) break; // never sweep a barrier into an adjacent unit
     if (e.undoGroup === last.undoGroup && e.kind === last.kind) unit.unshift(e); else break;
   }
   return unit;
@@ -81,13 +76,9 @@ export const undo = (
   // consecutive undo reaches the edit BELOW the just-undone one instead of toggling it back.
   const unit = topUnitToUndo(h.log);
   if (unit.length === 0) return { doc, history: h };
-  if (unit.some((e) => !e.invertible)) return { doc, history: h }; // barrier: uncrossable no-op
 
   // Group undo: U = compose(inv(tN, baseN), …, inv(t1, base1)) — reverse order, each vs its OWN base.
-  const invs = [...unit].reverse().map((e) => {
-    const r = invert(e.tx, e.base, alloc, schema); // r.barrier already excluded above
-    return (r as { barrier: false; tx: Transaction }).tx;
-  });
+  const invs = [...unit].reverse().map((e) => invert(e.tx, e.base, alloc, schema));
   const U = stamped(invs.reduce((acc, x) => (acc ? compose(acc, x) : x)), clock);
 
   const preUndoDoc = doc;
@@ -95,7 +86,7 @@ export const undo = (
   // APPEND (never splice out): an "undo"-kind entry stamping targetUnit = the undone unit's id,
   // so net-derivation stays correct across multiple undos/redos. The entry's own unitId is a
   // fresh synthetic id (undo entries are not themselves undo targets).
-  const undoEntry: HistoryEntry = Object.freeze({ tx: U, base: preUndoDoc, undoGroup: undefined, kind: "undo" as const, invertible: true, unitId: `unit-${h.nextUnit}`, targetUnit: unit[0]!.unitId });
+  const undoEntry: HistoryEntry = Object.freeze({ tx: U, base: preUndoDoc, undoGroup: undefined, kind: "undo" as const, unitId: `unit-${h.nextUnit}`, targetUnit: unit[0]!.unitId });
   return {
     doc: doc2,
     history: Object.freeze({ ...h, log: [...h.log, undoEntry], nextUnit: h.nextUnit + 1 }),
@@ -111,12 +102,11 @@ export const redo = (
   if (!top) return { doc, history: h }; // nothing undone, or a fresh edit cleared redo
   const { undoEntry } = top;
   if (undoEntry.targetUnit === undefined) return { doc, history: h }; // defensive; topUnitToRedo guarantees it
-  const r = invert(undoEntry.tx, undoEntry.base, alloc, schema); // invert the undo one level up = re-apply the edit
-  if (r.barrier) return { doc, history: h }; // undo entries are always invertible; defensive
-  const R = stamped(r.tx, clock);
+  // Invert the undo one level up = re-apply the edit.
+  const R = stamped(invert(undoEntry.tx, undoEntry.base, alloc, schema), clock);
   const doc2 = apply(doc, R);
   // APPEND a "redo"-kind entry stamping targetUnit = the restored unit's id (net += -1 for it).
-  const redoEntry: HistoryEntry = Object.freeze({ tx: R, base: doc, undoGroup: undefined, kind: "redo" as const, invertible: true, unitId: `unit-${h.nextUnit}`, targetUnit: undoEntry.targetUnit });
+  const redoEntry: HistoryEntry = Object.freeze({ tx: R, base: doc, undoGroup: undefined, kind: "redo" as const, unitId: `unit-${h.nextUnit}`, targetUnit: undoEntry.targetUnit });
   return {
     doc: doc2,
     history: Object.freeze({ ...h, log: [...h.log, redoEntry], nextUnit: h.nextUnit + 1 }),
@@ -146,10 +136,6 @@ const netUndone = (log: readonly HistoryEntry[]): Map<string, number> => {
 // contiguous runs sharing a unitId, and return the first (most recent) group whose net === 0.
 // Groups with net !== 0 (currently undone) are skipped over so an older live unit surfaces.
 //
-// BARRIER handling mirrors `topUnit`: a non-invertible edit entry is always its own unit and
-// UNCROSSABLE — the walk returns it immediately (regardless of its net, which is always 0
-// since a barrier is never undoable) rather than skipping past it to look further back.
-//
 // k=1 preservation: on a log of only "edit" entries (no undo/redo ever committed), every net
 // lookup is 0 (no targetUnit exists in the log at all), so the very first group examined —
 // the tail unit — is returned immediately. That is byte-for-byte what `topUnit` returns.
@@ -159,12 +145,10 @@ export const topUnitToUndo = (log: readonly HistoryEntry[]): HistoryEntry[] => {
   let i = edits.length - 1;
   while (i >= 0) {
     const last = edits[i]!;
-    if (!last.invertible) return [last]; // barrier: its own unit, stops the walk
     const unit: HistoryEntry[] = [last];
     let j = i - 1;
     while (j >= 0) {
       const e = edits[j]!;
-      if (!e.invertible) break; // never sweep a barrier into an adjacent unit
       if (e.unitId !== last.unitId) break;
       unit.unshift(e);
       j--;

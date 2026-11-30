@@ -1,6 +1,5 @@
 /// <reference lib="dom" />
 import { bindFileStatus } from "./asset-status.js";
-import { defineIslandModel } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandView } from "@zettel/view-dom/island-view";
 
@@ -48,12 +47,11 @@ export const fileView: IslandView = {
   },
 };
 
-// Wires the file island's model and projection code into the registries -- and nothing else.
+// Wires the file island's projection code into the registry -- and nothing else.
 // Drawing a file card also needs `fileView` passed in `views` to `mount`/`render` (or
 // `createEditor`, which passes the built-in views itself); without it the island is drawn as the
 // `￼` placeholder, with no error.
 export const registerFileIsland = (): void => {
-  defineIslandModel("file", { applyChange: island => island });
   defineIslandProjection("file", {
     project: island => ({ kind: "island", id: island.id, islandType: "file", props: island.props, slots: {} }),
     liveSlots: () => [], corrections: () => [],

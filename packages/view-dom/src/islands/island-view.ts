@@ -41,5 +41,5 @@ export interface IslandView {
 
 // The views a caller hands to `mount`, `render`, `renderInert` or `reconcile`, keyed by island type.
 // A type absent from the map is drawn as the one-character `￼` placeholder, silently;
-// registering an island's model code does not give it a view.
+// registering an island's projection code does not give it a view.
 export type IslandViews = Readonly<Record<string, IslandView>>;

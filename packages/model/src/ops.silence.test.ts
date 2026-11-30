@@ -1,14 +1,13 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { doc, marker, text, island } from "./fixtures.js";
-import { applyOp } from "./ops.js";
+import { applyOp, spliceAt, type Op } from "./ops.js";
+import { addMark } from "./marks.js";
 import { serialize } from "./serialize.js";
-import type { IslandChange } from "./ops.js";
 import type { Doc } from "./doc.js";
 import { addRow, tableIsland } from "@zettel/test-islands";
 
-// A type name deliberately registered NOWHERE in this repo. The island registry is module-global,
-// so a name any other suite might register would make this fixture depend on file execution order.
+// A type name declared nowhere in this repo, so no suite's schema or registration can reach it.
 // The island needs its own id: the preceding text already occupies counter 2.
 const UNREGISTERED = "no-such-island-type/v1";
 
@@ -18,31 +17,26 @@ const base: Doc = doc(
   island(pid("a", 20), UNREGISTERED),
 );
 
-// The three silent returns in applyOp, as three ops. Named by the line each one reaches.
-const unregisteredType: IslandChange =
-  { op: "island", islandId: pid("a", 20), change: { kind: "irrelevant" } };        // ops.ts:65
-const targetAbsent: IslandChange =
-  { op: "island", islandId: pid("a", 99), change: { kind: "irrelevant" } };       // ops.ts:63
-const pathStepAbsent: IslandChange =
-  { op: "island", islandId: pid("a", 20), change: { kind: "irrelevant" },
-    path: [{ islandId: pid("a", 98), slotId: "body" }] };                          // ops.ts:47
+// Two silent returns in applyOp, as two ops: a kind this version does not know, and a path step
+// naming an island the doc does not hold.
+const unknownKind = { op: "future", payload: { kind: "irrelevant" } } as unknown as Op;
+const pathStepAbsent: Op = {
+  op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(pid("b", 10), "paragraph")] },
+  path: [{ islandId: pid("a", 98), slotId: "body" }],
+};
 
-// PROVE THE FIXTURE BEFORE THE PROPERTY: if `base` did not actually contain an island of the
-// unregistered type, every assertion below would pass against a doc that never reached line 65.
+// PROVE THE FIXTURE BEFORE THE PROPERTY: the doc holds a real island, of a type nothing declares.
 test("fixture: base holds exactly one island, of the unregistered type", () => {
   const islands = [...base.store.runs()].filter((r) => r.kind === "island");
   expect(islands).toHaveLength(1);
   expect(islands[0]).toMatchObject({ islandType: UNREGISTERED });
 });
 
-// CHARACTERIZATION BASELINE (captured 2026-07-31 from the PRE-change implementation). The doc each
-// of these three ops produces must not change when they learn to report. This is the convergence
-// claim of the spec's §4 as a test: every existing consumer that forgets to register keeps loading
-// the document it loads today.
-test("baseline: all three silent paths leave the doc byte-identical to its input", () => {
+// The doc each of these ops produces must not change when they report: every consumer keeps
+// loading the document it loads today.
+test("baseline: both silent paths leave the doc byte-identical to its input", () => {
   const bytes = serialize(base);
-  expect(serialize(applyOp(base, unregisteredType))).toBe(bytes);
-  expect(serialize(applyOp(base, targetAbsent))).toBe(bytes);
+  expect(serialize(applyOp(base, unknownKind))).toBe(bytes);
   expect(serialize(applyOp(base, pathStepAbsent))).toBe(bytes);
 });
 
@@ -54,18 +48,11 @@ const collect = (): { skips: Skip[]; sink: (s: Skip) => void } => {
   return { skips, sink: (s) => skips.push(s) };
 };
 
-test("an island op against an unregistered type reports, and still returns the doc", () => {
+test("an unknown op kind reports, and returns the same doc object", () => {
   const { skips, sink } = collect();
-  const out = applyOp(base, unregisteredType, sink);
-  expect(skips).toEqual([{ code: "unregistered-island-type", detail: UNREGISTERED }]);
-  expect(serialize(out)).toBe(serialize(base));
-});
-
-test("an island op whose target is absent reports island-absent", () => {
-  const { skips, sink } = collect();
-  applyOp(base, targetAbsent, sink);
-  expect(skips).toHaveLength(1);
-  expect(skips[0]!.code).toBe("island-absent");
+  const out = applyOp(base, unknownKind, sink);
+  expect(skips).toEqual([{ code: "unknown-op", detail: "future" }]);
+  expect(out).toBe(base);
 });
 
 test("a path step naming an absent island reports island-absent", () => {
@@ -82,10 +69,10 @@ test("a path step naming an absent island reports island-absent", () => {
 // the smallest fixture that can tell the truth here.
 test("apply reports once PER OP, not once per transaction", () => {
   const { skips, sink } = collect();
-  const t = tx({ origin: "test", peer: "a" }, unregisteredType, targetAbsent);
+  const t = tx({ origin: "test", peer: "a" }, unknownKind, pathStepAbsent);
   expect(t.ops).toHaveLength(2); // prove the fixture before the property
   apply(base, t, sink);
-  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type", "island-absent"]);
+  expect(skips.map((s) => s.code)).toEqual(["unknown-op", "island-absent"]);
 });
 
 // THE EXPLICIT-LAMBDA GATE (spec §7 gate 2). If `apply` is ever restored to
@@ -94,26 +81,21 @@ test("apply reports once PER OP, not once per transaction", () => {
 // both halves of that — it is the gate for a footgun that has no other symptom.
 test("apply threads the caller's sink, never reduce's index argument", () => {
   const { skips, sink } = collect();
-  const t = tx({ origin: "test", peer: "a" }, unregisteredType, unregisteredType);
+  const t = tx({ origin: "test", peer: "a" }, unknownKind, unknownKind);
   expect(() => apply(base, t, sink)).not.toThrow();
   expect(skips).toHaveLength(2);
 });
 
-// THE NESTED-SLOT SINK FORWARD (ops.ts:55 -- `applyOp(slot, { ...op, path: rest }, onSkip)`). Task
-// 1's own claim was "a skip inside a nested island slot reaches the same sink as a top-level one",
-// but the three tests above only ever exercise an ABSENT path step (pathStepAbsent, ops.ts:47's
-// `if (idx < 0) return skip(...)`), which returns before the recursive call at line 55 is ever
-// reached. A path step that resolves successfully and then hits a skip ONE LEVEL DOWN is a
-// different code path, and until now nothing pinned it: deleting the `, onSkip` forward at line 55
-// makes the nested skip vanish into a bare recursive call with no sink, and every existing test
-// still passes.
+// THE NESTED-SLOT SINK FORWARD (`applyOp(slot, { ...op, path: rest }, onSkip)` in ops.ts's path
+// branch). "A skip inside a nested island slot reaches the same sink as a top-level one": the
+// tests above only exercise an ABSENT first path step, which returns before the recursive call is
+// ever reached. A path step that resolves and then hits a skip ONE LEVEL DOWN is a different code
+// path: deleting the `, onSkip` forward makes the nested skip vanish into a bare recursive call.
 const OUTER_ISLAND = pid("a", 10);
 const INNER_ISLAND = pid("a", 11);
 const NESTED_SLOT = "body";
 
-// The outer island's OWN type is irrelevant to this test -- path traversal (ops.ts's path.length>0
-// branch) matches on id, not on facet registration, so the outer type is never looked up. What
-// matters is the INNER island, sitting in the outer island's slot, is of the unregistered type.
+// Path traversal matches on id, never on type, so neither island's type is ever looked up.
 const nestedBase: Doc = doc(
   marker(pid("a", 0), "paragraph"),
   text(pid("a", 1), "hello"),
@@ -122,21 +104,16 @@ const nestedBase: Doc = doc(
   }),
 );
 
-// A one-step path: [{ islandId: OUTER_ISLAND, slotId: NESTED_SLOT }] resolves at ops.ts's path
-// branch, recurses via line 55 into the slot doc with `path: []`, and THAT call hits the
-// op:"island" branch (ops.ts:65) against INNER_ISLAND -- unregistered, so it skips. The skip
-// happens one level below the call applyOp was invoked with; whether it reaches the ORIGINAL
-// caller's sink depends entirely on line 55 forwarding `onSkip` rather than dropping it.
-const nestedUnregisteredType: IslandChange = {
-  op: "island",
-  islandId: INNER_ISLAND,
-  change: { kind: "irrelevant" },
-  path: [{ islandId: OUTER_ISLAND, slotId: NESTED_SLOT }],
+// A two-step path whose first step resolves (OUTER_ISLAND's slot) and whose second names an
+// island that slot does not hold: the skip happens one level below the call applyOp was invoked
+// with, so whether it reaches the ORIGINAL caller's sink depends on the forward.
+const nestedStepAbsent: Op = {
+  op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(pid("b", 10), "paragraph")] },
+  path: [{ islandId: OUTER_ISLAND, slotId: NESTED_SLOT }, { islandId: pid("a", 97), slotId: "body" }],
 };
 
-// PROVE THE FIXTURE BEFORE THE PROPERTY: if the outer island didn't actually have a `body` slot
-// holding one island of the unregistered type, the property test below would pass for free --
-// there'd be no skip to forward at any depth, nested or not.
+// PROVE THE FIXTURE BEFORE THE PROPERTY: the outer island's slot really is stored, so the first
+// step resolves and the skip is reached one level down.
 test("fixture: nestedBase's outer island has a slot holding exactly one island, of the unregistered type", () => {
   const outer = [...nestedBase.store.runs()].find((r) => r.kind === "island");
   expect(outer).toBeDefined();
@@ -180,10 +157,34 @@ test("a delete with one present and one absent target still deletes the present 
   expect(serialize(applyOp(base, some))).not.toBe(serialize(base));
 });
 
+// A peer on a newer (or older) version can send an op kind this one does not know. `op: "island"`
+// is the example at hand: it was a kind once. Top level and under a path into a stored island's slot.
+test("an op of a kind this version does not know is skipped, reported, and the rest of the transaction applies", () => {
+  const path = [{ islandId: pid("a", 20), slotId: "body" }];
+  const known: Op[] = [
+    spliceAt(base, 6, 0, [text(pid("b", 1), "!")]),
+    addMark(base, 1, 6, "bold", pid("b", 2), true),
+    { op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(pid("b", 3), "paragraph")] }, path },
+  ];
+  const meta = { origin: "peer", peer: "b", clock: 3 };
+  const expected = serialize(apply(base, tx(meta, ...known)));
+  expect(expected).not.toBe(serialize(base)); // the known ops change something
+  for (const unknown of [
+    { op: "island", islandId: pid("a", 20), change: { kind: "anything" } },
+    { op: "island", islandId: pid("a", 20), change: { kind: "anything" }, path },
+  ] as unknown as Op[]) {
+    const { skips, sink } = collect();
+    let out: Doc | undefined;
+    expect(() => { out = apply(base, tx(meta, known[0]!, unknown, known[1]!, known[2]!), sink); }).not.toThrow();
+    expect(skips.map((s) => s.code)).toEqual(["unknown-op"]);
+    expect(serialize(out!)).toBe(expected);
+  }
+});
+
 test("a skip inside a nested island slot, reached by a one-step path, reports through the caller's sink", () => {
   const { skips, sink } = collect();
-  const out = applyOp(nestedBase, nestedUnregisteredType, sink);
-  expect(skips).toEqual([{ code: "unregistered-island-type", detail: UNREGISTERED }]);
+  const out = applyOp(nestedBase, nestedStepAbsent, sink);
+  expect(skips.map((s) => s.code)).toEqual(["island-absent"]);
   // Same silent-return characterization as the top-level case: the doc comes back unchanged.
   expect(serialize(out)).toBe(serialize(nestedBase));
 });

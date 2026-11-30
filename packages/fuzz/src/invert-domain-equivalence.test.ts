@@ -119,9 +119,7 @@ test("restricted-domain invert ≡ full-walk invert over the uncapped corpus", (
       const after = apply(before, t);
       const full = invertWith(t, before, createAllocator(OP_PEER, UNDO_ALLOC_START), "full");
       const restricted = invertWith(t, before, createAllocator(OP_PEER, UNDO_ALLOC_START), "restricted");
-      if (full.barrier !== false || restricted.barrier !== false) throw new Error("unexpected barrier");
-
-      const a = dump(apply(after, full.tx)), b = dump(apply(after, restricted.tx));
+      const a = dump(apply(after, full)), b = dump(apply(after, restricted));
       if (a !== b) throw new Error(`domain divergence:\n full      =${a}\n restricted=${b}`);
     }),
     { numRuns: 1500 },

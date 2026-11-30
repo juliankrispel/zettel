@@ -104,8 +104,7 @@ describe("setIslandAttr", () => {
   test("the inverse of the first width leaves none, and typed text beside the island has none", () => {
     const t = tx(meta, setIslandAttr(ISLAND, "width", 200, stamp("a", 1)));
     const inv = invert(t, seed, createAllocator("a", 1000), withDef);
-    if (inv.barrier) throw new Error("unreachable");
-    const undone = apply(apply(seed, t), inv.tx);
+    const undone = apply(apply(seed, t), inv);
     expect(attributesAt(undone, off)["width"]).toBeUndefined();
     const typed = typeAround(undone);
     for (const o of [off, off + 1, off + 2]) expect(attributesAt(typed, o)["width"]).toBeUndefined();

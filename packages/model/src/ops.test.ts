@@ -5,10 +5,7 @@ import { materialize, isDeleted, type Doc } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import { anchorAt } from "./anchor.js";
 import type { MarkChange } from "./ops.js";
-import { probeIsland, setFlag, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import type { Path } from "./islands.js";
-
-registerBuiltinIslandsForTest(); // op:island dispatch needs the probe's model facet registered
 import { sumTree } from "./sumtree.js";
 import type { Chunk } from "./store.js";
 import type { IslandRun } from "./runs.js";
@@ -67,22 +64,11 @@ test("insert after a deleted anchor lands exactly at the tombstone", () => {
   expect(materialize(applyOp(deleted, op))).toBe("YA"); // Y goes where B was, before A
 });
 
-// M2 pre-task: the island/path rebuild sites in applyOp reconstruct the outer store via
+// M2 pre-task: the path rebuild site in applyOp reconstructed the outer store via
 // arrayStore([...doc.store.runs()]), which (without an explicit version) defaults to 0. That
-// resets a version that had already advanced past 0 via ordinary splices, so a later op could
+// reset a version that had already advanced past 0 via ordinary splices, so a later op could
 // collide with a prior real version under M2's (chunkId, version) memo cache and serve a stale
 // segment. Version must be strictly monotonic across every op kind, not just splices.
-test("island op (no path) keeps store version monotonic (no reset to 0)", () => {
-  const base = doc(text(pid("a", 0), "x"), probeIsland(pid("a", 1), doc()), text(pid("a", 2), "y"));
-  // advance the outer store's version past 0 via ordinary splices before touching the island
-  const advanced = applyOp(applyOp(base, spliceAt(base, 0, 0, [text(pid("b", 0), "Z")])), spliceAt(base, 0, 0, [text(pid("b", 1), "W")]));
-  const v0 = [...advanced.store.chunks()][0]!.version;
-  expect(v0).toBeGreaterThan(0);
-  const after = applyOp(advanced, setFlag(pid("a", 1), pid("r", 1), true));
-  const v1 = [...after.store.chunks()][0]!.version;
-  expect(v1).toBeGreaterThan(v0); // currently resets to 0 -> FAIL
-});
-
 test("path-scoped op keeps the OUTER store version monotonic (no reset to 0)", () => {
   const inner = doc(text(pid("s", 0), "abc"));
   const base = doc(text(pid("a", 0), "x"), island(pid("a", 1), "figure", {}, { body: inner }));

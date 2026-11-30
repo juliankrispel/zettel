@@ -7,7 +7,7 @@ import { ownSlot } from "./own-slot.js";
 // THE resolution seam (spec §2). Every "find the island this op names" in the repo goes through
 // here. Contract: absence REFUSES — findIsland may return undefined, but no caller may convert
 // that into a substitute value (an empty doc, a dropped op). Named outcomes only: a skip with a
-// receipt, a barrier, a thrown IslandAbsentError, or a documented nothing-to-observe.
+// receipt, a thrown IslandAbsentError, or a documented nothing-to-do.
 export interface IslandHit { readonly island: IslandRun }
 
 export const findIsland = (doc: Doc, id: PositionId): IslandHit | undefined => {
@@ -32,9 +32,10 @@ export const requireIsland = (doc: Doc, id: PositionId): IslandHit => {
   return hit;
 };
 
-// The non-throwing walk for the two callers whose named outcome is "undefined" (invert's
-// graceful barrier; the observation layer's nothing-to-observe). Everyone else uses
-// docAtPath/requireIsland and gets the refusal.
+// The non-throwing walk for the callers whose named outcome is "undefined" (the mark diff of
+// `invert`: an island the before-document never held has no marks to restore; the editor's image
+// resize: no figure there, nothing to resize). Everyone else uses docAtPath/requireIsland and
+// gets the refusal.
 export const findIslandAt = (doc: Doc, path: Path | undefined, id: PositionId): IslandHit | undefined => {
   let d: Doc = doc;
   for (const step of path ?? []) {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The editor "batteries" contract (Task 3): createEditor passes the built-in island views and
-// registers the file island's model code by default, before the first mount, so an app using
+// registers the file island's projection code by default, before the first mount, so an app using
 // `@zettel/editor` gets working islands with zero explicit registration. Two things are
 // pinned here:
 //   1. built-ins-by-default: a table island doc mounts and renders a real <table>, with NO

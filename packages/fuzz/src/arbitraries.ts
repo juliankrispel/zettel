@@ -3,12 +3,11 @@ import {
   pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
   island,
   turnInto, indent, apply, emptyHistory, commit, undo, createAllocator, revive, isDeleted, attributesAt,
-  pidEquals,
+  pidEquals, markOpAt,
   type Doc, type Run, type Transaction, type Path, type PositionId, type IslandRun,
 } from "@zettel/model";
 import {
   tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey, probeIsland, setFlag,
-  type ProbeProps,
 } from "@zettel/test-islands";
 import type { RegisterProbe } from "./properties.js";
 
@@ -508,9 +507,11 @@ export const arbClockReachability: fc.Arbitrary<ClockReachabilityScenario> = fc.
   {
     const value = finals.flag;
     const id = final({ kind: "flag", value });
-    const props = (d: Doc) => islandIn(d, CR_PROBE).props as ProbeProps;
-    probes.push({ name: "probe flag", read: (d) => props(d).flag ?? false, expected: value });
-    probes.push({ name: "probe flagBy", read: (d) => props(d).flagBy ?? null, expected: stamp(id) });
+    // The flag is an attribute mark on the probe's position: its value, and the stamp of the
+    // mark op that won it.
+    const at = (d: Doc): number => offsetOf(d, CR_PROBE)!;
+    probes.push({ name: "probe flag", read: (d) => attributesAt(d, at(d))["flag"] ?? null, expected: value });
+    probes.push({ name: "probe flag writer", read: (d) => markOpAt(d, at(d), "flag")?.id ?? null, expected: stamp(id) });
   }
 
   return fc.shuffledSubarray(causal, { minLength: causal.length, maxLength: causal.length })

@@ -345,9 +345,9 @@ export const createEditor = (opts?: {
   views?: IslandViews | undefined;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
-  // auto-registration -- see mount.ts), createEditor registers the file island's model code by
+  // auto-registration -- see mount.ts), createEditor registers the file island's projection code by
   // default, BEFORE the first project/mount below, so a consumer using `@zettel/editor` gets
-  // working islands out of the box (the table has no model code to register).
+  // working islands out of the box (the table has nothing to register).
   // `registerBuiltinIslands: false` opts out (e.g. an app that wants to register its OWN island
   // set exclusively). The register call is idempotent (defineIsland* is a Map.set), so this is
   // always safe to run even if the app also registers explicitly elsewhere.

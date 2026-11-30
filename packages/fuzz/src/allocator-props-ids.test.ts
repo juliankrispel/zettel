@@ -1,15 +1,13 @@
-// The id allocator's floor must not depend on an island facet. The loop scans props structurally
-// (`propsIds`, @zettel/model), the way `highClock` finds clocks, both in its seed doc and in what
-// it integrates. Lives in fuzz because it needs real island types.
+// The id allocator's floor must not depend on knowing an island's type. The loop scans props
+// structurally (`propsIds`, @zettel/model), both in its seed doc and in what it integrates.
+// Lives in fuzz because it needs real island types.
 import { describe, expect, test } from "vitest";
 import {
   createAllocator, doc, findIsland, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
-  type Doc, type IslandRun, type PositionId, type Run, type Transaction,
+  type Doc, type IslandRun, type Op, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop } from "@zettel/editor-core";
-import { PROBE_TYPE, registerBuiltinIslandsForTest, probeIsland, type ProbeProps } from "@zettel/test-islands";
-
-registerBuiltinIslandsForTest();
+import { PROBE_TYPE, probeIsland, type ProbeProps } from "@zettel/test-islands";
 
 const P = pid("s", 1);
 const base = (...more: Run[]): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), ...more);
@@ -50,12 +48,12 @@ describe("malformed island props do not break the loop", () => {
 });
 
 // An id that appears ONLY inside island props, under this seat's own peer: the next local mint
-// must land above it, whether or not the island's type is registered.
-const flagByU40 = (type: string): IslandRun =>
-  island(pid("peer", 1), type, { flag: true, flagBy: pid("u", 40) }, {});
+// must land above it, whatever the island's type.
+const byU40 = (type: string): IslandRun =>
+  island(pid("peer", 1), type, { by: pid("u", 40) }, {});
 const cases: readonly (readonly [string, () => IslandRun])[] = [
-  ["a registered probe", () => flagByU40(PROBE_TYPE)],
-  ["an unregistered type with probe props", () => flagByU40("allocator-props-ids-unregistered")],
+  ["a probe", () => byU40(PROBE_TYPE)],
+  ["a type nothing declares", () => byU40("allocator-props-ids-unregistered")],
 ];
 
 describe("an id only inside island props is never re-minted", () => {
@@ -90,45 +88,28 @@ describe("an id range's last counter is never re-minted", () => {
   }
 });
 
-// `loop.applyExternal` finds a change's ids by scanning the payload with `propsIds`: it sees the
-// id the probe island's change mints.
-describe("propsIds finds the id of the probe island's change", () => {
-  const changes: readonly (readonly [string, Record<string, unknown>])[] = [
-    [PROBE_TYPE, { kind: "setFlag", id: pid("a", 4), value: true }],
-  ];
-  for (const [type, change] of changes) {
-    test(`${type} ${String(change["kind"])}`, () => {
-      expect(propsIds(change)).toContainEqual(change["id"]);
-    });
-  }
-});
-
-describe("a malformed island change does not break txn-loop integration", () => {
+describe("an op of a kind this version does not know does not break txn-loop integration", () => {
   const T = pid("t", 1);
   const probeBase = (): Doc => doc(marker(pid("s", 0), "paragraph"), text(P, "h"), probeIsland(T, doc()));
-  // `after: 5` rides along unread (the probe facet sets the flag) and is not an id.
-  const bad: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
-    kind: "setFlag", id: pid("p", 8), value: true, after: 5,
-  } }] };
+  // A newer peer's op: its shape is the newer version's, so nothing in it is read but its ids.
+  const unknown = (payload: Record<string, unknown>): Op => ({ op: "future", ...payload }) as unknown as Op;
+  const bad: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [unknown({ target: T, id: pid("p", 8), after: 5 })] };
   const next: Transaction = { meta: { origin: "peer", peer: "p" }, ops: [{ op: "splice", deleteIds: [], insert: { after: P, content: [text(pid("p", 20), "X")] } }] };
-  test("applyExternal of [bad, next] does not throw, and applies both", () => {
+  test("applyExternal of [bad, next] does not throw, and applies next", () => {
     const loop = createTxnLoop(probeBase(), { peer: "u" });
     let painted = false;
     expect(() => loop.applyExternal([bad, next], { afterApply: () => { painted = true; } })).not.toThrow();
-    expect((findIsland(loop.getDoc(), T)!.island.props as ProbeProps).flag).toBe(true);
     expect(materialize(loop.getDoc())).toContain("X");
     expect(painted).toBe(true);
     expect(loop.takeHints()?.map((h) => h.txn)).toEqual([bad, next]);
   });
-  test("observeIds of the bad change does not throw", () => {
+  test("observeIds of the bad op does not throw", () => {
     const loop = createTxnLoop(probeBase(), { peer: "u" });
     expect(() => loop.observeIds([bad, next])).not.toThrow();
   });
-  test("an id only inside a change payload is observed: the next mint lands above it", () => {
+  test("an id only inside an op of an unknown kind is observed: the next mint lands above it", () => {
     const loop = createTxnLoop(probeBase(), { peer: "u" });
-    loop.applyExternal({ meta: { origin: "peer", peer: "p" }, ops: [{ op: "island", islandId: T, change: {
-      kind: "setFlag", id: pid("p", 9), value: true, by: pid("u", 60),
-    } }] }, {});
+    loop.applyExternal({ meta: { origin: "peer", peer: "p" }, ops: [unknown({ target: T, by: pid("u", 60) })] }, {});
     expect(loop.alloc.alloc(1)[0]!.counter).toBeGreaterThan(60);
   });
 });

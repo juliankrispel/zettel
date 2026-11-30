@@ -3,9 +3,9 @@ import fc from "fast-check";
 
 import {
   emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
-  createAllocator, addMark, removeMark, attributesAt, type Doc,
+  createAllocator, addMark, removeMark, attributesAt, doc, offsetOf, type Doc,
 } from "@zettel/model";
-import { setFlag } from "@zettel/test-islands";
+import { probeIsland, setFlag, testSchema } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import { arbBaseDoc } from "./arbitraries.js";
 import { stableStringify } from "./properties.js";
@@ -350,17 +350,19 @@ test("interleaved remote (undo-in-company): the undo walk reverts only local uni
   ), { numRuns: 2000 });
 });
 
-// ── Property 5a: a barrier stops the walk ────────────────────────────────────────────────────
-// A non-invertible edit (an island op against a nonexistent island — the same construction
-// history.test.ts's example-based barrier tests use) is always its own unit and UNCROSSABLE:
-// undo of it is a deterministic no-op that never skips past it to reach older, live content.
-test("barrier stops the walk: undo is uncrossable and deterministic, older content below it is never reached", () => {
+// ── Property 5a: an island attribute is an ordinary step of the walk ─────────────────────────
+// Setting an island's attribute is a mark like any other: undo walks through it, restoring the
+// attribute to absent, and on past it to the content committed before it.
+test("an island attribute change is walked through: undo restores it and reaches older content below it", () => {
   fc.assert(fc.property(
     arbBaseDoc,
-    fc.integer({ min: 1, max: 3 }), // units BELOW the barrier (must never be undone)
-    fc.integer({ min: 1, max: 3 }), // units ABOVE the barrier (undone first, reaching the barrier)
+    fc.integer({ min: 1, max: 3 }), // units BELOW the attribute change
+    fc.integer({ min: 1, max: 3 }), // units ABOVE the attribute change (undone first)
     (base, below, above) => {
-      let d: Doc = base;
+      const PROBE = pid("probe", 0);
+      let d: Doc = apply(base, tx({ origin: "seed", peer: "seed" }, spliceAt(base, positionCount(base), 0, [probeIsland(PROBE, doc())])));
+      const start = d;
+      const flag = (): unknown => attributesAt(d, offsetOf(d, PROBE)!)["flag"];
       let h = emptyHistory("me");
       const alloc = createAllocator("me", 1_000_000);
       let idc = 0;
@@ -371,27 +373,30 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
       };
 
       for (let i = 0; i < below; i++) insertOne("b");
-      const preBarrier = d;
+      const preFlag = d;
 
-      const barrierBefore = d;
-      const barrierTx = tx({ origin: "me", peer: "me" }, setFlag(pid("noisland", 0), pid("row", idc++), true));
-      d = apply(d, barrierTx); h = commit(h, barrierTx, barrierBefore);
-      expect(snap(d)).toBe(snap(preBarrier)); // barrier is a content no-op on this doc (island doesn't exist)
+      const flagBefore = d;
+      const flagTx = tx({ origin: "me", peer: "me" }, setFlag(PROBE, pid("me", idc++), true));
+      d = apply(d, flagTx); h = commit(h, flagTx, flagBefore);
+      expect(flag()).toBe(true);
+      const atFlag = snap(d);
 
       for (let i = 0; i < above; i++) insertOne("a");
 
-      // Undo `above` times unwinds everything above the barrier, landing exactly at it.
-      for (let i = 0; i < above; i++) ({ doc: d, history: h } = undo(h, d, alloc, 0));
-      expect(snap(d)).toBe(snap(preBarrier));
+      // Undo `above` times unwinds everything above the attribute change, landing exactly at it.
+      for (let i = 0; i < above; i++) ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
+      expect(snap(d)).toBe(atFlag);
+      expect(flag()).toBe(true);
 
-      // Every further undo attempt is a no-op: below-barrier content is NEVER reached.
-      for (let i = 0; i < below + 3; i++) {
-        const stateBefore = d, hBefore = h;
-        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc, 0)); }).not.toThrow();
-        expect(snap(d)).toBe(snap(stateBefore));
-        expect(h).toBe(hBefore);
-      }
-      expect(materialize(d)).toBe(materialize(preBarrier)); // below-barrier content intact
+      // One more undo restores the attribute to absent and nothing else.
+      ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
+      expect(flag()).toBeUndefined();
+      expect(materialize(d)).toBe(materialize(preFlag));
+
+      // The walk continues below it, to the start.
+      for (let i = 0; i < below; i++) ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
+      expect(materialize(d)).toBe(materialize(start));
+      expect(flag()).toBeUndefined();
     },
   ), { numRuns: 1500 });
 });

@@ -237,9 +237,9 @@ const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: 
   // would invent claims and markers the oracle -- which reads only `doc.store.runs()` and
   // `doc.markOps` -- can never see.
   if (op.path !== undefined && op.path.length > 0) return;
-  if (op.op === "island") return; // replaces an island run in place; markers are untouched
   if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp, clock); return; }
-  applySpliceOp(byMarker, op, clock);
+  // `apply` skips an op of a kind this version does not know (`unknown-op`); so does the index.
+  if ((op as { readonly op: unknown }).op === "splice") applySpliceOp(byMarker, op, clock);
 };
 
 /**

@@ -1,4 +1,3 @@
-import { findIsland } from "./resolve-island.js";
 import type { Doc } from "./doc.js";
 import type { Op } from "./ops.js";
 import { serializePositionId, type PositionId } from "./ids.js";
@@ -35,15 +34,8 @@ export const touchedReadingScopes = (before: Doc, after: Doc, op: Op): ReadonlyS
     const marker = doc.store.blockAt(off + (doc.store.isDeleted(id) ? 0 : 1));
     if (marker !== null) touched.add(`block:${serializePositionId(marker)}`);
   };
-  if (op.path?.length || op.op === "island") {
-    const id = op.path?.[0]?.islandId ?? (op as Extract<Op, { op: "island" }>).islandId;
-    block(before, id);
-    if (!op.path?.length && op.op === "island") {
-      const old = findIsland(before, id)?.island, next = findIsland(after, id)?.island;
-      if (old?.islandType !== next?.islandType || old?.deleted !== next?.deleted || old?.livenessId !== next?.livenessId) {
-        touched.add("island-membership");
-      }
-    }
+  if (op.path?.length) {
+    block(before, op.path[0]!.islandId);
   } else if (op.op === "mark") {
     touched.add("marks");
   } else {

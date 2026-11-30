@@ -1,32 +1,25 @@
-// The CROSS-CUTTING group-undo gates over the general invertChange dispatch. These are
-// characterization gates, not new behavior — pins 8 and 9 of
-// docs/superpowers/specs/2026-07-24-island-op-undo-barrier-design.md.
+// The CROSS-CUTTING group-undo gates for islands (pins 8 and 9 of the 2026-07-24 island-op undo
+// design spec, carried onto the two kinds of change that remain).
 //
 // Pin 8 (composite group-undo) is the headline: a table row (a splice into the island's `rows`
-// slot, decided by core's liveness register) and the test probe (an island op on a plain LWW
-// register) are two INDEPENDENT register shapes. This file proves BOTH invert through the SAME
-// `invert`/History engine in ONE undo walk, in the SAME doc, in the SAME transaction.
-// `@zettel/test-islands` registers the probe (see its `registerBuiltinIslandsForTest`), so this
-// file can build a doc mixing a table island and a probe island without importing
-// `@zettel/view-dom` directly (that shielding is test-islands' whole reason to exist).
+// slot, decided by core's liveness register) and the test probe's flag (an attribute mark on the
+// island's position) are two INDEPENDENT register shapes. This file proves BOTH invert through the
+// SAME `invert`/History engine in ONE undo walk, in the SAME doc, in the SAME transaction.
+// `@zettel/test-islands` supplies both islands and `testSchema`, which declares the probe's flag,
+// without this file importing `@zettel/view-dom` (that shielding is test-islands' reason to exist).
 import { test, expect } from "vitest";
 import { pid, createAllocator } from "./ids.js";
 import { doc, text, marker, island } from "./fixtures.js";
 import { docAtPath } from "./islands.js";
-import { materialize, positionCount, type Doc } from "./doc.js";
+import { materialize, offsetOf, positionCount, type Doc } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { tx, apply, invert } from "./transaction.js";
-import { addMark, attributesAt } from "./marks.js";
+import { addMark, attributesAt, setIslandAttr } from "./marks.js";
 import { emptyHistory, commit, undo, redo } from "./history.js";
-import {
-  registerBuiltinIslandsForTest, tableIsland, removeRow,
-  probeIsland, setFlag, PROBE_TYPE, type ProbeProps,
-} from "@zettel/test-islands";
+import { tableIsland, removeRow, probeIsland, setFlag, testSchema } from "@zettel/test-islands";
 import type { IslandRun } from "./runs.js";
 import type { PositionId } from "./ids.js";
 import { liveBlockIds } from "./whole-record.js";
-
-registerBuiltinIslandsForTest();
 
 const findTable = (d: Doc): IslandRun => {
   const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table");
@@ -35,12 +28,9 @@ const findTable = (d: Doc): IslandRun => {
 };
 const rowRemoved = (table: IslandRun, row: PositionId): boolean =>
   !liveBlockIds(table.slots["rows"]!).some((id) => id.peer === row.peer && id.counter === row.counter);
-const findProbe = (d: Doc): IslandRun => {
-  const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === PROBE_TYPE);
-  if (!isl) throw new Error("no probe island found");
-  return isl;
-};
-const flagOf = (d: Doc): boolean | undefined => (findProbe(d).props as ProbeProps).flag;
+// The probe's flag as the model reads it: the winning `flag` mark on the probe's position.
+const flagAt = (d: Doc, probe: PositionId): unknown => attributesAt(d, offsetOf(d, probe)!)["flag"];
+const flagOf = (d: Doc): unknown => flagAt(d, PROBE);
 
 // ── Pin 8: composite group-undo — table row removal + probe setFlag, ONE tx, ONE inverse ──
 
@@ -63,16 +53,14 @@ test("composite group-undo (pin 8): ONE tx batch with a row-removing splice in t
   expect(rowRemoved(findTable(after), ROW)).toBe(true);
   expect(flagOf(after)).toBe(true);
 
-  const inv = invert(t, before);
-  expect(inv.barrier).toBe(false); // neither register family is a barrier any more
-  if (inv.barrier) throw new Error("unreachable");
+  const inv = invert(t, before, undefined, testSchema);
 
   // ONE inverse tx, carrying BOTH halves — not two separate corrections.
-  expect(inv.tx.ops.map((op) => op.op).sort()).toEqual(["island", "splice"]);
+  expect(inv.ops.map((op) => op.op).sort()).toEqual(["mark", "splice"]);
 
-  const restored = apply(after, inv.tx);
+  const restored = apply(after, inv);
   expect(rowRemoved(findTable(restored), ROW)).toBe(false); // table half restored
-  expect(flagOf(restored)).toBe(false); // probe half restored to before's effective (absent -> default false) verdict
+  expect(flagOf(restored)).toBeUndefined(); // probe half restored to before's: no flag at all
 });
 
 test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one walk step, redo reapplies BOTH", () => {
@@ -92,12 +80,12 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
   expect(flagOf(d)).toBe(true);
 
   // ONE undo call reverts BOTH register families at once — a single walk step, not two.
-  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
   expect(rowRemoved(findTable(d), ROW)).toBe(false);
-  expect(flagOf(d)).toBe(false);
+  expect(flagOf(d)).toBeUndefined();
 
   // ONE redo call reapplies BOTH.
-  ({ doc: d, history: h } = redo(h, d, alloc, 0));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0, testSchema));
   expect(rowRemoved(findTable(d), ROW)).toBe(true);
   expect(flagOf(d)).toBe(true);
 });
@@ -105,7 +93,7 @@ test("composite group-undo (pin 8) via History: undo reverts BOTH halves in one 
 // A second composite scenario: the pre-op values are non-default (the row already dead from a
 // PRIOR transaction; the flag already set from a PRIOR transaction), so the composite
 // undo must restore each half to its OWN true prior value, not a naive "flip"/default — the
-// same base-diff discipline island-invert.test.ts pins for a single island op,
+// same base-diff discipline "undo of setFlag restores the earlier value" pins for the flag alone,
 // now exercised TOGETHER in one batch.
 test("composite group-undo (pin 8): each half restores to its OWN prior (non-default) value, not a naive flip", () => {
   const seedBase: Doc = doc(tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
@@ -136,54 +124,129 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   expect(rowRemoved(findTable(d), ROW)).toBe(false);
   expect(flagOf(d)).toBe(false);
 
-  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
   expect(rowRemoved(findTable(d), ROW)).toBe(true); // restored to the seed's dead verdict, not "revived"
   expect(flagOf(d)).toBe(true); // restored to the seed's flagged verdict, not "cleared"
 
-  ({ doc: d, history: h } = redo(h, d, alloc, 0));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0, testSchema));
   expect(rowRemoved(findTable(d), ROW)).toBe(false);
   expect(flagOf(d)).toBe(false);
 });
 
-test("undo of a transaction that inserts an island and marks inside its slot removes the island and does not throw", () => {
+test("a transaction that inserts an island and writes inside its slot commits, undoes and redoes", () => {
   const islandId = pid("i", 0);
-  const slotDoc: Doc = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "ab"));
   const path = [{ islandId, slotId: "body" }];
-  const before: Doc = doc();
+  const before: Doc = doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "x"));
+  const body: Doc = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "ab"));
   const t = tx(
     { origin: "test", peer: "a" },
-    { op: "splice", deleteIds: [], insert: { after: "doc-start", content: [island(islandId, "figure", {}, { body: slotDoc })] } },
-    { ...addMark(slotDoc, 1, 3, "bold", pid("a", 1), true), path },
+    { op: "splice", deleteIds: [], insert: { after: pid("m", 1), content: [probeIsland(islandId, body)] } },
+    spliceAt(body, 3, 0, [text(pid("a", 2), "c")], undefined, path),
+    addMark(body, 1, 3, "bold", pid("a", 3), true, path, testSchema),
   );
   let d = apply(before, t);
-  let h = commit(emptyHistory("a"), t, before);
+  let h = emptyHistory("a");
+  expect(() => { h = commit(h, t, before); }).not.toThrow();
   const alloc = createAllocator("a", 1_000_000);
   const liveIsland = (x: Doc): boolean => [...x.store.runs()].some((r) => r.kind === "island" && !r.deleted);
+  const inside = (x: Doc): string => `${materialize(docAtPath(x, path))}|${attributesAt(docAtPath(x, path), 1)["bold"]}`;
   expect(liveIsland(d)).toBe(true);
-  expect(attributesAt(docAtPath(d, path), 1)["bold"]).toBe(true);
+  expect(inside(d)).toBe(" abc|true");
 
-  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
   expect(liveIsland(d)).toBe(false);
+  expect(materialize(d)).toBe(materialize(before));
 
-  ({ doc: d, history: h } = redo(h, d, alloc, 0));
+  ({ doc: d, history: h } = redo(h, d, alloc, 0, testSchema));
   expect(liveIsland(d)).toBe(true);
-  expect(attributesAt(docAtPath(d, path), 1)["bold"]).toBe(true);
+  expect(inside(d)).toBe(" abc|true");
 });
 
-// ── Pin 9: interleaved group-undo — island ops mixed with text/mark ops, same AND adjacent txs ──
+test("undo after a skipped path mark does not throw", () => {
+  const start: Doc = doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "xy"));
+  const alloc = createAllocator("a", 1_000_000);
+  const typed = tx({ origin: "test", peer: "a" }, spliceAt(start, 3, 0, [text(pid("a", 1), "T")]));
+  let d = apply(start, typed);
+  let h = commit(emptyHistory("a"), typed, start);
+  // A mark into the slot of an island this document never held: the apply skips it.
+  const gone = [{ islandId: pid("gone", 0), slotId: "body" }];
+  const marked = tx({ origin: "test", peer: "a" }, setIslandAttr(pid("gone", 1), "bold", true, pid("a", 2), gone));
+  const skips: string[] = [];
+  const before = d;
+  d = apply(d, marked, (s) => skips.push(s.code));
+  expect(skips).toEqual(["island-absent"]);
+  expect(() => { h = commit(h, marked, before); }).not.toThrow();
+  const h1 = h;
+
+  expect(() => { ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema)); }).not.toThrow();
+  expect(h).not.toBe(h1); // the skipped unit is consumed, not stuck
+  expect(materialize(d)).toBe(" xyT");
+  ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
+  expect(materialize(d)).toBe(" xy");
+});
+
+test("one undo restores a text edit, a slot edit and an island attribute made in one unit", () => {
+  const path = [{ islandId: PROBE, slotId: "body" }];
+  const body: Doc = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "ab"));
+  let d: Doc = doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "xy"), probeIsland(PROBE, body));
+  const meta = { origin: "test", peer: "a", undoGroup: "one" };
+  const state = (x: Doc): string => `${materialize(x)}|${materialize(docAtPath(x, path))}|${String(flagAt(x, PROBE))}`;
+  const start = state(d);
+  let h = emptyHistory("a");
+  const alloc = createAllocator("a", 1_000_000);
+  for (const t of [
+    tx(meta, spliceAt(d, 3, 0, [text(pid("a", 1), "T")])),
+    tx(meta, spliceAt(body, 3, 0, [text(pid("a", 2), "S")], undefined, path)),
+    tx(meta, setFlag(PROBE, pid("a", 3), true)),
+  ]) {
+    const before = d;
+    d = apply(d, t);
+    h = commit(h, t, before);
+  }
+  const edited = state(d);
+  expect(edited).toBe(" xyT￼| abS|true");
+
+  ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
+  expect(state(d)).toBe(start);
+  expect(start).toBe(" xy￼| ab|undefined");
+
+  ({ doc: d, history: h } = redo(h, d, alloc, 0, testSchema));
+  expect(state(d)).toBe(edited);
+});
+
+test("setFlag is an attribute mark: last writer by clock wins, both delivery orders", () => {
+  expect(setFlag(PROBE, pid("a", 1), true)).toEqual(setIslandAttr(PROBE, "flag", true, pid("a", 1)));
+  const seed: Doc = doc(probeIsland(PROBE, doc()));
+  const write = (peer: string, clock: number, value: boolean) =>
+    tx({ peer, origin: "test", clock }, setFlag(PROBE, pid(peer, 1), value));
+  const both = (a: ReturnType<typeof write>, b: ReturnType<typeof write>): Doc[] =>
+    [apply(apply(seed, a), b), apply(apply(seed, b), a)];
+  for (const d of both(write("a", 5, false), write("b", 5, true))) expect(flagAt(d, PROBE)).toBe(true);
+  for (const d of both(write("a", 6, false), write("b", 5, true))) expect(flagAt(d, PROBE)).toBe(false);
+  for (const d of both(write("a", 6, true), write("b", 5, false))) expect(flagAt(d, PROBE)).toBe(true);
+});
+
+test("undo of setFlag restores the earlier value", () => {
+  const seedBase: Doc = doc(probeIsland(PROBE, doc()));
+  const seed = tx({ origin: "seed", peer: "0" }, setFlag(PROBE, pid("0", 1), true));
+  let d = apply(seedBase, seed);
+  expect(flagAt(d, PROBE)).toBe(true);
+  const t = tx({ origin: "test", peer: "a" }, setFlag(PROBE, pid("a", 1), false));
+  const before = d;
+  d = apply(d, t);
+  expect(flagAt(d, PROBE)).toBe(false);
+  let h = commit(emptyHistory("a"), t, before);
+  ({ doc: d, history: h } = undo(h, d, createAllocator("a", 1_000_000), 0, testSchema));
+  expect(flagAt(d, PROBE)).toBe(true);
+});
+
+// ── Pin 9: interleaved group-undo — island writes mixed with text/mark ops, same AND adjacent txs ──
 
 // A composite fingerprint over everything this scenario can change: materialized text, every
 // offset's mark attrs, the table row's liveness, and the probe's flag verdict. Plain
 // string equality on this catches ANY divergence — text, marks, OR either island's register
-// state — so "each undo/redo step exact" is one assertion per step, not four.
-//
-// `flag` is normalized with `?? false`: the probe register, once written, can never
-// restore to a literally-absent key (the probe's invertChange restores `flag ?? false`) — so a
-// walk that undoes ALL THE WAY back past the probe's first-ever write lands on an EXPLICIT
-// `flag: false` register entry, not the pristine doc's true-absent state. Both are the same
-// EFFECTIVE reading (unset); normalizing here asserts that effective-state invariant (what this
-// property is actually about) rather than an internal-representation identity the register
-// model was never designed to preserve across many undo hops.
+// state — so "each undo/redo step exact" is one assertion per step, not four. The flag is an
+// attribute mark, so undoing past its first write leaves no flag at all, exactly as before it.
 const snap = (d: Doc): string => {
   const n = positionCount(d);
   const attrs: string[] = [];
@@ -192,11 +255,11 @@ const snap = (d: Doc): string => {
     text: materialize(d),
     attrs,
     rowDead: rowRemoved(findTable(d), ROW),
-    flag: flagOf(d) ?? false,
+    flag: flagOf(d) ?? "absent",
   });
 };
 
-test("interleaved group-undo (pin 9): a table row splice and probe island ops mixed with text/mark ops, in the SAME and ADJACENT transactions, undo/redo exact at every step", () => {
+test("interleaved group-undo (pin 9): a table row splice and probe flag writes mixed with text/mark ops, in the SAME and ADJACENT transactions, undo/redo exact at every step", () => {
   let d: Doc = doc(text(pid("base", 0), "ab"), tableIsland(TABLE, [ROW], []), probeIsland(PROBE, doc()));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
@@ -230,7 +293,7 @@ test("interleaved group-undo (pin 9): a table row splice and probe island ops mi
   }
   expect(attributesAt(d, 0)["bold"]).toBe(true);
 
-  // Unit 4: an island op ALONE — setFlag (probe half, on its own).
+  // Unit 4: an island attribute ALONE — setFlag (probe half, on its own).
   {
     const before = d;
     const t = tx({ origin: "test", peer: "a" }, setFlag(PROBE, pid("a", 4), true));
@@ -239,7 +302,7 @@ test("interleaved group-undo (pin 9): a table row splice and probe island ops mi
   }
   expect(flagOf(d)).toBe(true);
 
-  // Unit 5: island op AND text op TOGETHER in the SAME transaction — a text insert at the end,
+  // Unit 5: island attribute AND text op TOGETHER in the SAME transaction — a text insert at the end,
   // plus clearing the flag, in ONE batch.
   {
     const before = d;
@@ -260,21 +323,20 @@ test("interleaved group-undo (pin 9): a table row splice and probe island ops mi
   // island register families all correct simultaneously — not just "the doc looks plausible".
   const walkStates: Doc[] = [d];
   for (let i = 0; i < k; i++) {
-    ({ doc: d, history: h } = undo(h, d, alloc, 0));
+    ({ doc: d, history: h } = undo(h, d, alloc, 0, testSchema));
     walkStates.push(d);
   }
   for (let i = 0; i <= k; i++) expect(snap(walkStates[i]!)).toBe(snap(snapshots[k - i]!));
 
   // Strict monotonicity: every unit here is a real, visible change, so no two consecutive
-  // undo steps may coincide (would indicate a step silently no-op'd, e.g. an island op
-  // reverting to "barrier" mid-walk instead of composing).
+  // undo steps may coincide (would indicate a step silently no-op'd).
   for (let i = 1; i <= k; i++) expect(snap(walkStates[i]!)).not.toBe(snap(walkStates[i - 1]!));
 
   // Redo k times: walks symmetrically back to the final state.
   let rd = walkStates[k]!, rh = h;
   const redoStates: Doc[] = [rd];
   for (let j = 0; j < k; j++) {
-    ({ doc: rd, history: rh } = redo(rh, rd, alloc, 0));
+    ({ doc: rd, history: rh } = redo(rh, rd, alloc, 0, testSchema));
     redoStates.push(rd);
   }
   for (let j = 0; j <= k; j++) expect(snap(redoStates[j]!)).toBe(snap(walkStates[k - j]!));

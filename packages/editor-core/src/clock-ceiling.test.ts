@@ -3,7 +3,7 @@
 // as before the clock existed, and every peer still converges.
 import { describe, expect, test } from "vitest";
 import {
-  apply, doc, isDeleted, island, marker, MAX_CLOCK, pid, revive, serialize, spliceAt, text, tx,
+  apply, doc, isDeleted, marker, MAX_CLOCK, pid, revive, serialize, spliceAt, text, tx,
   type Doc, type PositionId, type Transaction,
 } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
@@ -16,16 +16,8 @@ const peerDelete: Transaction = {
   meta: { origin: "peer", peer: "m", clock: MAX_CLOCK },
   ops: [{ op: "splice", deleteIds: [...H], livenessId: pid("m", 10) }],
 };
-// A peer inserts an unregistered island whose props hold a stamp at the ceiling, clocklessly.
-const peerCeilingIsland: Transaction = {
-  meta: { origin: "peer", peer: "m" },
-  ops: [{ op: "splice", deleteIds: [], insert: { after: H[2], content: [
-    island(pid("m", 20), "clock-ceiling-unregistered", { by: { peer: "m", counter: 21, clock: MAX_CLOCK } }, {}),
-  ] } }],
-};
 const ceilings: readonly (readonly [string, Transaction])[] = [
   ["a peer transaction at MAX_CLOCK", peerDelete],
-  ["an unregistered island's props holding a MAX_CLOCK stamp", peerCeilingIsland],
 ];
 
 describe("txn-loop at the ceiling", () => {

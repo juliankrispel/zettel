@@ -5,8 +5,7 @@ import type { Doc } from "./doc.js";
 import { materialize } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
-import { setFlag } from "@zettel/test-islands";
-import { addMark, attributesAt } from "./marks.js";
+import { addMark, attributesAt, setIslandAttr } from "./marks.js";
 import { emptyHistory, commit, undo, redo, topUnit, topUnitToUndo, topUnitToRedo } from "./history.js";
 import type { EntryKind, HistoryEntry } from "./history.js";
 
@@ -14,7 +13,7 @@ import type { EntryKind, HistoryEntry } from "./history.js";
 // pure functions of `log`, and today's commit/undo/redo do NOT yet append undo/redo entries
 // with a stamped `targetUnit` (that's Task 2) — so scenarios that hinge on log-derived
 // undone/redone state are constructed directly rather than by driving undo()/redo().
-const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string; invertible?: boolean }): HistoryEntry => {
+const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string }): HistoryEntry => {
   const base: Doc = doc();
   const t = tx({ origin: "a", peer: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "x")]));
   return Object.freeze({
@@ -22,7 +21,6 @@ const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string; i
     base,
     undoGroup: undefined,
     kind: over.kind,
-    invertible: over.invertible ?? true,
     unitId: over.unitId,
     targetUnit: over.targetUnit,
   });
@@ -322,7 +320,9 @@ test("redo of an undone replace reapplies both halves (delete + insert)", () => 
   expect(materialize(d)).toBe("aXc"); // BUG pre-fix: was "aXbc" (delete half dropped)
 });
 
-test("barrier uncrossable: undo of a barrier entry is a no-op, edit below survives", () => {
+// An attribute written on an island this doc does not hold changes nothing visible. Its entry
+// is undone like any other (no throw), and the next undo reaches the edit below it.
+test("undo of an attribute on an island the doc does not hold does not throw, and the edit below is next", () => {
   let d: Doc = doc(text(pid("base", 0), "ac"));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
@@ -331,55 +331,36 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
-  // An island op against a nonexistent island is a no-op on doc content but IS a barrier:
-  // island ops ARE invertible in general now (island-op-undo-barrier), contingent
-  // on the target island's registered facet — but here the island itself doesn't exist, so
-  // `invert` can't resolve a pre-op island state to invert against and falls back to a
-  // graceful barrier (see transaction.ts's `findIslandRun`/island branch in `invertWith`).
-  const t2 = tx({ origin: "a", peer: "a" }, setFlag(pid("island", 0), pid("row", 0), true));
+  const t2 = tx({ origin: "a", peer: "a" }, setIslandAttr(pid("island", 0), "flag", true, pid("a", 3)));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
-  expect(materialize(d)).toBe("abc"); // island op was a no-op on this doc's content
+  expect(materialize(d)).toBe("abc");
 
-  const before = d;
+  const h2 = h;
   expect(() => {
     ({ doc: d, history: h } = undo(h, d, alloc, 0));
   }).not.toThrow();
-  expect(treeStr(d)).toBe(treeStr(before)); // no-op: did not skip past the barrier
-  expect(materialize(d)).toBe("abc"); // the edit below the barrier is still present
+  expect(h).not.toBe(h2); // the entry was undone, not refused
+  expect(materialize(d)).toBe("abc");
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  expect(treeStr(d)).toBe("ac"); // the edit below
 });
 
-test("a barrier entry is its own unit even with a shared undoGroup", () => {
+test("an island attribute joins the unit of its undoGroup", () => {
   let d: Doc = doc(text(pid("base", 0), "ac"));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  // Two invertible edits and one barrier (island op) all committed with the SAME
-  // defined undoGroup — per spec §D a barrier is uncrossable and always its own
-  // unit, so it must NOT coalesce with adjacent same-group edits.
   const t1 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 2), "b")]));
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  expect(materialize(d)).toBe("abc");
-
   const t2 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 3), "d")]));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  const t3 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, setIslandAttr(pid("island", 0), "flag", true, pid("a", 4)));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abcd");
 
-  const t3 = tx({ origin: "a", peer: "a", undoGroup: "burst" }, setFlag(pid("island", 0), pid("row", 0), true));
-  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
-  expect(materialize(d)).toBe("abcd"); // island op is a no-op on this doc's content, but IS a barrier
-
-  // Structural: the top unit is the barrier ALONE — the two same-group edits below it
-  // are not swept in.
-  expect(topUnit(h.log).length).toBe(1);
-
-  const before = d;
-  const beforeLog = h.log;
-  expect(() => {
-    ({ doc: d, history: h } = undo(h, d, alloc, 0));
-  }).not.toThrow();
-  expect(treeStr(d)).toBe(treeStr(before)); // deterministic no-op: barrier uncrossable
-  expect(materialize(d)).toBe("abcd"); // the two edits below the barrier are still present
-  expect(h.log.length).toBe(beforeLog.length); // history unchanged
+  expect(topUnit(h.log).length).toBe(3);
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  expect(materialize(d)).toBe("ac"); // one undo, the whole burst
 });
 
 test("tail eviction preserves redo of the head", () => {
@@ -467,13 +448,14 @@ test("topUnitToRedo returns null once a fresh edit follows the undo (pin 2: redo
   expect(topUnitToRedo(log)).toBeNull();
 });
 
-test("topUnitToUndo groups contiguous same-unitId edits into one unit, and a barrier is its own unit that stops the walk", () => {
+test("topUnitToUndo groups contiguous same-unitId edits into one unit", () => {
   const g1 = mkEntry({ kind: "edit", unitId: "burst" });
   const g2 = mkEntry({ kind: "edit", unitId: "burst" });
-  const barrier = mkEntry({ kind: "edit", unitId: "unit-x", invertible: false });
+  const other = mkEntry({ kind: "edit", unitId: "unit-x" });
 
   expect(topUnitToUndo([g1, g2])).toEqual([g1, g2]);
-  expect(topUnitToUndo([g1, g2, barrier])).toEqual([barrier]);
+  expect(topUnitToUndo([g1, g2, other])).toEqual([other]);
+  expect(topUnitToUndo([other, g1, g2])).toEqual([g1, g2]);
 });
 
 test("k=1 preservation: on a log of only edit entries, topUnitToUndo matches topUnit exactly", () => {

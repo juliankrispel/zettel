@@ -77,10 +77,7 @@ const runSmallTxnLargeDoc = (docSize: number, spanLen: number, iters: number, wa
   const t: Transaction = tx({ origin: "bench", peer: PEER }, boldOn);
   const alloc = createAllocator(PEER, 1_000_000);
 
-  const ms = medianMs(() => {
-    const inv = invert(t, before, alloc);
-    if (inv.barrier) throw new Error("unexpected barrier: single mark op must be invertible");
-  }, iters, warmup);
+  const ms = medianMs(() => { invert(t, before, alloc); }, iters, warmup);
 
   return { ms, touched: spanLen };
 };
@@ -121,10 +118,7 @@ const runHeavyMarksTxn = (
   const t = buildHeavyMarkTxn(before, opsPerType, spanLen, rnd);
   const alloc = createAllocator(PEER, 1_000_000);
 
-  const ms = medianMs(() => {
-    const inv = invert(t, before, alloc);
-    if (inv.barrier) throw new Error("unexpected barrier: mark-only transaction must be invertible");
-  }, iters, warmup);
+  const ms = medianMs(() => { invert(t, before, alloc); }, iters, warmup);
 
   return { ms, markOpCount: t.ops.length };
 };

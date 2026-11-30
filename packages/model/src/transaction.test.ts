@@ -2,12 +2,8 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc, island } from "./fixtures.js";
 import { materialize, type Doc } from "./doc.js";
-import type { IslandRun } from "./runs.js";
 import { spliceAt } from "./ops.js";
 import { apply, invert, compose, tx } from "./transaction.js";
-import { probeIsland, setFlag, registerBuiltinIslandsForTest, type ProbeProps } from "@zettel/test-islands";
-
-registerBuiltinIslandsForTest();
 
 const meta = { origin: "test", peer: "a" };
 
@@ -40,9 +36,7 @@ test("invert undoes an insert", () => {
   const d = doc(text(pid("a", 0), "ac"));
   const t = tx(meta, spliceAt(d, 1, 0, [text(pid("b", 2), "b")]));
   const after = apply(d, t);
-  const inv = invert(t, d);
-  if (inv.barrier) throw new Error("unexpected barrier");
-  expect(materialize(apply(after, inv.tx))).toBe("ac");
+  expect(materialize(apply(after, invert(t, d)))).toBe("ac");
 });
 
 test("invert undoes a delete", () => {
@@ -54,9 +48,7 @@ test("invert undoes a delete", () => {
   // cross-peer LWW asymmetry (pidCompare is peer-first) and is exercised separately.
   const t = tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
   const after = apply(d, t);
-  const inv = invert(t, d);
-  if (inv.barrier) throw new Error("unexpected barrier");
-  expect(materialize(apply(after, inv.tx))).toBe("abc");
+  expect(materialize(apply(after, invert(t, d)))).toBe("abc");
 });
 
 // Step 1 (RED-first): undo of a delete must REVIVE the deleted ids in place, not
@@ -75,9 +67,7 @@ test("regression: undo of a delete revives in place — no id-reusing duplicate 
   const afterDelete = apply(d, delTx);
   expect(materialize(afterDelete)).toBe("aj");
 
-  const inv = invert(delTx, d);
-  if (inv.barrier) throw new Error("unexpected barrier");
-  const undone = apply(afterDelete, inv.tx);
+  const undone = apply(afterDelete, invert(delTx, d));
   expect(materialize(undone)).toBe("ajvea"); // revived in place
 
   // Insert "X" at offset 3 (right after the revived "v", before "e") — its anchor is
@@ -97,47 +87,11 @@ test("compose equals sequential application", () => {
   expect(materialize(apply(d, compose(t1, t2)))).toBe(materialize(apply(d1, t2)));
 });
 
-const flagOf = (d: Doc): unknown => ([...d.store.runs()].find((r): r is IslandRun => r.kind === "island")!.props as ProbeProps).flag;
-
-// FLIPPED (island-op-undo-barrier): this test used to pin "island ops are always a
-// barrier" — true when written, but that was a consequence of the barrier being
-// UNCONDITIONAL, not an intentional guarantee. A registered island type's facet can supply
-// `invertChange`, so a `setFlag` against the probe island (registered by
-// `registerBuiltinIslandsForTest` above) is invertible.
-test("invert of an island op (setFlag) is invertible once its type is registered — undo restores the flag", () => {
-  const d = doc(probeIsland(pid("i", 0), doc()));
-  const t = tx({ origin: "a", peer: "a" }, setFlag(pid("i", 0), pid("a", 1), true));
-  const after = apply(d, t);
-  expect(flagOf(after)).toBe(true);
-  const inv = invert(t, d);
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) expect(flagOf(apply(after, inv.tx))).toBe(false);
-});
-
-test("invert of a path-scoped splice is invertible — the inverse carries the same path", () => {
+test("invert of a path-scoped splice carries the same path", () => {
   const d = doc(island(pid("i", 0), "figure", {}, { body: doc(text(pid("b", 0), "x")) }));
   const path = [{ islandId: pid("i", 0), slotId: "body" }];
   const t = tx({ origin: "a", peer: "a" }, { ...spliceAt(doc(text(pid("b", 0), "x")), 1, 0, [text(pid("a", 0), "Y")]), path });
   const inv = invert(t, d);
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) {
-    expect(inv.tx.ops[0]!.op).toBe("splice");
-    if (inv.tx.ops[0]!.op === "splice") expect(inv.tx.ops[0]!.path).toEqual(path);
-  }
-});
-
-// FLIPPED (island-op-undo-barrier): a MIXED transaction is a whole-txn barrier only
-// if SOME op in it can't be inverted (per-op facet check) — a splice and an
-// invertible island (probe) op together both succeed, so the whole transaction inverts.
-test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {
-  const d = doc(text(pid("base", 0), "ab"), probeIsland(pid("i", 0), doc()));
-  const t = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 2), "Z")]), setFlag(pid("i", 0), pid("a", 1), true));
-  const after = apply(d, t);
-  const inv = invert(t, d);
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) {
-    const restored = apply(after, inv.tx);
-    expect(materialize(restored)).toBe(materialize(d)); // splice half restored (island contributes its own placeholder char)
-    expect(flagOf(restored)).toBe(false); // island half restored
-  }
+  expect(inv.ops[0]!.op).toBe("splice");
+  expect(inv.ops[0]!.path).toEqual(path);
 });

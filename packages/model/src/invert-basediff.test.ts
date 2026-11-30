@@ -39,9 +39,7 @@ const buildBurst = (before: Doc): Transaction => {
 const roundTrips = (before: Doc, alloc?: ReturnType<typeof createAllocator>): boolean => {
   const t = buildBurst(before);
   const after = apply(before, t);
-  const inv = invert(t, before, alloc);
-  if (inv.barrier !== false) throw new Error("burst reported as barrier");
-  return dump(apply(after, inv.tx)) === dump(before);
+  return dump(apply(after, invert(t, before, alloc))) === dump(before);
 };
 
 test("REGRESSION: multi-mark + delete + revive round-trips (shared session allocator)", () => {
@@ -59,8 +57,7 @@ test("REGRESSION: multi-mark + delete + revive round-trips (allocator-less fallb
 // cell must round-trip, with invert()'s base-diff computed against the SLOT's own base doc
 // (not the outer table doc). This is the fixed, deterministic pin of the general claim proven
 // by packages/fuzz/src/path-invert-differential.test.ts's property — same seed/CELL_PATHS
-// shape, one concrete repro, fast and readable. It is also the SEAM the next slice (lifting
-// the island-op undo barrier) builds directly on top of.
+// shape, one concrete repro, fast and readable.
 // ---------------------------------------------------------------------------------------
 
 const ROW = pid("r", 0), COL0 = pid("c", 0), COL1 = pid("c", 1), TABLE = pid("t", 0);
@@ -105,9 +102,7 @@ test("REGRESSION: path-scoped multi-mark burst inside a table cell round-trips (
   const before = seedTable();
   const t = buildCellBurst(before);
   const after = apply(before, t);
-  const inv = invert(t, before, createAllocator("z", 1000));
-  if (inv.barrier !== false) throw new Error("cell-scoped burst reported as barrier");
-  expect(dumpTable(apply(after, inv.tx))).toBe(dumpTable(before));
+  expect(dumpTable(apply(after, invert(t, before, createAllocator("z", 1000))))).toBe(dumpTable(before));
 });
 
 // ---------------------------------------------------------------------------------------

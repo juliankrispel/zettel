@@ -93,7 +93,7 @@ export interface TxnLoop {
   readonly schema: Schema;
   // Commands IN / undo / redo's shared seam: apply `txn` to the ONE authoritative doc and
   // record it in `History` (`before` -- the doc `txn` was applied to -- is exactly what
-  // `History.commit` needs to build the invert). Queues `{ txn, origin }` for `onCommit`'s
+  // `History.commit` stores as the base undo inverts against). Queues `{ txn, origin }` for `onCommit`'s
   // listeners -- see `drainCommits` -- rather than firing them inline, so a caller (e.g. a
   // pending-mark-consume burst that calls `commit` twice under one gesture) can batch
   // several commits before draining once at its own render choke point.
@@ -136,7 +136,7 @@ export interface TxnLoop {
   // But bypassing History must NOT bypass the id clock (Pin 1, load-bearing): every op id
   // integrated here is fed to the allocator's `observe`, so the next id it mints outranks
   // it -- see `idsInOp`'s doc comment below for why this must
-  // include ids nested inside an island's opaque props/change payload, not just an op's
+  // include ids nested inside an inserted island's opaque props and slots, not just an op's
   // own top-level id. Returns false (no hooks called, no doc mutation) for an empty batch
   // -- lets a caller gate its own post-call side effect (e.g. mount's bare `notify()` doc-
   // change ping) on whether anything actually happened, without re-deriving the
@@ -153,35 +153,27 @@ export interface TxnLoop {
   // Advance the allocator's clock past every id `txn`
   // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
   // rendering, or notifying, so ids are observed the instant they arrive even when rendering
-  // is deferred. Ids in a change are found structurally (`propsIds`), with no doc.
+  // is deferred. Ids inside an inserted island are found structurally (`propsIds`), with no doc.
   observeIds(txn: Transaction | readonly Transaction[]): void;
 }
 
 // Pin 1 support (clock-advance): every PositionId an `Op` directly carries -- a
-// splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's own id, an
-// island op's islandId -- plus the islandId of every step in the op's own `path` (an
-// already-allocated id, cheap to include). Used ONLY to feed `alloc.observe`, from BOTH
-// `commit` (every local commit, dispatch's caller-built ops included) and `applyExternal`
-// (a peer's transaction) below -- the same enumeration, the same guarantee, on both sides
-// of the seam.
+// splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's own id --
+// plus the islandId of every step in the op's own `path` (an already-allocated id, cheap to
+// include). Used ONLY to feed `alloc.observe`, from BOTH `commit` (every local commit,
+// dispatch's caller-built ops included) and `applyExternal` (a peer's transaction) below --
+// the same enumeration, the same guarantee, on both sides of the seam.
 //
-// An island CHANGE's payload (`IslandChange.change: unknown`) and an inserted island run's
-// `props`/`slots` are opaque to CORE. Two closes that gap, both liberal (report every id you
-// know about, minted or referenced -- `alloc.observe` no-ops on a non-advancing id, so
-// over-reporting is harmless):
-//   - `idsInRun`, for a non-text (island) run, additionally scans its `props` STRUCTURALLY for
-//     ids (`propsIds`, @zettel/model: any `peer`+`counter` object, plus an id range's last
-//     counter), which needs no registered type and cannot throw on malformed peer
-//     props. It then recurses into every
-//     slot Doc -- each slot's own runs (via `idsInRun` again, so a nested island inside a
-//     slot is covered too) and its `markOps` ids. This is what makes an INSERTED,
-//     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with its
-//     row, column and cell slots) advance the clock past every id it carries, not just its own
-//     top-level `r.id`.
-//   - `idsInOp`, for an `op:"island"` change, scans the change PAYLOAD with the same
-//     structural `propsIds` (e.g. the test probe's `setFlag.id`). It needs no doc to resolve
-//     the target island's type in, so a change whose island this loop's doc does not hold yet
-//     is covered too.
+// An inserted island run's `props`/`slots` are opaque to CORE. `idsInRun` closes that gap,
+// liberally (report every id you know about, minted or referenced -- `alloc.observe` no-ops on
+// a non-advancing id, so over-reporting is harmless): for an island run it additionally scans
+// its `props` STRUCTURALLY for ids (`propsIds`, @zettel/model: any `peer`+`counter` object, plus
+// an id range's last counter), which needs no registered type and cannot throw on malformed
+// peer props. It then recurses into every slot Doc -- each slot's own runs (via `idsInRun`
+// again, so a nested island inside a slot is covered too) and its `markOps` ids. This is what
+// makes an INSERTED, already-populated island (e.g. a splice bringing in a `tableIsland(...)`
+// with its row, column and cell slots) advance the clock past every id it carries, not just its
+// own top-level `r.id`.
 const idsInRun = (r: Run): PositionId[] => {
   if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.peer, r.startId.counter + i));
   const ids: PositionId[] = [r.id];
@@ -204,16 +196,19 @@ const idsInOp = (op: Op): PositionId[] => {
     if (op.insert) for (const r of op.insert.content) ids.push(...idsInRun(r));
   } else if (op.op === "mark") {
     ids.push(op.markOp.id);
-  } else if (op.op === "island") {
-    ids.push(op.islandId, ...propsIds(op.change));
+  } else {
+    // An op of a kind this version does not know (`apply` skips it as `unknown-op`; a local commit
+    // of one is refused before this runs). A peer that knows the kind applies it, so every id it
+    // carries is found by the same structural scan as island props: over-reporting is safe.
+    return propsIds(op);
   }
   if (op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
 };
 
 // The `alloc.observe` half of `applyExternal`'s per-txn loop, split out so `observeIds` (below) can drive it without the `apply()` half beside it.
-// It needs no doc: every id is found in the transaction itself (an island change's payload by
-// the structural scan, not by resolving the target island's type in some doc).
+// It needs no doc: every id is found in the transaction itself (an inserted island's props by
+// the structural scan, not by resolving its type in some doc).
 // UNDER-REPORTING IS NOT SAFE HERE: the allocator never re-walks the doc, so a miss is a
 // duplicate PositionId in an append-only record, with a latency fuse.
 const observeOpIds = (alloc: Allocator, t: Transaction): void => {
@@ -235,7 +230,7 @@ const observeDoc = (alloc: Allocator, d: Doc): void => {
   for (const m of d.markOps) alloc.observe(m.id);
 };
 
-const REFUSALS: ReadonlySet<SkipCode> = new Set(["insert-ids-not-ascending", "anchor-absent", "target-absent"]);
+const REFUSALS: ReadonlySet<SkipCode> = new Set(["insert-ids-not-ascending", "anchor-absent", "target-absent", "unknown-op"]);
 
 export const createTxnLoop = (
   initialDoc: Doc,
@@ -479,7 +474,7 @@ export const createTxnLoop = (
   };
 
   // See the TxnLoop.observeIds doc comment above for the
-  // full contract. `idsInOp` scans the payload structurally (`propsIds`), which needs no doc, so
+  // full contract. `idsInOp` scans inserted islands structurally (`propsIds`), which needs no doc, so
   // every id in `txn` is observed whatever doc this loop holds and in whatever order the batch
   // arrives.
   const observeIds = (txn: Transaction | readonly Transaction[]): void => {

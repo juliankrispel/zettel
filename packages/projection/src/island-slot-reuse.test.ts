@@ -3,8 +3,8 @@
 // The incremental projector's whole contract stops at the island boundary: `projector.ts`
 // hands each island facet the NON-incremental `projectPure`, so any chunk that goes dirty
 // re-projects every island in it from scratch. On a long-lived record that is pure
-// waste — a props-only change dirties exactly ONE chunk and changes only `props.flag`,
-// while all 30 island body slot docs stay REFERENCE-IDENTICAL (measured 2026-08-13). The
+// waste — setting one island's attribute changes nothing in any body, while all 30 island
+// body slot docs stay REFERENCE-IDENTICAL (measured 2026-08-13). The
 // re-projection of those untouched bodies cost 124-886 ms per click.
 //
 // Slot docs are immutable values, so reference identity is a sound reuse key: same Doc object
@@ -17,7 +17,7 @@ import { expect, test, beforeAll } from "vitest";
 import {
   pid, text, marker, doc, addMark, tx, apply, type Doc, type RunStore,
 } from "@zettel/model";
-import { registerProbeIsland, probeIsland, setFlag } from "@zettel/test-islands";
+import { registerProbeIsland, probeIsland, setFlag, testSchema } from "@zettel/test-islands";
 import { projector } from "./projector.js";
 
 beforeAll(() => registerProbeIsland());
@@ -47,21 +47,22 @@ test("setting an island's flag does NOT re-project the untouched island body", (
     probeIsland(pid("c", 0), body),
   );
 
-  const p = projector();
+  const p = projector(testSchema);
   p.project(d); // cold start — the body IS projected here; that is not the pass under test
   const afterCold = runs();
   expect(afterCold, "sanity: the cold pass must actually walk the body").toBeGreaterThan(0);
 
-  // The user action: set `flag` on the island. This touches island PROPS only — the body
+  // The user action: set `flag` on the island. It is an attribute mark on the island — the body
   // slot doc comes through `apply` reference-identical.
   const next = apply(d, tx({ origin: "flag", peer: "a" }, setFlag(pid("c", 0), pid("a", 99), true)));
   const island = [...next.store.runs()].find((r) => r.kind === "island");
-  expect(island && (island as { slots: Record<string, Doc> }).slots["body"], "premise: the body slot doc must survive a props-only change unchanged")
+  expect(island && (island as { slots: Record<string, Doc> }).slots["body"], "premise: the body slot doc must survive an attribute change unchanged")
     .toBe(body);
 
-  p.project(next);
+  const tree = p.project(next);
+  expect(JSON.stringify(tree), "premise: the flag reaches the projected island").toContain("\"flag\":true");
 
-  expect(runs() - afterCold, "a props-only island change must not walk the body's runs again").toBe(0);
+  expect(runs() - afterCold, "an island attribute change must not walk the body's runs again").toBe(0);
 });
 
 // The other half of the contract, and the one a naive "always reuse the island subtree" would

@@ -11,7 +11,7 @@ import { mount, type MountHandle } from "./mount.js";
 import type { IslandRenderCtx, IslandView, IslandViews } from "./islands/island-view.js";
 
 // `ctx.blocks(key)`: the ids of a stored slot's live blocks, in order. The island's element is
-// rebuilt when an answer a draw got would now differ. The type has no model code and no projection
+// rebuilt when an answer a draw got would now differ. The type has no projection
 // facet: a view reaches its slots only through the context.
 
 const I = pid("isl", 0);

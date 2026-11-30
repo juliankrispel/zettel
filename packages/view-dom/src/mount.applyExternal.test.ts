@@ -7,12 +7,12 @@
 // 2026-07-24-mount-transaction-seam-design.md.
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  doc, marker, text, pid, addMark, spliceAt, tx, apply, materialize, positionCount, pidCompare,
+  doc, marker, text, pid, addMark, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf,
   type Doc, type Transaction, type MarkChange,
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 import { reconcile } from "./reconcile.js";
-import { tableIsland, cellKey, probeIsland, setFlag, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, probeIsland, setFlag, registerBuiltinIslandsForTest, builtinViewsForTest, testSchema } from "@zettel/test-islands";
 
 // mount() is island-AGNOSTIC (it never auto-registers) -- register the built-in island
 // types explicitly, same as every other island-touching view-dom test.
@@ -167,7 +167,7 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
   for (const op of undoMarkOps) expect(pidCompare(op.markOp.id, remoteMarkId)).toBeGreaterThan(0);
 });
 
-test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an island change payload (setFlag.id), not just the op's own islandId", () => {
+test("Pin 1 (island attribute ids): applyExternal observes the id of an attribute set on an island (setFlag's mark id), not just the island's own id", () => {
   // A probe island already lives in the local doc (its id on ANOTHER peer, so it never
   // competes with the local "user" allocator's own high-water mark).
   const ISLAND = pid("t", 0);
@@ -175,15 +175,17 @@ test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an isl
     marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"),
     probeIsland(ISLAND, doc()),
   );
-  handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest }); // local allocator: peer "user", starts at 1
+  // local allocator: peer "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest, schema: testSchema });
 
   // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
   // above) whose setFlag MINTS a fresh id at a counter far ahead of the local
-  // allocator's high-water (1). The op's own `islandId` (ISLAND, peer "t") never touches
-  // the "user" allocator -- only `change.id` does, and `change` is opaque to core.
+  // allocator's high-water (1). The island's own id (ISLAND, peer "t") never touches the
+  // "user" allocator -- only the mark's id does.
   const remoteFlagId = pid("user", 50);
   const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, setFlag(ISLAND, remoteFlagId, true));
   handle.applyExternal(remoteTxn);
+  expect(attributesAt(handle.getDoc(), offsetOf(handle.getDoc(), ISLAND)!)["flag"]).toBe(true);
 
   // A LOCAL edit right after: its freshly-minted id comes off the SAME "user" allocator --
   // if applyExternal failed to observe remoteFlagId, this mints counter 1 again (colliding

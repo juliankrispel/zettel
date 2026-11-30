@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import {
   doc, marker, text, island, pid, materialize, positionCount, docAtPath, applyOp, spliceAt,
-  apply, tx, setIslandAttr, type Doc, type Skip,
+  apply, tx, setIslandAttr, type Doc,
 } from "@zettel/model";
 import { testSchema } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
@@ -243,16 +243,6 @@ test("a beforeinput insertText in the <figcaption> lifts a path-scoped splice on
 
   // (d) no browser mutation slipped past preventDefault
   expect(handle.escapes()).toBe(0);
-});
-
-// GATE 3 — the figure has no model facet: an op:island addressed to it skips, and nothing throws.
-test("an op:island addressed to the figure skips as unregistered-island-type and changes nothing", () => {
-  const d = figureDoc();
-  const skips: Skip[] = [];
-  let d2: Doc | undefined;
-  expect(() => { d2 = applyOp(d, { op: "island", islandId: FIG, change: { kind: "anything" } }, (s) => skips.push(s)); }).not.toThrow();
-  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type"]);
-  expect(d2).toBe(d);
 });
 
 const widthOf = (d: Doc): string => {

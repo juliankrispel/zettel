@@ -14,8 +14,7 @@ const stableStringify = (v: unknown): string => {
 // ("doc-start" is always present), every `deleteIds` and `reviveIds` id. Mark ops depend on
 // nothing positional (anchors resolve against tombstones).
 export const opDeps = (op: Op): (PositionId | "doc-start")[] =>
-  op.op === "splice" ? [...op.deleteIds, ...(op.reviveIds ?? []), ...(op.insert ? [op.insert.after] : [])]
-    : op.op === "island" ? [op.islandId] : [];
+  op.op === "splice" ? [...op.deleteIds, ...(op.reviveIds ?? []), ...(op.insert ? [op.insert.after] : [])] : [];
 
 const present = (doc: Doc, id: PositionId | "doc-start"): boolean =>
   id === "doc-start" || offsetOf(doc, id) !== null;

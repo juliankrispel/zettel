@@ -1,7 +1,8 @@
-// A test-only island type: one `body` slot, a last-writer-wins `flag` prop, and an id-range prop.
-// Core tests use it as an island type with registered model and projection code.
-import { arrayStore, defineIslandModel, stampCompare, withClock } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, IslandChange, Allocator, Stamp } from "@zettel/model";
+// A test-only island type: one `body` slot, one declared attribute (`flag`, a mark on the
+// island's position) and an id-range prop. Core tests use it as an island type with registered
+// projection code.
+import { arrayStore, defineIsland, setIslandAttr } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, MarkChange } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 
@@ -9,13 +10,12 @@ const BODY: SlotId = "body";
 
 export const PROBE_TYPE = "test-probe";
 
+// The probe's one attribute. Read only under a schema that lists this definition (`testSchema`).
+export const probeDefinition = defineIsland(PROBE_TYPE, { attrs: { flag: "boolean" } });
+
 export interface ProbeProps {
-  readonly flag?: boolean;
-  readonly flagBy?: Stamp;
   readonly ranges?: readonly { readonly id: PositionId; readonly length: number }[];
 }
-
-type ProbeChange = { readonly kind: "setFlag"; readonly id: PositionId; readonly value: boolean };
 
 export const probeIsland = (id: PositionId, body: Doc, props: ProbeProps = {}): IslandRun => ({
   kind: "island",
@@ -28,27 +28,8 @@ export const probeIsland = (id: PositionId, body: Doc, props: ProbeProps = {}): 
 const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
-const applyProbe = (island: IslandRun, change: unknown, clock: number): IslandRun => {
-  const c = change as ProbeChange;
-  const p = island.props as ProbeProps;
-  if (c.kind === "setFlag") {
-    const stamp = withClock(c.id, clock);
-    if (p.flagBy !== undefined && stampCompare(stamp, p.flagBy) <= 0) return island;
-    return { ...island, props: { ...p, flag: c.value, flagBy: stamp } };
-  }
-  return island;
-};
-
-const invertProbe = (island: IslandRun, alloc: Allocator): ProbeChange => {
-  const freshId = alloc.alloc(1)[0]!;
-  const p = island.props as ProbeProps;
-  return { kind: "setFlag", id: freshId, value: p.flag ?? false };
-};
-
-export const setFlag = (islandId: PositionId, id: PositionId, value: boolean): IslandChange => {
-  const change: ProbeChange = { kind: "setFlag", id, value };
-  return { op: "island", islandId, change };
-};
+export const setFlag = (islandId: PositionId, id: PositionId, value: boolean): MarkChange =>
+  setIslandAttr(islandId, "flag", value, id);
 
 const projectProbe = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omit<IslandNode, "attrs"> => ({
   kind: "island",
@@ -59,10 +40,6 @@ const projectProbe = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): Omi
 });
 
 export const registerProbeIsland = (): void => {
-  defineIslandModel(PROBE_TYPE, {
-    applyChange: applyProbe,
-    invertChange: (island, _c, alloc) => invertProbe(island, alloc),
-  });
   defineIslandProjection(PROBE_TYPE, {
     project: (island, projectSlot) => projectProbe(island, projectSlot),
     liveSlots: (island) => [{ slotId: BODY, slotDoc: bodyDoc(island) }],

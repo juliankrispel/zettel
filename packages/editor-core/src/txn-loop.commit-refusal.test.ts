@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { doc, marker, materialize, pid, spliceAt, sumTree, text, tx, type Op, type Skip } from "@zettel/model";
+import { doc, marker, materialize, pid, setIslandAttr, spliceAt, sumTree, text, tx, type Op, type Skip } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
 const base = () => doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "xy"));
@@ -55,6 +55,17 @@ for (const [name, code, build] of refused) {
   });
 }
 
+test("a local commit of an unknown op kind is refused", () => {
+  const loop = createTxnLoop(base(), { peer: "u" });
+  const before = loop.getDoc();
+  const historyBefore = loop.getHistory();
+  const unknown = { op: "future", payload: {} } as unknown as Op;
+  const typed = spliceAt(before, 2, 0, [text(loop.alloc.alloc(1)[0]!, "Z")]);
+  expect(() => loop.commit(tx(meta("u"), typed, unknown), "dispatch")).toThrow(/commit refused: unknown-op/);
+  expect(loop.getDoc()).toBe(before);
+  expect(loop.getHistory()).toBe(historyBefore);
+});
+
 test("a dispatch after a thrown one succeeds", () => {
   const loop = createTxnLoop(base(), { peer: "u" });
   const bad = tx(meta("u"), absentDelete);
@@ -92,9 +103,13 @@ for (const [name, make] of stores) {
   });
 }
 
+// A mark into the slot of an island the doc does not hold (reachable through `handle.dispatch` with
+// the caret in a cell): skipped, reported, committed, and the next undo does not throw.
 test("a skip that is not a refusal still reaches onSkip", () => {
   const seen: Skip[] = [];
   const loop = createTxnLoop(base(), { peer: "u", onSkip: (s) => seen.push(s) });
-  loop.commit(tx(meta("u"), { op: "island", islandId: pid("q", 5), change: {} }), "dispatch");
+  const path = [{ islandId: pid("q", 5), slotId: "body" }];
+  loop.commit(tx(meta("u"), setIslandAttr(pid("q", 6), "bold", true, loop.alloc.alloc(1)[0]!, path)), "dispatch");
   expect(seen.map((s) => s.code)).toEqual(["island-absent"]);
+  expect(() => loop.undoRedo("undo")).not.toThrow();
 });

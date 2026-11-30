@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import {
-  apply, createAllocator, createSchema, defineBlock, doc, docAtPath, getIslandModel, indent, invert, liveBlockIds, marker,
+  apply, createAllocator, createSchema, defineBlock, doc, docAtPath, indent, invert, liveBlockIds, marker,
   pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
 } from "@zettel/model";
 import { islandSlotDocs, project, type BlockNode, type IslandNode } from "@zettel/projection";
@@ -87,9 +87,7 @@ test("a removed row's cells stay stored, and the inverse of the remove makes the
   expect(rowsOf(after)).toEqual(["r:2"]);
   expect(Object.keys(requireIsland(after, T).island.slots)).toContain(cellKey(r0, c0));
   const inv = invert(t, before, createAllocator("a", 100));
-  expect(inv.barrier).toBe(false);
-  if (inv.barrier) return;
-  const undone = apply(after, inv.tx);
+  const undone = apply(after, inv);
   expect(rowsOf(undone)).toEqual(["r:1", "r:2"]);
   expect(trs(drawn(undone))[0]!.textContent).toBe("kept");
 });
@@ -170,16 +168,7 @@ test("a table under a schema with no paragraph block still draws its rows and co
   expect(trs(host!).map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);
 });
 
-test("an island change addressed to a table is skipped as a change to a type with no model code", () => {
-  const before = seed();
-  const skips: Skip[] = [];
-  const after = change(before, "old", { op: "island", islandId: T, change: { kind: "addRow", id: pid("o", 1), after: r0 } }, undefined, (s) => skips.push(s));
-  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type"]);
-  expect(requireIsland(after, T).island).toBe(requireIsland(before, T).island);
-});
-
 test("the table registers nothing", () => {
-  expect(getIslandModel("table")).toBeUndefined();
   const d = seed([r0, r1], [c0, c1, c2], { [cellKey(r1, c2)]: cell("w", "W") });
   const node = (project(d).children[0] as BlockNode).inline[0] as IslandNode;
   expect(Object.keys(node.slots).sort()).toEqual(["columns", cellKey(r1, c2), "rows"].sort());

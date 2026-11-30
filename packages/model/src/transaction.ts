@@ -7,19 +7,12 @@ import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 import type { Schema } from "./schema.js";
 import { defaultSchema } from "./default-schema.js";
-import type { Path } from "./islands.js";
-import { getIslandModel } from "./island-registry.js";
 import type { SkipSink } from "./skip.js";
-import { findIslandAt } from "./resolve-island.js";
 
 // `clock` is the transaction's Lamport clock. It decides a last-writer-wins race before the
 // writer's name does; absent reads as 0, so a clockless transaction behaves as it always has.
 export interface TxMeta { readonly origin: string; readonly peer: PeerId; readonly undoGroup?: string; readonly clock?: number }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
-
-export type Inverted =
-  | { readonly barrier: false; readonly tx: Transaction }
-  | { readonly barrier: true };
 
 export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 
@@ -36,15 +29,6 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
   carryHighClock(doc, out, clock, t.ops);
   return out;
 };
-
-// Resolve the IslandRun `islandId` names, walking `path` first (mirrors how `applyOp`
-// reaches a path-scoped island op in ops.ts) — read-only, used by `invert` to fetch the
-// PRE-op island state each island op's inverse is computed against. Delegates to the
-// resolution seam's non-throwing walk: `invert`'s named outcome for a vanished island
-// (mid-flight delete, or a path step that no longer resolves) is the graceful barrier
-// below, not a thrown IslandAbsentError — so this stays `findIslandAt(...)?.island`.
-const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId) =>
-  findIslandAt(doc, path, islandId)?.island;
 
 // Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
 // the inverse of a DELETE is a REVIVE of the deleted ids — NOT a re-insertion of
@@ -98,75 +82,36 @@ const invertSplice = (s: Splice, alloc: Allocator): Splice => {
 export const invertWith = (
   t: Transaction, before: Doc, alloc: Allocator | undefined, mode: "full" | "restricted",
   schema: Schema = defaultSchema,
-): Inverted => {
-  // `states[i]` = the doc immediately BEFORE `t.ops[i]` was applied (states[0] = before,
-  // states[t.ops.length] = after) — the forward walk `applyOp` itself would have taken.
-  // Needed (beyond just `after`) so each island op's inverse can be computed against its
-  // OWN pre-op island state, mirroring how `applyOp` resolves it in ops.ts, rather than
-  // against `before`'s or `after`'s (wrong for a transaction touching an island more than
-  // once, or interleaving island ops with other kinds).
-  //
-  // Perf (M1): that per-op array is only READ for island ops (via `states[i]` below) —
-  // pure splice/mark transactions (the common undo-of-typing path) only ever need `after`.
-  // So build it lazily: skip materializing one `Doc` per op (each a forward `applyOp` clone)
-  // when the transaction has no island op at all, and fold straight to `after` instead. The
-  // splice/mark base-diff path below (`D`, `diffMarks`) is untouched either way — it only
-  // ever consumed `after`, never `states`.
-  const needsStates = t.ops.some((op) => op.op === "island");
+): Transaction => {
   // Every trial apply below runs at `t`'s OWN clock. The inverse is a diff of what `t` actually
   // won against `before`, and under clock-first last-writer-wins a trial at clock 0 would lose
   // races the real transaction won (a mark that beat a higher-named peer only by clock would
-  // look like a no-op, and its undo would do nothing). The inverse's own splices and island
-  // changes (step 2) run at the same clock, where the allocator's fresh counters settle the tie
-  // against `t`'s stamps; undo/redo then restamp the inverse with a fresh clock before applying it.
+  // look like a no-op, and its undo would do nothing). The inverse's own splices (step 2) run at
+  // the same clock, where the allocator's fresh counters settle the tie against `t`'s stamps;
+  // undo/redo then restamp the inverse with a fresh clock before applying it.
   const clock = validClock(t.meta.clock);
-  let after: Doc;
-  let states: Doc[] | undefined;
-  if (needsStates) {
-    const s: Doc[] = [before];
-    for (const op of t.ops) s.push(applyOp(s[s.length - 1]!, op, undefined, clock));
-    states = s;
-    after = s[s.length - 1]!;
-  } else {
-    // `invert` computes a HYPOTHETICAL inverse; it does not apply to the record. A skip reported
-    // from here would be a phantom event no user action caused, so no sink is threaded. The
-    // lambda is still required: see the reduce note on `apply` above.
-    after = t.ops.reduce((d, op) => applyOp(d, op, undefined, clock), before);
-  }
+  // `invert` computes a HYPOTHETICAL inverse; it does not apply to the record. A skip reported
+  // from here would be a phantom event no user action caused, so no sink is threaded. The
+  // lambda is still required: see the reduce note on `apply` above.
+  const after = t.ops.reduce((d, op) => applyOp(d, op, undefined, clock), before);
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
   // t.meta.peer — true for local undo, but the real entry point (history.ts undo/redo)
   // threads a shared session allocator instead of hitting this fallback.
   const a = alloc ?? fallbackAlloc(t.meta.peer);
 
-  // 1. Invert splices AND island ops, reverse op order (marks contribute nothing here —
-  // they're base-diffed against `before`/`D` in step 3 below).
+  // 1. Invert splices, reverse op order (marks contribute nothing here — they're base-diffed
+  // against `before`/`D` in step 3 below; an op of an unknown kind was skipped by the trial apply
+  // above, so it has nothing to invert).
   const spliceInvs: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
-    if (op.op === "splice") {
-      const path = op.path && op.path.length ? op.path : undefined;
-      const invS = invertSplice(op as Splice, a);
-      spliceInvs.push(path ? { ...invS, path } : invS);
-      continue;
-    }
-    if (op.op === "island") {
-      // island op: invertible iff its model facet can invert the change against the
-      // PRE-op island state (states[i]) — no per-island-type branch, dispatch is purely
-      // getIslandModel(type).invertChange.
-      const path = op.path && op.path.length ? op.path : undefined;
-      // `states` is guaranteed defined here: reaching this branch means `op.op === "island"`,
-      // which makes `needsStates` true above, which is what triggers building `states`.
-      const islandBefore = findIslandRun(states![i]!, path, op.islandId);
-      const facet = islandBefore && getIslandModel(islandBefore.islandType);
-      const invChange = facet?.invertChange?.(islandBefore!, op.change, a) ?? null;
-      if (invChange === null) return { barrier: true }; // unregistered / non-invertible / gone -> graceful barrier
-      spliceInvs.push({ op: "island", islandId: op.islandId, ...(path ? { path } : {}), change: invChange });
-      continue;
-    }
-    // mark: handled by diffMarks below, not here.
+    if (op.op !== "splice") continue;
+    const path = op.path && op.path.length ? op.path : undefined;
+    const invS = invertSplice(op, a);
+    spliceInvs.push(path ? { ...invS, path } : invS);
   }
-  // 2. D = after with splice/island inverses applied → live-atom set + island state equal `before`'s.
+  // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
   // Same reduce trap as `apply`'s (see the note above), and the same no-sink rationale as the
   // `after` fold above: this is still `invert`'s internal hypothetical, not an applied transaction.
   // GATED BY TYPECHECK, not by a unit test: reverting this to the bare `spliceInvs.reduce(applyOp,
@@ -181,10 +126,10 @@ export const invertWith = (
   // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3).
   const markInvs = diffMarks(before, D, t.ops, a, mode, schema);
 
-  return { barrier: false, tx: { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
+  return { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };
 };
 
-export const invert = (t: Transaction, before: Doc, alloc?: Allocator, schema: Schema = defaultSchema): Inverted =>
+export const invert = (t: Transaction, before: Doc, alloc?: Allocator, schema: Schema = defaultSchema): Transaction =>
   invertWith(t, before, alloc, "restricted", schema);
 
 export const compose = (a: Transaction, b: Transaction): Transaction => ({

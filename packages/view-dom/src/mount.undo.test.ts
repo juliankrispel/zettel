@@ -292,7 +292,7 @@ test("selection restore: after undoing a collapsed insert, the caret returns to 
 // Doc-purity (the hard constraint): no caret/selection field may ever enter
 // the model Doc/Transaction/History. Structural checks, matching the brief:
 // getDoc() carries only {store, markOps}; a HistoryEntry produced by the SAME commit() mount.ts
-// calls carries only {tx, base, undoGroup, kind, invertible, unitId} -- no lo/hi/caret/selection
+// calls carries only {tx, base, undoGroup, kind, unitId} -- no lo/hi/caret/selection
 // field anywhere.
 // ---------------------------------------------------------------------------
 
@@ -309,7 +309,7 @@ test("doc-purity: a HistoryEntry produced by @zettel/model's commit() (the exact
   const t = tx({ origin: "user", peer: "user", undoGroup: "group-0" }, spliceAt(d0, 1, 0, [text(pid("user", 100), "a")]));
   const h1 = commit(h0, t, d0);
   const entry = h1.log[h1.log.length - 1]!;
-  expect(Object.keys(entry).sort()).toEqual(["base", "invertible", "kind", "tx", "undoGroup", "unitId"]);
+  expect(Object.keys(entry).sort()).toEqual(["base", "kind", "tx", "undoGroup", "unitId"]);
   // The transaction's own meta carries only origin/peer/undoGroup -- no lo/hi/caret.
   expect(Object.keys(t.meta).sort()).toEqual(["origin", "peer", "undoGroup"]);
 });

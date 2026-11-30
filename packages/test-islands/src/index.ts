@@ -15,15 +15,16 @@ import { tableView } from "@zettel/island-table";
 import { registerFileIsland, figureView, fileView, figureDefinition } from "@zettel/island-figure";
 import { createSchema, defaultDefinitions } from "@zettel/model";
 import type { IslandViews } from "@zettel/view-dom/island-view";
-import { registerProbeIsland } from "./probe-island.js";
+import { registerProbeIsland, probeDefinition } from "./probe-island.js";
 
-// The default vocabulary plus the figure's definition, for tests that read an island's attributes.
-export const testSchema = createSchema({ name: "test", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figureDefinition] });
+// The default vocabulary plus the figure's and the probe's definitions, for tests that read an
+// island's attributes.
+export const testSchema = createSchema({ name: "test", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figureDefinition, probeDefinition] });
 
 // The three built-in views, keyed by island type, for a test to pass as `views`.
 export const builtinViewsForTest: IslandViews = { table: tableView, figure: figureView, file: fileView };
 
-// Registers every built-in island type that has model code, plus the test probe, for upstream
+// Registers every built-in island type that has projection code, plus the test probe, for upstream
 // core tests. Idempotent (each defineIsland* is a map set), so a test's setup gets every type in one call.
 export const registerBuiltinIslandsForTest = (): void => {
   registerFileIsland();
@@ -32,4 +33,4 @@ export const registerBuiltinIslandsForTest = (): void => {
 
 export { tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey } from "@zettel/island-table";
 export { figureIsland } from "@zettel/island-figure";
-export { PROBE_TYPE, probeIsland, setFlag, registerProbeIsland, type ProbeProps } from "./probe-island.js";
+export { PROBE_TYPE, probeIsland, probeDefinition, setFlag, registerProbeIsland, type ProbeProps } from "./probe-island.js";
