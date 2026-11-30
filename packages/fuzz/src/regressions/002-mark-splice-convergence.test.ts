@@ -1,16 +1,13 @@
 import { expect, test } from "vitest";
 import {
   pid, text, doc, marker, spliceAt, tx, apply, serialize, anchorAt,
-  createAllocator, resolveAnchor, type MarkOp, type IslandRun,
+  createAllocator, resolveAnchor, type MarkOp,
 } from "@zettel/model";
 
-// Captures: filing an unplaced island + concurrent body splice must converge.
-// Transaction A = filing (island-file op + anchor mark over [1,6)) -- BOTH ops live in
-// txA: a mark minted in the SAME transaction as the island-file it anchors must
-// survive a concurrent body edit exactly as the filing itself does.
-// Transaction B = body splice inserting 4 chars at offset 0 by another peer
-// Test: A-then-B == B-then-A serialization.
-test("regression 002: unplaced-filing-convergence", () => {
+// Transaction A = an anchor mark over [1,6).
+// Transaction B = body splice inserting 4 chars at offset 0 by another peer.
+// Test: A-then-B == B-then-A serialization, and the anchor lands on the same text in both.
+test("regression 002: a mark and a concurrent splice converge", () => {
   // Base doc: "hello world" (positions 1-5 = "hello", 7-11 = "world")
   const base = doc(
     marker(pid("a", 0), "paragraph"),
@@ -18,16 +15,6 @@ test("regression 002: unplaced-filing-convergence", () => {
     marker(pid("b", 0), "paragraph"),
     text(pid("b", 1), "world"),
   );
-
-  // Thread island to be filed
-  const threadId = pid("t", 0);
-  const island: IslandRun = {
-    kind: "island",
-    id: threadId,
-    islandType: "test-island",
-    props: {},
-    slots: {},
-  };
 
   // Anchor mark over [1,6) covering "hello"
   const anchorMarkId = pid("k", 0);
@@ -40,11 +27,9 @@ test("regression 002: unplaced-filing-convergence", () => {
     value: "thread-handle",
   };
 
-  // Transaction A: file the island + add anchor mark (both ops in ONE transaction --
-  // the plan's shape: a filing and the mark that anchors it are minted together).
+  // Transaction A: add the anchor mark
   const txA = tx(
     { origin: "a", peer: "a" },
-    { op: "island-file", island },
     { op: "mark", markOp: anchorMark },
   );
 
@@ -70,12 +55,4 @@ test("regression 002: unplaced-filing-convergence", () => {
 
   expect({ from: fromAB, to: toAB }).toEqual({ from: 5, to: 10 });
   expect({ from: fromBA, to: toBA }).toEqual({ from: 5, to: 10 });
-
-  // Convergence equality alone is blind to a SYMMETRIC drop: if applyOp's island-file
-  // arm is gutted to skip unplaced.set(), both orders A-then-B and B-then-A will
-  // symmetrically fail to add the island, so serialize(dAB) === serialize(dBA) still
-  // holds — the island is absent in both. The size assertions are what make this gate
-  // non-decorative for that mutation class: they verify the island actually exists.
-  expect(dAB.unplaced.size).toBe(1);
-  expect(dBA.unplaced.size).toBe(1);
 });

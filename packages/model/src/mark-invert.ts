@@ -81,8 +81,6 @@ export const diffMarks = (
 ): Op[] => {
   const groups = new Map<string, { path: Path | undefined; marks: MarkChange[]; deleteIds: string[][] }>();
   for (const op of ops) {
-    // Island-file carries no marks and no deleteIds; skip it in the grouping.
-    if (op.op === "island-file") continue;
     const path = op.path && op.path.length ? (op.path as Path) : undefined;
     const key = pathKey(path);
     let g = groups.get(key);

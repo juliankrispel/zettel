@@ -112,7 +112,6 @@ export const invertWith = (
   // when the transaction has no island op at all, and fold straight to `after` instead. The
   // splice/mark base-diff path below (`D`, `diffMarks`) is untouched either way — it only
   // ever consumed `after`, never `states`.
-  //
   const needsStates = t.ops.some((op) => op.op === "island");
   // Every trial apply below runs at `t`'s OWN clock. The inverse is a diff of what `t` actually
   // won against `before`, and under clock-first last-writer-wins a trial at clock 0 would lose
@@ -145,9 +144,6 @@ export const invertWith = (
   const spliceInvs: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
-    if (op.op === "island-file") {
-      continue;
-    }
     if (op.op === "splice") {
       const path = op.path && op.path.length ? op.path : undefined;
       const invS = invertSplice(op as Splice, a);

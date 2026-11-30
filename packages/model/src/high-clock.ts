@@ -115,13 +115,12 @@ export const highClock = (doc: Doc): number => {
 };
 
 // The highest clock in content a transaction's ops insert (inserted runs, recursively through
-// island props and slots, and each filed island): bounded by the transaction, never the document.
+// island props and slots): bounded by the transaction, never the document.
 // The same scan as the walk, so a carried value is never below a cold one.
 const insertedHigh = (ops: readonly Op[]): number => {
   let high = 0;
   for (const op of ops) {
     if (op.op === "splice") for (const run of op.insert?.content ?? []) high = Math.max(high, walkRun(run));
-    else if (op.op === "island-file") high = Math.max(high, walkIsland(op.island));
   }
   return high;
 };

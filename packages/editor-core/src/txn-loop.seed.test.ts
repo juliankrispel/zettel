@@ -15,7 +15,6 @@ const docs: Record<string, Doc> = {
   "island props": doc(marker(pid("m", 0), "paragraph"), figure({ ref: pid("m", 50) }, slot(10))),
   "a mark op": withMark(doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "hi")), 50),
   "a run's liveness stamp": doc(marker(pid("m", 0), "paragraph"), { ...text(pid("m", 1), "hi"), deleted: true, livenessId: pid("m", 50) }),
-  "an unplaced island": { ...doc(marker(pid("m", 0), "paragraph")), unplaced: new Map([["k", island(pid("m", 50), "figure")]]) },
 };
 
 const typeOne = (loop: TxnLoop): number => {

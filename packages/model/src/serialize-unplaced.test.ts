@@ -1,10 +1,9 @@
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { doc, text, marker, island } from "./fixtures.js";
-import { pid } from "./ids.js";
+import { pid, serializePositionId } from "./ids.js";
 import { tx, apply } from "./transaction.js";
 import { addMark } from "./marks.js";
-import type { Op } from "./ops.js";
 import type { IslandRun } from "./runs.js";
 import { serialize, deserialize } from "./serialize.js";
 
@@ -30,10 +29,7 @@ test("a doc carrying an unplaced island round-trips at v2, canonically (serializ
   const thread = island(pid("julian", 10), "comment-thread", { resolved: false }, { body });
 
   const base = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "hello world"));
-  const withThread = apply(
-    base,
-    tx({ origin: "comment", peer: "julian" }, { op: "island-file", island: thread } as Op),
-  );
+  const withThread = { ...base, unplaced: new Map([[serializePositionId(thread.id), thread]]) };
   expect(withThread.unplaced.size).toBe(1);
 
   const s1 = serialize(withThread);

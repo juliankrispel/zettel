@@ -220,12 +220,8 @@ const idsInOp = (op: Op): PositionId[] => {
     ids.push(op.markOp.id);
   } else if (op.op === "island") {
     ids.push(op.islandId, ...propsIds(op.change));
-  } else if (op.op === "island-file") {
-    // A brand-new island entering the record via the doc-level collection — same clock-advance
-    // obligation as an inserted island run: observe its id and every id its slots carry.
-    ids.push(...idsInRun(op.island));
   }
-  if (op.op !== "island-file" && op.path) for (const step of op.path) ids.push(step.islandId);
+  if (op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
 };
 

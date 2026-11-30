@@ -11,7 +11,7 @@ const isl = (peer: string, c: number): IslandRun => ({
 });
 const meta = { origin: "test", peer: "t" };
 const placedDoc = (i: IslandRun) => ({ store: arrayStore([i]), markOps: [], unplaced: new Map() });
-const unplacedDoc = (i: IslandRun) => apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: i }] });
+const unplacedDoc = (i: IslandRun) => ({ ...emptyDoc(), unplaced: new Map([[serializePositionId(i.id), i]]) });
 
 describe("the resolution seam (spec §2)", () => {
   test("finds a placed island, placement 'placed'", () => {

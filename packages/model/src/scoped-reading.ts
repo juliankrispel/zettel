@@ -41,11 +41,7 @@ export const touchedReadingScopes = (before: Doc, after: Doc, op: Op): ReadonlyS
     const marker = doc.store.blockAt(off + (doc.store.isDeleted(id) ? 0 : 1));
     if (marker !== null) touched.add(`block:${serializePositionId(marker)}`);
   };
-  if (op.op === "island-file") {
-    touched.add("islands");
-    touched.add("island-membership");
-    touched.add(`thread:${serializePositionId(op.island.id)}`);
-  } else if (op.path?.length || op.op === "island") {
+  if (op.path?.length || op.op === "island") {
     const id = op.path?.[0]?.islandId ?? (op as Extract<Op, { op: "island" }>).islandId;
     touched.add("islands");
     touched.add(`thread:${serializePositionId(id)}`);

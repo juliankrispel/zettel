@@ -118,8 +118,6 @@ describe("highClock", () => {
     const d1 = apply(d0, ins);
     expect(highClock(d1)).toBe(9);
     expect(highClock(d1)).toBe(highClock(cold(d1)));
-    const filed = apply(d0, { meta: { origin: "t", peer: "a", clock: 2 }, ops: [{ op: "island-file", island: outer }] });
-    expect(highClock(filed)).toBe(9);
     const runStamp = { ...text(pid("a", 7), "z"), livenessId: withClock(pid("a", 8), 11) };
     const d2 = apply(d0, { meta: { origin: "t", peer: "a", clock: 2 }, ops: [{ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [runStamp] } }] });
     expect(highClock(d2)).toBe(11);
