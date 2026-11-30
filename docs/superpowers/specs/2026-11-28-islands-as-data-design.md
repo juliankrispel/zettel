@@ -514,6 +514,55 @@ table package's `index.ts` went from 546 lines to 310 (`wc -l`).
   nor part of the rebuild rule, so a change to it would not repaint a reused figure. Inferred
   from reading; no test, and nothing in the repo edits a media slot after birth.
 
+Step 2b as built (2026-11-30, branch `islands-step-2b`, slices 3 and 4). Source under
+`packages/` outside tests, demos and `test-islands` went +113 / −70 lines in 11 files,
+comments included: this slice adds code. The figure package's `index.ts` went from 248 lines
+to 230. Suite: 251 files, 1949 passed, 6 skipped, 0 failed (controller run on `009698c`).
+
+- `defineIsland(name, { attrs })` is a fourth definition kind. `schema.data.islands` holds the
+  declared attribute types; `isAttr` and `markBias` treat an island attribute name like a
+  block attribute name. There is no `islandAttrNamesOf`: the reader takes the types from
+  `schema.data.islands`. An island NAME is not checked against the reserved names (an island
+  named `root` is accepted), as for inline objects.
+- `setIslandAttr(islandId, name, value, id, path?)` in `@zettel/model` builds the mark from
+  the island's id alone: both anchors name the island, so it reads no document and no schema,
+  cannot land on a neighbour and cannot spread to typed text. `value === undefined` builds the
+  remove. An island package exports no command for its attributes.
+- Both readers put `attrs` on the island's node: for each declared name, the winning mark if
+  there is one, else the birth value in `props`. A value that does not match its declared
+  type (for `"number"`: not a finite number) is absent, and a mistyped winning mark does not
+  fall back to the birth value. A projection facet returns the node without `attrs`; core
+  adds it.
+- The figure's width is that attribute. The figure's model reducer, its inverse and the
+  `widthId` stamp are deleted; `registerFigureIsland` registers the projection facet only. An
+  `op: "island"` addressed to a figure, including an older peer's `setWidth`, is skipped as
+  `unregistered-island-type`.
+- `createEditor` with no schema uses `editorSchema` (the default definitions plus
+  `figureDefinition`) and always hands its schema to the mount.
+- The renderer's reuse decision compares props and attrs.
+
+Consequences to know:
+
+- Under a schema that lacks `figureDefinition` (a host's own schema, or a bare `mount` with
+  the default schema) a figure draws at automatic width: a width mark is stored but not
+  shown, a birth `props.width` is not drawn, the resize handle still draws and each use of it
+  writes a mark nobody sees, and undo rebuilds that mark with the expanding edge rule.
+- Each arrow-key press on the resize handle adds one permanent mark, where `props` held one
+  value. Batching was left to the builder and is not done.
+- A peer can blank a figure's birth width with a mistyped mark (`"240"`).
+- Undo of the first resize of a figure born with a width returns to the birth width. Pinned
+  at the reader, not through history.
+
+Not established:
+
+- The Infinity throw in the renderer's reuse key was reasoned by the reviewer; the test for it
+  was shown red with the type check disabled, by the implementer only. The same throw is
+  still possible for a non-finite value inside `props`.
+- Unpinned through the real editor path: two editors resizing concurrently, a resize of a
+  figure a peer has deleted. Both are pinned at model level only.
+- Drag resize has no test, before or after. Demos were edited by reading; Playwright is never
+  run.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
