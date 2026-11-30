@@ -253,6 +253,14 @@ the rest estimated):
 | After step 1 (views) | about 30 | about 12 | about 45 |
 | After step 2 (no facets) | 1: the definition | about 12 | about 15 |
 
+Measured after step 1 was built: a two-region view written from outside the repo is 11 lines
+(shell, a loop painting and declaring each region, return). On the figure package the lines
+that exist only to connect its view to core went from 21 to 5 (two registry imports, one
+`data-z-island`, two caption attributes, twelve of host discovery and four of registration
+became one type import, one `ctx.slot` call and a three-line `figureView`); its drawing code,
+about 110 lines, did not change. The "about 35" above is an estimate for a small view, not a
+measurement of the figure.
+
 The phase-5 bar (a `callout` block and a `highlight` mark from outside) does not need islands
 at all: that callout is a container block. This work is for the next thing an outsider tries,
 a type with separate editable regions.
