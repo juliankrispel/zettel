@@ -30,23 +30,37 @@ const islandOf = (t: ProjTree): IslandNode => {
   if (n === undefined) throw new Error("no island");
   return n;
 };
-const readers: [string, (d: Doc, schema: Schema) => ProjTree][] = [
-  ["project", (d, schema) => project(d, undefined, { schema })],
-  ["projector", (d, schema) => projector(schema).project(d)],
+const textsOf = (t: ProjTree) => (t.children[0] as BlockNode).inline.filter((n) => n.kind === "text");
+
+// Each test makes ONE reader and feeds it the successive docs, so the incremental reader is warm
+// from the second doc on: it must notice a mark change through its caches, not rebuild cold.
+const readers: [string, (schema: Schema) => (d: Doc) => ProjTree][] = [
+  ["project", (schema) => (d) => project(d, undefined, { schema })],
+  ["projector", (schema) => { const p = projector(schema); return (d) => p.project(d); }],
 ];
 
-describe.each(readers)("island attrs through %s", (_name, read) => {
-  const attrs = (d: Doc, schema = withDef) => islandOf(read(d, schema)).attrs;
+describe.each(readers)("island attrs through %s", (_name, make) => {
+  const attrsOf = (read: (d: Doc) => ProjTree) => (d: Doc) => islandOf(read(d)).attrs;
 
   test("no mark and no birth value: attrs is empty", () => {
-    expect(attrs(seed())).toEqual({});
+    expect(attrsOf(make(withDef))(seed())).toEqual({});
   });
 
-  test("a width mark of 200 reads as { width: 200 }", () => {
-    expect(attrs(setWidth(seed(), 200, 1))).toEqual({ width: 200 });
+  test("a width mark of 200 reads as { width: 200 }, set and then cleared on one reader, and the text beside the island carries no width", () => {
+    const read = make(withDef);
+    const attrs = attrsOf(read);
+    const base = seed();
+    expect(attrs(base)).toEqual({});
+    const set = setWidth(base, 200, 1);
+    expect(attrs(set)).toEqual({ width: 200 });
+    const texts = textsOf(read(set));
+    expect(texts.length).toBe(2);
+    for (const n of texts) expect(n.kind === "text" && "width" in n.attrs).toBe(false);
+    expect(attrs(setWidth(set, undefined, 2))).toEqual({});
   });
 
-  test("a birth width is read, a mark overrides it, and removing the mark restores it", () => {
+  test("a birth width is read, a mark overrides it, and removing the mark restores it, on one reader", () => {
+    const attrs = attrsOf(make(withDef));
     const born = seed({ width: 150 });
     expect(attrs(born)).toEqual({ width: 150 });
     const marked = setWidth(born, 200, 1);
@@ -55,13 +69,15 @@ describe.each(readers)("island attrs through %s", (_name, read) => {
   });
 
   test("a null birth value is absent", () => {
-    expect(attrs(seed({ width: null }))).toEqual({});
+    expect(attrsOf(make(withDef))(seed({ width: null }))).toEqual({});
   });
 
   test("a bold mark over the whole paragraph is not an island attribute, and still bolds the text beside it", () => {
+    const read = make(withDef);
     const d = seed();
+    read(d);
     const bold = run(d, addMark(d, 0, off + 2, "bold", stamp(1), true, undefined, withDef));
-    const t = read(bold, withDef);
+    const t = read(bold);
     expect(islandOf(t).attrs).toEqual({});
     const inline = (t.children[0] as BlockNode).inline;
     const texts = inline.filter((n) => n.kind === "text");
@@ -70,24 +86,34 @@ describe.each(readers)("island attrs through %s", (_name, read) => {
   });
 
   test("an undeclared mark over the island's position is absent from attrs", () => {
+    const attrs = attrsOf(make(withDef));
     const d = seed();
+    expect(attrs(d)).toEqual({});
     expect(attrs(run(d, addMark(d, off, off + 1, "colour", stamp(1), "red", undefined, withDef)))).toEqual({});
   });
 
   test("a schema without the figure's definition gives empty attrs and does not throw", () => {
-    expect(attrs(setWidth(seed({ width: 150 }), 200, 1), withoutDef)).toEqual({});
+    const attrs = attrsOf(make(withoutDef));
+    expect(attrs(seed({ width: 150 }))).toEqual({});
+    expect(attrs(setWidth(seed({ width: 150 }), 200, 1))).toEqual({});
   });
 
-  test("an island nested in a slot reads its path-addressed width", () => {
+  test("an island nested in a slot reads its path-addressed width, set and cleared on one reader", () => {
+    const read = make(withDef);
     const nested = island(pid("n", 0), "figure", {}, slots());
     const host = doc(marker(pid("m", 0), "paragraph"), island(ISLAND, "figure", {}, {
       caption: doc(marker(pid("c", 0), "paragraph"), nested),
     }));
-    const d = run(host, setIslandAttr(pid("n", 0), "width", 300, stamp(1), [{ islandId: ISLAND, slotId: "caption" }]));
-    const outer = islandOf(read(d, withDef));
-    expect(outer.attrs).toEqual({});
-    const inner = ((outer.slots["caption"] as ProjTree).children[0] as BlockNode).inline.find((n): n is IslandNode => n.kind === "island");
-    expect(inner?.attrs).toEqual({ width: 300 });
+    const path = [{ islandId: ISLAND, slotId: "caption" }];
+    const innerAttrs = (d: Doc) => {
+      const outer = islandOf(read(d));
+      expect(outer.attrs).toEqual({});
+      return ((outer.slots["caption"] as ProjTree).children[0] as BlockNode).inline.find((n): n is IslandNode => n.kind === "island")?.attrs;
+    };
+    expect(innerAttrs(host)).toEqual({});
+    const set = run(host, setIslandAttr(pid("n", 0), "width", 300, stamp(1), path));
+    expect(innerAttrs(set)).toEqual({ width: 300 });
+    expect(innerAttrs(run(set, setIslandAttr(pid("n", 0), "width", undefined, stamp(2), path)))).toEqual({});
   });
 });
 

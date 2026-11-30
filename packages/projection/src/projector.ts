@@ -250,7 +250,7 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
     }
     if (r.kind === "island") {
       const facet = getIslandProjection(r.islandType);
-      const attrs = islandAttrs(foldAttrsAt(overlapping, offset), r, schema);
+      const attrs = islandAttrs(() => foldAttrsAt(overlapping, offset), r, schema);
       let node: IslandNode;
       if (facet) {
         node = { ...facet.project(r, projectSlot), attrs };

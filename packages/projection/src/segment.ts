@@ -120,14 +120,19 @@ export const declaredAttrs = (
   return out === undefined ? undefined : Object.freeze(out);
 };
 
+const NO_ISLAND_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
+
 // The attributes an island carries: for each name its type declares, the winning mark's value over
 // its position, else the birth value of the same name in its props. A name nothing sets is absent.
 // Shared by both readings' island builders.
 export const islandAttrs = (
-  folded: Readonly<Record<string, unknown>>, island: IslandRun, schema: Schema,
+  fold: () => Readonly<Record<string, unknown>>, island: IslandRun, schema: Schema,
 ): Readonly<Record<string, unknown>> => {
+  const names = schema.islandAttrNamesOf(island.islandType);
+  if (names.length === 0) return NO_ISLAND_ATTRS;
+  const folded = fold();
   const out: Record<string, unknown> = {};
-  for (const name of schema.islandAttrNamesOf(island.islandType)) {
+  for (const name of names) {
     if (Object.hasOwn(folded, name)) out[name] = folded[name];
     else if (Object.hasOwn(island.props, name) && island.props[name] != null) out[name] = island.props[name];
   }
@@ -221,7 +226,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
     }
     if (r.kind === "island") {
       const facet = getIslandProjection(r.islandType);
-      const attrs = islandAttrs(marks.attrsAt(offset), r, schema);
+      const attrs = islandAttrs(() => marks.attrsAt(offset), r, schema);
       let node: IslandNode;
       if (facet) {
         node = { ...facet.project(r, projectSlot), attrs };
