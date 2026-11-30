@@ -9,7 +9,7 @@ import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
 import type { Skip, SkipSink } from "./skip.js";
 import { carryReadings } from "./scoped-reading.js";
-import { findIsland } from "./resolve-island.js";
+import { findIsland, ownSlot } from "./resolve-island.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -112,7 +112,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     const hit = findIsland(doc, step!.islandId);
     if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.peer}@${step!.islandId.counter}, not in doc`);
     const isl = hit.island;
-    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
+    const slot = ownSlot(isl, step!.slotId) ?? { store: arrayStore([]), markOps: [] };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
     // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store

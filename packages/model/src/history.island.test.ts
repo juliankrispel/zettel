@@ -11,7 +11,8 @@
 // `@zettel/view-dom` directly (that shielding is test-islands' whole reason to exist).
 import { test, expect } from "vitest";
 import { pid, createAllocator } from "./ids.js";
-import { doc, text } from "./fixtures.js";
+import { doc, text, marker, island } from "./fixtures.js";
+import { docAtPath } from "./islands.js";
 import { materialize, positionCount, type Doc } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { tx, apply, invert } from "./transaction.js";
@@ -139,6 +140,31 @@ test("composite group-undo (pin 8): each half restores to its OWN prior (non-def
   ({ doc: d, history: h } = redo(h, d, alloc, 0));
   expect(isRowDead(findTable(d), ROW)).toBe(false);
   expect(flagOf(d)).toBe(false);
+});
+
+test("undo of a transaction that inserts an island and marks inside its slot removes the island and does not throw", () => {
+  const islandId = pid("i", 0);
+  const slotDoc: Doc = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "ab"));
+  const path = [{ islandId, slotId: "body" }];
+  const before: Doc = doc();
+  const t = tx(
+    { origin: "test", peer: "a" },
+    { op: "splice", deleteIds: [], insert: { after: "doc-start", content: [island(islandId, "figure", {}, { body: slotDoc })] } },
+    { ...addMark(slotDoc, 1, 3, "bold", pid("a", 1), true), path },
+  );
+  let d = apply(before, t);
+  let h = commit(emptyHistory("a"), t, before);
+  const alloc = createAllocator("a", 1_000_000);
+  const liveIsland = (x: Doc): boolean => [...x.store.runs()].some((r) => r.kind === "island" && !r.deleted);
+  expect(liveIsland(d)).toBe(true);
+  expect(attributesAt(docAtPath(d, path), 1)["bold"]).toBe(true);
+
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  expect(liveIsland(d)).toBe(false);
+
+  ({ doc: d, history: h } = redo(h, d, alloc, 0));
+  expect(liveIsland(d)).toBe(true);
+  expect(attributesAt(docAtPath(d, path), 1)["bold"]).toBe(true);
 });
 
 // ── Pin 9: interleaved group-undo — island ops mixed with text/mark ops, same AND adjacent txs ──

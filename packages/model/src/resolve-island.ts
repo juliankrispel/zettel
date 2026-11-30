@@ -17,6 +17,11 @@ export const findIsland = (doc: Doc, id: PositionId): IslandHit | undefined => {
   return undefined;
 };
 
+// A slot id comes from a path or a record, so it is data: "constructor" or "__proto__" must
+// read as an unwritten slot, never as something off Object.prototype.
+export const ownSlot = (island: IslandRun, slotId: string): Doc | undefined =>
+  Object.hasOwn(island.slots, slotId) ? island.slots[slotId] : undefined;
+
 export class IslandAbsentError extends Error {
   constructor(readonly islandId: PositionId) {
     // Human-readable `peer@counter` (matches the skip-detail convention in ops.ts)
@@ -39,7 +44,7 @@ export const findIslandAt = (doc: Doc, path: Path | undefined, id: PositionId): 
   for (const step of path ?? []) {
     const hop = findIsland(d, step.islandId);
     if (hop === undefined) return undefined;
-    const slot = hop.island.slots[step.slotId];
+    const slot = ownSlot(hop.island, step.slotId);
     if (slot === undefined) return undefined;
     d = slot;
   }

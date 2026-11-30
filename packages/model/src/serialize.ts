@@ -73,8 +73,7 @@ const docBody = (d: Doc): DocBody => ({
 
 const runToSer = (r: Run): unknown => {
   if (r.kind !== "island") return r; // text/marker/inline-object are already plain
-  const slots: Record<string, DocBody> = {};
-  for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = docBody(slotDoc);
+  const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, docBody(slotDoc)]));
   return { ...r, slots }; // canonicalJson sorts the slot keys + prop keys
 };
 
@@ -134,8 +133,7 @@ const serToRun = (r: unknown): Run => {
   }
   if (kind === "island") {
     const isl = r as unknown as IslandRun & { slots: Record<string, Partial<DocBody>> };
-    const slots: Record<string, Doc> = {};
-    for (const [slotId, body] of Object.entries(isl.slots ?? {})) slots[slotId] = bodyToDoc(body);
+    const slots = Object.fromEntries(Object.entries(isl.slots ?? {}).map(([slotId, body]) => [slotId, bodyToDoc(body)]));
     return { ...(r as unknown as IslandRun), slots };
   }
   return r as unknown as Run; // faithful: emergent malformation preserved (parents, nesting, tombstones)

@@ -2,7 +2,7 @@ import type { PositionId } from "./ids.js";
 import type { SlotId } from "./props.js";
 import type { Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
-import { findIsland, IslandAbsentError } from "./resolve-island.js";
+import { findIsland, IslandAbsentError, ownSlot } from "./resolve-island.js";
 
 export interface IslandStep {
   readonly islandId: PositionId;
@@ -28,7 +28,7 @@ export const docAtPath = (doc: Doc, path: Path): Doc => {
   for (const step of path) {
     const hit = findIsland(d, step.islandId);
     if (hit === undefined) throw new IslandAbsentError(step.islandId);
-    d = hit.island.slots[step.slotId] ?? emptyDoc();
+    d = ownSlot(hit.island, step.slotId) ?? emptyDoc();
   }
   return d;
 };

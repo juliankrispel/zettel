@@ -1,6 +1,6 @@
 import { describe, test, expect } from "vitest";
 import {
-  emptyDoc, apply, pid, findIsland, requireIsland, IslandAbsentError, docAtPath,
+  emptyDoc, apply, pid, findIsland, requireIsland, IslandAbsentError, docAtPath, findIslandAt,
   type Skip,
 } from "./index.js";
 import { arrayStore } from "./array-store.js";
@@ -38,6 +38,33 @@ describe("the resolution seam (spec §2)", () => {
     expect(d.store.liveLength()).toBe(0); // fixture check: the island really is deleted
     expect(findIsland(d, i.id)?.island.id).toEqual(i.id);
     expect(() => docAtPath(d, [{ islandId: i.id, slotId: "body" }])).not.toThrow();
+  });
+  test.each(["__proto__", "constructor", "toString"])("docAtPath: slot id %s on an island that never wrote it is an unwritten slot", (slotId) => {
+    const i = isl("a", 0);
+    const d = docAtPath(placedDoc(i), [{ islandId: i.id, slotId }]);
+    expect(typeof d.store.liveLength).toBe("function");
+    expect(d.store.liveLength()).toBe(0);
+  });
+  test("findIslandAt: an inherited slot name finds nothing and does not throw", () => {
+    const i = isl("a", 0);
+    expect(findIslandAt(placedDoc(i), [{ islandId: i.id, slotId: "constructor" }], pid("z", 1))).toBeUndefined();
+  });
+  test("a path splice into slot \"__proto__\" lands in an own slot and leaves the prototypes alone", () => {
+    const i = isl("a", 0);
+    const skips: Skip[] = [];
+    const path = [{ islandId: i.id, slotId: "__proto__" }];
+    const d = apply(placedDoc(i), { meta, ops: [{
+      op: "splice", deleteIds: [],
+      insert: { after: "doc-start", content: [{ kind: "text", startId: pid("t", 0), text: "hi", attrs: {} }] },
+      path,
+    }] }, (s) => skips.push(s));
+    expect(skips).toEqual([]);
+    expect(docAtPath(d, path).store.liveLength()).toBe(2);
+    const island = requireIsland(d, i.id).island;
+    expect(Object.getPrototypeOf(island.slots)).toBe(Object.prototype);
+    expect(Object.hasOwn(island.slots, "__proto__")).toBe(true);
+    expect(Object.hasOwn(island.slots, "body")).toBe(true);
+    expect(({} as { store?: unknown }).store).toBeUndefined();
   });
   test("G13: an op naming an absent island still skips with island-absent", () => {
     const skips: Skip[] = [];

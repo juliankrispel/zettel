@@ -6,7 +6,8 @@ import { runLength } from "./runs.js";
 import { attributesAt, addMark, removeMark } from "./marks.js";
 import { resolveAnchor } from "./anchor.js";
 import type { Op, MarkChange } from "./ops.js";
-import { docAtPath, type Path } from "./islands.js";
+import { docAtPath, emptyDoc, type Path } from "./islands.js";
+import { findIsland, ownSlot } from "./resolve-island.js";
 import type { Schema } from "./schema.js";
 import { defaultSchema } from "./default-schema.js";
 
@@ -74,6 +75,18 @@ const emitSegment = (
   flush(segEnd);
 };
 
+// True when every island on `path` exists in `doc` (a tombstone still exists; a slot never
+// written is lazily empty, not absent) — docAtPath's own walk, without its refusal.
+const pathExists = (doc: Doc, path: Path): boolean => {
+  let d = doc;
+  for (const step of path) {
+    const hit = findIsland(d, step.islandId);
+    if (hit === undefined) return false;
+    d = ownSlot(hit.island, step.slotId) ?? emptyDoc();
+  }
+  return true;
+};
+
 // Whole-transaction base-diff: for each touched (path,type), restore `before`'s marks over `D`.
 export const diffMarks = (
   before: Doc, D: Doc, ops: readonly Op[], alloc: Allocator, mode: "full" | "restricted" = "full",
@@ -94,6 +107,9 @@ export const diffMarks = (
   const out: Op[] = [];
   for (const { path, marks, deleteIds } of groups.values()) {
     if (marks.length === 0) continue;
+    // An island on the path that the before-document never held is inserted by this very
+    // transaction; its inverse removes it, so there is no earlier mark state to restore.
+    if (path && !pathExists(before, path)) continue;
     const beforeSlot = path ? docAtPath(before, path) : before;
     const DSlot = path ? docAtPath(D, path) : D;
     const revived = revivedSegments(DSlot, path, deleteIds.flat());

@@ -59,6 +59,18 @@ test("island slots round-trip recursively (zero per-type code)", () => {
   expect([...captionDoc.store.runs()].some((r) => r.kind === "text")).toBe(true);
 });
 
+test("a slot keyed \"__proto__\" survives a serialize round trip with its text", () => {
+  const cell = doc(text(pid("a", 0), "hi"));
+  const d = doc(island(pid("t", 0), "figure", {}, Object.fromEntries([["__proto__", cell]])));
+  const back = deserialize(serialize(d));
+  const isl = [...back.store.runs()].find((r) => r.kind === "island") as import("./runs.js").IslandRun;
+  expect(Object.hasOwn(isl.slots, "__proto__")).toBe(true);
+  expect(Object.getPrototypeOf(isl.slots)).toBe(Object.prototype);
+  const slot = Object.getOwnPropertyDescriptor(isl.slots, "__proto__")?.value as Doc;
+  expect([...slot.store.runs()].map((r) => (r.kind === "text" ? r.text : ""))).toEqual(["hi"]);
+  expect(serialize(back)).toBe(serialize(d));
+});
+
 test("tombstones + livenessId survive (full-space, no corrections)", () => {
   let d = doc(text(pid("a", 0), "abc"));
   d = apply(d, tx({ origin: "e", peer: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 9))));
