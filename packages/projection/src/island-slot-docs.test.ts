@@ -1,9 +1,7 @@
-import { beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { addMark, apply, doc, marker, pid, spliceAt, text, tx, type Doc, type IslandRun, type Path } from "@zettel/model";
-import { PROBE_TYPE, cellKey, probeIsland, registerBuiltinIslandsForTest, tableIsland } from "@zettel/test-islands";
+import { PROBE_TYPE, cellKey, probeIsland, tableIsland } from "@zettel/test-islands";
 import { islandSlotDocs, project, projector, type ChildNode, type IslandNode, type ProjTree } from "./index.js";
-
-beforeAll(() => registerBuiltinIslandsForTest());
 
 const islandNodes = (tree: ProjTree): IslandNode[] => {
   const out: IslandNode[] = [];

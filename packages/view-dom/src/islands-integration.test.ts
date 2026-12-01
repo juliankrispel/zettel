@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { tableIsland, cellKey, figureIsland, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, figureIsland, builtinViewsForTest } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -12,10 +12,6 @@ import { mount, type MountHandle } from "./mount.js";
 // only ever mounts a table, figure.test only ever mounts a figure) -- plus a
 // characterization of the nested (figure-in-a-cell) shape the cross-capture filter
 // protects against.
-
-beforeEach(() => {
-  registerBuiltinIslandsForTest(); // idempotent; registers the file and the probe
-});
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

@@ -173,6 +173,6 @@ export const figureView: IslandView = {
   render: (node, ctx) => renderFigure(node, ctx),
 };
 
-export { registerFileIsland, fileView, isFileProps, fileCardHtml, type FileProps } from "./file.js";
+export { fileView, isFileProps, fileCardHtml, type FileProps } from "./file.js";
 
 export { bindImageStatus, bindFileStatus, bindAttachmentStatus, retryAttachments } from "./asset-status.js";

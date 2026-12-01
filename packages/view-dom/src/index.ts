@@ -17,5 +17,5 @@ export type { IslandView, IslandRenderCtx, IslandViews } from "./islands/island-
 // (IslandView, IslandRenderCtx, IslandViews), no island package. The island
 // packages live in standalone downstream packages (@zettel/island-table / @zettel/island-figure),
 // which depend on view-dom via the "./island-view" subpath -- so view-dom cannot import
-// them back (cycle). Consumers import island constructors, views and any registration from
+// them back (cycle). Consumers import island constructors and views from
 // those packages directly (or, for tests, via @zettel/test-islands).

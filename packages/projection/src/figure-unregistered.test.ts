@@ -4,7 +4,6 @@ import { figureIsland, testSchema } from "@zettel/test-islands";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import { corrections } from "./repairs.js";
-import { getIslandProjection } from "./island-registry.js";
 import { rootBlocks, type IslandNode, type ProjTree } from "./tree.js";
 import type { TextNode } from "./tree.js";
 
@@ -25,7 +24,6 @@ const readers: [string, (d: ReturnType<typeof doc>) => ProjTree][] = [
 
 describe.each(readers)("%s", (_name, read) => {
   test("a figure is projected with no registration: its stored slots under their keys, its attrs, and nothing for a slot it does not store", () => {
-    expect(getIslandProjection("figure")).toBeUndefined();
     const full = withWidth(doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, media, caption)));
     const node = figureOf(read(full));
     expect(Object.keys(node.slots).sort()).toEqual(["caption", "media"]);
@@ -47,7 +45,6 @@ test("repairs reach a figure's stored slots with no registration", () => {
     text(pid("s", 2), "x"),
   );
   const d = doc(figureIsland(FIG, media, bad));
-  expect(getIslandProjection("figure")).toBeUndefined();
   const rep = corrections(d).find((r) => r.reason === "invalid-nesting");
   expect(rep).toBeDefined();
   expect(rep!.tx.ops[0]!.path).toEqual([{ islandId: FIG, slotId: "caption" }]);

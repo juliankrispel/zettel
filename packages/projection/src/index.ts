@@ -16,9 +16,6 @@ export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js
 // the shared op corpus and this layer's other call-count gate (keypress-scaling.test.ts).
 export { debugSetFallbackSinkForTest } from "./projector.js";
 export type { ProjPhaseTimings } from "./projector.js";
-// Stable contract: island packages depend on this shape.
-export { defineIslandProjection, getIslandProjection } from "./island-registry.js";
-export type { IslandProjectionFacet } from "./island-registry.js";
 export { readBlockProjection } from "./block-reading.js";
 // A DIFF READING -- what a named set of writes did (docs/superpowers/specs/2026-09-23-diff-reading-design.md).
 // Read-only by construction: it backs a `render()`, never a `mount()` (view-dom/src/block-text.ts:98-121).

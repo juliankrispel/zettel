@@ -1,7 +1,6 @@
-import { defaultSchema, indent, tx, pid, offsetOf, type Doc, type IslandRun, type Op, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
+import { defaultSchema, indent, tx, pid, type Doc, type Op, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { segment } from "./segment.js";
-import { getIslandProjection } from "./island-registry.js";
 
 export interface Repair { readonly reason: string; readonly markerId: PositionId; readonly tx: Transaction }
 const key = (p: PositionId) => `${p.peer}:${p.counter}`;
@@ -32,31 +31,13 @@ const islandRepairs = (doc: Doc, schema: Schema): Repair[] => {
   const out: Repair[] = [];
   for (const r of doc.store.runs()) {
     if (r.deleted || r.kind !== "island") continue;
-    const slots = liveSlots(r);
-    for (const { slotId, slotDoc } of slots) {
+    for (const [slotId, slotDoc] of Object.entries(r.slots)) {
       const path: Path = [{ islandId: r.id, slotId }];
       for (const rep of corrections(slotDoc, schema)) out.push({ ...rep, tx: prefixPath(rep.tx, path) });
-    }
-    // The island's OWN structural repairs:
-    // the facet sees the whole IslandRun (not one slot at a time) and returns Repairs
-    // addressed by `markerId`, same as every other Repair in this module. Locate which
-    // live slot that marker actually lives in — offsetOf is null for a foreign id — and
-    // path-prefix into THAT slot, mirroring the per-slot loop above (same [{islandId,
-    // slotId}] shape); the difference is the slot is resolved by content, since this call
-    // isn't itself per-slot the way the recursion above is.
-    for (const rep of getIslandProjection(r.islandType)?.corrections(r) ?? []) {
-      const home = slots.find(({ slotDoc: sd }) => offsetOf(sd, rep.markerId) !== null);
-      if (home === undefined) continue; // facet referenced a marker outside any live slot: drop defensively
-      out.push({ ...rep, tx: prefixPath(rep.tx, [{ islandId: r.id, slotId: home.slotId }]) });
     }
   }
   return out;
 };
-
-// Live slot docs for an island run: a registered type's own `liveSlots` (e.g. the file card:
-// none); an unregistered type falls back to every slot.
-const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] =>
-  getIslandProjection(r.islandType)?.liveSlots(r) ?? Object.entries(r.slots).map(([slotId, slotDoc]) => ({ slotId, slotDoc }));
 
 const prefixPath = (t: Transaction, path: Path): Transaction => ({
   ...t,

@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, positionCount, spliceAt, tx, type Doc, type Skip } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Host-gone: a peer change removes the island a nested host reads. The surface must not throw
 // mid-render, and the island's element and its cell binding both go.
-
-beforeEach(() => registerBuiltinIslandsForTest());
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

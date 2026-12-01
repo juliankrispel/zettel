@@ -13,7 +13,6 @@ import {
   builtinViewsForTest,
   cellKey,
   figureIsland,
-  registerBuiltinIslandsForTest,
   tableIsland,
 } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
@@ -58,7 +57,6 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
-  registerBuiltinIslandsForTest();
   root = document.createElement("div");
   document.body.append(root);
 });

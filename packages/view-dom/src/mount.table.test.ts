@@ -2,13 +2,9 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc, type Op, type PositionId } from "@zettel/model";
 import {
-  tableIsland, cellKey, addRow, addColumn, removeRow, removeColumn, registerBuiltinIslandsForTest, builtinViewsForTest,
+  tableIsland, cellKey, addRow, addColumn, removeRow, removeColumn, builtinViewsForTest,
 } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
-
-// mount() is island-AGNOSTIC (it no longer auto-registers) -- register the built-in island
-// types explicitly, as any mount consumer now must; the views are passed to each mount. Idempotent (a map set).
-registerBuiltinIslandsForTest();
 
 // Task 6 (editable-table-cells slice): a beforeinput inside a `ce=true` <td>
 // cell host lifts a PATH-PREFIXED op onto the ONE outer doc, so a cell edit is

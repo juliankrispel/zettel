@@ -11,7 +11,6 @@ import {
 import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
-import { getIslandProjection } from "./island-registry.js";
 import { recordSlotDocs } from "./island-slot-docs.js";
 
 // ── Sub-phase attribution (committed, env-flagged; zero-cost when off) ─────────
@@ -209,7 +208,7 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // defined to equal `attributesAt(doc, offset)` exactly (Task 5's contract,
 // preserved by `overlap`'s doc.markOps-order guarantee). Mirrors segment.ts's
 // per-run item shape so the output slots into assembleForest unchanged.
-// `projectSlot` is the callback island facets receive for their slot docs. It is a PARAMETER
+// `projectSlot` is how an island's slot docs are projected. It is a PARAMETER
 // rather than the bare `projectPure` import so the projector can hand down an instance-scoped
 // memo (see `slotMemo` in `projector()`): a slot Doc is an immutable value, so the same Doc
 // object must project to the same subtree, and re-walking it is pure waste. Without this, ANY
@@ -250,15 +249,9 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       continue;
     }
     if (r.kind === "island") {
-      const facet = getIslandProjection(r.islandType);
       const attrs = islandAttrs(() => foldAttrsAt(overlapping, offset), r, schema);
-      let node: IslandNode;
-      if (facet) {
-        node = { ...facet.project(r, projectSlot), attrs };
-      } else {
-        const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
-        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
-      }
+      const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
+      const node: IslandNode = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
       items.push({ kind: "inline", node: recordSlotDocs(node, r) });
       offset += 1;
       continue;

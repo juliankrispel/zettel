@@ -2,7 +2,7 @@ import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, pa
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { tableView } from "@zettel/island-table";
-import { figureDefinition, isImageWidth, registerFileIsland, figureView, fileView } from "@zettel/island-figure";
+import { figureDefinition, isImageWidth, figureView, fileView } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -308,10 +308,6 @@ export const createEditor = (opts?: {
   // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/a host's
   // peer-txn fold-in both go through.
   onSkip?: SkipSink;
-  // `false`: this editor neither registers the built-in islands' model and projection code nor
-  // passes their views. A host that wants a built-in island then passes its view in `views` and
-  // calls its `register*Island` itself.
-  registerBuiltinIslands?: boolean;
   // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
   // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
   // ALONGSIDE `decorate()`'s per-blockType tokenizer decorations (below): both are
@@ -340,22 +336,13 @@ export const createEditor = (opts?: {
   // the schema. Omitted -> `editorSchema`: the default vocabulary plus the figure's definition.
   schema?: Schema;
   // Island views, keyed by island type, passed to `mount`. They sit on top of the built-in
-  // table, figure and file views (absent when `registerBuiltinIslands` is false), so an entry
-  // here replaces the built-in for its type.
+  // table, figure and file views, so an entry here replaces the built-in for its type.
   views?: IslandViews | undefined;
 }): Editor => {
-  // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
-  // auto-registration -- see mount.ts), createEditor registers the file island's projection code by
-  // default, BEFORE the first project/mount below, so a consumer using `@zettel/editor` gets
-  // working islands out of the box (the table has nothing to register).
-  // `registerBuiltinIslands: false` opts out (e.g. an app that wants to register its OWN island
-  // set exclusively). The register call is idempotent (defineIsland* is a Map.set), so this is
-  // always safe to run even if the app also registers explicitly elsewhere.
-  if (opts?.registerBuiltinIslands !== false) registerFileIsland();
-  const views: IslandViews = {
-    ...(opts?.registerBuiltinIslands !== false ? { table: tableView, figure: figureView, file: fileView } : {}),
-    ...opts?.views,
-  };
+  // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
+  // passes the built-in island views, so a consumer using `@zettel/editor` gets working islands
+  // out of the box.
+  const views: IslandViews = { table: tableView, figure: figureView, file: fileView, ...opts?.views };
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
   const { schema = editorSchema } = opts ?? {};

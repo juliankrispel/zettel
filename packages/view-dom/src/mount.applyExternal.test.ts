@@ -12,11 +12,7 @@ import {
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 import { reconcile } from "./reconcile.js";
-import { tableIsland, cellKey, probeIsland, setFlag, registerBuiltinIslandsForTest, builtinViewsForTest, testSchema } from "@zettel/test-islands";
-
-// mount() is island-AGNOSTIC (it never auto-registers) -- register the built-in island
-// types explicitly, same as every other island-touching view-dom test.
-registerBuiltinIslandsForTest();
+import { tableIsland, cellKey, probeIsland, setFlag, builtinViewsForTest, testSchema } from "@zettel/test-islands";
 
 vi.mock("./reconcile.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./reconcile.js")>();

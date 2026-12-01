@@ -13,14 +13,12 @@
 // This gate does not use a projector counter, on purpose. It watches the SLOT DOC'S OWN STORE
 // and asserts nobody touched it — which is the fact that matters ("the body was not walked
 // again"), independent of how the projector chooses to report its work.
-import { expect, test, beforeAll } from "vitest";
+import { expect, test } from "vitest";
 import {
   pid, text, marker, doc, addMark, tx, apply, type Doc, type RunStore,
 } from "@zettel/model";
-import { registerProbeIsland, probeIsland, setFlag, testSchema } from "@zettel/test-islands";
+import { probeIsland, setFlag, testSchema } from "@zettel/test-islands";
 import { projector } from "./projector.js";
-
-beforeAll(() => registerProbeIsland());
 
 // Same spread-clone technique as segment-scaling.test.ts — the store is frozen, so a Proxy
 // trips its non-configurable-member invariant.

@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-// The editor "batteries" contract (Task 3): createEditor passes the built-in island views and
-// registers the file island's projection code by default, before the first mount, so an app using
-// `@zettel/editor` gets working islands with zero explicit registration. Two things are
-// pinned here:
-//   1. built-ins-by-default: a table island doc mounts and renders a real <table>, with NO
-//      explicit register call anywhere in this test.
-//   2. PIN A -- the humane ￼ fallback: an UNKNOWN island type never crashes mount/render.
+// The editor "batteries" contract: createEditor passes the built-in island views (table, figure,
+// file), so an app using `@zettel/editor` gets working islands with no setup; a host's `views`
+// entry of the same name replaces one. An UNKNOWN island type never crashes mount/render.
 import { test, expect } from "vitest";
 import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, defaultSchema, type Doc } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
@@ -29,26 +25,12 @@ const oneByOneTableDoc = (): Doc => {
   return doc(marker(pid("p", 0), "paragraph"), t);
 };
 
-test("createEditor registers the built-in islands by default: a table island mounts and renders a real <table>, with no explicit register call in this test", () => {
-  const el = document.createElement("div");
-  document.body.appendChild(el);
-  const editor = createEditor({ doc: oneByOneTableDoc() });
-  editor.mount(el);
-  expect(el.querySelector("table")).not.toBeNull();
-  el.remove();
-});
-
-// PIN A -- the humane ￼ fallback. An island type with no view in the editor's `views` renders
-// the ￼ placeholder and never throws. The model and projection registries are global Maps,
-// and `registerBuiltinIslands: false` can't un-register a type another test already registered
-// process-wide. An island type that is DELIBERATELY UNKNOWN ("nope") is never registered by
-// anyone, so it proves the humane-fallback contract deterministically, independent of suite order.
-test("PIN A: an unregistered (unknown) island type renders the ￼ placeholder and never throws, even with registerBuiltinIslands: false", () => {
+test("PIN A: an island type with no view renders the ￼ placeholder and never throws", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
   const unknownDoc: Doc = doc(marker(pid("p", 0), "paragraph"), island(pid("z", 0), "nope", {}, {}));
   expect(() => {
-    const editor = createEditor({ registerBuiltinIslands: false, doc: unknownDoc });
+    const editor = createEditor({ doc: unknownDoc });
     editor.mount(el);
   }).not.toThrow();
   expect(el.textContent).toContain("￼"); // ￼ object replacement character
@@ -86,13 +68,32 @@ test("createEditor({ views: { table } }) overrides the built-in table view", () 
   el.remove();
 });
 
-test("createEditor({ registerBuiltinIslands: false }) passes no built-in views: a table is the placeholder", () => {
+test("createEditor draws a table, a figure and a file card with no option", () => {
+  const asset = `assets/${"a".repeat(64)}`;
+  const seed = doc(
+    marker(pid("p", 0), "paragraph"),
+    island(pid("f", 0), "figure", { asset: `${asset}.png` }, {}),
+    island(pid("b", 0), "file", { asset: `${asset}.bin`, name: "a.bin", bytes: 3 }, {}),
+  );
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const editor = createEditor({ registerBuiltinIslands: false, doc: oneByOneTableDoc() });
-  editor.mount(el);
-  expect(el.querySelector("table")).toBeNull();
-  expect(el.textContent).toContain("￼");
+  const editor = createEditor({ doc: seed }).mount(el);
+  expect(el.querySelector("figure img")).not.toBeNull();
+  expect(el.querySelector(".file-element a.file-download")).not.toBeNull();
+  editor.destroy();
+  const withTable = createEditor({ doc: oneByOneTableDoc() }).mount(el);
+  expect(el.querySelector("table")).not.toBeNull();
+  withTable.destroy();
+  el.remove();
+});
+
+test("a host view replaces a built-in one: a file card drawn by the host's view", () => {
+  const seed = doc(marker(pid("p", 0), "paragraph"), island(pid("b", 0), "file", { asset: `assets/${"a".repeat(64)}.bin`, name: "a.bin", bytes: 3 }, {}));
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const editor = createEditor({ doc: seed, views: { file: noteView } }).mount(el);
+  expect(el.querySelector("aside")).not.toBeNull();
+  expect(el.querySelector(".file-element")).toBeNull();
   editor.destroy();
   el.remove();
 });

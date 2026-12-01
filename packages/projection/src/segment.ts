@@ -3,7 +3,6 @@ import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode }
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
 import { buildMarkIndex } from "./mark-index.js";
-import { getIslandProjection } from "./island-registry.js";
 import { recordSlotDocs } from "./island-slot-docs.js";
 import { membershipOf, type ChangeSet } from "./change-set.js";
 
@@ -233,15 +232,9 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       offset += 1; continue;
     }
     if (r.kind === "island") {
-      const facet = getIslandProjection(r.islandType);
       const attrs = islandAttrs(() => marks.attrsAt(offset), r, schema);
-      let node: IslandNode;
-      if (facet) {
-        node = { ...facet.project(r, projectSlot), attrs };
-      } else {
-        const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
-        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
-      }
+      const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
+      const node: IslandNode = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
       items.push({ kind: "inline", node: recordSlotDocs(node, r) });
       offset += 1; continue;
     }

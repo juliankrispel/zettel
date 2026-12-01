@@ -8,7 +8,6 @@ import fc from "fast-check";
 import {
   serialize, doc, text, pid, tx, spliceAt, revive, isDeleted, positionIdAt, highClock, type Doc, type Transaction,
 } from "@zettel/model";
-import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import {
   arbBaseDoc, arbConcurrentPair, arbMultiPeerBase, arbCrossPair, arbIslandBase, arbIslandPair,
   arbClock, arbClockedPair, arbClockReachability, clockReachabilityBase,
@@ -17,8 +16,6 @@ import {
   clockReachability, convergence, markConvergence, nestedConvergence, tableConvergence,
   reviveRegisterConvergence, serializeRoundTrip, idUniquenessReachable, bothOrders,
 } from "./properties.js";
-
-registerBuiltinIslandsForTest(); // the probe flag applies through its island facet
 
 // Byte identity across both orders. `convergence` compares `materialize`, which cannot
 // see WHICH stamp won a liveness register (two deletes read the same either way); the bytes can.

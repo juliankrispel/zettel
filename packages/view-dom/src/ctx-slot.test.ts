@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { test, expect, beforeAll, beforeEach, afterEach } from "vitest";
+import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, tx, setIslandAttr, materialize, docAtPath, spliceAt, positionCount, type Doc, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { PROBE_TYPE, probeIsland, tableIsland, cellKey, builtinViewsForTest, registerBuiltinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { PROBE_TYPE, probeIsland, tableIsland, cellKey, builtinViewsForTest, testSchema } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 import type { IslandView, IslandViews, IslandRenderCtx } from "./islands/island-view.js";
@@ -10,8 +10,6 @@ import type { IslandView, IslandViews, IslandRenderCtx } from "./islands/island-
 // `ctx.slot(key, el)`: a view declares an editable region while it draws; the mount binds what
 // was declared. The probe island has a model and a projection but no view anywhere, so every view
 // below reaches the renderer only through `views`.
-
-beforeAll(() => registerBuiltinIslandsForTest());
 
 const P = pid("prb", 0);
 const pZid = `${P.peer}:${P.counter}`;

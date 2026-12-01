@@ -8,23 +8,8 @@
 // REPORTED through the skip sink. That is G-11.
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, island, inlineObject, type Skip } from "@zettel/model";
-import { defineIslandProjection } from "@zettel/projection";
 import { fromDoc } from "./from-doc.js";
 import { serialize } from "./serialize.js";
-
-// A minimal island projection, so `project` yields an IslandNode for `fromDoc` to meet.
-// Registered here rather than pulling in @zettel/test-islands: this package has no such
-// dependency, and one stub is cheaper than an edge in the graph.
-defineIslandProjection("thread", {
-  project: (isl) => ({ kind: "island", id: isl.id, islandType: isl.islandType, props: isl.props, slots: {} }),
-  liveSlots: () => [],
-  corrections: () => [],
-});
-defineIslandProjection("figure", {
-  project: (isl) => ({ kind: "island", id: isl.id, islandType: isl.islandType, props: isl.props, slots: {} }),
-  liveSlots: () => [],
-  corrections: () => [],
-});
 
 const collect = (d: Parameters<typeof fromDoc>[0]) => {
   const skips: Skip[] = [];

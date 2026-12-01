@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, materialize, docAtPath, pid, text, type Doc } from "@zettel/model";
-import { builtinViewsForTest, cellKey, registerBuiltinIslandsForTest, tableIsland } from "@zettel/test-islands";
+import { builtinViewsForTest, cellKey, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
-
-registerBuiltinIslandsForTest();
 
 // A table cell's content is read with the mount's schema, before and after an edit inside the
 // cell. The cell holds a list inside a quote: the default schema allows that, `strict` does

@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
-import { tableIsland, cellKey, registerBuiltinIslandsForTest, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinViewsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Fix round 2: the with-a-view island composition gate below needs a REAL island view
 // (a table's own rendered shell has an interior DOM textContent, unlike the view-less
-// island Step 4b's gate uses -- see that gate's own comment). Registration is idempotent; matches
-// islands-integration.test.ts's / mount.table.test.ts's own registration convention.
-registerBuiltinIslandsForTest();
+// island Step 4b's gate uses -- see that gate's own comment).
 
 const twoParas = () =>
   doc(
@@ -658,7 +656,7 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
 // isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
 // (no view). "unregistered-widget"
-// stays outside every name `registerBuiltinIslandsForTest` knows, and this mount is handed no `views`, so render.ts's generic
+// stays outside every name `builtinViewsForTest` knows, and this mount is handed no `views`, so render.ts's generic
 // placeholder path renders it as a single "￼" text node inline within the SAME paragraph
 // as the surrounding text runs -- exactly the shape block-text.ts's own agedDoc fixture
 // (block-text.test.ts) models at the Doc level. See islands-integration.test.ts for how a

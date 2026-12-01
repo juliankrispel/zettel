@@ -1,6 +1,6 @@
-import { beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { apply, createSchema, defineBlock, doc, island, marker, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
-import { probeIsland, registerProbeIsland } from "@zettel/test-islands";
+import { probeIsland } from "@zettel/test-islands";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import type { IslandNode, ProjTree } from "./tree.js";
@@ -8,8 +8,6 @@ import type { IslandNode, ProjTree } from "./tree.js";
 // An island slot's content is read with the same schema as the doc that holds it. The slot
 // below holds a list inside a quote: the default schema allows that, `strict` does not, so a
 // slot read with the wrong schema keeps the list inside the quote.
-
-beforeAll(() => registerProbeIsland());
 
 const strict = createSchema({ name: "strict", version: 1, textBlock: "paragraph", use: [
   defineBlock("paragraph"), defineBlock("list", { text: false, contains: ["list-item"] }),

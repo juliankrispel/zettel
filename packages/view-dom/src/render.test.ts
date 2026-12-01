@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
-import { tableIsland, registerBuiltinIslandsForTest, cellKey, builtinViewsForTest } from "@zettel/test-islands";
-import { project } from "@zettel/projection";
+import { tableIsland, cellKey, builtinViewsForTest } from "@zettel/test-islands";
+import { project, rootBlocks } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
 import { render, renderInert, blockTag, safeHref } from "./render.js";
-
-registerBuiltinIslandsForTest();
 
 test("renders a paragraph block with text content", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
@@ -416,6 +414,15 @@ test("an island type with no view passed in renders the ￼ placeholder", () => 
   expect(root.querySelector("table")).toBeNull();
   const p = root.children[0]!;
   expect(p.textContent).toContain("￼");
+});
+
+test("a file card is projected with no slots and drawn by its view with nothing registered", () => {
+  const props = { asset: `assets/${"a".repeat(64)}.bin`, name: "a.bin", bytes: 3 };
+  const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "file", props, {}));
+  const tree = project(d);
+  expect(rootBlocks(tree)[0]!.inline.find((c) => c.kind === "island")).toMatchObject({ islandType: "file", slots: {} });
+  const { root } = render(d, tree, { views: builtinViewsForTest });
+  expect(root.querySelector(".file-element a.file-download")!.getAttribute("download")).toBe("a.bin");
 });
 
 // --- Shadow containers ----------------------------------------------------------------

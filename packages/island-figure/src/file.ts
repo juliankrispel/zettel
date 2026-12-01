@@ -1,6 +1,5 @@
 /// <reference lib="dom" />
 import { bindFileStatus } from "./asset-status.js";
-import { defineIslandProjection } from "@zettel/projection";
 import type { IslandView } from "@zettel/view-dom/island-view";
 
 export interface FileProps {
@@ -26,7 +25,8 @@ export const fileCardHtml = (props: { asset?: unknown; name?: unknown; bytes?: u
   return `<a class="file-download" href="${props.asset}" download="${escape(props.name)}" style="font:14px/1.4 var(--font-talk,system-ui);display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid currentColor;border-radius:6px;color:inherit;text-decoration:none;max-width:100%;box-sizing:border-box"><span aria-hidden="true">↓</span><span style="min-width:0;overflow-wrap:anywhere"><strong>${escape(props.name)}</strong><small style="display:block;opacity:.7">${size} · Download</small></span></a>`;
 };
 
-// The file card's view, handed to `mount`/`render`/`createEditor` as `views.file`.
+// The file card's view, handed to `mount`/`render`/`createEditor` as `views.file`; without it the
+// island is drawn as the `￼` placeholder, with no error.
 export const fileView: IslandView = {
   render: node => {
     const card = document.createElement("div");
@@ -45,15 +45,4 @@ export const fileView: IslandView = {
     });
     return card;
   },
-};
-
-// Wires the file island's projection code into the registry -- and nothing else.
-// Drawing a file card also needs `fileView` passed in `views` to `mount`/`render` (or
-// `createEditor`, which passes the built-in views itself); without it the island is drawn as the
-// `￼` placeholder, with no error.
-export const registerFileIsland = (): void => {
-  defineIslandProjection("file", {
-    project: island => ({ kind: "island", id: island.id, islandType: "file", props: island.props, slots: {} }),
-    liveSlots: () => [], corrections: () => [],
-  });
 };
