@@ -348,6 +348,7 @@ test("a toggle inside bold text keeps bold armed", async () => {
   start(withMark(oneBlock("hello"), 1, 6, "bold", 0));
   select(2);
   press("i");
+  expect(h().activeMarks()).toEqual({ bold: true, italic: true });
   await tick();
   input("insertText", "x");
   expect(materialize(h().getDoc())).toBe(" hexllo");
