@@ -527,6 +527,66 @@ Known gaps 1a leaves, each owned by a later phase:
   text-block check, `MarkDef.value`, `Schema.isAttr`, `Schema.mark`, `data.inlineObjects`,
   `Schema.block()` returning resolved `contains`, `markBias` exposing the model's `Bias`.
 
+### Phase 2, slice 1, as built (2026-12-01): one list; marks and inline objects
+
+Julian approved the phase-2 proposal on 2026-12-01 ("I like it"). Slice 1 is on branch
+`views-slice-1`. It replaces the four `…View` constructors of item 2 above with one list.
+
+```ts
+mount(el, doc, { schema, views: [...defaultViews, table, highlight] });
+const highlight: Mark = { definition: defineMark("highlight", { expands: true }), view: () => document.createElement("mark") };
+```
+
+- **One list, `views`,** on `mount`, `render`, `renderInert`, `reconcile` and `createEditor`. An
+  entry is `{ definition, view }`; `definition.kind` tells an island, a mark and an inline object
+  apart. The `islands` option and `builtinIslands` are gone (`builtinViews` replaces the latter).
+- **Every view is a function.** An island's `view` was `{ render }` and is now the function.
+  A mark's view takes the mark's value and returns an EMPTY element; core puts the text inside,
+  and throws `mark view "<name>" must return an empty element` otherwise. An inline object's view
+  takes its props and returns an element, or `null` for the one-character placeholder.
+- **`defaultViews`** (exported from `@zettel/view-dom`, with `safeHref`): bold, italic, underline,
+  strikethrough, link, code, mention, drawing exactly what the renderer drew before. `render.ts`
+  and `reconcile.ts` name no mark and no inline-object type.
+- **Omitted or passed.** Omitted: `mount` uses the default views its schema declares; `render`,
+  `renderInert` and `reconcile` use all of them. Passed: exactly that list, so a list without
+  `defaultViews` draws no bold, link or mention though they can still be written.
+- **`mount`'s check of a passed list:** each entry must be declared by the schema, the same in
+  what drawing depends on (a mark's `value`, an inline object's `props`, an island's `attrs`; a
+  mark's `expands` is not compared), and listed once per kind and name.
+- **Nesting (Claude's call; the proposal said "list order").** Marks that declare a value wrap
+  outside, one element shared by neighbouring runs with the same value. Inside them are core's
+  own wrappers, unchanged: the decoration span, `ins`/`del` of a reading, the suggestion marks.
+  Innermost are marks that declare no value, one element per run. List order decides within each
+  group. This is what the renderer did before, stated as a rule.
+- **When a mark is drawn.** One that declares no value: where its value is `true`. One that
+  declares a value: where the value fits the type and is not the empty string.
+- **An inline object's element is opaque to core.** Fixed here, and wrong before for the mention
+  chip: reconcile reused the chip's inner text node as block text, so typing after a mention
+  replaced the text node the caret was in, and the divergence check never ran on a block holding
+  a mention.
+- **No view is not an error:** an unlisted mark's text is unwrapped; an unlisted inline object or
+  island is the placeholder.
+
+Limits and things not established:
+
+- Blocks are untouched: `TAGS`, the task checkbox, the details toggle and the ordered-list start
+  are still in core (slices 2 and 3). An entry must have a view; a definition that is never drawn
+  on its own (a table's merge block, say) cannot be listed yet.
+- The suggestion marks, attribution `ins`/`del` and the decoration span stay in core (phase 6).
+  `suggest-insert` and `suggest-delete` carry strings but declare no value.
+- An inline object's element is rebuilt on every redraw of its block, as the chip was. A view
+  holding state (a loaded image) would lose it.
+- That nothing a user sees changed with no `views` passed rests on the existing mark, link and
+  mention tests passing with their expectations untouched, and on a reviewer's reading. The
+  mention chip's attribute order changed; nothing pins it.
+- The mention bug was shown by switching the fix off, not by running the old commit.
+- A click inside an inline object's element maps to the end of the block (so it did before, and
+  for islands).
+- `createEditor`'s schema builder still filters listed definitions against the defaults by kind
+  and name; whether `createSchema` alone would do was read, not tried.
+- Nothing was run in a browser. Demos were edited by reading.
+- The fix commit (`076d7ac`) was read by Claude only, not by a second reviewer.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
