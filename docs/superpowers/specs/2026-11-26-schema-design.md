@@ -649,6 +649,73 @@ Limits and things not established:
 - Each redraw of a block costs one view call and one element; shadow containers pay on every
   pass. Not measured.
 - Commit `99200eb` does not typecheck on its own.
+
+### Phase 2, slice 3, as built (2026-12-01): blocks with a control
+
+Julian approved the slice-3 proposal on 2026-12-01 ("Yes"). Branch `views-slice-3`. Where this
+section and the slice-2 section disagree (the redraw rule, the empty-element rule for blocks),
+this one is what the code does.
+
+```ts
+const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
+  const li = document.createElement("li");
+  if (checked === undefined) return li;
+  const box = Object.assign(document.createElement("input"), { type: "checkbox", checked });
+  box.addEventListener("click", (e) => { e.preventDefault(); ctx.setAttr("checked", !checked); });
+  li.append(box);
+  return li;
+});
+```
+
+- **A block view gets `ctx`.** `ctx.setAttr(name, value)` changes one declared attribute of the
+  block as one undoable change, typed by the definition, with an island's contract (throws for an
+  undeclared name, a wrong type, or a call while drawing; nothing without a mount). `ctx.text(el)`
+  names the element inside the view's output that holds the block's own text; child blocks always
+  go in the returned element.
+- **What the view puts inside its element is the view's,** other than the text host and its
+  ancestors. Core never reads it as document text, moves it or removes it, ignores input aimed at
+  it, and leaves it behind when the element is replaced. Core's own content sits after it. The
+  rule that a block view returns an empty element is gone.
+- **Redraw (replaces slice 2's rule).** An element is kept while its block type and the
+  attributes its view was handed are unchanged, and the view is not called. When they change, the
+  view is called and its element replaces the old one; text, islands and child blocks move
+  across. So checking a task replaces its `<li>`. A view may not return an element it returned
+  before (`block view "<type>" returned an element it returned before`).
+- **A view's write goes through the editing surface that owns its element** (a table cell's own
+  binding when the block or island is inside one), so the caret stays where it was.
+- **A write to an attribute the schema does not declare throws**
+  (`setAttr: the schema declares no attribute "<name>" on block "<type>"`).
+- **The task checkbox, the details summary and toggle, and the ordered list's start number are
+  default views** emitting the DOM core emitted before. `render.ts` and `reconcile.ts` name no
+  block type except in one line (below). The caret rules that named `LI`, `DETAILS` and `SUMMARY`
+  are now stated over a view's own nodes and its text host.
+
+Limits and things not established:
+
+- **Dropped guarantee:** core no longer puts a checkbox back to the document's state when a
+  script changed its `checked` property without changing the document. A click is cancelled and
+  written, and the box is redrawn from the document.
+- **Focus after a check is not established.** The `<li>` and its `<input>` are replaced; whether
+  keyboard focus stays in the editor needs a browser. Keys aimed at any view-owned node are now
+  ignored by the mount (before: only the details toggle).
+- A peer's change to `checked` during a composition in that item waits for the composition to
+  end; then the item is replaced and the composing text node moves with its text and caret
+  (pinned in jsdom; shown red against the deferral).
+- Checking a task moves any island in that item into the new element (a detach and reinsert).
+- Core content always follows a view's own nodes: a view cannot place a trailing control.
+- Paste strips `input`, `button` and `[data-z-card-part]` only; a host control of another tag
+  would copy and paste as text.
+- The details view cancels summary clicks under bare `render` too.
+- Still named by core: `list-item` and `details` in one line of `captureInline` (which blocks
+  with children get a caret filler); the editing commands in `mount.ts`; `clipboard-html.ts` and
+  `input.ts`. Phase 3.
+- The model function that writes a block's attribute is still called `setIslandAttr`.
+- Write routing inside nested slots covers one level (a cell); deeper paths go through the root
+  as before.
+- The attribute order on a task `<li>` and an `<ol>` changed; nothing reads it.
+- Nothing was run in a browser. The fix commit (`40869ad`) was read by Claude only.
+- Source outside tests shrank: 202 lines added, 251 removed.
+
 - The selection after a replacement is asserted, but it also held before; only the text node's
   identity tells the new behaviour from the old.
 - Nothing was run in a browser. The fix commit (`c593897`) and the island exception after it
