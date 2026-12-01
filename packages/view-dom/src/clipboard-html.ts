@@ -152,7 +152,7 @@ const directInlineNodes = (el: HTMLElement): Node[] => [...el.childNodes].filter
 
 /** What paste hands an island's `fromHtml`: `slot` reads nodes into a slot document by this
  *  file's rules, asking the same islands. */
-const pasteCtx =(alloc: Allocator, schema: Schema, islands: readonly Island[]): PasteCtx => ({
+const pasteCtx = (alloc: Allocator, schema: Schema, islands: readonly Island[]): PasteCtx => ({
   alloc,
   slot: (nodes) => {
     const nested = new Builder(alloc, 0, schema, islands);

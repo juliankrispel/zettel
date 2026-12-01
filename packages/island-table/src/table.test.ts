@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from "vitest";
 import {
   apply, createAllocator, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, indent, invert, liveBlockIds, marker,
-  pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
+  materialize, pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
 } from "@zettel/model";
 import { islandSlotDocs, project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { mount, render, type MountHandle } from "@zettel/view-dom";
@@ -179,9 +179,9 @@ test("fromHtml places each cell at its grid position, a spanning cell at its top
   const [rows, cols] = [liveBlockIds(run.slots["rows"]!), liveBlockIds(run.slots["columns"]!)];
   expect([rows.length, cols.length]).toEqual([3, 2]);
   const cells = Object.entries(run.slots).filter(([key]) => key !== "rows" && key !== "columns");
-  const textAt = (r: number, c: number): Doc | undefined => run.slots[cellKey(rows[r]!, cols[c]!)];
+  const textAt = (r: number, c: number): string => materialize(run.slots[cellKey(rows[r]!, cols[c]!)]!);
   expect(cells).toHaveLength(4);
-  expect([textAt(0, 0), textAt(0, 1), textAt(1, 1), textAt(2, 0)]).toEqual([cell("sA", "A"), cell("sB", "B"), cell("sC", "C"), cell("sD", "D")]);
+  expect([textAt(0, 0), textAt(0, 1), textAt(1, 1), textAt(2, 0)]).toEqual([" A", " B", " C", " D"]);
   expect(table.fromHtml!(el(`<table></table>`), ctx)).toBeNull();
   expect(table.fromHtml!(el(`<p>A</p>`), ctx)).toBeNull();
 });
