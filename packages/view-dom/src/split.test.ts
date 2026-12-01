@@ -6,7 +6,7 @@ import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { keymap, split, type Command, type Edit, type EditorState } from "./commands.js";
-import { defaultKeys, leaveQuote, splitListItem } from "./default-keys.js";
+import { defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -187,12 +187,13 @@ test("a quote inside a details, with a keymap that leaves quotes flat", () => {
   start(doc(
     marker(D, "details"), text(pid("d", 1), "Why"),
     marker(pid("q", 0), "blockquote", {}, D), text(pid("q", 1), "quoted"),
-  ), { capabilities: { inheritQuoteContextOnSplit: false } });
+  ), { keys: [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveQuote, splitInDetails] })] });
   select(11);
   enter();
   const made = newBlock();
   type("more");
-  // Before this slice the plain split made a top-level paragraph after the details.
+  // Before this slice, with `inheritQuoteContextOnSplit: false`, the plain split made a top-level
+  // paragraph after the details.
   expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\n  paragraph "more"', { type: "paragraph", parent: "d:0" }]);
 });
 

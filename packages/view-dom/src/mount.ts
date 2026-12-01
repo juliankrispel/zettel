@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
 import { blockBefore, keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
-import { defaultKeys, splitInQuote, splitQuote } from "./default-keys.js";
+import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -394,23 +394,6 @@ export interface MountCapabilities {
   readonly markdownHeadings?: boolean;
   readonly markdownImages?: boolean;
   readonly nestedMarkdown?: boolean;
-  // Whether Enter's split may inherit a BLOCKQUOTE context. `false` -> a split inside a quote
-  // mints a flat root `paragraph` instead of a quoted sibling, and a LEAF quote is no longer
-  // normalized into `blockquote > paragraph, paragraph` (the shape a flat block sequence cannot
-  // hold, and which today's `fromDoc` serializes destructively -- see
-  // docs/blockquote-serialization-finding.md).
-  //
-  // Enter on an EMPTY quoted line still LEAVES the quote under `false`: that arm removes
-  // structure rather than building any, so it is not a door. See the fold itself for why gating
-  // it was both wrong in principle and lossy in practice.
-  //
-  // QUOTE, not "block context", and the narrowness is deliberate: the split fold's OTHER branch
-  // continues a list item, which merely reproduces the parent the caret already stands in. A
-  // surface with flat lists needs that branch, and it can build nothing the surface does not
-  // already hold -- so this option leaves it alone, and the name says which half it takes. (The
-  // paste door has no such split: every one of ITS branches parents the pasted blocks, including
-  // the list one, because a paste arrives from outside the block it lands in.)
-  readonly inheritQuoteContextOnSplit?: boolean;
 }
 
 // The model-authoritative beforeinput loop. Every controlled input event is
@@ -3285,7 +3268,6 @@ export const mount = (
 
       if (intent.kind === "split") {
         const bi = blockInfo(lo);
-        const quoteFold = opts?.capabilities?.inheritQuoteContextOnSplit !== false;
         if (bi && bi.type === "list-item" && bi.parent !== "root" && isBlockEmpty(bi) && lo === hi) {
           // ENTER ON AN EMPTY ITEM IS SHIFT+TAB. It leaves ONE level, in place: a nested item
           // becomes an item of the list above (its later siblings nest under it), and a top-level
@@ -3298,8 +3280,7 @@ export const mount = (
           return;
         }
         // A range over a region this surface hides is left to the plain split, which carves it.
-        const commands = boundTo("Enter").filter((c) => quoteFold || (c !== splitInQuote && c !== splitQuote));
-        const edit = carve === undefined ? editAt({ lo: intent.lo, hi: intent.hi }, commands, "Enter") : null;
+        const edit = carve === undefined ? editAt({ lo: intent.lo, hi: intent.hi }, boundTo("Enter"), "Enter") : null;
         if (edit !== null) {
           e.preventDefault();
           if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;

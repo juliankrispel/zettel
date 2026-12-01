@@ -6,14 +6,9 @@
 // gestures in this file can manufacture PARENTED structure -- Tab (nesting a list item under its
 // sibling), paste (inheriting the caret's block context into every pasted block) and Enter (whose
 // split fold turns a leaf blockquote into a container of paragraphs) -- and a consumer whose
-// format cannot keep a parent must be able to close ALL THREE. They are three options because
-// they are three doors: no guard here has ever closed another's, which is what the mutation
-// proofs in the task reports demonstrate.
-//
-// The third is gated in PART: the split fold's `list-item` branch stays live under it, because
-// continuing a flat list is the one thing here that reproduces a parent rather than inventing
-// one. See the door-3 section below, whose "STAYS LIVE" test exists to prove that asymmetry is
-// real and not an accident of what the other tests happen to cover.
+// format cannot keep a parent must be able to close ALL THREE. Tab and paste are capabilities;
+// Enter is the keymap: a surface leaves `splitInQuote` and `splitQuote` out of its Enter
+// commands. Closing one door has never closed another's.
 //
 // The DEFAULT half of this file matters as much as the gated half: `capabilities` absent (or
 // any single field absent) must be byte-identical to the behaviour every existing caller
@@ -22,6 +17,8 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountCapabilities, type MountHandle } from "./mount.js";
+import { keymap } from "./commands.js";
+import { defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text, nested
 // (the same shape mount.list-indent.test.ts / mount.backspace.test.ts use).
@@ -190,7 +187,7 @@ test("an explicitly TRUE capabilities object is today's behaviour on all three d
   // makes an explicit `true` take the identical path to an absent field -- so nothing else here
   // exercises it, and a future guard rewritten as `=== true` / truthiness would pass every other
   // test in this file while silently gating a caller that opted IN.
-  const allTrue = { indent: true, inheritBlockContextOnPaste: true, inheritQuoteContextOnSplit: true };
+  const allTrue = { indent: true, inheritBlockContextOnPaste: true };
   handle = mountWith(twoItemListDoc(), allTrue);
   caretIn("li", 1, 1);
   expect(fireTab().defaultPrevented).toBe(true);
@@ -207,7 +204,7 @@ test("an explicitly TRUE capabilities object is today's behaviour on all three d
     'root\n  blockquote\n    paragraph "quoted"\n    paragraph "one"\n    paragraph "two"',
   );
 
-  // Door 3's half of the same insurance: an explicit `true` still folds the quote.
+  // And the default keys still fold the quote.
   handle.destroy();
   root.replaceChildren();
   handle = mountWith(leafQuoteDoc(), allTrue);
@@ -328,17 +325,17 @@ test("COST: fold off, caret MID-blockquote -- pasted lines render below the quot
   expect(materialize(handle.getDoc())).toBe("  aaa X Y bbb");
 });
 
-// ---------------------------------------------- door 3: Enter's split, and ONLY its quote half
+// ---------------------------------------------- door 3: Enter, a keymap that leaves quotes flat
 //
-// The split fold is NOT gated wholesale, and that asymmetry is the whole point of this section.
-// Its `list-item` branch reproduces the caret's existing parent -- Enter in a FLAT list item makes
-// another FLAT list item -- so it can only ever build what the surface already holds, and Task
-// 10's flat lists need it. Its two BLOCKQUOTE branches normalise a leaf quote into
-// `blockquote > paragraph, paragraph`, which no flat vocabulary can hold. Hence one option that
-// closes two of the three branches, and a test below whose job is to prove the third survived it.
+// Enter's structure comes from the keymap. A surface that cannot keep a quote passes the default
+// keys with `splitInQuote` and `splitQuote` left out of Enter. `splitListItem` stays: Enter in a
+// FLAT list item makes another FLAT list item, which builds only what the surface already holds.
+// `leaveQuote` stays too: it removes structure rather than building any.
+const flatQuotes = [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveQuote, splitInDetails] })];
+const mountFlat = (d: ReturnType<typeof twoItemListDoc>): MountHandle => mount(root, d, { keys: flatQuotes });
 
-test("inheritQuoteContextOnSplit=false: Enter in a LEAF blockquote does not build a container quote", () => {
-  handle = mountWith(leafQuoteDoc(), { inheritQuoteContextOnSplit: false });
+test("a keymap that leaves quotes flat: Enter in a LEAF blockquote does not build a container quote", () => {
+  handle = mountFlat(leafQuoteDoc());
   caretIn("blockquote", 0, "quoted".length);
   fireEnter();
   fireInsertText("more");
@@ -351,11 +348,10 @@ test("inheritQuoteContextOnSplit=false: Enter in a LEAF blockquote does not buil
   expect(handle.escapes()).toBe(0);
 });
 
-test("inheritQuoteContextOnSplit=false: a quoted PARAGRAPH does not get a quoted sibling either", () => {
-  // The fold's OTHER blockquote branch. A reply surface cannot build this pre-state itself with
-  // the option on, but it can be SEEDED with one (the in-turn editor imports a saved reply's
-  // markdown), so the branch is reachable and is gated with its sibling.
-  handle = mountWith(quotedParagraphDoc(), { inheritQuoteContextOnSplit: false });
+test("a keymap that leaves quotes flat: a quoted PARAGRAPH does not get a quoted sibling either", () => {
+  // A reply surface cannot build this pre-state itself, but it can be SEEDED with one (the
+  // in-turn editor imports a saved reply's markdown), so it is reachable.
+  handle = mountFlat(quotedParagraphDoc());
   caretIn("blockquote > p", 0, "quoted".length);
   fireEnter();
   fireInsertText("more");
@@ -366,11 +362,8 @@ test("inheritQuoteContextOnSplit=false: a quoted PARAGRAPH does not get a quoted
   expect(root.querySelectorAll("blockquote > p")).toHaveLength(1);
 });
 
-test("the list-item split branch STAYS LIVE with inheritQuoteContextOnSplit=false", () => {
-  // THE POINT OF THE ASYMMETRY, and the test the second mutation in the task's Step 7 exists to
-  // redden. If gating the `list-item` branch too left this test green, it would be passing on the
-  // blockquote branches' behalf and discriminating nothing.
-  handle = mountWith(twoItemListDoc(), { inheritQuoteContextOnSplit: false });
+test("the list-item split STAYS LIVE with a keymap that leaves quotes flat", () => {
+  handle = mountFlat(twoItemListDoc());
   caretIn("li", 1, "two".length);
   fireEnter();
   fireInsertText("three");
@@ -382,8 +375,8 @@ test("the list-item split branch STAYS LIVE with inheritQuoteContextOnSplit=fals
   expect(root.querySelectorAll("li")).toHaveLength(3);
 });
 
-test("inheritQuoteContextOnSplit defaults to true -- the document surface still folds", () => {
-  handle = mountWith(leafQuoteDoc()); // no capabilities passed AT ALL
+test("the default keys fold a quote -- the document surface still folds", () => {
+  handle = mountWith(leafQuoteDoc()); // no keys passed AT ALL
   caretIn("blockquote", 0, "quoted".length);
   fireEnter();
   fireInsertText("more");
@@ -394,8 +387,8 @@ test("inheritQuoteContextOnSplit defaults to true -- the document surface still 
   expect(root.querySelectorAll("blockquote > p")).toHaveLength(2);
 });
 
-test("capabilities present but `inheritQuoteContextOnSplit` absent is still today's behaviour", () => {
-  // Three doors, three independent options: closing the other two must not quietly close this one.
+test("closing the other two doors leaves Enter's quote fold to the keys", () => {
+  // Closing the other two doors must not quietly close this one.
   handle = mountWith(leafQuoteDoc(), { indent: false, inheritBlockContextOnPaste: false });
   caretIn("blockquote", 0, "quoted".length);
   fireEnter();
@@ -406,16 +399,15 @@ test("capabilities present but `inheritQuoteContextOnSplit` absent is still toda
   );
 });
 
-// The `emptyExit` arms of BOTH gated branches survive the option, and these two tests are why the
-// first cut of it was wrong. `emptyExit` is `turnInto(marker, "paragraph")` + `indent(marker,
-// "root")`: it REMOVES structure, so it cannot be a door, and gating it is not free -- an empty
-// blockquote left standing is exported by `from-doc.ts`'s blockquote case (which, unlike its
+// `leaveQuote` stays in the flat keymap. It is `turnInto(marker, "paragraph")` + `indent(marker,
+// "root")`: it REMOVES structure, so it cannot be a door, and leaving it out is not free -- an
+// empty blockquote left standing is exported by `from-doc.ts`'s blockquote case (which, unlike its
 // paragraph case, has no empty-inline drop) as a literal `"> "` line the author never typed.
-// Reachable today with no vocabulary at all: quote an empty paragraph from the toolbar, change
-// your mind, press Enter.
+// Reachable with no vocabulary at all: quote an empty paragraph from the toolbar, change your
+// mind, press Enter.
 
-test("the EMPTY-LEAF-QUOTE exit stays live with inheritQuoteContextOnSplit=false", () => {
-  handle = mountWith(doc(marker(pid("q", 0), "blockquote")), { inheritQuoteContextOnSplit: false });
+test("the EMPTY-LEAF-QUOTE exit stays live with a keymap that leaves quotes flat", () => {
+  handle = mountFlat(doc(marker(pid("q", 0), "blockquote")));
   caretIn("blockquote", 0, 0);
   fireEnter();
   fireInsertText("outside");
@@ -425,15 +417,14 @@ test("the EMPTY-LEAF-QUOTE exit stays live with inheritQuoteContextOnSplit=false
   expect(root.querySelectorAll("blockquote")).toHaveLength(0);
 });
 
-test("the EMPTY-QUOTED-PARAGRAPH exit stays live with it too -- the other gated branch", () => {
-  handle = mountWith(
+test("the EMPTY-QUOTED-PARAGRAPH exit stays live with it too", () => {
+  handle = mountFlat(
     doc(
       marker(pid("q", 0), "blockquote"),
       marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
       text(pid("q", 2), "quoted"),
       marker(pid("q", 20), "paragraph", {}, pid("q", 0)), // empty second line, the "let me out" caret
     ),
-    { inheritQuoteContextOnSplit: false },
   );
   caretIn("blockquote > p", 1, 0);
   fireEnter();
@@ -444,9 +435,9 @@ test("the EMPTY-QUOTED-PARAGRAPH exit stays live with it too -- the other gated 
   );
 });
 
-test("CONTROL: both exits are byte-identical with the fold ON -- the option changes nothing here", () => {
+test("CONTROL: both exits are byte-identical with the default keys -- the flat keymap changes nothing here", () => {
   // Without this pair the two tests above would still pass if the exit had been re-implemented
-  // differently under the gate; this says the gated path IS the ungated one.
+  // differently in the flat keymap; this says it IS the default one.
   handle = mountWith(doc(marker(pid("q", 0), "blockquote")));
   caretIn("blockquote", 0, 0);
   fireEnter();
