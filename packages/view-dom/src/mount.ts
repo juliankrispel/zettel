@@ -1,4 +1,4 @@
-import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
+import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
@@ -1720,46 +1720,52 @@ export const mount = (
       }
     };
 
-    // The blocks of `doc` as this host last drew them, one handle per block, each made when first
-    // reached. Where a handle is drawn is looked up only when it is asked.
-    const drawnBlocks = (doc: Doc) => {
+    // A handle for each block of `doc`, made when first asked for: `handleOf` for a block known to
+    // be drawn (the caret's), `block` for any id, undefined unless drawn. Where blocks are drawn is
+    // indexed from the tree this host last drew, in one pass, the first time it is asked; a drawn
+    // container with no id (a shadow) is skipped.
+    const blockHandles = (doc: Doc) => {
       const drawn = tree;
-      const made = new Map<string, BlockHandle | null>();
-      const placeOf = (id: PositionId, nodes: readonly ChildNode[] = drawn.children, parent?: BlockNode): { node: BlockNode; parent: BlockNode | undefined } | undefined => {
-        for (const n of nodes) {
-          if (n.kind === "block" && pidEquals(n.id, id)) return { node: n, parent };
-          const found = placeOf(id, n.children, n.kind === "block" ? n : parent);
-          if (found !== undefined) return found;
+      const made = new Map<string, BlockHandle | undefined>();
+      let placed: Map<string, { node: BlockNode; parent: BlockNode | undefined }> | undefined;
+      const placeOf = (id: PositionId): { node: BlockNode; parent: BlockNode | undefined } | undefined => {
+        if (placed === undefined) {
+          const index = new Map<string, { node: BlockNode; parent: BlockNode | undefined }>();
+          const visit = (nodes: readonly ChildNode[], parent: BlockNode | undefined): void => {
+            for (const n of nodes) {
+              if (n.kind === "block") index.set(serializePositionId(n.id), { node: n, parent });
+              visit(n.children, n.kind === "block" ? n : parent);
+            }
+          };
+          visit(drawn.children, undefined);
+          placed = index;
         }
-        return undefined;
+        return placed.get(serializePositionId(id));
       };
-      const handlesIn = (nodes: readonly ChildNode[]): BlockHandle[] => nodes.flatMap((n) => {
-        if (n.kind === "shadow") return handlesIn(n.children);
-        const b = handleOf(n.id);
-        return b === null ? [] : [b];
-      });
-      const handleOf = (id: PositionId): BlockHandle | null => {
-        const key = `${id.peer}:${id.counter}`;
+      const handleOf = (id: PositionId): BlockHandle | undefined => {
+        const key = serializePositionId(id);
         if (!made.has(key)) {
           const bi = infoForMarker(id, doc);
           const text = bi === null ? null : blockModelTextOf(doc, id);
-          made.set(key, bi === null || text === null ? null : {
+          made.set(key, bi === null || text === null ? undefined : {
             id, type: bi.type, attrs: fitting(attributesAt(doc, bi.off), schema.block(bi.type)?.attrs ?? {}),
             text, length: text.length, isEmpty: text.length === 0,
             get parent() {
               const p = placeOf(id)?.parent;
-              return (p === undefined ? null : handleOf(p.id)) ?? undefined;
+              return p === undefined ? undefined : handleOf(p.id);
             },
-            get children() { return handlesIn(placeOf(id)?.node.children ?? []); },
+            get children() {
+              return (placeOf(id)?.node.children ?? []).flatMap((n) => handleOf(n.id) ?? []);
+            },
           });
         }
-        return made.get(key) ?? null;
+        return made.get(key);
       };
-      return { handleOf, top: () => handlesIn(drawn.children) };
+      return { handleOf, block: (id: PositionId) => (placeOf(id) === undefined ? undefined : handleOf(id)) };
     };
 
     // The selection `r` as a command reads it, or null when it names no block.
-    const selectionAt = (doc: Doc, r: Sel, handleOf: (id: PositionId) => BlockHandle | null): EditorSelection | null => {
+    const selectionAt = (doc: Doc, r: Sel, handleOf: (id: PositionId) => BlockHandle | undefined): EditorSelection | null => {
       if (r.hi === r.lo + 1) {
         for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
           if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType } };
@@ -1768,8 +1774,8 @@ export const mount = (
       }
       const pointAt = (o: number): Point | null => {
         const bi = blockInfo(o);
-        const block = bi === null ? null : handleOf(bi.markerId);
-        return bi === null || block === null ? null : { block, offset: o - bi.off - 1 };
+        const block = bi === null ? undefined : handleOf(bi.markerId);
+        return bi === null || block === undefined ? null : { block, offset: o - bi.off - 1 };
       };
       const start = pointAt(r.lo);
       const end = r.hi === r.lo ? start : pointAt(r.hi);
@@ -1780,13 +1786,10 @@ export const mount = (
 
     const stateAt = (r: Sel): EditorState | null => {
       const doc = ctx.getDoc();
-      const drawn = drawnBlocks(doc);
-      const selection = selectionAt(doc, r, drawn.handleOf);
+      const { handleOf, block } = blockHandles(doc);
+      const selection = selectionAt(doc, r, handleOf);
       if (selection === null) return null;
-      return {
-        doc, schema, selection, get blocks() { return drawn.top(); },
-        ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]!,
-      };
+      return { doc, schema, selection, block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]! };
     };
 
     // The first edit `commands` return for the selection `r`. A command that throws is skipped
@@ -1811,13 +1814,13 @@ export const mount = (
       return { ...s, lo: Math.max(0, Math.min(s.lo, count)), hi: Math.max(0, Math.min(s.hi, count)) };
     };
 
-    // An edit's selection as offsets in the live document; null when it has none, or names a block
-    // the document does not hold.
+    // An edit's selection as offsets in the live document, each point held inside its block; null
+    // when it has none, or names a block the document does not hold.
     const selOf = (s: Edit["selection"]): Sel | null => {
       const doc = ctx.getDoc();
       const offset = (p: EditPoint): number | null => {
-        const off = offsetOf(doc, p.block);
-        return off === null || doc.store.isDeleted(p.block) ? null : off + 1 + p.offset;
+        const text = blockModelTextOf(doc, p.block);
+        return text === null ? null : offsetOf(doc, p.block)! + 1 + Math.min(p.offset, text.length);
       };
       const anchor = s === undefined ? null : offset(s.anchor);
       const focus = s?.focus === undefined ? anchor : offset(s.focus);
@@ -2929,16 +2932,14 @@ export const mount = (
         return;
       }
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // The keymaps first, for any selection. Unclaimed, core keeps an empty first block, selects
-        // the island before an empty block, and outdents a first list item on Backspace. Every
-        // other Backspace or Delete falls through to beforeinput/browser handling unchanged.
+        // Backspace in an empty block that is not a list item: core keeps it when it is first and
+        // selects the island before it, ahead of the keymaps. Then the keymaps, for any selection.
+        // Unclaimed and not composing, core outdents a first list item. Every other Backspace or
+        // Delete falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
-        const name = keyOf(e);
-        const commands = e.isComposing || gate.composing() ? [] : boundTo(name);
-        if (commands.length > 0 && claim(e, r, commands, name)) return;
-        if (key === "delete" || r === null || r.lo !== r.hi) return; // a real range -> normal delete path
-        const bi = blockInfo(r.lo);
-        if (bi === null || r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
+        const composing = e.isComposing || gate.composing();
+        const bi = key === "backspace" && r !== null && r.lo === r.hi ? blockInfo(r.lo) : null;
+        const atStart = r !== null && bi !== null && r.lo === bi.off + 1 ? bi : null;
 
         // WEBKIT REMOVES THE LEADING EMPTY BLOCK ON BACKSPACE WITHOUT FIRING `beforeinput`, and
         // it does so for EVERY block type but one. The model then keeps its block while the DOM
@@ -2961,21 +2962,26 @@ export const mount = (
         // Refusing costs nothing anywhere else: a first block has nothing before it to merge into,
         // so `planEdit` already returns null and Chromium already refuses this gesture through the
         // `!plan` exit. This makes WebKit agree with Chromium rather than inventing a behaviour.
-        const leaf = isBlockEmpty(bi) && !hasChildBlocks(bi.markerId);
-        if (!e.isComposing && !gate.composing() && bi.off === 0 && leaf) {
-          e.preventDefault();
-          markHandled();
-          return;
+        if (r !== null && atStart !== null && atStart.type !== "list-item" && isBlockEmpty(atStart) && !hasChildBlocks(atStart.markerId)) {
+          if (!composing && atStart.off === 0) {
+            e.preventDefault();
+            markHandled();
+            return;
+          }
+          const precedingIslandId = islandImmediatelyBefore(atStart);
+          if (precedingIslandId !== null) {
+            e.preventDefault();
+            markHandled();
+            loop.runExclusive(() => commitEmptyBlockBeforeIsland(atStart, r, precedingIslandId));
+            return;
+          }
         }
-        const precedingIslandId = leaf ? islandImmediatelyBefore(bi) : null;
-        if (precedingIslandId !== null) {
-          e.preventDefault();
-          markHandled();
-          loop.runExclusive(() => commitEmptyBlockBeforeIsland(bi, r, precedingIslandId));
-          return;
-        }
+        const name = keyOf(e);
+        const commands = composing ? [] : boundTo(name);
+        if (commands.length > 0 && claim(e, r, commands, name)) return;
+        if (r === null || atStart === null || composing || atStart.type !== "list-item") return;
         // Until Tab is a command (slice 3): a first list item, the block before it its own list, outdents.
-        const s = bi.type === "list-item" ? stateAt(r) : null;
+        const s = stateAt(r);
         const before = s?.selection.kind === "cursor" ? blockBefore(s, s.selection.block) : undefined;
         if (s?.selection.kind === "cursor" && before !== undefined && s.selection.block.parent !== undefined && pidEquals(before.id, s.selection.block.parent.id)) {
           e.preventDefault();

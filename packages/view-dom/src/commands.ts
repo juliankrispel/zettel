@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, offsetOf, pidEquals, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, offsetOf, positionCount, positionIdAt, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -9,8 +9,8 @@ export interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
   readonly selection: EditorSelection;
-  /** The blocks at the top level, as the surface draws them. */
-  readonly blocks: readonly BlockHandle[];
+  /** A handle for a block the surface draws; undefined for any other id, a hidden block's included. */
+  block(id: PositionId): BlockHandle | undefined;
   /** Set only after a mark was toggled at this cursor: the marks the next typed text gets. */
   readonly nextMarks?: ReadonlySet<string>;
   /** A fresh id for an op. One left unused leaves a harmless gap. */
@@ -94,36 +94,29 @@ const at = (doc: Doc, id: PositionId): number => {
 // A point's offset in its document.
 export const offsetAt = (doc: Doc, p: Point): number => at(doc, p.block.id) + 1 + p.offset;
 
-// The drawn block nearest `block` in document order on one side, containers included.
-const nearest = (state: EditorState, block: BlockHandle, side: 1 | -1): BlockHandle | undefined => {
-  const here = at(state.doc, block.id);
-  let best: { block: BlockHandle; distance: number } | undefined;
-  const visit = (blocks: readonly BlockHandle[]): void => {
-    for (const b of blocks) {
-      const distance = (at(state.doc, b.id) - here) * side;
-      if (distance > 0 && (best === undefined || distance < best.distance)) best = { block: b, distance };
-      visit(b.children);
-    }
-  };
-  visit(state.blocks);
-  return best?.block;
+// The block just before `block` in the document, and the block just after its own text, containers
+// included; undefined when there is none or the surface does not draw it.
+export const blockBefore = (state: EditorState, block: BlockHandle): BlockHandle | undefined => {
+  const id = state.doc.store.blockAt(at(state.doc, block.id));
+  return id === null ? undefined : state.block(id);
 };
-export const blockBefore = (state: EditorState, block: BlockHandle): BlockHandle | undefined => nearest(state, block, -1);
-export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle | undefined => nearest(state, block, 1);
+export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle | undefined => {
+  const next = at(state.doc, block.id) + 1 + block.length;
+  return next < positionCount(state.doc) ? state.block(positionIdAt(state.doc, next)) : undefined;
+};
 
 // A cursor at its block's first or last position.
 export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;
 export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === s.block.length;
 
 // Joins `block` onto the block before it: its text follows that block's text, its children become
-// that block's children, and the caret lands at the join. Null when nothing is before it, when
-// a block the surface does not draw is between them, when the block before holds no text of its
-// own, or when the schema does not let that block hold the children.
+// that block's children, and the caret lands at the join. Null when no drawn block is before it,
+// when the block before holds no text of its own, or when the schema does not let that block hold
+// the children.
 export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   const { doc, schema } = state;
   const before = blockBefore(state, block);
-  const stored = doc.store.blockAt(at(doc, block.id));
-  if (before === undefined || stored === null || !pidEquals(stored, before.id) || schema.block(before.type)?.text === false) return null;
+  if (before === undefined || schema.block(before.type)?.text === false) return null;
   if (block.children.some((child) => !schema.canContain(before.type, child.type))) return null;
   return {
     ops: [...block.children.map((child) => indent(doc, child.id, before.id, state.id())), spliceAt(doc, at(doc, block.id), 1, [], undefined, undefined, state.id())],

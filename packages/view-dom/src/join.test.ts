@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { createSchema, defaultDefinitions, defineBlock, doc, docAtPath, inlineObject, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
+import { applyOp, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, inlineObject, marker, offsetOf, pid, spliceAt, text, type Doc, type PositionId, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
@@ -63,18 +63,54 @@ test("Backspace in an empty block after a details that ends in a table", () => {
   expect(h().selectionOffsets()).toEqual({ from: 8, to: 9 });
 });
 
-test("Backspace after a details, with a hidden block between, leaves the block it cannot see alone", () => {
-  const details = pid("d", 0);
+// Errors a listener throws while `run` dispatches, which jsdom reports on the window.
+const errorsDuring = (run: () => void): string[] => {
+  const seen: string[] = [];
+  const onError = (e: ErrorEvent): void => { seen.push(e.message); e.preventDefault(); };
+  window.addEventListener("error", onError);
+  try { run(); } finally { window.removeEventListener("error", onError); }
+  return seen;
+};
+
+test("Backspace at a list item after a hidden block changes nothing and throws nothing", () => {
   const d = doc(
+    marker(pid("t", 0), "paragraph"), text(pid("t", 1), "Top"),
+    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "H"),
+    marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "a"),
+  );
+  start(d, { showBlock: (type) => type !== "heading-3" });
+  caretAt(7);
+  let prevented: boolean | undefined;
+  expect(errorsDuring(() => { prevented = key("Backspace").defaultPrevented; })).toEqual([]);
+  expect([prevented, h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([true, d, { from: 7, to: 7 }, 1]);
+});
+
+test("join onto a hidden block returns null", () => {
+  const Q = pid("q", 0);
+  const d = doc(
+    marker(pid("t", 0), "paragraph"), text(pid("t", 1), "Top"),
+    marker(pid("h", 0), "details"), text(pid("h", 1), "H"),
+    marker(Q, "blockquote"), text(pid("q", 1), "q"),
+    marker(pid("k", 0), "paragraph", {}, Q), text(pid("k", 1), "kid"),
+  );
+  let edit: Edit | null | undefined;
+  start(d, { showBlock: (type) => type !== "details", keys: [keymap({ "Mod-j": [(s) => (edit = s.selection.kind === "cursor" ? join(s, s.selection.block) : null)] })] });
+  caretAt(7);
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
+  expect([edit, h().getDoc()]).toEqual([null, d]);
+
+  // The default keys at a block after a details, a hidden block between: declined, as before.
+  const details = pid("d", 0);
+  const after = doc(
     marker(details, "details"), text(pid("d", 1), "Why"),
     marker(pid("p", 0), "paragraph", {}, details), text(pid("p", 1), "One"),
     marker(pid("h", 0), "heading-3"), text(pid("h", 1), "H"),
     marker(pid("e", 0), "paragraph"), text(pid("e", 1), "After"),
   );
-  start(d, { showBlock: (type) => type !== "heading-3" });
+  start(after, { showBlock: (type) => type !== "heading-3" });
   caretAt(11);
   expect(key("Backspace").defaultPrevented).toBe(false);
-  expect(h().getDoc()).toBe(d);
+  expect(h().getDoc()).toBe(after);
 });
 
 // The state a command sees at model offset `at`, read through a bound key.
@@ -105,10 +141,10 @@ test("a block handle's parent and children are where the block is drawn", () => 
   const s = stateAt(5);
   const c = cursorBlock(s);
   expect(ids([c, c.parent, c.parent?.parent, c.parent?.parent?.parent, c.parent?.parent?.parent?.parent])).toEqual(["c:0", "l:10", "a:0", "l:0", undefined]);
-  expect(ids(s.blocks)).toEqual(["l:0", "p:0"]);
-  expect(ids(s.blocks[0]!.children)).toEqual(["a:0", "b:0"]);
-  expect(ids(s.blocks[0]!.children[0]!.children)).toEqual(["l:10"]);
-  expect(s.blocks[0]!.children[0]!.children[0]!.children[0]).toBe(c);
+  expect(ids(s.block(L)!.children)).toEqual(["a:0", "b:0"]);
+  expect(ids(s.block(A)!.children)).toEqual(["l:10"]);
+  expect(s.block(L)!.children[0]!.children[0]!.children[0]).toBe(c);
+  expect([s.block(pid("a", 1)), s.block(pid("nope", 0))]).toEqual([undefined, undefined]);
 
   // Stored under a paragraph, which cannot hold a heading: drawn where the reading puts it.
   start(doc(
@@ -116,7 +152,7 @@ test("a block handle's parent and children are where the block is drawn", () => 
     marker(pid("h", 0), "heading", {}, pid("x", 0)), text(pid("h", 1), "h"),
   ));
   const repaired = stateAt(4);
-  expect([shape(), ids([cursorBlock(repaired).parent]), ids(repaired.blocks)]).toEqual(['paragraph "x"\nheading "h"', [undefined], ["x:0", "h:0"]]);
+  expect([shape(), ids([cursorBlock(repaired).parent]), ids(repaired.block(pid("x", 0))!.children)]).toEqual(['paragraph "x"\nheading "h"', [undefined], []]);
 
   // Stored under a list that does not exist: drawn in a shadow list, which no command can name.
   start(doc(
@@ -125,7 +161,14 @@ test("a block handle's parent and children are where the block is drawn", () => 
   ));
   const shadowed = stateAt(1);
   expect(project(h().getDoc(), undefined, { schema: testSchema }).children.map((n) => n.kind)).toEqual(["shadow", "block"]);
-  expect([ids([cursorBlock(shadowed).parent]), ids(shadowed.blocks)]).toEqual([[undefined], ["a:0", "p:0"]]);
+  expect(ids([cursorBlock(shadowed).parent])).toEqual([undefined]);
+
+  // A block the surface does not draw: no handle.
+  let hidden: BlockHandle | undefined | null = null;
+  start(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"), marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h")), { showBlock: (type) => type !== "heading-3", keys: [keymap({ "Mod-j": [(s) => { hidden = s.block(pid("h", 0)); return null; }] })] });
+  caretAt(1);
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
+  expect(hidden).toBe(undefined);
 });
 
 test("blockBefore and blockAfter return a container when it is the neighbour", () => {
@@ -135,10 +178,55 @@ test("blockBefore and blockAfter return a container when it is the neighbour", (
     marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
   ));
   const s = stateAt(4);
-  const [p, l] = s.blocks;
+  const p = s.block(pid("p", 0)), l = s.block(pid("l", 0));
   const a = cursorBlock(s);
   expect(ids([blockBefore(s, a), blockAfter(s, p!), blockBefore(s, l!), blockAfter(s, l!), blockAfter(s, a), blockBefore(s, p!)]))
     .toEqual(["l:0", "l:0", "p:0", "a:0", undefined, undefined]);
+});
+
+// What the editor read before blockBefore/blockAfter existed: the live marker nearest before a
+// block's own marker, and the live marker at the position just after its text.
+const liveMarkers = (d: Doc): PositionId[] => [...d.store.runs()].flatMap((r) => (r.kind === "marker" && !r.deleted ? [r.id] : []));
+const storedNeighbours = (d: Doc, id: PositionId, length: number): (string | undefined)[] => {
+  const markers = liveMarkers(d).map((m) => ({ id: m, off: offsetOf(d, m)! }));
+  const here = offsetOf(d, id)!;
+  const before = markers.filter((m) => m.off < here).sort((x, y) => y.off - x.off)[0];
+  const after = markers.filter((m) => m.off >= here + 1 + length).sort((x, y) => x.off - y.off)[0];
+  return [before && `${before.id.peer}:${before.id.counter}`, after?.off === here + 1 + length ? `${after.id.peer}:${after.id.counter}` : undefined];
+};
+
+test("blockBefore and blockAfter are the document's neighbours", () => {
+  const ROW = pid("r", 0), COL = pid("c", 0);
+  const three = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"),
+    marker(pid("q", 0), "paragraph"), text(pid("q", 1), "x"),
+    marker(pid("s", 0), "paragraph"), text(pid("s", 1), "cd"),
+  );
+  const fixtures: readonly Doc[] = [
+    applyOp(three, spliceAt(three, 3, 2, [], undefined, undefined, pid("t", 0))),
+    doc(
+      marker(pid("p", 0), "paragraph"), text(pid("p", 1), "a"),
+      tableIsland(pid("t", 0), [ROW], [COL], { [cellKey(ROW, COL)]: doc(marker(pid("m", 0), "paragraph")) }),
+      marker(pid("s", 0), "paragraph"), text(pid("s", 1), "b"),
+    ),
+    doc(
+      marker(pid("l", 0), "list"),
+      marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
+      marker(pid("l", 10), "list", {}, pid("a", 0)),
+      marker(pid("c", 0), "list-item", {}, pid("l", 10)), text(pid("c", 1), "c"),
+      marker(pid("b", 0), "list-item", {}, pid("l", 0)), text(pid("b", 1), "b"),
+    ),
+  ];
+  for (const d of fixtures) {
+    start(d);
+    const s = stateAt(2);
+    const live = liveMarkers(d);
+    expect(live.length).toBeGreaterThan(1);
+    for (const id of live) {
+      const b = s.block(id)!;
+      expect(ids([blockBefore(s, b), blockAfter(s, b)]), `${id.peer}:${id.counter}`).toEqual(storedNeighbours(d, b.id, b.length));
+    }
+  }
 });
 
 test("atBlockStart and atBlockEnd count positions, not characters", () => {
@@ -205,9 +293,28 @@ test("an edit's selection naming a block the document does not hold leaves a val
     caretAt(4);
     root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
     expect([shape(), h().selectionOffsets()], named.peer).toEqual(['paragraph "abcd"', { from: 4, to: 4 }]);
+    const caret = window.getSelection()!;
+    expect(caret.anchorNode!.textContent!.slice(0, caret.anchorOffset), named.peer).toBe("abc");
     h().undo();
     expect([shape(), h().selectionOffsets()], named.peer).toEqual(['paragraph "ab"\nparagraph "cd"', { from: 4, to: 4 }]);
   }
+});
+
+test("an edit's selection past its block's end lands at that block's end", () => {
+  const P = pid("p", 0), Q = pid("q", 0);
+  const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"), marker(Q, "paragraph"), text(pid("q", 1), "cd"));
+  start(d, { keys: [keymap({ "Mod-j": [() => ({ selection: { anchor: { block: P, offset: 99 } } })] })] });
+  caretAt(4);
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
+  expect(h().selectionOffsets()).toEqual({ from: 3, to: 3 });
+
+  start(d, { keys: [keymap({ "Mod-j": [(s) => ({ ops: [spliceAt(s.doc, 5, 1, [], undefined, undefined, s.id())], selection: { anchor: { block: Q, offset: 99 } } })] })] });
+  caretAt(4);
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
+  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "ab"\nparagraph "c"', { from: 5, to: 5 }]);
+  h().undo();
+  h().redo();
+  expect(h().selectionOffsets()).toEqual({ from: 5, to: 5 });
 });
 
 // list [ "a", "b" ]: "b" starts at 4.
@@ -281,6 +388,15 @@ test("keys: [] leaves Backspace at a list item's start to core", () => {
   expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "a"\nlist\n  list-item "b"', { from: 1, to: 1 }]);
 });
 
+test("Backspace at a first list item while composing outdents nothing", () => {
+  const d = twoItems();
+  start(d);
+  caretAt(2);
+  const e = new KeyboardEvent("keydown", { key: "Backspace", isComposing: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  expect([e.defaultPrevented, h().getDoc()]).toEqual([false, d]);
+});
+
 test("keys: [] and Backspace at the start of a later list item that has children", () => {
   const L = pid("l", 0), B = pid("b", 0), L2 = pid("l", 10);
   start(doc(
@@ -304,11 +420,15 @@ test("Backspace in a list inside a table cell joins in that cell", () => {
   const td = root.querySelector(`[data-z-slot="t:0|${cellKey(ROW, COL)}"]`)!;
   const b = [...td.querySelectorAll("li")][1]!.firstChild!;
   window.getSelection()!.setBaseAndExtent(b, 0, b, 0);
+  const cell = (): string => shape(docAtPath(h().getDoc(), [{ islandId: T, slotId: cellKey(ROW, COL) }]));
+  const path = [{ islandId: T, slotId: cellKey(ROW, COL) }];
   expect(key("Backspace", td).defaultPrevented).toBe(true);
-  expect(shape(docAtPath(h().getDoc(), [{ islandId: T, slotId: cellKey(ROW, COL) }]))).toBe('list\n  list-item "ab"');
+  expect([cell(), h().activeSelection()]).toEqual(['list\n  list-item "ab"', { from: 3, to: 3, path }]);
+  h().undo();
+  expect([cell(), h().activeSelection()]).toEqual(['list\n  list-item "a"\n  list-item "b"', { from: 4, to: 4, path }]);
 });
 
-test("a list item drawn first but stored after a sibling: Backspace is claimed by exactly one rule", () => {
+test("a list item stored before its list's marker: Backspace is claimed by exactly one rule", () => {
   const L = pid("l", 0);
   const d = doc(
     marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
@@ -357,6 +477,23 @@ test("Delete at the end of a list item before a nested list changes nothing and 
     expect(deleteForward().defaultPrevented).toBe(true);
     expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
   }
+});
+
+test("keys: [] and Delete at the end of a list item before a nested list", () => {
+  const L = pid("l", 0), A = pid("a", 0), L2 = pid("l", 10);
+  start(doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(L2, "list", {}, A),
+    marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
+  ), { keys: [] });
+  caretAt(3);
+  expect(key("Delete").defaultPrevented).toBe(false);
+  expect(deleteForward().defaultPrevented).toBe(true);
+  // The generic delete removes the nested list's marker; its item, stored under that list, is drawn
+  // in a list at the top level, its text kept.
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "a"\nlist\n  list-item "c"', { from: 3, to: 3 }]);
+  expect(liveMarkers(h().getDoc()).map((m) => `${m.peer}:${m.counter}`)).toEqual(["l:0", "a:0", "c:0"]);
 });
 
 test("Delete at the end of a list item before a level-2 heading changes nothing (kept oversight)", () => {
