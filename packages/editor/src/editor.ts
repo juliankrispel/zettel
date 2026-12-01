@@ -13,6 +13,8 @@ export type Tokenize = (text: string) => readonly TokenRange[];
 
 export interface Editor {
   readonly peer: string;
+  /** The schema this editor reads and edits against. */
+  readonly schema: Schema;
   readonly doc: Doc;
   mount(el: HTMLElement): Editor;
   type(text: string): void;
@@ -141,7 +143,7 @@ export interface Editor {
 const genPeer = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
 
-const builtinIslands: readonly Island[] = [table, figure, file];
+export const builtinIslands: readonly Island[] = [table, figure, file];
 
 // The default vocabulary plus the definitions of `islands`: what `createEditor` reads and edits
 // against when no schema is passed.
@@ -337,21 +339,22 @@ export const createEditor = (opts?: {
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
   // edge rules follow it; some key gestures (the Enter and Backspace rules, rich paste, block
   // insertion) still write the default vocabulary's type names until those commands move to
-  // the schema. Omitted -> the default vocabulary plus the definitions of `islands`. Passed ->
-  // used as given, and it must declare every listed island (`mount` throws otherwise).
+  // the schema. Omitted -> the default vocabulary plus the definitions of `islands` (`editorSchema`
+  // when `islands` is omitted too). Passed -> used as given, and it must declare every listed
+  // island exactly (`mount` throws otherwise).
   schema?: Schema;
-  // The islands passed to `mount`. Omitted -> the built-in table, figure and file. Passed ->
-  // these replace the built-ins; an island in the document with no listed view is drawn as the
-  // `￼` placeholder.
+  // The islands passed to `mount`. Omitted with no `schema` -> `builtinIslands`. Omitted with a
+  // `schema` -> none: islands the schema declares are drawn as the placeholder until listed.
+  // Passed -> exactly these; `[...builtinIslands, mine]` adds to the built-ins.
   islands?: readonly Island[] | undefined;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
-  // passes the built-in islands, so a consumer using `@zettel/editor` gets working islands
-  // out of the box.
-  const { islands = builtinIslands } = opts ?? {};
+  // passes the built-in islands when the host names neither a schema nor islands, so a consumer
+  // using `@zettel/editor` gets working islands out of the box.
+  const islands = opts?.islands ?? (opts?.schema ? [] : builtinIslands);
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
-  const schema = opts?.schema ?? schemaFor(islands);
+  const schema = opts?.schema ?? (opts?.islands ? schemaFor(opts.islands) : editorSchema);
   const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
@@ -415,6 +418,7 @@ export const createEditor = (opts?: {
 
   const editor: Editor = {
     get peer() { return peer; },
+    get schema() { return schema; },
     get doc() { return handle ? handle.getDoc() : seed; },
     mount(el) {
       // Concatenate the tokenizer-driven decorations with the caller's pass-through (if

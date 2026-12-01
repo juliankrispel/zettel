@@ -43,11 +43,11 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
 //   (b) a `<figcaption>` holding the caption slot tree — the single region the view
 //       declares (`ctx.slot`).
 const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
-  const figure = document.createElement("figure");
+  const el = document.createElement("figure");
   const islandZid = ctx.zid(node.id);
-  figure.tabIndex = 0;
-  figure.style.marginInline = "0";
-  figure.style.maxWidth = "100%";
+  el.tabIndex = 0;
+  el.style.marginInline = "0";
+  el.style.maxWidth = "100%";
 
   const media = document.createElement("div");
   media.className = "fig-media";
@@ -71,18 +71,18 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   } else {
     ctx.slot(MEDIA, media, { editable: false });
   }
-  figure.appendChild(media);
+  el.appendChild(media);
 
   // The media is the figure's atomic selection target. Native contenteditable does not
   // select a ce=false descendant when it is clicked, so Delete/Backspace otherwise has no
   // model range to act on. Selecting the shell gives mount the figure's one-position range;
   // the editable caption deliberately sits outside this handler.
   const selectFigure = (): void => {
-    figure.focus({ preventScroll: true });
+    el.focus({ preventScroll: true });
     const selection = window.getSelection();
     if (selection === null) return;
     const range = document.createRange();
-    range.selectNode(figure);
+    range.selectNode(el);
     selection.removeAllRanges();
     selection.addRange(range);
   };
@@ -106,10 +106,10 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     resize.textContent = "↘";
     resize.style.cssText = "position:absolute;right:0;bottom:0;width:24px;height:24px;padding:0;cursor:nwse-resize;touch-action:none;border:1px solid currentColor;border-radius:3px;background:var(--paper,white);color:var(--action,currentColor)";
     const commit = (width: number): void => {
-      if (!figure.isConnected) return;
-      const root = figure.parentElement;
+      if (!el.isConnected) return;
+      const root = el.parentElement;
       selectFigure();
-      figure.dispatchEvent(new CustomEvent("zettel-image-resize", {
+      el.dispatchEvent(new CustomEvent("zettel-image-resize", {
         bubbles: true, detail: { islandId: node.id, width },
       }));
       // A width change rebuilds the shell; keyboard resizing keeps its focus.
@@ -118,7 +118,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
       }
     };
     let drag: { x: number; width: number; previous: string } | null = null;
-    const clamp = (width: number): number => Math.max(1, Math.min(10000, Math.round(width), figure.clientWidth));
+    const clamp = (width: number): number => Math.max(1, Math.min(10000, Math.round(width), el.clientWidth));
     resize.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -159,11 +159,11 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   caption.setAttribute("data-placeholder", "Add caption");
   caption.setAttribute("aria-label", "Figure caption");
   caption.setAttribute("aria-placeholder", "Add caption");
-  figure.appendChild(caption);
+  el.appendChild(caption);
 
   const assetImage = media.querySelector("img");
   if (assetImage) bindImageStatus(assetImage);
-  return figure;
+  return el;
 };
 
 // The figure a host lists in `islands` and its schema declares. Its one attribute, `width`, is a

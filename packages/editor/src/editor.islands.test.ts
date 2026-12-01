@@ -2,27 +2,13 @@
 // The editor "batteries" contract: createEditor passes the built-in islands (table, figure,
 // file), so an app using `@zettel/editor` gets working islands with no setup; a host's `islands`
 // list replaces them. An UNKNOWN island type never crashes mount/render.
-import { test, expect, vi } from "vitest";
-import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, defaultSchema, defineIsland, type Doc, type Schema } from "@zettel/model";
+import { test, expect } from "vitest";
+import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, defaultSchema, defineIsland, type Doc } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, table } from "@zettel/island-table";
 import { file } from "@zettel/island-figure";
-import { createEditor, editorSchema, type Island, type IslandView } from "./index.js";
+import { createEditor, editorSchema, builtinIslands, type Island, type IslandView } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
-
-// The schema each mount was handed, so a test can read what createEditor built.
-const mountedSchemas = vi.hoisted(() => [] as Schema[]);
-vi.mock("@zettel/view-dom", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@zettel/view-dom")>();
-  return {
-    ...real,
-    mount: (...args: Parameters<typeof real.mount>) => {
-      mountedSchemas.push(args[2]!.schema!);
-      return real.mount(...args);
-    },
-  };
-});
-const lastSchema = (): Schema => mountedSchemas[mountedSchemas.length - 1]!;
 
 const widthAttr = (d: Doc): unknown =>
   (project(d, undefined, { schema: editorSchema }).children[0] as BlockNode).inline.find((i): i is IslandNode => i.kind === "island")!.attrs["width"];
@@ -113,7 +99,7 @@ test("createEditor({ islands: [] }) draws a table, a figure and a file card as p
   expect(() => { editor = createEditor({ doc: threeIslandsDoc(), islands: [] }).mount(el); }).not.toThrow();
   expect(placeholders(el)).toBe(3);
   expect(el.querySelector("table, figure, .file-element")).toBeNull();
-  expect(Object.hasOwn(lastSchema().data.islands, "figure")).toBe(false);
+  expect(Object.hasOwn(editor!.schema.data.islands, "figure")).toBe(false);
   editor!.destroy();
   el.remove();
 });
@@ -140,20 +126,49 @@ test("createEditor({ islands: [table] }) draws an editable table and a figure as
 test("with no schema option the editor's schema declares exactly the listed islands", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
-  createEditor({ islands: [table, callout] }).mount(el).destroy();
-  const built = lastSchema();
+  const editor = createEditor({ islands: [table, callout] }).mount(el);
+  const built = editor.schema;
+  editor.destroy();
   expect(Object.keys(built.data.islands).sort()).toEqual(["callout", "table"]);
   expect([built.name, built.version, built.textBlock]).toEqual([editorSchema.name, editorSchema.version, editorSchema.textBlock]);
   expect(Object.keys(editorSchema.data.islands).sort()).toEqual(["figure", "file", "table"]);
   el.remove();
 });
 
+test("a host adds an island to the built-ins", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const seed = doc(marker(pid("p", 0), "paragraph"), island(CALLOUT, "callout", { tone: "info" }, {}), island(pid("f", 0), "figure", { asset: `${asset}.png` }, {}));
+  const editor = createEditor({ doc: seed, islands: [...builtinIslands, callout] }).mount(el);
+  expect(el.querySelector("aside")?.getAttribute("data-tone")).toBe("info");
+  expect(el.querySelector("figure img")).not.toBeNull();
+  expect(Object.keys(editor.schema.data.islands).sort()).toEqual(["callout", "figure", "file", "table"]);
+  editor.destroy();
+  el.remove();
+});
+
+test("with a host schema and no islands option nothing is listed: a table in the document is a placeholder and nothing throws", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  let editor: ReturnType<typeof createEditor> | undefined;
+  expect(() => { editor = createEditor({ doc: oneByOneTableDoc(), schema: editorSchema }).mount(el); }).not.toThrow();
+  expect(el.querySelector("table")).toBeNull();
+  expect(placeholders(el)).toBe(1);
+  editor!.destroy();
+  el.remove();
+});
+
+test("two editors created with no options share one schema object", () => {
+  expect(createEditor().schema).toBe(createEditor().schema);
+  expect(createEditor().schema).toBe(editorSchema);
+});
+
 test("createEditor with a host schema lacking a listed island throws at mount and leaves the element untouched", () => {
   const el = document.createElement("div");
   el.innerHTML = "<p>host</p>";
   const before = el.outerHTML;
-  const editor = createEditor({ doc: oneByOneTableDoc(), schema: defaultSchema });
-  expect(() => editor.mount(el)).toThrow('mount: island "table" is not in the schema');
+  const editor = createEditor({ doc: oneByOneTableDoc(), schema: defaultSchema, islands: [table] });
+  expect(() => editor.mount(el)).toThrow('mount: island "table" is listed but the schema does not declare it');
   expect(el.outerHTML).toBe(before);
 });
 
@@ -236,7 +251,7 @@ test("the resize handle of a top-level figure changes the drawn width, keeps foc
 test("a host schema without the figure definition stores a peer's width mark and draws the figure as a placeholder", () => {
   const el = document.createElement("div");
   document.body.append(el);
-  const editor = createEditor({ doc: assetFigureDoc(), schema: defaultSchema, islands: [] }).mount(el);
+  const editor = createEditor({ doc: assetFigureDoc(), schema: defaultSchema }).mount(el);
   try {
     const peerWidth = tx({ peer: "peer", origin: "remote" }, setIslandAttr(pid("image", 1), "width", 240, pid("peer", 1)));
     expect(() => editor.applyExternal(peerWidth)).not.toThrow();

@@ -11,7 +11,7 @@ test("a suggest-insert run paints as <ins class=zsuggest>, a suggest-delete run 
   const block = project(d).children[0]!;
   if (block.kind !== "block") throw new Error("fixture");
   const el = document.createElement("p");
-  captureInline(el, block);
+  captureInline(el, block, new Map());
   expect(el.querySelector("del.zsuggest")?.textContent).toBe("quick");
   expect(el.querySelector("del.zsuggest")?.getAttribute("data-z-suggestion")).toBe("bot.99");
   expect(el.querySelector("ins.zsuggest")?.textContent).toBe("brown");
@@ -27,7 +27,7 @@ test("overlapping suggestion marks retain their own handles instead of aliasing"
   const block = project(d).children[0]!;
   if (block.kind !== "block") throw new Error("fixture");
   const el = document.createElement("p");
-  captureInline(el, block);
+  captureInline(el, block, new Map());
   expect(el.querySelector("ins.zsuggest")?.getAttribute("data-z-suggestion")).toBe("bot.insert");
   expect(el.querySelector("del.zsuggest")?.getAttribute("data-z-suggestion")).toBe("bot.delete");
 });

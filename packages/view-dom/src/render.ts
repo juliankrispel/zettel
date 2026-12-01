@@ -234,7 +234,7 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 // can exist, so the mount binds the recorded regions afterwards (`islandRegions`). `renderChild`
 // is a `const` declared below, which `slot` only reaches when called. `drawn.done` is set once
 // `render` has returned; a `slot` or `blocks` call after that is ignored.
-const islandRenderCtx = (byType: ViewsByType | undefined, node: IslandNode, memo: IslandMemo, drawn: { done: boolean }): IslandRenderCtx => ({
+const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: { done: boolean }): IslandRenderCtx => ({
   zid,
   blocks: (key) => {
     if (drawn.done) return [];
@@ -285,7 +285,7 @@ const islandRenderCtx = (byType: ViewsByType | undefined, node: IslandNode, memo
 export const captureInline = (
   el: HTMLElement,
   b: BlockNode,
-  byType?: ViewsByType,
+  byType: ViewsByType,
   existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined; readonly islands?: ReadonlyMap<string, HTMLElement> },
 ): { node: Node; len: number }[] => {
   // MINIMAL MOVE, same discipline as reconcileChildren's cursor. Every direct child of `el` is
@@ -354,7 +354,7 @@ export const captureInline = (
     // a live structural dispatch actually RENDER. This is BEFORE the generic placeholder
     // branch below, which still handles every island/inline-object with NO listed view.
     if (inl.kind === "island") {
-      const view = byType?.get(inl.islandType);
+      const view = byType.get(inl.islandType);
       if (view) {
         openAnchor = undefined; // an island can't sit inside a coalesced link/decoration run
         openLink = undefined;
@@ -527,7 +527,7 @@ export const captureInline = (
 export const renderBlock = (
   b: BlockNode,
   map: OffsetMap,
-  byType?: ViewsByType,
+  byType: ViewsByType,
   nodeMap?: Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>,
 ): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
@@ -558,14 +558,14 @@ export const shadowKey = (s: ShadowNode, index: number): string =>
 // ul/ol CSS applies) that contributes NOTHING to the OffsetMap and carries no `data-z`.
 // Selection, caret mapping, and every write path resolve through `map.blocks`, so a shadow
 // is structurally invisible to all of them — it cannot capture a caret or receive a write.
-export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byType?: ViewsByType): HTMLElement => {
+export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement => {
   const el = document.createElement(blockTag(s.blockType));
   el.setAttribute("data-z-shadow", shadowKey(s, index));
   for (const child of s.children) el.appendChild(renderBlock(child, map, byType));
   return el;
 };
 
-export const renderChild = (c: ChildNode, map: OffsetMap, index: number, byType?: ViewsByType): HTMLElement =>
+export const renderChild = (c: ChildNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, byType) : renderBlock(c, map, byType);
 
 // `islands`: the islands this surface draws; an island type with no listed view is drawn as the

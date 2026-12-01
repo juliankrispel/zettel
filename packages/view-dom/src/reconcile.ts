@@ -139,7 +139,7 @@ const reconcileBlockInto = (
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
-  byType?: ViewsByType,
+  byType: ViewsByType,
 ): void => {
   syncOrderedListStart(el, b);
   const inlineHost = inlineHostForBlock(el, b);
@@ -235,7 +235,7 @@ const reconcileChildren = (
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
-  byType?: ViewsByType,
+  byType: ViewsByType,
 ): void => {
   // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
   // cursor walk below only ever encounters block-children that are actually going to

@@ -65,7 +65,7 @@ const typeInItem = (data: string): void => {
 
 const slotText = (): string => materialize(docAtPath(handle!.getDoc(), [{ islandId: ISLAND, slotId: CELL }]));
 
-test("under the default schema the cell's list renders inside its quote, before and after an edit", () => {
+test("under the test schema the cell's list renders inside its quote, before and after an edit", () => {
   handle = mount(root, tableDoc(), { islands: [table], schema: testSchema });
   expect(cellShape().listInQuote).toBe(true);
   typeInItem("y");

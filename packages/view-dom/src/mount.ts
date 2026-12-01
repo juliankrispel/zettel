@@ -1,4 +1,4 @@
-import { apply, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
+import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
@@ -467,7 +467,7 @@ export const mount = (
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
     // The islands this surface draws, each declared by `schema`: a listed island the schema does
-    // not declare, or one listed twice, throws before anything is drawn. A schema island with no
+    // not declare, declares with different attributes, or one listed twice, throws before anything is drawn. A schema island with no
     // listed view is drawn as the one-character `￼` placeholder, silently.
     islands?: readonly Island[] | undefined;
   },
@@ -475,8 +475,9 @@ export const mount = (
   const { schema = defaultSchema, islands = [] } = opts ?? {};
   // mount names no island type and imports nothing from any island package; islands arrive in `islands`.
   const byType = new Map<string, IslandView>();
-  for (const { definition: { name }, view } of islands) {
-    if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is not in the schema`);
+  for (const { definition: { name, attrs }, view } of islands) {
+    if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of islands`);
+    if (canonicalJson(schema.data.islands[name]!.attrs) !== canonicalJson(attrs)) throw new Error(`mount: island "${name}" is declared differently in the schema`);
     if (byType.has(name)) throw new Error(`mount: island "${name}" is listed twice`);
     byType.set(name, view);
   }

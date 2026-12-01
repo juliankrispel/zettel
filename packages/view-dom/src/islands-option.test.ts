@@ -88,8 +88,27 @@ test("mount throws when a listed island is not in the schema", () => {
   root.setAttribute("data-host", "yes");
   const before = root.outerHTML;
   expect(() => { handle = mount(root, noteDoc(), { islands: [figure], schema: defaultSchema }); })
-    .toThrow('mount: island "figure" is not in the schema');
+    .toThrow('mount: island "figure" is listed but the schema does not declare it');
   expect(root.outerHTML).toBe(before);
+});
+
+test("mount throws when the schema declares a listed island with different attributes", () => {
+  const root = document.createElement("div");
+  root.innerHTML = "<p>host content</p>";
+  const before = root.outerHTML;
+  const wide: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: note.view };
+  expect(() => { handle = mount(root, noteDoc(), { islands: [wide], schema: noteSchema }); })
+    .toThrow('mount: island "x-note" is declared differently in the schema');
+  expect(root.outerHTML).toBe(before);
+});
+
+test("mount's check treats an island named like an Object.prototype member as undeclared", () => {
+  for (const name of ["constructor", "toString"]) {
+    const root = document.createElement("div");
+    const odd: Island = { definition: defineIsland(name), view: note.view };
+    expect(() => { handle = mount(root, noteDoc(), { islands: [odd], schema: noteSchema }); })
+      .toThrow(`mount: island "${name}" is listed but the schema does not declare it`);
+  }
 });
 
 test("mount throws when an island is listed twice", () => {
