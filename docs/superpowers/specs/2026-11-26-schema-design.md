@@ -589,6 +589,66 @@ Limits and things not established:
 - The fix commit (`076d7ac`) and the `createEditor` refusal after it were read by Claude only,
   not by a second reviewer.
 
+### Phase 2, slice 2, as built (2026-12-01): typed views; plain blocks
+
+Julian approved the slice-2 proposal on 2026-12-01 and added: "We'll generally want to leverage
+types as much as possible". Branch `views-slice-2`.
+
+```ts
+const callout = view(
+  defineBlock("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean" } }),
+  (attrs) => Object.assign(document.createElement("aside"), { className: `callout ${attrs.tone ?? "info"}` }),
+);  // attrs.tone: "info" | "warn" | undefined
+mount(el, doc, { schema, views: [...defaultViews, callout] });
+```
+
+- **A definition remembers what it declares.** `defineBlock`, `defineMark`, `defineInlineObject`
+  and `defineIsland` are generic; `AttrValues<A>` is the type of the values a declaration allows,
+  every name optional. A mark that declares no value is a `MarkDef<undefined>`.
+- **A view is typed by its definition.** A block view takes its attributes, a mark view its
+  value (exactly `true` for a plain mark), an inline-object view its props, an island view a node
+  with typed attributes and a `ctx.setAttr` checked by name and type. `view(definition, draw)`
+  infers the callback; entries of any kind sit in one `readonly View[]` with no cast.
+- **A view is handed only values that fit its own entry's declaration,** filtered where core
+  calls it, so this holds under bare `render` too. The projection is unchanged: a block node's
+  `attrs` still carries a stored value that does not fit.
+- **The default definitions are exported typed** from `@zettel/model`: `defaultBlocks`,
+  `defaultMarks`, `defaultInlineObjects`.
+- **Block views.** A block's view returns the block's EMPTY element; core puts the text and the
+  child blocks inside (`block view "<name>" must return an empty element` otherwise).
+  `defaultViews` gains the ten block types; `TAGS` and `blockTag` are gone. An entry may leave
+  `view` out.
+- **No view:** `<div data-block-type="…">`. It was `<p>`. With `views: [table]` every block is
+  that `div`.
+- **Redraw (Claude's call; the proposal said "called again when type or attributes change").**
+  Each time core revisits a block it calls the view, and replaces the element only when the block
+  type or the returned element's tag and attributes differ from what the existing element was
+  built from. So the view must be a pure function of its attributes. On replacement the text
+  nodes, island shells and child blocks move across and controls stay behind; the caret's text
+  node survives a change of type, which it did not before.
+- **When a listed view fits a schema (replaces slice 1's rule).** The schema declares the name,
+  the same mark value, and no attribute or prop with a different type than the entry declares. A
+  name only one side declares is fine. With `views` omitted, `mount` uses the default views that
+  fit.
+
+Limits and things not established:
+
+- Core still names `list-item`, `ordered-list` and `details` for the task checkbox, the list's
+  start number and the details summary and toggle, and assumes the default tags in three places
+  (`LI` in mount, `DETAILS`/`SUMMARY` in selection, the tag table in paste). Slice 3 and phase 3.
+- Copy is the browser's serialization of the live DOM: a surface without the default block views
+  copies `div`s, and its own copy pastes back as paragraphs.
+- A difference a view makes that its element's tag and attributes do not show (a listener, a
+  property) never replaces the element. A view that is not deterministic is replaced every visit.
+- An inline object's element is still rebuilt on every redraw of its block.
+- 55 existing tests changed: 52 passed islands only and gained `...defaultViews` (a reviewer
+  sampled 6 of the 13 files, not all); 3 pin the `div` fallback under a passed list. One island
+  test was rewritten: an entry declaring an attribute the schema lacks now mounts.
+- The selection after a replacement is asserted, but it also held before; only the text node's
+  identity tells the new behaviour from the old.
+- Nothing was run in a browser. The fix commit (`c593897`) was read by Claude only.
+- Source outside tests grew: 296 lines added, 209 removed.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
