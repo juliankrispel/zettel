@@ -78,15 +78,26 @@ export interface InlineObject<P extends AttrTypes = AttrTypes> {
   view(props: AttrValues<P>): HTMLElement | null;
 }
 
+// What a block view is handed beside its attributes.
+export interface BlockCtx<A extends AttrTypes = AttrTypes> {
+  /** Changes one attribute of this block as one undoable change. Same contract as an island's
+   *  `setAttr`: throws for an undeclared name, a value of the wrong type, or a call while the view
+   *  is drawing; does nothing where there is no mount (`render`, `renderInert`, bare `reconcile`)
+   *  and nothing once this element has left the mount. Inside another change it runs after it. */
+  readonly setAttr: <K extends keyof A & string>(name: K, value: AttrValue<A[K]>) => void;
+  /** Names the element inside the view's output that holds the block's own text. Not called: the
+   *  text goes directly in the returned element. Child blocks always go in the returned element. */
+  readonly text: (el: HTMLElement) => void;
+}
+
 // A block's view: the block's element, given the attributes its definition declares that the block
-// carries with a value that fits. It returns an empty element; core puts the text and child blocks
-// inside. A block with no listed view, or listed as `{ definition }` alone, is a
-// `<div data-block-type="…">`. The view must be a pure function of its attributes: core calls it on
-// every redraw of the block and replaces the element only when the returned element's tag or
-// attributes differ.
+// carries with a value that fits. Whatever the view puts inside the element is the view's: core never
+// reads it as text, moves or removes it, and puts the block's text and child blocks after it. A block
+// with no listed view, or listed as `{ definition }` alone, is a `<div data-block-type="…">`. Core
+// calls the view again, and replaces the element, only when the block's type or those attributes change.
 export interface Block<A extends AttrTypes = AttrTypes> {
   readonly definition: BlockDef<A>;
-  view?(attrs: AttrValues<A>): HTMLElement;
+  view?(attrs: AttrValues<A>, ctx: BlockCtx<A>): HTMLElement;
 }
 
 // One entry of the `views` list, told apart by `definition.kind`.
@@ -94,7 +105,7 @@ export type View = Block | Mark | InlineObject | Island;
 
 // An entry whose view's parameters are inferred from its definition: `view(definition, draw)`,
 // and for an island `view(definition, draw, { fromHtml })`.
-export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>) => HTMLElement): Block<A>;
+export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>, ctx: BlockCtx<A>) => HTMLElement): Block<A>;
 export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"]): Mark<V>;
 export function view<P extends AttrTypes>(definition: InlineObjectDef<P>, draw: InlineObject<P>["view"]): InlineObject<P>;
 export function view<A extends AttrTypes>(definition: IslandDef<A>, draw: Island<A>["view"], more?: Pick<Island<A>, "fromHtml">): Island<A>;

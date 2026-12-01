@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
-import { blockElement, captureInline, CARD_PART_ATTR, drawnAlike, inlineHostForBlock, inlineObjectElements, renderBlock, setBlockIdentity, shadowKey, summaryOf, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
+import { blockElement, captureInline, drawnFrom, hostOf, inlineObjectElements, renderBlock, setBlockIdentity, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -33,10 +33,13 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
   const staleInlineNodes: ChildNode[] = [];
   const islands = new Map<string, HTMLElement>();
   let br: HTMLBRElement | undefined;
+  // The text host's own children, and the element's other children: the host's ancestors are passed through.
   const nodes = inlineHost === el
     ? Array.from(el.childNodes)
-    : [...Array.from(el.childNodes).filter((node) => node !== inlineHost), ...Array.from(inlineHost.childNodes)];
+    : [...Array.from(el.childNodes).filter((node) => !node.contains(inlineHost)), ...Array.from(inlineHost.childNodes)];
   for (const node of nodes) {
+    // The view's own nodes are never read, moved or removed here.
+    if (viewOwned.has(node)) continue;
     if (node.nodeType === Node.ELEMENT_NODE) {
       const key = (node as Element).getAttribute("data-z");
       if (key !== null) {
@@ -63,15 +66,6 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
         islands.set(islandKey, node as HTMLElement);
         continue;
       }
-      // A view-owned control (render.ts's CARD_PART_ATTR -- the details toggle) is owned ENTIRELY
-      // by its builder. It must NOT be walked by collectInlineTextNodes like the generic "mark
-      // wrapper" branch below would: any text it carries would be harvested into `textNodes` for
-      // captureInline to reuse POSITIONALLY as if it were the block's own inline content --
-      // silently overwriting it in place while the block's ACTUAL previous text node goes
-      // unconsumed and is removed (render.ts's captureInline, the `for (let i = ti; ...)`
-      // cleanup) -- exactly the kind of live-caret/Selection corruption this file's other
-      // comments (MINIMAL-MOVE, the reference-skip fast path) already treat as critical.
-      if ((node as Element).hasAttribute(CARD_PART_ATTR)) continue;
       // An inline object's element is drawn fresh each time, and its text is the view's: swept,
       // never harvested.
       if (inlineObjectElements.has(node)) { staleInlineNodes.push(node); continue; }
@@ -96,34 +90,6 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
   return { blockChildren, textNodes, br, staleInlineNodes, islands };
 };
 
-const directTaskCheckbox = (el: HTMLElement): HTMLInputElement | undefined => {
-  for (const child of Array.from(el.childNodes)) {
-    if (
-      child.nodeType === Node.ELEMENT_NODE &&
-      (child as Element).tagName === "INPUT" &&
-      (child as Element).getAttribute("data-z-task-checkbox") === "true"
-    ) return child as HTMLInputElement;
-  }
-  return undefined;
-};
-
-const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode): boolean => {
-  const checked = taskStateOf(b);
-  const box = directTaskCheckbox(el);
-  if (checked === undefined) {
-    el.classList.remove("z-task-list-item");
-    el.removeAttribute("data-z-checked");
-    return box === undefined;
-  }
-  if (box === undefined) return false;
-  el.classList.add("z-task-list-item");
-  el.setAttribute("data-z-checked", String(checked));
-  box.checked = checked;
-  box.toggleAttribute("checked", checked);
-  box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
-  return true;
-};
-
 // Patches `el` in place so its inline text/placeholder content and caret filler match `b`,
 // reusing existing text nodes positionally and updating `.data` only where it differs. Then
 // recurses into `b.children` via reconcileChildren, matched against `existingBlockChildren`
@@ -144,8 +110,7 @@ const reconcileBlockInto = (
   counters: { touched: number; removed: number },
   byType: ViewsByType,
 ): void => {
-  syncOrderedListStart(el, b);
-  const inlineHost = inlineHostForBlock(el, b);
+  const inlineHost = hostOf(el);
   const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el, inlineHost);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
 
@@ -220,8 +185,8 @@ const reconcileBlockInto = (
 // so an unchanged child of a changed parent can still hit the fast path on its own.
 //
 // Otherwise (changed or brand-new block) falls to the data-z structural path: a matched block's
-// view is called and its element reused when the view draws what it drew before, or replaced
-// when it draws something else (a turnInto, an attribute the view shows); new blocks are freshly rendered; leftover
+// element is reused, with no view call, while its type and the attributes its view is handed are
+// unchanged, and replaced by a fresh view call when they change; new blocks are freshly rendered; leftover
 // unmatched elements are removed (`counters.removed++`). All kept/created elements are placed
 // in projected order via a MINIMAL-MOVE cursor over parentEl's live children (see `cursor`
 // below): an element already sitting at the cursor position is left exactly where it is —
@@ -272,19 +237,18 @@ const reconcileChildren = (
   }
   for (const [blockIndex, b] of blocks.entries()) {
     // SHADOW: a projection-synthesized container (no record identity, never in the
-    // OffsetMap). Reuse its element when its view still draws it alike, then reconcile its REAL
+    // OffsetMap). Reuse its element while its type is unchanged, then reconcile its REAL
     // block children into it exactly as any other parent — so the items inside a repaired
     // list keep their element identity, and their carets, across edits.
     if (b.kind === "shadow") {
       const skey = shadowKey(b, blockIndex);
       const found = existingByKey.get(skey);
-      const fresh = blockElement(b.blockType, undefined, byType);
       let sel: HTMLElement;
-      if (found && drawnAlike(found, fresh)) {
+      if (found && drawnFrom(found, b.blockType, undefined, byType)) {
         sel = found;
       } else {
         if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); }
-        sel = fresh;
+        sel = blockElement(b.blockType, undefined, undefined, byType);
         sel.setAttribute("data-z-shadow", skey);
       }
       // Match pool: the shadow's own current children, PLUS any member element still
@@ -314,7 +278,7 @@ const reconcileChildren = (
 
     const cached = prev?.get(b);
     let el: HTMLElement;
-    if (cached && b.children.length === 0 && refreshTaskCheckbox(cached.el, b)) {
+    if (cached && b.children.length === 0) {
       // FAST PATH: a reference-skipped LEAF block (no descendants to lose) -- reuse the exact
       // element + offset entry from last generation verbatim, and carry the cache entry forward
       // into the NEW generation's nodeMap so a later reconcile can still hit it as long as the
@@ -347,24 +311,23 @@ const reconcileChildren = (
     } else {
       const existing = existingByKey.get(key);
       if (existing) {
-        const fresh = blockElement(b.blockType, b.attrs, byType);
-        if (drawnAlike(existing, fresh)) {
+        if (drawnFrom(existing, b.blockType, b.attrs, byType)) {
           el = existing;
           reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
         } else {
-          // Matched id, but the view draws a different element (a turnInto, or an attribute the
-          // view shows), so the block's OWN element is legitimately replaced. But the projection's
+          // Matched id, but the block's type or the attributes its view is handed changed (a
+          // turnInto, a checked task), so the block's OWN element is replaced. But the projection's
           // containment rules allow a container to retag while its children stay validly nested (e.g. blockquote/list-item
           // both accept a paragraph child), so any descendants of `existing` may be unchanged and
           // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
           // for the new element's children, same as the normal reconcile path, instead of
           // rendering the whole subtree fresh via renderBlock. Its own text nodes and island shells
           // move into the new element first, so captureInline reuses them and a caret's text node
-          // survives; read against the old element's own inline host (a details' <summary>). Its
-          // controls (a task's checkbox, a details toggle) and wrappers stay behind with it.
-          el = fresh;
+          // survives; read against the old element's text host. The view's own nodes and the
+          // wrappers stay behind with it.
+          el = blockElement(b.blockType, b.attrs, b.id, byType);
           setBlockIdentity(el, b.id);
-          const { blockChildren: oldChildren, textNodes, islands } = partitionChildren(existing, summaryOf(existing));
+          const { blockChildren: oldChildren, textNodes, islands } = partitionChildren(existing, hostOf(existing));
           el.append(...textNodes, ...islands.values());
           // `existing` is being detached here (mid-loop, after the cursor was already
           // established), so if it WAS the cursor, the cursor reference must be advanced

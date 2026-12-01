@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, marker, offsetOf, pid, spliceAt, sumTree, text, type Doc } from "@zettel/model";
+import { addMark, applyOp, attributesAt, marker, offsetOf, pid, sumTree, text, type Doc } from "@zettel/model";
+import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { render } from "./render.js";
 
-// A task item whose node the reading hands back unchanged is reused, element and all. Its box
-// must still show the item's state: if anything has changed the box behind the model's back,
-// the next render puts it right. (Toggling the item's state through the mount gives the item a
-// new node, which takes the full render path; only a reused node reaches this check.)
+// The default task item's box belongs to its view: core never repairs it. What keeps it showing the
+// item's state is that a click on it is prevented, so the browser reverts the box, and the click
+// writes `checked`, so the item is redrawn with a fresh box drawn from the model.
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -27,18 +28,39 @@ const fixture = (): Doc => {
   return applyOp(d, addMark(d, 1, 2, "checked", pid("m", 0), false));
 };
 
-const box = (): HTMLInputElement => root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
+const box = (el: HTMLElement = root): HTMLInputElement => el.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
+const click = (el: HTMLElement): MouseEvent => {
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+  el.dispatchEvent(event);
+  return event;
+};
+const checked = (d: Doc): unknown => attributesAt(d, offsetOf(d, T)!)["checked"];
 
-test("a reused task item's box is put back to the item's state on the next render", () => {
+test("a click on the box is prevented and writes checked, so the redrawn box shows the model's state", () => {
   handle = mount(root, fixture(), { peer: "user" });
-  expect(box().checked).toBe(false);
-  const li = root.querySelector("li")!;
+  const first = box();
+  expect(click(first).defaultPrevented).toBe(true);
+  expect(checked(handle.getDoc())).toBe(true);
+  expect(box()).not.toBe(first);
+  expect(box().checked).toBe(true);
+});
 
-  // The box drifts from the model (as a reverted click leaves it), then an edit elsewhere renders.
-  box().checked = true;
-  const off = offsetOf(handle.getDoc(), P)!;
-  handle.dispatch(spliceAt(handle.getDoc(), off + 400, 0, [text(pid("e", 401), "!")])); // far from the item's chunk
-
-  expect(root.querySelector("li")).toBe(li); // the item's element was reused, not rebuilt
+test("click, then undo: the redrawn box is unchecked again", () => {
+  handle = mount(root, fixture(), { peer: "user" });
+  click(box());
+  handle.undo();
+  expect(checked(handle.getDoc())).toBe(false);
   expect(box().checked).toBe(false);
+  expect(box().hasAttribute("checked")).toBe(false);
+});
+
+test("where the write cannot land (bare render) the click is still prevented", () => {
+  const { root: drawn } = render(project(fixture()));
+  document.body.appendChild(drawn);
+  try {
+    expect(click(box(drawn)).defaultPrevented).toBe(true);
+    expect(box(drawn).checked).toBe(false);
+  } finally {
+    drawn.remove();
+  }
 });

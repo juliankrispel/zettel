@@ -5,7 +5,7 @@
 import { expectTypeOf, test } from "vitest";
 import { defaultMarks, defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type MarkDef } from "@zettel/model";
 import { defaultViews } from "./default-views.js";
-import { view, type Block, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
+import { view, type Block, type BlockCtx, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
 
 const callout = view(defineIsland("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean", width: "number" } }), (node, ctx) => {
   expectTypeOf(node.attrs.tone).toEqualTypeOf<"info" | "warn" | undefined>();
@@ -40,19 +40,27 @@ const date = view(defineInlineObject("date", { props: { iso: "string" } }), (pro
   return document.createElement("time");
 });
 
-const panel = view(defineBlock("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean" } }), (attrs) => {
+const panel = view(defineBlock("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean" } }), (attrs, ctx) => {
   expectTypeOf(attrs.tone).toEqualTypeOf<"info" | "warn" | undefined>();
   expectTypeOf(attrs.collapsed).toEqualTypeOf<boolean | undefined>();
   // @ts-expect-error a name the definition does not declare
   void attrs.colour;
   // @ts-expect-error a member the enum does not declare
   const loud: typeof attrs.tone = "loud";
-  return Object.assign(document.createElement("section"), { title: String(loud) });
+  const el = Object.assign(document.createElement("section"), { title: String(loud) });
+  el.addEventListener("click", () => {
+    ctx.setAttr("collapsed", true);
+    // @ts-expect-error a string for a boolean attribute
+    ctx.setAttr("collapsed", "yes");
+    // @ts-expect-error a name the definition does not declare
+    ctx.setAttr("open", true);
+  });
+  return el;
 });
 
-test("a block's view is handed its declared attributes; an entry may leave its view out", () => {
+test("a block's view is handed its declared attributes and a ctx whose setAttr takes only those; an entry may leave its view out", () => {
   expectTypeOf(panel).toEqualTypeOf<Block<{ readonly tone: readonly ["info", "warn"]; readonly collapsed: "boolean" }>>();
-  expectTypeOf(view(defineBlock("p"), () => document.createElement("p")).view).toEqualTypeOf<((attrs: AttrValues<{}>) => HTMLElement) | undefined>();
+  expectTypeOf(view(defineBlock("p"), () => document.createElement("p")).view).toEqualTypeOf<((attrs: AttrValues<{}>, ctx: BlockCtx<{}>) => HTMLElement) | undefined>();
   const plain: Block = { definition: defineBlock("plain") };
   expectTypeOf(plain).toEqualTypeOf<Block>();
 });

@@ -1,14 +1,14 @@
-import { canonicalJson, liveBlockIds, serializePositionId, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type Doc, type PositionId, type Attrs, type IslandStep, type Path, type Props } from "@zettel/model";
+import { canonicalJson, liveBlockIds, serializePositionId, type AttrType, type BlockDef, type IslandDef, type AttrTypes, type AttrValue, type AttrValues, type Doc, type PositionId, type Attrs, type IslandStep, type Path, type Props } from "@zettel/model";
 import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
 import type { Block, InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
 import { defaultViews } from "./default-views.js";
 
 // The listed views, found once: blocks, islands and inline objects by name, and the marks in list order,
 // those that declare a value apart from those that do not (they nest differently, see
-// captureInline). `setAttr` is what a view's `ctx.setAttr` hands its island's element to once the
-// name is checked: a mount's commit, or nothing. Maps, so a type named `constructor` or
+// captureInline). `setAttr` is what a view's `ctx.setAttr` hands its block's or island's element to
+// once the name is checked: a mount's commit, or nothing. Maps, so a type named `constructor` or
 // `toString` finds no view rather than a function. Omitted views are `defaultViews`.
-export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
+export type SetAttr = (el: HTMLElement, id: PositionId, name: string, value: string | number | boolean) => void;
 export interface ViewsByType {
   readonly blocks: ReadonlyMap<string, Block>;
   readonly islands: ReadonlyMap<string, Island>;
@@ -49,20 +49,57 @@ export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: Set
   return { blocks, islands, objects, valued, plain, setAttr };
 };
 
-// A block's empty element: its listed view's, or a `<div data-block-type>` when it has none. What
-// it was drawn as, its type and the element's HTML, is kept against it, so reconcile can tell
-// whether a redraw changes anything.
+// A view's `ctx.setAttr`: checks the name and value against what `definition` declares, refuses
+// while the view draws (`drawn.done` is set once it has returned), then hands the element it
+// returned to `byType.setAttr`.
+interface Drawn { done: boolean; el?: HTMLElement }
+const setAttrOf = (byType: ViewsByType, { kind, name, attrs }: BlockDef | IslandDef, id: PositionId | undefined, drawn: Drawn) =>
+  (attr: string, value: AttrValue<AttrType>): void => {
+    if (!Object.hasOwn(attrs, attr)) throw new Error(`setAttr: ${kind} "${name}" declares no attribute "${attr}"`);
+    if (!attrFits(value, attrs[attr]!)) throw new Error(`setAttr: ${kind} "${name}" attribute "${attr}" takes ${JSON.stringify(attrs[attr])}`);
+    if (!drawn.done) throw new Error("setAttr: called while drawing");
+    if (drawn.el !== undefined && id !== undefined) byType.setAttr?.(drawn.el, id, attr, value);
+  };
+
+// A block's element: its listed view's, or a `<div data-block-type>` when it has none. What it was
+// drawn from, its type and the fitting attributes, is kept against it: reconcile keeps the element
+// while that holds (`drawnFrom`). Every node the view put inside it is the view's (`viewOwned`),
+// except the text host `ctx.text` named and that host's ancestors; the host is kept against the
+// element (`hostOf`).
 const drawnAs = new WeakMap<HTMLElement, string>();
-export const blockElement = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): HTMLElement => {
+const textHosts = new WeakMap<HTMLElement, HTMLElement>();
+export const viewOwned = new WeakSet<Node>();
+export const hostOf = (el: HTMLElement): HTMLElement => textHosts.get(el) ?? el;
+const keyOf = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): string =>
+  blockType + canonicalJson(fitting(attrs ?? {}, byType.blocks.get(blockType)?.definition.attrs ?? {}));
+export const drawnFrom = (el: HTMLElement, blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): boolean =>
+  drawnAs.get(el) === keyOf(blockType, attrs, byType);
+export const blockElement = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, id: PositionId | undefined, byType: ViewsByType): HTMLElement => {
   const entry = byType.blocks.get(blockType);
-  const drawn = entry?.view?.(fitting(attrs ?? {}, entry.definition.attrs));
-  if (drawn?.hasChildNodes()) throw new Error(`block view "${blockType}" must return an empty element`);
-  const el = drawn ?? document.createElement("div");
-  if (drawn === undefined) el.setAttribute("data-block-type", blockType);
-  drawnAs.set(el, blockType + el.outerHTML);
+  let el: HTMLElement;
+  if (entry?.view === undefined) {
+    el = document.createElement("div");
+    el.setAttribute("data-block-type", blockType);
+  } else {
+    const drawn: Drawn & { host?: HTMLElement } = { done: false };
+    try {
+      el = entry.view(fitting(attrs ?? {}, entry.definition.attrs), {
+        setAttr: setAttrOf(byType, entry.definition, id, drawn),
+        text: (host) => { if (!drawn.done) drawn.host = host; },
+      });
+    } finally {
+      drawn.done = true;
+    }
+    drawn.el = el;
+    const host = drawn.host ?? el;
+    if (!el.contains(host)) throw new Error(`block view "${blockType}": ctx.text takes an element inside the one it returns`);
+    textHosts.set(el, host);
+    const walker = document.createTreeWalker(el);
+    for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) if (!n.contains(host)) viewOwned.add(n);
+  }
+  drawnAs.set(el, keyOf(blockType, attrs, byType));
   return el;
 };
-export const drawnAlike = (a: HTMLElement, b: HTMLElement): boolean => drawnAs.get(a) === drawnAs.get(b);
 
 // A mark view's element is empty: core puts the text inside it.
 const markElement = (mark: Mark, value: AttrValue<AttrType>): HTMLElement => {
@@ -88,40 +125,6 @@ export const slotPath = (el: HTMLElement, root: HTMLElement): Path | undefined =
 // per-block entry shape without duplicating it structurally.
 export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
 export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
-export const DETAILS_TOGGLE_ATTR = "data-z-details-toggle";
-
-// The `<summary>` inlineHostForBlock put in a details block's element, if there is one.
-export const summaryOf = (el: HTMLElement): HTMLElement | undefined =>
-  Array.from(el.children).find((child) => child.tagName === "SUMMARY" && !child.hasAttribute("data-z")) as HTMLElement | undefined;
-
-export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement => {
-  if (b.blockType !== "details") return el;
-  const existing = summaryOf(el);
-  const summary = existing ?? document.createElement("summary");
-  if (existing === undefined) el.prepend(summary);
-  if (summary.querySelector(`:scope > [${DETAILS_TOGGLE_ATTR}]`) === null) {
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "z-details-toggle";
-    toggle.setAttribute(DETAILS_TOGGLE_ATTR, "true");
-    toggle.setAttribute(CARD_PART_ATTR, "true");
-    toggle.setAttribute("contenteditable", "false");
-    const sync = (): void => {
-      const open = (el as HTMLDetailsElement).open;
-      toggle.setAttribute("aria-label", open ? "Collapse details" : "Expand details");
-      toggle.setAttribute("aria-expanded", String(open));
-    };
-    toggle.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      (el as HTMLDetailsElement).open = !(el as HTMLDetailsElement).open;
-      sync();
-    });
-    sync();
-    summary.prepend(toggle);
-  }
-  return summary;
-};
 
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
@@ -133,19 +136,6 @@ export const zid = (id: PositionId): string => `${id.peer}:${id.counter}`;
 export const setBlockIdentity = (el: HTMLElement, id: PositionId): void => {
   el.setAttribute("data-z", zid(id));
   el.id = serializePositionId(id);
-};
-
-// Ordered-list numbering is container state, stored on the container marker and carried on the
-// node as its `start` attribute. Read it from there rather than inferring it from the first item:
-// the item text no longer contains the trigger after the input rule consumes `2.`.
-export const syncOrderedListStart = (el: HTMLElement, b: BlockNode): void => {
-  if (b.blockType !== "ordered-list") return;
-  const start = b.attrs?.["start"];
-  if (typeof start === "number" && Number.isSafeInteger(start)) {
-    el.setAttribute("start", String(start));
-  } else {
-    el.removeAttribute("start");
-  }
 };
 
 // Wraps `core` (the bare text node) in a fresh element from each listed mark with no value that
@@ -197,43 +187,6 @@ const classOf = (attrs: Attrs): string | undefined => {
   return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
-// A list-item's checkbox state: its `checked` attribute when that holds a boolean, otherwise
-// none (the item renders without a box). Shared by render and reconcile so they agree.
-export const taskStateOf = (b: BlockNode): boolean | undefined => {
-  if (b.blockType !== "list-item") return undefined;
-  const checked = b.attrs?.["checked"];
-  return typeof checked === "boolean" ? checked : undefined;
-};
-
-// The box's state is written as ATTRIBUTES as well as the `checked` property, on the box and on
-// the item. A copy is serialized from attributes, never properties -- with the property alone
-// every copied todo pasted unchecked -- and a selection that starts in an item's text leaves the
-// box itself out of the copy while its <li> stays in, so the item carries the state too.
-// Builds the checkbox and marks the host, but does NOT attach it: captureInline places every
-// direct child of `el` through its minimal-move cursor, and a plain append here would land the
-// box after whatever the stale-inline sweep left standing (an island shell), putting it last
-// instead of first.
-const taskCheckbox = (el: HTMLElement, checked: boolean): HTMLInputElement => {
-  el.classList.add("z-task-list-item");
-  el.setAttribute("data-z-checked", String(checked));
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  box.checked = checked;
-  box.toggleAttribute("checked", checked);
-  box.className = "z-task-checkbox";
-  box.setAttribute("data-z-task-checkbox", "true");
-  box.setAttribute("contenteditable", "false");
-  box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
-  return box;
-};
-
-// A shared marker every VIEW-OWNED control node carries (today: the details toggle that
-// inlineHostForBlock prepends into <summary>) -- a node that is not the block's own content.
-// reconcile.ts's partitionChildren and captureInline's cursor step over it rather than sweeping
-// it as stale inline content, mount.ts ignores input events whose target sits inside one, and
-// clipboard-html.ts drops it from pasted HTML. Exported so those files check it without
-// duplicating the literal string.
-export const CARD_PART_ATTR = "data-z-card-part";
 // A peer name → a plain CSS-class slug for `del-author-<slug>` / `ins-author-<slug>` (the
 // showDeleted reading colours struck text by its deleter): lower-cased, every run of characters
 // outside `[a-z0-9]` becomes `-`, leading/trailing `-` trimmed. Non-string / empty ⇒ undefined ⇒
@@ -283,15 +236,9 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 // is a `const` declared below, which `slot` only reaches when called. `drawn.done` is set once
 // `render` has returned; a `slot` or `blocks` call after that is ignored, a `setAttr` before it
 // throws. `drawn.el` is the element `render` returned, which `setAttr` hands to `byType.setAttr`.
-const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: { done: boolean; el?: HTMLElement }): IslandRenderCtx => ({
+const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: Drawn): IslandRenderCtx => ({
   zid,
-  setAttr: (name, value) => {
-    const declared = byType.islands.get(node.islandType)!.definition.attrs;
-    if (!Object.hasOwn(declared, name)) throw new Error(`setAttr: island "${node.islandType}" declares no attribute "${name}"`);
-    if (!attrFits(value, declared[name]!)) throw new Error(`setAttr: island "${node.islandType}" attribute "${name}" takes ${JSON.stringify(declared[name])}`);
-    if (!drawn.done) throw new Error("setAttr: called while drawing");
-    if (drawn.el !== undefined) byType.setAttr?.(drawn.el, node.id, name, value);
-  },
+  setAttr: setAttrOf(byType, byType.islands.get(node.islandType)!.definition, node.id, drawn),
   blocks: (key) => {
     if (drawn.done) return [];
     const doc = slotDoc(node, key);
@@ -365,18 +312,11 @@ export const captureInline = (
     // function, a leftover text node is dropped. insertBefore against a reference that is no
     // longer our child throws NotFoundError, so fall back to appending.
     if (cursor !== null && cursor.parentNode !== el) cursor = null;
-    // A CARD PART (the details toggle that inlineHostForBlock prepends into <summary>) is owned
-    // by its builder, not by this function.
-    // partitionChildren skips these for the same reason. Step OVER them: inserting in front of
-    // one would put this block's text before its own disclosure toggle.
-    while (cursor !== null && cursor.nodeType === Node.ELEMENT_NODE
-      && (cursor as Element).hasAttribute(CARD_PART_ATTR)) cursor = cursor.nextSibling;
+    // The view's own nodes come first: step over them.
+    while (cursor !== null && viewOwned.has(cursor)) cursor = cursor.nextSibling;
     if (cursor === node) { cursor = node.nextSibling; return; } // already exactly where it belongs
     el.insertBefore(node, cursor);
   };
-
-  const checked = taskStateOf(b);
-  if (checked !== undefined) place(taskCheckbox(el, checked));
 
   const existingTexts = existing?.texts ?? [];
   const existingIslands = existing?.islands;
@@ -431,7 +371,7 @@ export const captureInline = (
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
-          const drawn: { done: boolean; el?: HTMLElement } = { done: false };
+          const drawn: Drawn = { done: false };
           try {
             // The view is handed the node itself when it carries only what its entry declares and
             // fits, else a copy with just those attributes.
@@ -573,15 +513,14 @@ export const renderBlock = (
   byType: ViewsByType,
   nodeMap?: Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>,
 ): HTMLElement => {
-  const el = blockElement(b.blockType, b.attrs, byType);
+  const el = blockElement(b.blockType, b.attrs, b.id, byType);
   setBlockIdentity(el, b.id);
   // A PASSAGE A NAMED WRITE REMOVED, named on the element so a surface can show it as gone rather
   // than inferring it from "every word in here is struck" -- which is also true of a paragraph
   // somebody rewrote from scratch. Absent from the live editor's DOM: only a diff reading marks
   // a block this way.
   if (b.removed === true) el.setAttribute("data-z-removed", "true");
-  syncOrderedListStart(el, b);
-  const inlines = captureInline(inlineHostForBlock(el, b), b, byType);
+  const inlines = captureInline(hostOf(el), b, byType);
   for (const child of b.children) el.appendChild(renderBlock(child, map, byType, nodeMap));
   const entry = { markerId: b.id, inlines };
   map.blocks.set(el, entry);
@@ -602,7 +541,7 @@ export const shadowKey = (s: ShadowNode, index: number): string =>
 // Selection, caret mapping, and every write path resolve through `map.blocks`, so a shadow
 // is structurally invisible to all of them — it cannot capture a caret or receive a write.
 const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement => {
-  const el = blockElement(s.blockType, undefined, byType);
+  const el = blockElement(s.blockType, undefined, undefined, byType);
   el.setAttribute("data-z-shadow", shadowKey(s, index));
   for (const child of s.children) el.appendChild(renderBlock(child, map, byType));
   return el;

@@ -5,7 +5,7 @@ import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } 
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { CARD_PART_ATTR, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -506,10 +506,11 @@ export const mount = (
     if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
     listed.add(`${kind} ${name}`);
   }
-  // A view's `ctx.setAttr`: a root commit at the island's path, read from where its element sits.
-  // An element no longer under this root (rebuilt, or its island deleted) changes nothing.
-  const byType = viewsByType(views, (islandEl, id, name, value) => loop.runExclusive(() => {
-    const path = slotPath(islandEl, rootEl);
+  // A view's `ctx.setAttr`: a root commit at the block's or island's path, read from where its
+  // element sits. A block's attribute is a mark over its marker, the same op `setIslandAttr` writes
+  // from an island's id. An element no longer under this root (rebuilt, or deleted) changes nothing.
+  const byType = viewsByType(views, (el, id, name, value) => loop.runExclusive(() => {
+    const path = slotPath(el, rootEl);
     if (path !== undefined) rootBinding.dispatch(setIslandAttr(id, name, value, alloc.alloc(1)[0]!, path));
   }));
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
@@ -1118,8 +1119,11 @@ export const mount = (
       }
       return hostEl !== rootEl; // reached rootEl with no nested host between: mine iff I AM the root
     };
-    const isCardPartEvent = (target: EventTarget | null): boolean =>
-      target instanceof Element && target.closest(`[${CARD_PART_ATTR}]`) !== null;
+    // An event aimed inside a node a block view drew is the view's, not an edit.
+    const isViewOwnedEvent = (target: EventTarget | null): boolean => {
+      for (let n = target instanceof Node ? target : null; n !== null; n = n.parentNode) if (viewOwned.has(n)) return true;
+      return false;
+    };
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
@@ -1976,20 +1980,6 @@ export const mount = (
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
       resetBurst();
-    };
-
-    const toggleTaskCheckbox = (box: HTMLInputElement): void => {
-      const blockEl = box.closest("[data-z]");
-      if (!(blockEl instanceof HTMLElement) || !hostEl.contains(blockEl)) return;
-      const entry = map.blocks.get(blockEl);
-      if (entry === undefined) return;
-      const doc = ctx.getDoc();
-      const off = offsetOf(doc, entry.markerId);
-      if (off === null) return;
-      const current = attributesAt(doc, off)["checked"];
-      if (typeof current !== "boolean") return;
-      const before = resolveRange() ?? caretFallback(doc);
-      dispatch(addMark(doc, off, off + 1, "checked", alloc.alloc(1)[0]!, !current, undefined, schema), { select: before });
     };
 
     // The caret's current toggle marks, projected from attributesAt (which
@@ -2997,7 +2987,7 @@ export const mount = (
         plainEnterPending = true;
         setTimeout(() => { plainEnterPending = false; }, 0);
       }
-      if (isCardPartEvent(e.target)) return;
+      if (isViewOwnedEvent(e.target)) return;
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
       // unless the selection is ours -- the owning binding handles it.
@@ -3250,7 +3240,7 @@ export const mount = (
     };
 
     const onInput = (e: InputEvent): void => {
-      if (isCardPartEvent(e.target)) return;
+      if (isViewOwnedEvent(e.target)) return;
       // ROUTING (carry-in 3): a beforeinput fired at a cell host bubbles to
       // rootEl, so the root binding's listener also fires. Bail unless the
       // selection is inside THIS binding's host -- the owning binding acts (and
@@ -3797,22 +3787,6 @@ export const mount = (
       });
     };
 
-    const onClick = (e: MouseEvent): void => {
-      const target = e.target;
-      const targetElement = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
-      const summary = targetElement?.closest("summary") ?? null;
-      if (summary?.parentElement instanceof HTMLDetailsElement && map.blocks.has(summary.parentElement)) {
-        e.preventDefault();
-        return;
-      }
-      if (target instanceof HTMLInputElement && target.getAttribute("data-z-task-checkbox") === "true") {
-        e.preventDefault();
-        if (isForeign(target)) return;
-        loop.runExclusive(() => toggleTaskCheckbox(target));
-        return;
-      }
-    };
-
     // Walks `el`'s DOM subtree collecting the LIVE leaf nodes at the exact granularity
     // render.ts's captureInline records into entry.inlines: a Text node is a leaf; a
     // registered island shell (`data-z-island`) or an inline object's element is a leaf too, NEVER descended into (its
@@ -3825,7 +3799,7 @@ export const mount = (
     const liveInlineLeaves = (el: HTMLElement): Node[] => {
       const out: Node[] = [];
       const walk = (node: Node): void => {
-        if (node !== el && node instanceof HTMLElement && map.blocks.has(node)) return; // nested child block
+        if (viewOwned.has(node) || (node !== el && node instanceof HTMLElement && map.blocks.has(node))) return; // a view's own node, or a nested child block
         if ((node instanceof HTMLElement && node.hasAttribute("data-z-island")) || inlineObjectElements.has(node)) { out.push(node); return; } // opaque leaf
         if (node.nodeType === Node.TEXT_NODE) { out.push(node); return; }
         for (const child of Array.from(node.childNodes)) walk(child);
@@ -3973,7 +3947,6 @@ export const mount = (
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
     hostEl.addEventListener("keydown", onKeyDown);
-    hostEl.addEventListener("click", onClick);
     // IME composition, root AND cell hosts alike: the gate is ONE mount-wide instance
     // (constructed below, after this factory function -- see `gate`'s own forward-decl
     // comment), so composing in any host toggles the SAME buffer/apply-now decision every
@@ -3994,7 +3967,7 @@ export const mount = (
     // `gate.composing()` is read BEFORE `gate.start()` runs (which would itself flip it to
     // true), so a genuinely NEW composition (composing() false) still clears normally.
     const onCompositionStart = (event: CompositionEvent): void => {
-      if (isCardPartEvent(event.target)) return;
+      if (isViewOwnedEvent(event.target)) return;
       if (!gate.composing()) dirtiedDuringComposition.clear();
       gate.start();
     };
@@ -4035,7 +4008,7 @@ export const mount = (
       gate.end();
     };
     const onCompositionEnd = (event: CompositionEvent): void => {
-      if (isCardPartEvent(event.target)) return;
+      if (isViewOwnedEvent(event.target)) return;
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
       // so any composition mutation still pending when our commit reconciles would be wiped
@@ -4311,7 +4284,6 @@ export const mount = (
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("paste", onPasteEvent);
         hostEl.removeEventListener("keydown", onKeyDown);
-        hostEl.removeEventListener("click", onClick);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
         hostEl.removeEventListener("compositionend", onCompositionEnd);
         document.removeEventListener("selectionchange", onSelectionChange);

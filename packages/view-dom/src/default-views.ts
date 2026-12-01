@@ -23,8 +23,66 @@ export const safeHref = (url: unknown): string | undefined => {
 const tag = (definition: MarkDef<undefined>, tagName: string): Mark<undefined> => view(definition, () => document.createElement(tagName));
 const block = (definition: BlockDef, tagName: string): Block => view(definition, () => document.createElement(tagName));
 
-// The blocks' views ignore their attributes: a task's state, a list's start and a details' toggle
-// are core's. Marks with no value nest in list order, outermost first. `code` is last, and that position is
+// A task item's box shows its state as ATTRIBUTES as well as the `checked` property, on the box and
+// on the item: a copy is serialized from attributes, and a selection that starts in the item's text
+// leaves the box out while the <li> stays in. A click is prevented, so the box changes only by redraw.
+const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
+  const li = document.createElement("li");
+  if (checked === undefined) return li;
+  li.classList.add("z-task-list-item");
+  li.setAttribute("data-z-checked", String(checked));
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = checked;
+  box.toggleAttribute("checked", checked);
+  box.className = "z-task-checkbox";
+  box.setAttribute("data-z-task-checkbox", "true");
+  box.setAttribute("contenteditable", "false");
+  box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
+  box.addEventListener("click", (event) => {
+    event.preventDefault();
+    ctx.setAttr("checked", !checked);
+  });
+  li.append(box);
+  return li;
+});
+
+// The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
+// it places the caret. `data-z-card-part` makes paste drop the toggle from copied HTML.
+const details = view(defaultBlocks.details, (_attrs, ctx) => {
+  const el = document.createElement("details");
+  const summary = document.createElement("summary");
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "z-details-toggle";
+  toggle.setAttribute("data-z-details-toggle", "true");
+  toggle.setAttribute("data-z-card-part", "true");
+  toggle.setAttribute("contenteditable", "false");
+  const sync = (): void => {
+    toggle.setAttribute("aria-label", el.open ? "Collapse details" : "Expand details");
+    toggle.setAttribute("aria-expanded", String(el.open));
+  };
+  toggle.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    el.open = !el.open;
+    sync();
+  });
+  sync();
+  summary.addEventListener("click", (event) => event.preventDefault());
+  summary.append(toggle);
+  el.append(summary);
+  ctx.text(summary);
+  return el;
+});
+
+const orderedList = view(defaultBlocks["ordered-list"], ({ start }) => {
+  const ol = document.createElement("ol");
+  if (start !== undefined && Number.isSafeInteger(start)) ol.setAttribute("start", String(start));
+  return ol;
+});
+
+// Marks with no value nest in list order, outermost first. `code` is last, and that position is
 // load-bearing: markdown's code span is literal -- nothing formats inside it -- so <code> must be
 // the innermost wrapper (spec § 5.3). <s>, not <del>, for strikethrough: deletion is record
 // liveness in Zettel, while this mark is presentation on live text.
@@ -33,12 +91,12 @@ export const defaultViews: readonly View[] = [
   block(defaultBlocks.heading, "h1"),
   block(defaultBlocks["heading-2"], "h2"),
   block(defaultBlocks["heading-3"], "h3"),
-  block(defaultBlocks["list-item"], "li"),
+  listItem,
   block(defaultBlocks.blockquote, "blockquote"),
   block(defaultBlocks.list, "ul"),
-  block(defaultBlocks["ordered-list"], "ol"),
+  orderedList,
   block(defaultBlocks.code, "pre"),
-  block(defaultBlocks.details, "details"),
+  details,
   tag(defaultMarks.bold, "strong"),
   tag(defaultMarks.italic, "em"),
   tag(defaultMarks.underline, "u"),

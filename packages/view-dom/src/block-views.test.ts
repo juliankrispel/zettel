@@ -74,11 +74,17 @@ test("changing an attribute the view draws replaces the element; the caret's tex
   expect(window.getSelection()!.anchorNode).toBe(caretText);
 });
 
-test("changing an attribute the view ignores keeps the element", () => {
+test("changing an attribute the view is handed replaces the element even when it draws nothing for it; one the entry does not declare keeps it", () => {
   handle = mount(root, calloutDoc(), { schema: calloutSchema, views: [...defaultViews, callout] });
   const section = root.querySelector("section")!;
   handle.dispatch(markOver(handle.getDoc(), C, "collapsed", pid("m", 1), true, calloutSchema));
-  expect(root.querySelector("section")).toBe(section);
+  expect(root.querySelector("section")).not.toBe(section);
+  handle.destroy();
+  const toneOnly = view(defineBlock("callout", { contains: ["paragraph"], attrs: { tone: ["info", "warn"] } }), () => document.createElement("section"));
+  handle = mount(root, calloutDoc(), { schema: calloutSchema, views: [...defaultViews, toneOnly] });
+  const kept = root.querySelector("section")!;
+  handle.dispatch(markOver(handle.getDoc(), C, "collapsed", pid("m", 1), true, calloutSchema));
+  expect(root.querySelector("section")).toBe(kept);
 });
 
 test("retyping a paragraph to a heading keeps the caret's text node and the selection", () => {
@@ -140,19 +146,29 @@ test("details to paragraph carries an island in the summary across, element and 
   expect(shell.textContent).toBe("A");
 });
 
-test("checking a task and changing an ordered list's start keep the li and ol elements", () => {
+test("checking a task and changing an ordered list's start replace the li and ol elements; the caret's text node, the selection and the child blocks stay", () => {
   const O = pid("o", 0), I = pid("i", 0), L = pid("l", 0), T = pid("t", 0);
   let d = doc(marker(O, "ordered-list"), marker(I, "list-item", {}, O), text(pid("i", 1), "one"), marker(L, "list"), marker(T, "list-item", {}, L), text(pid("t", 1), "todo"));
   d = applyOp(d, markOver(d, T, "checked", pid("m", 0), false));
   handle = mount(root, d);
   const ol = root.querySelector("ol")!;
+  const item = ol.querySelector("li")!;
   const task = root.querySelector("li[data-z-checked]")!;
+  const caretText = textIn(task);
+  caretAt(caretText, 2);
+  const before = handle.selectionOffsets();
   handle.dispatch(markOver(handle.getDoc(), T, "checked", pid("m", 1), true));
   handle.dispatch(markOver(handle.getDoc(), O, "start", pid("m", 2), 4));
-  expect(root.querySelector("li[data-z-checked]")).toBe(task);
-  expect(task.getAttribute("data-z-checked")).toBe("true");
-  expect(root.querySelector("ol")).toBe(ol);
-  expect(ol.getAttribute("start")).toBe("4");
+  const taskAfter = root.querySelector("li[data-z-checked]")!;
+  expect(taskAfter).not.toBe(task);
+  expect(taskAfter.getAttribute("data-z-checked")).toBe("true");
+  expect(textIn(taskAfter)).toBe(caretText);
+  expect(handle.selectionOffsets()).toEqual(before);
+  expect(window.getSelection()!.anchorNode).toBe(caretText);
+  const olAfter = root.querySelector("ol")!;
+  expect(olAfter).not.toBe(ol);
+  expect(olAfter.getAttribute("start")).toBe("4");
+  expect(olAfter.querySelector("li")).toBe(item);
 });
 
 test("an unknown block type and a listed block entry with no view draw a div with their text and children, and typing in one works", () => {
@@ -177,10 +193,12 @@ test("views: [table] draws every block as the div, and nothing throws", () => {
   expect(root.querySelector('div[data-block-type="list"] > div[data-block-type="list-item"]')!.textContent).toBe("b");
 });
 
-test("a block view that returns a non-empty element throws", () => {
+test("what a block view puts in its element stays there, before the block's text, and is not read as text", () => {
   const full = view(defineBlock("paragraph"), () => Object.assign(document.createElement("p"), { textContent: "x" }));
-  expect(() => render(project(doc(marker(P, "paragraph"), text(pid("p", 1), "a"))), { views: [full] }))
-    .toThrow('block view "paragraph" must return an empty element');
+  const { root: out, map } = render(project(doc(marker(P, "paragraph"), text(pid("p", 1), "a"))), { views: [full] });
+  const p = out.querySelector("p")!;
+  expect(p.textContent).toBe("xa");
+  expect(map.blocks.get(p)!.inlines.map((i) => i.node.textContent)).toEqual(["a"]);
 });
 
 test("mount refuses a listed block the schema does not declare, declares with different attributes, or that is listed twice, and leaves the element untouched", () => {
