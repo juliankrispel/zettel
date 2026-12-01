@@ -3627,6 +3627,9 @@ export const mount = (
       // untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
+      // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
+      // the gesture to the browser either.
+      e.preventDefault();
       const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, islands);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
@@ -3650,10 +3653,8 @@ export const mount = (
         // The rule: the editor derives from the model, so the DOM is a PROJECTION and
         // never an author. Refusing a genuine boundary no-op costs nothing -- the browser default
         // would have done nothing there too.
-        e.preventDefault();
         return;
       }
-      e.preventDefault();
       // Re-entrancy guard: this NATIVE gesture's whole
       // commit -> syncDom (render + drainCommits) -> writeCaret -> pushUndo tail
       // runs inside `loop.runExclusive`, exactly like every API-initiated

@@ -319,10 +319,11 @@ test("a listed island whose builder answers with another type is refused: the pa
   const errors: string[] = [];
   const onError = (e: ErrorEvent): void => { errors.push(e.message); e.preventDefault(); };
   window.addEventListener("error", onError);
-  firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
+  const leftToBrowser = firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
   window.removeEventListener("error", onError);
 
   expect(errors).toEqual([`paste: island "callout" built a "undeclared"`]);
+  expect(leftToBrowser).toBe(false);
   expect(handle.getDoc()).toBe(before);
 });
 
