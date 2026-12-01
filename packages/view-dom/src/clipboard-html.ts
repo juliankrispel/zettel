@@ -1,4 +1,5 @@
-import { addMark, apply, defaultSchema, doc, island, marker, text, tx, type Allocator, type Doc, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, defaultSchema, doc, marker, text, tx, type Allocator, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import type { Island, PasteCtx } from "./islands/island-view.js";
 
 export interface HtmlPaste {
   readonly source: string;
@@ -149,12 +150,55 @@ const directInlineNodes = (el: HTMLElement): Node[] => [...el.childNodes].filter
   !(node instanceof HTMLElement) || (!BLOCK_TAGS.has(node.tagName) && node.tagName !== "BR") || node.tagName === "BR",
 );
 
+/** What paste hands an island's `fromHtml`: `slot` reads nodes into a slot document by this
+ *  file's rules, asking the same islands. */
+const pasteCtx =(alloc: Allocator, schema: Schema, islands: readonly Island[]): PasteCtx => ({
+  alloc,
+  slot: (nodes) => {
+    const nested = new Builder(alloc, 0, schema, islands);
+    const values = [...nodes];
+    if (values.some((node) => node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName))) nested.blocks(values);
+    else nested.block("paragraph", inlineOf(values));
+    let result = doc(...nested.content);
+    if (nested.marks.length > 0) {
+      const ops = nested.marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
+      result = apply(result, tx({ origin: "paste", peer: alloc.peer }, ...ops));
+    }
+    return result;
+  },
+});
+
+/** The first listed island's answer for `el`, in list order, and the id of the empty paragraph
+ *  that hosts it; null when none claims it. Inserted ids must ascend in document order, so at the
+ *  island's first allocation `before` places what precedes it and the host's id is minted: an
+ *  island that declines without allocating costs no id and splits nothing. */
+export const claimed = (el: HTMLElement, islands: readonly Island[], alloc: Allocator, schema: Schema, before = (): void => {}): { host: PositionId; run: IslandRun } | null => {
+  let host: PositionId | undefined;
+  const first = (): PositionId => { before(); return alloc.alloc(1)[0]!; };
+  const ctx = pasteCtx({ peer: alloc.peer, observe: (id) => alloc.observe(id), alloc: (n) => { host ??= first(); return alloc.alloc(n); } }, schema, islands);
+  for (const { fromHtml } of islands) {
+    const run = fromHtml?.(el, ctx) ?? null;
+    if (run !== null) return { host: host ?? first(), run };
+  }
+  return null;
+};
+
 class Builder {
   readonly content: Run[] = [];
   readonly marks: PasteMark[] = [];
   inserted = 0;
 
-  constructor(readonly alloc: Allocator, readonly at: number, readonly schema: Schema) {}
+  constructor(readonly alloc: Allocator, readonly at: number, readonly schema: Schema, readonly islands: readonly Island[]) {}
+
+  /** Asks the islands for `el`. On a claim: pending loose inline first, then the empty host
+   *  paragraph under `parent`, then the island. */
+  private claim(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
+    const found = claimed(el, this.islands, this.alloc, this.schema, flush);
+    if (found === null) return false;
+    this.content.push(marker(found.host, "paragraph", {}, parent), found.run);
+    this.inserted += 2;
+    return true;
+  }
 
   inline(value: InlineContent): void {
     const start = this.at + this.inserted;
@@ -191,6 +235,7 @@ class Builder {
       loose.length = 0;
     };
     for (const node of nodes) {
+      if (node instanceof HTMLElement && this.claim(node, parent, flush)) continue;
       if (node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName)) {
         flush();
         this.element(node, parent);
@@ -211,7 +256,7 @@ class Builder {
       case "H3": case "H4": case "H5": case "H6": this.block("heading-3", blockInlineOf(el.childNodes), parent); return;
       case "P": case "ADDRESS": {
         const image = el.querySelector(":scope > img");
-        if (image && [...el.childNodes].every((node) => node === image || !meaningful(node))) this.figure(image as HTMLElement, parent);
+        if (image && [...el.childNodes].every((node) => node === image || !meaningful(node))) this.blocks([image], parent);
         else this.block("paragraph", blockInlineOf(el.childNodes), parent);
         return;
       }
@@ -236,9 +281,21 @@ class Builder {
         this.listChildren(el, id);
         return;
       }
-      case "FIGURE": this.figure(el, parent); return;
-      case "IMG": this.figure(el, parent); return;
-      case "TABLE": this.table(el, parent); return;
+      // Unclaimed by any island: a figure is its caption, else its image's alt text; an image
+      // is its alt text; a table is each cell's content in document order.
+      case "FIGURE": case "IMG": {
+        const caption = el.querySelector("figcaption");
+        const alt = (el.tagName === "IMG" ? el : el.querySelector("img"))?.getAttribute("alt");
+        if (caption) this.blocks(caption.childNodes, parent);
+        else if (alt) this.block("paragraph", { text: alt, marks: [] }, parent);
+        return;
+      }
+      case "TABLE": {
+        const cells = el.querySelectorAll(":scope > * > tr > :is(th, td), :scope > tr > :is(th, td)");
+        if (cells.length === 0) this.block("paragraph", inlineOf([el]), parent);
+        for (const cell of cells) this.blocks(cell.childNodes, parent);
+        return;
+      }
       case "DIV": case "ARTICLE": case "ASIDE": case "SECTION":
         if ([...el.children].some((child) => BLOCK_TAGS.has(child.tagName))) this.blocks(el.childNodes, parent);
         else this.block("paragraph", blockInlineOf(el.childNodes), parent);
@@ -290,7 +347,7 @@ class Builder {
       if (lifted !== null) { id = id === null ? make(trimmed(lifted), attrs) : this.block("list-item", trimmed(lifted), parent); continue; }
       if (wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make, attrs); continue; }
       id ??= make({ text: "", marks: [] }, attrs);
-      this.element(child, id);
+      this.blocks([child], id);
     }
     return id ?? make({ text: "", marks: [] }, attrs);
   }
@@ -304,7 +361,7 @@ class Builder {
       } else if (BLOCK_TAGS.has(child.tagName)) {
         const id = current() ?? make({ text: "", marks: [] }, attrs);
         set(id);
-        this.element(child, id);
+        this.blocks([child], id);
       }
     }
   }
@@ -336,6 +393,7 @@ class Builder {
     };
     const visit = (node: Node): void => {
       if (!(node instanceof HTMLElement)) { loose.push(node); return; }
+      if (this.claim(node, list, flush)) return;
       if (!BLOCK_TAGS.has(node.tagName)) {
         if (wrapsBlocks(node)) { flush(); for (const child of node.childNodes) visit(child); }
         else loose.push(node);
@@ -363,69 +421,6 @@ class Builder {
     for (const node of nodes) visit(node);
     flush();
   }
-
-  private slot(nodes: Iterable<Node>): Doc {
-    const nested = new Builder(this.alloc, 0, this.schema);
-    const values = [...nodes];
-    if (values.some((node) => node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName))) nested.blocks(values);
-    else nested.block("paragraph", inlineOf(values));
-    let result = doc(...nested.content);
-    if (nested.marks.length > 0) {
-      const ops = nested.marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, this.alloc.alloc(1)[0]!, mark.value, undefined, this.schema));
-      result = apply(result, tx({ origin: "paste", peer: this.alloc.peer }, ...ops));
-    }
-    return result;
-  }
-
-  figure(el: HTMLElement, parent?: PositionId): void {
-    const image = el.matches("img") ? el as HTMLImageElement : el.querySelector("img");
-    const raw = image?.getAttribute("src") ?? "";
-    const caption = el.querySelector("figcaption");
-    const asset = /^(?:https?:\/\/[^/]+\/|\/)?(assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))(?:[?#].*)?$/i.exec(raw)?.[1];
-    if (!asset) {
-      if (caption) this.blocks(caption.childNodes, parent);
-      else if (image?.alt) this.block("paragraph", { text: image.alt, marks: [] }, parent);
-      return;
-    }
-    this.block("paragraph", { text: "", marks: [] }, parent);
-    this.content.push(island(
-      this.alloc.alloc(1)[0]!,
-      "figure",
-      { asset, ...(image?.alt ? { alt: image.alt } : {}) },
-      { caption: this.slot(caption?.childNodes ?? []), media: doc() },
-    ));
-    this.inserted++;
-  }
-
-  table(el: HTMLElement, parent?: PositionId): void {
-    const rows = [...el.querySelectorAll(":scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr")];
-    const placed: { el: HTMLElement; row: number; col: number; rows: number; cols: number }[] = [];
-    const occupied = new Set<string>();
-    let width = 0;
-    rows.forEach((row, r) => {
-      let c = 0;
-      for (const cell of row.querySelectorAll(":scope > th, :scope > td")) {
-        while (occupied.has(`${r}:${c}`)) c++;
-        const rowSpan = Math.max(1, Number((cell as HTMLTableCellElement).rowSpan) || 1);
-        const colSpan = Math.max(1, Number((cell as HTMLTableCellElement).colSpan) || 1);
-        placed.push({ el: cell as HTMLElement, row: r, col: c, rows: rowSpan, cols: colSpan });
-        for (let rr = r; rr < Math.min(r + rowSpan, rows.length); rr++) for (let cc = c; cc < c + colSpan; cc++) occupied.add(`${rr}:${cc}`);
-        c += colSpan;
-        width = Math.max(width, c);
-      }
-    });
-    if (rows.length === 0 || width === 0) { this.block("paragraph", inlineOf([el]), parent); return; }
-    this.block("paragraph", { text: "", marks: [] }, parent);
-    const rowIds = rows.map(() => this.alloc.alloc(1)[0]!);
-    const colIds = Array.from({ length: width }, () => this.alloc.alloc(1)[0]!);
-    const axis = (ids: readonly PositionId[]): Doc => doc(...ids.map((id) => marker(id, "paragraph")));
-    const slots: Record<string, Doc> = { rows: axis(rowIds), columns: axis(colIds) };
-    const key = (r: number, c: number): string => `${rowIds[r]!.peer}:${rowIds[r]!.counter}|${colIds[c]!.peer}:${colIds[c]!.counter}`;
-    // A spanning cell's content lands at its top-left position; the positions it covers stay unwritten.
-    for (const cell of placed) slots[key(cell.row, cell.col)] = this.slot(cell.el.childNodes);
-    this.content.push(island(this.alloc.alloc(1)[0]!, "table", {}, slots));
-    this.inserted++;
-  }
 }
 
 /** Where a block paste lands when the caret is in a list item: that item's list, and the item the
@@ -439,11 +434,11 @@ export interface ListLanding {
 
 export const htmlContent = (
   paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId, list?: ListLanding,
-  schema: Schema = defaultSchema,
+  schema: Schema = defaultSchema, islands: readonly Island[] = [],
 ): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;
-  const builder = new Builder(alloc, at, schema);
+  const builder = new Builder(alloc, at, schema, islands);
   if (paste.block && list !== undefined) builder.listBlocks(body.childNodes, list.list, list.join, list.checked);
   else if (paste.block) builder.blocks(body.childNodes, parent);
   else {

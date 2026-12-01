@@ -51,9 +51,33 @@ export const removeRow = remove("rows");
 export const removeColumn = remove("columns");
 
 // The table a host lists in `islands` and its schema declares. Its view draws one `tr` per live
-// row and one `td` per live row × live column, each cell its own region.
+// row and one `td` per live row × live column, each cell its own region. It claims a pasted
+// `<table>` with a cell: spans become a plain grid, a spanning cell's content at its top-left.
 export const table: Island = {
   definition: defineIsland("table"),
+  fromHtml: (el, ctx) => {
+    if (el.tagName !== "TABLE") return null;
+    const rows = [...el.querySelectorAll(":scope > * > tr, :scope > tr")];
+    const placed: { el: Element; row: number; col: number }[] = [];
+    const occupied = new Set<string>();
+    let width = 0;
+    rows.forEach((row, r) => {
+      let c = 0;
+      for (const cell of row.querySelectorAll<HTMLTableCellElement>(":scope > th, :scope > td")) {
+        while (occupied.has(`${r}:${c}`)) c++;
+        const rowSpan = Math.max(1, cell.rowSpan || 1), colSpan = Math.max(1, cell.colSpan || 1);
+        placed.push({ el: cell, row: r, col: c });
+        for (let rr = r; rr < Math.min(r + rowSpan, rows.length); rr++) for (let cc = c; cc < c + colSpan; cc++) occupied.add(`${rr}:${cc}`);
+        c += colSpan;
+        width = Math.max(width, c);
+      }
+    });
+    if (width === 0) return null;
+    const rowIds = rows.map(() => ctx.alloc.alloc(1)[0]!);
+    const colIds = Array.from({ length: width }, () => ctx.alloc.alloc(1)[0]!);
+    const cells = Object.fromEntries(placed.map((cell) => [cellKey(rowIds[cell.row]!, colIds[cell.col]!), ctx.slot(cell.el.childNodes)]));
+    return tableIsland(ctx.alloc.alloc(1)[0]!, rowIds, colIds, cells);
+  },
   view: {
     render: (node, ctx) => {
       const el = document.createElement("table");

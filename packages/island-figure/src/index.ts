@@ -13,7 +13,7 @@
 // type-checks when this module is pulled into a DOM-less upstream program
 // (model/projection/fuzz) via `@zettel/test-islands`.
 import { bindImageStatus } from "./asset-status.js";
-import { defineIsland } from "@zettel/model";
+import { defineIsland, doc, island } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
 import type { Island, IslandRenderCtx } from "@zettel/view-dom/island-view";
@@ -167,10 +167,19 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 };
 
 // The figure a host lists in `islands` and its schema declares. Its one attribute, `width`, is a
-// mark on its position, written with `setIslandAttr`.
+// mark on its position, written with `setIslandAttr`. It claims a pasted `<img>`, or a
+// `<figure>` holding one, whose source is an asset; the `<figcaption>` becomes its caption.
 export const figure: Island = {
   definition: defineIsland("figure", { attrs: { width: "number" } }),
   view: { render: renderFigure },
+  fromHtml: (el, ctx) => {
+    const image = el.tagName === "IMG" ? el : el.tagName === "FIGURE" ? el.querySelector("img") : null;
+    const asset = /^(?:https?:\/\/[^/]+\/|\/)?(assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))(?:[?#].*)?$/i.exec(image?.getAttribute("src") ?? "")?.[1];
+    if (!asset) return null;
+    const alt = image!.getAttribute("alt");
+    return island(ctx.alloc.alloc(1)[0]!, "figure", { asset, ...(alt ? { alt } : {}) },
+      { [CAPTION]: ctx.slot(el.querySelector("figcaption")?.childNodes ?? []), [MEDIA]: doc() });
+  },
 };
 
 export { file, isFileProps, fileCardHtml, type FileProps } from "./file.js";

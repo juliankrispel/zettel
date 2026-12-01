@@ -3626,7 +3626,7 @@ export const mount = (
       // untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
-      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema);
+      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, islands);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that

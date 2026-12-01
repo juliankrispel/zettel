@@ -1,7 +1,8 @@
-import { apply, doc as makeDoc, island, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
+import { apply, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
-import { htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
+import { claimed, htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
+import type { Island } from "./islands/island-view.js";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -102,8 +103,10 @@ const markdownContent = (
   source: string,
   alloc: Allocator,
   at: number,
-  parent?: PositionId,
-  list?: ListLanding,
+  parent: PositionId | undefined,
+  list: ListLanding | undefined,
+  schema: Schema,
+  islands: readonly Island[],
 ): { content: Run[]; marks: PasteMark[]; inserted: number } => {
   const content: Run[] = [];
   const marks: PasteMark[] = [];
@@ -152,14 +155,13 @@ const markdownContent = (
         return;
       }
       case "image": {
-        emit("paragraph", { text: "", spans: [] }, parent);
-        content.push(island(
-          alloc.alloc(1)[0]!,
-          "figure",
-          { asset: block.src, alt: block.alt },
-          { caption: makeDoc(marker(alloc.alloc(1)[0]!, "paragraph")) },
-        ));
-        inserted += 1;
+        // Asked as the `<img>` it would be in HTML; unclaimed, it is its alt text.
+        const img = document.createElement("img");
+        img.setAttribute("src", block.src);
+        img.setAttribute("alt", block.alt);
+        const found = claimed(img, islands, alloc, schema);
+        if (found === null) emit("paragraph", { text: block.alt, spans: [] }, parent);
+        else { content.push(marker(found.host, "paragraph", {}, parent), found.run); inserted += 2; }
         return;
       }
     }
@@ -233,6 +235,7 @@ export const planEdit = (
   spans: readonly Span[] | undefined,
   clock: number,
   schema: Schema = defaultSchema,
+  islands: readonly Island[] = [],
 ): { txn: Transaction; caretAfter: number; selAfter?: { lo: number; hi: number } } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
   const count = positionCount(doc);
@@ -299,8 +302,8 @@ export const planEdit = (
           ? { list: intent.sibling.parent, ...(replacement || intent.into === undefined ? {} : { join: intent.into }), ...(intent.sibling.checked === undefined ? {} : { checked: intent.sibling.checked }) }
           : undefined;
         const built = intent.html
-          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing, schema)
-          : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent, landing);
+          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing, schema, islands)
+          : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent, landing, schema, islands);
         // Clipboard HTML that builds no content at all (markup with nothing this editor can place)
         // is not a paste of nothing: the plain text beside it still holds the words. Fall through
         // to the plain path below rather than commit an empty transaction, which the client

@@ -13,7 +13,7 @@
 // (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
 // in those DOM-less `tsc` programs.
-import type { IslandDef, PositionId } from "@zettel/model";
+import type { Allocator, Doc, IslandDef, IslandRun, PositionId } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
 
 // What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
@@ -46,4 +46,14 @@ export interface IslandView {
 export interface Island {
   readonly definition: IslandDef;
   readonly view: IslandView;
+  /** Asked by paste, in list order, for each pasted element at block level: the island to place
+   *  for `el`, or null to leave it to the next island and then to paste's own tag rules. */
+  readonly fromHtml?: (el: HTMLElement, ctx: PasteCtx) => IslandRun | null;
+}
+
+// What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted
+// nodes into a slot document by paste's own rules, asking the same islands.
+export interface PasteCtx {
+  readonly alloc: Allocator;
+  slot(nodes: Iterable<Node>): Doc;
 }

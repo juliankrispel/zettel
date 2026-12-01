@@ -302,6 +302,26 @@ test("a host island claims a pasted custom tag", () => {
   expect(materialize(islandRuns(handle.getDoc())[0]!.slots["body"]!)).toBe(" inside");
 });
 
+test("loose inline text before a claimed element is its own paragraph, before the island", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [callout], schema: calloutSchema });
+  caretInEmpty("p");
+  firePaste("one\nloose x\ninside", root, `<p>one</p>loose <b>x</b><my-callout>inside</my-callout>`);
+
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph one", "paragraph loose x", "paragraph [callout]"]);
+  expect(root.querySelector("strong")!.textContent).toBe("x");
+});
+
+test("an island that fromHtml returns under a type the schema does not declare is committed and drawn as the placeholder", () => {
+  const rogue: Island = { ...callout, fromHtml: (el, ctx) => claimsCallout(el, ctx, "undeclared") };
+  handle = mount(root, emptyParaDoc(), { islands: [rogue], schema: calloutSchema });
+  caretInEmpty("p");
+  firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
+
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph one", "paragraph [undeclared]"]);
+  expect([...root.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["one", "￼"]);
+  expect(root.querySelector("aside")).toBeNull();
+});
+
 test("a host island claims a pasted <aside data-tone> with the caret in a list item", () => {
   handle = mount(root, listDoc(), { islands: [callout], schema: calloutSchema });
   caretIn("li", 0, 3);
