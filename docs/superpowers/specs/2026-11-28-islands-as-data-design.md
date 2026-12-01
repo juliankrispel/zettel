@@ -807,6 +807,41 @@ Not established:
   reasoned, not observed; jsdom cannot show it.
 - No browser run; Playwright is never run.
 
+## A view sets its own attributes, as built (2026-12-01)
+
+Branch `view-sets-attr`. Approved by Julian as shown in the design artifact. Earlier sections
+that mention `resizeImage` or the `zettel-image-resize` event describe what this removed.
+
+- `IslandRenderCtx.setAttr(name, value)`. Called after drawing, from the view's handlers.
+  It throws for a name the definition does not declare, for a value that does not fit the
+  declared type (the readers' own test, exported from projection as `attrFits`), and when
+  called while the view is still drawing.
+- Under a mount it is one root commit of `setIslandAttr` through the route of
+  `handle.dispatchRoot`: one undo step, `onCommit` once. The island's path is read at call
+  time from where its element sits (painted slot elements are remembered against their
+  island and key), so it reaches an island nested in a cell with the caret anywhere. An
+  element no longer under the mount's root changes nothing.
+- With no mount (`render`, `renderInert`, bare `reconcile`) a valid call does nothing.
+- A call made during another change waits for it and lands as its own change.
+- The figure's resize handle calls `ctx.setAttr("width", …)`. The editor's listener, its
+  `figure` check and the `input` event it fired on the root after a resize are gone;
+  nothing in this repository listened for that event.
+- `setAttr` is a required member of `IslandRenderCtx`.
+
+Size: non-test source +77 / −49 in 8 files. The plan asked for a net removal and did not
+get one.
+
+Not established:
+
+- The fix commit was read by me in full (non-test source) and by no reviewer.
+- No refusal of the commit is reachable through `setAttr` once name and type are checked, so
+  "a refused change throws to the caller" has no test.
+- `setAttr` from a custom element's `connectedCallback` during the first draw is untested.
+- A drag in progress when a peer's change rebuilds the figure is dropped (reasoned).
+- `packages/markdown/src/from-doc.ts` is now the one place outside the island packages
+  that names `figure`.
+- No browser run; Playwright is never run.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
