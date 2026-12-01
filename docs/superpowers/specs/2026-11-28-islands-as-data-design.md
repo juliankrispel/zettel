@@ -754,7 +754,12 @@ wins: none of those exist.
 Not established:
 
 - The fix commit (the attribute comparison, the defaults, `editor.schema`, `builtinIslands`)
-  was read by me in its source hunks and by no reviewer.
+  was read by me in its source hunks (not its test hunks) and by no reviewer.
+- With the figure left out of `islands`, `createEditor` still listens for
+  `zettel-image-resize` and would write a `width` the schema does not declare. Only the
+  figure's view sends that event. Read, not run.
+- The test `mount's check treats an island named like an Object.prototype member as
+  undeclared` was red only on the old message text; the guard already held.
 - The comparison is of declared attributes only, which is all a definition holds today.
 - Demos build their own schema now and were edited by reading. Playwright is never run.
 - `tableIsland` builds an island RUN, not an `Island`; the name is now misleading and was
