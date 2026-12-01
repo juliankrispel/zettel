@@ -765,6 +765,48 @@ Not established:
 - `tableIsland` builds an island RUN, not an `Island`; the name is now misleading and was
   left.
 
+## Islands claim paste, as built (2026-12-01)
+
+Branch `islands-claim-paste`. Julian approved `fromHtml` only (no `create` member) and the
+deletion of `packages/editor/src/block-insertion.ts`, which had no caller in this repository.
+
+- `Island.fromHtml?: (el) => ((ctx: PasteCtx) => IslandRun) | null`. The island decides from
+  the element alone and returns null to pass, or a builder. Core then places any loose text
+  before it, mints an empty host paragraph, and calls the builder; inserted ids must ascend,
+  so only the builder may allocate. (The approved signature was `(el, ctx) => IslandRun |
+  null`; it needed a wrapping allocator with a side effect on first use. My call.)
+- Asked: every element at block level in pasted HTML, in list order, first answer wins; the
+  image in a `<p>` holding only an image; a pasted markdown image, as an inert `<img>`.
+  `ctx.slot` reads nested HTML with the same islands, so a figure in a pasted cell is a
+  figure.
+- A builder that returns another island type than its own definition's throws
+  `paste: island "<name>" built a "<type>"`; the paste is cancelled and the document is
+  untouched. The paste event is now cancelled before planning.
+- Unclaimed: `<figure>` → its caption as blocks, else the alt text; `<img>` → its alt text;
+  `<table>` → each cell's content as blocks (my call; with no table island a table used to
+  be a placeholder character).
+- `packages/view-dom` names no island type. The table's cell-key layout is written once.
+- Deleted with the insertion module: `insertionSiteAt`, `blockInsertionOps`, and "insert
+  details".
+
+Limits, known and left:
+
+- An element is asked only where paste treats it as a block. A custom tag pasted on its own
+  with only inline content, a `<p>` or `<div>` inside an `<li>`, and a nested `<ul>` are not
+  asked.
+- In a list, a claimed island's host paragraph lands after the list, as a figure's did
+  before.
+- Still naming a type outside the island packages: `packages/editor/src/editor.ts` (the
+  figure's resize event) and `packages/markdown/src/from-doc.ts` (a figure as an image).
+
+Not established:
+
+- The decide-then-build commit and the cancel-before-planning commit were read by me in
+  their source hunks and by no reviewer.
+- That creating the markdown `<img>` in the live document started a network request is
+  reasoned, not observed; jsdom cannot show it.
+- No browser run; Playwright is never run.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
