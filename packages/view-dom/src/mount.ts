@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
 import { blockBefore, keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
-import { defaultKeys } from "./default-keys.js";
+import { defaultKeys, splitInQuote, splitQuote } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -3296,25 +3296,6 @@ export const mount = (
 
       if (intent.kind === "split") {
         const bi = blockInfo(lo);
-        // DOOR 3 of 3 (see MountCapabilities), and the only one gated in PART. This fold has
-        // three branches and they do not have the same reach:
-        //  - `list-item` (below) REPRODUCES the caret's existing parent, so Enter in a flat item
-        //    makes another flat item. It cannot deepen and cannot mint a container, so it stays
-        //    live on every surface -- a flat list vocabulary NEEDS it.
-        //  - the two BLOCKQUOTE branches manufacture a container: a quoted paragraph gets a
-        //    quoted sibling, and a LEAF quote is normalized into `blockquote > paragraph,
-        //    paragraph` outright. Neither shape survives a flat block sequence.
-        // `inheritQuoteContextOnSplit: false` skips exactly those two OUTCOMES -- not the whole
-        // branches, and the difference is the `emptyExit` arms.
-        //
-        // `emptyExit` IS NOT A DOOR. planEdit spells it `turnInto(markerId, "paragraph")` +
-        // `indent(markerId, "root")` (input.ts:119-133): it mints no marker, splices nothing, and
-        // leaves a FLAT ROOT PARAGRAPH where a quoted line was. It REMOVES structure. Gating it
-        // would be gating the one arm that cannot possibly build what a flat format refuses --
-        // and it is not free to gate: an empty blockquote left standing is exported by
-        // `from-doc.ts`'s blockquote case, which (unlike its `paragraph` case) has no
-        // empty-inline drop, so a stray `"> "` line the author never typed is PERSISTED into the
-        // markdown. Both arms below therefore stay live whatever this capability says.
         const quoteFold = opts?.capabilities?.inheritQuoteContextOnSplit !== false;
         if (bi && bi.type === "list-item" && bi.parent !== "root" && isBlockEmpty(bi) && lo === hi) {
           // ENTER ON AN EMPTY ITEM IS SHIFT+TAB. It leaves ONE level, in place: a nested item
@@ -3328,29 +3309,15 @@ export const mount = (
           return;
         }
         // A range over a region this surface hides is left to the plain split, which carves it.
-        const edit = carve === undefined ? editAt({ lo: intent.lo, hi: intent.hi }, boundTo("Enter"), "Enter") : null;
+        const commands = boundTo("Enter").filter((c) => quoteFold || (c !== splitInQuote && c !== splitQuote));
+        const edit = carve === undefined ? editAt({ lo: intent.lo, hi: intent.hi }, commands, "Enter") : null;
         if (edit !== null) {
           e.preventDefault();
           if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
           loop.runExclusive(() => applyEdit(selBefore, edit));
           return;
         }
-        if (bi && ["paragraph", "heading", "heading-2", "heading-3"].includes(bi.type) && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
-          if (isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
-          else if (quoteFold) intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
-        } else if (bi && bi.type === "blockquote") {
-          // The three arms keep their ORIGINAL precedence -- has-children before is-empty --
-          // because a CONTAINER quote is `isBlockEmpty` too (its marker is immediately followed
-          // by its first child's marker), so testing emptiness first would turn a quoted Enter
-          // into an exit on the document surface. Only the gating is new.
-          const hasKids = hasChildBlocks(bi.markerId);
-          if (!hasKids && isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
-          else if (quoteFold) {
-            intent = hasKids
-              ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
-              : { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
-          }
-        } else if (bi && bi.type !== "details" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "details") {
+        if (bi && bi.type !== "details" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "details") {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         }
       }

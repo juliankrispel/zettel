@@ -1,5 +1,5 @@
-import { defaultBlocks, defaultMarks, indent, pidEquals, turnInto } from "@zettel/model";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, split, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
+import { defaultBlocks, defaultMarks, indent, marker, pidEquals, spliceAt, turnInto } from "@zettel/model";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, split, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 
 const bold = toggleMark(defaultMarks.bold);
 const italic = toggleMark(defaultMarks.italic);
@@ -60,6 +60,45 @@ export const splitListItem: Command = (state) => {
   });
 };
 
+const QUOTED = ["paragraph", "heading", "heading-2", "heading-3"];
+const quotedLine = (block: BlockHandle): boolean => QUOTED.includes(block.type) && block.parent?.type === "blockquote";
+
+// Enter at the start of an empty line in a quote, or in an empty quote with nothing inside it,
+// leaves the quote: the block becomes a top-level paragraph, and nothing is deleted.
+export const leaveQuote: Command = (state) => {
+  const block = startBlock(state.selection);
+  if (block === undefined || !block.isEmpty) return null;
+  return quotedLine(block) || (block.type === "blockquote" && block.children.length === 0) ? leave(state, block) : null;
+};
+
+// Enter on a line in a quote makes another line in that quote; in a quote that holds lines, a
+// line of its own.
+export const splitInQuote: Command = (state) => {
+  const block = startBlock(state.selection);
+  if (block === undefined) return null;
+  if (block.type === "blockquote") return block.children.length > 0 ? split(state, { block: defaultBlocks.paragraph, parent: block }) : null;
+  const quote = block.parent;
+  return quote !== undefined && quotedLine(block) && !block.isEmpty ? split(state, { block: defaultBlocks.paragraph, parent: quote }) : null;
+};
+
+// Enter in a quote that holds its own text turns it into a quote of two paragraphs: the text
+// before the caret, and the text after it, where the caret goes.
+export const splitQuote: Command = (state) => {
+  const { doc, selection: s } = state;
+  const block = startBlock(s);
+  if (s.kind === "island" || block?.type !== "blockquote" || block.isEmpty || block.children.length > 0) return null;
+  const [from, to] = s.kind === "cursor" ? [s, s] : [s.start, s.end];
+  const start = offsetAt(doc, { block, offset: 0 }), lo = offsetAt(doc, from), hi = offsetAt(doc, to);
+  const lid = hi > lo ? state.id() : undefined;
+  const first = marker(state.id(), "paragraph", {}, block.id), second = marker(state.id(), "paragraph", {}, block.id);
+  return {
+    ops: lo === start
+      ? [spliceAt(doc, lo, hi - lo, [first, second], undefined, undefined, lid)]
+      : [spliceAt(doc, start, 0, [first]), spliceAt(doc, lo, hi - lo, [second], undefined, undefined, lid)],
+    selection: { anchor: { block: second.id, offset: 0 } },
+  };
+};
+
 // The keys a surface has when its host passes none.
 export const defaultKeys: readonly Keymap[] = [keymap({
   "Mod-b": [bold],
@@ -74,5 +113,5 @@ export const defaultKeys: readonly Keymap[] = [keymap({
   "Shift-Backspace": [joinListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
-  Enter: [splitListItem],
+  Enter: [splitListItem, leaveQuote, splitInQuote, splitQuote],
 })];

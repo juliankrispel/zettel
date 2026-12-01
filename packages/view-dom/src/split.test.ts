@@ -6,7 +6,7 @@ import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { keymap, split, type Command, type Edit, type EditorState } from "./commands.js";
-import { defaultKeys, splitListItem } from "./default-keys.js";
+import { defaultKeys, leaveQuote, splitListItem } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -192,7 +192,8 @@ test("a quote inside a details, with a keymap that leaves quotes flat", () => {
   enter();
   const made = newBlock();
   type("more");
-  expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\nparagraph "more"', { type: "paragraph", parent: "root" }]);
+  // Before this slice the plain split made a top-level paragraph after the details.
+  expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\n  paragraph "more"', { type: "paragraph", parent: "d:0" }]);
 });
 
 // Records each time it is asked, and claims nothing.
@@ -317,6 +318,43 @@ test("keys: [] and Enter in a list item", () => {
   expect(enter().defaultPrevented).toBe(true);
   // The plain split's top-level paragraph is stored between the items and drawn after the list.
   expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['list\n  list-item "a"\n  list-item "de"\nparagraph "bc"', { from: 4, to: 4 }, { type: "paragraph", parent: "root" }]);
+});
+
+// blockquote > paragraph "quoted", then an empty quoted paragraph: "quoted" is 2..7, the empty one's caret 9.
+const Q = pid("q", 0);
+const quoted = (): Doc => doc(
+  marker(Q, "blockquote"),
+  marker(pid("q", 1), "paragraph", {}, Q), text(pid("q", 2), "quoted"),
+  marker(pid("q", 20), "paragraph", {}, Q),
+);
+
+test("keys: [] and Enter in a quoted paragraph", () => {
+  start(quoted(), { keys: [] });
+  select(8);
+  expect(enter().defaultPrevented).toBe(true);
+  // The plain split's top-level paragraph is stored between the quoted ones and drawn after the quote.
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  paragraph "quoted"\n  paragraph\nparagraph', { from: 9, to: 9 }, { type: "paragraph", parent: "root" }]);
+});
+
+test("a keymap without splitInQuote and splitQuote leaves a quote flat on Enter, and leaveQuote still leaves it", () => {
+  const flat = [keymap({ Enter: [splitListItem, leaveQuote] })];
+  start(doc(marker(Q, "blockquote"), text(pid("q", 1), "quoted")), { keys: flat });
+  select(7);
+  enter();
+  type("more");
+  expect(shape()).toBe('blockquote "quoted"\nparagraph "more"');
+
+  start(quoted(), { keys: flat });
+  select(8);
+  enter();
+  type("more");
+  expect(shape()).toBe('blockquote\n  paragraph "quoted"\n  paragraph\nparagraph "more"');
+
+  start(quoted(), { keys: flat });
+  select(9);
+  enter();
+  type("out");
+  expect([shape(), newBlock()]).toEqual(['blockquote\n  paragraph "quoted"\nparagraph "out"', { type: "paragraph", parent: "root" }]);
 });
 
 test("Enter in a list inside a table cell splits in that cell", () => {
