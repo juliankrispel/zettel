@@ -822,7 +822,9 @@ that mention `resizeImage` or the `zettel-image-resize` event describe what this
   island and key), so it reaches an island nested in a cell with the caret anywhere. An
   element no longer under the mount's root changes nothing.
 - With no mount (`render`, `renderInert`, bare `reconcile`) a valid call does nothing.
-- A call made during another change waits for it and lands as its own change.
+- A call made during another change lands as its own change with its own undo step. That
+  it WAITS for the outer change is pinned for a call from an `onCommit` listener only.
+- Undo and redo of a nested island's attribute are pinned (the figure-in-a-cell test).
 - The figure's resize handle calls `ctx.setAttr("width", …)`. The editor's listener, its
   `figure` check and the `input` event it fired on the root after a resize are gone;
   nothing in this repository listened for that event.
@@ -834,6 +836,12 @@ get one.
 Not established:
 
 - The fix commit was read by me in full (non-test source) and by no reviewer.
+- A caret inside the island's own editable slot when `setAttr` redraws the island (a callout
+  with a body and a tone button): not tested.
+- The plan's note that no test drove the resize handle at base was wrong; two editor tests
+  did.
+- "Only top-level islands' slots are bound for editing" (so a nested figure's caption is not
+  editable) is read from a comment in `enumerateHostBindings`, not run.
 - No refusal of the commit is reachable through `setAttr` once name and type are checked, so
   "a refused change throws to the caller" has no test.
 - `setAttr` from a custom element's `connectedCallback` during the first draw is untested.

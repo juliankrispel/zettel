@@ -86,6 +86,13 @@ test("a figure inside a table cell is resized in its cell, with the caret in the
   expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(400);
   expect(attrsOf(handle.getDoc(), T, testSchema)["width"]).toBeUndefined();
   expect(commits.map((t) => t.ops.map((op) => op.path))).toEqual([[cellPath], [cellPath], [cellPath]]);
+
+  handle.undo();
+  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(300);
+  expect(figureEl().querySelector("img")!.style.width).toBe("300px");
+  handle.redo();
+  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(400);
+  expect(figureEl().querySelector("img")!.style.width).toBe("400px");
 });
 
 test("a figure in a table in a table cell is reached by a two-step path", () => {
@@ -256,7 +263,7 @@ test("a setAttr from an onCommit listener waits for that listener to return and 
   expect(commits).toHaveLength(2);
 });
 
-test("a setAttr from a handler that fires during a DOM sync waits for the sync and lands as its own change", () => {
+test("a setAttr from a handler that fires during a DOM sync lands as its own change with its own undo step", () => {
   handle = mountWith(calloutDoc(), [callout], calloutSchema);
   // OTHER's shell is rebuilt by its own change; its <x-gone> leaving the document asks CALLOUT to change.
   onGone = () => ctxOf(CALLOUT).setAttr("tone", "queued");
