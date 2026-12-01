@@ -1,5 +1,5 @@
 import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
-import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
+import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
@@ -7,7 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { keyOf, offsetsOf, setMark, toggleMark, type Command, type Edit, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
+import { keyOf, offsetsOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -927,10 +927,8 @@ export const mount = (
     // is always exactly THIS generation's map. Each reconcile call below is handed the current
     // `nodeMap` as `prev` and its return immediately REPLACES this binding -- the old generation's
     // reference is dropped right here, never retained alongside the new one.
-    let gen = (() => {
-      const doc = ctx.getDoc();
-      return reconcileWith(hostEl, ctx.project(doc), undefined, byType);
-    })();
+    let tree = ctx.project(ctx.getDoc());
+    let gen = reconcileWith(hostEl, tree, undefined, byType);
     let map: OffsetMap = gen.offsetMap;
     let nodeMap: NodeMap = gen.nodeMap;
     let lastTouched = gen.touched;
@@ -1637,8 +1635,8 @@ export const mount = (
     // takeRecords, exactly as the root path does) is what keeps them from being
     // miscounted as escapes with two (or more) bindings live.
     const reconcileHost = (): void => {
-      const doc = ctx.getDoc();
-      gen = reconcileWith(hostEl, ctx.project(doc), nodeMap, byType); // `nodeMap` here is still the PREVIOUS generation
+      tree = ctx.project(ctx.getDoc());
+      gen = reconcileWith(hostEl, tree, nodeMap, byType); // `nodeMap` here is still the PREVIOUS generation
       map = gen.offsetMap;
       nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
       lastTouched = gen.touched;
@@ -1722,25 +1720,59 @@ export const mount = (
       }
     };
 
-    // A point at a model offset: the block whose text holds it, and where in that text.
-    const pointAt = (doc: Doc, o: number): Point | null => {
-      const bi = blockInfo(o);
-      const text = bi === null ? null : blockModelTextOf(doc, bi.markerId);
-      if (bi === null || text === null) return null;
-      const attrs = fitting(attributesAt(doc, bi.off), schema.block(bi.type)?.attrs ?? {});
-      return { block: { id: bi.markerId, type: bi.type, attrs, text, length: text.length, isEmpty: text.length === 0 }, offset: o - bi.off - 1 };
+    // The blocks of `doc` as this host last drew them, one handle per block, each made when first
+    // reached. Where a handle is drawn is looked up only when it is asked.
+    const drawnBlocks = (doc: Doc) => {
+      const drawn = tree;
+      const made = new Map<string, BlockHandle | null>();
+      const placeOf = (id: PositionId, nodes: readonly ChildNode[] = drawn.children, parent?: BlockNode): { node: BlockNode; parent: BlockNode | undefined } | undefined => {
+        for (const n of nodes) {
+          if (n.kind === "block" && pidEquals(n.id, id)) return { node: n, parent };
+          const found = placeOf(id, n.children, n.kind === "block" ? n : parent);
+          if (found !== undefined) return found;
+        }
+        return undefined;
+      };
+      const handlesIn = (nodes: readonly ChildNode[]): BlockHandle[] => nodes.flatMap((n) => {
+        if (n.kind === "shadow") return handlesIn(n.children);
+        const b = handleOf(n.id);
+        return b === null ? [] : [b];
+      });
+      const handleOf = (id: PositionId): BlockHandle | null => {
+        const key = `${id.peer}:${id.counter}`;
+        if (!made.has(key)) {
+          const bi = infoForMarker(id, doc);
+          const text = bi === null ? null : blockModelTextOf(doc, id);
+          made.set(key, bi === null || text === null ? null : {
+            id, type: bi.type, attrs: fitting(attributesAt(doc, bi.off), schema.block(bi.type)?.attrs ?? {}),
+            text, length: text.length, isEmpty: text.length === 0,
+            get parent() {
+              const p = placeOf(id)?.parent;
+              return (p === undefined ? null : handleOf(p.id)) ?? undefined;
+            },
+            get children() { return handlesIn(placeOf(id)?.node.children ?? []); },
+          });
+        }
+        return made.get(key) ?? null;
+      };
+      return { handleOf, top: () => handlesIn(drawn.children) };
     };
 
     // The selection `r` as a command reads it, or null when it names no block.
-    const selectionAt = (doc: Doc, r: Sel): EditorSelection | null => {
+    const selectionAt = (doc: Doc, r: Sel, handleOf: (id: PositionId) => BlockHandle | null): EditorSelection | null => {
       if (r.hi === r.lo + 1) {
         for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
           if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType } };
           break;
         }
       }
-      const start = pointAt(doc, r.lo);
-      const end = r.hi === r.lo ? start : pointAt(doc, r.hi);
+      const pointAt = (o: number): Point | null => {
+        const bi = blockInfo(o);
+        const block = bi === null ? null : handleOf(bi.markerId);
+        return bi === null || block === null ? null : { block, offset: o - bi.off - 1 };
+      };
+      const start = pointAt(r.lo);
+      const end = r.hi === r.lo ? start : pointAt(r.hi);
       if (start === null || end === null) return null;
       if (r.hi === r.lo) return { kind: "cursor", ...start };
       return r.backward === true ? { kind: "range", anchor: end, focus: start, start, end } : { kind: "range", anchor: start, focus: end, start, end };
@@ -1748,9 +1780,13 @@ export const mount = (
 
     const stateAt = (r: Sel): EditorState | null => {
       const doc = ctx.getDoc();
-      const selection = selectionAt(doc, r);
+      const drawn = drawnBlocks(doc);
+      const selection = selectionAt(doc, r, drawn.handleOf);
       if (selection === null) return null;
-      return { doc, schema, selection, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]! };
+      return {
+        doc, schema, selection, get blocks() { return drawn.top(); },
+        ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]!,
+      };
     };
 
     // The first edit `commands` return for the selection `r`. A command that throws is skipped

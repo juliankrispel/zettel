@@ -9,6 +9,8 @@ export interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
   readonly selection: EditorSelection;
+  /** The blocks at the top level, as the surface draws them. */
+  readonly blocks: readonly BlockHandle[];
   /** Set only after a mark was toggled at this cursor: the marks the next typed text gets. */
   readonly nextMarks?: ReadonlySet<string>;
   /** A fresh id for an op. One left unused leaves a harmless gap. */
@@ -16,7 +18,9 @@ export interface EditorState {
 }
 
 // One block, as this state reads it. `text` reads an island or inline object as U+FFFC, so its
-// length is `length`: positions, not characters.
+// length is `length`: positions, not characters. `parent` and `children` are where the surface
+// draws it, which can differ from where it is stored; a container the reading made up to repair
+// the document has no id and is skipped.
 export interface BlockHandle {
   readonly id: PositionId;
   readonly type: string;
@@ -24,6 +28,10 @@ export interface BlockHandle {
   readonly text: string;
   readonly length: number;
   readonly isEmpty: boolean;
+  /** The block it is drawn inside; undefined at the top level. */
+  readonly parent: BlockHandle | undefined;
+  /** The blocks drawn inside it, in order. */
+  readonly children: readonly BlockHandle[];
 }
 export interface Point { readonly block: BlockHandle; readonly offset: number }
 // `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
@@ -80,6 +88,27 @@ const at = (doc: Doc, id: PositionId): number => {
 
 // A point's offset in its document.
 export const offsetAt = (doc: Doc, p: Point): number => at(doc, p.block.id) + 1 + p.offset;
+
+// The drawn block nearest `block` in document order on one side, containers included.
+const nearest = (state: EditorState, block: BlockHandle, side: 1 | -1): BlockHandle | undefined => {
+  const here = at(state.doc, block.id);
+  let best: { block: BlockHandle; distance: number } | undefined;
+  const visit = (blocks: readonly BlockHandle[]): void => {
+    for (const b of blocks) {
+      const distance = (at(state.doc, b.id) - here) * side;
+      if (distance > 0 && (best === undefined || distance < best.distance)) best = { block: b, distance };
+      visit(b.children);
+    }
+  };
+  visit(state.blocks);
+  return best?.block;
+};
+export const blockBefore = (state: EditorState, block: BlockHandle): BlockHandle | undefined => nearest(state, block, -1);
+export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle | undefined => nearest(state, block, 1);
+
+// A cursor at its block's first or last position.
+export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;
+export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === s.block.length;
 
 // A selection as document offsets, `backward` when the focus is before the anchor.
 export const offsetsOf = (doc: Doc, s: EditorSelection): { lo: number; hi: number; backward?: boolean } => {
