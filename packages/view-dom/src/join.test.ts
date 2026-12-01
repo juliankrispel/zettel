@@ -497,6 +497,43 @@ test("keys: [] and Delete at the end of a list item before a nested list", () =>
   expect(liveMarkers(h().getDoc()).map((m) => `${m.peer}:${m.counter}`)).toEqual(["l:0", "a:0", "c:0"]);
 });
 
+for (const hidden of ["paragraph", "blockquote"]) {
+  test(`Delete at the end of a list item before a hidden ${hidden}`, () => {
+    const d = doc(
+      marker(pid("l", 0), "list"),
+      marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
+      marker(pid("h", 0), hidden), text(pid("h", 1), "h"),
+    );
+    start(d, { showBlock: (type) => type !== hidden });
+    caretAt(3);
+    let prevented: (boolean | undefined)[] = [];
+    const errors = errorsDuring(() => { prevented = [key("Delete").defaultPrevented, deleteForward().defaultPrevented]; });
+    // No command claims it; the generic delete refuses it. Nothing changes.
+    expect([errors, prevented, h().getDoc(), h().selectionOffsets()]).toEqual([[], [false, true], d, { from: 3, to: 3 }]);
+  });
+}
+
+// list [ "a😀", "b" ]: the emoji is two positions, so "a😀" ends at 5 and "b" starts at 6.
+const emojiItems = (): Doc => doc(
+  marker(pid("l", 0), "list"),
+  marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a😀"),
+  marker(pid("b", 0), "list-item", {}, pid("l", 0)), text(pid("b", 1), "b"),
+);
+
+test("Delete at the end of a list item that ends in an emoji pulls the next item up", () => {
+  expect(deleteAtEnd(emojiItems(), 5).defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "a😀b"', { from: 5, to: 5 }]);
+});
+
+test("Backspace joins onto a block that ends in an emoji and the caret lands after it", () => {
+  start(emojiItems());
+  caretAt(6);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "a😀b"', { from: 5, to: 5 }]);
+  const caret = window.getSelection()!;
+  expect(caret.anchorNode!.textContent!.slice(0, caret.anchorOffset)).toBe("a😀");
+});
+
 test("Delete at the end of a list item before a level-2 heading changes nothing (kept oversight)", () => {
   const d = doc(
     marker(pid("l", 0), "list"),
