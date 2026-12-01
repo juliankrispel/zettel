@@ -96,6 +96,22 @@ test("a figure inside a table cell is resized in its cell, with the caret in the
   expect(figureEl().querySelector("img")!.style.width).toBe("400px");
 });
 
+test("a figure's setAttr with the caret in its own cell leaves the caret in that cell", () => {
+  let ctx: IslandRenderCtx | undefined;
+  const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
+  handle = mountWith(figureInCellDoc(), [...defaultViews, table, spy], testSchema);
+  const cellP = root.querySelector("td p")!;
+  const range = document.createRange();
+  range.setStart(cellP, 0);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  ctx!.setAttr("width", 300);
+  const s = window.getSelection()!;
+  expect([s.anchorNode, s.anchorOffset]).toEqual([cellP, 0]);
+  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(300);
+});
+
 test("a figure in a table in a table cell is reached by a two-step path", () => {
   const T2 = pid("tbl", 1);
   const deepPath: Path = [...cellPath, { islandId: T2, slotId: cellKey(R, C) }];

@@ -507,12 +507,19 @@ export const mount = (
     if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
     listed.add(`${kind} ${name}`);
   }
-  // A view's `ctx.setAttr`: a root commit at the block's or island's path, read from where its
-  // element sits. A block's attribute is a mark over its marker, the same op `setIslandAttr` writes
-  // from an island's id. An element no longer under this root (rebuilt, or deleted) changes nothing.
-  const byType = viewsByType(views, (el, id, name, value) => loop.runExclusive(() => {
+  // A view's `ctx.setAttr`: a commit through the binding that owns the element, at the block's or
+  // island's path in it (a cell's binding adds its own prefix). A block's attribute is a mark over
+  // its marker, the same op `setIslandAttr` writes from an island's id. An element no longer under
+  // this root (rebuilt, or deleted) changes nothing.
+  const byType = viewsByType(views, (definition, el, id, name, value) => loop.runExclusive(() => {
+    if (definition.kind === "block" && !Object.hasOwn(own(schema.data.blocks, definition.name)?.attrs ?? {}, name)) {
+      throw new Error(`setAttr: the schema declares no attribute "${name}" on block "${definition.name}"`);
+    }
     const path = slotPath(el, rootEl);
-    if (path !== undefined) rootBinding.dispatch(setIslandAttr(id, name, value, alloc.alloc(1)[0]!, path));
+    if (path === undefined) return;
+    const cell = path.length === 0 ? undefined : cellBindings.get(pathKey(path));
+    const op = setIslandAttr(id, name, value, alloc.alloc(1)[0]!, cell === undefined ? path : []);
+    (cell?.binding ?? rootBinding).dispatch(op);
   }));
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
@@ -1421,20 +1428,18 @@ export const mount = (
       // should act on it (route to its own pending-format bookkeeping); a caret
       // that moved into another host is not this binding's concern.
       if (isForeign(selAnchor())) return;
-      // A task checkbox is synthetic DOM before the item's text. Chromium can
-      // expose `(li, 0)` as an extra keyboard stop; turn it into text-start.
+      // A view's control is synthetic DOM before the block's text (a task's checkbox). Chromium can
+      // expose `(block, 0)` as an extra keyboard stop; turn it into text-start.
       const s = window.getSelection();
       const anchor = s?.anchorNode;
       if (
         !normalizingTaskBoundary &&
         s?.isCollapsed === true &&
         anchor instanceof HTMLElement &&
-        anchor.tagName === "LI" &&
         s.anchorOffset === 0 &&
-        Array.from(anchor.children).some(
-          (child) => child.tagName === "INPUT" && child.getAttribute("data-z-task-checkbox") === "true",
-        )
-        // ...AND THE MAP KNOWS THIS ITEM. `domPointToOffset` throws for a node the map has not
+        anchor.firstChild !== null &&
+        viewOwned.has(anchor.firstChild)
+        // ...AND THE MAP KNOWS THIS BLOCK. `domPointToOffset` throws for a node the map has not
         // got (a list item this render has just created, before the map is rebuilt), and this
         // runs inside a document-level selectionchange listener: typing "[ ] " in the reading
         // page's document threw on every keystroke (87 console errors in one scene) with nothing

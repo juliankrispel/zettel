@@ -8,7 +8,7 @@ import { defaultViews } from "./default-views.js";
 // captureInline). `setAttr` is what a view's `ctx.setAttr` hands its block's or island's element to
 // once the name is checked: a mount's commit, or nothing. Maps, so a type named `constructor` or
 // `toString` finds no view rather than a function. Omitted views are `defaultViews`.
-export type SetAttr = (el: HTMLElement, id: PositionId, name: string, value: string | number | boolean) => void;
+export type SetAttr = (definition: BlockDef | IslandDef, el: HTMLElement, id: PositionId, name: string, value: string | number | boolean) => void;
 export interface ViewsByType {
   readonly blocks: ReadonlyMap<string, Block>;
   readonly islands: ReadonlyMap<string, Island>;
@@ -53,12 +53,13 @@ export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: Set
 // while the view draws (`drawn.done` is set once it has returned), then hands the element it
 // returned to `byType.setAttr`.
 interface Drawn { done: boolean; el?: HTMLElement }
-const setAttrOf = (byType: ViewsByType, { kind, name, attrs }: BlockDef | IslandDef, id: PositionId | undefined, drawn: Drawn) =>
+const setAttrOf = (byType: ViewsByType, definition: BlockDef | IslandDef, id: PositionId | undefined, drawn: Drawn) =>
   (attr: string, value: AttrValue<AttrType>): void => {
+    const { kind, name, attrs } = definition;
     if (!Object.hasOwn(attrs, attr)) throw new Error(`setAttr: ${kind} "${name}" declares no attribute "${attr}"`);
     if (!attrFits(value, attrs[attr]!)) throw new Error(`setAttr: ${kind} "${name}" attribute "${attr}" takes ${JSON.stringify(attrs[attr])}`);
     if (!drawn.done) throw new Error("setAttr: called while drawing");
-    if (drawn.el !== undefined && id !== undefined) byType.setAttr?.(drawn.el, id, attr, value);
+    if (drawn.el !== undefined && id !== undefined) byType.setAttr?.(definition, drawn.el, id, attr, value);
   };
 
 // A block's element: its listed view's, or a `<div data-block-type>` when it has none. What it was
@@ -90,6 +91,7 @@ export const blockElement = (blockType: string, attrs: Readonly<Record<string, u
     } finally {
       drawn.done = true;
     }
+    if (drawnAs.has(el)) throw new Error(`block view "${blockType}" returned an element it returned before`);
     drawn.el = el;
     const host = drawn.host ?? el;
     if (!el.contains(host)) throw new Error(`block view "${blockType}": ctx.text takes an element inside the one it returns`);

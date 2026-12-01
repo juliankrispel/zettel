@@ -130,9 +130,9 @@ export const removeMark = (
   return path && path.length ? { ...base, path } : base;
 };
 
-// One attribute of one island, from its id alone: both anchors name the island, which is what the
-// fixed edge rule gives a mark over [off, off + 1). No document, no schema: it cannot land on a
-// neighbour or spread. `undefined` clears.
+// One attribute at one position, an island's or a block's marker, from its id alone: both anchors
+// name it, which is what the fixed edge rule gives a mark over [off, off + 1). No document, no
+// schema: it cannot land on a neighbour or spread. `undefined` clears.
 export const setIslandAttr = (
   islandId: PositionId, name: string, value: unknown, id: MarkOpId, path?: Path,
 ): MarkChange => {

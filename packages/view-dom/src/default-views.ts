@@ -48,7 +48,7 @@ const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
 });
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
-// it places the caret. `data-z-card-part` makes paste drop the toggle from copied HTML.
+// it places the caret. `data-z-card-part` is kept so the default DOM is unchanged; paste already strips every `button`.
 const details = view(defaultBlocks.details, (_attrs, ctx) => {
   const el = document.createElement("details");
   const summary = document.createElement("summary");

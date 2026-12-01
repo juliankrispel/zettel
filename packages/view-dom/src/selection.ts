@@ -1,6 +1,6 @@
 import { offsetOf } from "@zettel/model";
 import type { Doc, PositionId } from "@zettel/model";
-import type { OffsetMap, OffsetMapEntry } from "./render.js";
+import { hostOf, viewOwned, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 type BlockEntry = OffsetMapEntry;
 
@@ -102,7 +102,8 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     if (childBlocks.length > 0 && entry.inlines.length > 0) return start;
     // OWN content (leaf, or domOffset within this block's own inlines): sum inline lengths.
     let acc = start;
-    for (let i = 0; i < domOffset && i < entry.inlines.length; i++) acc += entry.inlines[i]!.len;
+    const own = Array.from(el.childNodes).slice(0, domOffset).filter((n) => !viewOwned.has(n)).length;
+    for (let i = 0; i < own && i < entry.inlines.length; i++) acc += entry.inlines[i]!.len;
     return acc;
   }
 
@@ -179,9 +180,8 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
     //
     // An own filler is already a real caret line, even when child blocks follow it.
     if (el.firstElementChild?.tagName === "BR") return { node: el, offset: 0 };
-    if (el.tagName === "DETAILS" && el.firstElementChild?.tagName === "SUMMARY") {
-      return { node: el.firstElementChild, offset: 0 };
-    }
+    const host = hostOf(el);
+    if (host !== el) return { node: host, offset: 0 };
     // Container boundary: descend to the deepest first-descendant leaf and land
     // on its text node (a bare container element is a poor endpoint).
     let cur: HTMLElement = el;
