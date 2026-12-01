@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
-import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
+import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, inlineObjectElements, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -72,6 +72,9 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
       // cleanup) -- exactly the kind of live-caret/Selection corruption this file's other
       // comments (MINIMAL-MOVE, the reference-skip fast path) already treat as critical.
       if ((node as Element).hasAttribute(CARD_PART_ATTR)) continue;
+      // An inline object's element is drawn fresh each time, and its text is the view's: swept,
+      // never harvested.
+      if (inlineObjectElements.has(node)) { staleInlineNodes.push(node); continue; }
       if ((node as Element).tagName === "BR") {
         br = node as HTMLBRElement;
         staleInlineNodes.push(node);

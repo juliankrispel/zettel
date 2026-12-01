@@ -3,7 +3,7 @@ import {
   docAtPath, spliceAt, tx, apply, createSchema, defaultDefinitions,
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
-import { mount } from "../src/index.js";
+import { mount, defaultViews } from "../src/index.js";
 import { tableIsland, table, cellKey } from "@zettel/island-table";
 
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
@@ -52,7 +52,7 @@ const seedDoc = (): Doc => {
 const host = document.getElementById("table-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 const schema = createSchema({ name: "table-demo", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
-const handle = mount(host as HTMLElement, seedDoc(), { views: [table], schema });
+const handle = mount(host as HTMLElement, seedDoc(), { views: [...defaultViews, table], schema });
 
 // A deterministic, order-independent dump of a doc's editable content: the
 // top-level materialize plus each cell slot's materialize, cells in a fixed

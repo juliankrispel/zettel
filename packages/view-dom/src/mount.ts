@@ -5,7 +5,8 @@ import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } 
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { CARD_PART_ATTR, zid, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { CARD_PART_ATTR, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { defaultViews } from "./default-views.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -466,21 +467,32 @@ export const mount = (
     // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
-    // The views this surface draws and asks on paste, each declared by `schema`: a listed island
-    // the schema does not declare, declares with different attributes, or one listed twice, throws
-    // before anything is drawn. A schema island with no listed view is drawn as the one-character
-    // `￼` placeholder, silently.
+    // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
+    // the schema does not declare, declares differently, or one listed twice, throws before
+    // anything is drawn. Omitted -> the entries of `defaultViews` the schema declares exactly.
+    // A mark with no listed view draws its text unwrapped; an island or inline object with none
+    // is the one-character `￼` placeholder, silently.
     views?: readonly View[] | undefined;
   },
 ): MountHandle => {
-  const { schema = defaultSchema, views = [] } = opts ?? {};
-  // mount names no island type and imports nothing from any island package; islands arrive in `views`.
+  const { schema = defaultSchema } = opts ?? {};
+  // How the schema declares a definition: undefined when it does not, else whether it declares it
+  // exactly. The schema keeps a definition's fields without its kind and name.
+  const declares = ({ kind, name, ...fields }: View["definition"]): boolean | undefined => {
+    const table = kind === "mark" ? schema.data.marks : kind === "island" ? schema.data.islands : schema.data.inlineObjects;
+    return Object.hasOwn(table, name) ? canonicalJson(table[name]) === canonicalJson(fields) : undefined;
+  };
+  const views = opts?.views ?? defaultViews.filter((v) => declares(v.definition) === true);
+  // mount names no mark, inline-object or island type and imports nothing from any island
+  // package; views arrive in `views`.
   const listed = new Set<string>();
-  for (const { definition: { name, attrs } } of views) {
-    if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views`);
-    if (canonicalJson(schema.data.islands[name]!.attrs) !== canonicalJson(attrs)) throw new Error(`mount: island "${name}" is declared differently in the schema`);
-    if (listed.has(name)) throw new Error(`mount: island "${name}" is listed twice`);
-    listed.add(name);
+  for (const { definition } of views) {
+    const { kind, name } = definition;
+    const declared = declares(definition);
+    if (declared === undefined) throw new Error(`mount: ${kind} "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views`);
+    if (!declared) throw new Error(`mount: ${kind} "${name}" is declared differently in the schema`);
+    if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
+    listed.add(`${kind} ${name}`);
   }
   // A view's `ctx.setAttr`: a root commit at the island's path, read from where its element sits.
   // An element no longer under this root (rebuilt, or its island deleted) changes nothing.
@@ -3636,7 +3648,7 @@ export const mount = (
       // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
       // the gesture to the browser either.
       e.preventDefault();
-      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, views);
+      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, [...byType.islands.values()]);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
@@ -3791,7 +3803,7 @@ export const mount = (
 
     // Walks `el`'s DOM subtree collecting the LIVE leaf nodes at the exact granularity
     // render.ts's captureInline records into entry.inlines: a Text node is a leaf; a
-    // registered island shell (`data-z-island`) is a leaf too, NEVER descended into (its
+    // registered island shell (`data-z-island`) or an inline object's element is a leaf too, NEVER descended into (its
     // rendered interior belongs to the island, not this block's own text -- same rule
     // block-text.ts's blockTextOf follows); a registered NESTED BLOCK element stops the walk
     // (its content belongs to a different entry); anything else (a mark wrapper like
@@ -3802,7 +3814,7 @@ export const mount = (
       const out: Node[] = [];
       const walk = (node: Node): void => {
         if (node !== el && node instanceof HTMLElement && map.blocks.has(node)) return; // nested child block
-        if (node instanceof HTMLElement && node.hasAttribute("data-z-island")) { out.push(node); return; } // opaque leaf
+        if ((node instanceof HTMLElement && node.hasAttribute("data-z-island")) || inlineObjectElements.has(node)) { out.push(node); return; } // opaque leaf
         if (node.nodeType === Node.TEXT_NODE) { out.push(node); return; }
         for (const child of Array.from(node.childNodes)) walk(child);
       };

@@ -157,11 +157,11 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
     let rem = offset - start;
     for (const inl of entry.inlines) {
       if (rem <= inl.len) {
-        // Islands and mention chips occupy one model position. Keep their caret boundaries
+        // Islands and inline objects occupy one model position. Keep their caret boundaries
         // in the parent: a point inside the shell can trap typing in uneditable content.
         if (
           inl.node instanceof HTMLElement &&
-          (inl.node.hasAttribute("data-z-island") || inl.node.contentEditable === "false") &&
+          (inl.node.hasAttribute("data-z-island") || inl.node.getAttribute("contenteditable") === "false") &&
           inl.node.parentNode === el
         ) {
           const childIndex = Array.from(el.childNodes).indexOf(inl.node);

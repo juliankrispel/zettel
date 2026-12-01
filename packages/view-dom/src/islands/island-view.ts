@@ -14,7 +14,7 @@
 // (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
 // in those DOM-less `tsc` programs.
-import type { Allocator, Doc, IslandDef, IslandRun, PositionId } from "@zettel/model";
+import type { Allocator, Doc, InlineObjectDef, IslandDef, IslandRun, MarkDef, PositionId } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
 
 // What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
@@ -57,7 +57,23 @@ export interface Island {
   readonly fromHtml?: (el: HTMLElement) => ((ctx: PasteCtx) => IslandRun) | null;
 }
 
-export type View = Island;
+// A mark's view: the element that wraps text carrying the mark. A mark that declares a value is
+// handed it, once per element shared by adjacent runs carrying that value; one that declares none
+// is handed `true`, once per run.
+export interface Mark {
+  readonly definition: MarkDef;
+  readonly view: (value: unknown) => HTMLElement;
+}
+
+// An inline object's view: its element, given the object's props. Core makes the element
+// non-editable and counts it as one position. Null draws the one-character `￼` placeholder.
+export interface InlineObject {
+  readonly definition: InlineObjectDef;
+  readonly view: (props: Readonly<Record<string, unknown>>) => HTMLElement | null;
+}
+
+// One entry of the `views` list, told apart by `definition.kind`.
+export type View = Island | Mark | InlineObject;
 
 // What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted
 // nodes into a slot document by paste's own rules, asking the same islands.

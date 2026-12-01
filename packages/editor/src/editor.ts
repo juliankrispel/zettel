@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View } from "@zettel/view-dom";
+import { mount, defaultViews, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
@@ -143,12 +143,13 @@ export interface Editor {
 const genPeer = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
 
-export const builtinViews: readonly View[] = [table, figure, file];
+export const builtinViews: readonly View[] = [...defaultViews, table, figure, file];
 
-// The default vocabulary plus the definitions of `views`: what `createEditor` reads and edits
-// against when no schema is passed.
+// The default vocabulary plus the definitions of `views` it does not already hold (by kind and
+// name): what `createEditor` reads and edits against when no schema is passed.
 const schemaFor = (views: readonly View[]): Schema => createSchema({
-  name: "zettel-default", version: 1, textBlock: "paragraph", use: [defaultDefinitions, ...views.map((i) => i.definition)],
+  name: "zettel-default", version: 1, textBlock: "paragraph",
+  use: [defaultDefinitions, ...views.map((v) => v.definition).filter((d) => !defaultDefinitions.some((x) => x.kind === d.kind && x.name === d.name))],
 });
 
 // The schema of the built-in views.
@@ -341,17 +342,18 @@ export const createEditor = (opts?: {
   // insertion) still write the default vocabulary's type names until those commands move to
   // the schema. Omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
   // when `views` is omitted too). Passed -> used as given, and it must declare every listed
-  // island exactly (`mount` throws otherwise).
+  // entry exactly (`mount` throws otherwise).
   schema?: Schema;
   // The views passed to `mount`. Omitted with no `schema` -> `builtinViews`. Omitted with a
-  // `schema` -> none: islands the schema declares are drawn as the placeholder until listed.
-  // Passed -> exactly these; `[...builtinViews, mine]` adds to the built-ins.
+  // `schema` -> none passed, so `mount` draws the default views that schema declares, and its
+  // islands as the placeholder until listed. Passed -> exactly these; `[...builtinViews, mine]`
+  // adds to the built-ins.
   views?: readonly View[] | undefined;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
   // passes the built-in views when the host names neither a schema nor views, so a consumer
   // using `@zettel/editor` gets working islands out of the box.
-  const views = opts?.views ?? (opts?.schema ? [] : builtinViews);
+  const views = opts?.views ?? (opts?.schema ? undefined : builtinViews);
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
   const schema = opts?.schema ?? (opts?.views ? schemaFor(opts.views) : editorSchema);
@@ -427,7 +429,7 @@ export const createEditor = (opts?: {
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
         schema: Schema;
-        views: readonly View[];
+        views: readonly View[] | undefined;
       } = { peer, decorations, schema, views };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;

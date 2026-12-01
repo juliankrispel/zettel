@@ -1,14 +1,36 @@
 import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs, type IslandStep, type Path } from "@zettel/model";
 import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
-import type { Island, IslandRenderCtx, View } from "./islands/island-view.js";
+import type { InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
+import { defaultViews } from "./default-views.js";
 
-// The listed views, found by island type (the definition's name), and what a view's
-// `ctx.setAttr` hands its island's element to once the name is checked: a mount's commit, or
-// nothing. A Map, so a type named `constructor` or `toString` finds no island rather than a function.
+export { safeHref } from "./default-views.js";
+
+// The listed views, found once: islands and inline objects by name, and the marks in list order,
+// those that declare a value apart from those that do not (they nest differently, see
+// captureInline). `setAttr` is what a view's `ctx.setAttr` hands its island's element to once the
+// name is checked: a mount's commit, or nothing. Maps, so a type named `constructor` or
+// `toString` finds no view rather than a function. Omitted views are `defaultViews`.
 export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
-export type ViewsByType = ReadonlyMap<string, Island> & { readonly setAttr?: SetAttr | undefined };
-export const viewsByType = (views: readonly View[] | undefined, setAttr?: SetAttr): ViewsByType =>
-  Object.assign(new Map(views?.map((i) => [i.definition.name, i])), { setAttr });
+export interface ViewsByType {
+  readonly islands: ReadonlyMap<string, Island>;
+  readonly objects: ReadonlyMap<string, InlineObject>;
+  readonly valued: readonly Mark[];
+  readonly plain: readonly Mark[];
+  readonly setAttr?: SetAttr | undefined;
+}
+const isIsland = (v: View): v is Island => v.definition.kind === "island";
+const isObject = (v: View): v is InlineObject => v.definition.kind === "inline-object";
+const isMark = (v: View): v is Mark => v.definition.kind === "mark";
+export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr): ViewsByType => {
+  const marks = views.filter(isMark);
+  return {
+    islands: new Map(views.filter(isIsland).map((v) => [v.definition.name, v])),
+    objects: new Map(views.filter(isObject).map((v) => [v.definition.name, v])),
+    valued: marks.filter((m) => m.definition.value !== undefined),
+    plain: marks.filter((m) => m.definition.value === undefined),
+    setAttr,
+  };
+};
 
 // The slot each element `ctx.slot` painted holds. `slotPath` walks up from an island's element to
 // `root`, outermost slot first: the island's path; undefined once the element is not under `root`.
@@ -88,47 +110,17 @@ export const syncOrderedListStart = (el: HTMLElement, b: BlockNode): void => {
   }
 };
 
-// Canonical inline-mark nesting: OUTER first. strong wraps em wraps u wraps s wraps code. `code` is LAST,
-// and that position is load-bearing: markdown's code span is literal — nothing formats
-// inside it — so the <code> wrapper must be the innermost one (spec § 5.3).
-const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [
-  ["bold", "strong"],
-  ["italic", "em"],
-  ["underline", "u"],
-  // <s> means text that is no longer accurate/relevant. <del> is intentionally not used:
-  // deletion is record liveness in Zettel, while this mark is presentation on live text.
-  ["strikethrough", "s"],
-  ["code", "code"],
-];
-
-// Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
-// Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).
-export const safeHref = (url: unknown): string | undefined => {
-  if (typeof url !== "string" || url.length === 0) return undefined;
-  // strip ASCII control chars (\u0000-\u001F) and spaces before scheme-sniffing (the classic
-  // javascript: obfuscation trick: "java\tscript:", "  javascript:", etc.)
-  const stripped = url.replace(/[\u0000-\u0020]/g, ""); // remove ASCII control chars + spaces
-  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(stripped);
-  if (m) {
-    const scheme = m[1]!.toLowerCase();
-    if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") return undefined;
-  }
-  // no scheme => relative (or fragment/query) => allowed
-  return url;
-};
-
-// Wraps `core` (the bare text node) in fresh mark elements per `attrs`, canonically nested
-// (strong outside em outside u outside s). Returns the outermost wrapper, or `core` itself when no marks apply.
-// Marks are the INNERMOST layer: both valued wrappers -- the `link` mark's <a> and the
-// decoration's <span class> -- are handled separately by captureInline, which coalesces
-// consecutive runs sharing the same value under one shared element (see below) rather than
-// wrapping each run in its own.
-const wrapMarks = (core: Node, attrs: Attrs): Node => {
+// Wraps `core` (the bare text node) in a fresh element from each listed mark with no value that
+// `attrs` carries, in list order, outermost first. Returns the outermost wrapper, or `core` itself
+// when none applies. These are the INNERMOST layer: the valued marks' elements and the
+// decoration's <span class> are handled by captureInline, which coalesces consecutive runs
+// sharing the same value under one shared element (see below) rather than wrapping each run.
+const wrapMarks = (core: Node, attrs: Attrs, plain: readonly Mark[]): Node => {
   let node: Node = core;
-  for (let i = MARK_TAGS.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
-    const [attr, tag] = MARK_TAGS[i]!;
-    if (attrs[attr] === true) {
-      const w = document.createElement(tag);
+  for (let i = plain.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
+    const { definition: { name }, view } = plain[i]!;
+    if (attrs[name] === true) {
+      const w = view(true);
       w.appendChild(node);
       node = w;
     }
@@ -154,15 +146,13 @@ const wrapSuggest = (core: Node, attrs: Attrs): Node => {
   return node;
 };
 
-// Reads a run's `link` attr value, or undefined when absent/empty/non-string (island runs,
-// whose attrs are always `{}`, likewise yield undefined).
-const linkOf = (attrs: Attrs): string | undefined => {
-  const link = attrs["link"];
-  return typeof link === "string" && link.length > 0 ? link : undefined;
-};
+// Reads a run's value for a mark that declares one, or undefined when it is absent, empty or not
+// of the declared type: such a run draws no element for the mark.
+const valueOf = (attrs: Attrs, { definition: { name, value } }: Mark): unknown =>
+  attrs[name] !== "" && attrFits(attrs[name], value!) ? attrs[name] : undefined;
 
 // Reads a run's `class` attr value (decoration overlay, Task 1-2), or undefined when
-// absent/empty/non-string. Mirrors linkOf.
+// absent/empty/non-string.
 const classOf = (attrs: Attrs): string | undefined => {
   const c = attrs["class"];
   return typeof c === "string" && c.length > 0 ? c : undefined;
@@ -231,6 +221,10 @@ interface IslandMemo {
   readonly answers: Map<string, { readonly doc: Doc | undefined; readonly ids: string }>;
 }
 const islandSeen = new WeakMap<HTMLElement, IslandMemo>();
+// The elements inline-object views drew: each one opaque position whose interior is the view's,
+// never the block's own text. reconcile.ts's partitionChildren and mount.ts's liveInlineLeaves
+// do not descend into one.
+export const inlineObjectElements = new WeakSet<Node>();
 export const islandRegions = (el: HTMLElement): readonly { slotId: string; host: HTMLElement }[] =>
   [...(islandSeen.get(el)?.painted ?? [])].flatMap(([slotId, p]) => (p.editable ? [{ slotId, host: p.el }] : []));
 
@@ -253,7 +247,7 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: { done: boolean; el?: HTMLElement }): IslandRenderCtx => ({
   zid,
   setAttr: (name, value) => {
-    const declared = byType.get(node.islandType)!.definition.attrs;
+    const declared = byType.islands.get(node.islandType)!.definition.attrs;
     if (!Object.hasOwn(declared, name)) throw new Error(`setAttr: island "${node.islandType}" declares no attribute "${name}"`);
     if (!attrFits(value, declared[name]!)) throw new Error(`setAttr: island "${node.islandType}" attribute "${name}" takes ${JSON.stringify(declared[name])}`);
     if (!drawn.done) throw new Error("setAttr: called while drawing");
@@ -355,20 +349,16 @@ export const captureInline = (
   let anyText = false;
   // The block's last text content, for the trailing-newline filler decision below.
   let lastText = "";
-  // The two COALESCING wrappers, outermost first: the <a> for the valued `link` mark, and the
-  // <span class> for the decoration overlay. Each stays open across consecutive runs sharing
-  // its exact value, so link[1,10)+bold[4,7)'s three projected runs (link / link+bold / link)
-  // become ONE anchor with a nested <strong> rather than three adjacent <a> elements -- and a
-  // gloss decoration with bold over its middle stays ONE span rather than becoming three
-  // adjacent .gloss elements (three dotted underlines, three hover targets). The projection
-  // splits a covered range at every mark-attr boundary (mergeInline coalesces only EQUAL
-  // attrs), so without this the wrapper count tracks the mark boundaries instead of the
-  // painted range. Any run with a different (or absent) value closes the wrapper; closing the
-  // anchor also closes the span nested inside it.
-  let openAnchor: HTMLAnchorElement | undefined;
-  let openLink: string | undefined;
-  let openSpan: HTMLElement | undefined;
-  let openClass: string | undefined;
+  // The COALESCING wrappers, outermost first: one level per listed mark that declares a value,
+  // in list order, then the <span class> for the decoration overlay. Each stays open across
+  // consecutive runs sharing its exact value, so link[1,10)+bold[4,7)'s three projected runs
+  // (link / link+bold / link) become ONE anchor with a nested <strong> rather than three
+  // adjacent <a> elements -- and a gloss decoration with bold over its middle stays ONE span
+  // rather than becoming three adjacent .gloss elements (three dotted underlines, three hover
+  // targets). The projection splits a covered range at every mark-attr boundary (mergeInline
+  // coalesces only EQUAL attrs), so without this the wrapper count tracks the mark boundaries
+  // instead of the painted range. A level is undefined while closed.
+  const open: ({ readonly value: unknown; readonly el: HTMLElement } | undefined)[] = [];
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
     // An island VIEW listed in `views` (islands/island-view.ts) owns this island's DOM
@@ -379,12 +369,9 @@ export const captureInline = (
     // a live structural dispatch actually RENDER. This is BEFORE the generic placeholder
     // branch below, which still handles every island/inline-object with NO listed view.
     if (inl.kind === "island") {
-      const listed = byType.get(inl.islandType);
+      const listed = byType.islands.get(inl.islandType);
       if (listed) {
-        openAnchor = undefined; // an island can't sit inside a coalesced link/decoration run
-        openLink = undefined;
-        openSpan = undefined;
-        openClass = undefined;
+        open.length = 0; // an island can't sit inside a coalesced run
         const key = zid(inl.id);
         usedIslandKeys.add(key);
         const cached = existingIslands?.get(key);
@@ -423,31 +410,28 @@ export const captureInline = (
         continue;
       }
     }
-    if (inl.kind === "inline-object" && inl.objectType === "mention" && typeof inl.props["seat"] === "string") {
-      openAnchor = undefined; openLink = undefined; openSpan = undefined; openClass = undefined;
-      const chip = document.createElement("span");
-      chip.className = "mention";
-      chip.contentEditable = "false";
-      chip.dataset["seat"] = inl.props["seat"];
-      chip.title = inl.props["seat"];
-      // The whole name, verbatim: the chip assumes nothing about how a name is spelled.
-      chip.textContent = `@${inl.props["seat"]}`;
-      place(chip);
-      inlines.push({ node: chip, len: 1 });
+    // An inline object's listed view draws it as one non-editable position, built fresh each time.
+    const object = inl.kind === "inline-object" ? byType.objects.get(inl.objectType)?.view(inl.props) ?? null : null;
+    if (object !== null) {
+      open.length = 0;
+      object.setAttribute("contenteditable", "false");
+      inlineObjectElements.add(object);
+      place(object);
+      inlines.push({ node: object, len: 1 });
       anyText = true; lastText = "";
       continue;
     }
-    // Other inline objects without a view retain their one-position placeholder.
+    // Islands and inline objects without a view (or whose view drew nothing) retain their
+    // one-position placeholder.
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[ti] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
-    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); the bare text
-    // node when unmarked. Marks are the INNERMOST layer, inside both coalescing wrappers
-    // (<a> and <span class>) applied below. Re-wrapped fresh every time — the wrapper is
-    // cheap; the TEXT node identity (recorded below) is what selection needs preserved
-    // across reconcile. `node` itself is never wrapped in place: the OffsetMap always
+    // Wrap by the marks with no value; the bare text node when unmarked. They are the INNERMOST
+    // layer, inside the coalescing wrappers applied below. Re-wrapped fresh every time — the
+    // wrapper is cheap; the TEXT node identity (recorded below) is what selection needs
+    // preserved across reconcile. `node` itself is never wrapped in place: the OffsetMap always
     // records the TEXT node, never any wrapper.
-    let inner = inl.kind === "text" ? wrapSuggest(wrapMarks(node, inl.attrs), inl.attrs) : node;
+    let inner = inl.kind === "text" ? wrapSuggest(wrapMarks(node, inl.attrs, byType.plain), inl.attrs) : node;
     // showDeleted reading: a tombstoned text node is struck through. <del> is the
     // semantic strike; `del-author-<slug>` colours it by its deleter. Deleted nodes
     // carry no marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner`
@@ -474,34 +458,25 @@ export const captureInline = (
       ins.appendChild(inner);
       inner = ins;
     }
-    // The two coalescing wrappers, closed then opened OUTERMOST-FIRST. A run that leaves the
-    // anchor (different or absent link) also leaves any span nested inside it, so closing the
-    // anchor closes the span too; a class change alone closes only the span, which then
-    // reopens inside the SAME still-open anchor.
-    const link = inl.kind === "text" ? linkOf(inl.attrs) : undefined;
-    const cls = inl.kind === "text" ? classOf(inl.attrs) : undefined;
-    // `openLink`/`openClass` are set exactly when their wrapper is open, so a plain value
-    // comparison covers every transition (absent->present, present->different, present->absent)
-    // — and leaves both wrappers alone on the common undefined->undefined run.
-    if (link !== openLink) { openAnchor = undefined; openLink = undefined; openSpan = undefined; openClass = undefined; }
-    if (cls !== openClass) { openSpan = undefined; openClass = undefined; }
-    if (link !== undefined && !openAnchor) {
-      // Blocked scheme => <a> with no href (inert) so the text/selection is unaffected.
-      openAnchor = document.createElement("a");
-      const href = safeHref(link);
-      if (href !== undefined) openAnchor.setAttribute("href", href);
-      place(openAnchor);
-      openLink = link;
+    // The coalescing wrappers, closed then opened OUTERMOST-FIRST. The first level whose value
+    // differs from the open one closes, and every level inside it closes with it; a change at an
+    // inner level alone reopens inside the SAME still-open outer elements. A placeholder carries
+    // no values, so it closes them all.
+    const wanted = inl.kind === "text" ? [...byType.valued.map((m) => valueOf(inl.attrs, m)), classOf(inl.attrs)] : [];
+    let k = 0;
+    while (k < wanted.length && open[k]?.value === wanted[k]) k++;
+    open.length = k;
+    let parent: HTMLElement | undefined;
+    for (const level of open) parent = level?.el ?? parent;
+    for (let j = k; j < wanted.length; j++) {
+      const value = wanted[j];
+      if (value === undefined) { open.push(undefined); continue; }
+      const w = j < byType.valued.length ? byType.valued[j]!.view(value) : Object.assign(document.createElement("span"), { className: value });
+      if (parent) parent.appendChild(w); else place(w);
+      open.push({ value, el: w });
+      parent = w;
     }
-    if (cls !== undefined && !openSpan) {
-      openSpan = document.createElement("span");
-      openSpan.className = cls;
-      if (openAnchor) openAnchor.appendChild(openSpan); else place(openSpan);
-      openClass = cls;
-    }
-    if (openSpan) openSpan.appendChild(inner);
-    else if (openAnchor) openAnchor.appendChild(inner);
-    else place(inner);
+    if (parent) parent.appendChild(inner); else place(inner);
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
     if (target.length > 0) lastText = target;
@@ -594,8 +569,9 @@ export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byTyp
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, byType) : renderBlock(c, map, byType);
 
-// `views`: the views this surface draws; an island type with no listed view is drawn as the
-// `￼` placeholder, silently. They are threaded through to renderBlock and on to captureInline.
+// `views`: the views this surface draws, `defaultViews` when omitted. A mark with no listed view
+// draws its text unwrapped; an island or inline object with none is the `￼` placeholder,
+// silently. They are threaded through to renderBlock and on to captureInline.
 export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
@@ -622,7 +598,7 @@ export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefi
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
-// `views` as for `render`: an island type with no listed view is drawn as the `￼` placeholder, silently.
+// `views` as for `render`.
 export const renderInert = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };

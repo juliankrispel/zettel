@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, pid, text, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { captureInline } from "./render.js";
+import { captureInline, viewsByType } from "./render.js";
 
 test("a suggest-insert run paints as <ins class=zsuggest>, a suggest-delete run as <del class=zsuggest> (spec §5)", () => {
   let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "the quick brown fox"));
@@ -11,7 +11,7 @@ test("a suggest-insert run paints as <ins class=zsuggest>, a suggest-delete run 
   const block = project(d).children[0]!;
   if (block.kind !== "block") throw new Error("fixture");
   const el = document.createElement("p");
-  captureInline(el, block, new Map());
+  captureInline(el, block, viewsByType([]));
   expect(el.querySelector("del.zsuggest")?.textContent).toBe("quick");
   expect(el.querySelector("del.zsuggest")?.getAttribute("data-z-suggestion")).toBe("bot.99");
   expect(el.querySelector("ins.zsuggest")?.textContent).toBe("brown");
@@ -27,7 +27,7 @@ test("overlapping suggestion marks retain their own handles instead of aliasing"
   const block = project(d).children[0]!;
   if (block.kind !== "block") throw new Error("fixture");
   const el = document.createElement("p");
-  captureInline(el, block, new Map());
+  captureInline(el, block, viewsByType([]));
   expect(el.querySelector("ins.zsuggest")?.getAttribute("data-z-suggestion")).toBe("bot.insert");
   expect(el.querySelector("del.zsuggest")?.getAttribute("data-z-suggestion")).toBe("bot.delete");
 });

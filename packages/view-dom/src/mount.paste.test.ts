@@ -5,6 +5,7 @@ import { project, rootBlocks, type BlockNode } from "@zettel/projection";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { builtinIslandsForTest, figure, table, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
 import type { Island, PasteCtx } from "./islands/island-view.js";
 
 // Paste, as a CONTROLLED edit. Before this file, `insertFromPaste` was not in
@@ -137,7 +138,7 @@ test("inline Markdown paste keeps the current block and applies its marks", () =
 });
 
 test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
-  handle = mount(root, emptyParaDoc(), { views: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
   caretInEmpty("p");
   firePaste(`# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two\n\n![diagram](${ASSET})`);
 
@@ -187,7 +188,7 @@ test("inline rich HTML stays inline and preserves marks", () => {
 });
 
 test("rich HTML preserves figure and table objects with their nested documents", () => {
-  handle = mount(root, emptyParaDoc(), { views: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
   caretInEmpty("p");
   firePaste(
     "Caption\nA\tB",
@@ -303,7 +304,7 @@ test("a host island claims a pasted custom tag", () => {
 });
 
 test("loose inline text before a claimed element is its own paragraph, before the island", () => {
-  handle = mount(root, emptyParaDoc(), { views: [callout], schema: calloutSchema });
+  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, callout], schema: calloutSchema });
   caretInEmpty("p");
   firePaste("one\nloose x\ninside", root, `<p>one</p>loose <b>x</b><my-callout>inside</my-callout>`);
 
