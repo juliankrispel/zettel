@@ -2932,14 +2932,26 @@ export const mount = (
         return;
       }
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Backspace in an empty block that is not a list item: core keeps it when it is first and
-        // selects the island before it, ahead of the keymaps. Then the keymaps, for any selection.
-        // Unclaimed and not composing, core outdents a first list item. Every other Backspace or
-        // Delete falls through to beforeinput/browser handling unchanged.
+        // Backspace in an empty block, not a list item, just after an island: core selects the
+        // island, ahead of the keymaps. Then the keymaps, for any selection. Unclaimed, core keeps
+        // an empty first block and, not composing, outdents a first list item. Every other
+        // Backspace or Delete falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
         const composing = e.isComposing || gate.composing();
         const bi = key === "backspace" && r !== null && r.lo === r.hi ? blockInfo(r.lo) : null;
         const atStart = r !== null && bi !== null && r.lo === bi.off + 1 ? bi : null;
+        const leaf = atStart !== null && isBlockEmpty(atStart) && !hasChildBlocks(atStart.markerId);
+        const precedingIslandId = r !== null && atStart !== null && leaf && atStart.type !== "list-item" ? islandImmediatelyBefore(atStart) : null;
+        if (r !== null && atStart !== null && precedingIslandId !== null) {
+          e.preventDefault();
+          markHandled();
+          loop.runExclusive(() => commitEmptyBlockBeforeIsland(atStart, r, precedingIslandId));
+          return;
+        }
+        const name = keyOf(e);
+        const commands = composing ? [] : boundTo(name);
+        if (commands.length > 0 && claim(e, r, commands, name)) return;
+        if (r === null || atStart === null) return;
 
         // WEBKIT REMOVES THE LEADING EMPTY BLOCK ON BACKSPACE WITHOUT FIRING `beforeinput`, and
         // it does so for EVERY block type but one. The model then keeps its block while the DOM
@@ -2962,24 +2974,12 @@ export const mount = (
         // Refusing costs nothing anywhere else: a first block has nothing before it to merge into,
         // so `planEdit` already returns null and Chromium already refuses this gesture through the
         // `!plan` exit. This makes WebKit agree with Chromium rather than inventing a behaviour.
-        if (r !== null && atStart !== null && atStart.type !== "list-item" && isBlockEmpty(atStart) && !hasChildBlocks(atStart.markerId)) {
-          if (!composing && atStart.off === 0) {
-            e.preventDefault();
-            markHandled();
-            return;
-          }
-          const precedingIslandId = islandImmediatelyBefore(atStart);
-          if (precedingIslandId !== null) {
-            e.preventDefault();
-            markHandled();
-            loop.runExclusive(() => commitEmptyBlockBeforeIsland(atStart, r, precedingIslandId));
-            return;
-          }
+        if (!composing && atStart.off === 0 && leaf) {
+          e.preventDefault();
+          markHandled();
+          return;
         }
-        const name = keyOf(e);
-        const commands = composing ? [] : boundTo(name);
-        if (commands.length > 0 && claim(e, r, commands, name)) return;
-        if (r === null || atStart === null || composing || atStart.type !== "list-item") return;
+        if (composing || atStart.type !== "list-item") return;
         // Until Tab is a command (slice 3): a first list item, the block before it its own list, outdents.
         const s = stateAt(r);
         const before = s?.selection.kind === "cursor" ? blockBefore(s, s.selection.block) : undefined;

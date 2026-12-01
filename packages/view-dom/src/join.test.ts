@@ -98,8 +98,9 @@ test("join onto a hidden block returns null", () => {
   caretAt(7);
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
   expect([edit, h().getDoc()]).toEqual([null, d]);
+});
 
-  // The default keys at a block after a details, a hidden block between: declined, as before.
+test("Backspace after a details, with a hidden block between, leaves the block it cannot see alone", () => {
   const details = pid("d", 0);
   const after = doc(
     marker(details, "details"), text(pid("d", 1), "Why"),
