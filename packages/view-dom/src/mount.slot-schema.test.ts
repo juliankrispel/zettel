@@ -4,7 +4,6 @@ import { createSchema, defineBlock, doc, marker, materialize, docAtPath, pid, te
 import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { view, type View } from "./islands/island-view.js";
 
 // A table cell's content is read with the mount's schema, before and after an edit inside the
 // cell. The cell holds a list inside a quote: the default schema allows that, `strict` does
@@ -76,8 +75,7 @@ test("under the test schema the cell's list renders inside its quote, before and
 });
 
 test("under a custom schema the cell's list renders beside its quote, before and after an edit", () => {
-  const tag = (name: string, tagName: string): View => view(strict.block(name)!, () => document.createElement(tagName));
-  handle = mount(root, tableDoc(), { schema: strict, views: [table, tag("paragraph", "p"), tag("list", "ul"), tag("list-item", "li"), tag("blockquote", "blockquote")] });
+  handle = mount(root, tableDoc(), { schema: strict, views: [table, ...defaultViews.filter((v) => v.definition.kind === "block" && strict.knowsBlock(v.definition.name))] });
   expect(cellShape()).toEqual({ top: ["blockquote", "ul"], listInQuote: false });
   typeInItem("y");
   expect(slotText()).toContain("xy");

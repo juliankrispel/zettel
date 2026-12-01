@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, createSchema, defaultBlocks, defaultDefinitions, defaultSchema, defineBlock, doc, marker, offsetOf, pid, text, type Doc, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, createSchema, defaultBlocks, defaultDefinitions, defaultMarks, defaultSchema, defineBlock, doc, marker, offsetOf, pid, text, type Doc, type PositionId, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { defaultViews } from "./default-views.js";
-import { view, type Block } from "./islands/island-view.js";
+import { view, type Block, type Mark } from "./islands/island-view.js";
 import { mount, type MountHandle } from "./mount.js";
 import { render, renderInert } from "./render.js";
 
@@ -208,6 +208,58 @@ test("a schema that gives paragraph one more attribute still draws <p> with no v
   handle.destroy();
   handle = mount(root, d, { schema: wider, views: [...defaultViews] });
   expect(root.querySelector("p")!.textContent).toBe("a");
+});
+
+const without = (name: string) => defaultDefinitions.filter((d) => !(d.kind === "block" && d.name === name));
+
+test("with views omitted, a schema that declares list-item without checked still draws <li>", () => {
+  const fewer = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [without("list-item"), defineBlock("list-item", { contains: ["paragraph"], defaultContainer: "list" })] });
+  const L = pid("l", 0), I = pid("i", 0);
+  handle = mount(root, doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "x")), { schema: fewer });
+  expect(root.querySelector("ul > li")!.textContent).toBe("x");
+});
+
+test("a passed [...defaultViews] is accepted by a schema that declares code without lang", () => {
+  const fewer = createSchema({ name: "t", version: 1, textBlock: "paragraph", root: [...defaultSchema.data.root], use: [without("code"), defineBlock("code")] });
+  handle = mount(root, doc(marker(P, "code"), text(pid("p", 1), "x")), { schema: fewer, views: [...defaultViews] });
+  expect(root.querySelector("pre")!.textContent).toBe("x");
+});
+
+test("two host block types whose views draw the same bare <section> do not share an element when one is retyped to the other", () => {
+  const same = (name: string) => view(defineBlock(name), () => document.createElement("section"));
+  const [one, two] = [same("one"), same("two")];
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", root: [...defaultSchema.data.root, "one", "two"], use: [defaultDefinitions, one.definition, two.definition] });
+  handle = mount(root, doc(marker(P, "one"), text(pid("p", 1), "hello")), { schema, views: [...defaultViews, one, two] });
+  const before = root.querySelector("section")!;
+  caretAt(textIn(before), 1);
+  handle.setBlockType("two");
+  expect(root.querySelector("section")).not.toBe(before);
+});
+
+test("a details block's own text is not read from a child block whose view draws <summary>", () => {
+  const box = view(defineBlock("box", { contains: ["paragraph", "note"] }), () => document.createElement("div"));
+  const note = view(defineBlock("note"), () => document.createElement("summary"));
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", root: [...defaultSchema.data.root, "box"], use: [without("details"), defineBlock("details", { contains: ["paragraph", "note"] }), box.definition, note.definition] });
+  const d = doc(marker(C, "box"), text(pid("c", 1), "own"), marker(K, "note", {}, C), text(pid("k", 1), "kid"));
+  handle = mount(root, d, { schema, views: [...defaultViews, box, note] });
+  const kid = root.querySelector("summary[data-z]")!;
+  const kidText = textIn(kid);
+  caretAt(textIn(root.querySelector("div")!), 1);
+  handle.setBlockType("details");
+  const details = root.querySelector("details")!;
+  expect(details.querySelector(":scope > summary:not([data-z])")!.textContent).toBe("own");
+  expect(details.querySelector(":scope > summary[data-z]")).toBe(kid);
+  expect(textIn(kid)).toBe(kidText);
+});
+
+test("block and mark views are called on their entry, so a method that uses this works", () => {
+  const block: Block = { definition: defaultBlocks.paragraph, view() { return Object.assign(document.createElement("section"), { title: this.definition.name }); } };
+  const mark: Mark<undefined> = { definition: defaultMarks.bold, view() { return Object.assign(document.createElement("mark"), { title: this.definition.name }); } };
+  let d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
+  d = applyOp(d, addMark(d, 1, 3, "bold", pid("m", 0), true));
+  const { root: out } = render(project(d), { views: [block, mark] });
+  expect(out.querySelector("section")!.title).toBe("paragraph");
+  expect(out.querySelector("mark")!.title).toBe("bold");
 });
 
 test("a shadow container uses the listed view of its type", () => {

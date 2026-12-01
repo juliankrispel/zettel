@@ -10,36 +10,33 @@ import { defaultViews } from "./default-views.js";
 // `toString` finds no view rather than a function. Omitted views are `defaultViews`.
 export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
 export interface ViewsByType {
-  readonly blocks: ReadonlyMap<string, (attrs: Readonly<Record<string, unknown>>) => HTMLElement>;
+  readonly blocks: ReadonlyMap<string, Block>;
   readonly islands: ReadonlyMap<string, Island>;
   readonly objects: ReadonlyMap<string, (props: Props) => HTMLElement | null>;
   readonly valued: readonly Mark[];
   readonly plain: readonly Mark[];
   readonly setAttr?: SetAttr | undefined;
 }
+// A value, when it fits the declared type.
+const fit = (value: unknown, type: AttrType): AttrValue<AttrType> | undefined =>
+  attrFits(value, type) ? value as AttrValue<AttrType> : undefined;
 // Of `values`, those a view may be handed: each name `declared` declares, where its value fits.
 const fitting = (values: Readonly<Record<string, unknown>>, declared: AttrTypes): AttrValues<AttrTypes> =>
   Object.fromEntries(Object.entries(declared).flatMap(([name, type]) => {
-    const value = values[name];
-    return attrFits(value, type) ? [[name, value] as const] : [];
+    const value = fit(values[name], type);
+    return value === undefined ? [] : [[name, value] as const];
   }));
+const carriesOnly = (node: IslandNode, shown: AttrValues<AttrTypes>): node is IslandNode & { readonly attrs: AttrValues<AttrTypes> } =>
+  Object.keys(node.attrs).length === Object.keys(shown).length;
 export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr): ViewsByType => {
-  const blocks = new Map<string, (attrs: Readonly<Record<string, unknown>>) => HTMLElement>();
+  const blocks = new Map<string, Block>();
   const islands = new Map<string, Island>();
   const objects = new Map<string, (props: Props) => HTMLElement | null>();
   const valued: Mark[] = [];
   const plain: Mark[] = [];
   for (const v of views) {
     switch (v.definition.kind) {
-      case "block": {
-        const { definition: { name, attrs: declared }, view } = v as Block;
-        if (view !== undefined) blocks.set(name, (attrs) => {
-          const el = view(fitting(attrs, declared));
-          if (el.hasChildNodes()) throw new Error(`block view "${name}" must return an empty element`);
-          return el;
-        });
-        break;
-      }
+      case "block": blocks.set(v.definition.name, v as Block); break;
       case "island": islands.set(v.definition.name, v as Island); break;
       case "inline-object": {
         const object = v as InlineObject;
@@ -53,21 +50,24 @@ export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: Set
 };
 
 // A block's empty element: its listed view's, or a `<div data-block-type>` when it has none. What
-// it was drawn as is kept against it, so reconcile can tell whether a redraw changes anything.
+// it was drawn as, its type and the element's HTML, is kept against it, so reconcile can tell
+// whether a redraw changes anything.
 const drawnAs = new WeakMap<HTMLElement, string>();
 export const blockElement = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): HTMLElement => {
-  const draw = byType.blocks.get(blockType);
-  const el = draw === undefined ? document.createElement("div") : draw(attrs ?? {});
-  if (draw === undefined) el.setAttribute("data-block-type", blockType);
-  drawnAs.set(el, el.outerHTML);
+  const entry = byType.blocks.get(blockType);
+  const drawn = entry?.view?.(fitting(attrs ?? {}, entry.definition.attrs));
+  if (drawn?.hasChildNodes()) throw new Error(`block view "${blockType}" must return an empty element`);
+  const el = drawn ?? document.createElement("div");
+  if (drawn === undefined) el.setAttribute("data-block-type", blockType);
+  drawnAs.set(el, blockType + el.outerHTML);
   return el;
 };
 export const drawnAlike = (a: HTMLElement, b: HTMLElement): boolean => drawnAs.get(a) === drawnAs.get(b);
 
 // A mark view's element is empty: core puts the text inside it.
-const markElement = ({ definition: { name }, view }: Mark, value: AttrValue<AttrType>): HTMLElement => {
-  const el = view(value);
-  if (el.hasChildNodes()) throw new Error(`mark view "${name}" must return an empty element`);
+const markElement = (mark: Mark, value: AttrValue<AttrType>): HTMLElement => {
+  const el = mark.view(value);
+  if (el.hasChildNodes()) throw new Error(`mark view "${mark.definition.name}" must return an empty element`);
   return el;
 };
 
@@ -92,7 +92,7 @@ export const DETAILS_TOGGLE_ATTR = "data-z-details-toggle";
 
 // The `<summary>` inlineHostForBlock put in a details block's element, if there is one.
 export const summaryOf = (el: HTMLElement): HTMLElement | undefined =>
-  Array.from(el.children).find((child) => child.tagName === "SUMMARY") as HTMLElement | undefined;
+  Array.from(el.children).find((child) => child.tagName === "SUMMARY" && !child.hasAttribute("data-z")) as HTMLElement | undefined;
 
 export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement => {
   if (b.blockType !== "details") return el;
@@ -187,7 +187,7 @@ const wrapSuggest = (core: Node, attrs: Attrs): Node => {
 // of the declared type: such a run draws no element for the mark.
 const valueOf = (attrs: Attrs, { definition: { name, value } }: Mark): AttrValue<AttrType> | undefined => {
   const v = attrs[name];
-  return v !== "" && attrFits(v, value!) ? v : undefined;
+  return v === "" ? undefined : fit(v, value!);
 };
 
 // Reads a run's `class` attr value (decoration overlay, Task 1-2), or undefined when
@@ -433,8 +433,10 @@ export const captureInline = (
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: { done: boolean; el?: HTMLElement } = { done: false };
           try {
-            // The reading keeps only attributes its schema declares, with values that fit.
-            islandEl = listed.view(inl as Parameters<Island["view"]>[0], islandRenderCtx(byType, inl, memo, drawn));
+            // The view is handed the node itself when it carries only what its entry declares and
+            // fits, else a copy with just those attributes.
+            const shown = fitting(inl.attrs, listed.definition.attrs);
+            islandEl = listed.view(carriesOnly(inl, shown) ? inl : { ...inl, attrs: shown }, islandRenderCtx(byType, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }

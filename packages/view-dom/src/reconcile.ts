@@ -346,32 +346,34 @@ const reconcileChildren = (
       counters.touched++;
     } else {
       const existing = existingByKey.get(key);
-      const fresh = existing && blockElement(b.blockType, b.attrs, byType);
-      if (existing && drawnAlike(existing, fresh!)) {
-        el = existing;
-        reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
-      } else if (existing) {
-        // Matched id, but the view draws a different element (a turnInto, or an attribute the
-        // view shows), so the block's OWN element is legitimately replaced. But the projection's
-        // containment rules allow a container to retag while its children stay validly nested (e.g. blockquote/list-item
-        // both accept a paragraph child), so any descendants of `existing` may be unchanged and
-        // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
-        // for the new element's children, same as the normal reconcile path, instead of
-        // rendering the whole subtree fresh via renderBlock. Its own text nodes and island shells
-        // move into the new element first, so captureInline reuses them and a caret's text node
-        // survives; read against the old element's own inline host (a details' <summary>). Its
-        // controls (a task's checkbox, a details toggle) and wrappers stay behind with it.
-        el = fresh!;
-        setBlockIdentity(el, b.id);
-        const { blockChildren: oldChildren, textNodes, islands } = partitionChildren(existing, summaryOf(existing));
-        el.append(...textNodes, ...islands.values());
-        // `existing` is being detached here (mid-loop, after the cursor was already
-        // established), so if it WAS the cursor, the cursor reference must be advanced
-        // first — `.remove()` nulls out a node's sibling pointers, and inserting relative
-        // to an already-detached node would throw.
-        if (existing === cursor) cursor = existing.nextSibling;
-        existing.remove();
-        reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, byType);
+      if (existing) {
+        const fresh = blockElement(b.blockType, b.attrs, byType);
+        if (drawnAlike(existing, fresh)) {
+          el = existing;
+          reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
+        } else {
+          // Matched id, but the view draws a different element (a turnInto, or an attribute the
+          // view shows), so the block's OWN element is legitimately replaced. But the projection's
+          // containment rules allow a container to retag while its children stay validly nested (e.g. blockquote/list-item
+          // both accept a paragraph child), so any descendants of `existing` may be unchanged and
+          // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
+          // for the new element's children, same as the normal reconcile path, instead of
+          // rendering the whole subtree fresh via renderBlock. Its own text nodes and island shells
+          // move into the new element first, so captureInline reuses them and a caret's text node
+          // survives; read against the old element's own inline host (a details' <summary>). Its
+          // controls (a task's checkbox, a details toggle) and wrappers stay behind with it.
+          el = fresh;
+          setBlockIdentity(el, b.id);
+          const { blockChildren: oldChildren, textNodes, islands } = partitionChildren(existing, summaryOf(existing));
+          el.append(...textNodes, ...islands.values());
+          // `existing` is being detached here (mid-loop, after the cursor was already
+          // established), so if it WAS the cursor, the cursor reference must be advanced
+          // first — `.remove()` nulls out a node's sibling pointers, and inserting relative
+          // to an already-detached node would throw.
+          if (existing === cursor) cursor = existing.nextSibling;
+          existing.remove();
+          reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, byType);
+        }
       } else {
         // No existing element for this id at all: nothing to reuse. `renderBlock` records the
         // whole fresh subtree into `nodeMap` as it builds it, descendants included, so every block

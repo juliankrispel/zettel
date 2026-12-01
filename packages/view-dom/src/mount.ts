@@ -468,10 +468,10 @@ export const mount = (
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
     // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
-    // the schema does not declare, declares differently, or one listed twice, throws before
-    // anything is drawn. The schema declares an entry when it declares the same mark value, and
-    // each attribute or prop the entry's definition declares with the same type; it may declare
-    // more. Omitted -> the entries of `defaultViews` the schema declares.
+    // the schema does not declare, one listed twice, or one that declares a mark's value or an
+    // attribute or prop with a different type than the schema does, throws before anything is
+    // drawn; a name only one side declares is fine. Omitted -> the entries of `defaultViews` the
+    // schema declares without that disagreement.
     // A block with no listed view is a `<div data-block-type>`; a mark with none draws its text
     // unwrapped; an island or inline object with none is the one-character `￼` placeholder,
     // silently. A passed list is used exactly: one without `defaultViews` draws every block as
@@ -481,19 +481,16 @@ export const mount = (
   },
 ): MountHandle => {
   const { schema = defaultSchema } = opts ?? {};
-  // How the schema declares a definition: undefined when it does not, else whether it declares
-  // everything drawing depends on, with the same types: a mark's value; each of a block's or an
-  // island's attrs and each of an inline object's props, among any more the schema declares.
-  const within = (mine: AttrTypes, theirs: AttrTypes): boolean =>
-    Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) && canonicalJson(theirs[name]) === canonicalJson(type));
+  // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
+  // the same mark value, and the same type for each attribute or prop both declare.
+  const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(table, name) ? table[name] : undefined;
   const declares = (d: View["definition"]): boolean | undefined => {
     const { blocks, marks, islands, inlineObjects } = schema.data;
-    const table = d.kind === "block" ? blocks : d.kind === "mark" ? marks : d.kind === "island" ? islands : inlineObjects;
-    if (!Object.hasOwn(table, d.name)) return undefined;
-    return d.kind === "block" ? within(d.attrs, blocks[d.name]!.attrs)
-      : d.kind === "mark" ? marks[d.name]!.value === d.value
-      : d.kind === "island" ? within(d.attrs, islands[d.name]!.attrs)
-      : within(d.props, inlineObjects[d.name]!.props);
+    if (d.kind === "mark") { const theirs = own(marks, d.name); return theirs && theirs.value === d.value; }
+    const [mine, theirs]: [AttrTypes, AttrTypes | undefined] = d.kind === "block" ? [d.attrs, own(blocks, d.name)?.attrs]
+      : d.kind === "island" ? [d.attrs, own(islands, d.name)?.attrs]
+      : [d.props, own(inlineObjects, d.name)?.props];
+    return theirs && Object.entries(mine).every(([name, type]) => !Object.hasOwn(theirs, name) || canonicalJson(theirs[name]) === canonicalJson(type));
   };
   const views = opts?.views ?? defaultViews.filter((v) => declares(v.definition) === true);
   // mount names no mark, inline-object or island type and imports nothing from any island

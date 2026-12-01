@@ -93,14 +93,32 @@ test("mount throws when a listed island is not in the schema", () => {
   expect(root.outerHTML).toBe(before);
 });
 
-test("mount throws when the schema declares a listed island with different attributes", () => {
+test("mount accepts a listed island that declares an attribute the schema does not", () => {
   const root = document.createElement("div");
-  root.innerHTML = "<p>host content</p>";
-  const before = root.outerHTML;
   const wide: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: note.view };
-  expect(() => { handle = mount(root, noteDoc(), { views: [wide], schema: noteSchema }); })
-    .toThrow('mount: island "x-note" is declared differently in the schema');
-  expect(root.outerHTML).toBe(before);
+  handle = mount(root, noteDoc(), { views: [wide], schema: noteSchema });
+  expect(root.querySelectorAll("aside").length).toBe(1);
+});
+
+const stringWidth = defineIsland("x-note", { attrs: { width: "string" } });
+const wideNote = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, stringWidth] });
+const wideDoc = (): Doc => doc(marker(pid("p", 0), "paragraph"), island(NOTE_ID, "x-note", { width: "wide" }, {}));
+
+test("bare render hands an island view an attribute that does not fit its entry's declaration as absent", () => {
+  const got: unknown[] = [];
+  const entry: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: (node) => { got.push(node.attrs); return document.createElement("aside"); } };
+  render(project(wideDoc(), undefined, { schema: wideNote }), { views: [entry] });
+  expect(got).toEqual([{}]);
+});
+
+test("bare render hands an island view the very node when every attribute it carries fits its entry's declaration", () => {
+  const got: unknown[] = [];
+  const entry: Island = { definition: stringWidth, view: (node) => { got.push(node); return document.createElement("aside"); } };
+  const tree = project(wideDoc(), undefined, { schema: wideNote });
+  render(tree, { views: [entry] });
+  const node = tree.children.flatMap((c) => (c.kind === "block" ? c.inline : [])).find((i) => i.kind === "island");
+  expect(got).toEqual([node]);
+  expect(got[0]).toBe(node);
 });
 
 test("mount accepts a listed island when the schema declares it with one more attribute", () => {

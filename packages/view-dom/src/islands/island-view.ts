@@ -81,8 +81,9 @@ export interface InlineObject<P extends AttrTypes = AttrTypes> {
 // A block's view: the block's element, given the attributes its definition declares that the block
 // carries with a value that fits. It returns an empty element; core puts the text and child blocks
 // inside. A block with no listed view, or listed as `{ definition }` alone, is a
-// `<div data-block-type="…">`. Each time the block is drawn again its view is called, and the
-// element is replaced only when the view's output changed.
+// `<div data-block-type="…">`. The view must be a pure function of its attributes: core calls it on
+// every redraw of the block and replaces the element only when the returned element's tag or
+// attributes differ.
 export interface Block<A extends AttrTypes = AttrTypes> {
   readonly definition: BlockDef<A>;
   view?(attrs: AttrValues<A>): HTMLElement;
