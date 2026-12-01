@@ -730,6 +730,36 @@ Not established:
   transactions in one undo group; a multi-op transaction is covered by one example test.
 - Demos were edited by reading. Playwright is never run. No benchmark was run.
 
+## One export per island, as built (2026-12-01)
+
+Branch `one-export-per-island`. Approved by Julian as shown in the design artifact. Where this
+differs from anything above (the `views` option, `tableView`, `figureView`, `fileView`,
+`figureDefinition`, `IslandViews`, "replace a built-in view by name but not remove one"), this
+wins: none of those exist.
+
+- `Island = { definition, view }` is a type in view-dom, re-exported by `@zettel/editor`.
+  The island packages export `table`, `figure` and `file`.
+- `mount`, `render`, `renderInert` and `reconcile` take `islands`, a list. `mount` throws
+  before it draws anything when a listed island is not declared by its schema, is declared
+  there with different attributes, or is listed twice. A schema island with no listed view is
+  a placeholder, not an error. `render`, `renderInert` and `reconcile` have no schema and
+  check nothing.
+- `createEditor`: with neither `schema` nor `islands` it uses the shared `editorSchema` and
+  `builtinIslands` (exported; `[...builtinIslands, mine]` adds one). With `islands` and no
+  schema it builds a schema from the default definitions plus those islands' definitions.
+  With a `schema` and no `islands` it lists NO islands (my call: a host that supplies the
+  vocabulary lists its islands; no filtering by what the schema happens to declare).
+- `editor.schema` is the schema the editor runs on.
+
+Not established:
+
+- The fix commit (the attribute comparison, the defaults, `editor.schema`, `builtinIslands`)
+  was read by me in its source hunks and by no reviewer.
+- The comparison is of declared attributes only, which is all a definition holds today.
+- Demos build their own schema now and were edited by reading. Playwright is never run.
+- `tableIsland` builds an island RUN, not an `Island`; the name is now misleading and was
+  left.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
