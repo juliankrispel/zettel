@@ -869,9 +869,15 @@ export const pullIntoListItem: Command;  // Delete, Shift-Delete
 - `parent` and `children` are where the surface draws the block, read from the tree the binding
   last drew, indexed once per state the first time either is read. A container the reading made
   up to repair the document has no id and is skipped, so a block drawn in one has no parent.
-- A command sees only drawn blocks. A block hidden by `showBlock` is not joined onto: the key is
-  claimed and nothing changes. The code this replaces would have outdented a list item there (by
-  reading, not run).
+- A command sees only drawn blocks, so a block hidden by `showBlock` is never joined onto. This
+  is a deliberate change with the default keys: between two ordinary list items the old code
+  merged the visible item into the hidden block. Now `joinListItem` claims the key and nothing
+  changes; `joinAfterDetails`, `pullIntoListItem` and a host's own `join` decline, and the key
+  goes on to whatever handles it next.
+- Delete at the end of a list item just before a hidden block changes nothing (the generic
+  delete refuses it). Pinned for a hidden paragraph and a hidden blockquote.
+- A list item drawn in a made-up list has no parent, so it counts as "not first" and joins onto
+  the block before it where the old code tried to outdent it (which refused at the top level).
 - An edit's selection is given by block id (slice 1 took an `EditorSelection`). An offset past
   the block's end lands at its end. A block the document no longer holds leaves the caret where
   it was, clamped, and the undo step is still pushed. `toggleMark` and `setMark` return no
@@ -883,7 +889,8 @@ export const pullIntoListItem: Command;  // Delete, Shift-Delete
 What stays in core, in this order, for Backspace:
 
 1. Before the keymaps: an empty block with no children, not a list item, just after an island
-   selects the island. A host keymap cannot take Backspace there.
+   selects the island. A host keymap cannot take Backspace there. Core names `list-item` here
+   too.
 2. The keymaps (not during composition).
 3. An empty first block with no children is kept (the WebKit refusal).
 4. Until Tab is lifted in slice 3: the first item of a list outdents (not during composition).
@@ -903,10 +910,11 @@ Limits and things kept on purpose:
 - Deleted: `mergeIntoPrevious`, `mergeWithChildren`, `mergeForward`, `mergeHost`,
   `hasPrecedingSibling`, and the two structural branches of `onKeyDown`.
 - Source outside tests: 202 lines added, 251 removed.
-- Browser suites on rebuilt bundles: 135 of 135 passed in five of six full runs. One run failed
-  `format toggle: select a word, Ctrl+B bolds it, …` at the undo step in Chromium; it then
-  passed 200 times in a row under load. Whether the failure is older than this slice is not
-  established.
+- Browser suites on rebuilt bundles, after the fix round: four full runs, three passed 135 of
+  135. The first failed `format toggle: select a word, Ctrl+B bolds it, …` at the undo step in
+  Chromium; that test then passed 48 times in a row (5 alone, 3 in full runs, 40 under load).
+  The cause is not known, and it was not compared against main.
+- The fix rounds were not independently re-reviewed.
 
 ## Risks
 
