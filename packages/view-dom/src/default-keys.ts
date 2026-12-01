@@ -1,5 +1,5 @@
-import { defaultMarks, pidEquals } from "@zettel/model";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, toggleMark, type Command, type Keymap } from "./commands.js";
+import { defaultBlocks, defaultMarks, indent, pidEquals, turnInto } from "@zettel/model";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, split, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 
 const bold = toggleMark(defaultMarks.bold);
 const italic = toggleMark(defaultMarks.italic);
@@ -37,6 +37,29 @@ export const pullIntoListItem: Command = (state) => {
   return ["list-item", "paragraph", "heading"].includes(next.type) ? join(state, next) ?? {} : {};
 };
 
+// The block at the selection's start; undefined for an island.
+const startBlock = (s: EditorSelection): BlockHandle | undefined => (s.kind === "cursor" ? s.block : s.kind === "range" ? s.start.block : undefined);
+
+// `block` becomes a top-level paragraph where it stands; nothing is deleted, and the caret goes to
+// its start.
+const leave = (state: EditorState, block: BlockHandle): Edit => ({
+  ops: [turnInto(state.doc, block.id, "paragraph", state.id()), indent(state.doc, block.id, "root", state.id())],
+  selection: { anchor: { block: block.id, offset: 0 } },
+});
+
+// Enter in a list item makes another item of its list, unchecked in a todo list, and the item's
+// children follow the new one. An empty item: over a range it leaves the list; at a cursor it is
+// left to the editor, which outdents it. An item drawn outside any list is left to the plain split.
+export const splitListItem: Command = (state) => {
+  const block = startBlock(state.selection);
+  if (block?.type !== "list-item" || block.parent === undefined) return null;
+  if (block.isEmpty) return state.selection.kind === "cursor" ? null : leave(state, block);
+  return split(state, {
+    block: defaultBlocks["list-item"], parent: block.parent, takeChildren: true,
+    ...(typeof block.attrs["checked"] === "boolean" ? { attrs: { checked: false } } : {}),
+  });
+};
+
 // The keys a surface has when its host passes none.
 export const defaultKeys: readonly Keymap[] = [keymap({
   "Mod-b": [bold],
@@ -51,4 +74,5 @@ export const defaultKeys: readonly Keymap[] = [keymap({
   "Shift-Backspace": [joinListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
+  Enter: [splitListItem],
 })];

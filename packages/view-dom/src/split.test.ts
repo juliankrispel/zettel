@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defineBlock, doc, island, marker, pid, readingOf, setIslandAttr, text, type Doc, type Schema } from "@zettel/model";
+import { applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defineBlock, doc, docAtPath, island, marker, pid, readingOf, setIslandAttr, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { keymap, split, type Command, type Edit, type EditorState } from "./commands.js";
-import { defaultKeys } from "./default-keys.js";
+import { defaultKeys, splitListItem } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -23,12 +23,12 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   return handle;
 };
 const select = (lo: number, hi = lo): void => h().debugWriteSelection({ lo, hi });
-const input = (inputType: string, data: string | null = null): InputEvent => {
+const input = (inputType: string, data: string | null = null, on: Element = root): InputEvent => {
   const e = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
-  root.dispatchEvent(e);
+  on.dispatchEvent(e);
   return e;
 };
-const enter = (): InputEvent => input("insertParagraph");
+const enter = (on: Element = root): InputEvent => input("insertParagraph", null, on);
 const type = (s: string): InputEvent => input("insertText", s);
 // The drawn structure: each block as `type "text"`, children indented under it.
 const shape = (d: Doc = h().getDoc(), schema: Schema = testSchema): string => {
@@ -115,14 +115,16 @@ test("Enter over a range from a list item across a hidden block", () => {
   ), { showBlock: (t) => t !== "heading-3" });
   select(3, 9);
   expect(enter().defaultPrevented).toBe(true);
-  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\n  list-item\nheading-3 "h"\nlist "d"', { type: "list-item", parent: "l:0" }]);
+  // Before this slice the new block was a list-item in the first list.
+  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\nparagraph\nheading-3 "h"\nlist "d"', { type: "paragraph", parent: "root" }]);
 });
 
-test("Enter in a list item whose list does not exist", () => {
+test("Enter in a list item drawn in a made-up list", () => {
+  // Before this slice the new block was a list-item stored under the same missing list.
   start(doc(marker(A, "list-item", {}, pid("z", 9)), text(pid("a", 1), "ab")));
   select(2);
   expect(enter().defaultPrevented).toBe(true);
-  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\n  list-item "b"', { type: "list-item", parent: "z:9" }]);
+  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\nparagraph "b"', { type: "paragraph", parent: "root" }]);
 });
 
 test("Mod-b at a caret, then Enter, then typing", async () => {
@@ -307,4 +309,28 @@ test("an insertLineBreak that follows a plain Enter keydown asks the Enter comma
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
   const afterKeydown = c.calls;
   expect([afterKeydown, input("insertLineBreak").defaultPrevented, c.calls]).toEqual([0, true, 1]);
+});
+
+test("keys: [] and Enter in a list item", () => {
+  start(twoItems(), { keys: [] });
+  select(3);
+  expect(enter().defaultPrevented).toBe(true);
+  // The plain split's top-level paragraph is stored between the items and drawn after the list.
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['list\n  list-item "a"\n  list-item "de"\nparagraph "bc"', { from: 4, to: 4 }, { type: "paragraph", parent: "root" }]);
+});
+
+test("Enter in a list inside a table cell splits in that cell", () => {
+  const T = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
+  const path = [{ islandId: T, slotId: cellKey(ROW, COL) }];
+  let calls = 0;
+  const spy: Command = (s) => { const edit = splitListItem(s); if (edit !== null) calls++; return edit; };
+  start(doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [ROW], [COL], { [cellKey(ROW, COL)]: twoItems() })), { keys: [keymap({ Enter: [spy] })] });
+  const td = root.querySelector(`[data-z-slot="t:0|${cellKey(ROW, COL)}"]`)!;
+  const abc = td.querySelector("li")!.firstChild!;
+  window.getSelection()!.setBaseAndExtent(abc, 1, abc, 1);
+  const cell = (): string => shape(docAtPath(h().getDoc(), path));
+  expect(enter(td).defaultPrevented).toBe(true);
+  expect([calls, cell(), h().activeSelection()]).toEqual([1, 'list\n  list-item "a"\n  list-item "bc"\n  list-item "de"', { from: 4, to: 4, path }]);
+  h().undo();
+  expect([cell(), h().activeSelection()]).toEqual(['list\n  list-item "abc"\n  list-item "de"', { from: 3, to: 3, path }]);
 });

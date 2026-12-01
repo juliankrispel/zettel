@@ -3,7 +3,7 @@ export { createEditor, editorSchema, builtinViews, walkBlocks, blockKeyAt, bound
 
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "@zettel/view-dom";
 export {
-  keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, defaultKeys, joinListItem, joinAfterDetails, pullIntoListItem,
+  keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, defaultKeys, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem,
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap,
 } from "@zettel/view-dom";
 export { inputRuleOps } from "./input-rule-ops.js";
