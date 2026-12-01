@@ -115,12 +115,10 @@ test("Enter over a range from a list item across a hidden block", () => {
   ), { showBlock: (t) => t !== "heading-3" });
   select(3, 9);
   expect(enter().defaultPrevented).toBe(true);
-  // Before this slice the new block was a list-item in the first list.
   expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\nparagraph\nheading-3 "h"\nlist "d"', { type: "paragraph", parent: "root" }]);
 });
 
 test("Enter in a list item drawn in a made-up list", () => {
-  // Before this slice the new block was a list-item stored under the same missing list.
   start(doc(marker(A, "list-item", {}, pid("z", 9)), text(pid("a", 1), "ab")));
   select(2);
   expect(enter().defaultPrevented).toBe(true);
@@ -192,8 +190,6 @@ test("a quote inside a details, with a keymap that leaves quotes flat", () => {
   enter();
   const made = newBlock();
   type("more");
-  // Before this slice, with `inheritQuoteContextOnSplit: false`, the plain split made a top-level
-  // paragraph after the details.
   expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\n  paragraph "more"', { type: "paragraph", parent: "d:0" }]);
 });
 
@@ -269,6 +265,17 @@ test("split returns null for an island selection", () => {
   select(3, 4);
   enter();
   expect(seen).toBe(null);
+});
+
+test("Enter over a selected island in a list item", () => {
+  start(doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"), island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}),
+  ));
+  select(4, 5);
+  expect(enter().defaultPrevented).toBe(true);
+  // An island selection names no block, so no Enter command takes it and the plain split runs.
+  expect([shape(), newBlock()]).toEqual(['list\n  list-item "ab"\nparagraph', { type: "paragraph", parent: "root" }]);
 });
 
 test("a host keymap listed first takes Enter in a list item", () => {
