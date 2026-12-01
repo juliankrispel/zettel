@@ -32,10 +32,9 @@ export const requireIsland = (doc: Doc, id: PositionId): IslandHit => {
   return hit;
 };
 
-// The non-throwing walk for the callers whose named outcome is "undefined" (the mark diff of
-// `invert`: an island the before-document never held has no marks to restore; the editor's image
-// resize: no figure there, nothing to resize). Everyone else uses docAtPath/requireIsland and
-// gets the refusal.
+// The non-throwing walk for a caller whose named outcome is "undefined" (the mark diff of
+// `invert`: an island the before-document never held has no marks to restore). Everyone else uses
+// docAtPath/requireIsland and gets the refusal.
 export const findIslandAt = (doc: Doc, path: Path | undefined, id: PositionId): IslandHit | undefined => {
   let d: Doc = doc;
   for (const step of path ?? []) {
