@@ -45,20 +45,6 @@ export const commit = (h: History, t: Transaction, base: Doc): History => {
   return Object.freeze({ ...h, log, nextUnit: synthesized ? h.nextUnit + 1 : h.nextUnit });
 };
 
-// Pop the top undo UNIT: the maximal run of trailing "edit" entries sharing a defined
-// undoGroup, or a single entry if undefined/undo-kind.
-export const topUnit = (log: readonly HistoryEntry[]): HistoryEntry[] => {
-  const last = log[log.length - 1];
-  if (!last) return [];
-  if (last.undoGroup === undefined) return [last];
-  const unit: HistoryEntry[] = [];
-  for (let i = log.length - 1; i >= 0; i--) {
-    const e = log[i]!;
-    if (e.undoGroup === last.undoGroup && e.kind === last.kind) unit.unshift(e); else break;
-  }
-  return unit;
-};
-
 // An undo or redo is a FRESH write: it is stamped with the clock its caller chose, so it wins a
 // last-writer-wins race by being the later write. `invert`/`compose` copy the ORIGINAL
 // transaction's meta (clock included), so the restamp happens here, once, on the transaction
@@ -135,10 +121,7 @@ const netUndone = (log: readonly HistoryEntry[]): Map<string, number> => {
 // The most-recent LIVE edit unit: walk "edit"-kind entries from the tail, grouping
 // contiguous runs sharing a unitId, and return the first (most recent) group whose net === 0.
 // Groups with net !== 0 (currently undone) are skipped over so an older live unit surfaces.
-//
-// k=1 preservation: on a log of only "edit" entries (no undo/redo ever committed), every net
-// lookup is 0 (no targetUnit exists in the log at all), so the very first group examined —
-// the tail unit — is returned immediately. That is byte-for-byte what `topUnit` returns.
+// On a log of only "edit" entries every net lookup is 0, so the tail unit is returned.
 export const topUnitToUndo = (log: readonly HistoryEntry[]): HistoryEntry[] => {
   const net = netUndone(log);
   const edits = log.filter((e) => e.kind === "edit");

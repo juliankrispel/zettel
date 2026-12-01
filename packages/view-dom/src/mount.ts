@@ -44,7 +44,7 @@ interface SelWriter {
   host: HTMLElement;
   writeSelection: (sel: Sel) => void;
 }
-// The view's own mirror of one History undo UNIT (history.ts's topUnit): a
+// The view's own mirror of one History undo UNIT (history.ts's topUnitToUndo): a
 // coalesced burst of edits shares one `group` and hence one entry here,
 // carrying exactly the selection data the engine must never see. `owner` tags
 // which binding's offset space `selBefore`/`selAfter` live in (see SelWriter).
@@ -1624,7 +1624,7 @@ export const mount = (
     // no longer sits at the tail of History's log the way it did (undo replaces
     // the unit with an "undo"-kind entry; redo appends a fresh one), so letting
     // a subsequent edit "continue" it would be a stale, meaningless label. Not
-    // a correctness bug (topUnit's kind check would still isolate it), but this
+    // a correctness bug (topUnitToUndo groups only edit entries), but this
     // keeps the burst state honest.
     const resetBurst = (): void => {
       lastGroup = null;

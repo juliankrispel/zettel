@@ -17,7 +17,7 @@ export const withEngineClocks = (real: M): M => {
   return {
     ...real,
     tx: (meta, ...ops) => real.tx({ ...meta, clock: next() }, ...ops),
-    undo: (h, d, alloc) => real.undo(h, d, alloc, next(d)),
-    redo: (h, d, alloc) => real.redo(h, d, alloc, next(d)),
+    undo: (h, d, alloc, _clock, schema) => real.undo(h, d, alloc, next(d), schema),
+    redo: (h, d, alloc, _clock, schema) => real.redo(h, d, alloc, next(d), schema),
   };
 };

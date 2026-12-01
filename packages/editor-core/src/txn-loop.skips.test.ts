@@ -1,20 +1,11 @@
 import { expect, test } from "vitest";
-import { apply, doc, marker, text, island, materialize, pid, spliceAt, tx, type Op, type Skip } from "@zettel/model";
+import { apply, doc, marker, text, materialize, pid, spliceAt, tx, type Op, type Skip } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
 // txn-loop's applyExternal -- the path a host folds every network-delivered peer transaction
 // through -- passes the host's skip sink to `apply`. This test pins that it reports a peer's
 // model-level skips, not only hook-threw.
-//
-// A type name declared nowhere in the repo. The island needs its own id: the preceding text
-// already occupies counter 2.
-const UNREGISTERED = "no-such-island-type/v1";
-
-const base = doc(
-  marker(pid("julian", 0), "paragraph"),
-  text(pid("julian", 1), "hello"),
-  island(pid("julian", 20), UNREGISTERED),
-);
+const base = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "hello"));
 
 test("through applyExternal, an op of a kind this version does not know is skipped, reported, and the rest of the transaction applies", () => {
   const unknown = { op: "future", payload: { anything: 1 } } as unknown as Op;

@@ -91,7 +91,7 @@ test("coalescing: a caret move between bursts breaks the group into TWO distinct
 
   // A second, immediately-following undo() now WALKS BACK to group-0 and
   // removes it too, instead of redoing group-1. @zettel/model's History
-  // (packages/model/src/history.ts) derives `topUnit`/`topUnitToUndo` from
+  // (packages/model/src/history.ts) derives `topUnitToUndo` from
   // the log's net (skip-undone) frontier, not a tail-only read, so it steps
   // past its own "undo"-kind entry to the next real, still-live edit. This
   // is exactly the proof this test exists for: group-0 ("ab") and group-1

@@ -101,7 +101,7 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
   };
   // Checked before the path, so an unknown kind is reported as one whether or not its path resolves.
   const kind: unknown = (op as { readonly op: unknown }).op;
-  if (kind !== "splice" && kind !== "mark") return skip("unknown-op", typeof kind === "string" ? kind : `(${typeof kind})`);
+  if (kind !== "splice" && kind !== "mark") return skip("unknown-op", String(kind));
   const path = op.path ?? [];
   if (path.length > 0) {
     const [step, ...rest] = path;

@@ -92,16 +92,13 @@ test("apply threads the caller's sink, never reduce's index argument", () => {
 // ever reached. A path step that resolves and then hits a skip ONE LEVEL DOWN is a different code
 // path: deleting the `, onSkip` forward makes the nested skip vanish into a bare recursive call.
 const OUTER_ISLAND = pid("a", 10);
-const INNER_ISLAND = pid("a", 11);
 const NESTED_SLOT = "body";
 
-// Path traversal matches on id, never on type, so neither island's type is ever looked up.
+// Path traversal matches on id, never on type, so the island's type is never looked up.
 const nestedBase: Doc = doc(
   marker(pid("a", 0), "paragraph"),
   text(pid("a", 1), "hello"),
-  island(OUTER_ISLAND, "outer-type-irrelevant-to-path-traversal", {}, {
-    [NESTED_SLOT]: doc(island(INNER_ISLAND, UNREGISTERED)),
-  }),
+  island(OUTER_ISLAND, "outer-type-irrelevant-to-path-traversal", {}, { [NESTED_SLOT]: doc() }),
 );
 
 // A two-step path whose first step resolves (OUTER_ISLAND's slot) and whose second names an
@@ -114,15 +111,10 @@ const nestedStepAbsent: Op = {
 
 // PROVE THE FIXTURE BEFORE THE PROPERTY: the outer island's slot really is stored, so the first
 // step resolves and the skip is reached one level down.
-test("fixture: nestedBase's outer island has a slot holding exactly one island, of the unregistered type", () => {
+test("fixture: nestedBase's outer island stores the slot the path's first step names", () => {
   const outer = [...nestedBase.store.runs()].find((r) => r.kind === "island");
-  expect(outer).toBeDefined();
   expect(outer).toMatchObject({ id: OUTER_ISLAND });
-  const slotDoc = (outer as { slots: Record<string, Doc> }).slots[NESTED_SLOT];
-  expect(slotDoc).toBeDefined();
-  const innerIslands = [...slotDoc!.store.runs()].filter((r) => r.kind === "island");
-  expect(innerIslands).toHaveLength(1);
-  expect(innerIslands[0]).toMatchObject({ id: INNER_ISLAND, islandType: UNREGISTERED });
+  expect((outer as { slots: Record<string, Doc> }).slots[NESTED_SLOT]).toBeDefined();
 });
 
 test("a refused addRow (unknown anchor) returns the same doc object", () => {
@@ -181,7 +173,7 @@ test("an op of a kind this version does not know is skipped, reported, and the r
   }
 });
 
-test("a skip inside a nested island slot, reached by a one-step path, reports through the caller's sink", () => {
+test("a skip one level down a two-step path reports through the caller's sink", () => {
   const { skips, sink } = collect();
   const out = applyOp(nestedBase, nestedStepAbsent, sink);
   expect(skips.map((s) => s.code)).toEqual(["island-absent"]);

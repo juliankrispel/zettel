@@ -239,7 +239,7 @@ const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: 
   if (op.path !== undefined && op.path.length > 0) return;
   if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp, clock); return; }
   // `apply` skips an op of a kind this version does not know (`unknown-op`); so does the index.
-  if ((op as { readonly op: unknown }).op === "splice") applySpliceOp(byMarker, op, clock);
+  if (op.op === "splice") applySpliceOp(byMarker, op, clock);
 };
 
 /**

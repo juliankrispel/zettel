@@ -7,7 +7,6 @@ import { corrections } from "./repairs.js";
 import { rootBlocks, type IslandNode, type ProjTree } from "./tree.js";
 import type { TextNode } from "./tree.js";
 
-// Nothing in this file registers the figure: core's fallback reads it like any island type.
 const FIG = pid("f", 0);
 const media = doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
 const caption = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
@@ -22,8 +21,8 @@ const readers: [string, (d: ReturnType<typeof doc>) => ProjTree][] = [
   ["projector", (d) => projector(testSchema).project(d)],
 ];
 
-describe.each(readers)("%s", (_name, read) => {
-  test("a figure is projected with no registration: its stored slots under their keys, its attrs, and nothing for a slot it does not store", () => {
+describe.each(readers)("%s reads every island by its stored slots", (_name, read) => {
+  test("a figure is projected as its stored slots under their keys, its attrs, and nothing for a slot it does not store", () => {
     const full = withWidth(doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, media, caption)));
     const node = figureOf(read(full));
     expect(Object.keys(node.slots).sort()).toEqual(["caption", "media"]);
@@ -38,7 +37,7 @@ describe.each(readers)("%s", (_name, read) => {
   });
 });
 
-test("repairs reach a figure's stored slots with no registration", () => {
+test("repairs reach a figure's stored slots", () => {
   const bad = doc(
     marker(pid("s", 0), "list-item"),
     marker(pid("s", 1), "blockquote", {}, pid("s", 0)),

@@ -6,7 +6,7 @@ import { materialize } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 import { addMark, attributesAt, setIslandAttr } from "./marks.js";
-import { emptyHistory, commit, undo, redo, topUnit, topUnitToUndo, topUnitToRedo } from "./history.js";
+import { emptyHistory, commit, undo, redo, topUnitToUndo, topUnitToRedo } from "./history.js";
 import type { EntryKind, HistoryEntry } from "./history.js";
 
 // Hand-built entry for pure net-derivation tests (Task 1): topUnitToUndo/topUnitToRedo are
@@ -358,7 +358,7 @@ test("an island attribute joins the unit of its undoGroup", () => {
   const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
   expect(materialize(d)).toBe("abcd");
 
-  expect(topUnit(h.log).length).toBe(3);
+  expect(topUnitToUndo(h.log).length).toBe(3);
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
   expect(materialize(d)).toBe("ac"); // one undo, the whole burst
 });
@@ -456,34 +456,6 @@ test("topUnitToUndo groups contiguous same-unitId edits into one unit", () => {
   expect(topUnitToUndo([g1, g2])).toEqual([g1, g2]);
   expect(topUnitToUndo([g1, g2, other])).toEqual([other]);
   expect(topUnitToUndo([other, g1, g2])).toEqual([g1, g2]);
-});
-
-test("k=1 preservation: on a log of only edit entries, topUnitToUndo matches topUnit exactly", () => {
-  let d: Doc = doc();
-  let h = emptyHistory("a");
-  const alloc = createAllocator("a", 1_000_000);
-  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
-  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", peer: "a", undoGroup: "g" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
-  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
-  const t3 = tx({ origin: "a", peer: "a", undoGroup: "g" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
-  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
-
-  expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
-  expect(topUnitToUndo(h.log)).toEqual([h.log[1], h.log[2]]); // the coalesced "g" group
-});
-
-test("k=1 preservation: single-entry (no undoGroup) tail unit matches topUnit", () => {
-  let d: Doc = doc();
-  let h = emptyHistory("a");
-  const alloc = createAllocator("a", 1_000_000);
-  const t1 = tx({ origin: "a", peer: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
-  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
-  const t2 = tx({ origin: "a", peer: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
-  const base2 = d; h = commit(h, t2, base2);
-
-  expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
-  expect(topUnitToUndo(h.log)).toEqual([h.log[1]]);
 });
 
 // --- Task 2: multi-level undo/redo walk + reconcile-over-live ------------------------------

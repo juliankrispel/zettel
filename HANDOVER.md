@@ -40,7 +40,7 @@ Origin: this design descends from Julian's earlier project **Zettel** (github.co
 2. **Continuous text, not per-block fragments.** One address space spans the whole prose document. Islands are the only seams, and they coincide with user-perceived object boundaries.
 3. **Markers are single tokens with parent refs.** Hierarchy is reconstructed at projection time. Any interleaving of edits yields a well-formed sequence.
 4. **Validity is interpretation.** No failing edits, no schema rejection, no normalization loops. Corrections at projection time.
-5. **Three-op change algebra** (`splice`, `mark`, `island`), transactions as first-class invertible values. No Lexical-style "diff two states" and no PM-style semantic step zoo.
+5. **Two-op change algebra** (`splice`, `mark`), transactions as first-class invertible values. No Lexical-style "diff two states" and no PM-style semantic step zoo.
 6. **Two address currencies.** Offsets ephemeral, anchors durable. Anything that outlives a transaction is an anchor.
 7. **Logically flat, physically sum-tree.** O(log n) splices, summary-guided queries, residency via lazy leaf hydration. The sequence is an interface (`length`, `read`, `splice`, `resolveAnchor`), not a data structure.
 8. **Dual backends, one conformance suite.** Pure-TS reference backend first; WASM/CRDT backend later behind the same interface. Every model test runs against both; CI fails on divergence.
