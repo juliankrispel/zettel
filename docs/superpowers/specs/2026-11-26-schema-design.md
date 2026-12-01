@@ -826,6 +826,88 @@ Limits and things not established:
 - Browser suites on rebuilt bundles: Chromium 97 of 97, WebKit 38 of 38. No browser test
   exercises a host keymap; the existing ones exercise the default keys.
 
+### Phase 3, slice 2a, as built (2026-12-01): Backspace and Delete at a block's edge
+
+Backspace at a block's start and Delete at a block's end are commands in `defaultKeys`, built
+from one operation, `join`, that a host can use for its own blocks.
+
+```ts
+export interface EditorState {
+  // …slice 1's fields, plus:
+  block(id: PositionId): BlockHandle | undefined;   // only a block the surface draws
+}
+export interface BlockHandle {
+  // …slice 1's fields, plus:
+  readonly parent: BlockHandle | undefined;          // where it is drawn; undefined at the top level
+  readonly children: readonly BlockHandle[];         // the blocks drawn inside it, in order
+}
+export const blockBefore: (state: EditorState, block: BlockHandle) => BlockHandle | undefined;
+export const blockAfter: (state: EditorState, block: BlockHandle) => BlockHandle | undefined;
+export const atBlockStart: (s: EditorSelection) => boolean;
+export const atBlockEnd: (s: EditorSelection) => boolean;
+export const join: (state: EditorState, block: BlockHandle) => Edit | null;
+
+export interface EditPoint { readonly block: PositionId; readonly offset: number }
+export interface Edit {
+  readonly ops?: readonly Op[];
+  readonly selection?: { readonly anchor: EditPoint; readonly focus?: EditPoint };
+  readonly nextMarks?: ReadonlySet<string>;
+}
+
+// default-keys.ts
+export const joinListItem: Command;      // Backspace, Shift-Backspace
+export const joinAfterDetails: Command;  // Backspace, Shift-Backspace
+export const pullIntoListItem: Command;  // Delete, Shift-Delete
+```
+
+- `join(state, block)` joins `block` onto the block before it: its text follows that block's
+  text, its children become that block's children, the caret lands at the join. It returns null
+  when no drawn block is before it, when the block before holds no text of its own (the schema
+  declares `text: false`), or when the schema does not let that block hold the children.
+- `blockBefore` / `blockAfter` are the neighbours in document order, containers included, read
+  from the store (no walk). They are undefined when the neighbour is not drawn.
+- `parent` and `children` are where the surface draws the block, read from the tree the binding
+  last drew, indexed once per state the first time either is read. A container the reading made
+  up to repair the document has no id and is skipped, so a block drawn in one has no parent.
+- A command sees only drawn blocks. A block hidden by `showBlock` is not joined onto: the key is
+  claimed and nothing changes. The code this replaces would have outdented a list item there (by
+  reading, not run).
+- An edit's selection is given by block id (slice 1 took an `EditorSelection`). An offset past
+  the block's end lands at its end. A block the document no longer holds leaves the caret where
+  it was, clamped, and the undo step is still pushed. `toggleMark` and `setMark` return no
+  selection; the selection stays as it was, direction included.
+- A command that claims a key with `{}` counts in the `bailed` debug counter, for any key.
+- `Backspace`, `Shift-Backspace`, `Delete` and `Shift-Delete` can be bound. A host keymap listed
+  first runs before the defaults.
+
+What stays in core, in this order, for Backspace:
+
+1. Before the keymaps: an empty block with no children, not a list item, just after an island
+   selects the island. A host keymap cannot take Backspace there.
+2. The keymaps (not during composition).
+3. An empty first block with no children is kept (the WebKit refusal).
+4. Until Tab is lifted in slice 3: the first item of a list outdents (not during composition).
+   Core names `list-item` here, in Tab and in ArrowLeft.
+
+Limits and things kept on purpose:
+
+- Delete at the end of a list item pulls up a list item, paragraph or level-1 heading, and does
+  nothing before a level-2 or level-3 heading. That is the old behaviour, kept and pinned
+  (Claude's call, not individually answered by Julian).
+- With `keys: []`, Backspace at the start of a later list item with children leaves its sub-list
+  drawn at the top level, and Delete before a nested list removes the nested list's marker so
+  its item is drawn in a top-level list. No text is lost in either. Both are pinned.
+- A mid-text Backspace or Delete builds one handle for the caret's block (reading that block's
+  text) and no index. Established by reading; no test gates it.
+- The first-item test is written twice (the command and core's temporary fallback).
+- Deleted: `mergeIntoPrevious`, `mergeWithChildren`, `mergeForward`, `mergeHost`,
+  `hasPrecedingSibling`, and the two structural branches of `onKeyDown`.
+- Source outside tests: 202 lines added, 251 removed.
+- Browser suites on rebuilt bundles: 135 of 135 passed in five of six full runs. One run failed
+  `format toggle: select a word, Ctrl+B bolds it, …` at the undo step in Chromium; it then
+  passed 200 times in a row under load. Whether the failure is older than this slice is not
+  established.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
