@@ -3,11 +3,11 @@
 // file), so an app using `@zettel/editor` gets working islands with no setup; a host's `views`
 // list replaces them. An UNKNOWN island type never crashes mount/render.
 import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, applyOp, addMark, defaultSchema, defineIsland, defineMark, type Doc } from "@zettel/model";
+import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, applyOp, addMark, defaultSchema, defineBlock, defineIsland, defineMark, type Doc } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, table } from "@zettel/island-table";
 import { file } from "@zettel/island-figure";
-import { createEditor, editorSchema, builtinViews, type Island, type IslandView, type Mark } from "./index.js";
+import { createEditor, editorSchema, builtinViews, view, type Island, type IslandView, type Mark } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
 
 const widthAttr = (d: Doc): unknown =>
@@ -110,7 +110,7 @@ test("createEditor({ views: [table] }) draws an editable table and a figure as a
     expect(placeholders(el)).toBe(2);
     const td = el.querySelector<HTMLElement>("td[data-z-slot]")!;
     const range = document.createRange();
-    range.setStart(td.querySelector("p")!.firstChild!, 1);
+    range.setStart(td.querySelector('div[data-block-type="paragraph"]')!.firstChild!, 1);
     range.collapse(true);
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
@@ -223,11 +223,11 @@ const boldDoc = (): Doc => {
   const d = doc(marker(pid("p", 0), "paragraph"), text(pid("a", 0), "ab"));
   return applyOp(d, addMark(d, 1, 3, "bold", pid("m", 0), true));
 };
-const paragraphHtml = (opts: Parameters<typeof createEditor>[0]): string => {
+const paragraphHtml = (opts: Parameters<typeof createEditor>[0], selector = "p"): string => {
   const el = document.createElement("div");
   document.body.appendChild(el);
   const editor = createEditor({ doc: boldDoc(), ...opts }).mount(el);
-  try { return el.querySelector("p")!.innerHTML; } finally { editor.destroy(); el.remove(); }
+  try { return el.querySelector(selector)!.innerHTML; } finally { editor.destroy(); el.remove(); }
 };
 
 test("createEditor draws marks with the built-in views when given no option, and with the default views a host schema declares", () => {
@@ -236,7 +236,7 @@ test("createEditor draws marks with the built-in views when given no option, and
 });
 
 test("createEditor with views and no schema draws exactly those: islands alone draw no bold", () => {
-  expect(paragraphHtml({ views: [callout] })).toBe("ab");
+  expect(paragraphHtml({ views: [callout] }, 'div[data-block-type="paragraph"]')).toBe("ab");
 });
 
 test("with no schema option a listed host mark is declared once beside the default definitions, even one named like a default", () => {
@@ -247,6 +247,18 @@ test("with no schema option a listed host mark is declared once beside the defau
   expect(Object.keys(editor.schema.data.marks)).toContain("highlight");
   expect(Object.keys(editor.schema.data.marks).filter((name) => name === "bold")).toHaveLength(1);
   expect(paragraphHtml({ views })).toBe("<b>ab</b>");
+});
+
+test("with no schema option a listed host block is declared beside the default definitions and drawn by its view", () => {
+  const panel = view(defineBlock("panel", { attrs: { tone: ["info", "warn"] } }), () => document.createElement("section"));
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const editor = createEditor({ doc: doc(marker(pid("p", 0), "panel"), text(pid("a", 0), "ab")), views: [...builtinViews, panel] }).mount(el);
+  try {
+    expect(editor.schema.data.blocks["panel"]!.attrs).toEqual({ tone: ["info", "warn"] });
+    expect(Object.keys(editor.schema.data.blocks).filter((name) => name === "paragraph")).toHaveLength(1);
+    expect(el.querySelector("section")!.textContent).toBe("ab");
+  } finally { editor.destroy(); el.remove(); }
 });
 
 test("with no schema option a listed mark that redeclares a default differently is refused", () => {

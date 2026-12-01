@@ -3,9 +3,9 @@
 // typechecker (`node scripts/typecheck-all.mjs`) is what fails them, each `@ts-expect-error` line
 // included.
 import { expectTypeOf, test } from "vitest";
-import { defaultMarks, defineInlineObject, defineIsland, defineMark, type MarkDef } from "@zettel/model";
+import { defaultMarks, defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type MarkDef } from "@zettel/model";
 import { defaultViews } from "./default-views.js";
-import { view, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
+import { view, type Block, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
 
 const callout = view(defineIsland("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean", width: "number" } }), (node, ctx) => {
   expectTypeOf(node.attrs.tone).toEqualTypeOf<"info" | "warn" | undefined>();
@@ -40,6 +40,23 @@ const date = view(defineInlineObject("date", { props: { iso: "string" } }), (pro
   return document.createElement("time");
 });
 
+const panel = view(defineBlock("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean" } }), (attrs) => {
+  expectTypeOf(attrs.tone).toEqualTypeOf<"info" | "warn" | undefined>();
+  expectTypeOf(attrs.collapsed).toEqualTypeOf<boolean | undefined>();
+  // @ts-expect-error a name the definition does not declare
+  void attrs.colour;
+  // @ts-expect-error a member the enum does not declare
+  const loud: typeof attrs.tone = "loud";
+  return Object.assign(document.createElement("section"), { title: String(loud) });
+});
+
+test("a block's view is handed its declared attributes; an entry may leave its view out", () => {
+  expectTypeOf(panel).toEqualTypeOf<Block<{ readonly tone: readonly ["info", "warn"]; readonly collapsed: "boolean" }>>();
+  expectTypeOf(view(defineBlock("p"), () => document.createElement("p")).view).toEqualTypeOf<((attrs: AttrValues<{}>) => HTMLElement) | undefined>();
+  const plain: Block = { definition: defineBlock("plain") };
+  expectTypeOf(plain).toEqualTypeOf<Block>();
+});
+
 test("an island's view is handed its declared attributes, and its ctx.setAttr takes only those", () => {
   expectTypeOf(callout).toEqualTypeOf<Island<{ readonly tone: readonly ["info", "warn"]; readonly collapsed: "boolean"; readonly width: "number" }>>();
 });
@@ -60,7 +77,7 @@ test("an inline object's view is handed its declared props", () => {
 });
 
 test("one list holds typed entries of every kind beside the defaults, with no cast", () => {
-  const views: readonly View[] = [...defaultViews, callout, comment, highlight, date];
+  const views: readonly View[] = [...defaultViews, panel, { definition: defineBlock("plain") }, callout, comment, highlight, date];
   const islands: readonly Island[] = [callout];
   const marks: readonly Mark[] = [comment, highlight];
   expectTypeOf(views).toEqualTypeOf<readonly View[]>();

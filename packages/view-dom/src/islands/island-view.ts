@@ -14,7 +14,7 @@
 // (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
 // in those DOM-less `tsc` programs.
-import type { Allocator, AttrTypes, AttrValue, AttrValues, Doc, InlineObjectDef, IslandDef, IslandRun, MarkDef, PositionId } from "@zettel/model";
+import type { Allocator, AttrTypes, AttrValue, AttrValues, BlockDef, Doc, InlineObjectDef, IslandDef, IslandRun, MarkDef, PositionId } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
 
 // Each entry's view is typed by what its definition declares (`A`, `P`, `V`); the default type
@@ -78,15 +78,26 @@ export interface InlineObject<P extends AttrTypes = AttrTypes> {
   view(props: AttrValues<P>): HTMLElement | null;
 }
 
+// A block's view: the block's element, given the attributes its definition declares that the block
+// carries with a value that fits. It returns an empty element; core puts the text and child blocks
+// inside. A block with no listed view, or listed as `{ definition }` alone, is a
+// `<div data-block-type="…">`. Each time the block is drawn again its view is called, and the
+// element is replaced only when the view's output changed.
+export interface Block<A extends AttrTypes = AttrTypes> {
+  readonly definition: BlockDef<A>;
+  view?(attrs: AttrValues<A>): HTMLElement;
+}
+
 // One entry of the `views` list, told apart by `definition.kind`.
-export type View = Island | Mark | InlineObject;
+export type View = Block | Mark | InlineObject | Island;
 
 // An entry whose view's parameters are inferred from its definition: `view(definition, draw)`,
 // and for an island `view(definition, draw, { fromHtml })`.
+export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>) => HTMLElement): Block<A>;
 export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"]): Mark<V>;
 export function view<P extends AttrTypes>(definition: InlineObjectDef<P>, draw: InlineObject<P>["view"]): InlineObject<P>;
 export function view<A extends AttrTypes>(definition: IslandDef<A>, draw: Island<A>["view"], more?: Pick<Island<A>, "fromHtml">): Island<A>;
-export function view(definition: View["definition"], draw: View["view"], more?: Pick<Island, "fromHtml">): View {
+export function view(definition: View["definition"], draw: NonNullable<View["view"]>, more?: Pick<Island, "fromHtml">): View {
   return { definition, view: draw, ...more } as View;
 }
 

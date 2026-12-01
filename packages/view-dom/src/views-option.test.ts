@@ -145,7 +145,7 @@ test("views: [table] draws no default view: bold text is plain, a mention is the
   const root = document.createElement("div");
   document.body.appendChild(root);
   expect(() => { handle = mount(root, d, { views: [table], schema: testSchema }); }).not.toThrow();
-  expect(root.querySelector("p")!.innerHTML).toBe("ab￼");
+  expect(root.querySelector('div[data-block-type="paragraph"]')!.innerHTML).toBe("ab￼");
   root.remove();
 });
 

@@ -472,24 +472,26 @@ export const mount = (
     // anything is drawn. The schema declares an entry when it declares the same mark value, and
     // each attribute or prop the entry's definition declares with the same type; it may declare
     // more. Omitted -> the entries of `defaultViews` the schema declares.
-    // A mark with no listed view draws its text unwrapped; an island or inline object with none
-    // is the one-character `￼` placeholder, silently. A passed list is used exactly: one without
-    // `defaultViews` draws no bold, link or mention, though they can still be written;
+    // A block with no listed view is a `<div data-block-type>`; a mark with none draws its text
+    // unwrapped; an island or inline object with none is the one-character `￼` placeholder,
+    // silently. A passed list is used exactly: one without `defaultViews` draws every block as
+    // that div and no bold, link or mention, though they can still be written;
     // `[...defaultViews, mine]` adds to them.
     views?: readonly View[] | undefined;
   },
 ): MountHandle => {
   const { schema = defaultSchema } = opts ?? {};
   // How the schema declares a definition: undefined when it does not, else whether it declares
-  // everything drawing depends on, with the same types: a mark's value; each of an island's attrs
-  // and each of an inline object's props, among any more the schema declares.
+  // everything drawing depends on, with the same types: a mark's value; each of a block's or an
+  // island's attrs and each of an inline object's props, among any more the schema declares.
   const within = (mine: AttrTypes, theirs: AttrTypes): boolean =>
     Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) && canonicalJson(theirs[name]) === canonicalJson(type));
   const declares = (d: View["definition"]): boolean | undefined => {
-    const { marks, islands, inlineObjects } = schema.data;
-    const table = d.kind === "mark" ? marks : d.kind === "island" ? islands : inlineObjects;
+    const { blocks, marks, islands, inlineObjects } = schema.data;
+    const table = d.kind === "block" ? blocks : d.kind === "mark" ? marks : d.kind === "island" ? islands : inlineObjects;
     if (!Object.hasOwn(table, d.name)) return undefined;
-    return d.kind === "mark" ? marks[d.name]!.value === d.value
+    return d.kind === "block" ? within(d.attrs, blocks[d.name]!.attrs)
+      : d.kind === "mark" ? marks[d.name]!.value === d.value
       : d.kind === "island" ? within(d.attrs, islands[d.name]!.attrs)
       : within(d.props, inlineObjects[d.name]!.props);
   };

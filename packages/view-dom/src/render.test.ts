@@ -4,7 +4,7 @@ import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesA
 import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
 import { project, rootBlocks } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
-import { render, renderInert, blockTag } from "./render.js";
+import { render, renderInert } from "./render.js";
 import { safeHref } from "./default-views.js";
 
 test("renders a paragraph block with text content", () => {
@@ -62,15 +62,6 @@ test("renders a two-block doc as sibling block elements in order", () => {
   expect(root.children[0]!.textContent).toBe("one");
   expect(root.children[1]!.tagName).toBe("H1");
   expect(root.children[1]!.textContent).toBe("two");
-});
-
-test("blockTag maps known block types and falls back to p", () => {
-  expect(blockTag("paragraph")).toBe("p");
-  expect(blockTag("heading")).toBe("h1");
-  expect(blockTag("list-item")).toBe("li");
-  expect(blockTag("blockquote")).toBe("blockquote");
-  expect(blockTag("list")).toBe("ul");
-  expect(blockTag("unknown-type")).toBe("p");
 });
 
 test("render root is a contenteditable div", () => {

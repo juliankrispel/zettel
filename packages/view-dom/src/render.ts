@@ -1,15 +1,16 @@
 import { canonicalJson, liveBlockIds, serializePositionId, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type Doc, type PositionId, type Attrs, type IslandStep, type Path, type Props } from "@zettel/model";
 import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
-import type { InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
+import type { Block, InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
 import { defaultViews } from "./default-views.js";
 
-// The listed views, found once: islands and inline objects by name, and the marks in list order,
+// The listed views, found once: blocks, islands and inline objects by name, and the marks in list order,
 // those that declare a value apart from those that do not (they nest differently, see
 // captureInline). `setAttr` is what a view's `ctx.setAttr` hands its island's element to once the
 // name is checked: a mount's commit, or nothing. Maps, so a type named `constructor` or
 // `toString` finds no view rather than a function. Omitted views are `defaultViews`.
 export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
 export interface ViewsByType {
+  readonly blocks: ReadonlyMap<string, (attrs: Readonly<Record<string, unknown>>) => HTMLElement>;
   readonly islands: ReadonlyMap<string, Island>;
   readonly objects: ReadonlyMap<string, (props: Props) => HTMLElement | null>;
   readonly valued: readonly Mark[];
@@ -23,12 +24,22 @@ const fitting = (values: Readonly<Record<string, unknown>>, declared: AttrTypes)
     return attrFits(value, type) ? [[name, value] as const] : [];
   }));
 export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr): ViewsByType => {
+  const blocks = new Map<string, (attrs: Readonly<Record<string, unknown>>) => HTMLElement>();
   const islands = new Map<string, Island>();
   const objects = new Map<string, (props: Props) => HTMLElement | null>();
   const valued: Mark[] = [];
   const plain: Mark[] = [];
   for (const v of views) {
     switch (v.definition.kind) {
+      case "block": {
+        const { definition: { name, attrs: declared }, view } = v as Block;
+        if (view !== undefined) blocks.set(name, (attrs) => {
+          const el = view(fitting(attrs, declared));
+          if (el.hasChildNodes()) throw new Error(`block view "${name}" must return an empty element`);
+          return el;
+        });
+        break;
+      }
       case "island": islands.set(v.definition.name, v as Island); break;
       case "inline-object": {
         const object = v as InlineObject;
@@ -38,8 +49,20 @@ export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: Set
       case "mark": (v.definition.value === undefined ? plain : valued).push(v as Mark); break;
     }
   }
-  return { islands, objects, valued, plain, setAttr };
+  return { blocks, islands, objects, valued, plain, setAttr };
 };
+
+// A block's empty element: its listed view's, or a `<div data-block-type>` when it has none. What
+// it was drawn as is kept against it, so reconcile can tell whether a redraw changes anything.
+const drawnAs = new WeakMap<HTMLElement, string>();
+export const blockElement = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): HTMLElement => {
+  const draw = byType.blocks.get(blockType);
+  const el = draw === undefined ? document.createElement("div") : draw(attrs ?? {});
+  if (draw === undefined) el.setAttribute("data-block-type", blockType);
+  drawnAs.set(el, el.outerHTML);
+  return el;
+};
+export const drawnAlike = (a: HTMLElement, b: HTMLElement): boolean => drawnAs.get(a) === drawnAs.get(b);
 
 // A mark view's element is empty: core puts the text inside it.
 const markElement = ({ definition: { name }, view }: Mark, value: AttrValue<AttrType>): HTMLElement => {
@@ -67,14 +90,13 @@ export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; l
 export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 export const DETAILS_TOGGLE_ATTR = "data-z-details-toggle";
 
-const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "heading-3": "h3", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre", details: "details" };
-// Own keys only: a block type comes from the doc, and a type named like an Object.prototype
-// key (`constructor`, `toString`, `__proto__`) must get the fallback tag, not a function.
-export const blockTag = (blockType: string): string => (Object.hasOwn(TAGS, blockType) ? TAGS[blockType]! : "p");
+// The `<summary>` inlineHostForBlock put in a details block's element, if there is one.
+export const summaryOf = (el: HTMLElement): HTMLElement | undefined =>
+  Array.from(el.children).find((child) => child.tagName === "SUMMARY") as HTMLElement | undefined;
 
 export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement => {
   if (b.blockType !== "details") return el;
-  const existing = Array.from(el.children).find((child) => child.tagName === "SUMMARY") as HTMLElement | undefined;
+  const existing = summaryOf(el);
   const summary = existing ?? document.createElement("summary");
   if (existing === undefined) el.prepend(summary);
   if (summary.querySelector(`:scope > [${DETAILS_TOGGLE_ATTR}]`) === null) {
@@ -549,7 +571,7 @@ export const renderBlock = (
   byType: ViewsByType,
   nodeMap?: Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>,
 ): HTMLElement => {
-  const el = document.createElement(blockTag(b.blockType));
+  const el = blockElement(b.blockType, b.attrs, byType);
   setBlockIdentity(el, b.id);
   // A PASSAGE A NAMED WRITE REMOVED, named on the element so a surface can show it as gone rather
   // than inferring it from "every word in here is struck" -- which is also true of a paragraph
@@ -577,8 +599,8 @@ export const shadowKey = (s: ShadowNode, index: number): string =>
 // ul/ol CSS applies) that contributes NOTHING to the OffsetMap and carries no `data-z`.
 // Selection, caret mapping, and every write path resolve through `map.blocks`, so a shadow
 // is structurally invisible to all of them — it cannot capture a caret or receive a write.
-export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement => {
-  const el = document.createElement(blockTag(s.blockType));
+const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement => {
+  const el = blockElement(s.blockType, undefined, byType);
   el.setAttribute("data-z-shadow", shadowKey(s, index));
   for (const child of s.children) el.appendChild(renderBlock(child, map, byType));
   return el;

@@ -39,7 +39,7 @@ const listId = pid("base", 100);
 // pair into two adjacent `author-*` decorations, proving per-author coloring attributes
 // the RIGHT class to the RIGHT text, not just "some coloring happened somewhere".
 //
-// blockType is "blockquote" (renders `<blockquote>`, see render.ts's TAGS map), NOT
+// blockType is "blockquote" (renders `<blockquote>`, see default-views.ts), NOT
 // "paragraph" -- several ../e2e/list.e2e.ts scenarios assert `host.locator("p")` has
 // EXACTLY ONE match (block 0, toggled in and out of list-item-hood) as proof no stray
 // paragraph was left behind; a second permanent top-level `<p>` here would silently

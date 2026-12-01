@@ -35,7 +35,7 @@ test("a plain split makes a block of the schema's text block", () => {
 
 test("a plain multi-line paste makes its new blocks of the schema's text block", () => {
   handle = mount(root, doc(marker(pid("a", 0), "line"), text(pid("a", 1), "hello")), { schema: lines });
-  const p = root.querySelector("p")!;
+  const p = root.querySelector('div[data-block-type="line"]')!;
   const range = document.createRange();
   range.setStart(p.firstChild!, 5);
   range.collapse(true);

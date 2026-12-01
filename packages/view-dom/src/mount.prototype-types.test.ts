@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
+import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
-import { blockTag } from "./render.js";
+import { render } from "./render.js";
 
 // A block type comes from the doc, so a peer can write one named like an Object.prototype key.
-// The renderer must treat it as any other type it has no tag for, not read the prototype.
+// The renderer must treat it as any other type it has no view for, not read the prototype.
 
 const TYPES = ["constructor", "toString", "__proto__"] as const;
 
@@ -22,12 +23,14 @@ test("blocks typed like prototype keys mount, each with the fallback tag", () =>
   expect(() => { handle = mount(root, d); }).not.toThrow();
   for (const [i, t] of TYPES.entries()) {
     const el = root.querySelector(`[data-z="b${i}:0"]`);
-    expect(el?.tagName.toLowerCase(), t).toBe("p");
+    expect(el?.outerHTML.startsWith(`<div data-block-type="${t}"`), t).toBe(true);
     expect(el?.textContent, t).toBe(t);
   }
 });
 
-test("blockTag answers the fallback for prototype keys", () => {
-  for (const t of [...TYPES, "hasOwnProperty", "valueOf"]) expect(blockTag(t), t).toBe("p");
-  expect(blockTag("heading")).toBe("h1");
+test("a block typed like a prototype key finds no view and renders as the fallback; heading finds its own", () => {
+  const types = [...TYPES, "hasOwnProperty", "valueOf", "heading"];
+  const d = doc(...types.flatMap((t, i) => [marker(pid(`b${i}`, 0), t), text(pid(`b${i}`, 1), t)]));
+  const tags = Array.from(render(project(d)).root.children, (el) => el.tagName.toLowerCase());
+  expect(tags).toEqual([...types.slice(0, -1).map(() => "div"), "h1"]);
 });

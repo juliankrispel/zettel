@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 // M2.5 Task 3 — the vocabulary reaches the view: the `ordered-list` and `code` BLOCK types,
 // and the `code` MARK. Companion to render.heading-2.test.ts, which is the precedent this
-// file follows for adding a block type (tight blockTag pin + a mounted tag assertion).
+// file follows for adding a block type (a mounted tag assertion).
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount } from "./mount.js";
-import { render, blockTag } from "./render.js";
-
-test("blockTag maps the two new block types: ordered-list -> ol, code -> pre", () => {
-  expect(blockTag("ordered-list")).toBe("ol");
-  expect(blockTag("code")).toBe("pre");
-});
+import { render } from "./render.js";
 
 test("an ordered-list block mounts as <ol>, not the <p> fallback", () => {
   const d = doc(

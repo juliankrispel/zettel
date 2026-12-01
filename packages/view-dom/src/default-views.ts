@@ -1,8 +1,8 @@
 /// <reference lib="dom" />
-// How the default vocabulary's marks and inline objects are drawn: what a surface draws when its
+// How the default vocabulary's blocks, marks and inline objects are drawn: what a surface draws when its
 // host passes no `views`, and what a host spreads to add its own (`[...defaultViews, mine]`).
-import { defaultInlineObjects, defaultMarks, type MarkDef } from "@zettel/model";
-import { view, type Mark, type View } from "./islands/island-view.js";
+import { defaultBlocks, defaultInlineObjects, defaultMarks, type BlockDef, type MarkDef } from "@zettel/model";
+import { view, type Block, type Mark, type View } from "./islands/island-view.js";
 
 // Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
 // Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).
@@ -21,12 +21,24 @@ export const safeHref = (url: unknown): string | undefined => {
 };
 
 const tag = (definition: MarkDef<undefined>, tagName: string): Mark<undefined> => view(definition, () => document.createElement(tagName));
+const block = (definition: BlockDef, tagName: string): Block => view(definition, () => document.createElement(tagName));
 
-// Marks with no value nest in list order, outermost first. `code` is last, and that position is
+// The blocks' views ignore their attributes: a task's state, a list's start and a details' toggle
+// are core's. Marks with no value nest in list order, outermost first. `code` is last, and that position is
 // load-bearing: markdown's code span is literal -- nothing formats inside it -- so <code> must be
 // the innermost wrapper (spec § 5.3). <s>, not <del>, for strikethrough: deletion is record
 // liveness in Zettel, while this mark is presentation on live text.
 export const defaultViews: readonly View[] = [
+  block(defaultBlocks.paragraph, "p"),
+  block(defaultBlocks.heading, "h1"),
+  block(defaultBlocks["heading-2"], "h2"),
+  block(defaultBlocks["heading-3"], "h3"),
+  block(defaultBlocks["list-item"], "li"),
+  block(defaultBlocks.blockquote, "blockquote"),
+  block(defaultBlocks.list, "ul"),
+  block(defaultBlocks["ordered-list"], "ol"),
+  block(defaultBlocks.code, "pre"),
+  block(defaultBlocks.details, "details"),
   tag(defaultMarks.bold, "strong"),
   tag(defaultMarks.italic, "em"),
   tag(defaultMarks.underline, "u"),

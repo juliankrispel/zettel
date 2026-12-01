@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
-import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, inlineObjectElements, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
+import { blockElement, captureInline, CARD_PART_ATTR, drawnAlike, inlineHostForBlock, inlineObjectElements, renderBlock, setBlockIdentity, shadowKey, summaryOf, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -127,8 +127,8 @@ const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode): boolean => {
 // Patches `el` in place so its inline text/placeholder content and caret filler match `b`,
 // reusing existing text nodes positionally and updating `.data` only where it differs. Then
 // recurses into `b.children` via reconcileChildren, matched against `existingBlockChildren`
-// (defaults to `el`'s own keyed children — the normal same-tag-reuse case). Callers that just
-// created `el` fresh because the block's OWN tag changed pass the OLD element's keyed children
+// (defaults to `el`'s own keyed children — the normal reuse case). Callers that just
+// created `el` fresh because the block's view drew a different element pass the OLD element's keyed children
 // instead, so descendants whose id/blockType didn't change are moved into the new element
 // rather than recreated (appendChild of an already-attached node relocates it in place).
 // `prev`/`nodeMap`/`counters` are threaded straight through to the recursive reconcileChildren
@@ -219,9 +219,9 @@ const reconcileBlockInto = (
 // that DOES take the slow path still recurses into its own children via reconcileBlockInto,
 // so an unchanged child of a changed parent can still hit the fast path on its own.
 //
-// Otherwise (changed or brand-new block) falls to the pre-existing data-z structural path:
-// reuse-by-tag / replace-on-tag-change / create-fresh; matched or created blocks are reused
-// (same tag) or replaced (tag changed, e.g. turnInto); new blocks are freshly rendered; leftover
+// Otherwise (changed or brand-new block) falls to the data-z structural path: a matched block's
+// view is called and its element reused when the view draws what it drew before, or replaced
+// when it draws something else (a turnInto, an attribute the view shows); new blocks are freshly rendered; leftover
 // unmatched elements are removed (`counters.removed++`). All kept/created elements are placed
 // in projected order via a MINIMAL-MOVE cursor over parentEl's live children (see `cursor`
 // below): an element already sitting at the cursor position is left exactly where it is —
@@ -272,18 +272,20 @@ const reconcileChildren = (
   }
   for (const [blockIndex, b] of blocks.entries()) {
     // SHADOW: a projection-synthesized container (no record identity, never in the
-    // OffsetMap). Reuse its element when the tag still matches, then reconcile its REAL
+    // OffsetMap). Reuse its element when its view still draws it alike, then reconcile its REAL
     // block children into it exactly as any other parent — so the items inside a repaired
     // list keep their element identity, and their carets, across edits.
     if (b.kind === "shadow") {
       const skey = shadowKey(b, blockIndex);
       const found = existingByKey.get(skey);
+      const fresh = blockElement(b.blockType, undefined, byType);
       let sel: HTMLElement;
-      if (found && found.tagName.toLowerCase() === blockTag(b.blockType)) {
+      if (found && drawnAlike(found, fresh)) {
         sel = found;
       } else {
         if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); }
-        sel = renderShadow({ ...b, children: [] }, map, blockIndex, byType);
+        sel = fresh;
+        sel.setAttribute("data-z-shadow", skey);
       }
       // Match pool: the shadow's own current children, PLUS any member element still
       // living at the parent level (the newly-enclosed case). Adopting it lets the normal
@@ -344,21 +346,25 @@ const reconcileChildren = (
       counters.touched++;
     } else {
       const existing = existingByKey.get(key);
-      if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {
+      const fresh = existing && blockElement(b.blockType, b.attrs, byType);
+      if (existing && drawnAlike(existing, fresh!)) {
         el = existing;
         reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
       } else if (existing) {
-        // Matched id, but blockType (hence tag) changed: a tag change requires a new element
-        // (the DOM has no way to change an element's tagName in place), so the block's OWN
-        // identity is legitimately lost. But the projection's containment rules allow a
-        // container to retag while its children stay validly nested (e.g. blockquote/list-item
+        // Matched id, but the view draws a different element (a turnInto, or an attribute the
+        // view shows), so the block's OWN element is legitimately replaced. But the projection's
+        // containment rules allow a container to retag while its children stay validly nested (e.g. blockquote/list-item
         // both accept a paragraph child), so any descendants of `existing` may be unchanged and
         // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
         // for the new element's children, same as the normal reconcile path, instead of
-        // rendering the whole subtree fresh via renderBlock.
-        el = document.createElement(blockTag(b.blockType));
+        // rendering the whole subtree fresh via renderBlock. Its own text nodes and island shells
+        // move into the new element first, so captureInline reuses them and a caret's text node
+        // survives; read against the old element's own inline host (a details' <summary>). Its
+        // controls (a task's checkbox, a details toggle) and wrappers stay behind with it.
+        el = fresh!;
         setBlockIdentity(el, b.id);
-        const { blockChildren: oldChildren } = partitionChildren(existing);
+        const { blockChildren: oldChildren, textNodes, islands } = partitionChildren(existing, summaryOf(existing));
+        el.append(...textNodes, ...islands.values());
         // `existing` is being detached here (mid-loop, after the cursor was already
         // established), so if it WAS the cursor, the cursor reference must be advanced
         // first — `.remove()` nulls out a node's sibling pointers, and inserting relative
