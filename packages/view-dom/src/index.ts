@@ -3,7 +3,7 @@ export const VIEW_DOM = "0.0.0";
 export { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 export { keymap, toggleMark, setMark, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap } from "./commands.js";
-export { defaultKeys } from "./default-keys.js";
+export { defaultKeys, joinListItem, joinAfterDetails } from "./default-keys.js";
 export { render, renderInert } from "./render.js";
 export { defaultViews, safeHref } from "./default-views.js";
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "./islands/island-view.js";

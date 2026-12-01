@@ -7,7 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
+import { blockBefore, keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -491,7 +491,7 @@ export const mount = (
 ): MountHandle => {
   const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
   // What onKeyDown takes before it asks a keymap.
-  const undispatched = new Set(["Tab", "Shift-Tab", "Backspace", "Shift-Backspace", "Delete", "Shift-Delete", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
+  const undispatched = new Set(["Tab", "Shift-Tab", "Delete", "Shift-Delete", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
     if (key.startsWith("input:") ? !key.startsWith("input:format") : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
   }
@@ -1854,7 +1854,7 @@ export const mount = (
 
     // A gesture's commands, claimed or not. A claimed gesture is prevented; its edit is applied
     // once, by whichever of a keydown and its beforeinput arrives first (`handled`); the second
-    // is prevented without asking any command.
+    // is prevented without asking any command. A claim that asks for nothing counts as a bail.
     const claim = (e: Event, r: Sel | null, commands: readonly Command[], key: string): boolean => {
       if (handled) {
         e.preventDefault();
@@ -1864,6 +1864,7 @@ export const mount = (
       if (r === null || edit === null) return false;
       e.preventDefault();
       markHandled();
+      if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
       loop.runExclusive(() => applyEdit(r, edit));
       return true;
     };
@@ -2164,25 +2165,6 @@ export const mount = (
       return out.map((x) => x.id);
     };
 
-    // The block a merged item's text joins: the live marker with the GREATEST
-    // offset strictly less than `beforeOff` (the nearest preceding marker). After
-    // the leaving item's marker is deleted, its text runs' nearest preceding
-    // marker becomes this host -- so it is both the text's merge target AND where
-    // the children must re-home to stay with the text. null only if nothing
-    // precedes (impossible in the merge case, which requires a preceding sibling).
-    const mergeHost = (beforeOff: number): PositionId | null => {
-      const doc = ctx.getDoc();
-      let best: PositionId | null = null;
-      let bestOff = -1;
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const off = offsetOf(doc, rr.id);
-        if (off === null || off >= beforeOff) continue;
-        if (off > bestOff) { bestOff = off; best = rr.id; }
-      }
-      return best;
-    };
-
     // The next block after the caret: the live marker with the SMALLEST offset
     // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
     // (EFFECTIVE type/parent). At the END of a block this is the marker that
@@ -2250,30 +2232,11 @@ export const mount = (
       return { ops, caretShift };
     };
 
-    // True iff list `listId` has a live list-item child whose marker sits BEFORE
-    // `beforeOff` in document order -- i.e. the item at `beforeOff` is NOT the
-    // first item in its list. Effective type/parent (infoForMarker, mark ??
-    // field), skipping tombstones -- the same discipline as unlistSplitOps'
-    // pre-items scan. Drives Backspace's outdent-vs-merge decision: NO preceding
-    // sibling -> first item -> outdent; else -> merge. NOTE: not "is the block
-    // immediately before me my sibling" -- a cousin's deep child can sit
-    // immediately before me in document order while I am still the first item in
-    // MY list.
-    const hasPrecedingSibling = (listId: PositionId, beforeOff: number): boolean => {
-      for (const rr of ctx.getDoc().store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const info = infoForMarker(rr.id);
-        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
-        if (info.off < beforeOff) return true;
-      }
-      return false;
-    };
-
     // The nearest PRECEDING list-item whose EFFECTIVE parent is `parentListId`
     // -- the true previous sibling in the same list. NOT the block immediately
     // before us (bi.off-1): a sub-list a cousin/earlier-sibling owns can sit
     // immediately before us in document order while our real sibling is
-    // further back (mirrors hasPrecedingSibling's own note above). null = no
+    // further back. null = no
     // such sibling (we're the first item in our list). Used by indentItem
     // below in place of the buggy `blockAt(bi.off - 1)` lookup.
     const previousSiblingItem = (parentListId: PositionId, beforeOff: number, doc: Doc = ctx.getDoc()): PositionId | null => {
@@ -2847,48 +2810,6 @@ export const mount = (
       redoStack = []; resetBurst();
     };
 
-    // Backspace at a block's content-start: merge it into the block visually above by deleting
-    // its OWN marker (a 1-wide splice). The
-    // block's text runs stay in the sequence; their nearest preceding marker
-    // becomes the previous block -> the merge. Caret lands at the join
-    // (bi.off = r.lo - 1, the previous block's content end). One undo unit;
-    // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Callers only use this for a
-    // childless block with a valid visual predecessor.
-    const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
-      const doc = ctx.getDoc();
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-      ctx.commit(txn, "edit"); syncDom();
-      const after = { lo: r.lo - 1, hi: r.lo - 1 };
-      writeSelection(after);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-      redoStack = []; resetBurst();
-    };
-
-    // Backspace-merge of a later list-item that OWNS child blocks: reparent each
-    // child (a sub-list and/or a child paragraph) onto the merge host `host`,
-    // THEN delete the leaving item's marker -- so the children follow the merged
-    // text under the host and nothing orphans/de-nests. One tx, one undo unit.
-    // The indent ops are mark changes (they occupy NO positions), so the only
-    // offset shift is the 1-wide marker delete: caret lands at the join
-    // (r.lo - 1 = bi.off), identical to the flat mergeIntoPrevious. `host` is
-    // always a list-item in the gesture-reachable universe (see the onKeyDown
-    // guard), which can contain both a list and a paragraph -> no de-nest.
-    const mergeWithChildren = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }, kids: PositionId[], host: PositionId): void => {
-      const doc = ctx.getDoc();
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
-      ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-      const txn = tx(meta, ...ops);
-      ctx.commit(txn, "edit"); syncDom();
-      const after = { lo: r.lo - 1, hi: r.lo - 1 };
-      writeSelection(after);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-      redoStack = []; resetBurst();
-    };
-
     // Forward Delete at the END of list-item `x`: pull the next block `y` up into
     // `x` by reparenting `y`'s children onto `x` (always the host -- after `y`'s
     // marker is deleted, `y`'s text's nearest preceding marker is `x`, since
@@ -2896,7 +2817,7 @@ export const mount = (
     // a list-item -> contains list+paragraph, so reparenting is always valid (no
     // host-type gate). The caret is UNCHANGED (caretShift 0): `y`'s marker sits
     // at r.lo, AFTER the caret, so deleting it doesn't move the caret -- it stays
-    // at the join. One tx, one undo unit; mirrors mergeWithChildren's tail.
+    // at the join. One tx, one undo unit.
     const mergeForward = (x: { markerId: PositionId }, y: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
@@ -3035,10 +2956,13 @@ export const mount = (
         return;
       }
       if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Structural Backspace handles an empty leaf after an island, a root block immediately
-        // after Details, and list-item outdent/merge. Every other Backspace falls through to
-        // beforeinput/browser handling unchanged.
+        // The keymaps first, for any selection. Unclaimed, core keeps an empty first block, selects
+        // the island before an empty block, and outdents a first list item. Every other Backspace
+        // falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
+        const name = keyOf(e);
+        const commands = e.isComposing || gate.composing() ? [] : boundTo(name);
+        if (commands.length > 0 && claim(e, r, commands, name)) return;
         if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
         const bi = blockInfo(r.lo);
         if (bi === null || r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
@@ -3061,61 +2985,30 @@ export const mount = (
         // last block left is an empty <h1>; the guard stood by and WebKit ate it. Third report in
         // two days, each one this same cell.
         //
-        // LIST ITEMS ARE EXCLUDED, and not as an oversight: a first-position list item's Backspace
-        // is a real structural act (outdent, below), and WebKit reports that one faithfully -- it
-        // is the single cell in the table that fires. Catching it here would break outdent to
-        // prevent a defect it does not have.
-        //
         // Refusing costs nothing anywhere else: a first block has nothing before it to merge into,
         // so `planEdit` already returns null and Chromium already refuses this gesture through the
         // `!plan` exit. This makes WebKit agree with Chromium rather than inventing a behaviour.
-        if (!e.isComposing && !gate.composing() && bi.off === 0 && bi.type !== "list-item"
-          && isBlockEmpty(bi) && !hasChildBlocks(bi.markerId)) {
+        const leaf = isBlockEmpty(bi) && !hasChildBlocks(bi.markerId);
+        if (!e.isComposing && !gate.composing() && bi.off === 0 && leaf) {
           e.preventDefault();
           markHandled();
           return;
         }
-
-        if (bi.type !== "list-item" && isBlockEmpty(bi) && !hasChildBlocks(bi.markerId)) {
-          const precedingIslandId = islandImmediatelyBefore(bi);
-          if (precedingIslandId !== null) {
-            e.preventDefault();
-            markHandled();
-            loop.runExclusive(() => commitEmptyBlockBeforeIsland(bi, r, precedingIslandId));
-            return;
-          }
-        }
-
-        if (bi.type !== "list-item") {
-          const host = mergeHost(bi.off);
-          const hostInfo = host === null ? null : infoForMarker(host);
-          if (bi.parent !== "root" || hasChildBlocks(bi.markerId) || hostInfo === null || hostInfo.parent === "root" || infoForMarker(hostInfo.parent)?.type !== "details") return;
+        const precedingIslandId = leaf ? islandImmediatelyBefore(bi) : null;
+        if (precedingIslandId !== null) {
           e.preventDefault();
           markHandled();
-          loop.runExclusive(() => mergeIntoPrevious(bi, r));
+          loop.runExclusive(() => commitEmptyBlockBeforeIsland(bi, r, precedingIslandId));
           return;
         }
-        // This IS a structural Backspace.
-        e.preventDefault();
-        markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
-        const L = bi.parent as PositionId; // a list-item's parent is always a real list marker, never "root"
-        if (!hasPrecedingSibling(L, bi.off)) {
-          loop.runExclusive(outdentItem); // first item in its list -> lift one level (== Shift+Tab)
-          return;
+        // Until Tab is a command (slice 3): a first list item, the block before it its own list, outdents.
+        const s = bi.type === "list-item" ? stateAt(r) : null;
+        const before = s?.selection.kind === "cursor" ? blockBefore(s, s.selection.block) : undefined;
+        if (s?.selection.kind === "cursor" && before !== undefined && s.selection.block.parent !== undefined && pidEquals(before.id, s.selection.block.parent.id)) {
+          e.preventDefault();
+          markHandled();
+          loop.runExclusive(outdentItem);
         }
-        const kids = childBlocksOf(bi.markerId);
-        if (kids.length > 0) {
-          const host = mergeHost(bi.off);
-          if (host === null || infoForMarker(host)?.type !== "list-item") {
-            bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
-            return;
-          }
-          // Re-entrancy guard: native-keyboard-only, see
-          // the Tab branch's comment above.
-          loop.runExclusive(() => mergeWithChildren(bi, r, kids, host));
-          return;
-        }
-        loop.runExclusive(() => mergeIntoPrevious(bi, r)); // flat item: unchanged (delete own marker)
         return;
       }
       if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { doc, inlineObject, marker, pid, spliceAt, text, type Doc } from "@zettel/model";
+import { createSchema, defaultDefinitions, defineBlock, doc, docAtPath, inlineObject, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, type BlockHandle, type Edit, type EditorState } from "./commands.js";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, type BlockHandle, type Command, type Edit, type EditorState } from "./commands.js";
+import { defaultKeys } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -28,7 +29,7 @@ const key = (k: string, on: Element = root, shiftKey = false): KeyboardEvent => 
   return e;
 };
 // The drawn structure: each block as `type "text"`, children indented under it.
-const shape = (d: Doc = h().getDoc()): string => {
+const shape = (d: Doc = h().getDoc(), schema: Schema = testSchema): string => {
   const out: string[] = [];
   const walk = (nodes: readonly { blockType: string; inline?: readonly { kind: string; text?: string }[]; children: readonly unknown[] }[], depth: number): void => {
     for (const n of nodes) {
@@ -37,7 +38,7 @@ const shape = (d: Doc = h().getDoc()): string => {
       walk(n.children as typeof nodes, depth + 1);
     }
   };
-  walk(project(d, undefined, { schema: testSchema }).children, 0);
+  walk(project(d, undefined, { schema }).children, 0);
   return out.join("\n");
 };
 
@@ -193,4 +194,120 @@ test("an edit's selection naming a block the document does not hold leaves a val
     h().undo();
     expect([shape(), h().selectionOffsets()], named.peer).toEqual(['paragraph "ab"\nparagraph "cd"', { from: 4, to: 4 }]);
   }
+});
+
+// list [ "a", "b" ]: "b" starts at 4.
+const twoItems = (p = "i"): Doc => doc(
+  marker(pid(p, 0), "list"),
+  marker(pid(p, 10), "list-item", {}, pid(p, 0)), text(pid(p, 11), "a"),
+  marker(pid(p, 20), "list-item", {}, pid(p, 0)), text(pid(p, 21), "b"),
+);
+const deleteBackward = (): InputEvent => {
+  const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  return e;
+};
+
+test("a host binds Backspace to join for its own block", () => {
+  const callout = defineBlock("callout", { contains: ["paragraph"] });
+  const schema = createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout] });
+  const joinCallout: Command = (s) => (s.selection.kind === "cursor" && atBlockStart(s.selection) && s.selection.block.type === "callout" ? join(s, s.selection.block) : null);
+  const B = pid("b", 0);
+  start(doc(
+    marker(pid("a", 0), "callout"), text(pid("a", 1), "a"),
+    marker(B, "callout"), text(pid("b", 1), "b"),
+    marker(pid("k", 0), "paragraph", {}, B), text(pid("k", 1), "kid"),
+  ), { schema, views: defaultViews, keys: [keymap({ Backspace: [joinCallout] }), ...defaultKeys] });
+  const drawn = (): string => shape(h().getDoc(), schema);
+  const before = drawn();
+  caretAt(3);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect([drawn(), h().selectionOffsets()]).toEqual(['callout "ab"\n  paragraph "kid"', { from: 2, to: 2 }]);
+  h().undo();
+  expect([drawn(), h().selectionOffsets()]).toEqual([before, { from: 3, to: 3 }]);
+  h().undo();
+  expect(drawn()).toBe(before);
+});
+
+test("a host keymap listed first takes Backspace in a list item", () => {
+  let calls = 0;
+  const mine = keymap({ Backspace: [() => { calls++; return {}; }] });
+  start(twoItems(), { keys: [mine, ...defaultKeys] });
+  caretAt(4);
+  expect([key("Backspace").defaultPrevented, calls, shape()]).toEqual([true, 1, 'list\n  list-item "a"\n  list-item "b"']);
+
+  start(twoItems(), { keys: [...defaultKeys, mine] });
+  caretAt(4);
+  key("Backspace");
+  expect([calls, shape()]).toEqual([1, 'list\n  list-item "ab"']);
+});
+
+test("Shift-Backspace at a list item's start joins as Backspace does", () => {
+  start(twoItems());
+  caretAt(4);
+  expect(key("Backspace", root, true).defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "ab"', { from: 3, to: 3 }]);
+});
+
+test("a claimed Backspace prevents its deleteContentBackward", () => {
+  start(twoItems());
+  caretAt(4);
+  key("Backspace");
+  const after = h().getDoc();
+  expect(deleteBackward().defaultPrevented).toBe(true);
+  expect([h().getDoc(), shape(), h().selectionOffsets()]).toEqual([after, 'list\n  list-item "ab"', { from: 3, to: 3 }]);
+});
+
+test("keys: [] leaves Backspace at a list item's start to core", () => {
+  start(twoItems(), { keys: [] });
+  caretAt(2);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "a"\nlist\n  list-item "b"', { from: 1, to: 1 }]);
+});
+
+test("keys: [] and Backspace at the start of a later list item that has children", () => {
+  const L = pid("l", 0), B = pid("b", 0), L2 = pid("l", 10);
+  start(doc(
+    marker(L, "list"),
+    marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(B, "list-item", {}, L), text(pid("b", 1), "b"),
+    marker(L2, "list", {}, B),
+    marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
+  ), { keys: [] });
+  caretAt(4);
+  expect(key("Backspace").defaultPrevented).toBe(false);
+  expect(deleteBackward().defaultPrevented).toBe(true);
+  // The generic delete removes the item's marker and leaves its sub-list stored under it, so the
+  // reading draws that sub-list at the top level.
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "ab"\nlist\n  list-item "c"', { from: 3, to: 3 }]);
+});
+
+test("Backspace in a list inside a table cell joins in that cell", () => {
+  const T = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
+  start(doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [ROW], [COL], { [cellKey(ROW, COL)]: twoItems("s") })));
+  const td = root.querySelector(`[data-z-slot="t:0|${cellKey(ROW, COL)}"]`)!;
+  const b = [...td.querySelectorAll("li")][1]!.firstChild!;
+  window.getSelection()!.setBaseAndExtent(b, 0, b, 0);
+  expect(key("Backspace", td).defaultPrevented).toBe(true);
+  expect(shape(docAtPath(h().getDoc(), [{ islandId: T, slotId: cellKey(ROW, COL) }]))).toBe('list\n  list-item "ab"');
+});
+
+test("a list item drawn first but stored after a sibling: Backspace is claimed by exactly one rule", () => {
+  const L = pid("l", 0);
+  const d = doc(
+    marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(L, "list"),
+    marker(pid("b", 0), "list-item", {}, L), text(pid("b", 1), "b"),
+  );
+  start(d);
+  expect(shape()).toBe('list\n  list-item "a"\n  list-item "b"');
+  caretAt(4);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  // "b" is drawn second but the block before it is its list: core outdents it, and no command joins it.
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "a"\nparagraph "b"', { from: 4, to: 4 }]);
+
+  start(d);
+  caretAt(1);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
 });
