@@ -137,7 +137,7 @@ test("inline Markdown paste keeps the current block and applies its marks", () =
 });
 
 test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
-  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, emptyParaDoc(), { views: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste(`# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two\n\n![diagram](${ASSET})`);
 
@@ -187,7 +187,7 @@ test("inline rich HTML stays inline and preserves marks", () => {
 });
 
 test("rich HTML preserves figure and table objects with their nested documents", () => {
-  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, emptyParaDoc(), { views: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste(
     "Caption\nA\tB",
@@ -202,7 +202,7 @@ test("rich HTML preserves figure and table objects with their nested documents",
 });
 
 test("a pasted HTML table with rowspan and colspan arrives as a plain grid with every cell's text", () => {
-  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, emptyParaDoc(), { views: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste(
     "A\tB\nC\nD",
@@ -223,7 +223,7 @@ test("a pasted HTML table with rowspan and colspan arrives as a plain grid with 
 });
 
 test("a pasted table cell with an enormous rowspan does not hang and keeps its text", () => {
-  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, emptyParaDoc(), { views: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste("A\tB", root, `<table><tr><td rowspan="65534">A</td><td>B</td></tr></table>`);
 
@@ -253,7 +253,7 @@ const claimsCallout = (el: HTMLElement, type = "callout"): ((ctx: PasteCtx) => I
   (el.tagName === "ASIDE" && el.hasAttribute("data-tone")) || el.tagName === "MY-CALLOUT"
     ? (ctx) => island(ctx.alloc.alloc(1)[0]!, type, {}, { body: ctx.slot(el.childNodes) })
     : null;
-const calloutView = { render: () => document.createElement("aside") };
+const calloutView = () => document.createElement("aside");
 const callout: Island = { definition: defineIsland("callout"), view: calloutView, fromHtml: claimsCallout };
 const calloutSchema = builtinSchema(callout);
 
@@ -267,7 +267,7 @@ test("a pasted table with no island listed reads each cell's content as its own 
 });
 
 test("a figure inside a pasted table cell is a figure when the table and the figure are listed", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [table, figure], schema: builtinSchema(table, figure) });
+  handle = mount(root, emptyParaDoc(), { views: [table, figure], schema: builtinSchema(table, figure) });
   caretInEmpty("p");
   firePaste("A", root, `<table><tr><td><img src="${ASSET}" alt="diagram"></td><td>B</td></tr></table>`);
 
@@ -276,7 +276,7 @@ test("a figure inside a pasted table cell is a figure when the table and the fig
 });
 
 test("a figure inside a pasted list item stays a figure", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  handle = mount(root, emptyParaDoc(), { views: [figure], schema: builtinSchema(figure) });
   caretInEmpty("p");
   firePaste("one", root, `<ul><li>one<img src="${ASSET}" alt="diagram"></li></ul>`);
 
@@ -285,7 +285,7 @@ test("a figure inside a pasted list item stays a figure", () => {
 });
 
 test("a host island claims a pasted <aside data-tone>: a host paragraph and the island, and its content is not also pasted as text", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [callout], schema: calloutSchema });
+  handle = mount(root, emptyParaDoc(), { views: [callout], schema: calloutSchema });
   caretInEmpty("p");
   firePaste("one\ninside\ntwo", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside><p>two</p>`);
 
@@ -294,7 +294,7 @@ test("a host island claims a pasted <aside data-tone>: a host paragraph and the 
 });
 
 test("a host island claims a pasted custom tag", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [callout], schema: calloutSchema });
+  handle = mount(root, emptyParaDoc(), { views: [callout], schema: calloutSchema });
   caretInEmpty("p");
   firePaste("one\ninside\ntwo", root, `<p>one</p><my-callout>inside</my-callout><p>two</p>`);
 
@@ -303,7 +303,7 @@ test("a host island claims a pasted custom tag", () => {
 });
 
 test("loose inline text before a claimed element is its own paragraph, before the island", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [callout], schema: calloutSchema });
+  handle = mount(root, emptyParaDoc(), { views: [callout], schema: calloutSchema });
   caretInEmpty("p");
   firePaste("one\nloose x\ninside", root, `<p>one</p>loose <b>x</b><my-callout>inside</my-callout>`);
 
@@ -313,7 +313,7 @@ test("loose inline text before a claimed element is its own paragraph, before th
 
 test("a listed island whose builder answers with another type is refused: the paste throws and the document is untouched", () => {
   const rogue: Island = { ...callout, fromHtml: (el) => claimsCallout(el, "undeclared") };
-  handle = mount(root, emptyParaDoc(), { islands: [rogue], schema: calloutSchema });
+  handle = mount(root, emptyParaDoc(), { views: [rogue], schema: calloutSchema });
   caretInEmpty("p");
   const before = handle.getDoc();
   const errors: string[] = [];
@@ -333,7 +333,7 @@ test("a listed island whose builder answers with another type is refused: the pa
 test("an island that passes leaves the pasted text exactly as with no islands listed", () => {
   const html = `a <b>x</b> c<p>para</p><table><tr><td>A</td><td>B</td></tr></table>tail`;
   const pasted = (...islands: Island[]): [string[], string] => {
-    handle = mount(root, emptyParaDoc(), { islands, schema: builtinSchema(...islands) });
+    handle = mount(root, emptyParaDoc(), { views: islands, schema: builtinSchema(...islands) });
     caretInEmpty("p");
     firePaste("a x c\npara\nA\nB\ntail", root, html);
     const result: [string[], string] = [shapeOf(handle.getDoc()), materialize(handle.getDoc())];
@@ -345,7 +345,7 @@ test("an island that passes leaves the pasted text exactly as with no islands li
 });
 
 test("a host island claims a pasted <aside data-tone> with the caret in a list item", () => {
-  handle = mount(root, listDoc(), { islands: [callout], schema: calloutSchema });
+  handle = mount(root, listDoc(), { views: [callout], schema: calloutSchema });
   caretIn("li", 0, 3);
   firePaste("inside", root, `<aside data-tone="warn"><p>inside</p></aside>`);
 
@@ -360,7 +360,7 @@ test("when two listed islands claim the same element, the first in the list wins
     view: calloutView,
     fromHtml: vi.fn((el: HTMLElement) => claimsCallout(el, "callout-2")),
   };
-  handle = mount(root, emptyParaDoc(), { islands: [callout, second], schema: builtinSchema(callout, second) });
+  handle = mount(root, emptyParaDoc(), { views: [callout, second], schema: builtinSchema(callout, second) });
   caretInEmpty("p");
   firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
 
@@ -369,7 +369,7 @@ test("when two listed islands claim the same element, the first in the list wins
 });
 
 test("a paragraph holding only an asset image pastes as one figure with figure listed, and as its alt text without", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  handle = mount(root, emptyParaDoc(), { views: [figure], schema: builtinSchema(figure) });
   caretInEmpty("p");
   firePaste("", root, `<p><img src="${ASSET}" alt="diagram"></p>`);
   expect(shapeOf(handle.getDoc())).toEqual(["paragraph [figure]"]);
@@ -383,7 +383,7 @@ test("a paragraph holding only an asset image pastes as one figure with figure l
 });
 
 test("a Markdown image pastes as the figure the HTML paste stores with figure listed, and as its alt text without", () => {
-  handle = mount(root, emptyParaDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  handle = mount(root, emptyParaDoc(), { views: [figure], schema: builtinSchema(figure) });
   caretInEmpty("p");
   firePaste(`![diagram](${ASSET})`);
   const [run] = islandRuns(handle.getDoc());
@@ -400,7 +400,7 @@ test("a Markdown image pastes as the figure the HTML paste stores with figure li
 });
 
 test("a Markdown image pasted into a list item is the same figure with figure listed, and its alt text without", () => {
-  handle = mount(root, listDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  handle = mount(root, listDoc(), { views: [figure], schema: builtinSchema(figure) });
   caretIn("li", 0, 3);
   firePaste(`![diagram](${ASSET})`);
   const [run] = islandRuns(handle.getDoc());
@@ -417,7 +417,7 @@ test("a Markdown image pasted into a list item is the same figure with figure li
 
 test("a pasted Markdown image exports back as the same Markdown line", () => {
   const schema = builtinSchema(figure);
-  handle = mount(root, emptyParaDoc(), { islands: [figure], schema });
+  handle = mount(root, emptyParaDoc(), { views: [figure], schema });
   caretInEmpty("p");
   firePaste(`![diagram](${ASSET})`);
   expect(serialize(fromDoc(handle.getDoc(), undefined, schema))).toBe(`![diagram](${ASSET})\n`);

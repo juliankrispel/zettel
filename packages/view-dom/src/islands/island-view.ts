@@ -43,11 +43,9 @@ export interface IslandRenderCtx {
   readonly setAttr: (name: string, value: string | number | boolean) => void;
 }
 
-export interface IslandView {
-  readonly render: (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell
-}
+export type IslandView = (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell
 
-// What an island package exports and a host lists in `islands` for `mount`, `render`, `renderInert`
+// What an island package exports and a host lists in `views` for `mount`, `render`, `renderInert`
 // or `reconcile`: the definition a schema declares and the view that draws it, found by the
 // definition's name. An island type with no listed view is drawn as the one-character `￼`
 // placeholder, silently. `mount` refuses a listed island its schema does not declare.
@@ -58,6 +56,8 @@ export interface Island {
    *  or a function that builds the island; only the builder may allocate. */
   readonly fromHtml?: (el: HTMLElement) => ((ctx: PasteCtx) => IslandRun) | null;
 }
+
+export type View = Island;
 
 // What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted
 // nodes into a slot document by paste's own rules, asking the same islands.

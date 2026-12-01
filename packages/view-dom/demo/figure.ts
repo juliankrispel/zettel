@@ -44,7 +44,7 @@ const seedDoc = (): Doc => {
 const host = document.getElementById("figure-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 const schema = createSchema({ name: "figure-demo", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
-const handle = mount(host as HTMLElement, seedDoc(), { islands: [figure], schema });
+const handle = mount(host as HTMLElement, seedDoc(), { views: [figure], schema });
 
 // A deterministic dump of the doc's editable content: the top-level materialize
 // plus the caption and media slots' own materialize, each on its own line -- so

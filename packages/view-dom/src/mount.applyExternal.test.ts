@@ -172,7 +172,7 @@ test("Pin 1 (island attribute ids): applyExternal observes the id of an attribut
     probeIsland(ISLAND, doc()),
   );
   // local allocator: peer "user", starts at 1
-  handle = mount(root, baseDoc, { peer: "user", islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, baseDoc, { peer: "user", views: builtinIslandsForTest, schema: testSchema });
 
   // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
   // above) whose setFlag MINTS a fresh id at a counter far ahead of the local
@@ -200,7 +200,7 @@ test("Pin 1 (island attribute ids): applyExternal observes the id of an attribut
 
 test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an INSERTED, already-populated island's props + slot Docs, not just its own top-level id", () => {
   const baseDoc = doc(marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"));
-  handle = mount(root, baseDoc, { peer: "user", islands: builtinIslandsForTest, schema: testSchema }); // local allocator: peer "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user", views: builtinIslandsForTest, schema: testSchema }); // local allocator: peer "user", starts at 1
 
   // A same-peer remote SPLICE inserting an already-populated table -- every id it carries
   // (its own top-level id and the ids inside its row, column and cell slot Docs) is on

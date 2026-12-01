@@ -99,7 +99,7 @@ const fireBrowserBackspaceTargeting = (target: HTMLElement): InputEvent => {
 test.each(cases)(
   "Backspace in an empty block after a $name deletes that block and selects the surviving void",
   ({ run, selector }) => {
-    handle = mount(root, voidThenBlock(run()), { islands: builtinIslandsForTest, schema: testSchema });
+    handle = mount(root, voidThenBlock(run()), { views: builtinIslandsForTest, schema: testSchema });
     const voidEl = root.querySelector<HTMLElement>(selector)!;
     const emptyBlock = root.querySelectorAll<HTMLElement>(":scope > p")[1]!;
     placeCaretAtStart(emptyBlock);
@@ -142,7 +142,7 @@ test.each(cases)(
 test.each(cases)(
   "Backspace at the start of a non-empty block after a $name remains an ordinary browser deletion",
   ({ run }) => {
-    handle = mount(root, voidThenBlock(run(), "keep me"), { islands: builtinIslandsForTest, schema: testSchema });
+    handle = mount(root, voidThenBlock(run(), "keep me"), { views: builtinIslandsForTest, schema: testSchema });
     const block = root.querySelectorAll<HTMLElement>(":scope > p")[1]!;
     placeCaretAtStart(block);
 

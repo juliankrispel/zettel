@@ -50,7 +50,7 @@ export const addColumn = add("columns");
 export const removeRow = remove("rows");
 export const removeColumn = remove("columns");
 
-// The table a host lists in `islands` and its schema declares. Its view draws one `tr` per live
+// The table a host lists in `views` and its schema declares. Its view draws one `tr` per live
 // row and one `td` per live row × live column, each cell its own region. It claims a pasted
 // `<table>` with a cell: spans become a plain grid, a spanning cell's content at its top-left.
 export const table: Island = {
@@ -80,20 +80,18 @@ export const table: Island = {
       return tableIsland(ctx.alloc.alloc(1)[0]!, rowIds, colIds, cells);
     };
   },
-  view: {
-    render: (node, ctx) => {
-      const el = document.createElement("table");
-      const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
-      for (const row of rows) {
-        const tr = document.createElement("tr");
-        for (const col of cols) {
-          const td = document.createElement("td");
-          ctx.slot(cellKey(row, col), td);
-          tr.appendChild(td);
-        }
-        el.appendChild(tr);
+  view: (node, ctx) => {
+    const el = document.createElement("table");
+    const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
+    for (const row of rows) {
+      const tr = document.createElement("tr");
+      for (const col of cols) {
+        const td = document.createElement("td");
+        ctx.slot(cellKey(row, col), td);
+        tr.appendChild(td);
       }
-      return el;
-    },
+      el.appendChild(tr);
+    }
+    return el;
   },
 };

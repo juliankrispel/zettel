@@ -83,7 +83,7 @@ const siblingDoc = (): Doc => {
 };
 
 test("sibling table + figure through ONE mount: both interiors editable, correct per-slot routing, no cross-capture, escapes()===0", () => {
-  handle = mount(root, siblingDoc(), { islands: [table, figure], schema: testSchema });
+  handle = mount(root, siblingDoc(), { views: [table, figure], schema: testSchema });
 
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${tableZid}|${cellSlotId}"]`)!;
   const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${figureZid}|caption"]`)!;
@@ -160,7 +160,7 @@ const nestedDoc = (): Doc => {
 
 test("nested figure-in-a-cell: the table's element declares only its own cell; the nested figcaption is the figure's region, not the table's", () => {
   const d = nestedDoc();
-  const { root: out } = render(project(d), { islands: [table, figure] });
+  const { root: out } = render(project(d), { views: [table, figure] });
 
   const tableEl = out.querySelector<HTMLElement>(`[data-z-island="${nTableZid}"]`)!;
   expect(tableEl).toBeTruthy();
@@ -186,7 +186,7 @@ test("nested figure-in-a-cell: the table's element declares only its own cell; t
 });
 
 test("CHARACTERIZATION: mount binds the table's own cell but NOT the nested figure's caption this slice (ensureCells walks top-level island runs only -- deferred, not a bug)", () => {
-  handle = mount(root, nestedDoc(), { islands: [table, figure], schema: testSchema });
+  handle = mount(root, nestedDoc(), { views: [table, figure], schema: testSchema });
 
   // pathKey format (mount-internal, mirrored here): "<islandPeer>:<islandCounter>|<slotId>"
   const cellPathKey = `${NTABLE_ID.peer}:${NTABLE_ID.counter}|${nCellSlotId}`;

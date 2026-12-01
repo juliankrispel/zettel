@@ -8,13 +8,13 @@ import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
 import type { Island } from "./islands/island-view.js";
 
-// `islands` is a value handed to each entry point. The island type below is declared only by the
+// `views` is a value handed to each entry point. The island type below is declared only by the
 // test, so a view reaches the DOM only through the option.
 
 const NOTE_ID = pid("note", 0);
 const NOTE_ZID = `${NOTE_ID.peer}:${NOTE_ID.counter}`;
-const note: Island = { definition: defineIsland("x-note"), view: { render: () => document.createElement("aside") } };
-const islands = [note];
+const note: Island = { definition: defineIsland("x-note"), view: () => document.createElement("aside") };
+const views = [note];
 const noteSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, note.definition] });
 
 const noteDoc = (type = "x-note"): Doc =>
@@ -23,39 +23,39 @@ const noteDoc = (type = "x-note"): Doc =>
 let handle: MountHandle | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; });
 
-test("render(tree, { islands }) draws the view, and core stamps data-z-island on it", () => {
+test("render(tree, { views }) draws the view, and core stamps data-z-island on it", () => {
   const d = noteDoc();
-  const { root } = render(project(d), { islands });
+  const { root } = render(project(d), { views });
   const asides = root.querySelectorAll("aside");
   expect(asides.length).toBe(1);
   expect(asides[0]!.getAttribute("data-z-island")).toBe(NOTE_ZID);
 });
 
-test("reconcile(root, tree, prev, { islands }) draws the view, and core stamps data-z-island on it", () => {
+test("reconcile(root, tree, prev, { views }) draws the view, and core stamps data-z-island on it", () => {
   const d = noteDoc();
   const root = document.createElement("div");
-  reconcile(root, project(d), undefined, { islands });
+  reconcile(root, project(d), undefined, { views });
   const asides = root.querySelectorAll("aside");
   expect(asides.length).toBe(1);
   expect(asides[0]!.getAttribute("data-z-island")).toBe(NOTE_ZID);
 });
 
-test("mount(root, doc, { islands }) draws the view, and core stamps data-z-island on it", () => {
+test("mount(root, doc, { views }) draws the view, and core stamps data-z-island on it", () => {
   const root = document.createElement("div");
   document.body.appendChild(root);
-  handle = mount(root, noteDoc(), { islands, schema: noteSchema });
+  handle = mount(root, noteDoc(), { views, schema: noteSchema });
   const asides = root.querySelectorAll("aside");
   expect(asides.length).toBe(1);
   expect(asides[0]!.getAttribute("data-z-island")).toBe(NOTE_ZID);
   root.remove();
 });
 
-test("renderInert(tree, { islands }) draws the view", () => {
+test("renderInert(tree, { views }) draws the view", () => {
   const d = noteDoc();
-  expect(renderInert(project(d), { islands }).querySelectorAll("aside").length).toBe(1);
+  expect(renderInert(project(d), { views }).querySelectorAll("aside").length).toBe(1);
 });
 
-test("without islands, no entry point draws the island's view", () => {
+test("without views, no entry point draws the island's view", () => {
   const d = noteDoc();
   expect(render(project(d)).root.querySelectorAll("aside").length).toBe(0);
   expect(renderInert(project(d)).querySelectorAll("aside").length).toBe(0);
@@ -71,13 +71,13 @@ test("without islands, no entry point draws the island's view", () => {
 
 test("core stamps contenteditable=\"false\" on the element a view returns, even a bare <aside>", () => {
   const d = noteDoc();
-  const { root } = render(project(d), { islands });
+  const { root } = render(project(d), { views });
   expect(root.querySelector("aside")!.getAttribute("contenteditable")).toBe("false");
 });
 
 test("an island type named like an Object.prototype member, with no view, draws the placeholder and does not throw", () => {
   const d = noteDoc("constructor");
-  const { root } = render(project(d), { islands });
+  const { root } = render(project(d), { views });
   expect(root.querySelectorAll("aside").length).toBe(0);
   expect(root.textContent).toBe("￼");
 });
@@ -87,7 +87,7 @@ test("mount throws when a listed island is not in the schema", () => {
   root.innerHTML = "<p>host content</p>";
   root.setAttribute("data-host", "yes");
   const before = root.outerHTML;
-  expect(() => { handle = mount(root, noteDoc(), { islands: [figure], schema: defaultSchema }); })
+  expect(() => { handle = mount(root, noteDoc(), { views: [figure], schema: defaultSchema }); })
     .toThrow('mount: island "figure" is listed but the schema does not declare it');
   expect(root.outerHTML).toBe(before);
 });
@@ -97,7 +97,7 @@ test("mount throws when the schema declares a listed island with different attri
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
   const wide: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: note.view };
-  expect(() => { handle = mount(root, noteDoc(), { islands: [wide], schema: noteSchema }); })
+  expect(() => { handle = mount(root, noteDoc(), { views: [wide], schema: noteSchema }); })
     .toThrow('mount: island "x-note" is declared differently in the schema');
   expect(root.outerHTML).toBe(before);
 });
@@ -106,7 +106,7 @@ test("mount's check treats an island named like an Object.prototype member as un
   for (const name of ["constructor", "toString"]) {
     const root = document.createElement("div");
     const odd: Island = { definition: defineIsland(name), view: note.view };
-    expect(() => { handle = mount(root, noteDoc(), { islands: [odd], schema: noteSchema }); })
+    expect(() => { handle = mount(root, noteDoc(), { views: [odd], schema: noteSchema }); })
       .toThrow(`mount: island "${name}" is listed but the schema does not declare it`);
   }
 });
@@ -115,7 +115,7 @@ test("mount throws when an island is listed twice", () => {
   const root = document.createElement("div");
   const before = root.outerHTML;
   const again: Island = { definition: defineIsland("x-note"), view: note.view };
-  expect(() => { handle = mount(root, noteDoc(), { islands: [note, again], schema: noteSchema }); })
+  expect(() => { handle = mount(root, noteDoc(), { views: [note, again], schema: noteSchema }); })
     .toThrow('mount: island "x-note" is listed twice');
   expect(root.outerHTML).toBe(before);
 });
@@ -123,7 +123,7 @@ test("mount throws when an island is listed twice", () => {
 test("a schema island with no listed view is drawn as the placeholder", () => {
   const root = document.createElement("div");
   document.body.appendChild(root);
-  handle = mount(root, noteDoc(), { islands: [], schema: noteSchema });
+  handle = mount(root, noteDoc(), { views: [], schema: noteSchema });
   expect(root.querySelectorAll("aside").length).toBe(0);
   expect(root.textContent).toBe("￼");
   root.remove();

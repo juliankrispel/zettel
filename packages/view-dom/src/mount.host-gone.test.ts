@@ -32,7 +32,7 @@ const tableDoc = (): Doc => {
 test("undoing the insertion of a table the user typed into: no throw, no hook-threw skip, no <table> left", () => {
   const skips: Skip[] = [];
   const empty = doc(marker(pid("p", 0), "paragraph"));
-  handle = mount(root, empty, { islands: builtinIslandsForTest, schema: testSchema, onSkip: (s) => skips.push(s) });
+  handle = mount(root, empty, { views: builtinIslandsForTest, schema: testSchema, onSkip: (s) => skips.push(s) });
   const cell = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CELL"));
   const table = tableIsland(TABLE_ID, [ROW0], [COL0], { [cellSlotId]: cell });
   handle.dispatch(spliceAt(handle.getDoc(), positionCount(handle.getDoc()), 0, [table]));
@@ -78,7 +78,7 @@ const cellSelector = `[data-z-slot="${tableZid}|${cellSlotId}"]`;
 
 test("typing into a cell after a peer deleted its table does not throw", () => {
   const skips: Skip[] = [];
-  handle = mount(root, tableDoc(), { islands: builtinIslandsForTest, schema: testSchema, onSkip: (s) => skips.push(s) });
+  handle = mount(root, tableDoc(), { views: builtinIslandsForTest, schema: testSchema, onSkip: (s) => skips.push(s) });
   const commits: unknown[] = [];
   handle.onCommit((t) => commits.push(t));
   const td = root.querySelector<HTMLElement>(cellSelector)!;
@@ -114,7 +114,7 @@ test("typing into a cell after a peer deleted its table does not throw", () => {
 
 test("undo then typing after a peer deleted the table does not throw", () => {
   const skips: Skip[] = [];
-  handle = mount(root, tableDoc(), { islands: builtinIslandsForTest, schema: testSchema, onSkip: (s) => skips.push(s) });
+  handle = mount(root, tableDoc(), { views: builtinIslandsForTest, schema: testSchema, onSkip: (s) => skips.push(s) });
   const td = root.querySelector<HTMLElement>(cellSelector)!;
   caretAtEnd(td);
   typeInto(td, "X");
@@ -136,7 +136,7 @@ test("undo then typing after a peer deleted the table does not throw", () => {
 });
 
 test("deleting a placed island via an external splice: no throw, host cardinality drops to zero", () => {
-  handle = mount(root, tableDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, tableDoc(), { views: builtinIslandsForTest, schema: testSchema });
 
   // Fixture check first: the host genuinely exists before the delete.
   expect(root.querySelectorAll(`[data-z-island="${tableZid}"]`).length).toBe(1);

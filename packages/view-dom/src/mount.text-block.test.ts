@@ -56,7 +56,7 @@ test("a mount over a doc with no block repairs it with the schema's text block",
 test("an empty editable slot is seeded with the schema's text block", () => {
   const FIG = pid("f", 0);
   const d = doc(marker(pid("p", 0), "line"), island(FIG, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}));
-  handle = mount(root, d, { schema: lines, islands: [figure] });
+  handle = mount(root, d, { schema: lines, views: [figure] });
   const cap = root.querySelector<HTMLElement>('figcaption[data-z-slot="f:0|caption"]')!;
   cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
   expect(liveMarkerTypes(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toEqual(["line"]);

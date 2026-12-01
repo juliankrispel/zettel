@@ -31,27 +31,25 @@ const addRow = (d: Doc, key: string, n: number): Op => {
 };
 const ids = (list: readonly PositionId[]): string[] => list.map((id) => `${id.peer}:${id.counter}`);
 
-const listView: IslandView = {
-  render: (_node, ctx) => {
-    const shell = document.createElement("section");
-    const ul = document.createElement("ul");
-    for (const id of ctx.blocks("items")) {
-      const li = document.createElement("li");
-      li.setAttribute("data-id", ctx.zid(id));
-      ul.appendChild(li);
-    }
-    const note = document.createElement("div");
-    ctx.slot("note", note);
-    shell.append(ul, note);
-    return shell;
-  },
+const listView: IslandView = (_node, ctx) => {
+  const shell = document.createElement("section");
+  const ul = document.createElement("ul");
+  for (const id of ctx.blocks("items")) {
+    const li = document.createElement("li");
+    li.setAttribute("data-id", ctx.zid(id));
+    ul.appendChild(li);
+  }
+  const note = document.createElement("div");
+  ctx.slot("note", note);
+  shell.append(ul, note);
+  return shell;
 };
 // The "bare" island drawn by `view`.
 const bare = (view: IslandView): Island[] => [{ definition: defineIsland("bare"), view }];
 const islands = bare(listView);
 const lis = (root: HTMLElement): string[] => [...root.querySelectorAll("li")].map((li) => li.getAttribute("data-id")!);
 const shellOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>(`[data-z-island="${iZid}"]`)!;
-const drawn = (d: Doc): HTMLElement => render(project(d), { islands }).root;
+const drawn = (d: Doc): HTMLElement => render(project(d), { views: islands }).root;
 
 let handle: MountHandle | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; });
@@ -84,30 +82,30 @@ test("an empty stored slot answers [] and a slot that is not stored answers []",
 });
 
 test("a slot keyed __proto__ answers its blocks when stored and [] when not", () => {
-  const view = bare({ render: (_node, ctx) => {
+  const view = bare((_node, ctx) => {
     const ul = document.createElement("ul");
     for (const id of ctx.blocks("__proto__")) ul.appendChild(Object.assign(document.createElement("li"), { textContent: ctx.zid(id) }));
     return ul;
-  } });
+  });
   const stored = doc(marker(pid("p", 0), "paragraph"), island(I, "bare", {}, Object.defineProperty({}, "__proto__", { value: rows(0, 1), enumerable: true })));
   const none = doc(marker(pid("p", 0), "paragraph"), island(I, "bare", {}, {}));
-  expect(render(project(stored), { islands: view }).root.querySelectorAll("li").length).toBe(2);
-  expect(render(project(none), { islands: view }).root.querySelectorAll("li").length).toBe(0);
+  expect(render(project(stored), { views:view }).root.querySelectorAll("li").length).toBe(2);
+  expect(render(project(none), { views:view }).root.querySelectorAll("li").length).toBe(0);
 });
 
 test("the island is rebuilt when a ctx.blocks answer changes, under reconcile and under a mount", () => {
   const d = withSlots({ items: rows(0, 1), note: para(5, "n"), extra: rows(7) });
-  const { root } = render(project(d), { islands });
+  const { root } = render(project(d), { views: islands });
   const before = shellOf(root);
   const next = change(d, addRow(d, "items", 0));
-  reconcile(root, project(next), undefined, { islands });
+  reconcile(root, project(next), undefined, { views: islands });
   const after = shellOf(root);
   expect(after === before, "a new element").toBe(false);
   expect(after.querySelectorAll("li").length).toBe(3);
 
   const host = document.createElement("div");
   document.body.appendChild(host);
-  handle = mount(host, d, { islands, schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, islands[0]!.definition] }) });
+  handle = mount(host, d, { views: islands, schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, islands[0]!.definition] }) });
   const mounted = shellOf(host);
   handle.dispatch(addRow(handle.getDoc(), "items", 1));
   const remounted = shellOf(host);
@@ -118,16 +116,16 @@ test("the island is rebuilt when a ctx.blocks answer changes, under reconcile an
 
 test("the island is not rebuilt when a slot it did not ask about changes", () => {
   const d = withSlots({ items: rows(0, 1), note: para(5, "n"), extra: rows(7) });
-  const { root } = render(project(d), { islands });
+  const { root } = render(project(d), { views: islands });
   const before = shellOf(root);
 
   const note = slotOf(d, "note");
   const typed = change(d, spliceAt(note, positionCount(note), 0, [text(pid("t", 1), "!")], undefined, path("note")));
-  reconcile(root, project(typed), undefined, { islands });
+  reconcile(root, project(typed), undefined, { views: islands });
   expect(shellOf(root) === before, "text in a slot it only painted").toBe(true);
 
   const grown = change(typed, addRow(typed, "extra", 2));
-  reconcile(root, project(grown), undefined, { islands });
+  reconcile(root, project(grown), undefined, { views: islands });
   expect(shellOf(root) === before, "a block in a slot it never read").toBe(true);
 });
 
@@ -145,11 +143,11 @@ test("a slot is walked only when its document changed, not on every edit elsewhe
     return walks;
   };
   const reconciled = (tree: ReturnType<typeof project>, root: HTMLElement): number =>
-    counting(() => reconcile(root, tree, undefined, { islands }));
+    counting(() => reconcile(root, tree, undefined, { views: islands }));
   const d = withSlots({ items: counted(rows(0, 1)), note: para(5, "n") });
   const tree = project(d);
   let root!: HTMLElement;
-  expect(counting(() => { root = render(tree, { islands }).root; }), "the draw walks items once").toBe(1);
+  expect(counting(() => { root = render(tree, { views: islands }).root; }), "the draw walks items once").toBe(1);
   const before = shellOf(root);
 
   let cur = d;
@@ -177,46 +175,46 @@ test("a slot is walked only when its document changed, not on every edit elsewhe
 
 test("a ctx.blocks call after render returned answers [] and is not remembered", () => {
   let kept: IslandRenderCtx | undefined;
-  const late = bare({ render: (_node, ctx) => { kept = ctx; return document.createElement("section"); } });
+  const late = bare((_node, ctx) => { kept = ctx; return document.createElement("section"); });
   const d = withSlots({ items: rows(0, 1) });
-  const { root } = render(project(d), { islands: late });
+  const { root } = render(project(d), { views:late });
   expect(kept!.blocks("items")).toEqual([]);
   const before = shellOf(root);
-  reconcile(root, project(change(d, addRow(d, "items", 0))), undefined, { islands: late });
+  reconcile(root, project(change(d, addRow(d, "items", 0))), undefined, { views:late });
   expect(shellOf(root) === before).toBe(true);
 });
 
 test("a view that starts asking is rebuilt for that key from then on", () => {
-  const maybe = bare({ render: (node, ctx) => {
+  const maybe = bare((node, ctx) => {
     if (node.props["list"] === true) ctx.blocks("items");
     return document.createElement("section");
-  } });
+  });
   const quiet = withSlots({ items: rows(0) }, { list: false });
-  const { root } = render(project(quiet), { islands: maybe });
+  const { root } = render(project(quiet), { views:maybe });
   const asking = withSlots({ items: rows(0) }, { list: true });
-  reconcile(root, project(asking), undefined, { islands: maybe });
+  reconcile(root, project(asking), undefined, { views:maybe });
   const second = shellOf(root);
-  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, { islands: maybe });
+  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, { views:maybe });
   expect(shellOf(root) === second).toBe(false);
 });
 
 test("a view that stops asking is no longer rebuilt for that key", () => {
-  const maybe = bare({ render: (node, ctx) => {
+  const maybe = bare((node, ctx) => {
     const shell = document.createElement("section");
     shell.setAttribute("data-asked", String(node.props["list"] === true));
     if (node.props["list"] === true) ctx.blocks("items");
     return shell;
-  } });
+  });
   const asking = withSlots({ items: rows(0) }, { list: true });
-  const { root } = render(project(asking), { islands: maybe });
+  const { root } = render(project(asking), { views:maybe });
   const first = shellOf(root);
-  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, { islands: maybe });
+  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, { views:maybe });
   expect(shellOf(root) === first, "asked: a new block rebuilds").toBe(false);
 
   const quiet = withSlots({ items: rows(0) }, { list: false });
-  reconcile(root, project(quiet), undefined, { islands: maybe });
+  reconcile(root, project(quiet), undefined, { views:maybe });
   const second = shellOf(root);
   expect(second.getAttribute("data-asked")).toBe("false");
-  reconcile(root, project(change(quiet, addRow(quiet, "items", 1))), undefined, { islands: maybe });
+  reconcile(root, project(change(quiet, addRow(quiet, "items", 1))), undefined, { views:maybe });
   expect(shellOf(root) === second, "no longer asked: a new block keeps it").toBe(true);
 });

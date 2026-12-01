@@ -149,7 +149,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 };
 
 test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps edits routed to it", () => {
-  handle = mount(root, twoCellTableDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, twoCellTableDoc(), { views: builtinIslandsForTest, schema: testSchema });
   const keyA = cellDataZ(cellKey(ROW0, COL0));
   const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
 
@@ -183,7 +183,7 @@ test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps 
 });
 
 test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table without the column and rebinds its cells", () => {
-  handle = mount(root, twoCellTableDoc(), { islands: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, twoCellTableDoc(), { views: builtinIslandsForTest, schema: testSchema });
   const keyA = cellDataZ(cellKey(ROW0, COL0));
   const keyB = cellDataZ(cellKey(ROW0, COL1));
   const tdCount = root.querySelectorAll("td").length;

@@ -1,5 +1,5 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
-import type { Island } from "./islands/island-view.js";
+import type { View } from "./islands/island-view.js";
 import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
@@ -402,10 +402,10 @@ export const reconcile = (
   root: HTMLElement,
   tree: ProjTree,
   prev?: NodeMap,
-  opts?: { islands?: readonly Island[] | undefined },
-): ReturnType<typeof reconcileWith> => reconcileWith(root, tree, prev, viewsByType(opts?.islands));
+  opts?: { views?: readonly View[] | undefined },
+): ReturnType<typeof reconcileWith> => reconcileWith(root, tree, prev, viewsByType(opts?.views));
 
-// `reconcile` with the islands' views already found by type, so a mount finds them once.
+// `reconcile` with the views already found by type, so a mount finds them once.
 export const reconcileWith = (
   root: HTMLElement,
   tree: ProjTree,

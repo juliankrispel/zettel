@@ -17,7 +17,7 @@ import { createSchema, defaultDefinitions } from "@zettel/model";
 import type { Island } from "@zettel/view-dom/island-view";
 import { probeDefinition } from "./probe-island.js";
 
-// The three built-in islands, for a test to pass as `islands`.
+// The three built-in islands, for a test to pass as `views`.
 export const builtinIslandsForTest: readonly Island[] = [table, figure, file];
 
 // The default vocabulary plus the built-in islands' and the probe's definitions: the schema a

@@ -71,7 +71,7 @@ test("the offset after an opaque figure maps to the parent block boundary, not i
     marker(pid("fig", 0), "paragraph"),
     island(pid("fig", 1), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Map" }, {}),
   );
-  const { root, map } = render(project(d), { islands: [figure] });
+  const { root, map } = render(project(d), { views: [figure] });
   const paragraph = root.querySelector("p")!;
   const figureEl = root.querySelector("figure")!;
 

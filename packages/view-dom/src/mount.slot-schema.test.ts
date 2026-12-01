@@ -66,7 +66,7 @@ const typeInItem = (data: string): void => {
 const slotText = (): string => materialize(docAtPath(handle!.getDoc(), [{ islandId: ISLAND, slotId: CELL }]));
 
 test("under the test schema the cell's list renders inside its quote, before and after an edit", () => {
-  handle = mount(root, tableDoc(), { islands: [table], schema: testSchema });
+  handle = mount(root, tableDoc(), { views: [table], schema: testSchema });
   expect(cellShape().listInQuote).toBe(true);
   typeInItem("y");
   expect(slotText()).toContain("xy");
@@ -74,7 +74,7 @@ test("under the test schema the cell's list renders inside its quote, before and
 });
 
 test("under a custom schema the cell's list renders beside its quote, before and after an edit", () => {
-  handle = mount(root, tableDoc(), { schema: strict, islands: [table] });
+  handle = mount(root, tableDoc(), { schema: strict, views: [table] });
   expect(cellShape()).toEqual({ top: ["blockquote", "ul"], listInQuote: false });
   typeInItem("y");
   expect(slotText()).toContain("xy");

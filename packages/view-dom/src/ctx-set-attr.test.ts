@@ -22,7 +22,7 @@ beforeEach(() => { root = document.createElement("div"); document.body.appendChi
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); onGone = undefined; });
 
 const mountWith = (d: Doc, islands: readonly Island[], schema: Schema, el: HTMLElement = root, sink: Transaction[] = commits): MountHandle => {
-  const h = mount(el, d, { islands, schema });
+  const h = mount(el, d, { views: islands, schema });
   h.onCommit((txn) => sink.push(txn));
   return h;
 };
@@ -66,7 +66,7 @@ const figureInCellDoc = (): Doc => doc(
 test("a figure inside a table cell is resized in its cell, with the caret in the root document or with no selection at all", () => {
   // The resize handle selects its figure first, so the selection cases call the figure's ctx directly.
   let ctx: IslandRenderCtx | undefined;
-  const spy: Island = { ...figure, view: { render: (node, c) => { ctx = c; return figure.view.render(node, c); } } };
+  const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
   handle = mountWith(figureInCellDoc(), [table, spy], testSchema);
   arrowRight(stub(figureEl()));
   expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(210);
@@ -108,7 +108,7 @@ test("a figure in a table in a table cell is reached by a two-step path", () => 
 
 test("a wrong-typed value for a declared attribute throws to the caller and leaves the document and the earlier width untouched", () => {
   let ctx: IslandRenderCtx | undefined;
-  const spy: Island = { ...figure, view: { render: (node, c) => { ctx = c; return figure.view.render(node, c); } } };
+  const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
   handle = mountWith(doc(marker(pid("p", 0), "paragraph"), island(F, "figure", { asset }, {})), [spy], testSchema);
   ctx!.setAttr("width", 300);
   expect(figureEl().querySelector("img")!.style.width).toBe("300px");
@@ -127,16 +127,14 @@ const OTHER = pid("n", 1);
 let captured: Map<string, IslandRenderCtx>;
 beforeEach(() => { captured = new Map(); });
 // Each callout draws an <aside> carrying its tone, and a button that sets the tone to "warn".
-const calloutView: IslandView = {
-  render: (node, ctx) => {
-    captured.set(ctx.zid(node.id), ctx);
-    const el = document.createElement("aside");
-    el.setAttribute("data-tone", String(node.attrs["tone"]));
-    const button = document.createElement("button");
-    button.addEventListener("click", () => ctx.setAttr("tone", "warn"));
-    el.append(button, document.createElement("x-gone"));
-    return el;
-  },
+const calloutView: IslandView = (node, ctx) => {
+  captured.set(ctx.zid(node.id), ctx);
+  const el = document.createElement("aside");
+  el.setAttribute("data-tone", String(node.attrs["tone"]));
+  const button = document.createElement("button");
+  button.addEventListener("click", () => ctx.setAttr("tone", "warn"));
+  el.append(button, document.createElement("x-gone"));
+  return el;
 };
 const callout: Island = { definition: defineIsland("callout", { attrs: { tone: "string" } }), view: calloutView };
 const calloutSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout.definition] });
@@ -168,7 +166,7 @@ test("a host view sets a declared attribute on click and is redrawn with it; an 
 
 test("with no mount (render, renderInert) a declared setAttr does nothing and an undeclared one still throws", () => {
   const tree = project(calloutDoc(), undefined, { schema: calloutSchema });
-  for (const draw of [() => render(tree, { islands: [callout] }).root, () => renderInert(tree, { islands: [callout] })]) {
+  for (const draw of [() => render(tree, { views: [callout] }).root, () => renderInert(tree, { views: [callout] })]) {
     captured.clear();
     const el = draw();
     expect(ctxOf(CALLOUT).setAttr("tone", "warn")).toBeUndefined();
@@ -215,16 +213,14 @@ test("two mounts drawing the same document: a setAttr from a view in mount A com
 test("a view calling setAttr inside its render throws out of mount; one that catches it comes up with the document untouched", () => {
   const drawing = (guard: boolean): Island => ({
     definition: callout.definition,
-    view: {
-      render: (_node, ctx) => {
-        if (!guard) ctx.setAttr("tone", "warn");
-        else try { ctx.setAttr("tone", "warn"); } catch (e) { errors.push((e as Error).message); }
-        return document.createElement("aside");
-      },
+    view: (_node, ctx) => {
+      if (!guard) ctx.setAttr("tone", "warn");
+      else try { ctx.setAttr("tone", "warn"); } catch (e) { errors.push((e as Error).message); }
+      return document.createElement("aside");
     },
   });
   const errors: string[] = [];
-  expect(() => mount(root, calloutDoc(), { islands: [drawing(false)], schema: calloutSchema })).toThrow("setAttr: called while drawing");
+  expect(() => mount(root, calloutDoc(), { views: [drawing(false)],schema: calloutSchema })).toThrow("setAttr: called while drawing");
   expect(root.getAttribute("contenteditable")).toBe("true");
   expect(root.childNodes).toHaveLength(0);
 
@@ -238,7 +234,7 @@ test("a view calling setAttr inside its render throws out of mount; one that cat
 test("a setAttr on a finished island's ctx from another island's render, before the mount is up, changes nothing", () => {
   const note: Island = {
     definition: defineIsland("note", { attrs: {} }),
-    view: { render: () => { ctxOf(CALLOUT).setAttr("tone", "warn"); return document.createElement("aside"); } },
+    view: () => { ctxOf(CALLOUT).setAttr("tone", "warn"); return document.createElement("aside"); },
   };
   const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout.definition, note.definition] });
   const d = doc(marker(pid("p", 0), "paragraph"), island(CALLOUT, "callout", { tone: "info" }, {}), island(OTHER, "note", {}, {}));

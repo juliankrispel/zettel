@@ -735,7 +735,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const h = mount(host, d, { peer: "a", islands: builtinIslandsForTest, schema: testSchema });
+  const h = mount(host, d, { peer: "a", views: builtinIslandsForTest, schema: testSchema });
   try {
     // The OUTER paragraph is the first <p> in document order (the table's own cell <p> is
     // nested inside it, encountered later in a pre-order query) -- confirmed by structure,

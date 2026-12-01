@@ -27,7 +27,7 @@ const bothOrders = (d: Doc, a: [string, Op, number?], b: [string, Op, number?]):
   change(change(d, ...b), ...a),
 ];
 const trs = (root: HTMLElement): HTMLTableRowElement[] => [...root.querySelectorAll("tr")];
-const drawn = (d: Doc): HTMLElement => render(project(d), { islands }).root;
+const drawn = (d: Doc): HTMLElement => render(project(d), { views: islands }).root;
 
 let handle: MountHandle | undefined;
 let host: HTMLElement | undefined;
@@ -35,7 +35,7 @@ afterEach(() => { handle?.destroy(); handle = undefined; host?.remove(); host = 
 const mounted = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   host = document.createElement("div");
   document.body.appendChild(host);
-  handle = mount(host, d, { islands, schema: tableSchema, ...opts });
+  handle = mount(host, d, { views: islands, schema: tableSchema, ...opts });
   return handle;
 };
 

@@ -33,7 +33,7 @@ test("reconciling a combined-content block never detaches an unchanged island", 
   );
 
   const before = build("item");
-  const { root } = render(project(before), { islands });
+  const { root } = render(project(before), { views: islands });
 
   const shell = root.querySelector("[data-z-island]") as HTMLElement;
   const img = root.querySelector("img");
@@ -50,7 +50,7 @@ test("reconciling a combined-content block never detaches an unchanged island", 
   observer.observe(root, { childList: true, subtree: true });
 
   const after = build("item edited");
-  reconcile(root, project(after), undefined, { islands });
+  reconcile(root, project(after), undefined, { views: islands });
 
   await Promise.resolve();
   for (const r of observer.takeRecords()) for (const n of Array.from(r.removedNodes)) detached.push(n);

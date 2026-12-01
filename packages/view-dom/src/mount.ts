@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { CARD_PART_ATTR, zid, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
-import type { Island } from "./islands/island-view.js";
+import type { View } from "./islands/island-view.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
@@ -466,25 +466,25 @@ export const mount = (
     // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
-    // The islands this surface draws and asks on paste, each declared by `schema`: a listed island
+    // The views this surface draws and asks on paste, each declared by `schema`: a listed island
     // the schema does not declare, declares with different attributes, or one listed twice, throws
     // before anything is drawn. A schema island with no listed view is drawn as the one-character
     // `￼` placeholder, silently.
-    islands?: readonly Island[] | undefined;
+    views?: readonly View[] | undefined;
   },
 ): MountHandle => {
-  const { schema = defaultSchema, islands = [] } = opts ?? {};
-  // mount names no island type and imports nothing from any island package; islands arrive in `islands`.
+  const { schema = defaultSchema, views = [] } = opts ?? {};
+  // mount names no island type and imports nothing from any island package; islands arrive in `views`.
   const listed = new Set<string>();
-  for (const { definition: { name, attrs } } of islands) {
-    if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of islands`);
+  for (const { definition: { name, attrs } } of views) {
+    if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views`);
     if (canonicalJson(schema.data.islands[name]!.attrs) !== canonicalJson(attrs)) throw new Error(`mount: island "${name}" is declared differently in the schema`);
     if (listed.has(name)) throw new Error(`mount: island "${name}" is listed twice`);
     listed.add(name);
   }
   // A view's `ctx.setAttr`: a root commit at the island's path, read from where its element sits.
   // An element no longer under this root (rebuilt, or its island deleted) changes nothing.
-  const byType = viewsByType(islands, (islandEl, id, name, value) => loop.runExclusive(() => {
+  const byType = viewsByType(views, (islandEl, id, name, value) => loop.runExclusive(() => {
     const path = slotPath(islandEl, rootEl);
     if (path !== undefined) rootBinding.dispatch(setIslandAttr(id, name, value, alloc.alloc(1)[0]!, path));
   }));
@@ -3636,7 +3636,7 @@ export const mount = (
       // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
       // the gesture to the browser either.
       e.preventDefault();
-      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, islands);
+      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, views);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that

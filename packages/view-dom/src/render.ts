@@ -1,14 +1,14 @@
 import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs, type IslandStep, type Path } from "@zettel/model";
 import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
-import type { Island, IslandRenderCtx } from "./islands/island-view.js";
+import type { Island, IslandRenderCtx, View } from "./islands/island-view.js";
 
-// The listed islands, found by island type (the definition's name), and what a view's
+// The listed views, found by island type (the definition's name), and what a view's
 // `ctx.setAttr` hands its island's element to once the name is checked: a mount's commit, or
 // nothing. A Map, so a type named `constructor` or `toString` finds no island rather than a function.
 export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
 export type ViewsByType = ReadonlyMap<string, Island> & { readonly setAttr?: SetAttr | undefined };
-export const viewsByType = (islands: readonly Island[] | undefined, setAttr?: SetAttr): ViewsByType =>
-  Object.assign(new Map(islands?.map((i) => [i.definition.name, i])), { setAttr });
+export const viewsByType = (views: readonly View[] | undefined, setAttr?: SetAttr): ViewsByType =>
+  Object.assign(new Map(views?.map((i) => [i.definition.name, i])), { setAttr });
 
 // The slot each element `ctx.slot` painted holds. `slotPath` walks up from an island's element to
 // `root`, outermost slot first: the island's path; undefined once the element is not under `root`.
@@ -243,7 +243,7 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 // The render ctx handed to an island VIEW (islands/island-view.ts): the `data-z` key format,
 // `slot`, `blocks` and `setAttr`, so a view (`@zettel/island-table`) builds its own DOM shell (a
 // `<table>`) WITHOUT importing a render.ts internal. Built per island drawn, filling `memo`. `slot` paints
-// the node's slot into the element (carrying the caller's islands down to an island nested in it)
+// the node's slot into the element (carrying the caller's views down to an island nested in it)
 // and, unless the view asked otherwise, stamps and records the element as a region -- the first
 // render of an island runs inside the mount's root binding construction, before any cell binding
 // can exist, so the mount binds the recorded regions afterwards (`islandRegions`). `renderChild`
@@ -371,7 +371,7 @@ export const captureInline = (
   let openClass: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
-    // An island VIEW listed in `islands` (islands/island-view.ts) owns this island's DOM
+    // An island VIEW listed in `views` (islands/island-view.ts) owns this island's DOM
     // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the view's
     // render), reused verbatim (interior untouched) when a previous generation's shell with
     // the same islandId is available AND still holds what it was built from (see islandSeen
@@ -407,7 +407,7 @@ export const captureInline = (
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: { done: boolean; el?: HTMLElement } = { done: false };
           try {
-            islandEl = listed.view.render(inl, islandRenderCtx(byType, inl, memo, drawn));
+            islandEl = listed.view(inl, islandRenderCtx(byType, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }
@@ -594,13 +594,13 @@ export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byTyp
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, byType) : renderBlock(c, map, byType);
 
-// `islands`: the islands this surface draws; an island type with no listed view is drawn as the
-// `￼` placeholder, silently. Their views are threaded through to renderBlock and on to captureInline.
-export const render = (tree: ProjTree, opts?: { islands?: readonly Island[] | undefined }): { root: HTMLElement; map: OffsetMap } => {
+// `views`: the views this surface draws; an island type with no listed view is drawn as the
+// `￼` placeholder, silently. They are threaded through to renderBlock and on to captureInline.
+export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
-  const byType = viewsByType(opts?.islands);
+  const byType = viewsByType(opts?.views);
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, byType)));
   return { root, map };
 };
@@ -622,11 +622,11 @@ export const render = (tree: ProjTree, opts?: { islands?: readonly Island[] | un
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
-// `islands` as for `render`: an island type with no listed view is drawn as the `￼` placeholder, silently.
-export const renderInert = (tree: ProjTree, opts?: { islands?: readonly Island[] | undefined }): HTMLElement => {
+// `views` as for `render`: an island type with no listed view is drawn as the `￼` placeholder, silently.
+export const renderInert = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };
-  const byType = viewsByType(opts?.islands);
+  const byType = viewsByType(opts?.views);
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, byType)));
   return root;
 };

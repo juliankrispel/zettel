@@ -3,7 +3,7 @@ export const VIEW_DOM = "0.0.0";
 export { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 export { render, renderInert } from "./render.js";
-export type { Island, IslandView, IslandRenderCtx, PasteCtx } from "./islands/island-view.js";
+export type { Island, IslandView, IslandRenderCtx, PasteCtx, View } from "./islands/island-view.js";
 // `renderInert` (not `renderChild`/`renderBlock`/`OffsetMap`) is the public surface for a
 // read-only consumer that wants render()'s block composition without its editable root --
 // a time-machine scrub mode, say. `renderChild`/

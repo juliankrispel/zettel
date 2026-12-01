@@ -669,7 +669,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"), // the outer paragraph (will be edited)
     marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells), // the table (untouched)
   );
-  const { root } = render(project(d1), { islands: builtinIslandsForTest });
+  const { root } = render(project(d1), { views: builtinIslandsForTest });
   expect(root.children).toHaveLength(2);
 
   const table = root.querySelector("table")!;
@@ -686,7 +686,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hiya"),
     marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells),
   );
-  reconcile(root, project(d2), undefined, { islands: builtinIslandsForTest });
+  reconcile(root, project(d2), undefined, { views: builtinIslandsForTest });
 
   // The outer paragraph's own edit actually landed.
   expect(root.children[0]!.textContent).toBe("hiya");

@@ -26,7 +26,7 @@ const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
 test("reconciling a block around an unchanged figure never detaches the image", async () => {
   const para = pid("a", 0), body = pid("a", 1), fig = pid("a", 2);
   const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
-  const { root } = render(project(before), { islands });
+  const { root } = render(project(before), { views: islands });
 
   const img = root.querySelector("img");
   expect(img, "the fixture must actually produce an <img>").not.toBeNull();
@@ -43,7 +43,7 @@ test("reconciling a block around an unchanged figure never detaches the image", 
   // The paragraph's own text changes; the figure island's props do NOT. This is the ordinary
   // "typing next to an image" case, and the shell is expected to be reused verbatim.
   const after = doc(marker(para, "paragraph"), text(body, "hi there"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
-  reconcile(root, project(after), undefined, { islands });
+  reconcile(root, project(after), undefined, { views: islands });
 
   await Promise.resolve();
   for (const r of observer.takeRecords()) for (const n of Array.from(r.removedNodes)) detached.push(n);
@@ -59,16 +59,16 @@ test("reconciling a block around an unchanged figure never detaches the image", 
 test("a width mark alone rebuilds the figure's element; an unrelated edit in the same block keeps it", () => {
   const para = pid("a", 0), body = pid("b", 0), fig = pid("f", 0);
   const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
-  const { root } = render(project(before, undefined, { schema: testSchema }), { islands });
+  const { root } = render(project(before, undefined, { schema: testSchema }), { views: islands });
   const shell = root.querySelector("[data-z-island]");
   expect(root.querySelector("img")!.style.width).toBe("");
 
   const typed = apply(before, tx({ peer: "a", origin: "test" }, spliceAt(before, 2, 0, [text(pid("a", 9), "!")])));
-  reconcile(root, project(typed, undefined, { schema: testSchema }), undefined, { islands });
+  reconcile(root, project(typed, undefined, { schema: testSchema }), undefined, { views: islands });
   expect(root.querySelector("[data-z-island]") === shell, "unrelated edit keeps the shell").toBe(true);
 
   const wide = apply(typed, tx({ peer: "a", origin: "test" }, setIslandAttr(fig, "width", 240, pid("a", 10))));
-  reconcile(root, project(wide, undefined, { schema: testSchema }), undefined, { islands });
+  reconcile(root, project(wide, undefined, { schema: testSchema }), undefined, { views: islands });
   expect(root.querySelector("[data-z-island]") === shell, "the width mark rebuilds the shell").toBe(false);
   expect(root.querySelector("img")!.style.width).toBe("240px");
 });

@@ -4,7 +4,7 @@
 // changes with `ctx.setAttr`). It registers nothing: core
 // reads it like any island type, every stored slot under its key. The package exports one
 // value, `figure` (its definition, its view and its paste reader), which a host lists in
-// `islands`, and caption editing "just works": the view declares the caption with `ctx.slot`
+// `views`, and caption editing "just works": the view declares the caption with `ctx.slot`
 // and the mount binds it — the mount never names `figure` or `caption`.
 //
 // Imports ONLY the public `@zettel/model` / `@zettel/projection` package seams + the
@@ -35,7 +35,7 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
   slots: { [MEDIA]: media, [CAPTION]: caption },
 });
 
-// The figure VIEW (listed in `islands`, not registered) — render: build a fresh `<figure>` shell for a "figure" IslandNode:
+// The figure VIEW (listed in `views`, not registered): build a fresh `<figure>` shell for a "figure" IslandNode:
 //   (a) a `<div class="fig-media" ce=false>` holding the media slot tree, rendered
 //       read-only — `ctx.slot` with `editable: false` paints it without declaring a region, so
 //       the mount never binds it as an editing host (rich media is a VIEW upgrade; the model
@@ -164,12 +164,12 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   return el;
 };
 
-// The figure a host lists in `islands` and its schema declares. Its one attribute, `width`, is a
+// The figure a host lists in `views` and its schema declares. Its one attribute, `width`, is a
 // mark on its position, written with `setIslandAttr`. It claims a pasted `<img>`, or a
 // `<figure>` holding one, whose source is an asset; the `<figcaption>` becomes its caption.
 export const figure: Island = {
   definition: defineIsland("figure", { attrs: { width: "number" } }),
-  view: { render: renderFigure },
+  view: renderFigure,
   fromHtml: (el) => {
     const image = el.tagName === "IMG" ? el : el.tagName === "FIGURE" ? el.querySelector("img") : null;
     const asset = /^(?:https?:\/\/[^/]+\/|\/)?(assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))(?:[?#].*)?$/i.exec(image?.getAttribute("src") ?? "")?.[1];
