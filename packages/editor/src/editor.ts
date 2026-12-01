@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
-import { mount, defaultViews, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View } from "@zettel/view-dom";
+import { mount, defaultViews, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
@@ -29,6 +29,8 @@ export interface Editor {
   // toggleList). A host can bind Cmd/Ctrl+E to it.
   code(): void;
   link(url: string | null): void;
+  /** Applies `command` to the live selection; whether it returned an edit. */
+  run(command: Command): boolean;
   toggleList(): void;
   todoList(): void;
   /** Wrap the selected blocks in one native details disclosure. */
@@ -355,6 +357,8 @@ export const createEditor = (opts?: {
   // draws no bold, link or mention, though they can still be written; `[...builtinViews, mine]`
   // adds to the built-ins.
   views?: readonly View[] | undefined;
+  // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `defaultKeys`.
+  keys?: readonly Keymap[];
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
   // passes the built-in views when the host names neither a schema nor views, so a consumer
@@ -436,12 +440,14 @@ export const createEditor = (opts?: {
         capabilities?: MountCapabilities;
         schema: Schema;
         views: readonly View[] | undefined;
+        keys?: readonly Keymap[];
       } = { peer, decorations, schema, views };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
+      if (opts?.keys !== undefined) mountOpts.keys = opts.keys;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;
@@ -453,6 +459,7 @@ export const createEditor = (opts?: {
     strikethrough() { need().toggleMark("strikethrough"); },
     code() { need().toggleMark("code"); },
     link(url) { need().link(url); },
+    run(command) { return need().run(command); },
     toggleList() { need().toggleList(); },
     todoList() { need().todoList(); },
     details() { need().details(); },

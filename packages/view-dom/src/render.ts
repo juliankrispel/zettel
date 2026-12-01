@@ -21,7 +21,7 @@ export interface ViewsByType {
 const fit = (value: unknown, type: AttrType): AttrValue<AttrType> | undefined =>
   attrFits(value, type) ? value as AttrValue<AttrType> : undefined;
 // Of `values`, those a view may be handed: each name `declared` declares, where its value fits.
-const fitting = (values: Readonly<Record<string, unknown>>, declared: AttrTypes): AttrValues<AttrTypes> =>
+export const fitting = (values: Readonly<Record<string, unknown>>, declared: AttrTypes): AttrValues<AttrTypes> =>
   Object.fromEntries(Object.entries(declared).flatMap(([name, type]) => {
     const value = fit(values[name], type);
     return value === undefined ? [] : [[name, value] as const];

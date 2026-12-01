@@ -136,7 +136,7 @@ const objectLiterals = (rhs: string): string[] => {
 // BOTH to carry a spread/backward would indict the correct, intentional half.
 const PRESERVING = /\.\.\.|\bbackward\b/;
 
-// The five sites where an object literal legitimately carries neither marker: each one is
+// The four sites where an object literal legitimately carries neither marker: each one is
 // PROVABLY a collapsed caret (both `lo` and `hi` trace to the same source value), which has no
 // direction to lose by definition -- not "no direction preserved", but "no direction exists".
 // One line of reason per entry, per the controller's ruling. Snippets (not line numbers, which
@@ -151,11 +151,6 @@ const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; rea
     name: "selBefore",
     snippet: "{ lo: r.lo, hi: r.hi }",
     reason: "mergeIntoPrevious/mergeWithChildren/mergeForward (3 call sites): r.lo === r.hi by construction -- onKeyDown's Backspace/Delete branches guard `r.lo !== r.hi -> return` before ever calling these",
-  },
-  {
-    name: "selAfter",
-    snippet: "{ lo: plan.caretAfter, hi: plan.caretAfter }",
-    reason: "doMark (`plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`): a caret, both ends the SAME plan.caretAfter value. (commitInsertAt used to have this shape too, pre-fix-round-1 -- it now routes through commitOps, which has its own entries below.)",
   },
   {
     name: "selAfter",

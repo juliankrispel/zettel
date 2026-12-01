@@ -1,12 +1,14 @@
-import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes } from "@zettel/model";
+import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
-import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
+import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
+import { keyOf, offsetsOf, setMark, toggleMark, type Command, type Edit, type EditorState, type Keymap, type Point, type Selection } from "./commands.js";
+import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -63,11 +65,7 @@ interface UndoUnit {
 // is deliberately not one of them: it carries a value, so it has its own entry point.
 export { TOGGLE_MARKS } from "./input.js";
 export type { ToggleMark } from "./input.js";
-// The view-side pending set (see `pendingMarks`): which toggles are armed for the next
-// typed characters. Keyed by ToggleMark so a new toggle cannot be added to one and
-// forgotten in the other.
-type PendingMarks = Partial<Record<ToggleMark, true>>;
-export type ActiveMarks = PendingMarks & { link?: string; blockType?: string };
+export type ActiveMarks = Partial<Record<ToggleMark, true>> & { link?: string; blockType?: string };
 
 // A selection resolved in the offset space of the editing host that owns it. Root prose uses
 // an empty path; an island slot (for example a table cell) carries the path needed to resolve
@@ -170,6 +168,9 @@ export interface MountHandle {
   redo(): void;
   toggleMark(markType: ToggleMark): void;
   link(url: string | null): void;
+  /** Applies `command` to the live selection; whether it returned an edit. Called from inside
+   *  another change (an `onCommit` listener), it runs after that change and returns false. */
+  run(command: Command): boolean;
   toggleList(): void;
   todoList(): void;
   /** Wrap the selected top-level blocks in one native details disclosure. */
@@ -184,7 +185,7 @@ export interface MountHandle {
   // Commands IN (the mount transaction seam): commit an arbitrary,
   // caller-built op (or ops) through the SAME commit -> history -> render ->
   // selection loop typing/toggleMark/toggleList use -- one compound
-  // transaction, one undo unit. Unlike insertText/doMark, dispatch has no
+  // transaction, one undo unit. Unlike insertText/run, dispatch has no
   // planEdit-computed caretAfter (an arbitrary op doesn't come with one), so
   // its selection policy is documented at the call site (see `dispatch`
   // below): preserve the current caret/selection if it's still a valid
@@ -479,9 +480,16 @@ export const mount = (
     // that div and no bold, link or mention, though they can still be written;
     // `[...defaultViews, mine]` adds to them.
     views?: readonly View[] | undefined;
+    // What each key does, for every editing surface of this mount: for a key, the commands of
+    // each keymap in list order, then in array order; the first to return an edit wins. A key
+    // nothing claims does what it always did. Omitted -> `defaultKeys`.
+    keys?: readonly Keymap[];
   },
 ): MountHandle => {
-  const { schema = defaultSchema } = opts ?? {};
+  const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
+  const boundTo = (key: string): readonly Command[] => keys.flatMap((k) => Object.hasOwn(k.bindings, key) ? k.bindings[key] ?? [] : []);
+  // A schema's own definition of a mark, when it declares the mark's value as `value`.
+  const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark?.value === value;
   // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
   // the same mark value, and the same type for each attribute or prop both declare. An island's
   // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them. A
@@ -810,7 +818,7 @@ export const mount = (
   let redoStack: UndoUnit[] = [];
 
   // Doc-change subscribers (the toolbar's refresh signal): notified from the
-  // single choke point every doc-changing path (onInput edit, doMark,
+  // single choke point every doc-changing path (onInput edit, applyEdit,
   // doUndo, doRedo) already runs -- see notify()'s call site at the end of
   // syncDom(). A Set so a listener can only ever be registered once; iterated
   // via a snapshot ([...listeners]) so a listener unsubscribing itself
@@ -827,7 +835,7 @@ export const mount = (
   // entry point routes through -- both the MountHandle-level API entries at the bottom of
   // this function (dispatch/undo/redo/toggleMark/...) AND every native DOM-event-driven
   // gesture's own commit -> syncDom -> pushUndo tail (onInput's main edit path,
-  // tryFormat's/tryLink's `doMark` calls, onKeyDown's/onInput's undo-redo branches,
+  // claim's/tryLink's `applyEdit` calls, onKeyDown's/onInput's undo-redo branches,
   // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) at each of
   // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
   // reaches back in through `onCommit`, which fires from EITHER kind of commit.
@@ -970,24 +978,22 @@ export const mount = (
     let lastCaretAfter = -1; // no previous edit yet -- never equals a real lo
     let lastBlock: string | null = null;
 
-    // Pending format (M3.2b): a collapsed Ctrl+B/I (or the programmatic
-    // toggleMark) with nothing selected has historically been a no-op
-    // (markIntentOf returns null for lo===hi) -- there's no range to mark.
-    // Instead of bailing, it stores the intended mark here, transiently,
+    // Pending format (M3.2b): a command's `nextMarks` -- a collapsed Ctrl+B/I, or the programmatic
+    // toggleMark, with nothing selected -- is stored here, transiently,
     // view-side ONLY: `pendingMarks` is NEVER written to the Doc (Doc-purity,
     // same guarantee as Sel/UndoUnit above) -- the next typed run consumes it
-    // via a real addMark. `null` = no pending toggle in effect; a record = the
-    // mark set the next typed char would receive. `pendingCaret` mirrors the
-    // offset the last setPendingToggle ran at -- consulted by activeMarks()
+    // via a real addMark. `null` = no pending toggle in effect; a set = the
+    // marks the next typed char would receive. `pendingCaret` mirrors the
+    // offset the last toggle was armed at -- consulted by activeMarks()
     // below to tell "no pending toggle has ever happened here" (fall through to
     // the Doc's real marks-at-caret) apart from "a pending toggle just emptied
     // out AT this exact caret" (report the empty set, not the caret's real
     // marks -- otherwise toggling bold OFF from inside a bold run would
     // misreport {bold:true} right back).
-    let pendingMarks: PendingMarks | null = null;
+    let pendingMarks: ReadonlySet<string> | null = null;
     let pendingCaret = -1;
     // The caret offset a pending toggle EXPECTS the next selectionchange to
-    // land at -- either where setPendingToggle armed it, or (once a typed
+    // land at -- either where applyEdit armed it, or (once a typed
     // insert has consumed it) the caret position that insert just advanced to.
     // onSelectionChange (below) compares the live caret against this to tell
     // "the burst's own typing moved the caret forward" (keep pending) apart
@@ -1139,12 +1145,12 @@ export const mount = (
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
     // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
     // Resolves against THIS binding's doc-view (ctx.getDoc()) + its OffsetMap.
-    const resolveRange = (): Sel | null => {
-      const doc = ctx.getDoc();
-      const { range } = chooseRange([], readSelectionRange());
+    const resolveRange = (): Sel | null => selOfRange(chooseRange([], readSelectionRange()).range);
+    // A DOM range as model offsets, with the live selection's direction; null when it maps to none.
+    const selOfRange = (range: StaticRangeLike | null): Sel | null => {
       if (range === null) return null;
       try {
-        const { lo, hi } = targetRangeToModel(range, doc, map);
+        const { lo, hi } = targetRangeToModel(range, ctx.getDoc(), map);
         // exactOptionalPropertyTypes: omit the key rather than writing `backward: false`.
         return selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
       } catch {
@@ -1409,7 +1415,7 @@ export const mount = (
     // moved the caret, and clears it.
     //
     // The guard below is `pendingCaret === -1`, deliberately NOT `pendingMarks
-    // === null`: setPendingToggle's emptied-in-place case (toggling a mark OFF
+    // === null`: applyEdit's emptied-in-place case (toggling a mark OFF
     // from inside a run that already has it -- see activeMarks()'s doc comment)
     // ALSO sets pendingMarks to null while intentionally leaving pendingCaret
     // (and pendingExpectedCaret) pointing at that caret -- that's what lets
@@ -1420,9 +1426,9 @@ export const mount = (
     // prevent: a LATER, unrelated caret returning to that same offset would
     // then wrongly hit `pendingCaret === r.lo` in activeMarks() and report `{}`
     // over what may by then be a genuinely-marked run. `pendingCaret` (set only
-    // by setPendingToggle, reset only by clearPending) is the correct "is
+    // by applyEdit, reset only by clearPending) is the correct "is
     // anything armed at all" signal in every case, independent of whether
-    // pendingMarks itself currently holds a record or null.
+    // pendingMarks itself currently holds a set or null.
     let normalizingTaskBoundary = false;
     const onSelectionChange = (): void => {
       // selectionchange is document-level: every binding's listener fires for a
@@ -1642,7 +1648,7 @@ export const mount = (
       // Runs AFTER this host's own reconcile so the editing host is already
       // current, and BEFORE notify so subscribers observe a fully-synced view.
       ctx.onCommitted?.();
-      // Every doc-changing path (onInput edit, doMark, doUndo, doRedo) runs
+      // Every doc-changing path (onInput edit, applyEdit, doUndo, doRedo) runs
       // syncDom exactly once per edit -- this is the single choke point where
       // subscribers (a toolbar's refresh signal) get notified, always AFTER
       // doc/map/nodeMap are already the post-edit generation.
@@ -1708,68 +1714,96 @@ export const mount = (
       }
     };
 
-    // Applies a mark Intent (already resolved by markIntentOf -- lo<hi, action
-    // decided) as its OWN undo unit: a fresh, never-reused undoGroup (never
-    // `lastGroup`, never joined to a typing burst's group), and `resetBurst()`
-    // afterward so a LATER keystroke can't mistakenly "continue" into this
-    // gesture's group either (lastGroup/lastCaretAfter/lastBlock would
-    // otherwise still point at whatever typing burst preceded the format
-    // toggle). Selection is restored as the RANGE the mark was applied to
-    // (plan.selAfter), never collapsed -- mirrors doUndo/doRedo's shared
-    // apply-then-syncDom-then-writeSelection shape, just with its own group and
-    // no coalescing.
-    const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
-      const doc = ctx.getDoc();
-      // Pin 1: captured HERE, before anything below mutates the doc/DOM -- the same instant
-      // intent.lo/intent.hi were derived from in three of doMark's four callers (tryFormat/
-      // toggleMark/link resolve synchronously with no gap). `intent` itself carries no
-      // direction (Intent is a MODEL edit shape, lo<hi only), so this is the ONLY place
-      // selBefore's `backward` can come from.
-      //
-      // Takes ONLY the flag from `resolveRange()`, not the whole range (review round 2,
-      // Important 4) -- an earlier version of this line used `resolveRange() ?? { lo:
-      // intent.lo, hi: intent.hi }` wholesale, which changes WHAT undo restores, not merely
-      // whether it is backward, and that is unsafe for two of the four callers:
-      //  - tryFormat derives lo/hi via `chooseRange(targetRanges, selRange)`; on the
-      //    "target" arm those come from the browser's own `getTargetRanges()`, which is not
-      //    guaranteed to be byte-identical to what `resolveRange()` (live-Selection-only,
-      //    `chooseRange([], readSelectionRange())`) reads at doMark's own top.
-      //  - tryLink calls `promptFor`, which defaults to a BLOCKING `window.prompt` -- between
-      //    the range resolve and this call there is a real gap (a modal dialog, an injectable
-      //    callback), so the live selection at doMark's top is not provably the one `intent`
-      //    was built from.
-      // Same principle `commitInsertAt` already follows ("re-resolving would silently
-      // substitute the wrong offset") -- only `intent.lo`/`intent.hi` are trustworthy as the
-      // OFFSETS; `resolveRange()` here is trustworthy only as the DIRECTION source, since a
-      // collapsed-vs-backward flag is far less sensitive to exactly which live-selection read
-      // produced it than an absolute offset pair is.
-      const selBefore: Sel = resolveRange()?.backward === true
-        ? { lo: intent.lo, hi: intent.hi, backward: true }
-        : { lo: intent.lo, hi: intent.hi };
-      // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
-      // ends any pending toggle, regardless of where it's armed. doMark is
-      // reached ONLY from the two non-collapsed apply paths -- tryFormat's
-      // lo<hi branch and toggleMark's non-collapsed branch (both call
-      // markIntentOf first, which returns null for lo===hi) -- never from the
-      // pending-CONSUME path in onInput below, which builds its addMark/tx
-      // ops directly and never calls doMark. So this clear can never
-      // self-cancel the very toggle it's meant to consume; it only ever fires
-      // for a genuine range apply, which is exactly when a real browser's own
-      // selectionchange (fired when the range was selected, before the
-      // gesture) would already have cleared it -- this makes that guarantee
-      // explicit rather than incidental to selectionchange timing.
-      if (pendingCaret !== -1) clearPending();
-      const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, intent, group, undefined, loop.nextClock(), schema);
-      if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
-      ctx.commit(plan.txn, "edit");
-      syncDom();
-      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
-      writeSelection(selAfter);
+    // A point at a model offset: the block whose text holds it, and where in that text.
+    const pointAt = (doc: Doc, o: number): Point | null => {
+      const bi = blockInfo(o);
+      const text = bi === null ? null : blockModelTextOf(doc, bi.markerId);
+      if (bi === null || text === null) return null;
+      const attrs = fitting(attributesAt(doc, bi.off), schema.block(bi.type)?.attrs ?? {});
+      return { block: { id: bi.markerId, type: bi.type, attrs, text, length: text.length, isEmpty: text.length === 0 }, offset: o - bi.off - 1 };
+    };
 
-      pushUndo({ group, selBefore, selAfter });
-      redoStack = [];
-      resetBurst(); // a format op breaks any typing burst, both before and after it
+    // The selection `r` as a command reads it, or null when it names no block.
+    const selectionAt = (doc: Doc, r: Sel): Selection | null => {
+      if (r.hi === r.lo + 1) {
+        for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
+          if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType } };
+          break;
+        }
+      }
+      const start = pointAt(doc, r.lo);
+      const end = r.hi === r.lo ? start : pointAt(doc, r.hi);
+      if (start === null || end === null) return null;
+      if (r.hi === r.lo) return { kind: "cursor", ...start };
+      return r.backward === true ? { kind: "range", anchor: end, focus: start, start, end } : { kind: "range", anchor: start, focus: end, start, end };
+    };
+
+    const stateAt = (r: Sel): EditorState | null => {
+      const doc = ctx.getDoc();
+      const selection = selectionAt(doc, r);
+      if (selection === null) return null;
+      return { doc, schema, selection, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]! };
+    };
+
+    // The first edit `commands` return for the selection `r`. A command that throws is skipped
+    // and reported; the next one is asked.
+    const editAt = (r: Sel, commands: readonly Command[], key: string): Edit | null => {
+      const state = stateAt(r);
+      if (state === null) return null;
+      for (const command of commands) {
+        try {
+          const edit = command(state);
+          if (edit !== null) return edit;
+        } catch (e) {
+          opts?.onSkip?.({ code: "hook-threw", detail: `a command for "${key}" threw, and the next one was asked: ${e instanceof Error ? e.message : String(e)}` });
+        }
+      }
+      return null;
+    };
+
+    // Applies a command's edit to the selection `before` it was computed for. Ops are their OWN
+    // undo unit: a fresh group, never joined to a typing burst, and `resetBurst()` after so a
+    // later keystroke cannot continue into it. Undo restores `before`, direction included.
+    // `nextMarks` with no ops arms the marks the next typed text gets, at `before`'s caret.
+    const applyEdit = (before: Sel, edit: Edit): void => {
+      if (edit.ops !== undefined && edit.ops.length > 0) {
+        if (pendingCaret !== -1) clearPending();
+        const group = `group-${groupSeq++}`;
+        ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
+        syncDom();
+        const selAfter = edit.selection === undefined ? before : offsetsOf(ctx.getDoc(), edit.selection);
+        writeSelection(selAfter);
+        pushUndo({ group, selBefore: before, selAfter });
+        redoStack = [];
+        resetBurst();
+      } else if (edit.nextMarks !== undefined) {
+        pendingMarks = edit.nextMarks.size > 0 ? edit.nextMarks : null;
+        pendingCaret = before.lo;
+        // A selectionchange that fires here still sees the caret at this offset and keeps pending.
+        pendingExpectedCaret = before.lo;
+        notify(); // refresh activeMarks-driven UI (the toolbar)
+      }
+    };
+
+    // A gesture's commands, claimed or not. A claimed gesture is prevented; its edit is applied
+    // once, by whichever of a keydown and its beforeinput arrives first (`handled`).
+    const claim = (e: Event, r: Sel | null, commands: readonly Command[], key: string): boolean => {
+      const edit = r === null ? null : editAt(r, commands, key);
+      if (r === null || edit === null) return false;
+      e.preventDefault();
+      if (!handled) {
+        markHandled();
+        loop.runExclusive(() => applyEdit(r, edit));
+      }
+      return true;
+    };
+
+    const run = (command: Command): boolean => {
+      const r = resolveRange();
+      const edit = r === null ? null : editAt(r, [command], "run");
+      if (r === null || edit === null) return false;
+      applyEdit(r, edit);
+      return true;
     };
 
     // Shared commit tail for a CALLER-PREPARED Op[] as ONE transaction, ONE undo unit --
@@ -1781,7 +1815,7 @@ export const mount = (
     //
     // `selBefore` is OPTIONAL: a caller who already knows which selection this edit targeted
     // (`commitInsertAt`'s caller has the live resolved range in hand) passes it explicitly, so
-    // `backward` rides along by construction -- same Pin-1 discipline `doMark` follows.
+    // `backward` rides along by construction -- same Pin-1 discipline `applyEdit` follows.
     // A caller with no such range (`onCompositionEnd`'s net-effect commit: there is no single
     // "the selection this edit targeted", only hunks scattered across a diff) gets a DERIVED
     // collapsed caret instead. NOT `resolveRange()`: for onCompositionEnd (this primitive's
@@ -1920,7 +1954,7 @@ export const mount = (
     };
 
     // Programmatic model-authoritative insert (the DX façade's `type` delegates
-    // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
+    // here). Mirrors applyEdit's commit/syncDom/writeSelection/undo tail.
     // Inserts at the current selection; with NO resolvable selection (e.g. right
     // after mount, before any user caret) it falls back to the doc's LIVE end so
     // `editor.type()` works immediately. One undo unit.
@@ -1932,7 +1966,7 @@ export const mount = (
     };
 
     // Commands IN: commit a caller-built op (or ops) through the exact
-    // same commit/syncDom/writeSelection/pushUndo/resetBurst tail as doMark and
+    // same commit/syncDom/writeSelection/pushUndo/resetBurst tail as applyEdit and
     // insertText above -- one compound transaction, one undo unit, real render.
     // Unlike those two, dispatch's ops arrive fully-formed from OUTSIDE (a demo,
     // a collab client): there's no planEdit call computing a caretAfter for
@@ -1990,157 +2024,31 @@ export const mount = (
       resetBurst();
     };
 
-    // The caret's current toggle marks, projected from attributesAt (which
-    // returns the FULL Attrs record, including e.g. link) down to just the
-    // pending-eligible mark types -- the seed setPendingToggle starts from when
-    // there's no pending set active yet (init-from-caret, see the design spec).
-    const marksAtCaret = (o: number): PendingMarks => {
-      const doc = ctx.getDoc();
-      const a = attributesAt(doc, o);
-      const out: PendingMarks = {};
-      for (const mark of TOGGLE_MARKS) if (a[mark] === true) out[mark] = true;
-      return out;
-    };
-
-    // Toggles `markType` in the pending set (seeding from the current pending
-    // set if one's already active, else from the caret's real marks --
-    // init-from-caret) and stores the result. Shared by tryFormat's (keyboard)
-    // and toggleMark's (programmatic) collapsed-selection routing below, so a
-    // toolbar click and a keyboard gesture over a collapsed caret behave
-    // identically. Deliberately does NOT touch the Doc, History, or
-    // undo/redo/notify.
-    const setPendingToggle = (markType: ToggleMark, caret: number): void => {
-      const base = pendingMarks ?? marksAtCaret(caret);
-      const next: PendingMarks = { ...base };
-      if (next[markType]) delete next[markType];
-      else next[markType] = true;
-      pendingMarks = Object.keys(next).length > 0 ? next : null;
-      pendingCaret = caret;
-      // Arm the expected caret at this same offset: a selectionchange that
-      // fires here (the DOM Selection hasn't actually moved -- this gesture
-      // doesn't call writeCaret) still sees currentCaret() === caret and keeps
-      // pending rather than clearing it.
-      pendingExpectedCaret = caret;
-      notify(); // refresh activeMarks-driven UI (the toolbar)
-    };
-
-    // Resolves the model span a format-toggle gesture applies to, tries
-    // markIntentOf against it, and -- if there's something to toggle -- routes
-    // through the SAME `handled` guard doUndo/doRedo use, so a keydown and a
-    // beforeinput for the SAME gesture apply the mark exactly once. Returns
-    // whether the gesture was recognized as an actionable format toggle (a
-    // real range with something to add/remove) -- the caller preventDefault()s
-    // iff this returns true, regardless of whether THIS call was the one that
-    // actually invoked doMark (the other signal may have already won the
-    // guard); an unrecognized/collapsed gesture is a genuine bail, same
-    // contract as intentOf's null case.
-    const tryFormat = (markType: ToggleMark, targetRanges: readonly StaticRangeLike[]): boolean => {
-      const doc = ctx.getDoc();
-      const selRange = readSelectionRange();
-      const { range, source } = chooseRange(targetRanges, selRange);
-      if (source === "fallback") fallbacks++;
-      else if (source === "multi-first") multiRange++;
-      if (range === null) return false;
-      let lo: number;
-      let hi: number;
-      try {
-        ({ lo, hi } = targetRangeToModel(range, doc, map));
-      } catch {
-        return false;
-      }
-      if (lo === hi) {
-        // Collapsed selection: store/update the pending mark instead of
-        // bailing (markIntentOf would return null here) -- "handled" (the
-        // caller preventDefault()s) even though no doc mutation happens. Routed
-        // through the SAME exactly-once `handled` guard as the non-collapsed
-        // branch below: on a real browser, one Ctrl+B/I gesture fires BOTH a
-        // keydown (-> onKeyDown -> tryFormat) and a formatBold/formatItalic
-        // beforeinput (-> onInput -> tryFormat) for the SAME gesture. Without
-        // this guard, setPendingToggle would run twice -- toggling the pending
-        // mark on then immediately back off -- a silent net no-op. The first
-        // signal arms the guard and applies the toggle; the second is
-        // suppressed but still returns true so its beforeinput is also
-        // preventDefault()'d.
-        if (!handled) {
-          markHandled();
-          setPendingToggle(markType, lo);
-        }
-        return true;
-      }
-      const intent = markIntentOf(doc, markType, lo, hi);
-      if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
-      if (!handled) {
-        markHandled();
-        // Re-entrancy guard: a NATIVE Cmd+B/I reaches
-        // `doMark` directly (never through the already-wrapped `toggleMark`
-        // MountHandle entry), so this call site is the guard's own seam --
-        // wrapping `doMark` itself would double-wrap the API path instead.
-        loop.runExclusive(() => doMark(intent));
-      }
-      return true;
-    };
-
     // Ctrl/Cmd+K: prompt to add/edit/remove a link over the selected range.
-    // Keydown-only gesture (no beforeinput counterpart to dedupe against, so
-    // this doesn't need chooseRange's targetRanges arm -- the live Selection,
-    // via readSelectionRange, is the only span source, same as tryFormat's
-    // keydown path). Collapsed selection or no resolvable range -> false, a
-    // genuine bail the caller counts; a real range is always "handled" (even a
-    // cancel), matching tryFormat's handled-guard contract.
+    // Keydown-only gesture: the live Selection is the only span source. Collapsed
+    // selection or no resolvable range -> false, a genuine bail the caller counts; a
+    // real range is always "handled" (even a cancel). The edit is built against `r`, the
+    // range read BEFORE the prompt: a blocking prompt leaves a gap in which the live
+    // selection is not provably the one the user meant.
     const tryLink = (): boolean => {
-      const doc = ctx.getDoc();
       const r = resolveRange();
-      if (r === null) return false;
-      const { lo, hi } = r;
-      if (hi <= lo) return false; // collapsed -> bail (counted by caller)
+      if (r === null || r.hi <= r.lo) return false; // collapsed -> bail (counted by caller)
       if (handled) return true; // other signal already handled it
       markHandled();
-      const current = uniformLinkValue(doc, lo, hi);
-      const url = promptFor(current);
-      if (url === null) return true; // cancel -> no-op (still "handled")
-      const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
-        ? { kind: "mark", markType: "link", action: "remove", lo, hi }
-        : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
-      // Re-entrancy guard: same reasoning as tryFormat's
-      // doMark call above -- Ctrl+K is a native gesture, never routed through
-      // the already-wrapped `link` MountHandle entry.
-      loop.runExclusive(() => doMark(intent)); // reuse doMark: own group, resetBurst, restore range
+      const url = promptFor(uniformLinkValue(ctx.getDoc(), r.lo, r.hi));
+      const mark = schema.mark("link");
+      const edit = url === null || !valued(mark, "string") ? null : editAt(r, [setMark(mark, url || null)], "Mod-k");
+      // Re-entrancy guard: Ctrl+K is a native gesture, never routed through the
+      // already-wrapped `link` MountHandle entry.
+      if (edit !== null) loop.runExclusive(() => applyEdit(r, edit));
       return true;
-    };
-
-    // The programmatic mark API (a toolbar's command/query surface): all four
-    // methods resolve the CURRENT selection via resolveRange and reuse doMark
-    // for the actual commit, so a toolbar click and the equivalent keyboard
-    // gesture produce identical transactions.
-    const toggleMark = (markType: ToggleMark): void => {
-      const doc = ctx.getDoc();
-      const r = resolveRange();
-      if (r === null) return;
-      if (r.hi <= r.lo) {
-        // Collapsed selection: same pending-mark routing as tryFormat's
-        // keyboard path -- a toolbar Bold click with no selection behaves
-        // identically to Ctrl+B.
-        setPendingToggle(markType, r.lo);
-        return;
-      }
-      const intent = markIntentOf(doc, markType, r.lo, r.hi); // null if nothing to toggle -> no-op
-      if (intent) doMark(intent);
-    };
-
-    const link = (url: string | null): void => {
-      const r = resolveRange();
-      if (r === null || r.hi <= r.lo) return; // no selection / collapsed -> no-op
-      const intent: Extract<Intent, { kind: "mark" }> = (url === null || url.length === 0)
-        ? { kind: "mark", markType: "link", action: "remove", lo: r.lo, hi: r.hi }
-        : { kind: "mark", markType: "link", action: "add", lo: r.lo, hi: r.hi, value: url };
-      doMark(intent);
     };
 
     // Turns the current block into a bullet list, joins it onto a PRECEDING
     // list-item's list, or toggles a list-item back to a top-level paragraph --
     // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
     // brand-new list marker), committed as ONE compound transaction and its own
-    // undo unit (fresh group, resetBurst -- same shape as doMark). Anchors for
+    // undo unit (fresh group, resetBurst -- same shape as applyEdit). Anchors for
     // the turnInto/indent MarkChange ops below are built against the PRE-splice
     // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
     // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
@@ -2972,11 +2880,12 @@ export const mount = (
         // toggling bold OFF from inside a bold run report {} rather than
         // echoing the caret's still-bold Doc attribute right back (pendingMarks
         // itself collapses to null once emptied, so pendingCaret -- set
-        // unconditionally by setPendingToggle -- is what distinguishes "a
+        // unconditionally by applyEdit -- is what distinguishes "a
         // pending toggle just emptied out here" from "no pending toggle has
         // happened at all", which must still fall through to the Doc read).
         if (pendingCaret === r.lo) {
-          return Object.freeze(out.blockType !== undefined ? { ...pendingMarks, blockType: out.blockType } : { ...pendingMarks });
+          for (const mark of TOGGLE_MARKS) if (pendingMarks?.has(mark) === true) out[mark] = true;
+          return Object.freeze(out);
         }
         // no pending toggle at this caret: marks AT the caret, straight from the Doc
         const a = attributesAt(doc, r.lo);
@@ -3182,8 +3091,7 @@ export const mount = (
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      if (key === "z") {
+      if (mod && key === "z") {
         e.preventDefault();
         if (urHandled) { urHandled = false; return; } // paired signal of this gesture -- consume + disarm
         markUrHandled();
@@ -3196,21 +3104,12 @@ export const mount = (
         else loop.runExclusive(doUndo);
         return;
       }
-      const plainMarkKey: Partial<Record<string, ToggleMark>> = {
-        b: "bold", i: "italic", u: "underline",
-      };
-      const markType = !e.altKey && !e.shiftKey
-        ? plainMarkKey[key]
-        : !e.altKey && e.shiftKey && key === "x" ? "strikethrough" : undefined;
-      if (markType !== undefined) {
-        // KeyboardEvent has no getTargetRanges() -- the live Selection is the
-        // only span source available on this signal (the accompanying
-        // beforeinput, if the browser fires one for this gesture, supplies the
-        // authoritative getTargetRanges() span on its own dispatch instead).
-        if (tryFormat(markType, [])) e.preventDefault();
-        return;
-      }
-      if (key === "k") {
+      // KeyboardEvent has no getTargetRanges() -- the live Selection is the only span source
+      // on this signal.
+      const name = keyOf(e);
+      const commands = boundTo(name);
+      if (commands.length > 0 && claim(e, resolveRange(), commands, name)) return;
+      if (mod && key === "k") {
         // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
         // (deleteHardLineForward) -- suppress it whether or not we end up linking.
         e.preventDefault();
@@ -3273,26 +3172,18 @@ export const mount = (
         }
         return;
       }
-      const inputMark: Partial<Record<string, ToggleMark>> = {
-        formatBold: "bold",
-        formatItalic: "italic",
-        formatUnderline: "underline",
-        formatStrikeThrough: "strikethrough",
-      };
-      const markType = inputMark[e.inputType];
-      if (markType !== undefined) {
-        // The mark route (Task 4): resolved via the SAME valve (getTargetRanges
-        // + getSelection fallback) the typing edit path below uses, but
-        // deliberately NOT run through that path's coalescing/burst-group
-        // logic -- a format toggle is never part of a typing burst, and
-        // doMark above always mints its own fresh undoGroup.
+      // A bound format type: resolved via the SAME valve (getTargetRanges + getSelection
+      // fallback) the typing edit path below uses, but never part of a typing burst. An
+      // unbound one falls through and is refused below like any inputType nothing models.
+      const formatCommands = e.inputType.startsWith("format") ? boundTo(`input:${e.inputType}`) : [];
+      if (formatCommands.length > 0) {
         const targetRanges: readonly StaticRangeLike[] =
           typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
-        if (tryFormat(markType, targetRanges)) {
-          e.preventDefault();
-        } else {
-          bailed++; // collapsed selection, or no resolvable range -- no-op, browser default stays uncontrolled
-        }
+        const { range, source } = chooseRange(targetRanges, readSelectionRange());
+        if (source === "fallback") fallbacks++;
+        else if (source === "multi-first") multiRange++;
+        // Nothing claimed it -- no-op, browser default stays uncontrolled.
+        if (!claim(e, selOfRange(range), formatCommands, `input:${e.inputType}`)) bailed++;
         return;
       }
       // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format) can be
@@ -3723,9 +3614,7 @@ export const mount = (
         const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
         const postInsert = ctx.getDoc();
         const ops = [];
-        for (const mark of TOGGLE_MARKS) {
-          if (pendingMarks[mark]) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
-        }
+        for (const mark of pendingMarks) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
           ctx.commit(mtx, "edit");
@@ -4259,8 +4148,7 @@ export const mount = (
       removed: (): number => lastRemoved,
       undo: doUndo,
       redo: doRedo,
-      toggleMark,
-      link,
+      run,
       toggleList,
       todoList,
       details,
@@ -4645,6 +4533,12 @@ export const mount = (
 
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
 
+  const run = (command: Command): boolean => {
+    let had = false;
+    loop.runExclusive(() => { had = activeBinding().binding.run(command); });
+    return had;
+  };
+
   return {
     getDoc: () => loop.getDoc(),
     escapes: () => escapes,
@@ -4663,18 +4557,25 @@ export const mount = (
     // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
     // triggered from a NATIVE gesture's `onCommit` firing exactly as easily as from
     // one of these API entries. Each native call site (onInput's main edit tail,
-    // tryFormat/tryLink's `doMark` calls, onKeyDown/onInput's undo/redo branches,
+    // claim/tryLink's `applyEdit` calls, onKeyDown/onInput's undo/redo branches,
     // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) wraps
     // its OWN commit -> syncDom -> pushUndo tail in `loop.runExclusive` at its own
     // call site instead (see each site's own comment) -- calling `loop.runExclusive`
-    // here, on top of an already-wrapped API entry like `toggleMark`/`undo` below,
+    // here, on top of an already-wrapped API entry like `run`/`undo` below,
     // would double-wrap (harmless, since `runExclusive` merely queues when already
     // `committing`, but pure overhead), so the guard lives at the outermost call
     // site of every commit-producing path, native or API, not just here.
     undo: () => loop.runExclusive(() => rootBinding.undo()),
     redo: () => loop.runExclusive(() => rootBinding.redo()),
-    toggleMark: (markType) => loop.runExclusive(() => activeBinding().binding.toggleMark(markType)),
-    link: (url) => loop.runExclusive(() => activeBinding().binding.link(url)),
+    toggleMark: (markType) => {
+      const mark = schema.mark(markType);
+      if (valued(mark, undefined)) run(toggleMark(mark));
+    },
+    link: (url) => {
+      const mark = schema.mark("link");
+      if (valued(mark, "string")) run(setMark(mark, url || null));
+    },
+    run,
     toggleList: () => loop.runExclusive(() => activeBinding().binding.toggleList()),
     todoList: () => loop.runExclusive(() => activeBinding().binding.todoList()),
     details: () => loop.runExclusive(() => activeBinding().binding.details()),
