@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  attributesAt, createSchema, defaultDefinitions, defaultMarks, defineMark, doc, docAtPath, marker, materialize, pid, text,
+  attributesAt, createSchema, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, marker, materialize, pid, text,
   type Doc, type Skip,
 } from "@zettel/model";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
@@ -247,6 +247,18 @@ test("setMark sets and removes a valued mark over a range and returns null at a 
   let seen: EditorState | undefined;
   h().run((s) => { seen = s; return null; });
   expect(seen === undefined ? "no state" : setMark(defaultMarks.link, "https://y")(seen)).toBeNull();
+});
+
+test("handle.toggleMark and handle.link change nothing and report nothing for a mark the schema does not declare", () => {
+  const skips: Skip[] = [];
+  const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
+  start(oneBlock("hello"), { schema: bare, views: [], onSkip: (s) => skips.push(s) });
+  select(0, 5);
+  const before = h().getDoc();
+  h().toggleMark("italic");
+  h().link("https://x");
+  expect(h().getDoc()).toBe(before);
+  expect(skips).toEqual([]);
 });
 
 test("keymap throws on a key string it cannot parse", () => {

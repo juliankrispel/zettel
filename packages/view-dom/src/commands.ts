@@ -33,8 +33,9 @@ export type Selection =
   | { readonly kind: "range"; readonly anchor: Point; readonly focus: Point; readonly start: Point; readonly end: Point }
   | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string } };
 
-// What a command asks for. Ops are one undo step; `selection` is where the selection goes after
-// them (omitted: it stays as the state had it); `nextMarks` arms the marks the next typed text gets.
+// What a command asks for. Ops are one undo step, and `selection` is where the selection goes
+// after them (omitted: it stays as the state had it). Without ops, `nextMarks` arms the marks the
+// next typed text gets. In this slice `selection` is read only with ops, `nextMarks` only without.
 export interface Edit {
   readonly ops?: readonly Op[];
   readonly selection?: Selection;

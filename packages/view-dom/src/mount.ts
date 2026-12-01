@@ -489,7 +489,7 @@ export const mount = (
   const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
   const boundTo = (key: string): readonly Command[] => keys.flatMap((k) => Object.hasOwn(k.bindings, key) ? k.bindings[key] ?? [] : []);
   // A schema's own definition of a mark, when it declares the mark's value as `value`.
-  const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark?.value === value;
+  const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
   // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
   // the same mark value, and the same type for each attribute or prop both declare. An island's
   // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them. A

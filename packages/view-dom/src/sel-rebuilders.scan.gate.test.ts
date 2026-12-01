@@ -142,7 +142,8 @@ const PRESERVING = /\.\.\.|\bbackward\b/;
 // One line of reason per entry, per the controller's ruling. Snippets (not line numbers, which
 // drift) are what the allowlist matches on; re-verify with the sanity test below after this file
 // changes. (Fix round 4: was four at the ruling's own time -- commitOps's DERIVED selBefore,
-// fix round 1's Important 2, is the fifth. A gate whose header miscounts its own contents is
+// fix round 1's Important 2, was the fifth; keys slice 1 deleted doMark and its entry, leaving
+// four again. A gate whose header miscounts its own contents is
 // the exact same defect class this branch keeps finding elsewhere -- see
 // docs/superpowers/audits/2026-08-06-review-instruments.md's eighth entry -- just inside the
 // instrument this time.)
