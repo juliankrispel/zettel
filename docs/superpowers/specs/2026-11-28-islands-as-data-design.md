@@ -672,6 +672,61 @@ Not established:
   in its three source hunks and by no reviewer; its version tests were not shown red.
 - Demos were edited by reading. Playwright is never run. No benchmark was run.
 
+## Step 2e as built (2026-12-01)
+
+Slice 7, branch `islands-step-2e`, the last of step 2. What the code does; where it differs
+from anything above, this wins.
+
+- Core has two kinds of change, `splice` and `mark`. `op: "island"`, `IslandChange`, the model
+  and projection island registries, their facet types, every `register…Island` function,
+  `registerBuiltinIslandsForTest`, `createEditor`'s `registerBuiltinIslands` option and
+  `scripts/island-gates.sh` are deleted.
+- The undo barrier is gone: `invert` returns a `Transaction`, a history entry has no
+  `invertible` flag, and no unit is uncrossable. `topUnit` is deleted.
+- Every island is read one way, by one function (`islandNode`): each stored slot projected
+  under its key, attributes from the marks on its position. A file card's stored slots, if a
+  record ever had any, are now projected and repaired like any island's.
+- `render(tree, opts?)`, `renderInert(tree, opts?)`, `reconcile(root, tree, prev?, opts?)`:
+  the document argument nothing read is gone.
+- The test probe island's `flag` is a declared boolean attribute; `setFlag` builds
+  `setIslandAttr`. Undo of an island's first attribute value leaves it absent.
+- The walk for clocks inside an island's birth data is deleted (nothing writes one);
+  `propsIds` still finds ids there so the allocator never re-issues them.
+
+Calls made here, beyond removal:
+
+- An op of a kind this version does not know, arriving from a peer, is skipped and reported
+  as `unknown-op`; ids it carries are still observed by the allocator. Before, such an op was
+  an `op: "island"` for an unregistered type or a crash.
+- A LOCAL commit that core skips for any reason now throws `commit refused` and changes
+  nothing; the `REFUSALS` set is deleted. This closes two notes from step 2d: `handle.dispatch`
+  of a table change with the caret in a cell throws instead of silently doing nothing, and a
+  commit that changed nothing can no longer become an undo step. A peer's skipped ops still go
+  to the host's `onSkip`.
+- NOT settled here although an earlier note said this slice would: one export carrying an
+  island's definition and its view. It is an API design, to be shown before it is built.
+
+Consequences to know:
+
+- A host can no longer get an editor without the built-in island views; it can replace one by
+  name but not remove one.
+- Undo or redo of an island attribute under a schema that does NOT declare that attribute
+  rebuilds the mark as an expanding one, so text typed next to the island picks the attribute
+  up (repro: "a" + probe, `setFlag(false)`, insert at end, undo twice, redo twice, under the
+  default schema). Right under a schema that declares it. Predates this slice (the figure's
+  width has it); it is the "view without definition" question again.
+- `packages/test-islands/package.json` still lists `@zettel/projection`, which it no longer
+  imports; removing it means a hand edit to the lockfile.
+
+Not established:
+
+- The last fix commit (the refused local commit, `islandNode`) was read by me in its core
+  hunks and by no reviewer. Its claim that no input handler can commit an op core skips rests
+  on reading where the mount builds a path, not on reading all fifteen commit sites.
+- The randomized undo walk mixes attribute changes with text edits only across single-op
+  transactions in one undo group; a multi-op transaction is covered by one example test.
+- Demos were edited by reading. Playwright is never run. No benchmark was run.
+
 ## Evidence, and what is not established
 
 Established by reading the code at `90ccce6` (two written investigations, not re-run since):
