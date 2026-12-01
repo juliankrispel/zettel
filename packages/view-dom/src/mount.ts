@@ -3627,7 +3627,10 @@ export const mount = (
         const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
         const postInsert = ctx.getDoc();
         const ops = [];
-        for (const mark of pendingMarks) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
+        // Only what the typed run lacks: a mark it already inherited is not written again.
+        for (const mark of pendingMarks) {
+          if (!rangeFullyMarked(postInsert, lo, plan.caretAfter, mark)) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
+        }
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
           ctx.commit(mtx, "edit");

@@ -331,6 +331,18 @@ test("a toggle at a caret beside a proposal does not arm the proposal's mark", a
   }
 });
 
+test("a toggle inside a proposal, then typing, writes bold and no proposal mark of the typist's own", async () => {
+  start(withMark(oneBlock("abcdef"), 3, 6, "suggest-insert", 0));
+  const written: string[] = [];
+  h().onCommit((txn) => { for (const op of txn.ops) if (op.op === "mark") written.push(op.markOp.type); });
+  h().debugWriteSelection({ lo: 4, hi: 4 });
+  press("b");
+  await tick();
+  input("insertText", "x");
+  expect(materialize(h().getDoc())).toBe(" abcxdef");
+  expect(written).toEqual(["bold"]);
+});
+
 test("a toggle at the end of a block does not arm the next block's in-reply-to", async () => {
   const reply = (d: Doc, at: number, n: number): Doc => withMark(d, at, at + 1, "in-reply-to", n);
   const next = reply(doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab"), marker(pid("b", 0), "paragraph"), text(pid("b", 1), "cd")), 3, 0);

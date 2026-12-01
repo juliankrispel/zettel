@@ -781,7 +781,8 @@ mount(el, doc, {
   apply one command to the live selection.
 - **At a caret, `toggleMark` starts from the marks a typed character would get there**, found by
   typing one into a throwaway copy of the document. So a neighbouring proposal's or reply's mark
-  is never armed.
+  is not armed. Typed text is then given only the armed marks it lacks: inside a proposal it
+  inherits the proposal's mark and none is written in the typist's name.
 - **Refusals.** A bound key that this slice cannot dispatch throws at mount
   (`mount: the key "Tab" cannot be bound yet`): Tab, Backspace, Delete and undo/redo with their
   Shift and Alt forms, and any `input:` type that is not `format…`. A command that throws is
@@ -795,6 +796,10 @@ Changes a host that passes no `keys` can see:
   that mark (before: they wrote it).
 - A toggle over a backward selection keeps it backward.
 - The `fallbacks()` counter no longer counts a mark keydown.
+- With the caret just before a `code` run, toggling another mark no longer arms `code` for what
+  is typed (before, the character to the right decided). Reasoned from the code, not tested.
+- Typing after a toggle no longer re-writes a mark the typed text already inherits (bold inside
+  bold): fewer operations, same document.
 
 Limits and things not established:
 
@@ -806,6 +811,12 @@ Limits and things not established:
 - `editor.can`, `editor.keys.describe` and the conflict warning are not built.
 - `run` called from inside an `onCommit` listener runs after that change and returns `false`.
 - An `Edit.selection` naming a block the document does not hold throws after the commit.
+- A caret in a surface with no block at all (an old empty caption) gives a command no
+  selection, so a bound key does nothing there.
+- `Edit.selection` takes block handles, but a command has no handle for a block its own ops
+  create. Slice 2 (split) has to settle that.
+- The fix round and the last fix (typed text given only the marks it lacks) were read by Claude
+  only, not re-reviewed.
 - On macOS a letter typed with Option arrives as the character it produces, so `Alt-x` is not
   what the keyboard sends; the same for shifted digits.
 - The second-signal rule uses one shared flag: a bound key arriving in the same microtask as any
