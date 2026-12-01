@@ -175,15 +175,15 @@ test("fromHtml places each cell at its grid position, a spanning cell at its top
     slot: (nodes: Iterable<Node>): Doc => { const s = [...nodes].map((n) => n.textContent).join(""); return cell(`s${s}`, s); },
   };
   const el = (html: string): HTMLElement => new DOMParser().parseFromString(html, "text/html").body.firstElementChild as HTMLElement;
-  const run = table.fromHtml!(el(`<table><tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td></tr><tr><td colspan="2">D</td></tr></table>`), ctx)!;
+  const run = table.fromHtml!(el(`<table><tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td></tr><tr><td colspan="2">D</td></tr></table>`))!(ctx);
   const [rows, cols] = [liveBlockIds(run.slots["rows"]!), liveBlockIds(run.slots["columns"]!)];
   expect([rows.length, cols.length]).toEqual([3, 2]);
   const cells = Object.entries(run.slots).filter(([key]) => key !== "rows" && key !== "columns");
   const textAt = (r: number, c: number): string => materialize(run.slots[cellKey(rows[r]!, cols[c]!)]!);
   expect(cells).toHaveLength(4);
   expect([textAt(0, 0), textAt(0, 1), textAt(1, 1), textAt(2, 0)]).toEqual([" A", " B", " C", " D"]);
-  expect(table.fromHtml!(el(`<table></table>`), ctx)).toBeNull();
-  expect(table.fromHtml!(el(`<p>A</p>`), ctx)).toBeNull();
+  expect(table.fromHtml!(el(`<table></table>`))).toBeNull();
+  expect(table.fromHtml!(el(`<p>A</p>`))).toBeNull();
 });
 
 test("the table registers nothing", () => {

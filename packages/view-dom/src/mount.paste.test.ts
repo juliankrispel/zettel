@@ -62,12 +62,12 @@ afterEach(() => {
 // its InputEvent init would reject a plain object, so the property is defined onto
 // the constructed event -- the read at the call site (`e.dataTransfer.getData`) is
 // identical either way.
-const firePaste = (clipboard: string, host: HTMLElement = root, html = ""): void => {
+const firePaste = (clipboard: string, host: HTMLElement = root, html = ""): boolean => {
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
   Object.defineProperty(event, "dataTransfer", {
     value: { getData: (type: string) => type === "text/plain" ? clipboard : type === "text/html" ? html : "" },
   });
-  host.dispatchEvent(event);
+  return host.dispatchEvent(event);
 };
 
 const fireCut = (): void => {
@@ -249,9 +249,9 @@ const builtinSchema = (...islands: Island[]) =>
   createSchema({ name: "paste", version: 1, textBlock: "paragraph", use: [defaultDefinitions, ...islands.map((i) => i.definition)] });
 
 // A host's own island, claiming `<aside data-tone>` and `<my-callout>` with the content as its body.
-const claimsCallout = (el: HTMLElement, ctx: PasteCtx, type = "callout"): IslandRun | null =>
+const claimsCallout = (el: HTMLElement, type = "callout"): ((ctx: PasteCtx) => IslandRun) | null =>
   (el.tagName === "ASIDE" && el.hasAttribute("data-tone")) || el.tagName === "MY-CALLOUT"
-    ? island(ctx.alloc.alloc(1)[0]!, type, {}, { body: ctx.slot(el.childNodes) })
+    ? (ctx) => island(ctx.alloc.alloc(1)[0]!, type, {}, { body: ctx.slot(el.childNodes) })
     : null;
 const calloutView = { render: () => document.createElement("aside") };
 const callout: Island = { definition: defineIsland("callout"), view: calloutView, fromHtml: claimsCallout };
@@ -311,15 +311,33 @@ test("loose inline text before a claimed element is its own paragraph, before th
   expect(root.querySelector("strong")!.textContent).toBe("x");
 });
 
-test("an island that fromHtml returns under a type the schema does not declare is committed and drawn as the placeholder", () => {
-  const rogue: Island = { ...callout, fromHtml: (el, ctx) => claimsCallout(el, ctx, "undeclared") };
+test("a listed island whose builder answers with another type is refused: the paste throws and the document is untouched", () => {
+  const rogue: Island = { ...callout, fromHtml: (el) => claimsCallout(el, "undeclared") };
   handle = mount(root, emptyParaDoc(), { islands: [rogue], schema: calloutSchema });
   caretInEmpty("p");
+  const before = handle.getDoc();
+  const errors: string[] = [];
+  const onError = (e: ErrorEvent): void => { errors.push(e.message); e.preventDefault(); };
+  window.addEventListener("error", onError);
   firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
+  window.removeEventListener("error", onError);
 
-  expect(shapeOf(handle.getDoc())).toEqual(["paragraph one", "paragraph [undeclared]"]);
-  expect([...root.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["one", "￼"]);
-  expect(root.querySelector("aside")).toBeNull();
+  expect(errors).toEqual([`paste: island "callout" built a "undeclared"`]);
+  expect(handle.getDoc()).toBe(before);
+});
+
+test("an island that passes leaves the pasted text exactly as with no islands listed", () => {
+  const html = `a <b>x</b> c<p>para</p><table><tr><td>A</td><td>B</td></tr></table>tail`;
+  const pasted = (...islands: Island[]): [string[], string] => {
+    handle = mount(root, emptyParaDoc(), { islands, schema: builtinSchema(...islands) });
+    caretInEmpty("p");
+    firePaste("a x c\npara\nA\nB\ntail", root, html);
+    const result: [string[], string] = [shapeOf(handle.getDoc()), materialize(handle.getDoc())];
+    handle.destroy();
+    return result;
+  };
+  const passes: Island = { ...callout, fromHtml: () => null };
+  expect(pasted(passes)).toEqual(pasted());
 });
 
 test("a host island claims a pasted <aside data-tone> with the caret in a list item", () => {
@@ -336,7 +354,7 @@ test("when two listed islands claim the same element, the first in the list wins
   const second: Island = {
     definition: defineIsland("callout-2"),
     view: calloutView,
-    fromHtml: vi.fn((el: HTMLElement, ctx: PasteCtx) => claimsCallout(el, ctx, "callout-2")),
+    fromHtml: vi.fn((el: HTMLElement) => claimsCallout(el, "callout-2")),
   };
   handle = mount(root, emptyParaDoc(), { islands: [callout, second], schema: builtinSchema(callout, second) });
   caretInEmpty("p");
@@ -390,7 +408,7 @@ test("a Markdown image pasted into a list item is the same figure with figure li
   caretIn("li", 0, 3);
   firePaste(`![diagram](${ASSET})`);
   expect(islandRuns(handle.getDoc())).toEqual([]);
-  expect(shapeOf(handle.getDoc()).some((line) => line.endsWith(" diagram"))).toBe(true);
+  expect(shapeOf(handle.getDoc())).toEqual(["list", "  list-item aaa", "paragraph diagram"]);
 });
 
 test("a pasted Markdown image exports back as the same Markdown line", () => {

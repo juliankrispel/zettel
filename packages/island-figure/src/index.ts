@@ -2,10 +2,9 @@
 // The figure island — a fixed TWO-slot shape (a read-only `media` slot + an editable
 // `caption` slot) and one declared attribute (`width`, a mark). It registers nothing: core
 // reads it like any island type, every stored slot under its key. The package exports one
-// value, `figure` (its definition, its view and its paste reader), which a host lists in `islands`, and caption
-// editing "just works": the view
-// declares the caption with `ctx.slot` and the mount binds it — the mount never names
-// `figure` or `caption`.
+// value, `figure` (its definition, its view and its paste reader), which a host lists in
+// `islands`, and caption editing "just works": the view declares the caption with `ctx.slot`
+// and the mount binds it — the mount never names `figure` or `caption`.
 //
 // Imports ONLY the public `@zettel/model` / `@zettel/projection` package seams + the
 // `@zettel/view-dom/island-view` cross-package subpath view seam — never a core-internal
@@ -172,12 +171,12 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 export const figure: Island = {
   definition: defineIsland("figure", { attrs: { width: "number" } }),
   view: { render: renderFigure },
-  fromHtml: (el, ctx) => {
+  fromHtml: (el) => {
     const image = el.tagName === "IMG" ? el : el.tagName === "FIGURE" ? el.querySelector("img") : null;
     const asset = /^(?:https?:\/\/[^/]+\/|\/)?(assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))(?:[?#].*)?$/i.exec(image?.getAttribute("src") ?? "")?.[1];
     if (!asset) return null;
     const alt = image!.getAttribute("alt");
-    return island(ctx.alloc.alloc(1)[0]!, "figure", { asset, ...(alt ? { alt } : {}) },
+    return (ctx) => island(ctx.alloc.alloc(1)[0]!, "figure", { asset, ...(alt ? { alt } : {}) },
       { [CAPTION]: ctx.slot(el.querySelector("figcaption")?.childNodes ?? []), [MEDIA]: doc() });
   },
 };

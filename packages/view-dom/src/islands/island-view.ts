@@ -46,9 +46,9 @@ export interface IslandView {
 export interface Island {
   readonly definition: IslandDef;
   readonly view: IslandView;
-  /** Asked by paste, in list order, for each pasted element at block level: the island to place
-   *  for `el`, or null to leave it to the next island and then to paste's own tag rules. */
-  readonly fromHtml?: (el: HTMLElement, ctx: PasteCtx) => IslandRun | null;
+  /** Asked by paste, in list order, for each pasted element at block level. Return null to pass,
+   *  or a function that builds the island; only the builder may allocate. */
+  readonly fromHtml?: (el: HTMLElement) => ((ctx: PasteCtx) => IslandRun) | null;
 }
 
 // What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted

@@ -55,7 +55,7 @@ export const removeColumn = remove("columns");
 // `<table>` with a cell: spans become a plain grid, a spanning cell's content at its top-left.
 export const table: Island = {
   definition: defineIsland("table"),
-  fromHtml: (el, ctx) => {
+  fromHtml: (el) => {
     if (el.tagName !== "TABLE") return null;
     const rows = [...el.querySelectorAll(":scope > * > tr, :scope > tr")];
     const placed: { el: Element; row: number; col: number }[] = [];
@@ -65,7 +65,7 @@ export const table: Island = {
       let c = 0;
       for (const cell of row.querySelectorAll<HTMLTableCellElement>(":scope > th, :scope > td")) {
         while (occupied.has(`${r}:${c}`)) c++;
-        const rowSpan = Math.max(1, cell.rowSpan || 1), colSpan = Math.max(1, cell.colSpan || 1);
+        const rowSpan = cell.rowSpan || 1, colSpan = cell.colSpan || 1;
         placed.push({ el: cell, row: r, col: c });
         for (let rr = r; rr < Math.min(r + rowSpan, rows.length); rr++) for (let cc = c; cc < c + colSpan; cc++) occupied.add(`${rr}:${cc}`);
         c += colSpan;
@@ -73,10 +73,12 @@ export const table: Island = {
       }
     });
     if (width === 0) return null;
-    const rowIds = rows.map(() => ctx.alloc.alloc(1)[0]!);
-    const colIds = Array.from({ length: width }, () => ctx.alloc.alloc(1)[0]!);
-    const cells = Object.fromEntries(placed.map((cell) => [cellKey(rowIds[cell.row]!, colIds[cell.col]!), ctx.slot(cell.el.childNodes)]));
-    return tableIsland(ctx.alloc.alloc(1)[0]!, rowIds, colIds, cells);
+    return (ctx) => {
+      const rowIds = rows.map(() => ctx.alloc.alloc(1)[0]!);
+      const colIds = Array.from({ length: width }, () => ctx.alloc.alloc(1)[0]!);
+      const cells = Object.fromEntries(placed.map((cell) => [cellKey(rowIds[cell.row]!, colIds[cell.col]!), ctx.slot(cell.el.childNodes)]));
+      return tableIsland(ctx.alloc.alloc(1)[0]!, rowIds, colIds, cells);
+    };
   },
   view: {
     render: (node, ctx) => {

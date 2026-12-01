@@ -1,4 +1,4 @@
-import { addMark, apply, defaultSchema, doc, marker, text, tx, type Allocator, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, doc, marker, text, tx, type Allocator, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { Island, PasteCtx } from "./islands/island-view.js";
 
 export interface HtmlPaste {
@@ -168,17 +168,19 @@ const pasteCtx = (alloc: Allocator, schema: Schema, islands: readonly Island[]):
   },
 });
 
-/** The first listed island's answer for `el`, in list order, and the id of the empty paragraph
- *  that hosts it; null when none claims it. Inserted ids must ascend in document order, so at the
- *  island's first allocation `before` places what precedes it and the host's id is minted: an
- *  island that declines without allocating costs no id and splits nothing. */
+/** The first listed island, in list order, that decides to build for `el`: its run, and the id of
+ *  the empty paragraph that hosts it; null when none does. Inserted ids must ascend in document
+ *  order, so once an island decides, `before` places what precedes it, the host's id is minted,
+ *  and only then does the island's builder allocate. */
 export const claimed = (el: HTMLElement, islands: readonly Island[], alloc: Allocator, schema: Schema, before = (): void => {}): { host: PositionId; run: IslandRun } | null => {
-  let host: PositionId | undefined;
-  const first = (): PositionId => { before(); return alloc.alloc(1)[0]!; };
-  const ctx = pasteCtx({ peer: alloc.peer, observe: (id) => alloc.observe(id), alloc: (n) => { host ??= first(); return alloc.alloc(n); } }, schema, islands);
-  for (const { fromHtml } of islands) {
-    const run = fromHtml?.(el, ctx) ?? null;
-    if (run !== null) return { host: host ?? first(), run };
+  for (const { definition, fromHtml } of islands) {
+    const build = fromHtml?.(el) ?? null;
+    if (build === null) continue;
+    before();
+    const host = alloc.alloc(1)[0]!;
+    const run = build(pasteCtx(alloc, schema, islands));
+    if (run.islandType !== definition.name) throw new Error(`paste: island "${definition.name}" built a "${run.islandType}"`);
+    return { host, run };
   }
   return null;
 };
@@ -433,8 +435,8 @@ export interface ListLanding {
 }
 
 export const htmlContent = (
-  paste: HtmlPaste, alloc: Allocator, at: number, parent?: PositionId, list?: ListLanding,
-  schema: Schema = defaultSchema, islands: readonly Island[] = [],
+  paste: HtmlPaste, alloc: Allocator, at: number, parent: PositionId | undefined, list: ListLanding | undefined,
+  schema: Schema, islands: readonly Island[],
 ): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;

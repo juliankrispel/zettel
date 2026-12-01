@@ -156,7 +156,7 @@ const markdownContent = (
       }
       case "image": {
         // Asked as the `<img>` it would be in HTML; unclaimed, it is its alt text.
-        const img = document.createElement("img");
+        const img = document.implementation.createHTMLDocument("").createElement("img");
         img.setAttribute("src", block.src);
         img.setAttribute("alt", block.alt);
         const found = claimed(img, islands, alloc, schema);

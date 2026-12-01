@@ -466,9 +466,10 @@ export const mount = (
     // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
-    // The islands this surface draws, each declared by `schema`: a listed island the schema does
-    // not declare, declares with different attributes, or one listed twice, throws before anything is drawn. A schema island with no
-    // listed view is drawn as the one-character `￼` placeholder, silently.
+    // The islands this surface draws and asks on paste, each declared by `schema`: a listed island
+    // the schema does not declare, declares with different attributes, or one listed twice, throws
+    // before anything is drawn. A schema island with no listed view is drawn as the one-character
+    // `￼` placeholder, silently.
     islands?: readonly Island[] | undefined;
   },
 ): MountHandle => {
