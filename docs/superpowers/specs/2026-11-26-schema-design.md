@@ -582,10 +582,12 @@ Limits and things not established:
 - The mention bug was shown by switching the fix off, not by running the old commit.
 - A click inside an inline object's element maps to the end of the block (so it did before, and
   for islands).
-- `createEditor`'s schema builder still filters listed definitions against the defaults by kind
-  and name; whether `createSchema` alone would do was read, not tried.
+- `createEditor` with `views` and no schema: a listed definition named like a default must equal
+  it (so a host may redraw `bold` with its own view), else it throws
+  `createEditor: mark "bold" is declared differently from the default: pass a schema`.
 - Nothing was run in a browser. Demos were edited by reading.
-- The fix commit (`076d7ac`) was read by Claude only, not by a second reviewer.
+- The fix commit (`076d7ac`) and the `createEditor` refusal after it were read by Claude only,
+  not by a second reviewer.
 
 ## Risks
 

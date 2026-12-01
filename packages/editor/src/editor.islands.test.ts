@@ -249,6 +249,11 @@ test("with no schema option a listed host mark is declared once beside the defau
   expect(paragraphHtml({ views })).toBe("<b>ab</b>");
 });
 
+test("with no schema option a listed mark that redeclares a default differently is refused", () => {
+  const bold: Mark = { definition: defineMark("bold", { expands: false }), view: () => document.createElement("b") };
+  expect(() => createEditor({ views: [bold] })).toThrow('createEditor: mark "bold" is declared differently from the default: pass a schema');
+});
+
 test("editorSchema is the default schema's vocabulary: same name, version, text block and root", () => {
   expect([editorSchema.name, editorSchema.version, editorSchema.textBlock])
     .toEqual([defaultSchema.name, defaultSchema.version, defaultSchema.textBlock]);

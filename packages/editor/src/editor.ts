@@ -1,4 +1,4 @@
-import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, defaultViews, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
@@ -145,11 +145,16 @@ const genPeer = (): string =>
 
 export const builtinViews: readonly View[] = [...defaultViews, table, figure, file];
 
-// The default vocabulary plus the definitions of `views` it does not already hold (by kind and
-// name): what `createEditor` reads and edits against when no schema is passed.
+// The default vocabulary plus the definitions of `views` it does not already hold: what
+// `createEditor` reads and edits against when no schema is passed. A listed definition named like
+// a default must equal it; a host that declares one differently passes its own schema.
 const schemaFor = (views: readonly View[]): Schema => createSchema({
   name: "zettel-default", version: 1, textBlock: "paragraph",
-  use: [defaultDefinitions, ...views.map((v) => v.definition).filter((d) => !defaultDefinitions.some((x) => x.kind === d.kind && x.name === d.name))],
+  use: [defaultDefinitions, ...views.map((v) => v.definition).filter((d) => {
+    const held = defaultDefinitions.find((x) => x.kind === d.kind && x.name === d.name);
+    if (held && canonicalJson(held) !== canonicalJson(d)) throw new Error(`createEditor: ${d.kind} "${d.name}" is declared differently from the default: pass a schema`);
+    return !held;
+  })],
 });
 
 // The schema of the built-in views.
