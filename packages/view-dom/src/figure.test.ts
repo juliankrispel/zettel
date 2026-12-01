@@ -9,6 +9,7 @@ import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
 import { figureIsland, figure } from "@zettel/island-figure";
 
 // `figure` is a SECOND island type — a structurally-different 2-slot shape (read-only
@@ -16,7 +17,7 @@ import { figureIsland, figure } from "@zettel/island-figure";
 // UNCHANGED mount/createBinding machinery. Core reads it like any island type, and the
 // figure is an object listed in `islands`.
 
-const islands = [figure];
+const islands = [...defaultViews, figure];
 
 const FIG = pid("f", 0);
 

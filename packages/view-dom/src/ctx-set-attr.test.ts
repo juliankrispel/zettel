@@ -5,7 +5,8 @@ import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema, figure, table } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
-import type { Island, IslandRenderCtx, IslandView } from "./islands/island-view.js";
+import type { Island, IslandRenderCtx, IslandView, View } from "./islands/island-view.js";
+import { defaultViews } from "./default-views.js";
 
 // `ctx.setAttr(name, value)`: a view changes one declared attribute of its own island, from its
 // own handlers, after drawing. Under a mount it is one local change; elsewhere it does nothing.
@@ -21,7 +22,7 @@ let commits: Transaction[];
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); commits = []; });
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); onGone = undefined; });
 
-const mountWith = (d: Doc, islands: readonly Island[], schema: Schema, el: HTMLElement = root, sink: Transaction[] = commits): MountHandle => {
+const mountWith = (d: Doc, islands: readonly View[], schema: Schema, el: HTMLElement = root, sink: Transaction[] = commits): MountHandle => {
   const h = mount(el, d, { views: islands, schema });
   h.onCommit((txn) => sink.push(txn));
   return h;
@@ -67,7 +68,7 @@ test("a figure inside a table cell is resized in its cell, with the caret in the
   // The resize handle selects its figure first, so the selection cases call the figure's ctx directly.
   let ctx: IslandRenderCtx | undefined;
   const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
-  handle = mountWith(figureInCellDoc(), [table, spy], testSchema);
+  handle = mountWith(figureInCellDoc(), [...defaultViews, table, spy], testSchema);
   arrowRight(stub(figureEl()));
   expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(210);
 

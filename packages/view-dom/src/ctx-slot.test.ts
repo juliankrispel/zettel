@@ -5,6 +5,7 @@ import { project } from "@zettel/projection";
 import { probeDefinition, probeIsland, tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
 import type { Island, IslandView, IslandRenderCtx } from "./islands/island-view.js";
 
 // `ctx.slot(key, el)`: a view declares an editable region while it draws; the mount binds what
@@ -60,7 +61,7 @@ test("declared region: render stamps the element editable and keyed `<islandZid>
 
 test("bound region: the mount binds the declared element, and typing in it commits an op addressed to the island's slot", () => {
   const commits: Transaction[] = [];
-  handle = mount(root, probeDoc(), { views: islands, schema: testSchema });
+  handle = mount(root, probeDoc(), { views: [...defaultViews, ...islands], schema: testSchema });
   handle.onCommit((txn) => commits.push(txn));
   const div = root.querySelector<HTMLElement>("aside div")!;
   expect(handle.debugCell!(bodyKey)?.host).toBe(div);
@@ -73,7 +74,7 @@ test("bound region: the mount binds the declared element, and typing in it commi
 });
 
 test("reused element: three commits in a row keep the same <aside>, and the third still lands in the bound region", () => {
-  handle = mount(root, probeDoc(), { views: islands, schema: testSchema });
+  handle = mount(root, probeDoc(), { views: [...defaultViews, ...islands], schema: testSchema });
   const aside = root.querySelector<HTMLElement>("aside")!;
   for (const ch of ["X", "Y", "Z"]) {
     typeAtEnd(root.querySelector<HTMLElement>("aside div")!, ch);
@@ -196,7 +197,7 @@ test("ctx.slot with editable:false paints without declaring a region", () => {
   expect(el.hasAttribute("data-z-slot")).toBe(false);
   expect(islandRegions(out.querySelector<HTMLElement>("aside")!)).toEqual([]);
 
-  handle = mount(root, d, { views: [only("body", { editable: false })], schema: testSchema });
+  handle = mount(root, d, { views: [...defaultViews, only("body", { editable: false })], schema: testSchema });
   expect(handle.debugCell!(bodyKey)).toBeUndefined();
   const commits: Transaction[] = [];
   handle.onCommit((t) => commits.push(t));
@@ -210,7 +211,7 @@ test("a slot that is not stored paints nothing without a mount, and shows one em
   const { root: out } = render(project(d), { views: [only("other")] });
   expect(out.querySelector("aside > div")!.childNodes.length).toBe(0);
 
-  handle = mount(root, d, { views: [only("other")], schema: testSchema });
+  handle = mount(root, d, { views: [...defaultViews, only("other")], schema: testSchema });
   const region = root.querySelector<HTMLElement>("aside > div")!;
   expect(region.children.length).toBe(1);
   expect(region.firstElementChild!.textContent).toBe("");

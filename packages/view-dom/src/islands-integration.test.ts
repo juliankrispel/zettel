@@ -5,6 +5,7 @@ import { project } from "@zettel/projection";
 import { tableIsland, cellKey, figureIsland, table, figure, testSchema } from "@zettel/test-islands";
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
 
 // Two island types in one document. `table` and `figure` are both listed in `islands`; THIS file
 // proves they COEXIST in one
@@ -83,7 +84,7 @@ const siblingDoc = (): Doc => {
 };
 
 test("sibling table + figure through ONE mount: both interiors editable, correct per-slot routing, no cross-capture, escapes()===0", () => {
-  handle = mount(root, siblingDoc(), { views: [table, figure], schema: testSchema });
+  handle = mount(root, siblingDoc(), { views: [...defaultViews, table, figure], schema: testSchema });
 
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${tableZid}|${cellSlotId}"]`)!;
   const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${figureZid}|caption"]`)!;

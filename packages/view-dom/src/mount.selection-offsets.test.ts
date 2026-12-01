@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
 
 // The production "current selection as model offsets" accessor (the seam gap the
 // mount-transaction-seam slice surfaced -- see the verdict's
@@ -89,7 +90,7 @@ test("selectionOffsets() returns null when there is no selection", () => {
 });
 
 test("selectionOffsets() returns null for a selection inside a table cell (nested-host limitation)", () => {
-  handle = mount(root, oneByOneTableDoc(), { views: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, oneByOneTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   expect(td).toBeTruthy();
   expect(td.textContent).toBe("AA");
@@ -102,7 +103,7 @@ test("selectionOffsets() returns null for a selection inside a table cell (neste
 });
 
 test("activeSelection() resolves table-cell offsets and reports the slot path", () => {
-  handle = mount(root, oneByOneTableDoc(), { views: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, oneByOneTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   selectRangeIn(td.querySelector("p")!, 0, 2);
 
@@ -116,7 +117,7 @@ test("activeSelection() resolves table-cell offsets and reports the slot path", 
 });
 
 test("public block commands route to the table-cell binding that owns the selection", () => {
-  handle = mount(root, oneByOneTableDoc(), { views: builtinIslandsForTest, schema: testSchema });
+  handle = mount(root, oneByOneTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   selectRangeIn(td.querySelector("p")!, 1, 1);
 
