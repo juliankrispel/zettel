@@ -411,7 +411,7 @@ test("a bound key pressed during a composition runs no command", () => {
 
 test("mount refuses a key this slice cannot dispatch", () => {
   const c: Command = () => null;
-  const refused = ["Tab", "Shift-Tab", "Delete", "Shift-Delete", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo"];
+  const refused = ["Tab", "Shift-Tab", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo"];
   for (const key of refused) {
     expect(() => start(oneBlock("hello"), { keys: [keymap({ [key]: [c] })] }), key).toThrow(`mount: the key "${key}" cannot be bound yet`);
   }

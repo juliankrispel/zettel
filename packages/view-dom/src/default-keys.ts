@@ -1,5 +1,5 @@
-import { defaultMarks, pidEquals, positionIdAt } from "@zettel/model";
-import { atBlockStart, blockBefore, join, keymap, offsetAt, toggleMark, type Command, type Keymap } from "./commands.js";
+import { defaultMarks, offsetOf, pidEquals, positionIdAt } from "@zettel/model";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, toggleMark, type Command, type Keymap } from "./commands.js";
 
 const bold = toggleMark(defaultMarks.bold);
 const italic = toggleMark(defaultMarks.italic);
@@ -29,6 +29,17 @@ export const joinAfterDetails: Command = (state) => {
   return s.block.isEmpty && last?.kind === "island" ? null : join(state, s.block);
 };
 
+// Delete at the end of a list item pulls the block that follows it into it when that block holds
+// its own text: a list item, paragraph or heading. Before anything else (a nested list, a quote,
+// a level-2 or level-3 heading) nothing changes.
+export const pullIntoListItem: Command = (state) => {
+  const s = state.selection;
+  if (s.kind !== "cursor" || !atBlockEnd(s) || s.block.type !== "list-item") return null;
+  const next = blockAfter(state, s.block);
+  if (next === undefined || offsetOf(state.doc, next.id) !== offsetAt(state.doc, s)) return null;
+  return ["list-item", "paragraph", "heading"].includes(next.type) ? join(state, next) ?? {} : {};
+};
+
 // The keys a surface has when its host passes none.
 export const defaultKeys: readonly Keymap[] = [keymap({
   "Mod-b": [bold],
@@ -41,4 +52,6 @@ export const defaultKeys: readonly Keymap[] = [keymap({
   "input:formatStrikeThrough": [strikethrough],
   Backspace: [joinListItem, joinAfterDetails],
   "Shift-Backspace": [joinListItem, joinAfterDetails],
+  Delete: [pullIntoListItem],
+  "Shift-Delete": [pullIntoListItem],
 })];

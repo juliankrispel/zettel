@@ -136,23 +136,18 @@ const objectLiterals = (rhs: string): string[] => {
 // BOTH to carry a spread/backward would indict the correct, intentional half.
 const PRESERVING = /\.\.\.|\bbackward\b/;
 
-// The four sites where an object literal legitimately carries neither marker: each one is
+// The three sites where an object literal legitimately carries neither marker: each one is
 // PROVABLY a collapsed caret (both `lo` and `hi` trace to the same source value), which has no
 // direction to lose by definition -- not "no direction preserved", but "no direction exists".
 // One line of reason per entry, per the controller's ruling. Snippets (not line numbers, which
 // drift) are what the allowlist matches on; re-verify with the sanity test below after this file
 // changes. (Fix round 4: was four at the ruling's own time -- commitOps's DERIVED selBefore,
 // fix round 1's Important 2, was the fifth; keys slice 1 deleted doMark and its entry, leaving
-// four again. A gate whose header miscounts its own contents is
+// four again; keys slice 2a deleted mergeForward and its entry, leaving three. A gate whose header miscounts its own contents is
 // the exact same defect class this branch keeps finding elsewhere -- see
 // docs/superpowers/audits/2026-08-06-review-instruments.md's eighth entry -- just inside the
 // instrument this time.)
 const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; reason: string }[] = [
-  {
-    name: "selBefore",
-    snippet: "{ lo: r.lo, hi: r.hi }",
-    reason: "mergeIntoPrevious/mergeWithChildren/mergeForward (3 call sites): r.lo === r.hi by construction -- onKeyDown's Backspace/Delete branches guard `r.lo !== r.hi -> return` before ever calling these",
-  },
   {
     name: "selAfter",
     snippet: "{ lo: clamped, hi: clamped }",
@@ -207,9 +202,9 @@ test("mount.ts: every object literal assigned to selAfter carries backward or a 
 });
 
 // Sanity, not a duplicate of the scans above: proves the allowlist is naming shapes that
-// actually still appear in mount.ts, not four entries that happen not to collide with
+// actually still appear in mount.ts, not three entries that happen not to collide with
 // anything -- a stale entry would silently widen coverage instead of narrowing it.
-test("the allowlist's four snippets are genuinely present in mount.ts", () => {
+test("the allowlist's three snippets are genuinely present in mount.ts", () => {
   for (const { snippet } of ALLOWLIST) {
     expect(stripped.replace(/\s+/g, " "), `allowlisted snippet not found: ${snippet}`).toContain(snippet);
   }

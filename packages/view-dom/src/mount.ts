@@ -491,7 +491,7 @@ export const mount = (
 ): MountHandle => {
   const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
   // What onKeyDown takes before it asks a keymap.
-  const undispatched = new Set(["Tab", "Shift-Tab", "Delete", "Shift-Delete", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
+  const undispatched = new Set(["Tab", "Shift-Tab", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
     if (key.startsWith("input:") ? !key.startsWith("input:format") : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
   }
@@ -844,7 +844,7 @@ export const mount = (
   // this function (dispatch/undo/redo/toggleMark/...) AND every native DOM-event-driven
   // gesture's own commit -> syncDom -> pushUndo tail (onInput's main edit path,
   // claim's/tryLink's `applyEdit` calls, onKeyDown's/onInput's undo-redo branches,
-  // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) at each of
+  // indentItem/outdentItem) at each of
   // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
   // reaches back in through `onCommit`, which fires from EITHER kind of commit.
 
@@ -2145,13 +2145,10 @@ export const mount = (
       return null;
     };
 
-    // The leaving item's DIRECT child blocks: live markers whose EFFECTIVE parent
+    // A block's DIRECT child blocks: live markers whose EFFECTIVE parent
     // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
     // skipping tombstones. A list-item may own a sub-list and/or (per the default schema,
-    // list-item->[paragraph,list]) a child paragraph. Backspace reparents these
-    // onto the merge host before deleting the item's marker, so they follow the
-    // merged text instead of orphaning (resolveParent would promote an orphan to
-    // root, de-nesting a grandchild). `.length > 0` is the old hasChildBlock test.
+    // list-item->[paragraph,list]) a child paragraph.
     const childBlocksOf = (itemId: PositionId): PositionId[] => {
       const doc = ctx.getDoc();
       const out: { id: PositionId; off: number }[] = [];
@@ -2169,8 +2166,7 @@ export const mount = (
     // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
     // (EFFECTIVE type/parent). At the END of a block this is the marker that
     // follows its content (off === caretOff); mid-text it's farther (off >
-    // caretOff); at doc end it's null. Used by forward Delete to find the block
-    // to pull up.
+    // caretOff); at doc end it's null.
     const nextMarkerAt = (caretOff: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
       const doc = ctx.getDoc();
       let bestId: PositionId | null = null;
@@ -2810,29 +2806,6 @@ export const mount = (
       redoStack = []; resetBurst();
     };
 
-    // Forward Delete at the END of list-item `x`: pull the next block `y` up into
-    // `x` by reparenting `y`'s children onto `x` (always the host -- after `y`'s
-    // marker is deleted, `y`'s text's nearest preceding marker is `x`, since
-    // nothing lies between `x`'s text and `y`) and deleting `y`'s marker. `x` is
-    // a list-item -> contains list+paragraph, so reparenting is always valid (no
-    // host-type gate). The caret is UNCHANGED (caretShift 0): `y`'s marker sits
-    // at r.lo, AFTER the caret, so deleting it doesn't move the caret -- it stays
-    // at the join. One tx, one undo unit.
-    const mergeForward = (x: { markerId: PositionId }, y: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
-      const doc = ctx.getDoc();
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const kids = childBlocksOf(y.markerId);
-      const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
-      ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-      const txn = tx(meta, ...ops);
-      ctx.commit(txn, "edit"); syncDom();
-      const after = { lo: r.lo, hi: r.lo };
-      writeSelection(after);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-      redoStack = []; resetBurst();
-    };
-
     const activeMarks = (): ActiveMarks => {
       const doc = ctx.getDoc();
       const out: ActiveMarks = {};
@@ -2955,15 +2928,15 @@ export const mount = (
         else loop.runExclusive(indentItem);
         return;
       }
-      if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // The keymaps first, for any selection. Unclaimed, core keeps an empty first block, selects
-        // the island before an empty block, and outdents a first list item. Every other Backspace
-        // falls through to beforeinput/browser handling unchanged.
+        // the island before an empty block, and outdents a first list item on Backspace. Every
+        // other Backspace or Delete falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
         const name = keyOf(e);
         const commands = e.isComposing || gate.composing() ? [] : boundTo(name);
         if (commands.length > 0 && claim(e, r, commands, name)) return;
-        if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
+        if (key === "delete" || r === null || r.lo !== r.hi) return; // a real range -> normal delete path
         const bi = blockInfo(r.lo);
         if (bi === null || r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
 
@@ -3009,41 +2982,6 @@ export const mount = (
           markHandled();
           loop.runExclusive(outdentItem);
         }
-        return;
-      }
-      if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Structural forward Delete at a list-item's content END: pull the next
-        // block up into it (the merge mirror of Backspace). Fires ONLY for a
-        // COLLAPSED caret at the END of a list-item whose next marker is a CONTENT
-        // block. Cases that are NOT this gesture (mid-item, a range, a non-list
-        // block, doc end) fall through WITHOUT preventDefault so onInput handles an
-        // ordinary forward delete. Ctrl/Cmd/Alt+Delete (word/line) is not captured.
-        const r = resolveRange();
-        if (r === null || r.lo !== r.hi) return; // range -> normal delete path
-        const x = blockInfo(r.lo);
-        if (x === null || x.type !== "list-item") return; // non-list -> unchanged
-        const y = nextMarkerAt(r.lo);
-        if (y === null || y.off !== r.lo) return; // caret not at end (text after it) or doc end -> ordinary forward delete
-        // Merge only when the next block holds its OWN text -- a LEAF: list-item /
-        // paragraph / heading. If it's a CONTAINER (list or blockquote -- holds
-        // blocks, not text, per the default schema) the next visible line is nested
-        // BEHIND it: merging would strand text (list) or silently demolish the
-        // wrapper (blockquote). Deferred as a CONTROLLED no-op (preventDefault +
-        // markHandled + bailed++, NOT a fall-through -- onInput's generic delete
-        // would target the container marker and corrupt). A whitelist (not just
-        // `=== "list"`) so blockquote and any future container defer safely.
-        const mergeableNext = y.type === "list-item" || y.type === "paragraph" || y.type === "heading";
-        if (!mergeableNext) {
-          e.preventDefault();
-          markHandled();
-          bailed++;
-          return;
-        }
-        e.preventDefault();
-        markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
-        // Re-entrancy guard: native-keyboard-only, see
-        // the Tab branch's comment above.
-        loop.runExclusive(() => mergeForward(x, y, r));
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
@@ -4517,7 +4455,7 @@ export const mount = (
     // triggered from a NATIVE gesture's `onCommit` firing exactly as easily as from
     // one of these API entries. Each native call site (onInput's main edit tail,
     // claim/tryLink's `applyEdit` calls, onKeyDown/onInput's undo/redo branches,
-    // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) wraps
+    // indentItem/outdentItem) wraps
     // its OWN commit -> syncDom -> pushUndo tail in `loop.runExclusive` at its own
     // call site instead (see each site's own comment) -- calling `loop.runExclusive`
     // here, on top of an already-wrapped API entry like `run`/`undo` below,
