@@ -30,7 +30,7 @@ export default defineConfig({
     {
       name: "view-dom-webkit",
       testDir: "packages/view-dom/e2e",
-      testMatch: "**/quote-boundaries.e2e.ts",
+      testMatch: ["**/quote-boundaries.e2e.ts", "**/task-checkbox.e2e.ts"],
       use: { ...devices["Desktop Safari"] },
     },
   ],

@@ -700,6 +700,10 @@ Limits and things not established:
   click back in. Not fixed; what a real browser does is not established. Keys aimed at a
   view-owned node are ignored by the mount, EXCEPT a checkbox input, so undo by key aimed at the
   box still works. That exception names a kind of control in core and is a stopgap.
+  **In a browser (2026-12-01, Chromium and WebKit, `e2e/task-checkbox.e2e.ts`):** focus stays on
+  the editor after a check by click and after a check from the keyboard (focus on the box,
+  Space); typing and the undo key work straight after. Those four tests pass with and without
+  the checkbox exception, so the exception only serves a key pressed while focus rests on a box.
 - With the caret elsewhere in the same surface, a click on a box leaves the caret where it was,
   through undo and redo. With the caret in the root and the box in a table cell, the caret moves
   into the cell, as it did before this slice (reasoned from the old code, not run).
@@ -721,8 +725,10 @@ Limits and things not established:
 - The attribute order on a task `<li>` and an `<ol>` changed; nothing reads it.
 - An island's `ctx.setAttr` from inside a cell: its caret test was green before the routing fix
   too, so the fix is shown for blocks only.
-- Nothing was run in a browser. The two fix commits (`40869ad`, `79832eb`) were read by Claude
-  only.
+- The two fix commits (`40869ad`, `79832eb`) were read by Claude only.
+- The browser suites were first run in this repository on 2026-12-01, after this slice merged:
+  Chromium 97 of 97, WebKit 38 of 38. The demo bundles were built with `npx esbuild` directly
+  and the server started by hand, because the config's own start command uses `pnpm`.
 - Source outside tests shrank: 204 lines added, 251 removed.
 
 - The selection after a replacement is asserted, but it also held before; only the text node's
