@@ -89,7 +89,7 @@ test("render and renderInert draw a host mark view with no mount", () => {
   expect(renderInert(tree, { views }).querySelector("p")!.innerHTML).toBe("a<mark>b</mark>c");
 });
 
-test("an empty link value draws no <a>, as before views", () => {
+test("a valued mark whose value is empty draws no element: an empty link is plain text", () => {
   expect(html(marked([1, 4, "link", ""]))).toBe("abc");
 });
 

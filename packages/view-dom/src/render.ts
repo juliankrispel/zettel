@@ -128,8 +128,8 @@ const wrapMarks = (core: Node, attrs: Attrs, plain: readonly Mark[]): Node => {
   return node;
 };
 
-// A PROPOSAL'S PAINT (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §5). Valued
-// marks (the value is the thread handle), so `wrapMarks`'s boolean table cannot carry them.
+// A PROPOSAL'S PAINT (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §5). Core's
+// own wrappers, not views: the value is the thread handle.
 // <ins>/<del> are the semantic pair for "proposed to add / proposed to remove"; the class keeps
 // them distinct from the showDeleted reading's tombstone <del> (which carries `del-author-*`).
 const wrapSuggest = (core: Node, attrs: Attrs): Node => {
