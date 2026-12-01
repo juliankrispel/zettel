@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, tx, spliceAt, docAtPath, createSchema, defaultDefinitions, defineIsland, type Doc, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { tableIsland, cellKey, builtinIslandsForTest, testSchema, figure } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinIslandsForTest, testSchema, figure, table } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 import type { Island, IslandRenderCtx, IslandView } from "./islands/island-view.js";
@@ -64,22 +64,28 @@ const figureInCellDoc = (): Doc => doc(
 );
 
 test("a figure inside a table cell is resized in its cell, with the caret in the root document or with no selection at all", () => {
-  handle = mountWith(figureInCellDoc(), builtinIslandsForTest, testSchema);
+  // The resize handle selects its figure first, so the selection cases call the figure's ctx directly.
+  let ctx: IslandRenderCtx | undefined;
+  const spy: Island = { ...figure, view: { render: (node, c) => { ctx = c; return figure.view.render(node, c); } } };
+  handle = mountWith(figureInCellDoc(), [table, spy], testSchema);
+  arrowRight(stub(figureEl()));
+  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(210);
+
   const range = document.createRange();
   range.setStart(root.querySelector("p")!.firstChild!, 1);
   range.collapse(true);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
-  arrowRight(stub(figureEl()));
-  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(210);
-  expect(attrsOf(handle.getDoc(), T, testSchema)["width"]).toBeUndefined();
+  expect(handle.activeSelection()).toEqual({ from: 2, to: 2, path: [] }); // between "a" and "b"
+  ctx!.setAttr("width", 300);
+  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(300);
 
   window.getSelection()!.removeAllRanges();
-  figureEl().querySelector("img")!.getBoundingClientRect = () => ({ width: 210 }) as DOMRect;
-  Object.defineProperty(figureEl(), "clientWidth", { value: 600 });
-  arrowRight(figureEl());
-  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(220);
-  expect(commits.map((t) => t.ops.map((op) => op.path))).toEqual([[cellPath], [cellPath]]);
+  expect(window.getSelection()!.rangeCount).toBe(0);
+  ctx!.setAttr("width", 400);
+  expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(400);
+  expect(attrsOf(handle.getDoc(), T, testSchema)["width"]).toBeUndefined();
+  expect(commits.map((t) => t.ops.map((op) => op.path))).toEqual([[cellPath], [cellPath], [cellPath]]);
 });
 
 test("a wrong-typed value for a declared attribute is stored and wins, and the reading leaves the attribute out", () => {
