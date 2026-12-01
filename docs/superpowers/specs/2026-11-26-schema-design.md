@@ -737,6 +737,84 @@ Limits and things not established:
   were read by Claude only.
 - Source outside tests grew: 296 lines added, 209 removed.
 
+### Phase 3, slice 1, as built (2026-12-01): the command seam; mark shortcuts
+
+Julian approved the phase-3 proposal on 2026-12-01 ("Yes go ahead"). Branch `keys-slice-1`,
+which sits on `browser-suites`. Where this section and "Commands and keys" above disagree, this
+one is what the code does.
+
+```ts
+import { mount, defaultViews, defaultKeys, keymap, toggleMark } from "@zettel/view-dom";
+
+mount(el, doc, {
+  schema,
+  views: [...defaultViews, highlight],
+  keys: [keymap({ "Mod-Shift-h": [toggleMark(highlight.definition)] }), ...defaultKeys],
+});
+```
+
+- **Where it lives.** `packages/view-dom/src/commands.ts` and `default-keys.ts`, re-exported by
+  `@zettel/editor`: `mount` is what handles keys, and `editor` depends on `view-dom`.
+- **`Command = (state: EditorState) => Edit | null`.** `null`: not mine, the next command is
+  asked. `{}`: mine, nothing changes (the key is still prevented).
+- **`EditorState`** is `{ doc, schema, selection, nextMarks?, id() }`. `id()` hands out a fresh id
+  for an op; one left unused leaves a gap, which is harmless. The selection type is
+  `EditorSelection` (the DOM already has a global `Selection`), the tagged union designed above.
+  The block handle is `BlockHandle` (`Block` is the view entry) and has no `parent`/`children`
+  yet. `offsetAt(doc, point)` gives a point's offset for building ops.
+- **`Edit`** is `{ ops?, selection?, nextMarks? }`. Ops are one undo step and the selection is
+  written after them (omitted: it stays, clamped into the document). A selection alone moves the
+  selection. `nextMarks` alone arms marks for the next typed text; names that are not plain
+  marks of the schema are dropped.
+- **Two command factories:** `toggleMark(mark: MarkDef<undefined>)` and
+  `setMark(mark: MarkDef<V>, value | null)`. A valued mark passed to `toggleMark`, or a value of
+  the wrong type, is a type error. Rule: what a host binds is a command or a function returning
+  one.
+- **Keys.** `"Mod-b"`, `"Mod-Shift-x"` (modifiers in the order Mod, Alt, Shift; `Mod` is meta or
+  ctrl, as before), and `"input:formatBold"` for a `format…` beforeinput type. Commands are tried
+  in list order, then array order. `defaultKeys` binds the four mark shortcuts and their four
+  input types.
+- **One gesture, one run.** A key press fires a keydown and a beforeinput. The first claims and
+  applies; the second is prevented without asking any command.
+- **`applyEdit` replaced `doMark`** with the same undo behaviour (own undo step, selection
+  restored on undo and redo, direction included). `handle.run(command)` and `editor.run(command)`
+  apply one command to the live selection.
+- **At a caret, `toggleMark` starts from the marks a typed character would get there**, found by
+  typing one into a throwaway copy of the document. So a neighbouring proposal's or reply's mark
+  is never armed.
+- **Refusals.** A bound key that this slice cannot dispatch throws at mount
+  (`mount: the key "Tab" cannot be bound yet`): Tab, Backspace, Delete and undo/redo with their
+  Shift and Alt forms, and any `input:` type that is not `format…`. A command that throws is
+  skipped and reported through the skip sink. Bound keys do not fire during a composition.
+
+Changes a host that passes no `keys` can see:
+
+- Cmd+B with an island selected does nothing and the browser's own bold is refused (before: the
+  island's position was marked).
+- The editor's `toggleMark(name)` and `link(url)` do nothing when the schema does not declare
+  that mark (before: they wrote it).
+- A toggle over a backward selection keeps it backward.
+- The `fallbacks()` counter no longer counts a mark keydown.
+
+Limits and things not established:
+
+- A mark toggled OFF at a caret inside marked text does not un-mark what is typed next. That was
+  already so; a test now pins it.
+- Cmd+K stays in core, because it asks the host for a URL and a command cannot ask yet. A host
+  command bound to `Mod-k` runs first.
+- `activeMarks()` does not report a host's mark.
+- `editor.can`, `editor.keys.describe` and the conflict warning are not built.
+- `run` called from inside an `onCommit` listener runs after that change and returns `false`.
+- An `Edit.selection` naming a block the document does not hold throws after the commit.
+- On macOS a letter typed with Option arrives as the character it produces, so `Alt-x` is not
+  what the keyboard sends; the same for shifted digits.
+- The second-signal rule uses one shared flag: a bound key arriving in the same microtask as any
+  other handled gesture is prevented without a command being asked. Not seen in a browser.
+- `markIntentOf`, the `"mark"` kind of `Intent` and its `planEdit` branch are deleted.
+- Source outside tests: 367 lines added, 323 removed.
+- Browser suites on rebuilt bundles: Chromium 97 of 97, WebKit 38 of 38. No browser test
+  exercises a host keymap; the existing ones exercise the default keys.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
