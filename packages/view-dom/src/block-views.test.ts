@@ -8,8 +8,8 @@ import { view, type Block, type Mark } from "./islands/island-view.js";
 import { mount, type MountHandle } from "./mount.js";
 import { render, renderInert } from "./render.js";
 
-// A block's element comes from a listed view: the view returns the empty element, core puts the
-// text and child blocks inside. A block with no listed view is a <div data-block-type>.
+// A block's element comes from a listed view: what the view puts inside it stays the view's, core
+// puts the text and child blocks after it. A block with no listed view is a <div data-block-type>.
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

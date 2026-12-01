@@ -484,7 +484,8 @@ export const mount = (
   const { schema = defaultSchema } = opts ?? {};
   // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
   // the same mark value, and the same type for each attribute or prop both declare. An island's
-  // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them.
+  // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them. A
+  // block view writes too, but may still declare an attribute the schema does not.
   const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(table, name) ? table[name] : undefined;
   const declares = (d: View["definition"]): boolean | undefined => {
     const { blocks, marks, islands, inlineObjects } = schema.data;
