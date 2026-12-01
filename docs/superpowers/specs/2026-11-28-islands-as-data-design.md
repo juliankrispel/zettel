@@ -721,8 +721,11 @@ Consequences to know:
 Not established:
 
 - The last fix commit (the refused local commit, `islandNode`) was read by me in its core
-  hunks and by no reviewer. Its claim that no input handler can commit an op core skips rests
-  on reading where the mount builds a path, not on reading all fifteen commit sites.
+  hunks and by no reviewer. That no input handler can commit an op core skips rests on: the
+  only newly fatal code is `island-absent`, which needs a path; the mount builds a path in one
+  place; the only shipped caller that passes its own path (`resizeImage`) uses `dispatchRoot`;
+  and two mounted tests in `mount.host-gone.test.ts` (typing, and undo then typing, after a
+  peer deleted the table) do not throw. Not all fifteen commit sites were read.
 - The randomized undo walk mixes attribute changes with text edits only across single-op
   transactions in one undo group; a multi-op transaction is covered by one example test.
 - Demos were edited by reading. Playwright is never run. No benchmark was run.
