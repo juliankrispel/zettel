@@ -325,6 +325,9 @@ test("a listed island whose builder answers with another type is refused: the pa
   expect(errors).toEqual([`paste: island "callout" built a "undeclared"`]);
   expect(leftToBrowser).toBe(false);
   expect(handle.getDoc()).toBe(before);
+
+  firePaste("after");
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph after"]);
 });
 
 test("an island that passes leaves the pasted text exactly as with no islands listed", () => {
